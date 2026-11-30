@@ -326,6 +326,14 @@ async def test_handoffs_from_two_chats_at_once_never_pass_the_organizations_cap(
 
 
 async def test_a_resume_job_deferred_twice_resumes_the_parent_once(pg: Postgres) -> None:
+    """Two paths can defer the resume of a parent whose tasks all ended: the last task's end, and
+    the minute's reconcile. The job's queueing lock refuses the second while the first waits, and
+    the chat's lock makes a later one wait its turn and find the run over. The minute's recovery,
+    landing while the resume runs, doesn't resume it again (it sees the resume's job).
+
+    The jobs go through the queue, as in the app. `take_turn` relies on that: its `running` branch
+    carries on a run a restart interrupted, so two calls by hand outside the queue (or one, with
+    the recovery tick landing meanwhile) could run the parent twice, which the app never does."""
     model = TeamModel(plans={"Chief": TWO_TASKS}, replies={"Chief": "Here is the plan."})
     use_model(pg, model)
     _path, _bots, thread = await _org(pg)
@@ -342,8 +350,25 @@ async def test_a_resume_job_deferred_twice_resumes_the_parent_once(pg: Postgres)
     pg.runs.resume = resume  # type: ignore[method-assign]
     assert held == [parent]
 
-    await asyncio.gather(pg.runs.take_turn(parent), pg.runs.take_turn(parent))
+    ticked_while: list[str | None] = []
+
+    async def model_for(_org_id: uuid.UUID, _model_id: str, _requester_id: uuid.UUID | None = None) -> TeamModel:
+        # The parent's answer, mid-resume: the minute's recovery lands now.
+        async with _sessions(pg)() as db:
+            ticked_while.append(await run_service.run_status(db, parent))
+        await pg.runs.pick_up_stuck_runs()
+        return model
+
+    pg.runs.model_for = model_for
+    for _ in range(2):  # the last task's end, then the reconcile
+        async with _sessions(pg)() as db:
+            paused = await db.get(Run, parent)
+            assert paused is not None
+            await pg.runs.resume(db, paused)
+            await db.commit()
     await pg.runs.wait_until_idle()
+
+    assert ticked_while == ["running"]
 
     async with _sessions(pg)() as db:
         run = await db.get(Run, parent)

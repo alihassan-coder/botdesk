@@ -18,7 +18,7 @@ export function TextPart({ part, isOwn, isBot, isStreaming }: { part: TextPartDa
     <Bubble variant={isOwn ? "default" : "muted"} align={isOwn ? "end" : "start"} className="max-w-[min(80%,560px)]">
       <BubbleContent className={isBot ? "rounded-2xl px-3.5 py-2.5 text-[14px]" : "rounded-2xl px-3.5 py-2 text-[14px] whitespace-pre-wrap"}>
         {isBot ? <MarkdownText text={text} /> : withMentions(part.text, isOwn)}
-        {isStreaming && <span aria-hidden className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-current align-middle opacity-60" />}
+        {isStreaming && <span aria-hidden className="ml-0.5 inline-block h-3.5 w-1.5 motion-safe:animate-pulse rounded-sm bg-current align-middle opacity-60" />}
       </BubbleContent>
     </Bubble>
   );

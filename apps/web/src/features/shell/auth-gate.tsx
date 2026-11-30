@@ -33,7 +33,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     <>
       {!signedIn && (
         <div className="grid h-svh place-items-center" aria-busy="true" aria-label="Loading botdesk">
-          <BotdeskMark className="size-9 animate-pulse text-muted-foreground/50" />
+          <BotdeskMark className="size-9 motion-safe:animate-pulse text-muted-foreground/50" />
         </div>
       )}
       <div hidden={!signedIn} inert={!signedIn} className="contents">

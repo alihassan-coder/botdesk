@@ -25,6 +25,7 @@ from src.services import tool_execution_service
 from src.services.tool_execution_service import Recorded, RunRef
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.orgo_fake import HOST, KEY, FakeOrgo
+from tests.test_members import _invite
 
 
 @dataclass
@@ -368,3 +369,27 @@ async def test_a_computer_tools_saved_card_keeps_the_command_and_its_output(code
     assert run_card["result"]["exitCode"] == 0 and run_card["result"]["output"] == "3 passed\n"
     assert "seconds" in run_card["result"]
     assert "args" not in files_card and "result" not in files_card  # other tools as before
+
+
+async def test_the_computer_tab_shows_the_bots_commands_from_your_chats_only(coder: Coder) -> None:
+    """The terminal under the screen: each command with its output and how it went, oldest first."""
+    await coder.call("computer.inspect", command="pwd")
+    decision, _ = await coder.record("computer.run", {"command": "npm test", "cwd": "~/app"})
+    assert decision == "ask"
+    path = f"{coder.org}/bots/{coder.run.bot_id}/computer/activity"
+
+    items = (await coder.client.get(path)).json()["items"]
+    assert [(i["tool"], i["command"], i["status"]) for i in items] == [
+        ("computer.inspect", "pwd", "succeeded"),
+        ("computer.run", "npm test", "waiting_approval"),
+    ]
+    assert items[0]["exitCode"] == 0 and items[0]["output"]
+    assert items[1]["cwd"] == "~/app" and items[1]["exitCode"] is None
+
+    # A teammate who isn't in this chat sees none of it.
+    org_id = coder.org.rsplit("/", 1)[1]
+    token = await _invite(coder.client, org_id, "sara@acme.dev")
+    coder.client.cookies.clear()
+    await sign_up(coder.client, name="Sara", email="sara@acme.dev")
+    assert (await coder.client.post("/api/v1/invitations/accept", json={"token": token})).status_code == 200
+    assert (await coder.client.get(path)).json()["items"] == []

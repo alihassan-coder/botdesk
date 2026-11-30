@@ -811,6 +811,22 @@ export interface ComputerProvider {
   status?: "ok" | "key_refused";
 }
 
+/** One command a bot ran (or asked to run) on its cloud computer: the Computer tab's terminal. */
+export interface ComputerCommand {
+  id: ID;
+  /** computer.run, computer.inspect or computer.start_app. */
+  tool: string;
+  command: string;
+  cwd?: string;
+  /** "waiting_approval", "running", "succeeded", "failed", "denied"… */
+  status: string;
+  exitCode?: number;
+  output?: string;
+  seconds?: number;
+  error?: string;
+  at: ISODate;
+}
+
 /** LangSmith tracing of the organization's bots' runs (ADR 0023). No `provider`: not set up. */
 export interface Tracing {
   provider?: "langsmith";

@@ -7,7 +7,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { Spinner } from "@/components/ui/spinner";
+import { MessagesSkeleton } from "@/components/page-skeletons";
 import { useThreadLoad, useThreadMessages } from "@/data/store";
 import type { Thread } from "@/data/types";
 import { startsADay } from "@/lib/days";
@@ -26,14 +26,8 @@ export function MessageList({ thread }: { thread: Thread }) {
   const viewport = useRef<HTMLDivElement>(null);
   const newDay = useMemo(() => startsADay(messages), [messages]);
 
-  if (messages.length === 0 && load?.status === "loading") {
-    return (
-      <div className="flex flex-1 items-center justify-center" aria-busy="true">
-        <Spinner className="size-5 text-muted-foreground" />
-        <span className="sr-only">Loading messages…</span>
-      </div>
-    );
-  }
+  // Bubbles where the first page of messages will be, so the conversation fills in rather than jumps in.
+  if (messages.length === 0 && load?.status === "loading") return <MessagesSkeleton isGroup={thread.kind === "group"} />;
 
   if (messages.length === 0 && load?.status === "error") {
     return (

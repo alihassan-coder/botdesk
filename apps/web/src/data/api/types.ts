@@ -401,6 +401,22 @@ export interface ApiBrowser {
 
 /* ---------- Cloud computers (ADR 0020) ---------- */
 
+/** GET /orgs/{id}/bots/{botId}/computer/activity: the bot's recent commands, oldest first (from your chats). */
+export interface ApiComputerActivity {
+  items: {
+    id: string;
+    tool: string;
+    command: string;
+    cwd: string | null;
+    status: string;
+    exitCode: number | null;
+    output: string | null;
+    seconds: number | null;
+    error: string | null;
+    at: string;
+  }[];
+}
+
 /** GET/PUT /orgs/{id}/tracing (ADR 0023). provider null: not set up. Never the key. */
 export interface ApiTracing {
   provider: "langsmith" | null;

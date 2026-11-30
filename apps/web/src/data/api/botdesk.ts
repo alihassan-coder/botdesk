@@ -12,6 +12,7 @@ import {
   type ApiBrowserProvider,
   type ApiBrowserProviderInput,
   type ApiComputer,
+  type ApiComputerActivity,
   type ApiComputerProvider,
   type ApiConnection,
   type ApiConnectionOwner,
@@ -362,6 +363,8 @@ export const computerApi = {
   stop: (orgId: string, botId: string) => apiFetch<ApiComputer>(`/api/v1/orgs/${orgId}/bots/${botId}/computer/stop`, { method: "POST" }),
   /** Deletes it at the provider, with everything on its disk. */
   remove: (orgId: string, botId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/computer`, { method: "DELETE" }),
+  /** The bot's recent commands with their output (the Computer tab's terminal), oldest first. Only from chats you're in. */
+  activity: (orgId: string, botId: string) => apiFetch<ApiComputerActivity>(`/api/v1/orgs/${orgId}/bots/${botId}/computer/activity`),
   /** The screen now, as a JPEG at the computer's own size. 409 when it isn't running. */
   screen: (orgId: string, botId: string, signal?: AbortSignal) => apiFetchBlob(`/api/v1/orgs/${orgId}/bots/${botId}/computer/screen`, signal),
   /** A click (screen pixels), text, a key or a scroll. */

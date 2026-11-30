@@ -42,7 +42,7 @@ import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/li
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
-  AccountConnection, AccountConnectionList, Approval, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, Approval, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
 } from "./types";
 
@@ -2326,6 +2326,22 @@ const computerActions = {
   },
 
   /** A cloud bot's computer: whether it has one, and whether it's running. */
+  /**
+   * The bot's recent commands on its computer, oldest first (only from chats you're in), or null
+   * when they couldn't be read. The terminal asks again every few seconds while it's open. API only.
+   */
+  async loadComputerActivity(botId: string): Promise<ComputerCommand[] | null> {
+    if (isDemoMode()) return [];
+    const loaded = await computerApi.activity(state.org.id, botId).catch(() => null);
+    return loaded
+      ? loaded.items.map((item) => ({
+          id: item.id, tool: item.tool, command: item.command, cwd: item.cwd ?? undefined, status: item.status,
+          exitCode: item.exitCode ?? undefined, output: item.output ?? undefined, seconds: item.seconds ?? undefined,
+          error: item.error ?? undefined, at: item.at,
+        }))
+      : null;
+  },
+
   async loadComputer(botId: string): Promise<void> {
     if (isDemoMode()) return putComputer(state.org.id, botId, NO_COMPUTER);
     const orgId = state.org.id;

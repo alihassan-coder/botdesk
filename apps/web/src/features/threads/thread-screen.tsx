@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useStoredState } from "@/hooks/use-stored-state";
-import { Spinner } from "@/components/ui/spinner";
+import { ChatSkeleton } from "@/components/page-skeletons";
 import { actions, useBotsLoading, useThread } from "@/data/store";
 import { Composer } from "./composer";
 import { DetailsContent, DetailsPane } from "./details-pane";
@@ -34,7 +34,8 @@ export function ThreadScreen({ threadId }: { threadId: string }) {
   const found = thread !== undefined;
   useEffect(() => (found ? actions.openThread(threadId) : undefined), [threadId, found]);
 
-  if (!thread && chatsLoading) return <ThreadLoading />;
+  // The same skeleton as the route's fallback, with the details pane as this browser keeps it.
+  if (!thread && chatsLoading) return <ChatSkeleton paneOpen={paneOpen} paneWidth={paneWidth} />;
   if (!thread) return <ThreadNotFound />;
 
   function toggleDetails() {
@@ -63,15 +64,6 @@ export function ThreadScreen({ threadId }: { threadId: string }) {
           <DetailsContent thread={thread} />
         </SheetContent>
       </Sheet>
-    </div>
-  );
-}
-
-function ThreadLoading() {
-  return (
-    <div className="grid h-full place-items-center" aria-busy="true">
-      <Spinner className="size-5 text-muted-foreground" />
-      <span className="sr-only">Opening the chat…</span>
     </div>
   );
 }

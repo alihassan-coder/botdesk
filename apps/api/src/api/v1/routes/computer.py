@@ -4,7 +4,13 @@ from fastapi import APIRouter, Response, status
 
 from src.api.deps import AppSettings, Db, OrgAccess, Outbound, Runs, Vault
 from src.controllers import computer_controller
-from src.schemas.computer import ComputerInputIn, ComputerOut, ComputerProviderIn, ComputerProviderOut
+from src.schemas.computer import (
+    ComputerActivityOut,
+    ComputerInputIn,
+    ComputerOut,
+    ComputerProviderIn,
+    ComputerProviderOut,
+)
 
 router = APIRouter(prefix="/orgs/{org_id}/bots/{bot_id}/computer", tags=["computer"])
 provider_router = APIRouter(prefix="/orgs/{org_id}", tags=["computer"])
@@ -45,6 +51,13 @@ async def remove_computer_provider(access: OrgAccess, db: Db, runs: Runs) -> Non
 async def computer_state(bot_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> ComputerOut:
     """The bot's computer: none yet, starting, running (with its apps and preview links)…"""
     return await computer_controller.state(db, access, bot_id, runs)
+
+
+@router.get("/activity")
+async def computer_activity(bot_id: uuid.UUID, access: OrgAccess, db: Db) -> ComputerActivityOut:
+    """The bot's recent commands on its computer, with their output (the Computer tab's terminal),
+    oldest first. Only from chats you're in."""
+    return await computer_controller.activity(db, access, bot_id)
 
 
 @router.post("/start")

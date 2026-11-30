@@ -8,6 +8,7 @@ import type { Bot, CloudComputer } from "@/data/types";
 import { computerStatusText, isChanging } from "@/lib/computer";
 import { ComputerApps } from "./computer-apps";
 import { ComputerScreen } from "./computer-screen";
+import { ComputerTerminal } from "./computer-terminal";
 import { ComputerStatus } from "./computer-status";
 import { DeleteComputerButton } from "./delete-computer-button";
 
@@ -81,6 +82,7 @@ export function BotCloudComputer({ bot }: { bot: Bot }) {
             </a>
           )}
           <ComputerApps computer={computer} />
+          {computer.status !== "none" && <ComputerTerminal bot={bot} />}
         </>
       )}
     </section>

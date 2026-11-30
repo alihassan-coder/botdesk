@@ -17,8 +17,15 @@ from src.computers.base import ComputerError, ComputerProvider, Gone, MayHaveRun
 from src.core.config import Settings
 from src.core.errors import BadRequest, Conflict
 from src.runtime.runner import RunManager
-from src.schemas.computer import KEYS, ComputerInputIn, ComputerOut, ComputerProviderIn, ComputerProviderOut
-from src.services import bot_service, computer_service
+from src.schemas.computer import (
+    KEYS,
+    ComputerActivityOut,
+    ComputerInputIn,
+    ComputerOut,
+    ComputerProviderIn,
+    ComputerProviderOut,
+)
+from src.services import bot_service, computer_activity_service, computer_service
 from src.services.computer_service import GONE_NOW, NOT_FOUND_NOW, NOT_RUNNING, Computers
 from src.services.credential_vault import CredentialVault
 
@@ -102,6 +109,11 @@ async def remove_provider(db: AsyncSession, access: Access, runs: RunManager) ->
 async def state(db: AsyncSession, access: Access, bot_id: uuid.UUID, runs: RunManager) -> ComputerOut:
     await _bot(db, access, bot_id)
     return await runs.computers.view(access.org.id, bot_id)
+
+
+async def activity(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> ComputerActivityOut:
+    await _bot(db, access, bot_id)
+    return await computer_activity_service.recent(db, org_id=access.org.id, bot_id=bot_id, user_id=access.user.id)
 
 
 async def start(db: AsyncSession, access: Access, bot_id: uuid.UUID, runs: RunManager) -> ComputerOut:

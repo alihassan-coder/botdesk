@@ -1,6 +1,7 @@
 """Bots' cloud computers, for people (ADR 0020): the organization's provider, a bot's computer, and
 taking it over."""
 
+import uuid
 from datetime import datetime
 from typing import Literal, Self
 
@@ -116,3 +117,23 @@ class ComputerInputIn(ApiModel):
         if self.kind == "scroll" and self.direction is None:
             raise ValueError("Scrolling needs direction (up or down).")
         return self
+
+
+class ComputerActivityItem(ApiModel):
+    """One command the bot ran (or asked to run) on its computer: the Computer tab's terminal."""
+
+    id: uuid.UUID
+    tool: str  # computer.run, computer.inspect, computer.start_app…
+    command: str
+    cwd: str | None
+    # ready, waiting_approval, running, succeeded, failed, denied, expired…
+    status: str
+    exit_code: int | None
+    output: str | None
+    seconds: float | None
+    error: str | None
+    at: datetime
+
+
+class ComputerActivityOut(ApiModel):
+    items: list[ComputerActivityItem]  # oldest first

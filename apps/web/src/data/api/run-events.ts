@@ -265,19 +265,29 @@ export function withWaitingApprovals(chat: ChatSlice, approvals: Approval[], act
  * their start: their words so far and tool lines. A paused run isn't replayed (it may wait for
  * days): it's rebuilt from this list and the approvals list (its card), and its words come with
  * the saved reply. A run the stream has already applied events for is left to the stream.
+ *
+ * `unfollowed`: the chat has no stream (you left it while a bot was replying), and the list was
+ * asked for after everything here. It has the last word: every run it doesn't list is over, one
+ * you just sent included, and a listed run takes the list's status even if a stream knew it.
  */
-export function withActiveRuns(chat: ChatSlice, threadId: string, apiRuns: ApiRun[], lastEventId?: number): ChatSlice {
+export function withActiveRuns(
+  chat: ChatSlice,
+  threadId: string,
+  apiRuns: ApiRun[],
+  lastEventId?: number,
+  { unfollowed = false }: { unfollowed?: boolean } = {},
+): ChatSlice {
   const listed = new Set(apiRuns.map((r) => r.id));
-  const justSent = (r: ActiveRun) => r.botId === undefined && r.status === undefined;
+  const justSent = (r: ActiveRun) => !unfollowed && r.botId === undefined && r.status === undefined;
   // Heard on the stream after the list was read: newer than the list (say, it started meanwhile).
-  const newerThanList = (r: ActiveRun) => lastEventId !== undefined && (r.lastEventId ?? 0) > lastEventId;
+  const newerThanList = (r: ActiveRun) => !unfollowed && lastEventId !== undefined && (r.lastEventId ?? 0) > lastEventId;
   const over = chat.runs.filter((r) => r.threadId === threadId && !listed.has(r.id) && !justSent(r) && !newerThanList(r));
   let next = over.reduce((c, r) => endRun(c, r.id), chat);
   for (const apiRun of apiRuns) {
     if (hasEnded(next, apiRun.id)) continue;
     // The stream already has this run, and it replays all the run's events (it follows from
     // `replayFrom`), so what it shows is at least as new as the list.
-    if (next.runs.find((r) => r.id === apiRun.id)?.lastEventId !== undefined) continue;
+    if (!unfollowed && next.runs.find((r) => r.id === apiRun.id)?.lastEventId !== undefined) continue;
     if (apiRun.status === "waiting_approval" || apiRun.status === "needs_attention" || apiRun.status === "waiting_handoff") {
       const error = apiRun.status === "needs_attention" ? (apiRun.error ?? undefined) : undefined;
       next = pauseRun(next, apiRun.id, threadId, apiRun.botId, { status: apiRun.status, error });

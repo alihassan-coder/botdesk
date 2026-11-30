@@ -929,6 +929,8 @@ const shownFromCache = new Map<string, Set<string>>();
 function closeChatStreams() {
   chatStreams.forEach((close) => close());
   chatStreams.clear();
+  leftChats.clear();
+  stopCheckingLeftChats();
   // Another org's chats, or a fresh start.
   readAt.clear();
   removedAt.clear();
@@ -950,6 +952,60 @@ function followChat(orgId: string, threadId: string, after?: number): () => void
     close();
     if (chatStreams.get(threadId) === close) chatStreams.delete(threadId);
   };
+}
+
+/* ---------- Chats you left while a bot was replying ----------
+ * Only open chats have a stream, so a reply that ends after you left its chat would go unheard:
+ * its bot would look busy and the chat unchanged until you came back. Such a chat is checked
+ * (`GET /threads/{id}/runs?active=true`) every few seconds while this tab is in view, until its
+ * runs end or wait for a person; then the chat list is asked again at once, for the reply's
+ * preview and unread count. Opening the chat again hands it back to its stream.
+ */
+
+/** How often a chat you left while a bot was replying there is checked. */
+export const LEFT_CHAT_CHECK_MS = 3_000;
+const leftChats = new Set<string>();
+let leftChatsTimer: ReturnType<typeof setInterval> | undefined;
+
+/** A run that moves on by itself (not one waiting for a person's decision or check). */
+const movesOnItsOwn = (run: ActiveRun) => run.status !== "waiting_approval" && run.status !== "needs_attention";
+
+/** Check this chat until its runs end, if a bot is still replying there and nothing follows it. */
+function checkWhileAway(threadId: string) {
+  if (chatStreams.has(threadId) || !state.runs.some((r) => r.threadId === threadId && movesOnItsOwn(r))) return;
+  leftChats.add(threadId);
+  leftChatsTimer ??= setInterval(() => void checkLeftChats(), LEFT_CHAT_CHECK_MS);
+}
+
+function stopCheckingLeftChats() {
+  clearInterval(leftChatsTimer);
+  leftChatsTimer = undefined;
+}
+
+function stopCheckingWhileAway(threadId: string) {
+  leftChats.delete(threadId);
+  if (leftChats.size === 0) stopCheckingLeftChats();
+}
+
+async function checkLeftChats() {
+  if (document.visibilityState !== "visible") return;
+  const orgId = state.org.id;
+  let settled = false;
+  await Promise.all(
+    [...leftChats].map(async (threadId) => {
+      const active = await threadApi.activeRuns(orgId, threadId).catch(() => null);
+      // Failed (try again next time), another org by now, or opened again meanwhile (its stream has it).
+      if (!active || state.org.id !== orgId || !leftChats.has(threadId)) return;
+      set((st) => withRunStatus({ ...st, ...withActiveRuns(st, threadId, active.runs, active.lastEventId, { unfollowed: true }) }));
+      if (!state.runs.some((r) => r.threadId === threadId && movesOnItsOwn(r))) {
+        stopCheckingWhileAway(threadId);
+        settled = true;
+      }
+    }),
+  );
+  if (!settled) return;
+  void actions.refreshChats(); // the replies' previews and unread counts
+  void approvalActions.refreshPendingApprovals({ force: true }); // a run may have stopped to ask
 }
 
 /** Tools that add or remove a bot's files: when one finishes, the Files lists on screen catch up. */
@@ -1061,7 +1117,10 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
       const kept = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
       const loaded = {
         ...st,
-        messages: [...others, ...page, ...kept],
+        // What only this page knows goes where it happened among the API's page (a failed reply's
+        // notice), except a reply still being written: that one is now, so it stays last (the API
+        // dates it when it's saved).
+        messages: [...others, ...inTimeOrder([...page, ...kept.filter((m) => m.status !== "streaming")]), ...kept.filter((m) => m.status === "streaming")],
         threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
@@ -1093,6 +1152,9 @@ async function showCachedMessages(orgId: string, threadId: string) {
   shownFromCache.set(threadId, new Set(cached.map((m) => m.id)));
   set((st) => ({ ...st, messages: [...st.messages, ...cached.map((m) => ({ ...m, threadId }))] }));
 }
+
+/** Oldest first. The sort is stable, so messages from the same moment keep the order they had. */
+const inTimeOrder = (messages: Message[]) => messages.toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 
 /**
  * A message of this chat already in the store that the newly loaded page doesn't have. Kept: the
@@ -1239,6 +1301,7 @@ const chatActions = {
   openThread(threadId: string): () => void {
     if (isDemoMode() || !state.threads.some((t) => t.id === threadId)) return () => {};
     const orgId = state.org.id;
+    stopCheckingWhileAway(threadId); // its stream has it again
     const firstTime = !state.messages.some((m) => m.threadId === threadId);
     setThreadLoad(threadId, { status: "loading", hasOlder: state.threadLoads[threadId]?.hasOlder ?? false });
     // Opened for the first time since the page loaded: what this device kept, until the API answers.
@@ -1259,6 +1322,8 @@ const chatActions = {
     return () => {
       closed = true;
       stopFollowing();
+      // A bot still replying here: its reply still lands while you're elsewhere.
+      if (state.org.id === orgId) checkWhileAway(threadId);
       // With what arrived while it was open, for next time.
       if (state.threadLoads[threadId]?.status === "ready") cacheMessages(orgId, threadId);
     };
@@ -1436,6 +1501,8 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
       const newRuns = sent.runIds.filter((runId) => !st.runs.some((r) => r.id === runId)).map((runId) => ({ id: runId, threadId }));
       return { ...st, messages, runs: [...st.runs, ...newRuns] };
     });
+    // Sent, then off to another chat before the API answered: the reply still lands.
+    if (state.org.id === orgId) checkWhileAway(threadId);
   } catch (error) {
     const reason = failure(error).error;
     set((st) => ({

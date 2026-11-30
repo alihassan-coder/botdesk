@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actions, getStoreSnapshot as state, isDemoMode } from "./store";
+import { actions, getStoreSnapshot as state, isDemoMode, LEFT_CHAT_CHECK_MS } from "./store";
 
 /*
  * The store when NEXT_PUBLIC_API_URL is set: auth and the organization come from the API.
@@ -583,6 +583,82 @@ describe("chats on the API", () => {
     expect(state().runs).toEqual([]);
     expect(state().bots.find((b) => b.id === "b1")?.status).toBe("idle");
     expect(state().threads.find((t) => t.id === "t1")?.lastMessagePreview).toBe("On it.");
+  });
+
+  it("a reply that failed stays right after the message it answered when you come back to the chat", async () => {
+    let close = actions.openThread("t1");
+    await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));
+    const stream = FakeEventSource.last!;
+    stream.emit("run_started", { runId: "r1", data: { botId: "b1" } });
+    stream.emit("run_failed", { runId: "r1", data: { status: "failed", error: "The model couldn't reply." } });
+    stream.emit("message_saved", { data: { message: message("m3", "Try again", undefined, "2026-11-12T09:05:00Z") } });
+    stream.emit("message_saved", { runId: "r2", data: { message: message("m4", "Done!", scoutSays, "2026-11-12T09:05:10Z") } });
+    const live = state().messages.filter((m) => m.threadId === "t1").map((m) => m.id);
+    expect(live).toEqual(["m1", "m2", "typing-r1", "m3", "m4"]);
+
+    close();
+    // The failure isn't a saved message: only this page knows it. Coming back, the API's page has the rest.
+    routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = {
+      status: 200,
+      body: [message("m1", "Hi Scout"), message("m2", "Hello!", scoutSays), message("m3", "Try again", undefined, "2026-11-12T09:05:00Z"), message("m4", "Done!", scoutSays, "2026-11-12T09:05:10Z")],
+    };
+    close = actions.openThread("t1");
+    await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));
+    expect(state().messages.filter((m) => m.threadId === "t1").map((m) => m.id)).toEqual(live);
+    close();
+  });
+
+  describe("a reply that ends after you left its chat", () => {
+    const scoutBot = () => state().bots.find((b) => b.id === "b1");
+    const chat = () => state().threads.find((t) => t.id === "t1");
+
+    async function leaveWhileReplying() {
+      const close = actions.openThread("t1");
+      await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));
+      FakeEventSource.last!.emit("run_started", { runId: "r1", data: { botId: "b1" } });
+      expect(scoutBot()).toMatchObject({ status: "working", statusText: "Thinking…" });
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+      close(); // off to another chat: this one's stream closes
+    }
+
+    it("still lands: the bot is ready again and the chat shows the unread reply and its preview", async () => {
+      await leaveWhileReplying();
+      // Meanwhile on the API: Scout replied and its run ended.
+      routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [], lastEventId: 50, replayFrom: 50 } };
+      routes["GET /api/v1/orgs/o1/threads"] = {
+        status: 200,
+        body: [{ ...thread("t1", "b1"), lastMessageAt: "2026-11-12T09:00:20Z", lastMessagePreview: "On it.", unread: 1 }, thread("g1", null, "group"), thread("t2", "b2")],
+      };
+      await vi.advanceTimersByTimeAsync(LEFT_CHAT_CHECK_MS);
+      await vi.waitFor(() => expect(scoutBot()?.status).toBe("idle"));
+      expect(state().runs).toEqual([]);
+      expect(chat()).toMatchObject({ unread: 1, lastMessagePreview: "On it." });
+    });
+
+    it("keeps checking while it's still going, then stops once it ends", async () => {
+      await leaveWhileReplying();
+      routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [apiRun()], lastEventId: 45, replayFrom: 30 } };
+      await vi.advanceTimersByTimeAsync(LEFT_CHAT_CHECK_MS);
+      expect(scoutBot()?.status).toBe("working");
+
+      routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [], lastEventId: 50, replayFrom: 50 } };
+      await vi.advanceTimersByTimeAsync(LEFT_CHAT_CHECK_MS);
+      await vi.waitFor(() => expect(scoutBot()?.status).toBe("idle"));
+
+      const asked = calls.filter((c) => c.includes("/threads/t1/runs")).length;
+      await vi.advanceTimersByTimeAsync(LEFT_CHAT_CHECK_MS * 3);
+      expect(calls.filter((c) => c.includes("/threads/t1/runs")).length).toBe(asked);
+    });
+
+    it("coming back to the chat hands it back to its stream: no more checks", async () => {
+      await leaveWhileReplying();
+      routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [apiRun()], lastEventId: 45, replayFrom: 30 } };
+      actions.openThread("t1");
+      await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));
+      const asked = calls.filter((c) => c.includes("/threads/t1/runs")).length;
+      await vi.advanceTimersByTimeAsync(LEFT_CHAT_CHECK_MS * 3);
+      expect(calls.filter((c) => c.includes("/threads/t1/runs")).length).toBe(asked);
+    });
   });
 
   describe("unread counts", () => {

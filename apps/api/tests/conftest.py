@@ -40,6 +40,8 @@ from src.services.email_service import EmailMessage
 TEST_SETTINGS = Settings(
     environment="test",
     database_url="sqlite+aiosqlite://",
+    # Most tests try approvals on the demo's pretend tools; a real bot gets none (test_bindings.py).
+    demo_tools_by_default=True,
     allow_private_model_urls=True,
     files_dir=tempfile.mkdtemp(prefix="botdesk-files-"),
     # Bots' browsers: the installed Chrome (tests skip without one), test pages on 127.0.0.1.
@@ -164,7 +166,7 @@ async def _empty_database(url: str) -> None:
 
 
 def pg_settings(**changes: Any) -> Settings:
-    changes = {"files_dir": TEST_SETTINGS.files_dir, **changes}
+    changes = {"files_dir": TEST_SETTINGS.files_dir, "demo_tools_by_default": True, **changes}
     return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **changes)
 
 

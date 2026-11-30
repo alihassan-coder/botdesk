@@ -236,6 +236,69 @@ def test_run_errors_say_what_to_do() -> None:
     assert other == "The model couldn't reply: boom with [key]"
 
 
+class _Status(Exception):
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def test_the_errors_bots_hit_most_say_what_to_change() -> None:
+    # Real messages from providers (Groq, OpenAI, Anthropic, Gemini).
+    too_large = describe_model_error(
+        _Status(
+            413,
+            "Error code: 413 - Request too large for model `openai/gpt-oss-120b` "
+            "on tokens per minute (TPM): Limit 8000, Requested 63453",
+        )
+    )
+    assert too_large.startswith("This request is too big for the model")
+    assert "Tools tab" in too_large
+
+    too_many_tools = describe_model_error(_Status(400, "Error code: 400 - 'tools' : maximum number of items is 128"))
+    assert (
+        too_many_tools
+        == "This bot has more tools than the model accepts (128 at most). Switch some off in its Tools tab."
+    )
+
+    for long in (
+        "This model's maximum context length is 128000 tokens",
+        "prompt is too long: 230000 tokens > 200000 maximum",
+    ):
+        assert describe_model_error(_Status(400, long)).startswith(
+            "The chat and the bot's tools are longer than this model can read"
+        )
+
+    for down in (
+        _Status(503, "Service Unavailable"),
+        _Status(529, "Overloaded"),
+        _Status(500, "Internal server error"),
+    ):
+        assert describe_model_error(down) == "The model provider had a problem on its side. Try again in a moment."
+
+
+def test_openrouter_and_gemini_wordings_are_understood_too() -> None:
+    no_tool_endpoint = _Status(404, "No endpoints found that support tool use. Try disabling tools.")
+    assert (
+        describe_model_error(no_tool_endpoint)
+        == "This model can't use tools. Pick another model in the bot's settings."
+    )
+    gemini_too_long = _Status(
+        400, "The input token count (1048577) exceeds the maximum number of tokens allowed (1048576)."
+    )
+    assert describe_model_error(gemini_too_long).startswith(
+        "The chat and the bot's tools are longer than this model can read"
+    )
+
+
+def test_only_a_model_that_cant_use_tools_is_called_one() -> None:
+    # A tool's schema the provider didn't accept is not "this model can't use tools".
+    schema = describe_model_error(
+        _Status(400, "Invalid schema for function 'notion_search': tools[57] 'format' is not supported")
+    )
+    assert schema != "This model can't use tools. Pick another model in the bot's settings."
+    assert schema.startswith("The model couldn't reply:")
+
+
 # The cache
 
 

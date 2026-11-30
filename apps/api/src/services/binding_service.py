@@ -177,6 +177,17 @@ def on_by_default(plugin: PluginManifest) -> bool:
     return not isinstance(plugin.auth, OAuth2Auth)
 
 
+#: Plugins whose tools only pretend (the demo's send_email sends nothing). A new bot gets them only
+#: where pretend tools are wanted (DEMO_TOOLS_BY_DEFAULT, as in tests; the seed binds them itself); elsewhere
+#: someone switches them on in the bot's Tools tab, so a bot never says it did what it didn't.
+PRETEND_PLUGIN_IDS = frozenset({"demo"})
+
+
+def for_new_bots(plugins: Iterable[PluginManifest], *, with_pretend: bool) -> list[PluginManifest]:
+    """The loaded plugins a new bot may get switched on: without pretend ones unless `with_pretend`."""
+    return [plugin for plugin in plugins if with_pretend or plugin.id not in PRETEND_PLUGIN_IDS]
+
+
 def add_defaults(db: AsyncSession, bot: Bot, plugins: Iterable[PluginManifest]) -> None:
     """A new bot's bindings: every plugin `on_by_default`, switched on, with no connection yet
     (an API-key plugin's tools that need no key work at once)."""

@@ -85,7 +85,8 @@ async def test_hiring_a_template_makes_its_bot(gmail_server: httpx.AsyncClient) 
     assert bot["monthlyBudgetUsd"] == HIRED_BUDGET_USD
     tools = {p["pluginId"]: p for p in (await gmail_server.get(f"{org}/bots/{bot['id']}/tools")).json()["plugins"]}
     assert (tools["gmail"]["enabled"], tools["gmail"]["connectionId"]) == (True, None)
-    assert tools["demo"]["enabled"]  # every new bot's defaults stay
+    assert tools["files"]["enabled"] and tools["team"]["enabled"]  # every new bot's defaults stay
+    assert not tools["demo"]["enabled"]  # but not the demo's pretend tools (DEMO_TOOLS_BY_DEFAULT is off)
 
 
 async def test_chief_can_hand_off_once_hired(client: httpx.AsyncClient) -> None:

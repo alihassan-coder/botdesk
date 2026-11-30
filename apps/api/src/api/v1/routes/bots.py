@@ -27,7 +27,8 @@ async def create_bot(
 ) -> BotOut:
     """Hire a bot. Its @handle comes from its name. A `modelId` must name a connected provider.
     Only owners and admins may set a budget other than the default. It gets the loaded plugins
-    that don't sign in with OAuth as its Tools."""
+    that don't sign in with OAuth as its Tools, without the demo's pretend ones unless
+    DEMO_TOOLS_BY_DEFAULT."""
     bot = await bot_controller.create_bot(db, access, body, settings, runs.registry)
     _warm_price(background, runs, access, bot)
     return bot

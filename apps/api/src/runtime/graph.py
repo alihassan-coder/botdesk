@@ -472,10 +472,21 @@ class Streamed:
     output_chars: int = 0  # reply text and tool call arguments streamed so far
     complete: bool = False  # the stream ended normally
 
+    # (input, output) tokens: the largest count any chunk reported, None if none did. Not their sum:
+    # some providers (Gemini) repeat their running totals on every chunk, others send input first
+    # and output last; the largest is right for both.
+    reported: tuple[int, int] | None = None
+
     def add(self, chunk: AIMessageChunk) -> None:
         self.answer = chunk if self.answer is None else self.answer + chunk
         args = sum(len(call.get("args") or "") for call in chunk.tool_call_chunks)
         self.output_chars += len(chunk.text) + args
+        if usage := chunk.usage_metadata:
+            seen = self.reported or (0, 0)
+            self.reported = (
+                max(seen[0], int(usage.get("input_tokens", 0))),
+                max(seen[1], int(usage.get("output_tokens", 0))),
+            )
 
 
 @dataclass(frozen=True)
@@ -494,8 +505,7 @@ def usage_of(streamed: Streamed, prompt_chars: int) -> TokensUsed | None:
     - With nothing reported, a call that streamed something records an estimate: the prompt's
       characters / 4 in, the streamed characters / 4 out. One that streamed nothing records nothing.
     """
-    usage = streamed.answer.usage_metadata if streamed.answer is not None else None
-    reported = (int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))) if usage else None
+    reported = streamed.reported
     if streamed.complete:
         return TokensUsed(*reported) if reported else None
     guessed_output = math.ceil(streamed.output_chars / pricing.CHARS_PER_TOKEN)

@@ -11,6 +11,7 @@ signs in with OAuth (Gmail) is on with no account yet: its Tools tab asks for on
 import uuid
 from typing import cast
 
+from botdesk_plugin_sdk import PluginManifest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import NotFound
@@ -43,9 +44,15 @@ def find(template_id: str) -> TemplateOut:
 
 
 async def hire(
-    db: AsyncSession, *, org: Organization, created_by: uuid.UUID, template: TemplateOut, registry: ToolRegistry
+    db: AsyncSession,
+    *,
+    org: Organization,
+    created_by: uuid.UUID,
+    template: TemplateOut,
+    plugins: list[PluginManifest],
 ) -> Bot:
-    """The bot, with its Tools. The caller commits."""
+    """The bot, with its Tools: `plugins` are the loaded ones a new bot may get (see
+    binding_service.for_new_bots). The caller commits."""
     data = BotIn(
         name=template.name,
         role=template.role,
@@ -56,7 +63,6 @@ async def hire(
         security_level=strictest_level(template.security_level, cast(SecurityLevel, org.default_security_level)),
         monthly_budget_usd=HIRED_BUDGET_USD,
     )
-    plugins = registry.plugins()
     bot = await bot_service.create_bot(db, org=org, created_by=created_by, data=data, plugins=plugins)
     # Every new bot has the default ones already; the template's others (OAuth) are switched on too.
     extra = [p for p in plugins if p.id in template.plugins and not binding_service.on_by_default(p)]

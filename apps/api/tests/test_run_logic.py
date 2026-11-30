@@ -189,10 +189,25 @@ async def test_batches_merge_while_a_slow_write_is_in_flight() -> None:
     assert sent == ["a", "bcd"]  # in order, nothing lost, fewer writes
 
 
-async def test_a_failed_write_is_raised_when_the_sender_closes() -> None:
-    async def broken_send(text: str) -> None:
-        raise RuntimeError("database gone")
+async def test_a_failed_write_is_tried_again_once_then_skipped_and_the_reply_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The words stream for people watching; the saved reply has all of them anyway. A database
+    # hiccup mustn't throw away a reply the model was already paid for.
+    tries: list[str] = []
+    sent: list[str] = []
 
-    with pytest.raises(RuntimeError, match="database gone"):
-        async with BackgroundSender(broken_send) as sender:
-            sender.send("a")
+    async def flaky_send(text: str) -> None:
+        tries.append(text)
+        if text == "a":
+            raise RuntimeError("database hiccup")
+        sent.append(text)
+
+    async with BackgroundSender(flaky_send, retry_after=0) as sender:
+        sender.send("a")
+        await asyncio.sleep(0.01)
+        sender.send("b")
+
+    assert tries.count("a") == 2  # tried again once
+    assert sent == ["b"]  # then skipped; what came next still streams
+    assert "Couldn't save 1 streamed characters" in caplog.text  # and someone can see it happened

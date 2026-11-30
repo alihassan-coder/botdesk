@@ -1,5 +1,7 @@
 """Small pure pieces: handles, password hashing, settings."""
 
+import asyncio
+
 from src.core import security
 from src.core.config import Settings
 from src.core.handles import make_handle, slugify
@@ -21,6 +23,32 @@ def test_passwords_hash_and_verify() -> None:
     assert security.verify_password(hashed, "correct-horse")
     assert not security.verify_password(hashed, "wrong-horse")
     assert not security.verify_password("not-a-hash", "correct-horse")
+
+
+async def test_password_hashing_leaves_the_event_loop_free() -> None:
+    """Argon2 spends tens of milliseconds of CPU on purpose; the async versions spend them in a
+    worker thread, so other requests keep going meanwhile."""
+    ticks = 0
+    hashing = True
+
+    async def other_requests() -> None:
+        nonlocal ticks
+        while hashing:
+            await asyncio.sleep(0)
+            ticks += 1
+
+    others = asyncio.create_task(other_requests())
+    await asyncio.sleep(0)
+    hashed = await security.hash_password_async("correct-horse")
+    right = await security.verify_password_async(hashed, "correct-horse")
+    wrong = await security.verify_password_async(hashed, "wrong-horse")
+    await security.burn_password_check_async("correct-horse")
+    hashing = False
+    await others
+
+    assert (right, wrong) == (True, False)
+    assert not await security.verify_password_async("not-a-hash", "correct-horse")
+    assert ticks > 20  # a blocked loop would give the other task a turn or two at most
 
 
 def test_tokens_are_stored_as_hashes() -> None:

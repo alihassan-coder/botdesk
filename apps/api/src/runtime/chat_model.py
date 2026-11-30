@@ -15,6 +15,7 @@ streaming, tools, approvals) works offline and in tests. The stand-in is determi
 import asyncio
 import json
 import logging
+import re
 import shlex
 import time
 import uuid
@@ -366,10 +367,52 @@ def describe_model_error(error: Exception, *secrets: str) -> str:
     lowered = str(error).lower()
     if status in (401, 403) or "invalid api key" in lowered or "incorrect api key" in lowered:
         return "The model provider refused the API key. An owner or admin can replace it in Settings → Models & keys."
-    if "tool" in lowered and any(word in lowered for word in ("support", "not available", "not enabled")):
+    # Before rate limits: Groq's "too large" names its per-minute token limit.
+    if status == 413 or "request too large" in lowered:
+        return (
+            "This request is too big for the model: the bot's tools and the chat add up to more than the "
+            "provider takes at once. Switch off tools this bot doesn't need in its Tools tab, or pick a model "
+            "with a higher limit."
+        )
+    if "maximum number of items is 128" in lowered or "too many tools" in lowered:
+        return "This bot has more tools than the model accepts (128 at most). Switch some off in its Tools tab."
+    if any(phrase in lowered for phrase in _TOO_LONG) or _GEMINI_TOO_LONG.search(lowered):
+        return (
+            "The chat and the bot's tools are longer than this model can read. Switch off tools this bot doesn't need "
+            "in its Tools tab, or pick a model that reads more."
+        )
+    if any(phrase in lowered for phrase in _NO_TOOLS):
         return "This model can't use tools. Pick another model in the bot's settings."
     if status == 404 or "model_not_found" in lowered or "does not exist" in lowered:
         return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
     if status == 429:
         return "The model provider says we're over its rate limit or quota. Try again in a little while."
+    if isinstance(status, int) and status >= 500:  # 500 to 504, and Anthropic's 529 "overloaded"
+        return "The model provider had a problem on its side. Try again in a moment."
     return f"The model couldn't reply: {scrub(str(error), *secrets, *keys_in(error))}"
+
+
+# How providers say the prompt is longer than the model reads (OpenAI, Anthropic, Gemini, others).
+_TOO_LONG = (
+    "maximum context length",
+    "context_length_exceeded",
+    "context length exceeded",
+    "prompt is too long",
+    "input is too long",
+    "exceeds the context window",
+)
+# Gemini: "The input token count (1048577) exceeds the maximum number of tokens allowed".
+_GEMINI_TOO_LONG = re.compile(r"input token count \(\d+\) exceeds")
+# How they say the model can't call tools at all (not that one tool's schema was refused).
+_NO_TOOLS = (
+    "does not support tools",
+    "doesn't support tools",
+    "does not support tool use",
+    "does not support function calling",
+    "tool use is not supported",
+    "tools are not supported",
+    "tool calling is not supported",
+    "function calling is not enabled",
+    "tools is not available",
+    "support tool use",  # OpenRouter: "No endpoints found that support tool use"
+)

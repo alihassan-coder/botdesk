@@ -117,10 +117,12 @@ class Toolset:
 
 
 def resolve(registry: ToolRegistry, bindings: Iterable[BindingRow], scope: RunScope) -> Toolset:
-    """The toolset for a run in `scope` of a bot with these bindings."""
+    """The toolset for a run in `scope` of a bot with these bindings. Its tools are always in the
+    same order (by plugin, then as each plugin lists them), whatever order the bindings came in:
+    the tool list starts every prompt, and providers reuse (cache) a start that doesn't change."""
     tools: dict[str, RegisteredTool] = {}
     connections: dict[str, ConnectionRow] = {}
-    for binding in bindings:
+    for binding in sorted(bindings, key=lambda row: row.plugin_id):
         plugin = registry.plugin(binding.plugin_id)
         if plugin is None or not binding.enabled or not _fits_computer(plugin.id, scope.computer):
             continue

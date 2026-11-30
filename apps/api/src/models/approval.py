@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Boolean, ForeignKey, Index, String, Text
+from sqlalchemy import Boolean, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base, CreatedAtMixin, IdMixin
@@ -22,6 +22,16 @@ class Approval(IdMixin, CreatedAtMixin, Base):
     __table_args__ = (
         # The approvals inbox: an organization's pending approvals, newest first.
         Index("ix_approvals_org_id_status_created_at", "org_id", "status", "created_at"),
+        # The Approvals history: every status (or by bot or chat), newest first, a page at a time.
+        Index("ix_approvals_org_id_created_at", "org_id", "created_at"),
+        # The every-minute expiry check: pending approvals past `expires_at`. Only pending ones are
+        # in it, so it stays small however long the history grows.
+        Index(
+            "ix_approvals_pending_expires_at",
+            "expires_at",
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
     )
 
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))

@@ -17,6 +17,7 @@ from src.runtime.reporter import RunReporter
 from src.runtime.runner import RunManager
 from src.runtime.tool_pipeline import ACCOUNT_CHANGED, ExecuteDeps
 from src.services.tool_execution_service import RunRef
+from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.test_connections import Team, _run_tool, acme
 
 
@@ -43,6 +44,24 @@ async def test_a_new_bot_has_every_plugin_that_doesnt_sign_in_with_oauth(team: T
     assert demo["name"] == "Demo" and demo["description"]
     tool = next(t for t in demo["tools"] if t["name"] == "demo.send_email")
     assert set(tool) == {"name", "title", "description", "risk"} and tool["risk"] == "external-send"
+
+
+async def test_a_real_bot_gets_no_pretend_tools_unless_someone_switches_them_on() -> None:
+    # The demo's send_email sends nothing: a real bot that had it could say it emailed someone.
+    # (Tests switch pretend tools on for new bots with DEMO_TOOLS_BY_DEFAULT; the seed binds them itself.)
+    settings = TEST_SETTINGS.model_copy(update={"demo_tools_by_default": False})
+    async with api_client(settings, FakeProviders()) as (_, client):
+        me = await sign_up(client)
+        org = f"/api/v1/orgs/{me['organizations'][0]['id']}"
+        bot = (await client.post(f"{org}/bots", json={"name": "Writer"})).json()
+        plugins = {p["pluginId"]: p for p in (await client.get(f"{org}/bots/{bot['id']}/tools")).json()["plugins"]}
+        hired = (await client.post(f"{org}/templates/chief/hire")).json()
+        hired_tools = (await client.get(f"{org}/bots/{hired['id']}/tools")).json()["plugins"]
+        hired_plugins = {p["pluginId"]: p for p in hired_tools}
+
+    assert plugins["demo"]["enabled"] is False  # still there to switch on by hand
+    assert plugins["team"]["enabled"] is True and plugins["files"]["enabled"] is True
+    assert hired_plugins["demo"]["enabled"] is False
 
 
 async def test_each_app_says_about_how_many_tokens_its_tools_add_to_every_message(team: Team) -> None:

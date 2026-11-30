@@ -7,18 +7,24 @@ Every setting has a safe local default, so `pnpm dev:api` starts before you fill
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Who may create an account (SIGNUP_MODE); see `Settings.signup_mode`.
 SignUpMode = Literal["open", "invite-only", "closed"]
 
+# The largest voice note (voice_service.MAX_AUDIO_BYTES, the providers' own limit) and the room a
+# request needs around its largest upload; together they set the default REQUEST_MAX_MB.
+VOICE_NOTE_MAX_MB = 25
+REQUEST_HEADROOM_MB = 5
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # Only an explicit ENVIRONMENT=development or test relaxes the secret rules (see
-    # `relaxed_secrets`); left unset it reads as development but is treated like production.
+    # Only an explicit ENVIRONMENT=development or test relaxes production's rules (see
+    # `relaxed_secrets` and `is_production`); left unset it reads as development but is treated
+    # like production.
     environment: Literal["development", "test", "production"] = "development"
 
     # Postgres (Neon) in real use. The SQLite default lets the API start with no setup.
@@ -72,6 +78,9 @@ class Settings(BaseSettings):
     local_files: bool = True
     local_files_quota_mb: int = 5120
     file_max_mb: int = 25
+    # The largest request body the API reads, in MB; bigger ones get 413 before they're read. Empty =
+    # the largest upload (FILE_MAX_MB, or a voice note) plus room for the form around it.
+    request_max_mb: int | None = None
     # S3-compatible storage on a private address (MinIO on your own network): refused by default.
     allow_private_storage_urls: bool = False
 
@@ -111,6 +120,9 @@ class Settings(BaseSettings):
     # tools (notes, a fake outbox) so approvals can be tried with no outside account; "gmail"
     # connects Google accounts once the Google client below is set (`.env.example` lists both).
     plugins: str = "demo"
+    # Whether new bots get the demo's pretend tools switched on (its send_email sends nothing, so a
+    # real bot that had it could say it emailed someone). Off: they're there to switch on by hand.
+    demo_tools_by_default: bool = False
     tool_timeout_seconds: int = 30
     # An approval nobody answers in this time counts as "no" (approvals fail closed).
     approval_expiry_hours: int = 72
@@ -120,7 +132,8 @@ class Settings(BaseSettings):
     # server's key to organizations without one.
     memory_enabled: bool = False
 
-    # Comma-separated origins allowed to call the API with cookies (the web app).
+    # Comma-separated origins allowed to call the API with cookies (the web app). Never "*". A
+    # browser's POST, PUT, PATCH or DELETE from any other site is refused (CSRF).
     web_origins: str = "http://localhost:3000"
 
     # Where the web app lives; invite links point here.
@@ -159,9 +172,36 @@ class Settings(BaseSettings):
     email_from_name: str = "BotDesk"
     password_reset_minutes: int = 60
 
+    @field_validator("request_max_mb", mode="before")
+    @classmethod
+    def _empty_request_limit_is_the_default(cls, value: object) -> object:
+        """`REQUEST_MAX_MB=` (empty, as .env.example shows it) means the default, not an error."""
+        return None if value == "" else value
+
+    @field_validator("request_max_mb")
+    @classmethod
+    def _request_limit_is_positive(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError(
+                "REQUEST_MAX_MB must be at least 1 (or empty, for the default): 0 would refuse every upload."
+            )
+        return value
+
+    @field_validator("web_origins")
+    @classmethod
+    def _no_wildcard_origin(cls, value: str) -> str:
+        if "*" in (origin.strip() for origin in value.split(",")):
+            raise ValueError(
+                'WEB_ORIGINS can\'t be "*": the API accepts the session cookie, so every site could act '
+                "as whoever is signed in. List the web app's origins, comma-separated."
+            )
+        return value
+
     @property
     def is_production(self) -> bool:
-        return self.environment == "production"
+        """Production's behaviour (HTTPS-only cookies, no public API docs, no reset links in the
+        log) unless ENVIRONMENT was set to development or test on purpose: it fails closed."""
+        return not self.relaxed_secrets
 
     @property
     def relaxed_secrets(self) -> bool:
@@ -169,6 +209,13 @@ class Settings(BaseSettings):
         ENVIRONMENT defaults to development for everything else, but a server someone forgot to
         configure must not run with the public development SECRET_KEY: it fails closed."""
         return "environment" in self.model_fields_set and self.environment in ("development", "test")
+
+    @property
+    def max_request_bytes(self) -> int:
+        """REQUEST_MAX_MB, else the largest upload plus room for the multipart form around it."""
+        largest_upload_mb = max(self.file_max_mb, VOICE_NOTE_MAX_MB)
+        limit_mb = self.request_max_mb if self.request_max_mb is not None else largest_upload_mb + REQUEST_HEADROOM_MB
+        return limit_mb * 1024 * 1024
 
     @property
     def sends_real_email(self) -> bool:

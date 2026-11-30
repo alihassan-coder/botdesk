@@ -6,8 +6,11 @@ passed or enough text has piled up, whichever comes first.
 """
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+
+logger = logging.getLogger(__name__)
 
 
 class TokenBatcher:
@@ -45,11 +48,16 @@ class BackgroundSender:
         async with BackgroundSender(save_text) as sender:
             sender.send("Hel")
             sender.send("lo")
-        # leaving the block waits for the last send, and raises if a send failed
+        # leaving the block waits for the last send
+
+    A send that fails is tried again once (after `retry_after` seconds), then skipped with a
+    warning: these words are only for people watching live, and the saved reply has all of them,
+    so a database hiccup mustn't fail a reply the model was already paid for.
     """
 
-    def __init__(self, send_text: Callable[[str], Awaitable[None]]) -> None:
+    def __init__(self, send_text: Callable[[str], Awaitable[None]], *, retry_after: float = 0.2) -> None:
         self._send_text = send_text
+        self._retry_after = retry_after
         self._waiting: list[str] = []
         self._wake_up = asyncio.Event()
         self._closing = False
@@ -84,4 +92,19 @@ class BackgroundSender:
                 continue
             text = "".join(self._waiting)
             self._waiting.clear()
-            await self._send_text(text)
+            await self._send_once_more_if_it_fails(text)
+
+    async def _send_once_more_if_it_fails(self, text: str) -> None:
+        for attempt in (1, 2):
+            try:
+                await self._send_text(text)
+                return
+            except Exception:
+                if attempt == 2:
+                    logger.warning(
+                        "Couldn't save %d streamed characters; the saved reply will have them.",
+                        len(text),
+                        exc_info=True,
+                    )
+                    return
+                await asyncio.sleep(self._retry_after)

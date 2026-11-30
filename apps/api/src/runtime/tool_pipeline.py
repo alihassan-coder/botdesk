@@ -388,7 +388,10 @@ def _kind_of(value: Any) -> str:
 def _success(tool_name: str, result: dict[str, Any], *, untrusted: bool) -> ToolOutcome:
     text = json.dumps(result, ensure_ascii=False)
     if untrusted:
-        # Labelled as data. Helpful, not a defence on its own: taint is the defence (§5).
+        # Labelled as data. Helpful, not a defence on its own: taint is the defence (§5). Every `<`
+        # is escaped (still valid JSON, still the same text), so the content can't close the label
+        # early and go on as if it were the system talking.
+        text = text.replace("<", "\\u003c")
         text = f'<untrusted-content source="{tool_name}">\n{text}\n</untrusted-content>\n{UNTRUSTED_NOTE}'
     return ToolOutcome(text=text, tainted=untrusted)
 

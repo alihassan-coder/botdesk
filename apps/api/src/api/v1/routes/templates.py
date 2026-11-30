@@ -21,4 +21,4 @@ async def hire(template_id: str, access: OrgAccess, db: Db, runs: Runs) -> BotOu
     organization's default, whichever is stricter, with its plugins switched on in its Tools (one
     that signs in with OAuth waits for an account) and the instance's default model. Then open its
     DM with `POST /threads/dm`. 404 for a template that isn't in the catalogue."""
-    return await template_controller.hire(db, access, template_id, runs.registry)
+    return await template_controller.hire(db, access, template_id, runs.registry, runs.settings)

@@ -51,7 +51,7 @@ async def sign_up(
         name=name,
         email=email,
         handle=make_handle(name, taken_handles),
-        password_hash=security.hash_password(password),
+        password_hash=await security.hash_password_async(password),
     )
     db.add(user)
     await db.flush()
@@ -65,12 +65,12 @@ async def sign_up(
 async def sign_in(db: AsyncSession, *, email: str, password: str) -> User:
     user = await db.scalar(select(User).where(User.email == email.lower()))
     if user is None:
-        security.burn_password_check(password)
+        await security.burn_password_check_async(password)
         raise Unauthorized(WRONG_CREDENTIALS)
-    if not security.verify_password(user.password_hash, password):
+    if not await security.verify_password_async(user.password_hash, password):
         raise Unauthorized(WRONG_CREDENTIALS)
     if security.needs_rehash(user.password_hash):
-        user.password_hash = security.hash_password(password)
+        user.password_hash = await security.hash_password_async(password)
     return user
 
 
@@ -114,10 +114,10 @@ async def change_password(
     db: AsyncSession, user: User, *, current_password: str, new_password: str, keep_token: str | None
 ) -> None:
     """Check the current password, set the new one, and sign out every other device."""
-    if not security.verify_password(user.password_hash, current_password):
+    if not await security.verify_password_async(user.password_hash, current_password):
         # 400, not 401: the web app reads 401 as "your session ended" and signs you out.
         raise BadRequest("Your current password isn't right.")
-    user.password_hash = security.hash_password(new_password)
+    user.password_hash = await security.hash_password_async(new_password)
     other_sessions = delete(Session).where(Session.user_id == user.id)
     if keep_token:
         other_sessions = other_sessions.where(Session.token_hash != security.hash_token(keep_token))
@@ -168,5 +168,5 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> None
     user = await db.get(User, user_id) if user_id else None
     if user is None:
         raise BadRequest(RESET_LINK_INVALID)
-    user.password_hash = security.hash_password(password)
+    user.password_hash = await security.hash_password_async(password)
     await db.execute(delete(Session).where(Session.user_id == user.id))

@@ -7,6 +7,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from src.core.config import Settings
 from src.emails import invitation_email, password_reset_email
 from src.services import email_service
 from src.services.email_service import BREVO_URL, BrevoEmailSender, EmailMessage
@@ -87,3 +88,20 @@ async def test_a_failed_send_is_logged_not_raised(caplog: pytest.LogCaptureFixtu
 
     assert "Couldn't send email" in caplog.text
     assert "secret-key" not in caplog.text
+
+
+async def test_a_server_left_unconfigured_never_writes_reset_links_to_its_log(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No ENVIRONMENT and no Brevo key: the link carries a token that signs in as the person, so the
+    # log (often shipped elsewhere) gets the subject and the address only.
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    settings = Settings(secret_key=SecretStr("test-secret-key-of-32-characters-not-real-1234"), _env_file=None)
+    sender = email_service.build_email_sender(settings, httpx.AsyncClient())
+    message = EmailMessage(
+        to_email="sara@acme.dev", subject="Reset", html="", text="", link="https://app.example/reset/secret-token-1234"
+    )
+    with caplog.at_level(logging.WARNING):
+        await sender.send(message)
+    assert "sara@acme.dev" in caplog.text
+    assert "secret-token-1234" not in caplog.text

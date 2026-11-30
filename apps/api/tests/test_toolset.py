@@ -177,6 +177,16 @@ def test_a_connection_for_another_connector_is_never_used(registry: ToolRegistry
     assert _names(registry, bindings) == set()
 
 
+def test_tools_come_in_the_same_order_whatever_order_the_bindings_were_read_in(registry: ToolRegistry) -> None:
+    # The tool list starts every prompt: kept in one order, providers can reuse (cache) that start.
+    notes = BindingRow(plugin_id="notes", enabled=True, connection=None)
+    mail = BindingRow(plugin_id="mail", enabled=True, connection=None)
+    one = [tool.name for tool in resolve(registry, [notes, mail], ALIS_DM).tools()]
+    other = [tool.name for tool in resolve(registry, [mail, notes], ALIS_DM).tools()]
+    assert one == other
+    assert one[0].startswith("mail.")  # by plugin, alphabetically
+
+
 def test_the_toolset_finds_tools_by_full_or_model_name(registry: ToolRegistry) -> None:
     toolset = resolve(registry, [BindingRow(plugin_id="notes", enabled=True, connection=None)], ALIS_DM)
     assert toolset.get("notes.create") is registry.get("notes.create")

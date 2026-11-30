@@ -53,9 +53,8 @@ async def create_bot(
     if not _is_admin(access) and not 0 < body.monthly_budget_usd <= DEFAULT_BOT_BUDGET_USD:
         raise Forbidden(BUDGET_ADMINS_ONLY)
     await provider_service.require_usable_model(db, access.org.id, body.model_id, settings, member_id=access.user.id)
-    bot = await bot_service.create_bot(
-        db, org=access.org, created_by=access.user.id, data=body, plugins=registry.plugins()
-    )
+    plugins = binding_service.for_new_bots(registry.plugins(), with_pretend=settings.demo_tools_by_default)
+    bot = await bot_service.create_bot(db, org=access.org, created_by=access.user.id, data=body, plugins=plugins)
     await db.commit()
     return BotOut.model_validate(bot)
 

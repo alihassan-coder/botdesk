@@ -1,5 +1,8 @@
 import httpx
+import pytest
+from pydantic import SecretStr
 
+from src.core.config import Settings
 from tests.conftest import PASSWORD, TEST_SETTINGS, FakeProviders, api_client, sign_up, sql_statements
 
 AUTH = "/api/v1/auth"
@@ -23,6 +26,33 @@ async def test_the_session_cookie_is_http_only(client: httpx.AsyncClient) -> Non
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie
     assert "samesite=lax" in cookie
+    assert "secure" not in cookie  # ENVIRONMENT=test: plain http on a developer's machine
+
+
+async def test_an_unset_environment_runs_as_production(
+    monkeypatch: pytest.MonkeyPatch, providers: FakeProviders
+) -> None:
+    """A server someone forgot to give ENVIRONMENT gets production's HTTPS-only cookie and no
+    public API docs: only an explicit development or test relaxes them."""
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    settings = Settings(
+        database_url="sqlite+aiosqlite://",
+        files_dir=TEST_SETTINGS.files_dir,
+        secret_key=SecretStr("test-secret-key-of-32-characters-not-real-1234"),
+        _env_file=None,
+    )
+    async with api_client(settings, providers) as (_, client):
+        assert (await client.get("/api/openapi.json")).status_code == 404
+        assert (await client.get("/api/docs")).status_code == 404
+        response = await client.post(
+            f"{AUTH}/sign-up", json={"name": "Ali", "email": "ali@acme.dev", "password": PASSWORD}
+        )
+    assert response.status_code == 201, response.text
+    assert "secure" in response.headers["set-cookie"].lower()
+
+
+async def test_development_and_test_keep_the_api_docs(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/openapi.json")).status_code == 200
 
 
 async def test_signing_up_twice_with_one_email_is_refused(client: httpx.AsyncClient) -> None:

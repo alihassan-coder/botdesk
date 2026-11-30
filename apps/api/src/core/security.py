@@ -5,6 +5,7 @@
   database can't be used to sign in.
 """
 
+import asyncio
 import hashlib
 import secrets
 
@@ -31,6 +32,20 @@ def verify_password(password_hash: str, password: str) -> bool:
 def burn_password_check(password: str) -> None:
     """Spend the same time as a real check, for unknown emails."""
     verify_password(_DUMMY_HASH, password)
+
+
+# The same three in a worker thread, for async code: Argon2 spends tens of milliseconds of CPU on
+# purpose, which on the event loop would stall every other request meanwhile.
+async def hash_password_async(password: str) -> str:
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password_hash: str, password: str) -> bool:
+    return await asyncio.to_thread(verify_password, password_hash, password)
+
+
+async def burn_password_check_async(password: str) -> None:
+    await asyncio.to_thread(burn_password_check, password)
 
 
 def needs_rehash(password_hash: str) -> bool:

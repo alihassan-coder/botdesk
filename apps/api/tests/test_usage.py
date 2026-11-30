@@ -447,6 +447,30 @@ def test_a_finished_call_records_what_the_provider_reported() -> None:
     assert usage_of(_streamed(AIMessageChunk(content="Hi"), complete=True), 4_000) is None  # nothing reported
 
 
+def test_running_totals_repeated_on_every_chunk_are_counted_once() -> None:
+    # Gemini (through its OpenAI-compatible API) sends the whole prompt's count, and the output so
+    # far, with each chunk: adding them up counted the prompt once per chunk (~10x the real spend).
+    chunks = [
+        AIMessageChunk(
+            content="x", usage_metadata=UsageMetadata(input_tokens=100_000, output_tokens=n, total_tokens=100_000 + n)
+        )
+        for n in (10, 20, 30)
+    ]
+    assert usage_of(_streamed(*chunks, complete=True), 4_000) == TokensUsed(100_000, 30)
+
+
+def test_input_reported_first_and_output_at_the_end_are_both_kept() -> None:
+    # Anthropic: the input with the first chunk, the output with the last.
+    start = UsageMetadata(input_tokens=900, output_tokens=1, total_tokens=901)
+    end = UsageMetadata(input_tokens=0, output_tokens=250, total_tokens=250)
+    done = _streamed(
+        AIMessageChunk(content="", usage_metadata=start),
+        AIMessageChunk(content="ok", usage_metadata=end),
+        complete=True,
+    )
+    assert usage_of(done, 4_000) == TokensUsed(900, 250)
+
+
 def test_a_call_cut_short_records_an_estimate_of_what_it_streamed() -> None:
     cut = _streamed(AIMessageChunk(content="x" * 41), complete=False)
     assert usage_of(cut, 4_000) == TokensUsed(1_000, 11, estimated=True)

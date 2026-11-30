@@ -1,4 +1,4 @@
-import type { BrowserInput, ComputerInput, Delivery } from "../types";
+import type { BrowserInput, ComputerInput, Delivery, TracingInput } from "../types";
 import { apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
@@ -48,6 +48,7 @@ import {
   type ApiTemplate,
   type ApiThread,
   type ApiThreadRuns,
+  type ApiTracing,
   type ApiTranscription,
   type ApiVoice,
 } from "./types";
@@ -366,6 +367,14 @@ export const computerApi = {
   /** A click (screen pixels), text, a key or a scroll. */
   input: (orgId: string, botId: string, input: ComputerInput) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/computer/input`, { method: "POST", body: input }),
+};
+
+/** LangSmith tracing of bots' runs (ADR 0023). Any member reads it; owners and admins change it. */
+export const tracingApi = {
+  get: (orgId: string) => apiFetch<ApiTracing>(`/api/v1/orgs/${orgId}/tracing`),
+  /** A new key is checked live with LangSmith first (a 400 says why it didn't work); an empty `apiKey` keeps the saved one. */
+  save: (orgId: string, input: TracingInput) => apiFetch<ApiTracing>(`/api/v1/orgs/${orgId}/tracing`, { method: "PUT", body: input }),
+  remove: (orgId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/tracing`, { method: "DELETE" }),
 };
 
 /** Voice input (ADR 0021): the best speech model your keys reach (your own key first). Any member. */

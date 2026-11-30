@@ -401,6 +401,19 @@ export interface ApiBrowser {
 
 /* ---------- Cloud computers (ADR 0020) ---------- */
 
+/** GET/PUT /orgs/{id}/tracing (ADR 0023). provider null: not set up. Never the key. */
+export interface ApiTracing {
+  provider: "langsmith" | null;
+  keyHint: string | null;
+  region: "us" | "eu";
+  project: string;
+  workspaceId: string | null;
+  enabled: boolean;
+  hideContents: boolean;
+  checkedAt: string | null;
+  projectUrl: string | null;
+}
+
 /** GET /orgs/{id}/voice (ADR 0021): whether voice input works for you, and with which provider and model. */
 export interface ApiVoice {
   available: boolean;
@@ -565,6 +578,8 @@ export interface ApiBotTools {
     triggers?: { name: string; title: string; description: string; enabled: boolean; subscriberId: string | null; problem: string | null }[];
     /** MCP servers only (slice 7.4). */
     mcp?: { toolsWaiting: number; problem: string | null; orgAccount: boolean } | null;
+    /** About how many tokens its tools add to every model call. */
+    promptTokens?: number;
   }[];
 }
 

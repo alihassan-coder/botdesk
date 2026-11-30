@@ -32,7 +32,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
@@ -78,6 +78,7 @@ from src.services.file_tools import FileTools
 from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
+from src.services.tracing_service import Tracers
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +145,8 @@ class RunManager:
         # Bots' cloud computers at the organization's provider (ADR 0020). main.py points its
         # `transport` at the app's outbound network (tests: a fake Orgo).
         self.computers = Computers(sessionmaker, settings, vault)
+        # Each organization's LangSmith tracing, when it set it up (ADR 0023).
+        self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
         self.registry = registry or build_registry(
             settings.plugin_ids,
@@ -336,6 +339,7 @@ class RunManager:
         await asyncio.gather(*self._unstoppable, return_exceptions=True)
         if self.browsers is not None:
             await self.browsers.close()
+        self.tracing.flush()
 
     # The life of one run
 
@@ -479,8 +483,14 @@ class RunManager:
             # The time limit counts working time only: waiting for a person doesn't use it up.
             async with asyncio.timeout(ticket.max_seconds):
                 # "sync": each step is saved before the next starts, so a pause is always on disk.
+                config = {
+                    **self._config(ticket),
+                    **await self.tracing.config_for(
+                        org_id=ticket.org_id, bot_id=ticket.bot_id, thread_id=ticket.thread_id, run_id=ticket.id
+                    ),
+                }
                 result = await self._graph.ainvoke(
-                    graph_input, self._config(ticket), context=deps, durability="sync", version="v2"
+                    graph_input, cast(RunnableConfig, config), context=deps, durability="sync", version="v2"
                 )
         except RunStopped:
             return Outcome("cancelled")

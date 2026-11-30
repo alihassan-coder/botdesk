@@ -23,6 +23,7 @@ from src.api.v1.routes import (
     runs,
     templates,
     threads,
+    tracing,
     usage,
     voice,
 )
@@ -52,3 +53,4 @@ api_router.include_router(usage.router)
 api_router.include_router(mcp_servers.router)
 api_router.include_router(templates.router)
 api_router.include_router(voice.router)
+api_router.include_router(tracing.router)

@@ -452,6 +452,18 @@ Each key's choice comes from the provider's live model list and is cached 10 min
 call. 400 without a speech-capable key or for something that isn't audio; 503 with the provider's reason (key removed)
 when it fails.
 
+### LangSmith tracing
+
+`GET/PUT/DELETE /orgs/{id}/tracing` (ADR 0023): the organization's own LangSmith key (owners and admins change it),
+checked live with `GET /api/v1/sessions?limit=1` before it's saved and sealed by the vault; the region (US or EU, the
+only two addresses BotDesk calls), the project, an optional workspace ID, on/off, and Hide message contents. A new
+region needs the key again. While it's on, every stretch of a run is one trace: `RunManager._execute` adds the org's
+`LangChainTracer` (from `services/tracing_service.Tracers`, one cached LangSmith client per key and settings) to the
+graph's config, named "<bot> (BotDesk)", tagged `botdesk`, with the chat's id as `thread_id` in its metadata. Hide
+message contents sends traces with inputs and outputs hidden. Tracing never fails a run: settings that can't be read
+mean no tracer, and a trace that can't be sent is dropped by the client (logged without the key). Clients flush at
+shutdown.
+
 ### Member keys
 
 A member's own API key for a built-in provider, in one organization (`provider_credentials.user_id` set; the organization's keys have it empty). Settings → Models & keys → **My keys**. The rules:

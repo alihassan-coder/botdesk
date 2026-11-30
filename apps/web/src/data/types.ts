@@ -488,6 +488,8 @@ export interface BotToolPlugin {
   triggers?: BotTrigger[];
   /** An MCP server's extras (API mode only; null for other plugins). */
   mcp?: BotToolMcp | null;
+  /** About how many tokens its tools add to every message of a bot that has it on (API mode only). */
+  promptTokens?: number;
 }
 
 /** What a bot's Tools tab says about an MCP server besides the tools it offers (ADR 0012). */
@@ -807,6 +809,35 @@ export interface ComputerProvider {
   checkedAt?: ISODate;
   /** "key_refused": the provider stopped taking the key; it needs replacing. */
   status?: "ok" | "key_refused";
+}
+
+/** LangSmith tracing of the organization's bots' runs (ADR 0023). No `provider`: not set up. */
+export interface Tracing {
+  provider?: "langsmith";
+  keyHint?: string;
+  region: "us" | "eu";
+  project: string;
+  workspaceId?: string;
+  enabled: boolean;
+  hideContents: boolean;
+  checkedAt?: ISODate;
+  /** The project list in LangSmith's web app. */
+  projectUrl?: string;
+}
+
+export interface TracingLoad {
+  status: "loading" | "ready" | "error";
+  current?: Tracing;
+}
+
+/** What Settings → Models & keys sends. An empty `apiKey` keeps the saved key (not when the region changes). */
+export interface TracingInput {
+  apiKey: string;
+  region: "us" | "eu";
+  project: string;
+  workspaceId: string | null;
+  enabled: boolean;
+  hideContents: boolean;
 }
 
 /** While a bot is working (ADR 0022): "now", it reads your message at its next step; "queue", it answers after it finishes. */

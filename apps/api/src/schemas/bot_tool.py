@@ -40,6 +40,9 @@ class BotToolOut(ApiModel):
     enabled: bool  # false for a plugin the bot has no binding for
     connection_id: uuid.UUID | None
     tools: list[PluginToolOut]  # an MCP server whose tools all wait for a review has none
+    # About how many tokens its tools' definitions add to every model call of a bot that has it on:
+    # what makes a bot with many apps slow and costly.
+    prompt_tokens: int = 0
     triggers: list[BotTriggerOut] = Field(default_factory=list)
     mcp: BotToolMcpOut | None = None  # MCP servers only
 

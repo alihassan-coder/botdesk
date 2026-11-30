@@ -1051,9 +1051,20 @@ describe("approvals on the API", () => {
 
     routes["GET /api/v1/orgs/o1/approvals?status=pending"] = { status: 200, body: [approval({ id: "a2" })] };
     routes["GET /api/v1/orgs/o1/approvals/a1"] = { status: 200, body: decided("expired", { decidedBy: null }) };
-    await actions.refreshPendingApprovals();
+    await actions.refreshPendingApprovals({ force: true });
     expect(stored()?.status).toBe("expired");
     expect(state().approvals.filter((a) => a.status === "pending").map((a) => a.id)).toEqual(["a2"]);
+  });
+
+  it("checks asked for at once (the poll, a chat's events) share one request", async () => {
+    const asked = () => calls.filter((key) => key === "GET /api/v1/orgs/o1/approvals?status=pending").length;
+    const before = asked();
+    await Promise.all([actions.refreshPendingApprovals(), actions.refreshPendingApprovals(), actions.refreshPendingApprovals()]);
+    expect(asked()).toBe(before + 1);
+    await actions.refreshPendingApprovals(); // a moment later: still fresh
+    expect(asked()).toBe(before + 1);
+    await actions.refreshPendingApprovals({ force: true }); // an event says something changed
+    expect(asked()).toBe(before + 2);
   });
 
   it("opening a chat with a waiting approval shows its card and the bot waiting", async () => {

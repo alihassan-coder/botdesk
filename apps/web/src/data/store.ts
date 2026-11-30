@@ -32,17 +32,17 @@ import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-ceiling";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, templateApi, threadApi, usageApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
-import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns } from "./api/types";
+import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
-  AccountConnection, AccountConnectionList, Approval, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerInput, ComputerProviderLoad, Delivery, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, Approval, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
 } from "./types";
 
@@ -96,6 +96,7 @@ export type DecideResult =
 const isDemo = (s: Pick<State, "guest">) => apiBaseUrl() === "" || s.guest;
 export const isDemoMode = () => isDemo(state);
 
+const NO_TRACING: Tracing = { region: "us", project: "botdesk", enabled: false, hideContents: false };
 const VOICE_NEEDS_AN_ACCOUNT = "Voice works with an account: it uses your organization's OpenAI or Groq key.";
 
 interface State {
@@ -180,6 +181,8 @@ interface State {
   computers: Record<string, CloudComputerLoad>;
   /** Whether the composer's microphone works for you, and with which model (ADR 0021). */
   voice: VoiceLoad;
+  /** Settings → Models & keys: LangSmith tracing of the org's runs (ADR 0023). */
+  tracing: TracingLoad;
 }
 
 /** No usage yet (API mode, before the report arrives). Defined here: the seeds below run at import. */
@@ -237,6 +240,7 @@ function seed(): State {
     computers: {},
     // MOCK: voice is written down by a speech model on the API with your own key.
     voice: { status: "ready", current: { available: false, message: VOICE_NEEDS_AN_ACCOUNT } },
+    tracing: { status: "ready", current: NO_TRACING },
   };
 }
 
@@ -281,6 +285,7 @@ function apiSeed(): State {
     computerProvider: { status: "loading" },
     computers: {},
     voice: { status: "loading" },
+    tracing: { status: "loading" },
   };
 }
 
@@ -368,6 +373,31 @@ function startMockSession(user: User) {
 }
 
 /** The API's message when it has one; screens show it to people as is. */
+/*
+ * Reads that several parts of the app ask for at once (a page loading what the session just
+ * loaded, the approvals poll and a chat's events, React's development double effects) share one
+ * request: the same read asked for while it's on its way gets that request, and one that came back
+ * less than `freshMs` ago isn't asked again. A change clears it (`forgetLoad`), so what you just
+ * saved is always read again. Cleared when the org or the session changes.
+ */
+const loads = new Map<string, { promise: Promise<unknown>; doneAt: number | null }>();
+
+function loadOnce<T>(key: string, freshMs: number, run: () => Promise<T>): Promise<T> {
+  const hit = loads.get(key);
+  if (hit && (hit.doneAt === null || Date.now() - hit.doneAt < freshMs)) return hit.promise as Promise<T>;
+  const entry: { promise: Promise<T>; doneAt: number | null } = { promise: Promise.resolve(undefined as T), doneAt: null };
+  entry.promise = run().finally(() => {
+    entry.doneAt = Date.now();
+  });
+  loads.set(key, entry);
+  return entry.promise;
+}
+
+/** Forget shared reads whose key starts with `prefix` (all of them without one). */
+export function forgetLoad(prefix = ""): void {
+  for (const key of [...loads.keys()]) if (key.startsWith(prefix)) loads.delete(key);
+}
+
 function failure(error: unknown): { ok: false; error: string } {
   return { ok: false, error: error instanceof ApiError ? error.message : "Something went wrong. Try again." };
 }
@@ -448,7 +478,9 @@ function enterOrg(org: Membership) {
     computerProvider: { status: "loading" },
     computers: {},
     voice: { status: "loading" },
+    tracing: { status: "loading" },
   }));
+  forgetLoad();
   void loadOrgPeople(org);
   void loadBotsAndChats(org);
   void loadModelCatalog(org.id);
@@ -677,6 +709,7 @@ const authActions = {
     }
     signingOut = true; // no chat is saved to this device from now on (see cacheMessages)
     void messageCache.clear();
+    forgetLoad();
     try {
       // Signed out here even if the API can't be reached; the cookie expires on its own.
       await authApi.signOut().catch(() => {});
@@ -940,7 +973,7 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
   }
   if (event.kind === "run_finished" || event.kind === "run_failed") scheduleUsageRefresh(orgId);
   // Someone asked or decided: the sidebar count may be behind on other chats too.
-  if (event.kind === "approval_requested" || event.kind === "approval_decided") void approvalActions.refreshPendingApprovals();
+  if (event.kind === "approval_requested" || event.kind === "approval_decided") void approvalActions.refreshPendingApprovals({ force: true });
 }
 
 /* ---------- Unread counts ----------
@@ -1471,17 +1504,24 @@ const approvalActions = {
    * What's waiting now, for the sidebar count. One we thought was waiting but isn't in the list
    * any more was decided somewhere we weren't watching, so it's fetched again. API only.
    */
-  async refreshPendingApprovals(): Promise<void> {
+  async refreshPendingApprovals({ force = false }: { force?: boolean } = {}): Promise<void> {
     if (isDemoMode() || state.authStatus !== "signed-in") return;
     const orgId = state.org.id;
-    const pending = await approvalApi.list(orgId, { status: "pending" }).catch(() => null);
-    if (!pending) return;
-    const stillPending = new Set(pending.map((a) => a.id));
-    const settled = state.approvals.filter((a) => a.status === "pending" && !stillPending.has(a.id));
-    const refetched = await Promise.all(settled.map((a) => approvalApi.get(orgId, a.id).catch(() => null)));
-    putApprovals(orgId, [...pending, ...refetched.filter((a) => a !== null)].map(toApproval));
+    // The poll, a chat's events and React's dev double effects ask at once: one request serves them.
+    if (force) forgetLoad(`approvals:${orgId}`);
+    return loadOnce(`approvals:${orgId}`, 2_000, () => fetchPendingApprovals(orgId));
   },
 };
+
+/** The waiting approvals, and any we thought were waiting that were decided somewhere else. */
+async function fetchPendingApprovals(orgId: string): Promise<void> {
+  const pending = await approvalApi.list(orgId, { status: "pending" }).catch(() => null);
+  if (!pending) return;
+  const stillPending = new Set(pending.map((a) => a.id));
+  const settled = state.approvals.filter((a) => a.status === "pending" && !stillPending.has(a.id));
+  const refetched = await Promise.all(settled.map((a) => approvalApi.get(orgId, a.id).catch(() => null)));
+  putApprovals(orgId, [...pending, ...refetched.filter((a) => a !== null)].map(toApproval));
+}
 
 /** Adds or updates approvals, unless you switched org meanwhile. */
 function putApprovals(orgId: string, approvals: Approval[]) {
@@ -1540,8 +1580,22 @@ export interface ProviderKeyInput {
   noKey?: boolean;
 }
 
-/** The org's providers and every connected provider's models, fetched together. */
-async function loadModelCatalog(orgId: string, refresh = false) {
+/**
+ * The org's providers and every connected provider's models, fetched together. Shared with any
+ * other part of the app asking within a few seconds; `refresh` (and a key change) reads again.
+ */
+function loadModelCatalog(orgId: string, refresh = false): Promise<void> {
+  if (refresh) forgetLoad(`models:${orgId}`);
+  return loadOnce(`models:${orgId}`, 10_000, () => fetchModelCatalog(orgId, refresh));
+}
+
+/** After a key changed: read the catalog again, whatever was read a moment ago. */
+function reloadModelCatalog(orgId: string): Promise<void> {
+  forgetLoad(`models:${orgId}`);
+  return loadModelCatalog(orgId);
+}
+
+async function fetchModelCatalog(orgId: string, refresh: boolean) {
   set((st) => ({ ...st, modelsLoading: true }));
   const [providers, list] = await Promise.all([
     modelApi.providers(orgId).catch(() => null),
@@ -1628,7 +1682,7 @@ const modelActions = {
     } catch (error) {
       return failure(error);
     }
-    void loadModelCatalog(orgId);
+    void reloadModelCatalog(orgId);
     return { ok: true };
   },
 
@@ -1659,7 +1713,7 @@ const modelActions = {
       return failure(error);
     }
     forgetProviderKey(providerId); // at once; the reload below says whether a server key takes over
-    void loadModelCatalog(state.org.id);
+    void reloadModelCatalog(state.org.id);
     return { ok: true };
   },
 
@@ -1688,7 +1742,7 @@ const modelActions = {
       } catch (error) {
         return failure(error);
       }
-      void loadModelCatalog(orgId); // models only your key reaches show up for you too
+      void reloadModelCatalog(orgId); // models only your key reaches show up for you too
     }
     set((st) => (st.org.id === orgId ? { ...st, myKeys: withProvider(st.myKeys ?? [], saved) } : st));
     return { ok: true };
@@ -1719,7 +1773,7 @@ const modelActions = {
       } catch (error) {
         return failure(error);
       }
-      void loadModelCatalog(orgId);
+      void reloadModelCatalog(orgId);
     }
     set((st) => {
       if (st.org.id !== orgId) return st;
@@ -2440,6 +2494,65 @@ async function loadMemoryStatus(): Promise<void> {
   });
 }
 
+/* ---------- LangSmith tracing (Settings → Models & keys, ADR 0023) ----------
+ * The org's own LangSmith key, sent once: the store keeps only its last 4 characters.
+ * MOCK: a key "works" unless it starts with "bad".
+ */
+
+function toTracing(api: ApiTracing): Tracing {
+  return {
+    provider: api.provider ?? undefined, keyHint: api.keyHint ?? undefined, region: api.region, project: api.project,
+    workspaceId: api.workspaceId ?? undefined, enabled: api.enabled, hideContents: api.hideContents,
+    checkedAt: api.checkedAt ?? undefined, projectUrl: api.projectUrl ?? undefined,
+  };
+}
+
+const tracingActions = {
+  async loadTracing(): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    const loaded = await tracingApi.get(orgId).catch(() => null);
+    set((st) => {
+      if (st.org.id !== orgId) return st;
+      return { ...st, tracing: loaded ? { status: "ready", current: toTracing(loaded) } : { ...st.tracing, status: "error" } };
+    });
+  },
+
+  /** Owners and admins. A new key is checked live with LangSmith first. */
+  async saveTracing(input: TracingInput): Promise<ActionResult> {
+    const apiKey = input.apiKey.trim();
+    if (isDemoMode()) {
+      if (apiKey.startsWith("bad")) return { ok: false, error: "LangSmith didn't accept that key." };
+      const keyHint = apiKey ? apiKey.slice(-4) : state.tracing.current?.keyHint;
+      const current: Tracing = { ...input, provider: "langsmith", apiKey: undefined, keyHint, workspaceId: input.workspaceId ?? undefined, checkedAt: now() } as Tracing;
+      set((st) => ({ ...st, tracing: { status: "ready", current } }));
+      return { ok: true };
+    }
+    const orgId = state.org.id;
+    try {
+      const saved = toTracing(await tracingApi.save(orgId, { ...input, apiKey }));
+      set((st) => (st.org.id === orgId ? { ...st, tracing: { status: "ready", current: saved } } : st));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: forget the key; nothing more is traced. */
+  async removeTracing(): Promise<ActionResult> {
+    if (!isDemoMode()) {
+      const orgId = state.org.id;
+      try {
+        await tracingApi.remove(orgId);
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => ({ ...st, tracing: { status: "ready", current: NO_TRACING } }));
+    return { ok: true };
+  },
+};
+
 /* ---------- The memory key (Settings → Memory) ----------
  * An OpenAI or Gemini key the org's memory uses instead of the server's. Sent once and never kept:
  * the store holds only its last 4 characters. MOCK: a key "works" unless it starts with "bad".
@@ -2505,6 +2618,7 @@ export const actions = {
   ...browserActions,
   ...computerActions,
   ...voiceActions,
+  ...tracingActions,
   ...memoryKeyActions,
 
   /**
@@ -3464,6 +3578,8 @@ export const useMemoryList = (botId?: string) =>
 /** Whether bots can remember here (null while the API is asked). */
 export const useMemoryStatus = () => useStore(useCallback((s: State) => s.memoryStatus, []));
 /** The org's memory key (Settings → Memory). */
+/** LangSmith tracing (Settings → Models & keys); `actions.loadTracing` fills it. */
+export const useTracing = () => useStore(useCallback((s: State) => s.tracing, []));
 export const useMemoryKey = () => useStore(useCallback((s: State) => s.memoryKey, []));
 /** Where the org keeps bots' files (Settings → Computers). */
 export const useFileStorage = () => useStore(useCallback((s: State) => s.storage, []));

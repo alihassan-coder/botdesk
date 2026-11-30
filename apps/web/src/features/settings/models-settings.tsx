@@ -8,6 +8,7 @@ import { AddKeyDialog } from "./add-key-dialog";
 import { ModelList } from "./model-list";
 import { MyKeys } from "./my-keys";
 import { ProviderCard } from "./provider-card";
+import { TracingCard } from "./tracing-card";
 import { SettingsSection } from "./settings-shell";
 
 /**
@@ -49,6 +50,13 @@ export function ModelsSettings() {
 
       <SettingsSection title="Models" description="What bots can pick from right now, straight from each provider. Prices are per million tokens, in and out.">
         <ModelList />
+      </SettingsSection>
+
+      <SettingsSection
+        title="Tracing"
+        description="Send every bot run's steps to LangSmith with your organization's own key, to see what happened and why. Off until you set it up."
+      >
+        <TracingCard />
       </SettingsSection>
     </div>
   );

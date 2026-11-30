@@ -9,8 +9,11 @@ owners, admins and the bot's creator; the organization's by owners and admins. L
 connection as it is is never refused. Callers own the transaction.
 """
 
+import json
+import math
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from typing import Any
 
 from botdesk_plugin_sdk import OAuth2Auth, PluginManifest
 from sqlalchemy import select
@@ -21,7 +24,7 @@ from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Bot, BotTool, Connection, Run, Thread, TriggerSubscription
 from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.computer import COMPUTER_PLUGIN_ID
-from src.plugins.registry import ToolRegistry
+from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.schemas.bot_tool import BotToolChange, BotToolMcpOut, BotToolOut, BotToolsOut, BotTriggerOut
 from src.schemas.plugin import PluginToolOut
 from src.services import connection_service
@@ -131,7 +134,14 @@ def _plugin_out(
         ],
         triggers=triggers,
         mcp=_mcp_out(mcp),
+        prompt_tokens=sum(definition_tokens(RegisteredTool(plugin.id, tool).for_model()) for tool in plugin.tools),
     )
+
+
+def definition_tokens(definition: dict[str, Any]) -> int:
+    """About how many tokens a tool's definition takes in a model call: a token is roughly 4
+    characters of its JSON (models' own counts differ a little; this is for comparing apps)."""
+    return math.ceil(len(json.dumps(definition, separators=(",", ":"), ensure_ascii=False)) / 4)
 
 
 async def run_bindings(

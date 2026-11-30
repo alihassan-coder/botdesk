@@ -2,6 +2,7 @@
 choose which connection (ADR 0010 §3), the audit lines, new bots' defaults, and the approval rule
 for calls through a member's own connection."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -42,6 +43,18 @@ async def test_a_new_bot_has_every_plugin_that_doesnt_sign_in_with_oauth(team: T
     assert demo["name"] == "Demo" and demo["description"]
     tool = next(t for t in demo["tools"] if t["name"] == "demo.send_email")
     assert set(tool) == {"name", "title", "description", "risk"} and tool["risk"] == "external-send"
+
+
+async def test_each_app_says_about_how_many_tokens_its_tools_add_to_every_message(team: Team) -> None:
+    """What makes a bot with many apps slow: every model call carries every tool's definition."""
+    plugins = await _tools(team)
+    demo, team_tools = plugins["demo"], plugins["team"]
+    assert demo["promptTokens"] > team_tools["promptTokens"] > 0  # 7 tools weigh more than 1
+    # About 4 characters a token, of the definitions the model gets.
+    registry = team.app.state.runs.registry
+    definitions = [registry.get(t["name"]).for_model() for t in demo["tools"]]
+    characters = sum(len(json.dumps(d, separators=(",", ":"))) for d in definitions)
+    assert abs(demo["promptTokens"] - characters / 4) <= len(definitions)
 
 
 async def _handler(_args: NoArgs, _ctx: ToolContext) -> dict[str, str]:

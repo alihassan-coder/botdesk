@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Activity, ExternalLink, Plus } from "lucide-react";
+import { ExternalLink, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -15,6 +15,7 @@ import { TimeAgo } from "@/components/time-ago";
 import { actions, useAuthStatus, useCurrentUser, useOrg, useTracing } from "@/data/store";
 import type { Tracing, TracingInput } from "@/data/types";
 import { maskedKey } from "@/lib/models";
+import { BrandIcon, LANGSMITH_MARK } from "./provider-icon";
 import { ProviderOption } from "./provider-option";
 import { SecretField } from "./secret-field";
 import { TextField } from "./text-field";
@@ -79,9 +80,7 @@ export function TracingCard() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start gap-3 rounded-2xl border p-4">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground" aria-hidden>
-          <Activity className="size-4" />
-        </span>
+        <BrandIcon mark={LANGSMITH_MARK} />
         <div className="min-w-0 flex-1 basis-48">
           {configured ? (
             <>

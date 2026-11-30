@@ -2826,7 +2826,12 @@ export const actions = {
     try {
       const saved = toBot(await botApi.update(state.org.id, botId, toApiBot(patch)));
       set((st) => {
-        const bots = st.bots.map((b) => (b.id === botId ? { ...saved, status: b.status, statusText: b.statusText } : b));
+        // The saved bot comes without what it spent this month (that's the usage report's): keep it.
+        const bots = st.bots.map((b) =>
+          b.id === botId
+            ? { ...saved, status: b.status, statusText: b.statusText, spentThisMonthUsd: st.spentByBot[botId] ?? b.spentThisMonthUsd }
+            : b,
+        );
         return { ...st, bots, threads: st.threads.map((t) => withBotName(t, bots)) };
       });
       return { ok: true };

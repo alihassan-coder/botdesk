@@ -72,5 +72,7 @@ describe("Settings → Models & keys: LangSmith tracing, on the API", () => {
     expect(screen.queryByRole("button", { name: "Change" })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and admins can change tracing.")).toBeInTheDocument();
+    // LangSmith's own logo, on the same tile as the model providers' logos.
+    expect(document.querySelector('[data-logo="brand"] path')?.getAttribute("d")).toMatch(/^M14\.09 15\.207/);
   });
 });

@@ -80,6 +80,19 @@ describe("Usage & budgets on the API", () => {
     expect(state().bots[0].spentThisMonthUsd).toBe(39);
   });
 
+  it("editing a bot keeps what it spent this month (the saved bot doesn't carry it)", async () => {
+    expect(state().bots[0].spentThisMonthUsd).toBe(33.5);
+    routes["PATCH /api/v1/orgs/o1/bots/b1"] = {
+      status: 200,
+      body: {
+        id: "b1", name: "Scout", handle: "scout", role: "Research", description: "", instructions: "", avatarColor: "sky",
+        modelId: "", securityLevel: "ask-before-acting", monthlyBudgetUsd: 60, status: "idle", createdAt: "2026-11-12T08:00:00Z",
+      },
+    };
+    await expect(actions.editBot("b1", { monthlyBudgetUsd: 60 })).resolves.toEqual({ ok: true });
+    expect(state().bots[0]).toMatchObject({ monthlyBudgetUsd: 60, spentThisMonthUsd: 33.5 });
+  });
+
   it("a report that fails to load keeps what was there", async () => {
     routes["GET /api/v1/orgs/o1/usage?days=14"] = { status: 500, body: { detail: "Oops" } };
     await actions.loadUsage();

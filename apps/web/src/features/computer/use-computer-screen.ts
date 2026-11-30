@@ -52,6 +52,8 @@ export function useComputerScreen(botId: string, running: boolean) {
       if (!alive) return;
       if (result.ok) {
         const url = URL.createObjectURL(result.picture);
+        await decoded(url);
+        if (!alive) return URL.revokeObjectURL(url);
         if (shown) URL.revokeObjectURL(shown);
         shown = url;
         setSrc(url);
@@ -98,4 +100,15 @@ export function useComputerScreen(botId: string, running: boolean) {
 
   const soon = useCallback(() => soonRef.current(), []);
   return { src, problem, soon };
+}
+
+/**
+ * Waits until a picture is decoded, so swapping it in paints at once: the old frame stays up meanwhile
+ * instead of a blank or half-drawn one. A picture that can't be decoded is still swapped in (the
+ * browser shows what it can), and so is one where decode() isn't there to ask.
+ */
+async function decoded(url: string): Promise<void> {
+  const img = new Image();
+  img.src = url;
+  if (typeof img.decode === "function") await img.decode().catch(() => {});
 }

@@ -36,6 +36,10 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 };
 Element.prototype.scrollIntoView ??= vi.fn();
+// The terminal scrolls itself to its end; here that just moves scrollTop, so tests can see it.
+Element.prototype.scrollTo ??= function (this: Element, options?: ScrollToOptions | number) {
+  if (typeof options === "object" && options.top !== undefined) this.scrollTop = options.top;
+} as Element["scrollTo"];
 // Radix Select asks about pointer capture when it opens.
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= vi.fn();

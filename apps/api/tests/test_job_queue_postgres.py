@@ -5,25 +5,26 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from src.controllers import thread_controller
 from src.core.database import create_engine, create_sessionmaker, utcnow
 from src.core.secrets import build_secret_box
 from src.jobs.background import background
 from src.jobs.postgres import ProcrastinateQueue
-from src.jobs.queue import JobEnv
+from src.jobs.queue import Job, JobEnv
 from src.jobs.tasks import JOBS, expire_approvals
 from src.main import create_app
-from src.models import Approval, Run, ToolExecution
+from src.models import Approval, Run, ToolExecution, User
 from src.runtime.memory import NoMemory
 from src.runtime.runner import RunManager
-from tests.conftest import TEST_DATABASE_URL, Postgres, _client_for, _empty_database, pg_settings
+from tests.conftest import TEST_DATABASE_URL, Postgres, _client_for, _empty_database, pg_settings, sign_up
 from tests.test_approvals_postgres import SEND, _chat, _paused_on_approval
 from tests.test_runs_postgres import ScriptedModel, _bot_chat, _events, _send, _wait_for_status, use_model
 
@@ -61,6 +62,26 @@ async def test_runs_in_one_chat_take_turns_through_the_queue(pg: Postgres) -> No
     assert one["status"] == two["status"] == "succeeded"
     started, finished = datetime.fromisoformat(two["startedAt"]), datetime.fromisoformat(one["finishedAt"])
     assert started >= finished  # never side by side
+
+
+async def test_a_refused_duplicate_job_keeps_the_rest_of_its_transaction(pg: Postgres) -> None:
+    queue = pg.runs.queue
+    assert isinstance(queue, ProcrastinateQueue)
+    await sign_up(pg.client, name="Ali Hassan")
+    later = utcnow() + timedelta(hours=1)  # waits ("todo") for the whole test; no worker takes it
+    job = Job("work", {"name": "first"}, queueing_lock="key:1", run_at=later)
+    await queue.defer(job)
+
+    async with pg.runs.sessionmaker() as db:
+        await db.execute(update(User).values(name="Sara Khan"))
+        await queue.defer(replace(job, args={"name": "second"}), db=db)  # refused: one already waits
+        await db.execute(update(User).values(email="sara@acme.dev"))  # the transaction still works
+        await db.commit()
+
+    async with pg.runs.sessionmaker() as db:
+        assert (await db.execute(select(User.name, User.email))).one() == ("Sara Khan", "sara@acme.dev")
+        waiting = await db.scalars(text("SELECT args->>'name' FROM procrastinate_jobs WHERE queueing_lock = 'key:1'"))
+        assert list(waiting) == ["first"]
 
 
 async def test_a_run_interrupted_by_a_restart_carries_on_after_it(empty: None) -> None:

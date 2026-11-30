@@ -62,6 +62,12 @@ class _PutBackAfterShutdown(BaseRetryStrategy):
         return None
 
 
+async def _driver_connection(db: AsyncSession) -> Any:
+    """The psycopg connection under `db`'s current transaction (or savepoint), for procrastinate."""
+    connection = await (await db.connection()).get_raw_connection()
+    return connection.driver_connection
+
+
 def queue_pool_factory(idle_check: IdleCheck) -> Any:
     """procrastinate builds its own pool and checks *every* connection before use; this one checks
     only connections that sat idle (`IdleCheck`) and recycles them before Neon's 5 minutes."""
@@ -118,14 +124,18 @@ class ProcrastinateQueue:
             with contextlib.suppress(procrastinate_errors.AlreadyEnqueued):
                 await self.app.configure_task(job.task, **options).defer_async(**job.args)
             return
-        connection = await (await db.connection()).get_raw_connection()
-        options["connection"] = connection.driver_connection
         if job.queueing_lock is None:
+            options["connection"] = await _driver_connection(db)
             await self.app.configure_task(job.task, **options).defer_async(**job.args)
             return
         # A refused duplicate must not spoil the caller's transaction: try it in a savepoint.
+        # SQLAlchemy sends the SAVEPOINT only when the session hands out a connection inside the
+        # block, and procrastinate writes on the driver connection behind SQLAlchemy's back, so
+        # the connection is taken in here. (Taken before, there was no savepoint: the failed
+        # insert aborted the whole transaction, and the caller's COMMIT silently rolled it back.)
         with contextlib.suppress(procrastinate_errors.AlreadyEnqueued):
             async with db.begin_nested():
+                options["connection"] = await _driver_connection(db)
                 await self.app.configure_task(job.task, **options).defer_async(**job.args)
 
     async def abort(self, queueing_lock: str) -> None:

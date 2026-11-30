@@ -1,13 +1,20 @@
 """Messages while a bot is working (ADR 0022), on real Postgres: "send now" reaches the working run
 at its next step; "queue" waits its turn; only the run's own requester can steer it."""
 
+import uuid
+from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 
+from src.core.database import utcnow
+from src.jobs.queue import run_key
 from src.models import Run
+from src.runtime.runner import run_job
+from src.services import run_service
 from src.services.run_service import READ_WHILE_WORKING
 from tests.conftest import Postgres
 from tests.test_approvals_postgres import ScriptedToolModel, _chat
@@ -143,3 +150,39 @@ async def test_a_message_taken_by_a_step_that_fails_is_answered_by_its_own_run(p
     assert runs[first["runIds"][0]].status == "failed"  # the step that took the message failed
     given_back = runs[later["runIds"][0]]
     assert (given_back.status, given_back.taken_by_run_id) == ("succeeded", None)  # so it was answered itself
+
+
+async def test_giving_back_a_run_whose_old_job_still_waits_undoes_nothing(pg: Postgres) -> None:
+    """A taken run's old job can still be waiting (its retry for its chat's turn), so the job that
+    gives it back is refused as a duplicate. Done in the same transaction as the give-back (as
+    `_give_back` once did), the refusal neither undoes the runs being queued again nor stops the
+    next run's job."""
+    pg.runs.enabled = False
+    _org, thread = await _chat(pg.client)
+    thread_id = uuid.UUID(thread.rsplit("/", 1)[1])
+    working = uuid.UUID((await _post(pg, thread, "Hello"))["runIds"][0])
+    taken = [await _post(pg, thread, text, delivery="now") for text in ("And this", "And that")]
+    still_waiting, without_job = (uuid.UUID(message["runIds"][0]) for message in taken)
+    async with pg.runs.sessionmaker() as db:  # the working run took both messages
+        await db.execute(
+            update(Run)
+            .where(Run.id.in_([still_waiting, without_job]))
+            .values(status="cancelled", error=READ_WHILE_WORKING, taken_by_run_id=working)
+        )
+        await db.commit()
+    # Its earlier job (the chat's first in line, so the worker takes none of this chat's jobs).
+    await pg.runs.queue.defer(replace(run_job(still_waiting, thread_id), run_at=utcnow() + timedelta(hours=1)))
+
+    pg.runs.enabled = True
+    async with pg.runs.sessionmaker() as db:
+        given_back = await run_service.give_back(db, working, [uuid.UUID(message["id"]) for message in taken])
+        await pg.runs.start(db, given_back)
+        await db.commit()
+
+    runs = await _runs(pg)
+    for run_id in (still_waiting, without_job):
+        assert (runs[str(run_id)].status, runs[str(run_id)].taken_by_run_id) == ("queued", None)
+    async with pg.runs.sessionmaker() as db:
+        keys = await db.scalars(text("SELECT queueing_lock FROM procrastinate_jobs WHERE queueing_lock LIKE 'run:%'"))
+        jobs = sorted(key for key in keys if key != run_key(working))
+    assert jobs == sorted([run_key(still_waiting), run_key(without_job)])  # one job each

@@ -1,9 +1,11 @@
-import { createElement, type ComponentProps, type JSX } from "react";
+import { createElement, memo, useMemo, type ComponentProps, type JSX } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "@/components/ui/code-block";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
+import { closeIncomplete, splitBlocks } from "@/lib/markdown-blocks";
 import { remarkMentions } from "@/lib/remark-mentions";
+import { cn } from "@/lib/utils";
 
 const REMARK_PLUGINS = [remarkGfm, remarkMentions];
 
@@ -90,13 +92,26 @@ const COMPONENTS: Components = {
 /**
  * A bot's reply as formatted markdown (GitHub flavour: tables, task lists, strikethrough).
  * Raw HTML in the text is never rendered, and react-markdown drops unsafe link targets (`javascript:`).
+ *
+ * Rendered block by block, each memoised: while a reply streams in, only its last block changes,
+ * so only that one is parsed again each frame. `streaming`: that last block is still being written,
+ * so its half-written markdown is hidden (see closeIncomplete) and a cursor follows its words.
  */
-export function MarkdownText({ text }: { text: string }) {
+export function MarkdownText({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const blocks = useMemo(() => splitBlocks(text), [text]);
   return (
-    <div className="flex min-w-0 flex-col gap-2.5">
-      <Markdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
-        {text}
-      </Markdown>
+    <div className={cn("flex min-w-0 flex-col gap-2.5", streaming && "streaming-caret")}>
+      {blocks.map((block, i) => (
+        <MarkdownBlock key={i} text={streaming && i === blocks.length - 1 ? closeIncomplete(block) : block} />
+      ))}
     </div>
   );
 }
+
+const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
+  return (
+    <Markdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
+      {text}
+    </Markdown>
+  );
+});

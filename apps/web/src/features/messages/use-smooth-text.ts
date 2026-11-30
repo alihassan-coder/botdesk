@@ -1,42 +1,47 @@
 import { useEffect, useRef, useState } from "react";
 import { prefersReducedMotion } from "@/lib/scroll";
+import { arrive, finish, startReveal, step, visibleText, type Reveal } from "@/lib/stream-reveal";
 
 /**
- * How many more characters to show this frame: an eighth of what's waiting (at least one), so a
- * burst of words eases in over about a quarter of a second and a long backlog catches up fast.
+ * A streaming reply's text, revealed at the pace it arrives instead of in the clumps it lands in
+ * (see lib/stream-reveal), ending at whole words. When the reply completes mid-reveal, the rest
+ * glides in. `revealing`: words are still coming (the reply streams, or its reveal is catching up).
+ *
+ * A reply that mounts complete shows whole at once; one that mounts streaming reveals from the
+ * start. With reduced motion, text shows as it arrives.
  */
-export function revealStep(waiting: number): number {
-  return waiting <= 0 ? 0 : Math.max(1, Math.ceil(waiting / 8));
-}
-
-/**
- * A streaming reply's text, revealed smoothly instead of in the bursts it arrives in. Once the
- * reply is complete (or with reduced motion) the whole text shows at once. Never shows text that
- * isn't there: when the text is replaced (say, the saved reply), it starts from what fits.
- */
-export function useSmoothText(text: string, streaming: boolean): string {
-  const [shown, setShown] = useState(text.length);
-  const target = useRef(text.length);
-  const animate = streaming && !prefersReducedMotion();
+export function useSmoothText(text: string, streaming: boolean): { text: string; revealing: boolean } {
+  const reduced = prefersReducedMotion();
+  const [shown, setShown] = useState(() => (streaming ? 0 : text.length));
+  const reveal = useRef<Reveal | null>(null);
+  const frame = useRef(0);
 
   useEffect(() => {
-    target.current = text.length;
-  }, [text.length]);
-
-  useEffect(() => {
-    if (!animate) return;
-    let frame = 0;
+    if (reduced) return;
+    const now = performance.now();
+    let next = arrive(reveal.current ?? startReveal(streaming ? 0 : text.length), text.length, now);
+    if (!streaming) next = finish(next, now);
+    reveal.current = next;
+    if (next.caughtUp || frame.current) return;
     const tick = () => {
-      setShown((current) => {
-        const at = Math.min(current, target.current);
-        return at + revealStep(target.current - at);
-      });
-      frame = requestAnimationFrame(tick);
+      const moved = step(reveal.current!, performance.now());
+      reveal.current = moved;
+      setShown(moved.shown);
+      frame.current = moved.caughtUp ? 0 : requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [animate]);
+    frame.current = requestAnimationFrame(tick);
+  }, [text.length, streaming, reduced]);
 
-  if (!animate) return text;
-  return text.slice(0, Math.min(shown, text.length));
+  // Only on unmount (a new arrival must not stop the frames already running). Forgetting the frame
+  // matters: StrictMode mounts again after this, and the effect above must then start a new one.
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    },
+    [],
+  );
+
+  if (reduced) return { text, revealing: streaming };
+  return { text: visibleText(text, shown), revealing: streaming || shown < text.length };
 }

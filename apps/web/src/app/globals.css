@@ -154,6 +154,36 @@
   }
 }
 
+/*
+ * The cursor that follows a streaming reply's words: right after the text of its last paragraph,
+ * heading or list item, never on a line of its own. A code block or a table shows its own growth.
+ */
+@utility streaming-caret {
+  & > :last-child:is(p, h3, h4, h5, h6)::after,
+  & > :last-child:is(ul, ol) > li:last-child:not(:has(> p))::after,
+  & > :last-child:is(ul, ol) > li:last-child > p:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 0.45em;
+    height: 0.45em;
+    margin-inline-start: 0.3em;
+    border-radius: 9999px;
+    background: currentColor;
+    opacity: 0.5;
+    vertical-align: middle;
+    animation: streaming-caret-pulse 1.1s ease-in-out infinite;
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+}
+
+@keyframes streaming-caret-pulse {
+  50% {
+    opacity: 0.15;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

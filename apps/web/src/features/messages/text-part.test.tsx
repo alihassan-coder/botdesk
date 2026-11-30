@@ -83,3 +83,16 @@ describe("TextPart", () => {
     expect(screen.queryByText("@acme")).not.toBeInTheDocument();
   });
 });
+
+describe("TextPart while a reply streams in", () => {
+  it("never shows half-written markdown, and its cursor sits at the end of the words", async () => {
+    const { container, rerender } = renderUI(<TextPart part={{ type: "text", text: "Plan:\n\nThis is **really" }} isOwn={false} isBot isStreaming />);
+    // Revealed over the next frames.
+    await waitFor(() => expect(screen.getByText("really").tagName).toBe("STRONG"));
+    expect(container.textContent).not.toContain("**");
+    expect(container.querySelector(".streaming-caret")).not.toBeNull();
+
+    rerender(<TextPart part={{ type: "text", text: "Plan:\n\nThis is **really** done." }} isOwn={false} isBot />);
+    expect(container.querySelector(".streaming-caret")).toBeNull();
+  });
+});

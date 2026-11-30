@@ -1,36 +1,48 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { revealStep, useSmoothText } from "./use-smooth-text";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useSmoothText } from "./use-smooth-text";
 
-describe("revealStep", () => {
-  it("shows an eighth of what's waiting each frame, at least one character", () => {
-    expect(revealStep(0)).toBe(0);
-    expect(revealStep(3)).toBe(1);
-    expect(revealStep(80)).toBe(10);
-    expect(revealStep(801)).toBe(101);
+const BURST = "Hello there, this is a reply that arrived in one burst.";
+const frames = (n: number) =>
+  act(() => {
+    for (let i = 0; i < n; i++) vi.advanceTimersToNextFrame();
   });
-});
 
 describe("useSmoothText", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] }));
   afterEach(() => vi.useRealTimers());
 
-  it("eases a burst of words in while streaming, and catches up", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  it("reveals a burst of words over the next frames, word by word, and catches up", () => {
     const { result, rerender } = renderHook(({ text }) => useSmoothText(text, true), { initialProps: { text: "" } });
-    rerender({ text: "Hello there, this is a reply that arrived in one burst." });
-    expect(result.current).toBe("");
-    act(() => vi.advanceTimersToNextFrame());
-    const first = result.current.length;
-    expect(first).toBeGreaterThan(0);
-    expect(first).toBeLessThan(55);
-    act(() => {
-      for (let i = 0; i < 60; i++) vi.advanceTimersToNextFrame();
-    });
-    expect(result.current).toBe("Hello there, this is a reply that arrived in one burst.");
+    rerender({ text: BURST });
+    frames(4);
+    const partway = result.current.text;
+    expect(partway.length).toBeGreaterThan(0);
+    expect(partway.length).toBeLessThan(BURST.length);
+    expect(BURST.startsWith(partway) && /(\w|[.,])$/.test(partway)).toBe(true); // a whole word, never half of one
+    frames(60);
+    expect(result.current).toEqual({ text: BURST, revealing: true }); // still streaming
   });
 
-  it("shows the whole text at once when the reply is complete", () => {
+  it("when the reply completes mid-reveal, the rest glides in over a few frames instead of popping", () => {
+    const { result, rerender } = renderHook(({ text, streaming }) => useSmoothText(text, streaming), { initialProps: { text: "", streaming: true } });
+    rerender({ text: BURST, streaming: true });
+    frames(2);
+    rerender({ text: BURST, streaming: false });
+    expect(result.current.text.length).toBeLessThan(BURST.length);
+    frames(20);
+    expect(result.current).toEqual({ text: BURST, revealing: false });
+  });
+
+  it("still reveals under StrictMode, where effects mount, unmount and mount again", () => {
+    // Mounted with words already in it: a reply's first words replace its typing stand-in.
+    const { result } = renderHook(() => useSmoothText(BURST, true), { reactStrictMode: true });
+    frames(60);
+    expect(result.current.text).toBe(BURST);
+  });
+
+  it("shows a complete reply whole, at once", () => {
     const { result } = renderHook(() => useSmoothText("All of it", false));
-    expect(result.current).toBe("All of it");
+    expect(result.current).toEqual({ text: "All of it", revealing: false });
   });
 });

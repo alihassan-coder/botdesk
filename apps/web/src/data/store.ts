@@ -42,7 +42,7 @@ import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/li
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
-  AccountConnection, AccountConnectionList, Approval, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
 } from "./types";
 
@@ -127,6 +127,8 @@ interface State {
   /** The newest state heard for each handed-off Task (ADR 0014), so its card never moves backwards. */
   taskChanges: Record<string, TaskChange>;
   approvals: Approval[];
+  /** API only: how far back the Approvals page has paged, by bot filter ("all" or a bot's id). */
+  approvalHistory: Record<string, ApprovalHistory>;
   connectors: typeof mock.connectors;
   /** API only: the plugins the server loaded (Connect apps). The demo has none. */
   plugins: PluginList;
@@ -207,6 +209,7 @@ function seed(): State {
     endedRunIds: [],
     taskChanges: {},
     approvals: mock.approvals,
+    approvalHistory: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
     connections: mock.connections,
@@ -262,6 +265,7 @@ function apiSeed(): State {
     threads: [],
     messages: [],
     approvals: [],
+    approvalHistory: {},
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -449,6 +453,7 @@ function enterOrg(org: Membership) {
     endedRunIds: [],
     taskChanges: {},
     approvals: [],
+    approvalHistory: {},
     models: [],
     modelProviders: [],
     myKeys: null,
@@ -1555,16 +1560,30 @@ const approvalActions = {
     }
   },
 
-  /** Every approval in your chats (the newest 100), for the Approvals page. API only. */
+  /**
+   * For the Approvals page: every approval waiting in your chats, and the newest page of all of
+   * them (the Decided tab pages back from there with `loadMoreApprovals`). API only.
+   */
   async loadApprovals(): Promise<ActionResult> {
     if (isDemoMode()) return { ok: true };
     const orgId = state.org.id;
-    try {
-      putApprovals(orgId, (await approvalApi.list(orgId, { status: "all" })).map(toApproval));
+    const waiting = approvalApi.list(orgId, { status: "pending" }).then((pending): ActionResult => {
+      putApprovals(orgId, pending.map(toApproval));
       return { ok: true };
-    } catch (error) {
-      return failure(error);
-    }
+    }, failure);
+    const [pending, history] = await Promise.all([waiting, loadApprovalPage(orgId, undefined, { first: true })]);
+    return pending.ok ? history : pending;
+  },
+
+  /**
+   * The next page of the Approvals page's history (one bot's, with `botId`): the first, if that
+   * history hasn't started yet. Asked again while a page is on its way, or once there's no more,
+   * it does nothing. API only.
+   */
+  loadMoreApprovals(botId?: string): Promise<ActionResult> {
+    const history = state.approvalHistory[botId ?? ALL_APPROVALS];
+    if (isDemoMode() || history?.loading || history?.hasMore === false) return Promise.resolve({ ok: true });
+    return loadApprovalPage(state.org.id, botId, { first: history === undefined });
   },
 
   /**
@@ -1579,6 +1598,34 @@ const approvalActions = {
     return loadOnce(`approvals:${orgId}`, 2_000, () => fetchPendingApprovals(orgId));
   },
 };
+
+/** The Approvals page's history comes this many at a time. */
+export const APPROVALS_PAGE_SIZE = 30;
+const ALL_APPROVALS = "all";
+
+function setApprovalHistory(orgId: string, key: string, history: ApprovalHistory) {
+  set((st) => (st.org.id === orgId ? { ...st, approvalHistory: { ...st.approvalHistory, [key]: history } } : st));
+}
+
+/** One page of approvals of every status (one bot's, with `botId`), newest first, after the last one loaded. */
+async function loadApprovalPage(orgId: string, botId: string | undefined, { first }: { first: boolean }): Promise<ActionResult> {
+  const key = botId ?? ALL_APPROVALS;
+  const from = first ? undefined : state.approvalHistory[key];
+  setApprovalHistory(orgId, key, { hasMore: true, before: from?.before, beforeId: from?.beforeId, loading: true });
+  try {
+    const page = await approvalApi.list(orgId, { status: "all", botId, limit: APPROVALS_PAGE_SIZE, before: from?.before, beforeId: from?.beforeId });
+    putApprovals(orgId, page.map(toApproval));
+    const last = page.at(-1);
+    setApprovalHistory(orgId, key, {
+      hasMore: page.length === APPROVALS_PAGE_SIZE, loading: false, before: last?.requestedAt ?? from?.before, beforeId: last?.id ?? from?.beforeId,
+    });
+    return { ok: true };
+  } catch (error) {
+    const result = failure(error);
+    setApprovalHistory(orgId, key, { hasMore: true, loading: false, error: result.error, before: from?.before, beforeId: from?.beforeId });
+    return result;
+  }
+}
 
 /** The waiting approvals, and any we thought were waiting that were decided somewhere else. */
 async function fetchPendingApprovals(orgId: string): Promise<void> {
@@ -3772,6 +3819,11 @@ export const useAccountConnections = () => useStore(useCallback((s: State) => s.
 export const useBotTools = (botId: string) => useStore(useCallback((s: State) => s.botTools[botId], [botId]));
 
 /** Every approval, waiting ones first, then newest first. */
+/** How far back the Approvals page's history has loaded (one bot's, with `botId`). The demo has it all. */
+export const useApprovalHistory = (botId?: string): ApprovalHistory | undefined =>
+  useStore(useCallback((s: State) => (isDemo(s) ? DEMO_HISTORY : s.approvalHistory[botId ?? ALL_APPROVALS]), [botId]));
+const DEMO_HISTORY: ApprovalHistory = { hasMore: false, loading: false };
+
 export const useApprovals = () =>
   useStore(
     useCallback(

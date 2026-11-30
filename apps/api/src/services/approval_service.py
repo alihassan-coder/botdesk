@@ -8,11 +8,12 @@ UPDATE on `status = 'pending'`; whoever doesn't win gets 409. Callers own the tr
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from botdesk_plugin_sdk import show_hidden
 from pydantic import ValidationError
-from sqlalchemy import Select, exists, select, update
+from sqlalchemy import Select, and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc, utcnow
@@ -69,8 +70,11 @@ async def list_approvals(
     bot_id: uuid.UUID | None = None,
     thread_id: uuid.UUID | None = None,
     limit: int = LIST_LIMIT,
+    before: datetime | None = None,
+    before_id: uuid.UUID | None = None,
 ) -> list[ApprovalView]:
-    """Newest first. `status=None` lists every status."""
+    """Newest first. `status=None` lists every status. Page back with `before` and `before_id`, the
+    last one you have: ties on the time go by id, as for messages, so none is ever skipped."""
     query = _visible_to(org_id, user_id)
     if status:
         query = query.where(Approval.status == status)
@@ -78,7 +82,13 @@ async def list_approvals(
         query = query.where(Approval.bot_id == bot_id)
     if thread_id:
         query = query.where(Approval.thread_id == thread_id)
-    rows = await db.execute(query.order_by(Approval.created_at.desc()).limit(limit))
+    if before and before_id:
+        query = query.where(
+            or_(Approval.created_at < before, and_(Approval.created_at == before, Approval.id < before_id))
+        )
+    elif before:
+        query = query.where(Approval.created_at < before)
+    rows = await db.execute(query.order_by(Approval.created_at.desc(), Approval.id.desc()).limit(limit))
     return [_view(row) for row in rows]
 
 

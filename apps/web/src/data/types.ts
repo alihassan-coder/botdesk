@@ -290,6 +290,18 @@ export interface ArgSchema {
   anyOf?: (ArgSchema | { type: "null" })[];
 }
 
+/**
+ * How far back the Approvals page has loaded its history (all bots, or one): `hasMore` while older
+ * ones may be left; `before`/`beforeId` (the last one loaded) is where the next page starts.
+ */
+export interface ApprovalHistory {
+  hasMore: boolean;
+  loading: boolean;
+  error?: string;
+  before?: string;
+  beforeId?: string;
+}
+
 export interface Approval {
   id: ID;
   botId: ID;

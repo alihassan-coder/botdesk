@@ -205,9 +205,16 @@ export const threadApi = {
 };
 
 export const approvalApi = {
-  /** Approvals in chats you're in, newest first (at most 100). */
-  list: (orgId: string, filter: { status?: ApiApprovalStatus | "all"; botId?: string; threadId?: string } = {}) => {
-    const query = new URLSearchParams(Object.entries(filter).filter((entry): entry is [string, string] => Boolean(entry[1])));
+  /**
+   * Approvals in chats you're in, newest first (`limit`, at most 100). For older ones, pass the last
+   * one's `requestedAt` as `before` and its `id` as `beforeId`.
+   */
+  list: (
+    orgId: string,
+    filter: { status?: ApiApprovalStatus | "all"; botId?: string; threadId?: string; limit?: number; before?: string; beforeId?: string } = {},
+  ) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filter)) if (value !== undefined && value !== "") query.set(key, String(value));
     return apiFetch<ApiApproval[]>(`/api/v1/orgs/${orgId}/approvals?${query}`);
   },
   get: (orgId: string, approvalId: string) => apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}`),

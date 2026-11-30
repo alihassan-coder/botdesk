@@ -335,6 +335,29 @@ async def test_pending_approvals_are_listed_with_what_the_card_needs(world: Worl
     assert len(by_thread.json()) == 1
 
 
+async def test_the_approvals_list_pages_back_newest_first_without_skipping_any(world: World) -> None:
+    for i in range(5):
+        await world.record("demo.send_email", {"to": f"p{i}@acme.dev", "subject": "Hi"})
+    async with world.runs.sessionmaker() as db:
+        # All asked for at the same moment: the pages must still meet exactly, by id.
+        await db.execute(update(Approval).values(created_at=datetime(2026, 11, 30, 9, 0, tzinfo=UTC)))
+        await db.commit()
+
+    pages: list[list[str]] = []
+    params: dict[str, Any] = {"status": "all", "limit": 2}
+    for _ in range(5):  # at most: a list that ignored paging would never end
+        page = (await world.client.get(f"{world.org}/approvals", params=params)).json()
+        pages.append([a["id"] for a in page])
+        if len(page) < 2:
+            break
+        params = {**params, "before": page[-1]["requestedAt"], "beforeId": page[-1]["id"]}
+
+    everything = (await world.client.get(f"{world.org}/approvals", params={"status": "all"})).json()
+    assert [len(p) for p in pages] == [2, 2, 1]
+    assert [i for p in pages for i in p] == [a["id"] for a in everything]
+    assert [a["id"] for a in everything] == sorted((a["id"] for a in everything), reverse=True)
+
+
 async def test_a_card_shows_characters_that_would_hide_or_reorder_text(world: World) -> None:
     # Any tool's card (an MCP server's too): a person never approves text that reads differently
     # from what is sent. Emoji keep their joiners; line breaks stay line breaks.

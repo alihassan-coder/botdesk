@@ -6,6 +6,7 @@ always gets its run moving again.
 """
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,9 +33,20 @@ async def list_approvals(
     status: ApprovalStatus | None,
     bot_id: uuid.UUID | None,
     thread_id: uuid.UUID | None,
+    limit: int,
+    before: datetime | None,
+    before_id: uuid.UUID | None,
 ) -> list[ApprovalOut]:
     views = await approval_service.list_approvals(
-        db, org_id=access.org.id, user_id=access.user.id, status=status, bot_id=bot_id, thread_id=thread_id
+        db,
+        org_id=access.org.id,
+        user_id=access.user.id,
+        status=status,
+        bot_id=bot_id,
+        thread_id=thread_id,
+        limit=limit,
+        before=before,
+        before_id=before_id,
     )
     registry = await _registry(db, access, runs)
     return [approval_service.approval_out(view, registry) for view in views]

@@ -142,7 +142,7 @@ describe("ApprovalCard for a cloud computer's command", () => {
   const command = "cd /root/app && git push origin fix/login-redirect\npnpm deploy --prod";
 
   it("shows the command in full, in mono, and edits it in a textarea", async () => {
-    api.routes["GET /api/v1/orgs/o1/approvals?status=all"] = {
+    api.routes["GET /api/v1/orgs/o1/approvals?status=all&limit=30"] = {
       status: 200,
       body: [{
         id: "a_run", runId: "r1", threadId: "t1", botId: "b1", toolExecutionId: "x1", tool: "computer.run",

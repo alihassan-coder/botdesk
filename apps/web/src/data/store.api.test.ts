@@ -1065,7 +1065,7 @@ describe("approvals on the API", () => {
     routes["GET /api/v1/orgs/o1/bots"] = { status: 200, body: [scout] };
     routes["GET /api/v1/orgs/o1/threads"] = { status: 200, body: [dm] };
     routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = { status: 200, body: [] };
-    routes["GET /api/v1/orgs/o1/approvals?status=all"] = { status: 200, body: [approval()] };
+    routes["GET /api/v1/orgs/o1/approvals?status=all&limit=30"] = { status: 200, body: [approval()] };
     routes["GET /api/v1/orgs/o1/approvals?status=pending"] = { status: 200, body: [approval()] };
     await actions.signIn("zara@example.com", "long-enough");
     await vi.waitFor(() => expect(state().botsLoading).toBe(false));
@@ -1074,6 +1074,64 @@ describe("approvals on the API", () => {
   it("loadApprovals fills the Approvals page from the list", async () => {
     await expect(actions.loadApprovals()).resolves.toEqual({ ok: true });
     expect(stored()).toMatchObject({ status: "pending", runId: "r1", riskClass: "external-send", expiresAt: "2026-11-15T09:00:01Z" });
+  });
+
+  describe("the Approvals page's history, a page at a time", () => {
+    const listKey = (params: Record<string, string>) => `GET /api/v1/orgs/o1/approvals?${new URLSearchParams(params)}`;
+    const old = (i: number) =>
+      decided("approved", { id: `d${i}`, requestedAt: `2026-11-1${i < 30 ? 1 : 0}T08:${String(59 - (i % 30)).padStart(2, "0")}:00Z` });
+    const pageOne = Array.from({ length: 30 }, (_, i) => old(i));
+
+    it("brings what waits and the newest 30 decided, then pages back from the last one until a short page", async () => {
+      routes[listKey({ status: "all", limit: "30" })] = { status: 200, body: pageOne };
+      const next = listKey({ status: "all", limit: "30", before: pageOne[29].requestedAt, beforeId: "d29" });
+      routes[next] = { status: 200, body: [old(30), old(31)] };
+
+      await expect(actions.loadApprovals()).resolves.toEqual({ ok: true });
+      expect(state().approvals).toHaveLength(31); // a1 waiting, and 30 decided
+      expect(state().approvalHistory.all).toMatchObject({ hasMore: true, loading: false });
+
+      await expect(actions.loadMoreApprovals()).resolves.toEqual({ ok: true });
+      expect(state().approvals.map((a) => a.id)).toEqual(expect.arrayContaining(["d30", "d31"]));
+      expect(state().approvalHistory.all).toMatchObject({ hasMore: false, loading: false });
+
+      const asked = calls.length;
+      await actions.loadMoreApprovals(); // that was everything: nothing more is asked
+      expect(calls.length).toBe(asked);
+    });
+
+    it("asked twice while a page is on its way, it's asked for once", async () => {
+      routes[listKey({ status: "all", limit: "30" })] = { status: 200, body: pageOne };
+      await actions.loadApprovals();
+      const next = listKey({ status: "all", limit: "30", before: pageOne[29].requestedAt, beforeId: "d29" });
+      routes[next] = { status: 200, body: [old(30)] };
+      await Promise.all([actions.loadMoreApprovals(), actions.loadMoreApprovals()]);
+      expect(calls.filter((c) => c === next)).toHaveLength(1);
+    });
+
+    it("filtered by a bot, that bot's history is paged on its own", async () => {
+      routes[listKey({ status: "all", limit: "30" })] = { status: 200, body: [] };
+      await actions.loadApprovals();
+      routes[listKey({ status: "all", botId: "b1", limit: "30" })] = { status: 200, body: [old(40)] };
+      await actions.loadMoreApprovals("b1");
+      expect(state().approvalHistory.b1).toMatchObject({ hasMore: false });
+      expect(state().approvals.some((a) => a.id === "d40")).toBe(true);
+    });
+
+    it("a page that fails keeps what's there and says why; trying again picks up where it stopped", async () => {
+      routes[listKey({ status: "all", limit: "30" })] = { status: 200, body: pageOne };
+      await actions.loadApprovals();
+      const next = listKey({ status: "all", limit: "30", before: pageOne[29].requestedAt, beforeId: "d29" });
+      routes[next] = { status: 500, body: { detail: "The server had a problem." } };
+      await expect(actions.loadMoreApprovals()).resolves.toEqual({ ok: false, error: "The server had a problem." });
+      expect(state().approvalHistory.all).toMatchObject({ hasMore: true, loading: false, error: "The server had a problem." });
+      expect(state().approvals).toHaveLength(31);
+
+      routes[next] = { status: 200, body: [old(30)] };
+      await expect(actions.loadMoreApprovals()).resolves.toEqual({ ok: true });
+      expect(state().approvalHistory.all).toMatchObject({ hasMore: false });
+      expect(state().approvalHistory.all.error).toBeUndefined();
+    });
   });
 
   it("approving sends the decision and shows who decided", async () => {

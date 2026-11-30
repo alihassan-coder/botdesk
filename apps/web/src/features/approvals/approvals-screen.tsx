@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { CheckCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,8 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TimeAgo } from "@/components/time-ago";
-import { actions, useApprovals, useAuthStatus, useBot, useBots, useOrg, useThread } from "@/data/store";
-import type { Approval } from "@/data/types";
+import { actions, APPROVALS_PAGE_SIZE, useApprovalHistory, useApprovals, useAuthStatus, useBot, useBots, useOrg, useThread } from "@/data/store";
+import type { Approval, ApprovalHistory } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { PageHeader } from "@/features/shell/page-header";
 import { ApprovalCard } from "./approval-card";
@@ -22,6 +22,9 @@ export function ApprovalsScreen() {
   const bots = useBots();
   const [botId, setBotId] = useState(ALL_BOTS);
   const { isLoading, error, retry } = useLoadApprovals();
+  const filterBotId = botId === ALL_BOTS ? undefined : botId;
+  const history = useApprovalHistory(filterBotId);
+  const scrollRoot = useRef<HTMLDivElement>(null);
 
   const shown = botId === ALL_BOTS ? approvals : approvals.filter((a) => a.botId === botId);
   const waiting = shown.filter((a) => a.status === "pending");
@@ -30,7 +33,7 @@ export function ApprovalsScreen() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Approvals" />
-      <div className="flex-1 overflow-y-auto">
+      <div ref={scrollRoot} className="flex-1 overflow-y-auto">
         <Tabs defaultValue="waiting" className="mx-auto max-w-2xl gap-6 p-4 md:p-8">
           <div>
             <h2 className="text-2xl font-semibold tracking-tight">Approvals</h2>
@@ -39,7 +42,8 @@ export function ApprovalsScreen() {
           <div className="flex flex-wrap items-center gap-3">
             <TabsList>
               <TabsTrigger value="waiting">Waiting{isLoading ? "" : ` · ${waiting.length}`}</TabsTrigger>
-              <TabsTrigger value="decided">Decided{isLoading ? "" : ` · ${decided.length}`}</TabsTrigger>
+              {/* "30+" while older ones are still to load: the count is what's here, not all there is. */}
+              <TabsTrigger value="decided">Decided{isLoading ? "" : ` · ${decided.length}${history?.hasMore ? "+" : ""}`}</TabsTrigger>
             </TabsList>
             <Select value={botId} onValueChange={setBotId}>
               <SelectTrigger className="ml-auto w-44" aria-label="Filter by bot">
@@ -70,8 +74,13 @@ export function ApprovalsScreen() {
               <Loading />
             ) : error ? (
               <LoadFailed error={error} onRetry={retry} />
-            ) : decided.length > 0 ? (
-              decided.map((a) => <ApprovalEntry key={a.id} approval={a} />)
+            ) : decided.length > 0 || history?.hasMore !== false ? (
+              <>
+                {decided.map((a) => (
+                  <ApprovalEntry key={a.id} approval={a} />
+                ))}
+                <OlderApprovals botId={filterBotId} history={history} scrollRoot={scrollRoot} shown={decided.length} />
+              </>
             ) : (
               <p className="py-16 text-center text-sm text-muted-foreground">Nothing decided yet.</p>
             )}
@@ -111,6 +120,52 @@ function useLoadApprovals() {
     error: isLoading ? null : (answer?.error ?? null),
     retry: () => setAttempt((n) => n + 1),
   };
+}
+
+/**
+ * The end of the Decided list. The next page loads as it comes near (a screen ahead), and Load
+ * older does the same from a keyboard. A page that failed says why, with Try again; once there's
+ * nothing older, a long list says so.
+ */
+function OlderApprovals({ botId, history, scrollRoot, shown }: { botId?: string; history?: ApprovalHistory; scrollRoot: RefObject<HTMLDivElement | null>; shown: number }) {
+  const sentinel = useRef<HTMLDivElement>(null);
+  // Not started for this filter yet, or more to come and nothing on its way.
+  const ready = history === undefined || (history.hasMore && !history.loading && !history.error);
+  const loadMore = () => void actions.loadMoreApprovals(botId);
+
+  useEffect(() => {
+    const target = sentinel.current;
+    if (!target || !ready || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void actions.loadMoreApprovals(botId);
+      },
+      { root: scrollRoot.current, rootMargin: "0px 0px 100% 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [ready, botId, scrollRoot]);
+
+  if (history && !history.hasMore) {
+    return shown >= APPROVALS_PAGE_SIZE ? <p className="py-4 text-center text-xs text-muted-foreground">That&apos;s everything.</p> : null;
+  }
+  return (
+    <div className="relative flex min-h-14 flex-col items-center justify-center gap-2 py-2">
+      <div ref={sentinel} aria-hidden className="absolute inset-x-0 top-0 h-px" />
+      {history?.error ? (
+        <div role="alert" className="flex flex-col items-center gap-2 text-center text-sm">
+          <p className="text-muted-foreground">{history.error}</p>
+          <Button size="sm" variant="outline" onClick={loadMore}>Try again</Button>
+        </div>
+      ) : history?.loading || history === undefined ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-busy="true">
+          <Spinner className="size-4" /> Loading older approvals…
+        </p>
+      ) : (
+        <Button size="sm" variant="ghost" onClick={loadMore}>Load older</Button>
+      )}
+    </div>
+  );
 }
 
 function LoadFailed({ error, onRetry }: { error: string; onRetry: () => void }) {

@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
@@ -19,11 +20,23 @@ async def list_approvals(
     status: ApprovalStatus | Literal["all"] = "pending",
     bot_id: Annotated[uuid.UUID | None, Query(alias="botId")] = None,
     thread_id: Annotated[uuid.UUID | None, Query(alias="threadId")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    before: datetime | None = None,
+    before_id: Annotated[uuid.UUID | None, Query(alias="beforeId")] = None,
 ) -> list[ApprovalOut]:
-    """Approvals in chats you're in, newest first (at most 100). Pending ones by default;
-    `status=all` for every status."""
+    """Approvals in chats you're in, newest first (`limit`, at most 100). Pending ones by default;
+    `status=all` for every status. For older ones, pass the last one's `requestedAt` as `before`
+    and its `id` as `beforeId` (ones asked for at the same moment go by id, so none is skipped)."""
     return await approval_controller.list_approvals(
-        db, access, runs, status=None if status == "all" else status, bot_id=bot_id, thread_id=thread_id
+        db,
+        access,
+        runs,
+        status=None if status == "all" else status,
+        bot_id=bot_id,
+        thread_id=thread_id,
+        limit=limit,
+        before=before,
+        before_id=before_id,
     )
 
 

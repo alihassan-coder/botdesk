@@ -2,10 +2,19 @@ import { expect, test } from "./fixtures";
 
 /* Desktop, 1440×900: sidebar + chat + details pane. Each test starts from fresh mock data (a page load resets it). */
 
-test("home opens your most recent chat", async ({ page }) => {
+test("home shows your team at a glance, and asking a bot opens its chat", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Good (morning|afternoon|evening)|Hello/);
+  await expect(page.getByRole("region", { name: "Your bots" })).toContainText("Chief");
+  await expect(page.getByRole("region", { name: "Waiting for you" })).toBeVisible();
+
+  const ask = page.getByRole("form", { name: "Ask your team" });
+  await ask.getByRole("combobox", { name: "Who to ask" }).click();
+  await page.getByRole("option", { name: "Chief" }).click();
+  await ask.getByRole("textbox").fill("Plan my week");
+  await ask.getByRole("textbox").press("Enter");
   await expect(page).toHaveURL(/\/chat\/t_chief$/);
-  await expect(page.getByRole("heading", { name: "Chief", level: 1 })).toBeVisible();
+  await expect(page.getByText("Plan my week")).toBeVisible();
 });
 
 test("sidebar lists pinned bots, bots and groups with approvals waiting", async ({ page }) => {

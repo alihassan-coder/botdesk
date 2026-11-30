@@ -1,36 +1,27 @@
 "use client";
 
-import { useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { useAuthStatus, useBotsLoading, useLatestThreadId, usePendingApprovalCount } from "@/data/store";
+import { PageSkeleton } from "@/components/page-skeletons";
+import { useBots, useBotsLoading, usePendingApprovalCount } from "@/data/store";
 import { useOnboardingRedirect } from "@/features/onboarding/use-onboarding-redirect";
+import { HomeDashboard } from "./home-dashboard";
 import { BotdeskLockup } from "./logo";
 import { ThreadList } from "./thread-list";
 
-const PHONE = "(max-width: 767px)";
-
 /**
- * "/" — On phones this is the home screen: the list of your bots and groups.
- * On tablets and desktops the sidebar already shows that list, so we open your latest chat.
+ * "/" — On phones this is the home screen: the list of your bots and groups. On tablets and
+ * desktops the sidebar already shows that list, so home is your team at a glance: ask a bot
+ * something, see what waits for you, which bots are working and what runs next.
  */
 export function HomeScreen() {
-  const router = useRouter();
-  const latestThreadId = useLatestThreadId();
   const pendingApprovals = usePendingApprovalCount();
   const loading = useBotsLoading();
-  // The auth gate renders this screen (hidden) before it knows who you are: wait for that.
-  const signedIn = useAuthStatus() === "signed-in";
+  const hasBots = useBots().length > 0;
   useOnboardingRedirect();
-
-  useEffect(() => {
-    // Read the screen size directly: it's correct on the very first effect, unlike the first render.
-    if (signedIn && latestThreadId && !window.matchMedia(PHONE).matches) router.replace(`/chat/${latestThreadId}`);
-  }, [signedIn, latestThreadId, router]);
 
   return (
     <>
@@ -54,8 +45,16 @@ export function HomeScreen() {
           <ThreadList />
         </div>
       </div>
-      <div className="hidden h-full items-center justify-center text-sm text-muted-foreground md:flex">
-        {latestThreadId || loading ? "Opening your latest chat…" : <NoChatsYet />}
+      <div className="hidden h-full md:block">
+        {hasBots ? (
+          <HomeDashboard />
+        ) : loading ? (
+          <PageSkeleton label="Loading your team" />
+        ) : (
+          <div className="flex h-full items-center justify-center">
+            <NoChatsYet />
+          </div>
+        )}
       </div>
     </>
   );

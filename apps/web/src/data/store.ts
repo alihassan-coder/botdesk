@@ -3544,6 +3544,22 @@ export const useThreadLoad = (threadId: string) => useStore(useCallback((s: Stat
 export const useIsReplying = (threadId: string) =>
   useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId), [threadId]));
 
+/**
+ * What a chat's bot is doing: "working" while any run of it is running (or about to), "waiting"
+ * when every run is paused for a person (an approval, a check, handed-off tasks), else null.
+ */
+export const useChatActivity = (threadId: string) =>
+  useStore(
+    useCallback(
+      (s: State): "working" | "waiting" | null => {
+        const runs = s.runs.filter((r) => r.threadId === threadId);
+        if (runs.length === 0) return null;
+        return runs.some((r) => !r.status || r.status === "running") ? "working" : "waiting";
+      },
+      [threadId],
+    ),
+  );
+
 export const useThreadMessages = (threadId: string) =>
   useStore(useCallback((s: State) => s.messages.filter((m) => m.threadId === threadId), [threadId]));
 

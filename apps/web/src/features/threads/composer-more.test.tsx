@@ -114,6 +114,20 @@ describe("Composer: while a bot is working (API)", () => {
     expect(posted()[1]).toEqual({ text: "And a changelog" });
   });
 
+  it("a bot paused for your approval isn't working: a plain Send, answered right away", async () => {
+    api.routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = {
+      status: 200, body: { runs: [{ ...working, status: "waiting_approval" }], lastEventId: 1, replayFrom: 1 },
+    };
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(state().runs.find((r) => r.threadId === "t1")?.status).toBe("waiting_approval"));
+    const { user } = renderUI(<Composer thread={dm()} />);
+    await user.type(box(), "Also cc Omar");
+    expect(screen.queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Scout is waiting for you. A message now is answered right away./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await vi.waitFor(() => expect(posted()).toEqual([{ text: "Also cc Omar" }]));
+  });
+
   it("the microphone says how to turn voice on when no key reaches a speech model", async () => {
     const { user } = renderUI(<Composer thread={dm()} />);
     await vi.waitFor(() => expect(state().voice.status).toBe("ready"));

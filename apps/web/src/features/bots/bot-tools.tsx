@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Gauge } from "lucide-react";
 import { ConnectorLogo } from "@/components/connector-logo";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -12,7 +10,8 @@ import { actions, useAccountConnections, useBotTools, useCurrentUser } from "@/d
 import type { AccountConnection, Bot, BotToolPlugin, BotTrigger } from "@/data/types";
 import { ToolList } from "@/features/apps/tool-list";
 import { bindableConnections } from "@/lib/connections";
-import { aboutTokens, HEAVY_TOOLS_TOKENS, toolWeight } from "@/lib/tool-weight";
+import { aboutTokens } from "@/lib/tool-weight";
+import { ToolsWeightNote } from "./tools-weight-note";
 
 /** Radix Select can't hold an empty value, so "No account" has a name of its own (account ids never look like it). */
 const NO_ACCOUNT = "none";
@@ -61,7 +60,7 @@ export function BotTools({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">{bot.name} can use only the apps switched on here. Risky actions still wait for approval.</p>
-      <HeavyToolsNote botName={bot.name} plugins={tools.plugins} />
+      <ToolsWeightNote botName={bot.name} plugins={tools.plugins} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {tools.plugins.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">This server has no plugins switched on.</p>}
       {tools.plugins.map((plugin) => (
@@ -77,22 +76,6 @@ export function BotTools({ bot }: { bot: Bot }) {
         />
       ))}
     </div>
-  );
-}
-
-/** When the apps that are on make every message heavy: says so, and which apps weigh most. */
-function HeavyToolsNote({ botName, plugins }: { botName: string; plugins: BotToolPlugin[] }) {
-  const { total, heaviest } = toolWeight(plugins);
-  if (total < HEAVY_TOOLS_TOKENS) return null;
-  return (
-    <Alert>
-      <Gauge />
-      <AlertTitle>{botName} sends {aboutTokens(total)} of tool descriptions with every message</AlertTitle>
-      <AlertDescription>
-        That makes replies slower and costlier, and too big for some free plans. Switch off the apps {botName} doesn&apos;t need
-        (the heaviest: {heaviest.map((p) => p.name).join(" and ")}).
-      </AlertDescription>
-    </Alert>
   );
 }
 

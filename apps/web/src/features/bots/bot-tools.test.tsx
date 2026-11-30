@@ -111,6 +111,21 @@ describe("A bot's Tools tab on the API", () => {
     expect(within(two).getByText(/Switched on by another member/)).toBeInTheDocument();
   });
 
+  it("warns when the apps that are on give the bot more tools than models accept", async () => {
+    const tools = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({ name: `${prefix}.t${i}`, title: "T", description: "", risk: "read" }));
+    api.routes["GET /api/v1/orgs/o1/bots/b1/tools"] = {
+      status: 200,
+      body: { plugins: [plugin({ pluginId: "notion", name: "Notion", tools: tools("notion", 90) }), plugin({ pluginId: "github", name: "GitHub", tools: tools("github", 46) }), gmail] },
+    };
+    await open();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Scout has 136 tools switched on");
+    expect(alert).toHaveTextContent("at most 128");
+    expect(alert).toHaveTextContent("Notion (90) and GitHub (46)");
+  });
+
   it("shows the API's refusal", async () => {
     api.routes["GET /api/v1/orgs/o1/bots/b1/tools"] = { status: 200, body: { plugins: [gmail] } };
     api.routes["GET /api/v1/orgs/o1/connections"] = { status: 200, body: [account({})] };

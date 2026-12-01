@@ -243,6 +243,7 @@ class RunContext:
     model_id: str
     security_level: str
     memory_enabled: bool
+    backup_model_id: str  # empty: none
     # Set when the run itself read outside text, or its history holds a reply written by a run
     # that did (a bot quoting an email must not turn it into a clean instruction for the next run).
     tainted: bool
@@ -403,6 +404,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 Bot.name,
                 Bot.instructions,
                 Bot.model_id,
+                Bot.backup_model_id,
                 Bot.security_level,
                 Run.security_level.label("run_level"),
                 Organization.max_security_level.label("org_ceiling"),
@@ -494,6 +496,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         bot_name=row.name,
         instructions=row.instructions,
         model_id=row.model_id,
+        backup_model_id=row.backup_model_id,
         # The strictest of the organization's ceiling, the bot's level and the run's own (ADR 0004).
         # A routine can make its bot stricter, never looser: its run keeps the level it started
         # with (`Run.security_level`), even if the routine is loosened or removed. The ceiling and
@@ -664,15 +667,61 @@ def _message_saved(db: AsyncSession, run: Run, message: Message) -> None:
     )
 
 
-async def finish_run(db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None) -> bool:
-    """End a run that is still going. False if it had already ended (say, it was cancelled). The caller commits."""
+async def finish_run(
+    db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None, code: str | None = None
+) -> bool:
+    """End a run that is still going. False if it had already ended (say, it was cancelled). `code`: why
+    it failed, when the web offers a way on ("limit", "budget"). The caller commits."""
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(ACTIVE_STATUSES))
-        .values(status=status, error=error, finished_at=utcnow())
+        .values(status=status, error=error, error_code=code, finished_at=utcnow())
         .returning(Run.id)
     )
     return result.first() is not None
+
+
+CANT_CONTINUE = "Only a run that stopped at its limit can carry on."
+CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to carry on instead."
+TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
+
+
+async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> None:
+    """Continue: a run that stopped at its limit goes on from where it stopped, with as many steps
+    again (the time limit counts each stretch anyway). Queued again, so it waits its turn like any
+    run; the runner sees it has used steps and resumes its checkpoint instead of starting over.
+    Only the newest run of its chat (a reply after it would come before the rest of this one), and
+    not a handoff's task, whose parent already went on without it (409 with code "send_instead": the web
+    sends a message to carry on). Pressed twice, it's going already: nothing changes. The caller
+    resumes it and commits."""
+    if run.status in ACTIVE_STATUSES and run.steps_used > 0:
+        return  # Continue was pressed already (another tab, another person): it's going again
+    if run.status != "failed" or run.error_code != "limit":
+        raise Conflict(CANT_CONTINUE)
+    newer = await db.scalar(
+        select(exists().where(Run.thread_id == run.thread_id, Run.created_at > run.created_at, Run.id != run.id))
+    )
+    if newer:
+        raise Conflict(CHAT_MOVED_ON, code="send_instead")
+    if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
+        raise Conflict(TASK_ENDED, code="send_instead")
+    result = await db.execute(
+        update(Run)
+        .where(Run.id == run.id, Run.status == "failed", Run.error_code == "limit")
+        .values(
+            status="queued",
+            error=None,
+            error_code=None,
+            finished_at=None,
+            stop_requested=False,
+            max_steps=Run.steps_used + settings.run_max_steps,
+        )
+        .returning(Run.id)
+    )
+    if result.first() is None:  # someone pressed Continue a moment before: it's going again
+        await db.refresh(run)
+        return
+    await db.refresh(run)
 
 
 async def pause_run(db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None) -> bool:

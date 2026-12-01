@@ -239,6 +239,8 @@ export const runApi = {
   /** It was done / It wasn't done, for a run that needs attention: the run then carries on. */
   resolve: (orgId: string, runId: string, outcome: "done" | "not_done") =>
     apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/resolve`, { method: "POST", body: { outcome } }),
+  /** Continue, on a run that stopped at its limit: it goes on from where it stopped. 409 if the chat moved on. */
+  continue: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/continue`, { method: "POST" }),
 };
 
 /** Connect apps: the plugins the server loaded. */

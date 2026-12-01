@@ -77,6 +77,8 @@ export interface ApiBot {
   avatarColor: "indigo" | "violet" | "sky" | "emerald" | "amber" | "rose" | "orange" | "slate";
   /** "provider:model", or "" for the organization's default model. */
   modelId: string;
+  /** Answers when the model's provider can't; "" for none. Left out by an older API. */
+  backupModelId?: string;
   securityLevel: ApiSecurityLevel;
   monthlyBudgetUsd: number;
   memoryEnabled: boolean;
@@ -89,7 +91,7 @@ export interface ApiBot {
 /** What you send to hire or edit a bot; the API fills in id, handle, status and createdAt. */
 export type ApiBotInput = Pick<
   ApiBot,
-  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "computer"
+  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "computer"
 >;
 
 /* ---------- Usage and budgets ---------- */
@@ -339,7 +341,7 @@ export type ApiRunEvent = {
   | { kind: "approval_requested"; data: { approval: ApiApproval } }
   | { kind: "approval_decided"; data: { approval: ApiApproval } }
   /** `after` is missing on older events: read it as "approval". "attention": a person said whether a half-run call was done. */
-  | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" } }
+  | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }
   | { kind: "run_needs_attention"; data: { status: "needs_attention"; error: string } }
   /** Sent on the parent run: a Task was created, started or ended. */
   | { kind: "task_updated"; data: { task: ApiTask } }

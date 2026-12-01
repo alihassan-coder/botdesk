@@ -39,7 +39,7 @@ export function EditBotDialog({ bot }: { bot: Bot }) {
 function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   const [draft, setDraft] = useState<Editable>(() => ({
     name: bot.name, role: bot.role, description: bot.description, avatarColor: bot.avatarColor, instructions: bot.instructions,
-    modelId: bot.modelId, securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled,
+    modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled,
     computer: bot.computer,
   }));
   const [error, setError] = useState("");
@@ -97,6 +97,13 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
         <Field>
           <FieldLabel htmlFor="edit-bot-model">Model</FieldLabel>
           <ModelPicker id="edit-bot-model" value={draft.modelId} onChange={(v) => update("modelId", v)} />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="edit-bot-backup-model">Backup model</FieldLabel>
+          <ModelPicker id="edit-bot-backup-model" value={draft.backupModelId ?? ""} onChange={(v) => update("backupModelId", v)} emptyLabel="No backup" describedBy="edit-bot-backup-model-about" />
+          <FieldDescription id="edit-bot-backup-model-about">
+            Answers instead when the model&apos;s provider is down, busy or over its limit, for the rest of that task. Pick one from another provider.
+          </FieldDescription>
         </Field>
         <Field>
           <FieldLabel>Security level</FieldLabel>

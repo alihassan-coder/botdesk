@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { getStoreSnapshot as state } from "@/data/store";
 import type { Message } from "@/data/types";
 import { renderUI } from "@/test/render";
+import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { CONTINUE, LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
 
 const stopped = (threadId: string, botId: string, errorCode?: Message["errorCode"]): Message => ({
@@ -35,5 +36,27 @@ describe("a reply stopped at its limit", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const last = state().messages.filter((m) => m.threadId === group.id && m.author.type === "user").at(-1)!;
     expect(last.parts[0]).toEqual({ type: "text", text: `@${bot.handle} ${CONTINUE}` });
+  });
+});
+
+describe("Continue on the API", () => {
+  const api = withFakeApi();
+
+  it("picks the stopped run up where it stopped, and sends a message only when the chat moved on", async () => {
+    await signInOnApi();
+    const reply: Message = { ...stopped("t1", "b1", "limit"), stoppedRunId: "r9" };
+    api.routes["POST /api/v1/orgs/o1/runs/r9/continue"] = { status: 200, body: { id: "r9", status: "queued" } };
+    const { user } = renderUI(<LimitStopNotice message={reply} />);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(api.sent.map((s) => s.key)).toContain("POST /api/v1/orgs/o1/runs/r9/continue");
+    expect(api.sent.some((s) => s.key === "POST /api/v1/orgs/o1/threads/t1/messages")).toBe(false);
+
+    api.routes["POST /api/v1/orgs/o1/runs/r9/continue"] = { status: 409, body: { detail: "The chat has moved on.", code: "send_instead" } };
+    api.routes["POST /api/v1/orgs/o1/threads/t1/messages"] = {
+      status: 201,
+      body: { id: "m9", threadId: "t1", author: { type: "user", id: "u1" }, parts: [{ type: "text", text: CONTINUE }], status: "complete", createdAt: "2026-11-27T10:01:00Z" },
+    };
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(api.sent.at(-1)).toMatchObject({ key: "POST /api/v1/orgs/o1/threads/t1/messages", body: expect.objectContaining({ text: CONTINUE }) });
   });
 });

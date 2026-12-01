@@ -36,7 +36,7 @@ import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, f
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
-import { applyRunEvent, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
+import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
@@ -51,7 +51,7 @@ import type {
 export type NewBotInput = Pick<
   Bot,
   "name" | "role" | "description" | "avatarColor" | "modelId" | "securityLevel" | "computerMode" | "instructions" | "monthlyBudgetUsd"
-> & Partial<Pick<Bot, "memoryEnabled" | "computer">>;
+> & Partial<Pick<Bot, "memoryEnabled" | "computer" | "backupModelId">>;
 
 /** What you pick to start a group chat. You're in it anyway, so leave yourself out of `userIds`. */
 export interface NewGroupInput {
@@ -1394,6 +1394,29 @@ const chatActions = {
    * carries on (it shows as working at once; the stream follows) and never repeats the call by
    * itself. In the mock it's over at once.
    */
+  /**
+   * Continue, on a reply that stopped at its limit. On the API its run goes on from where it stopped,
+   * every step it took still in mind, and the reply streams on. When the API can't (the chat moved on, or
+   * the reply came from before a reload), or in the demo: `text` is sent, and a fresh run reads the chat.
+   */
+  async continueStopped(message: Message, text: string): Promise<ActionResult> {
+    const runId = message.stoppedRunId;
+    const sendInstead = async (): Promise<ActionResult> => {
+      await actions.sendMessage(message.threadId, text);
+      return { ok: true };
+    };
+    if (isDemoMode() || !runId) return sendInstead();
+    try {
+      await runApi.continue(state.org.id, runId);
+    } catch (error) {
+      // The chat moved on, or it was a task whose parent went on: a message carries on instead.
+      if (error instanceof ApiError && error.code === "send_instead") return sendInstead();
+      return failure(error);
+    }
+    set((st) => withRunStatus({ ...st, ...continueStoppedRun(st, message, runId) }));
+    return { ok: true };
+  },
+
   async resolveRun(runId: string, outcome: "done" | "not_done"): Promise<ActionResult> {
     if (isDemoMode()) {
       setMockRun(null, runId);

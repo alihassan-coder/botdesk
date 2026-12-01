@@ -28,6 +28,9 @@ class Bot(IdMixin, CreatedAtMixin, Base):
     # "provider:model", e.g. "anthropic:claude-sonnet-5-5" or "custom-<id>:llama3.2:latest".
     # Empty = DEFAULT_MODEL_ID.
     model_id: Mapped[str] = mapped_column(String(200), default="")
+    # Used for the rest of a run when the model's provider is down, busy or over its limit before the
+    # reply starts. Empty = none.
+    backup_model_id: Mapped[str] = mapped_column(String(200), default="", server_default=text("''"))
     security_level: Mapped[str] = mapped_column(String(30), default="ask-before-acting")
     monthly_budget_usd: Mapped[int] = mapped_column(default=50)
     # Off: the bot neither recalls nor saves memories (what it already knows stays until forgotten).

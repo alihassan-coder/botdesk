@@ -148,7 +148,7 @@ When you finish something, tick it here in the same pull request.
 - [x] On-demand tools: a bot with many tools gets the ones a message needs and looks up the rest ([ADR 0024](adr/0024-on-demand-tools.md))
 - [x] Skills: one library per organization (write one, or find and import one from skills.sh), switched on for any bot, read by the bot when a task matches ([ADR 0025](adr/0025-skills.md))
 - [x] Always allow: approve a tool, or the commands that start with given words, once for a bot; never for logins, deletes or spending, and a run that read outside content still asks before sending ([ADR 0026](adr/0026-always-allow-approval-rules.md))
-- [ ] A backup model per bot, used when its model's provider is down or over its limit
+- [x] A backup model per bot, used when its model's provider is down or over its limit; Continue picks a run that stopped at its limit up where it stopped
 - [ ] Visible plans, a self-check before the final answer, and long runs compacted as they go
 - [ ] Feedback on replies (thumbs up or down, with a note)
 - [ ] Event triggers beyond Gmail (webhooks), and test sets per bot

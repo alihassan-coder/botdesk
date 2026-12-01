@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter
 
-from src.api.deps import Db, OrgAccess, Runs
+from src.api.deps import AppSettings, Db, OrgAccess, Runs
 from src.controllers import run_controller
 from src.schemas.run import ResolveIn, RunOut
 
@@ -19,6 +19,13 @@ async def get_run(run_id: uuid.UUID, access: OrgAccess, db: Db) -> RunOut:
 async def cancel_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> RunOut:
     """Stop button. A queued run is cancelled at once; a running one stops within moments."""
     return await run_controller.cancel_run(db, access, runs, run_id)
+
+
+@router.post("/{run_id}/continue")
+async def continue_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs, settings: AppSettings) -> RunOut:
+    """Continue a run that stopped at its limit: it goes on from where it stopped, with as many steps
+    again. 409 unless it stopped at its limit and is still the newest run in its chat."""
+    return await run_controller.continue_run(db, access, runs, run_id, settings)
 
 
 @router.post("/{run_id}/resolve")

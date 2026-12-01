@@ -53,6 +53,9 @@ async def create_bot(
     if not _is_admin(access) and not 0 < body.monthly_budget_usd <= DEFAULT_BOT_BUDGET_USD:
         raise Forbidden(BUDGET_ADMINS_ONLY)
     await provider_service.require_usable_model(db, access.org.id, body.model_id, settings, member_id=access.user.id)
+    await provider_service.require_usable_model(
+        db, access.org.id, body.backup_model_id, settings, member_id=access.user.id
+    )
     plugins = binding_service.for_new_bots(registry.plugins(), with_pretend=settings.demo_tools_by_default)
     bot = await bot_service.create_bot(db, org=access.org, created_by=access.user.id, data=body, plugins=plugins)
     await db.commit()
@@ -72,6 +75,10 @@ async def update_bot(
     if body.model_id and body.model_id != bot.model_id:  # a model picked earlier stays valid
         await provider_service.require_usable_model(
             db, access.org.id, body.model_id, settings, member_id=access.user.id
+        )
+    if body.backup_model_id and body.backup_model_id != bot.backup_model_id:
+        await provider_service.require_usable_model(
+            db, access.org.id, body.backup_model_id, settings, member_id=access.user.id
         )
     await bot_service.update_bot(db, access.org, bot, body)
     await db.commit()

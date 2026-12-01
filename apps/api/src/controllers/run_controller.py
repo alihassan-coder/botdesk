@@ -1,10 +1,12 @@
-"""Handles run requests: look at a run, stop it, or answer one that needs attention."""
+"""Handles run requests: look at a run, stop it, continue one that stopped at its limit, or answer one
+that needs attention."""
 
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import Access
+from src.core.config import Settings
 from src.runtime.runner import RunManager
 from src.runtime.tool_pipeline import finished_event
 from src.schemas.run import ResolveIn, RunOut
@@ -24,6 +26,22 @@ async def cancel_run(db: AsyncSession, access: Access, runs: RunManager, run_id:
     await db.commit()  # end this read before the stop's own transaction
     await runs.stop(run.id)
     await db.refresh(run)
+    return run_service.run_out(run)
+
+
+async def continue_run(
+    db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID, settings: Settings
+) -> RunOut:
+    """Continue, on a run that stopped at its limit: it goes on from where it stopped. Anyone in the
+    chat may, like sending the message that would otherwise carry on. The run and its job are saved
+    in one transaction."""
+    run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
+    was = run.status
+    await run_service.continue_run(db, run, settings=settings)
+    if was == "failed" and run.status == "queued":  # not when it was going again already
+        await runs.start(db, [run])
+    await db.commit()
+    runs.bus.announce(run.thread_id)
     return run_service.run_out(run)
 
 

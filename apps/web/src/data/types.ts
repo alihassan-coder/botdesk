@@ -87,6 +87,8 @@ export interface Bot {
   status: BotStatus;
   statusText?: string;
   modelId: ID;
+  /** Answers instead when the model's provider is down, busy or over its limit, for the rest of that task. "" or none: no backup. */
+  backupModelId?: ID;
   securityLevel: SecurityLevel;
   computerMode: "own" | "shared" | "none";
   connectionIds: ID[];
@@ -259,6 +261,8 @@ export interface Message {
    * "limit": the run used its steps or its time, so the chat offers to carry on.
    */
   errorCode?: "budget" | "limit";
+  /** API only: the run that stopped at its limit here, which Continue picks up where it stopped. */
+  stoppedRunId?: ID;
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */
   readWhileWorking?: boolean;

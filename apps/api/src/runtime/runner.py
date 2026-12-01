@@ -356,6 +356,8 @@ class RunManager:
             if run is None:
                 return True
             ticket, status = RunTicket.of(run), run.status
+            # Continue (a run that stopped at its limit, queued again): it has used steps already.
+            continuing = status == "queued" and run.steps_used > 0
             left = status == "queued" and await run_service.left_its_group(db, run)
         if left:  # its bot was taken out of the group after this run was queued: it never starts
             await self.stop(run_id)
@@ -369,8 +371,15 @@ class RunManager:
             async with self.sessionmaker() as db:
                 await task_service.child_started(db, ticket.id)  # a task's child: its task is working
                 await db.commit()
-            await reporter.send("run_started", {"botId": str(ticket.bot_id)})
-            graph_input = {}
+            if continuing:
+                # On from where it stopped, every step it took still in its checkpoint (from the start
+                # if the checkpoint is gone: in-memory checkpoints don't survive a restart).
+                snapshot = await self._graph.aget_state(self._config(ticket))
+                await reporter.send("run_resumed", {"botId": str(ticket.bot_id), "after": "limit"})
+                graph_input = None if snapshot.next else {}
+            else:
+                await reporter.send("run_started", {"botId": str(ticket.bot_id)})
+                graph_input = {}
         elif status == "waiting_approval":
             snapshot = await self._graph.aget_state(self._config(ticket))
             answer = None
@@ -543,7 +552,9 @@ class RunManager:
             elif outcome.status == "needs_attention":
                 if await run_service.pause_run(db, ticket.id, status="needs_attention", error=outcome.error):
                     reporter.add(db, "run_needs_attention", {"status": "needs_attention", "error": outcome.error})
-            elif await run_service.finish_run(db, ticket.id, status=outcome.status, error=outcome.error):
+            elif await run_service.finish_run(
+                db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
+            ):
                 ended = True
                 if outcome.status == "failed":
                     failed: dict[str, Any] = {"status": "failed", "error": outcome.error}

@@ -44,7 +44,7 @@ Every setting is in [`apps/api/.env.example`](../../apps/api/.env.example). The 
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | empty | Instance-wide provider keys, the fallback after an organization's own key (handy when self-hosting for one team). A bot whose provider has neither answers with a **stand-in reply**, so everything works offline |
 | `ALLOW_PRIVATE_MODEL_URLS` | false | Let custom model servers live on private, loopback or link-local addresses (see [Custom servers and SSRF](#custom-servers-and-ssrf)). Refused by default **everywhere**, development included; set it to `true` in your local `.env` to use Ollama on `localhost` |
 | `ALLOW_PRIVATE_MCP_URLS` | false | The same for MCP servers, as its own switch: set it to `true` in development to add an MCP server running on your own machine. Plain `http://` is refused either way |
-| `RUN_MAX_STEPS`, `RUN_MAX_SECONDS` | 25, 900 | Limits on every run; a run that hits one fails with a clear message |
+| `RUN_MAX_STEPS`, `RUN_MAX_SECONDS` | 25, 900 | Limits on every run; a run that hits one fails with a clear message (`code` "limit"), and Continue (`POST /runs/{id}/continue`) picks it up where it stopped with as many steps again |
 | `BOT_MAX_RUNNING_RUNS` | 2 | Runs one bot may have going at once (across chats) |
 | `BOT_HOP_LIMIT` | 3 | How many hops a chain of bot replies may go from a person's message. A bot @mention past it starts nothing; the chat gets a "Stopped a chain…" notice ([Bots working together](#bots-working-together)) |
 | `WORKER_MODE` | `embedded` | Where background jobs (bot runs, approval expiry, timers) run. `embedded`: a worker inside the API process. `separate` (Postgres only): the API only adds jobs; run `python -m src.worker` (`pnpm worker` in `apps/api`) as its own process. See [Background jobs](#background-jobs) |
@@ -610,6 +610,12 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **The prompt** lists every plugin that isn't core, one line each with how many tools it has in all (the same every step, so it stays cached; `PluginTools` in `prompt.py`); an MCP server by the name an admin gave it (its own description came from outside and stays out of the system prompt).
 - **The Tools tab** (`GET /bots/{id}/tools`) marks those plugins `onDemand` (the same `is_on_demand`, counting the tools of switched-on plugins: a run that can't use some, for want of an account or a scope, may get all its tools while the tab says on demand).
 - Tests: `test_tool_search.py` (search, the choice and the cap) and `test_on_demand_tools.py` (real runs on SQLite: preselection, `find_tools`, found tools staying, a found risky tool still asking and staying after the pause, most-used tools without core ones, an MCP description kept out of the prompt, a bot with few tools unchanged).
+
+### Backup model and Continue
+
+- **Backup model.** A bot's `backupModelId` (Edit bot; "" for none, checked like `modelId`: its provider must be connected) answers when a model call fails because its provider or model can't serve us now (`provider_unavailable` in `runtime/chat_model.py`: 401, 403, 404, 408, 429, 500 to 504, 529, connection errors and timeouts, a model with no key) **and nothing reached the chat yet**, so a reply is never written twice. It then becomes the run's `model_id` for the rest of the run (`backup_model_id` in the state is emptied): each step would otherwise wait out the provider's retries again. A 400 or 413 is about the request, so the run fails as before. Each model's usage is recorded at its own price.
+- **Continue.** A run that fails at its limit saves `error_code` "limit". `POST /orgs/{id}/runs/{runId}/continue` (anyone in the chat) queues it again with `max_steps` = steps used + `RUN_MAX_STEPS`, only while it is the newest run of its chat and isn't a handoff's task (409 otherwise: the web then sends "Continue where you left off." instead). The runner sees a queued run that has used steps, sends `run_resumed` (`after: "limit"`) and resumes its checkpoint, so the bot goes on with every tool step it took; the reply streams on into the same message. Without a checkpoint (in-memory ones don't survive a restart) it starts over.
+- Tests: `test_backup_model.py`, `test_continue_run.py` (real runs on SQLite).
 
 ### Skills (ADR 0025)
 

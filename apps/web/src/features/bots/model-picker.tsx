@@ -13,8 +13,22 @@ const ORG_DEFAULT = "Organization default";
  * Pick a bot's model from the live lists of the org's connected providers: searchable, grouped by
  * provider. "" means the organization's default model. With nothing connected, it points to
  * Settings → Models & keys instead. A model that's gone from the lists still shows by its id.
+ * `emptyLabel` names the "" choice when it means something else (a backup model: "No backup").
  */
-export function ModelPicker({ id, value, onChange }: { id: string; value: string; onChange: (modelId: string) => void }) {
+export function ModelPicker({
+  id,
+  value,
+  onChange,
+  emptyLabel = ORG_DEFAULT,
+  describedBy,
+}: {
+  id: string;
+  value: string;
+  onChange: (modelId: string) => void;
+  emptyLabel?: string;
+  /** The id of the text that explains this choice (`aria-describedby`). */
+  describedBy?: string;
+}) {
   const [open, setOpen] = useState(false);
   const models = useModels();
   const providers = useModelProviders();
@@ -38,8 +52,8 @@ export function ModelPicker({ id, value, onChange }: { id: string; value: string
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} className="w-full justify-between font-normal">
-          <span className="truncate">{selected?.name ?? (value || ORG_DEFAULT)}</span>
+        <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} aria-describedby={describedBy} className="w-full justify-between font-normal">
+          <span className="truncate">{selected?.name ?? (value || emptyLabel)}</span>
           <ChevronsUpDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -49,7 +63,7 @@ export function ModelPicker({ id, value, onChange }: { id: string; value: string
           <CommandList>
             <CommandEmpty>No models match that.</CommandEmpty>
             <CommandGroup>
-              <CommandItem value={ORG_DEFAULT} data-checked={value === ""} onSelect={() => pick("")}>{ORG_DEFAULT}</CommandItem>
+              <CommandItem value={emptyLabel} data-checked={value === ""} onSelect={() => pick("")}>{emptyLabel}</CommandItem>
             </CommandGroup>
             {groups.map((group) => (
               <CommandGroup key={group.providerId} heading={group.providerName}>

@@ -359,6 +359,46 @@ def keys_in(error: BaseException) -> list[str]:
     return found
 
 
+# Statuses that say the provider or the model can't serve us now, whatever we send: the key refused
+# (401, 403), the model gone (404), a timeout (408), over a rate limit or quota (429), its own trouble
+# (500 to 504, Anthropic's 529 "overloaded"). A 400 or 413 is about the request: another model would
+# most likely refuse it too.
+_UNAVAILABLE_STATUSES = frozenset({401, 403, 404, 408, 429, 500, 502, 503, 504, 529})
+# The same, said by an exception's type: SDKs name connection trouble and timeouts this way.
+_UNAVAILABLE_NAMES = (
+    "ConnectError",
+    "ConnectTimeout",
+    "ReadTimeout",
+    "Timeout",
+    "APIConnectionError",
+    "RemoteProtocolError",
+    "ServiceUnavailable",
+    "ResourceExhausted",
+    "Overloaded",
+)
+
+
+def provider_unavailable(error: BaseException) -> bool:
+    """Whether a model call failed because its provider or model can't serve us now (down, busy, over
+    a limit, the key refused, the model gone), not because of what was asked: the cases where a
+    backup model from elsewhere can answer instead. Follows `__cause__`/`__context__`."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ModelUnavailable):
+            return True
+        status = getattr(current, "status_code", None) or getattr(
+            getattr(current, "response", None), "status_code", None
+        )
+        if status in _UNAVAILABLE_STATUSES:
+            return True
+        if any(name in type(current).__name__ for name in _UNAVAILABLE_NAMES):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def describe_model_error(error: Exception, *secrets: str) -> str:
     """A model call failed mid-run: say why in words people can act on. Never includes a key:
     the key the request carried (and any in `secrets`) is removed exactly, whatever its format,

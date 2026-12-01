@@ -19,6 +19,20 @@ describe("EditBotDialog", () => {
     expect(chief().monthlyBudgetUsd).toBe(120);
   });
 
+  it("a backup model can be picked, and says when it answers", async () => {
+    const backup = getStoreSnapshot().models.find((m) => m.id !== chief().modelId)!;
+    const { user } = renderUI(<EditBotDialog bot={chief()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const picker = screen.getByRole("combobox", { name: "Backup model" });
+    expect(picker).toHaveTextContent("No backup");
+    expect(picker).toHaveAccessibleDescription(/provider is down, busy or over its limit/);
+
+    await user.click(picker);
+    await user.click(screen.getByRole("option", { name: new RegExp(backup.name) }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(chief().backupModelId).toBe(backup.id);
+  });
+
   it("members see the budget but can't change it", async () => {
     await actions.changeMemberRole("u_me", "member");
     const { user } = renderUI(<EditBotDialog bot={chief()} />);

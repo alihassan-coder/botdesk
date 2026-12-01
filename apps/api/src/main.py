@@ -128,7 +128,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     @app.exception_handler(AppError)
     async def app_error(_: Request, error: AppError) -> JSONResponse:
         headers = {"Retry-After": str(error.retry_after_seconds)} if isinstance(error, TooManyRequests) else None
-        return JSONResponse({"detail": error.message}, status_code=error.status_code, headers=headers)
+        body = {"detail": error.message} | ({"code": error.code} if error.code else {})
+        return JSONResponse(body, status_code=error.status_code, headers=headers)
 
     app.include_router(api_router)
     return app

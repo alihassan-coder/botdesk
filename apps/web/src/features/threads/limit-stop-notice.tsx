@@ -1,4 +1,5 @@
 import { Play } from "lucide-react";
+import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { actions, useBot, useThread } from "@/data/store";
@@ -14,8 +15,9 @@ export function stoppedAtLimit(message: Message): boolean {
 
 /**
  * Says the bot stopped at its limit, not because something broke, and offers to carry on: Continue
- * sends "Continue where you left off." (to the bot by name in a group), which starts a fresh run
- * that reads the chat so far.
+ * picks the run up where it stopped, every step it took still in mind. When it can't (the chat moved on,
+ * a reply from before a reload, the demo) it sends "Continue where you left off." (to the bot by name
+ * in a group), which starts a fresh run that reads the chat so far.
  */
 export function LimitStopNotice({ message }: { message: Message }) {
   const bot = useBot(message.author.type === "bot" ? message.author.id : undefined);
@@ -29,7 +31,13 @@ export function LimitStopNotice({ message }: { message: Message }) {
       <AlertDescription>
         <p>{message.error} Nothing went wrong: a run gets a set number of steps and minutes, and this job needed more.</p>
         <div className="mt-2">
-          <Button size="sm" onClick={() => actions.sendMessage(message.threadId, text)}>
+          <Button
+            size="sm"
+            onClick={async () => {
+              const result = await actions.continueStopped(message, text);
+              if (!result.ok) toast.error(result.error);
+            }}
+          >
             Continue
           </Button>
         </div>

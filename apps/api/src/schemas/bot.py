@@ -19,6 +19,8 @@ class BotIn(ApiModel):
     instructions: str = Field(default="", max_length=20000)
     avatar_color: AvatarColor = "indigo"
     model_id: str = Field(default="", max_length=MODEL_ID_MAX, pattern=MODEL_ID_PATTERN)
+    # Used for the rest of a run when the model's provider is down or over its limit. Empty: none.
+    backup_model_id: str = Field(default="", max_length=MODEL_ID_MAX, pattern=MODEL_ID_PATTERN)
     # Left out: the organization's default for new bots.
     security_level: SecurityLevel | None = None
     monthly_budget_usd: int = Field(default=50, ge=0, le=100_000)
@@ -41,6 +43,7 @@ class BotUpdate(ApiModel):
     instructions: str | None = Field(default=None, max_length=20000)
     avatar_color: AvatarColor | None = None
     model_id: str | None = Field(default=None, max_length=MODEL_ID_MAX, pattern=MODEL_ID_PATTERN)
+    backup_model_id: str | None = Field(default=None, max_length=MODEL_ID_MAX, pattern=MODEL_ID_PATTERN)
     security_level: SecurityLevel | None = None
     monthly_budget_usd: int | None = Field(default=None, ge=0, le=100_000)
     memory_enabled: bool | None = None
@@ -57,6 +60,7 @@ class BotOut(ApiModel):
     instructions: str
     avatar_color: AvatarColor
     model_id: str
+    backup_model_id: str = ""
     security_level: SecurityLevel
     monthly_budget_usd: int
     memory_enabled: bool

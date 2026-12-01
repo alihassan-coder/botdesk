@@ -125,7 +125,8 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const endedRunIds = ended(chat, event.runId);
       const failed = event.runId ? replyOf(chat, event.runId) : undefined;
       if (failed) {
-        const messages = chat.messages.map((m) => (m === failed ? { ...m, status: "error" as const, ...failure(event.data) } : m));
+        const stopped = event.data.code === "limit" && event.runId ? { stoppedRunId: event.runId } : {};
+        const messages = chat.messages.map((m) => (m === failed ? { ...m, status: "error" as const, ...failure(event.data), ...stopped } : m));
         return { ...chat, messages, runs, endedRunIds };
       }
       // The failure is all we heard of this reply (say, it never started): still say so.
@@ -365,6 +366,22 @@ function appendText(parts: Message["parts"], text: string): Message["parts"] {
 }
 
 /** The reply a run is writing: the one with its words, or the stand-in before any arrive. */
+/**
+ * Continue was pressed on a reply that stopped at its limit, and the API queued its run again: the run
+ * is going (not ended) and its reply streams on from where it stopped, as its next events say.
+ */
+export function continueStoppedRun(chat: ChatSlice, message: Message, runId: string): ChatSlice {
+  const botId = message.author.type === "bot" ? message.author.id : undefined;
+  const run: ActiveRun = {
+    id: runId, threadId: message.threadId, botId, status: undefined, error: undefined,
+    ...(message.id !== typingId(runId) ? { messageId: message.id } : {}),
+  };
+  const messages = chat.messages.map((m) =>
+    m.id === message.id ? { ...m, status: "streaming" as const, error: undefined, errorCode: undefined, stoppedRunId: undefined } : m,
+  );
+  return { ...chat, messages, runs: upsertRun(chat.runs, run), endedRunIds: chat.endedRunIds?.filter((id) => id !== runId) };
+}
+
 function replyOf(chat: ChatSlice, runId: string): Message | undefined {
   const messageId = chat.runs.find((r) => r.id === runId)?.messageId;
   return chat.messages.find((m) => (messageId !== undefined && m.id === messageId) || m.id === typingId(runId));

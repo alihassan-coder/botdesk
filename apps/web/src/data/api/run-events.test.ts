@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message, Thread } from "../types";
 import { toApproval, toMessage } from "./map";
-import { applyRunEvent, upsertApproval, withActiveRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
+import { applyRunEvent, continueStoppedRun, upsertApproval, withActiveRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
 import type { ApiApproval, ApiMessage, ApiRun, ApiRunEvent, ApiTask } from "./types";
 
 const thread: Thread = {
@@ -87,6 +87,23 @@ describe("a chat's live updates", () => {
     const budget = event({ kind: "run_failed", data: { status: "failed", error, code: "budget" } });
     expect(play(started, budget).messages).toEqual([expect.objectContaining({ status: "error", error, errorCode: "budget" })]);
     expect(play(started, failed).messages[0].errorCode).toBeUndefined();
+  });
+
+  it("a run stopped at its limit is continued where it stopped: the same reply streams on", () => {
+    const error = "This run reached its limit of 25 model steps.";
+    const limit = event({ kind: "run_failed", data: { status: "failed", error, code: "limit" } });
+    const stoppedChat = play(started, delta("Checked two of three"), limit);
+    const [stopped] = stoppedChat.messages;
+    expect(stopped).toMatchObject({ id: "m1", status: "error", errorCode: "limit", stoppedRunId: "r1" });
+    expect(play(started, failed).messages[0].stoppedRunId).toBeUndefined(); // only a limit continues
+
+    const continued = continueStoppedRun(stoppedChat, stopped, "r1");
+    expect(continued.messages[0]).toMatchObject({ id: "m1", status: "streaming", error: undefined, stoppedRunId: undefined });
+    expect(continued.runs).toEqual([expect.objectContaining({ id: "r1", messageId: "m1" })]);
+    const resumed = event({ kind: "run_resumed", data: { botId: "b1", after: "limit" } });
+    const more = event({ kind: "message_delta", data: { messageId: "m1", botId: "b1", text: "\n\nand the third." } });
+    const after = [resumed, more].reduce(applyRunEvent, continued);
+    expect(after.messages[0]).toMatchObject({ status: "streaming", parts: [{ type: "text", text: "Checked two of three\n\nand the third." }] });
   });
 
   it("your own saved message (no run) is added once, however often it arrives", () => {

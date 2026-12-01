@@ -1,4 +1,5 @@
-"""Errors that services raise. `main.py` turns them into JSON responses: {"detail": message}.
+"""Errors that services raise. `main.py` turns them into JSON responses: {"detail": message}, with
+"code" too when the web acts on which error it is (not only shows it).
 
 Services stay free of HTTP details: they say *what* went wrong; the status code follows.
 """
@@ -7,9 +8,10 @@ Services stay free of HTTP details: they say *what* went wrong; the status code 
 class AppError(Exception):
     status_code = 400
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, code: str | None = None) -> None:
         super().__init__(message)
         self.message = message
+        self.code = code
 
 
 class BadRequest(AppError):

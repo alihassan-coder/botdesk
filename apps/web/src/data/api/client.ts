@@ -13,11 +13,14 @@ export function apiBaseUrl(): string {
 export class ApiError extends Error {
   /** HTTP status; 0 when the API couldn't be reached at all. */
   readonly status: number;
+  /** Which error it is, when the API says (`{detail, code}`): for errors the app acts on, not only shows. */
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -46,7 +49,7 @@ export async function apiFetch<T>(path: string, { method = "GET", body }: Reques
 
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) throw new ApiError(response.status, errorMessage(data));
+  if (!response.ok) throw new ApiError(response.status, errorMessage(data), errorCode(data));
   return data as T;
 }
 
@@ -61,6 +64,11 @@ export async function apiFetchBlob(path: string, signal?: AbortSignal): Promise<
   }
   if (!response.ok) throw new ApiError(response.status, errorMessage(await response.json().catch(() => undefined)));
   return response.blob();
+}
+
+function errorCode(data: unknown): string | undefined {
+  const code = (data as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : undefined;
 }
 
 /** FastAPI answers `{detail: "message"}`, or `{detail: [...]}` for invalid input (422). */

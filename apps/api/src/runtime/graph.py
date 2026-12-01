@@ -24,7 +24,7 @@ import math
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, Literal, TypedDict, cast
 
@@ -64,6 +64,7 @@ from src.runtime.chat_model import (
     cap_output,
     describe_model_error,
     output_cap,
+    provider_unavailable,
 )
 from src.runtime.limits import RunLimits, limit_reached
 from src.runtime.memory import MemoryScope, MemoryService
@@ -103,6 +104,15 @@ STEP_SEPARATOR = "\n\n"  # between the text of two model steps in one reply
 
 class RunError(Exception):
     """A run can't go on. The message is shown to people as the run's error."""
+
+
+class ModelCallFailed(RunError):
+    """A model call failed. `backup_may_answer`: its provider or model can't serve us now (down, busy,
+    over a limit, the key refused) and nothing reached the chat, so the bot's backup model may answer."""
+
+    def __init__(self, message: str, *, backup_may_answer: bool) -> None:
+        super().__init__(message)
+        self.backup_may_answer = backup_may_answer
 
 
 class LimitReached(RunError):
@@ -180,6 +190,9 @@ class RunState(TypedDict, total=False):
     # Skills (ADR 0025; missing in older checkpoints: none): the bot's skills when the run started,
     # {"name", "description"}, as its system prompt lists them. `read_skill` reads them fresh.
     skills: list[dict[str, str]]
+    # The backup model (missing in older checkpoints: none): answers when `model_id`'s provider can't
+    # serve us, then becomes `model_id` for the rest of the run, and this is emptied.
+    backup_model_id: str
 
 
 @dataclass(frozen=True)
@@ -295,6 +308,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "bot_name": context.bot_name,
         "instructions": context.instructions,
         "model_id": context.model_id,
+        "backup_model_id": context.backup_model_id,
         "security_level": context.security_level,
         "own_security_level": context.own_security_level,
         "tainted": context.tainted,
@@ -402,40 +416,44 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     )
     turns = state.get("turns", [])
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
-    price = await deps.price_for(state["model_id"])
+    model_id, backup = state["model_id"], state.get("backup_model_id") or ""
+    price = await deps.price_for(model_id)
     remaining_usd = await _check_budget(deps, price, prompt_chars)
     # The reply's id is chosen at the first step, so every streamed piece and the saved message share it.
     message_id = state.get("reply_message_id") or str(uuid.uuid4())
     earlier = state.get("reply", "")
-    try:
-        chat_model = await deps.model_for(state["model_id"])
-    except ModelUnavailable as error:
-        raise RunError(str(error)) from error
     # Messages sent with "send now" join only now, after the checks that could end the run.
     taken_before = state.get("taken_message_ids", [])
     news = await _take_new_messages(deps, already=taken_before)
     turns = [*turns, *(message_to_dict(HumanMessage(content=text)) for text in news.values())]
-    messages = [*prompt, *messages_from_dict(turns)]
-    # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
-    cap = output_cap(remaining_usd, price.pricing, prompt_chars)
-    with_tools = _with_tools(
-        chat_model, offered.tools, with_find_tools=offered.on_demand, with_read_skill=bool(state.get("skills"))
+    call = ModelCall(
+        messages=[*prompt, *messages_from_dict(turns)],
+        tools=offered.tools,
+        with_find_tools=offered.on_demand,
+        with_read_skill=bool(state.get("skills")),
+        message_id=message_id,
+        separator=STEP_SEPARATOR if earlier else "",
+        remaining_usd=remaining_usd,
+        prompt_chars=prompt_chars,
     )
-    model = cap_output(with_tools, chat_model, cap)
-    streamed = Streamed()
     try:
-        answer = await _stream_reply(
-            deps, model, messages, message_id, streamed, separator=STEP_SEPARATOR if earlier else ""
-        )
+        try:
+            answer = await _ask_model(deps, call, model_id, price)
+        except ModelCallFailed as failed:
+            if not (failed.backup_may_answer and backup and backup != model_id):
+                raise
+            # Its provider can't serve us now and nothing reached the chat: the backup answers, and
+            # serves the rest of the run (each step would otherwise wait out the provider's retries).
+            logger.warning("Run %s: %s failed (%s); the backup model %s answers", deps.run_id, model_id, failed, backup)
+            model_id, backup = backup, ""
+            price = await deps.price_for(model_id)
+            # Its own budget check: the backup may cost more. BudgetReached gives the messages back below.
+            call = replace(call, remaining_usd=await _check_budget(deps, price, call.prompt_chars))
+            answer = await _ask_model(deps, call, model_id, price)
     except Exception:
         # The model never read them: their own runs answer them (not on Stop, which cancels instead).
         await _give_back(deps, list(news))
         raise
-    finally:
-        # Recorded however the call ended: tokens a failed or stopped call used are billed too.
-        tokens = usage_of(streamed, prompt_chars)
-        if tokens and not isinstance(chat_model, StandInModel):  # the stand-in costs nothing
-            await deps.unstoppable(_record_usage(deps, price, tokens))
     text = answer.text
     calls = [{"id": call["id"], "name": call["name"], "args": call["args"]} for call in answer.tool_calls]
     return {
@@ -445,7 +463,45 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "pending_calls": calls,
         "taken_message_ids": [*taken_before, *(str(message_id) for message_id in news)],
         "found_tools": found,
+        "model_id": model_id,
+        "backup_model_id": backup,
     }
+
+
+@dataclass(frozen=True)
+class ModelCall:
+    """One model call of a step, whichever model makes it."""
+
+    messages: list[BaseMessage]
+    tools: list[RegisteredTool]
+    with_find_tools: bool
+    with_read_skill: bool
+    message_id: str
+    separator: str  # before the reply's first piece: this step's text follows an earlier step's
+    remaining_usd: float | None
+    prompt_chars: int
+
+
+async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
+    """Stream one model's answer to the chat. Its usage is recorded however the call ends (tokens a
+    failed or stopped call used are billed too). Raises `ModelCallFailed`."""
+    try:
+        chat_model = await deps.model_for(model_id)
+    except ModelUnavailable as error:
+        raise ModelCallFailed(str(error), backup_may_answer=True) from error
+    # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
+    cap = output_cap(call.remaining_usd, price.pricing, call.prompt_chars)
+    with_tools = _with_tools(
+        chat_model, call.tools, with_find_tools=call.with_find_tools, with_read_skill=call.with_read_skill
+    )
+    model = cap_output(with_tools, chat_model, cap)
+    streamed = Streamed()
+    try:
+        return await _stream_reply(deps, model, call.messages, call.message_id, streamed, separator=call.separator)
+    finally:
+        tokens = usage_of(streamed, call.prompt_chars)
+        if tokens and not isinstance(chat_model, StandInModel):  # the stand-in costs nothing
+            await deps.unstoppable(_record_usage(deps, price, tokens))
 
 
 def _offered(state: RunState, tools: toolset.Toolset, found: list[str]) -> tool_search.OfferedTools:
@@ -667,7 +723,9 @@ async def _stream_reply(
                     if batch := batcher.add(token, now=time.monotonic()):
                         sender.send(batch)
         except Exception as error:
-            raise RunError(describe_model_error(error)) from error
+            # Another model may answer only if nothing reached the chat yet: never a reply written twice.
+            unavailable = provider_unavailable(error) and streamed.output_chars == 0
+            raise ModelCallFailed(describe_model_error(error), backup_may_answer=unavailable) from error
         streamed.complete = True
         if rest := batcher.flush():
             sender.send(rest)

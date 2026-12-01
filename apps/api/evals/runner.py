@@ -4,7 +4,7 @@ an error, not a failure, and the rest still run: errors mean the evaluations nee
 import asyncio
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from evals.cases import Case, Verdict
@@ -45,6 +45,8 @@ async def run_cases(
                 try:
                     await desk.new_bot()
                     verdict = await case.run(desk)
+                    if trouble := await desk.trouble():  # the evidence says how a run ended badly
+                        verdict = replace(verdict, evidence=f"{trouble} | {verdict.evidence}")
                 except Exception as broke:  # reported, and the next case still runs
                     verdict, error = Verdict(False, ""), f"{type(broke).__name__}: {broke}"
                 result = Result(

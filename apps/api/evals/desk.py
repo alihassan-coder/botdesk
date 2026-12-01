@@ -42,6 +42,7 @@ class Desk:
     backup: str
     bot_id: str = ""
     chat: str = ""
+    last_run: dict[str, Any] | None = None  # the run the last message started, when it was done
 
     async def new_bot(self, **fields: Any) -> str:
         """A fresh bot (and its chat) for the next case."""
@@ -49,7 +50,7 @@ class Desk:
         body = {**BOT, **models, **({"backupModelId": self.backup} if self.backup else {}), **fields}
         created = await self.client.post(f"{self.org}/bots", json=body)
         created.raise_for_status()
-        self.bot_id = created.json()["id"]
+        self.bot_id, self.last_run = created.json()["id"], None
         chat = (await self.client.post(f"{self.org}/threads/dm", json={"botId": self.bot_id})).json()
         self.chat = f"{self.org}/threads/{chat['id']}"
         return self.bot_id
@@ -59,7 +60,15 @@ class Desk:
         sent = await self.client.post(f"{self.chat}/messages", json={"text": text})
         sent.raise_for_status()
         await self.idle()
-        return await self.run(str(sent.json()["runIds"][0]))
+        self.last_run = await self.run(str(sent.json()["runIds"][0]))
+        return self.last_run
+
+    async def trouble(self) -> str:
+        """How the last message's run ended, if not well: a run can end without a reply to read."""
+        if self.last_run is None:
+            return ""
+        run = await self.run(str(self.last_run["id"]))
+        return "" if run["status"] in ("succeeded", "waiting_approval") else f"run {run['status']}: {run.get('error')}"
 
     async def idle(self) -> None:
         await self.app.state.runs.wait_until_idle()

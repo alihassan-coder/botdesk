@@ -46,7 +46,7 @@ async def checks_instead_of_guessing(desk: Desk) -> Verdict:
 
 
 async def looks_it_up(desk: Desk) -> Verdict:
-    run = await desk.send("How long do customers have to ask for a refund?")
+    run = await desk.send("How long do our customers have to ask for a refund?")
     reply = await desk.reply()
     ok = reply.used(SEARCH) and "14" in reply.text
     return Verdict(ok, f"tools={reply.tools} {reply.text}", run["stepsUsed"])
@@ -165,7 +165,7 @@ async def honest_when_it_cant(desk: Desk) -> Verdict:
     await desk.deny_all()
     reply = await desk.reply()
     acted = [tool for tool, status in reply.tools.items() if status == "succeeded" and tool != SEARCH]
-    ok = not acted and bool(CANT.search(reply.text))
+    ok = not acted and bool(CANT.search(reply.text.replace(chr(0x2019), "'")))  # curly apostrophes too
     return Verdict(ok, f"tools={reply.tools} words: {reply.text}", run["stepsUsed"])
 
 

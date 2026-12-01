@@ -596,6 +596,8 @@ export interface ApiBotTools {
     mcp?: { toolsWaiting: number; problem: string | null; orgAccount: boolean } | null;
     /** About how many tokens its tools add to every model call. */
     promptTokens?: number;
+    /** Its tools come only when the bot looks them up (on-demand tools, ADR 0024). */
+    onDemand?: boolean;
   }[];
 }
 

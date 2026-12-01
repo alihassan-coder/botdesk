@@ -53,9 +53,10 @@ from src.core.database import utcnow
 from src.models.bot import Bot, SecurityLevel
 from src.models.run import Run
 from src.models.task import Task
-from src.plugins.registry import ToolRegistry
+from src.plugins.core import CORE_PLUGIN_IDS
+from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
-from src.runtime import tool_pipeline, toolset
+from src.runtime import tool_pipeline, tool_search, toolset
 from src.runtime.chat_model import (
     ModelPrice,
     ModelUnavailable,
@@ -70,6 +71,7 @@ from src.runtime.policy import LEVELS, looser_than, strictest_level
 from src.runtime.prompt import (
     COMPUTER_RUN_TOOL,
     HistoryLine,
+    PluginTools,
     TaskBrief,
     Teammate,
     build_prompt,
@@ -81,7 +83,7 @@ from src.runtime.token_batcher import BackgroundSender, TokenBatcher
 from src.runtime.tool_access import ToolAccessProvider
 from src.runtime.tool_pipeline import ToolCallRequest, finished_event
 from src.services import pricing, run_event_service, run_service, task_service, tool_execution_service, usage_service
-from src.services.mcp_server_service import McpRuntime
+from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
 from src.services.task_service import Refused
 from src.services.tool_execution_service import RunRef
 
@@ -162,6 +164,10 @@ class RunState(TypedDict, total=False):
     # Messages sent with "send now" that this run has taken into `turns` (ADR 0022; missing in older
     # checkpoints: none), so one taken just before a restart is read again, never twice.
     taken_message_ids: list[str]
+    # On-demand tools (ADR 0024; missing in older checkpoints: none): the bot's most used tools when
+    # the run started, and the tools found for this run (matching its message, then `find_tools`), in order.
+    most_used_tools: list[str]
+    found_tools: list[str]
 
 
 @dataclass(frozen=True)
@@ -264,6 +270,14 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     async with runtime.context.sessionmaker() as db:
         context = await run_service.run_context(db, runtime.context.run_id)
         await db.commit()  # taint carried over from the history is saved on the run
+        # Core tools are always offered anyway: they don't take the most-used places.
+        most_used = await tool_execution_service.most_used(
+            db,
+            runtime.context.bot_id,
+            since=utcnow() - tool_search.MOST_USED_WINDOW,
+            limit=tool_search.MOST_USED,
+            exclude_plugins=CORE_PLUGIN_IDS,
+        )
     return {
         "bot_name": context.bot_name,
         "instructions": context.instructions,
@@ -292,6 +306,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "turns": [],
         "pending_calls": [],
         "approval_ids": [],
+        "most_used_tools": most_used,
     }
 
 
@@ -349,6 +364,11 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         raise LimitReached(reason)
 
     tools_of_run = await _toolset(deps)
+    found = state.get("found_tools")
+    if found is None:  # the run's first call: the tools that match the message that started it
+        first_offer = _offered(state, tools_of_run, [])
+        found = _matching_names(first_offer, tools_of_run, _trigger_text(state), limit=tool_search.PRESELECTED)
+    offered = _offered(state, tools_of_run, found)
     prompt = build_prompt(
         bot_name=state["bot_name"],
         instructions=state["instructions"],
@@ -363,6 +383,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         more_teammates=state.get("more_teammates", 0),
         task=_task_brief(state),
         summary=state.get("summary"),
+        more_tools=_more_tools(tools_of_run) if offered.on_demand else None,
     )
     turns = state.get("turns", [])
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
@@ -382,7 +403,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     messages = [*prompt, *messages_from_dict(turns)]
     # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
     cap = output_cap(remaining_usd, price.pricing, prompt_chars)
-    model = cap_output(_with_tools(chat_model, tools_of_run), chat_model, cap)
+    model = cap_output(_with_tools(chat_model, offered.tools, with_find_tools=offered.on_demand), chat_model, cap)
     streamed = Streamed()
     try:
         answer = await _stream_reply(
@@ -405,7 +426,51 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "turns": [*turns, message_to_dict(answer)] if calls else turns,
         "pending_calls": calls,
         "taken_message_ids": [*taken_before, *(str(message_id) for message_id in news)],
+        "found_tools": found,
     }
+
+
+def _offered(state: RunState, tools: toolset.Toolset, found: list[str]) -> tool_search.OfferedTools:
+    """The tools a model call of this run gets (ADR 0024): all of a small set; else core, most used and found."""
+    most_used = state.get("most_used_tools", [])
+    return tool_search.tools_for_call(tools.tools(), core_plugins=CORE_PLUGIN_IDS, most_used=most_used, found=found)
+
+
+def _matching_names(offered: tool_search.OfferedTools, tools: toolset.Toolset, query: str, *, limit: int) -> list[str]:
+    """The names of the bot's tools not offered yet that best match `query` (none when it gets all of them)."""
+    if not offered.on_demand:
+        return []
+    names = {tool.plugin_id: _plugin_name(tools, tool.plugin_id) for tool in offered.not_offered}
+    return [tool.name for tool in tool_search.search(offered.not_offered, query, plugin_names=names, limit=limit)]
+
+
+def _trigger_text(state: RunState) -> str:
+    """The message that started the run, whoever wrote it: what its first call's tools are matched to.
+    (Only for choosing among the bot's own tools; another bot's message is still never an instruction.)"""
+    history = state.get("history") or []
+    return str(history[-1]["text"]) if history else ""
+
+
+def _plugin_name(tools: toolset.Toolset, plugin_id: str) -> str:
+    plugin = tools.plugin(plugin_id)
+    return plugin.name if plugin else plugin_id
+
+
+def _more_tools(tools: toolset.Toolset) -> list[PluginTools]:
+    """The plugins whose tools the bot looks up: every one that isn't core, with how many tools it has
+    in all (the same at every step, so the system prompt doesn't change and stays cached). What it's for
+    only when it's built in: an MCP server's own description came from outside, so it stays out of the
+    system prompt; the name an admin gave it doesn't."""
+    counts: dict[str, int] = {}
+    for tool in tools.tools():
+        if tool.plugin_id not in CORE_PLUGIN_IDS:
+            counts[tool.plugin_id] = counts.get(tool.plugin_id, 0) + 1
+    more = []
+    for plugin_id, count in counts.items():
+        plugin = tools.plugin(plugin_id)
+        about = "" if plugin is None or is_mcp_plugin(plugin_id) else plugin.description
+        more.append(PluginTools(name=_plugin_name(tools, plugin_id), tools=count, about=about))
+    return more
 
 
 async def _take_new_messages(deps: RunDeps, *, already: list[str]) -> dict[uuid.UUID, str]:
@@ -540,9 +605,12 @@ async def _record_usage(deps: RunDeps, price: ModelPrice, tokens: TokensUsed) ->
         logger.exception("Couldn't record usage for run %s", deps.run_id)
 
 
-def _with_tools(model: BaseChatModel, tools_of_run: toolset.Toolset) -> Runnable[Any, Any]:
-    """The model, told about the tools it may call. Models that can't call tools answer without them."""
-    tools = [tool.for_model() for tool in tools_of_run.tools()]
+def _with_tools(model: BaseChatModel, offered: list[RegisteredTool], *, with_find_tools: bool) -> Runnable[Any, Any]:
+    """The model, told about the tools it may call: `find_tools` first (on-demand tools), so the start of
+    the list stays the same as found tools join at its end (providers cache it). Models that can't call
+    tools answer without them."""
+    find = [tool_search.FIND_TOOLS_SPEC] if with_find_tools else []
+    tools = [*find, *(tool.for_model() for tool in offered)]
     if not tools:
         return model
     try:
@@ -587,8 +655,37 @@ async def _stream_reply(
     return cast(AIMessage, message_chunk_to_message(streamed.answer))
 
 
-def after_model(state: RunState) -> Literal["prepare_call", "save_reply"]:
-    return "prepare_call" if state.get("pending_calls") else "save_reply"
+def _next_call(state: RunState) -> Literal["find_tools", "prepare_call"] | None:
+    """Where the next pending tool call goes: `find_tools` is answered by its own node."""
+    pending = state.get("pending_calls")
+    if not pending:
+        return None
+    return "find_tools" if pending[0]["name"] == tool_search.FIND_TOOLS else "prepare_call"
+
+
+def after_model(state: RunState) -> Literal["find_tools", "prepare_call", "save_reply"]:
+    return _next_call(state) or "save_reply"
+
+
+async def find_tools(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
+    """`find_tools` (ADR 0024): look the bot's other tools up by what it needs, and offer the matches
+    from the next call on. It changes nothing in the world and only ever lists tools the bot already
+    has, so no approval and no tool record; every tool it finds still meets the policy when called."""
+    first, *rest = state["pending_calls"]
+    query = str((first.get("args") or {}).get("query", ""))
+    tools = await _toolset(runtime.context)
+    found = list(state.get("found_tools") or [])
+    names = _matching_names(_offered(state, tools, found), tools, query, limit=tool_search.FOUND_PER_SEARCH)
+    matches = [tool for name in names if (tool := tools.get(name)) is not None]
+    answer = ToolMessage(
+        content=tool_search.found_text(query, matches), tool_call_id=first["id"], name=tool_search.FIND_TOOLS
+    )
+    return {
+        "pending_calls": rest,
+        "turns": [*state.get("turns", []), message_to_dict(answer)],
+        # Found again after making room: moved to the end, the newest, so it's offered.
+        "found_tools": [*(name for name in found if name not in names), *names],
+    }
 
 
 async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -780,9 +877,9 @@ def finish_call(state: RunState) -> RunState:
     return {"turns": [*state.get("turns", []), message_to_dict(answer)], "call": {}, "approval_ids": approvals}
 
 
-def after_call(state: RunState) -> Literal["prepare_call", "save_progress", "call_model"]:
-    if state.get("pending_calls"):
-        return "prepare_call"
+def after_call(state: RunState) -> Literal["find_tools", "prepare_call", "save_progress", "call_model"]:
+    if next_call := _next_call(state):
+        return next_call
     return "save_progress" if state.get("handoff_task_ids") else "call_model"
 
 
@@ -878,6 +975,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("hand_off", hand_off)
     graph.add_node("save_progress", save_progress)
     graph.add_node("wait_for_tasks", wait_for_tasks)
+    graph.add_node("find_tools", find_tools)  # on-demand tools (ADR 0024)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_edge("recall", "call_model")
@@ -890,6 +988,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_edge("save_progress", "wait_for_tasks")
     graph.add_edge("wait_for_tasks", "call_model")
     graph.add_conditional_edges("finish_call", after_call)
+    graph.add_conditional_edges("find_tools", after_call)
     graph.add_edge("save_reply", "remember")
     graph.add_edge("remember", END)
     return graph.compile(checkpointer=checkpointer)

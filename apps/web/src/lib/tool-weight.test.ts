@@ -14,6 +14,11 @@ describe("tool weight", () => {
     expect(aboutTokens(3)).toBe("about 10 tokens");
   });
 
+  it("leaves out the plugins looked up when needed: most of their tools don't go with every message", () => {
+    const { total } = toolWeight([plugin("files", 900), { ...plugin("notion", 52_000), onDemand: true }]);
+    expect(total).toBe(900);
+  });
+
   it("adds up only the apps that are on, heaviest first", () => {
     const { total, heaviest } = toolWeight([plugin("github", 13_000), plugin("notion", 4_500), plugin("jira", 9_000, false), plugin("files", 160)]);
     expect(total).toBe(17_660);
@@ -27,14 +32,8 @@ describe("tool count", () => {
     tools: Array.from({ length: count }, (_, i) => ({ name: `${pluginId}.t${i}`, title: "", description: "", risk: "read" as const })),
   });
 
-  it("counts the tools of the apps that are on, and names the biggest", () => {
-    const { count, biggest, overLimit } = toolCount([withTools("notion", 77), withTools("github", 46), withTools("jira", 26, false), withTools("computer", 22)]);
-    expect(count).toBe(145);
-    expect(overLimit).toBe(true); // most models take at most 128
-    expect(biggest.map((p) => p.pluginId)).toEqual(["notion", "github"]);
+  it("counts the tools of the plugins that are on", () => {
+    expect(toolCount([withTools("notion", 77), withTools("github", 46), withTools("jira", 26, false), withTools("computer", 22)])).toBe(145);
   });
 
-  it("is within the limit at 128", () => {
-    expect(toolCount([withTools("a", 100), withTools("b", 28)]).overLimit).toBe(false);
-  });
 });

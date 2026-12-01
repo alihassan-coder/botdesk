@@ -40,6 +40,7 @@ The words BotDesk uses for its domain. Use these exact terms in code, UI copy, d
 | **Connector** | A plugin as listed on Connect apps (e.g. "Gmail"), whether or not anyone has connected it. |
 | **Connection** | One authorised account on one connector (e.g. `ali@acme.dev` on Gmail), owned by a member, a bot (its own mailbox) or the org (shared). A member's own connection serves only runs whose requester is that member. _Avoid_: account, credential, integration. |
 | **Binding** | A bot's permission to use one plugin: through which connection (if the plugin needs one), which of its tools, and with which settings. A bot's bindings are its **Tools**. |
+| **On-demand tools** | When a bot's Tools hold more tools than fit in one model call, every call gets its **core tools** (Team, Files and its computer's), the tools it uses most and the ones that match the message, and the bot looks up the rest by what it needs (`find_tools`). Tools it found stay for the rest of the run. _Avoid_: lazy tools, deferred tools. |
 | **Requester** | The member a run acts for: whoever wrote the message that started its chain, or who set up the trigger or routine that started it. |
 | **MCP server** | A remote server speaking the Model Context Protocol that an org's admin added. One kind of plugin, private to that org; everything it says counts as outside text. |
 | **Tool snapshot** | The exact tool list of an MCP server (names, descriptions, arguments) that an admin approved. A tool that no longer matches its snapshot is paused until approved again. |

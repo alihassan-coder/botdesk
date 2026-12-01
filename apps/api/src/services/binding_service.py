@@ -24,7 +24,9 @@ from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Bot, BotTool, Connection, Run, Thread, TriggerSubscription
 from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.computer import COMPUTER_PLUGIN_ID
+from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import RegisteredTool, ToolRegistry
+from src.runtime.tool_search import is_on_demand
 from src.schemas.bot_tool import BotToolChange, BotToolMcpOut, BotToolOut, BotToolsOut, BotTriggerOut
 from src.schemas.plugin import PluginToolOut
 from src.services import connection_service
@@ -77,7 +79,19 @@ def tools_out(
     for entry in servers.values():
         if registry.plugin(entry.plugin_id) is None:
             plugins.append(_waiting_server_out(entry, bindings.get(entry.plugin_id)))
-    return BotToolsOut(plugins=plugins)
+    return BotToolsOut(plugins=_mark_on_demand(plugins))
+
+
+def _mark_on_demand(plugins: list[BotToolOut]) -> list[BotToolOut]:
+    """On-demand tools (ADR 0024): with that many tools switched on, every plugin that isn't core
+    comes only when the bot looks its tools up (the run asks the same `is_on_demand`)."""
+    switched_on = sum(len(plugin.tools) for plugin in plugins if plugin.enabled)
+    if not is_on_demand(switched_on):
+        return plugins
+    return [
+        plugin.model_copy(update={"on_demand": plugin.enabled and plugin.plugin_id not in CORE_PLUGIN_IDS})
+        for plugin in plugins
+    ]
 
 
 def _mcp_out(entry: ToolsTabEntry | None) -> BotToolMcpOut | None:

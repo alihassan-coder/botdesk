@@ -597,6 +597,18 @@ Slice 5.2 ([contract](../architecture/connections-api-contract.md#bot-tools-bind
 - **Pipeline:** `prepare(toolset, …, connections=toolset.connections)` adds ` · via=<plugin>:<label> (<ownerKind>)` to the decision trace and `record` saves `connection_id` on the call and its approval. `ExecuteDeps(tools=toolset, connection_ids=…)`; `ToolAccessProvider.open(run, tool, call_id, connection_id=…, timeout_seconds=…)` opens that connection. A call whose binding now points at another account than the one it was decided with fails instead of running.
 - **Approvals:** a call through a member's own connection can be decided only by that member (403 for anyone else in the chat); bot- and org-owned ones keep the chat's rule.
 
+### On-demand tools (ADR 0024)
+
+A bot with more than 40 tools switched on doesn't send them all with every model call ([ADR 0024](../adr/0024-on-demand-tools.md)). `runtime/tool_search.py` decides, per call, and the run's graph applies it:
+
+- **Each call gets** `find_tools`, the core plugins' tools (Team, Files, Browser, Computer), the 8 other tools the bot used most in the last 30 days (`tool_execution_service.most_used` with `exclude_plugins`, read once in `load_context`), and the tools found for this run, in that order, at most 60 in all (`tools_for_call`); when found tools don't all fit, the oldest make room. Up to 40 tools (`is_on_demand`), all of them, as before.
+- **Found tools:** before the first call, the 8 that best match the message that started the run (whoever wrote it); then whatever the bot looks up with `find_tools(query)` (5 per search). They stay for the rest of the run, pauses included (`found_tools` in the run's state; a checkpoint from before this change preselects again).
+- **Search** is BM25 keyword ranking over each tool's name, title, description and plugin name, in-process: no key, no index to keep.
+- **`find_tools`** is answered by its own graph node, not the tool pipeline: it changes nothing, so there is no approval, no `tool_executions` row and no tool line. It only lists tools the bot has; every tool it finds meets the policy when called. A call to a tool the bot has but wasn't offered runs as before.
+- **The prompt** lists every plugin that isn't core, one line each with how many tools it has in all (the same every step, so it stays cached; `PluginTools` in `prompt.py`); an MCP server by the name an admin gave it (its own description came from outside and stays out of the system prompt).
+- **The Tools tab** (`GET /bots/{id}/tools`) marks those plugins `onDemand` (the same `is_on_demand`, counting the tools of switched-on plugins: a run that can't use some, for want of an account or a scope, may get all its tools while the tab says on demand).
+- Tests: `test_tool_search.py` (search, the choice and the cap) and `test_on_demand_tools.py` (real runs on SQLite: preselection, `find_tools`, found tools staying, a found risky tool still asking and staying after the pause, most-used tools without core ones, an MCP description kept out of the prompt, a bot with few tools unchanged).
+
 ### MCP servers
 
 Slices 7.2-7.4 ([ADR 0012](../adr/0012-mcp-servers.md); what changed while building 7.3/7.4: [ADR 0016](../adr/0016-mcp-sign-in-and-review-as-built.md), proposed). An owner or admin adds a remote MCP server (Streamable HTTP over https); it becomes the organization's plugin `mcp-<8 hex>`, and its tools are offered to bots only after an admin reviews them and the server is on in a bot's Tools. Manual test: [docs/testing/mcp.md](../testing/mcp.md).

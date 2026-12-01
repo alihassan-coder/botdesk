@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import exists, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -338,3 +338,23 @@ async def runs_with_a_started_call(db: AsyncSession, run_ids: list[uuid.UUID]) -
         )
     )
     return {run_id: tool_name for run_id, tool_name in rows}
+
+
+async def most_used(
+    db: AsyncSession, bot_id: uuid.UUID, *, since: datetime, limit: int, exclude_plugins: Collection[str] = ()
+) -> list[str]:
+    """The tools (full names) a bot called most since `since`, most first, leaving out those of
+    `exclude_plugins`: on-demand tools always offers these (ADR 0024). Calls that ran count;
+    refused or failed ones don't."""
+    count = func.count(ToolExecution.id)
+    excluded = [ToolExecution.tool_name.startswith(f"{plugin_id}.") for plugin_id in exclude_plugins]
+    rows = await db.execute(
+        select(ToolExecution.tool_name, count)
+        .join(Run, Run.id == ToolExecution.run_id)
+        .where(Run.bot_id == bot_id, ToolExecution.created_at >= since, ToolExecution.status == "succeeded")
+        .where(~or_(*excluded) if excluded else true())
+        .group_by(ToolExecution.tool_name)
+        .order_by(count.desc(), ToolExecution.tool_name)
+        .limit(limit)
+    )
+    return [name for name, _ in rows]

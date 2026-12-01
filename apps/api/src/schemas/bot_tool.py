@@ -43,6 +43,9 @@ class BotToolOut(ApiModel):
     # About how many tokens its tools' definitions add to every model call of a bot that has it on:
     # what makes a bot with many apps slow and costly.
     prompt_tokens: int = 0
+    # On-demand tools (ADR 0024): the bot has so many tools that this plugin's come only when it
+    # looks them up, so `prompt_tokens` don't go with every message.
+    on_demand: bool = False
     triggers: list[BotTriggerOut] = Field(default_factory=list)
     mcp: BotToolMcpOut | None = None  # MCP servers only
 

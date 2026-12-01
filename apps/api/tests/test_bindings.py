@@ -64,6 +64,31 @@ async def test_a_real_bot_gets_no_pretend_tools_unless_someone_switches_them_on(
     assert hired_plugins["demo"]["enabled"] is False
 
 
+async def test_a_bot_with_many_tools_says_which_plugins_it_looks_up_when_needed(team: Team) -> None:
+    """On-demand tools (ADR 0024): above 40 tools, a plugin that isn't core comes only when needed,
+    so its tokens don't go with every message. The Tools tab says which."""
+    assert all(not plugin["onDemand"] for plugin in (await _tools(team)).values())  # a few tools: all go
+
+    async def run(_args: NoArgs, _ctx: ToolContext) -> dict[str, str]:
+        return {}
+
+    specs = tuple(
+        ToolSpec(name=f"t{i}", title=f"T{i}", description="t", args_model=NoArgs, risk="read", handler=run)
+        for i in range(50)
+    )
+    team.app.state.runs.registry.register(
+        PluginManifest(id="crm", name="CRM", version="1", description="d", tools=specs)
+    )
+    switched = await team.client.put(
+        _tools_url(team), json={"plugins": [{"pluginId": "crm", "enabled": True, "connectionId": None}]}
+    )
+    assert switched.status_code == 200, switched.text
+
+    plugins = await _tools(team)
+    assert plugins["crm"]["onDemand"] and plugins["demo"]["onDemand"]
+    assert not plugins["team"]["onDemand"] and not plugins["files"]["onDemand"]  # core: always there
+
+
 async def test_each_app_says_about_how_many_tokens_its_tools_add_to_every_message(team: Team) -> None:
     """What makes a bot with many apps slow: every model call carries every tool's definition."""
     plugins = await _tools(team)

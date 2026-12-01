@@ -502,6 +502,8 @@ export interface BotToolPlugin {
   mcp?: BotToolMcp | null;
   /** About how many tokens its tools add to every message of a bot that has it on (API mode only). */
   promptTokens?: number;
+  /** The bot has more tools than fit in a message, so this plugin's come only when it looks them up (ADR 0024). */
+  onDemand?: boolean;
 }
 
 /** What a bot's Tools tab says about an MCP server besides the tools it offers (ADR 0012). */

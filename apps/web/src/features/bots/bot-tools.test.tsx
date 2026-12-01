@@ -111,19 +111,30 @@ describe("A bot's Tools tab on the API", () => {
     expect(within(two).getByText(/Switched on by another member/)).toBeInTheDocument();
   });
 
-  it("warns when the apps that are on give the bot more tools than models accept", async () => {
+  it("a bot with more tools than fit in a message says which ones it looks up when needed", async () => {
     const tools = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, i) => ({ name: `${prefix}.t${i}`, title: "T", description: "", risk: "read" }));
     api.routes["GET /api/v1/orgs/o1/bots/b1/tools"] = {
       status: 200,
-      body: { plugins: [plugin({ pluginId: "notion", name: "Notion", tools: tools("notion", 90) }), plugin({ pluginId: "github", name: "GitHub", tools: tools("github", 46) }), gmail] },
+      body: {
+        plugins: [
+          plugin({ pluginId: "files", name: "Files", tools: tools("files", 4), promptTokens: 900 }),
+          plugin({ pluginId: "notion", name: "Notion", tools: tools("notion", 90), promptTokens: 52_000, onDemand: true }),
+          plugin({ pluginId: "github", name: "GitHub", tools: tools("github", 46), promptTokens: 31_000, onDemand: true }),
+          gmail,
+        ],
+      },
     };
     await open();
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Scout has 136 tools switched on");
-    expect(alert).toHaveTextContent("at most 128");
-    expect(alert).toHaveTextContent("Notion (90) and GitHub (46)");
+    const note = await screen.findByRole("alert");
+    expect(note).toHaveTextContent("Scout has 140 tools, so it looks most of them up when it needs them");
+    expect(note).toHaveTextContent("The rest of Notion and GitHub come when Scout looks them up");
+    expect(note).not.toHaveTextContent("fail");
+    const notion = screen.getByRole("article", { name: "Notion" });
+    expect(within(notion).getByText("Looked up when needed, so most of its tools don't go with every message.")).toBeInTheDocument();
+    const files = screen.getByRole("article", { name: "Files" });
+    expect(within(files).getByText("Adds about 900 tokens to every message.")).toBeInTheDocument();
   });
 
   it("shows the API's refusal", async () => {

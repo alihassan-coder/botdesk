@@ -109,7 +109,9 @@ function PluginCard({
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">{p.name}</p>
           <p className="text-xs text-muted-foreground">{p.description}</p>
-          {(p.promptTokens ?? 0) > 0 && (
+          {p.onDemand ? (
+            <p className="text-xs text-muted-foreground">Looked up when needed, so most of its tools don&apos;t go with every message.</p>
+          ) : (p.promptTokens ?? 0) > 0 && (
             <p className="text-xs text-muted-foreground">Adds {aboutTokens(p.promptTokens ?? 0)} to every message.</p>
           )}
         </div>

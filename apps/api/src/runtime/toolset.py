@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from botdesk_plugin_sdk import Auth, OAuth2Auth
+from botdesk_plugin_sdk import Auth, OAuth2Auth, PluginManifest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import Connection
@@ -110,6 +110,10 @@ class Toolset:
 
     def tools(self) -> list[RegisteredTool]:
         return list(self._tools.values())
+
+    def plugin(self, plugin_id: str) -> PluginManifest | None:
+        """A plugin of these tools, for its name and description (on-demand tools, ADR 0024)."""
+        return self._registry.plugin(plugin_id) if self._registry else None
 
     @property
     def connection_ids(self) -> dict[str, uuid.UUID]:

@@ -89,6 +89,9 @@ export interface Bot {
   modelId: ID;
   /** Answers instead when the model's provider is down, busy or over its limit, for the rest of that task. "" or none: no backup. */
   backupModelId?: ID;
+  /** Its own limits per task: model steps and minutes. None (or 0): the server's. Owners and admins set them. */
+  maxSteps?: number | null;
+  maxMinutes?: number | null;
   securityLevel: SecurityLevel;
   computerMode: "own" | "shared" | "none";
   connectionIds: ID[];

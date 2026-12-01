@@ -29,11 +29,13 @@ backend guide, "Background jobs".
 """
 
 import logging
+import math
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from src.core.database import utcnow
+from src.core.database import as_utc, utcnow
+from src.emails.templates import approval_reminder_email
 from src.jobs.queue import JobEnv, JobRegistry
 from src.models import Run, Task
 from src.runtime import summarizer
@@ -41,12 +43,14 @@ from src.runtime.chat_model import describe_model_error
 from src.runtime.runner import RUN_BOT, run_job
 from src.services import (
     approval_service,
+    email_service,
     history_service,
     routine_service,
     run_event_service,
     task_service,
     trigger_service,
 )
+from src.services.email_service import EmailMessage
 from src.services.trigger_service import Target
 
 JOBS = JobRegistry()
@@ -93,6 +97,32 @@ async def expire_approvals(env: JobEnv, timestamp: int) -> None:
                 await env.runs.resume(db, run)
             await db.commit()
         env.runs.bus.announce(approval.thread_id)
+
+
+@JOBS.task("remind_approvals", cron="*/5 * * * *")
+async def remind_approvals(env: JobEnv, timestamp: int) -> None:
+    """Approvals still waiting `APPROVAL_REMINDER_HOURS` after they were asked: one email each, to the
+    person the run acts for (else the owners and admins). Each is marked reminded in its own short
+    transaction first, so two workers never send the same one; the email goes after the commit."""
+    hours = env.settings.approval_reminder_hours
+    if hours <= 0 or env.emails is None:
+        return
+    async with env.sessionmaker() as db:
+        due = await approval_service.due_reminders(db, hours=hours)
+    for approval_id in due:
+        async with env.sessionmaker() as db:
+            reminder = await approval_service.take_reminder(db, approval_id)
+            await db.commit()
+        if reminder is None:
+            continue
+        url = f"{env.settings.web_app_url.rstrip('/')}/approvals"
+        left = max(1, math.ceil((as_utc(reminder.expires_at) - utcnow()).total_seconds() / 3600))
+        email = approval_reminder_email(
+            bot_name=reminder.bot_name, title=reminder.title, summary=reminder.summary, hours_left=left, url=url
+        )
+        for address, name in reminder.to:
+            message = EmailMessage.build(email, to_email=address, to_name=name, link=url)
+            await email_service.send_quietly(env.emails(), message)
 
 
 @JOBS.task("recover_runs", cron="* * * * *")

@@ -80,6 +80,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
                 OrgMemory(build_memory(settings), app.state.sessionmaker, settings, app.state.vault),
                 secrets,
                 app.state.models,
+                emails=lambda: app.state.email,  # read when a job sends: a test's outbox applies
             ) as jobs:
                 app.state.runs = jobs.runs
                 # Bots' cloud computers call Orgo through the same network as other services.

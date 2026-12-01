@@ -10,6 +10,9 @@ from src.schemas.common import ApiModel
 # "provider:model" or empty. Model ids may hold "/" (OpenRouter), ":" (Ollama tags) and "@".
 MODEL_ID_PATTERN = r"^([a-z0-9-]+:[A-Za-z0-9._:/@+-]+)?$"
 MODEL_ID_MAX = 200
+# A bot's own limits per task can't go past these: a run that loops shouldn't run for hours.
+MAX_STEPS = 200
+MAX_MINUTES = 120
 
 
 class BotIn(ApiModel):
@@ -25,6 +28,9 @@ class BotIn(ApiModel):
     security_level: SecurityLevel | None = None
     monthly_budget_usd: int = Field(default=50, ge=0, le=100_000)
     memory_enabled: bool = True
+    # Its own limits per task; None: the server's. Owners and admins only.
+    max_steps: int | None = Field(default=None, ge=1, le=MAX_STEPS)
+    max_minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES)
 
     @field_validator("name")
     @classmethod
@@ -47,6 +53,9 @@ class BotUpdate(ApiModel):
     security_level: SecurityLevel | None = None
     monthly_budget_usd: int | None = Field(default=None, ge=0, le=100_000)
     memory_enabled: bool | None = None
+    # 0: back to the server's limit. Owners and admins only.
+    max_steps: int | None = Field(default=None, ge=0, le=MAX_STEPS)
+    max_minutes: int | None = Field(default=None, ge=0, le=MAX_MINUTES)
     # browser: Files and a browser. cloud: Files and its own cloud computer (ADR 0020).
     computer: ComputerMode | None = None
 
@@ -64,6 +73,8 @@ class BotOut(ApiModel):
     security_level: SecurityLevel
     monthly_budget_usd: int
     memory_enabled: bool
+    max_steps: int | None = None  # None: the server's limit
+    max_minutes: int | None = None
     computer: ComputerMode = "browser"
     # Live status comes with bot runs; until then every bot is idle.
     status: Literal["idle", "working", "waiting-approval", "sleeping", "error"] = "idle"

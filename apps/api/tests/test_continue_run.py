@@ -113,3 +113,23 @@ async def test_another_organization_cannot_continue_a_run(world: World) -> None:
     other = await sign_up(world.client, name="Bea", email="bea@other.dev")
     other_org = f"/api/v1/orgs/{other['organizations'][0]['id']}"
     assert (await world.client.post(f"{other_org}/runs/{run_id}/continue")).status_code == 404
+
+
+async def test_continue_gives_the_bots_own_steps_again(world: World) -> None:
+    bot = (await world.client.get(f"{world.org}/bots")).json()[0]
+    assert (await world.client.patch(f"{world.org}/bots/{bot['id']}", json={"maxSteps": 3})).status_code == 200
+    world.model.plan = [("team.list_bots", {})] * 4  # one more than its three steps
+    await world.send("Check the team four times")
+    async with world.app.state.sessionmaker() as db:
+        from sqlalchemy import select
+
+        from src.models import Run
+
+        run = (await db.scalars(select(Run).order_by(Run.created_at.desc()))).first()
+    assert run is not None and (run.max_steps, run.error_code) == (3, "limit")
+    used = run.steps_used
+
+    continued = (await world.client.post(f"{world.org}/runs/{run.id}/continue")).json()
+    assert continued["maxSteps"] == used + 3
+    await world.app.state.runs.wait_until_idle()
+    assert (await world.client.get(f"{world.org}/runs/{run.id}")).json()["status"] == "succeeded"

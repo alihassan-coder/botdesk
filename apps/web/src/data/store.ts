@@ -51,7 +51,7 @@ import type {
 export type NewBotInput = Pick<
   Bot,
   "name" | "role" | "description" | "avatarColor" | "modelId" | "securityLevel" | "computerMode" | "instructions" | "monthlyBudgetUsd"
-> & Partial<Pick<Bot, "memoryEnabled" | "computer" | "backupModelId">>;
+> & Partial<Pick<Bot, "memoryEnabled" | "computer" | "backupModelId" | "maxSteps" | "maxMinutes">>;
 
 /** What you pick to start a group chat. You're in it anyway, so leave yourself out of `userIds`. */
 export interface NewGroupInput {

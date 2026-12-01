@@ -11,7 +11,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -28,6 +28,7 @@ from src.jobs.tasks import JOBS
 from src.runtime.event_bus import listen_to_postgres
 from src.runtime.memory import MemoryService
 from src.runtime.runner import RunManager, checkpointer_for
+from src.services.email_service import EmailSender
 from src.services.model_catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ async def background(
     *,
     role: Role = "api",
     shutdown_seconds: float = SHUTDOWN_SECONDS,
+    emails: Callable[[], EmailSender] | None = None,
 ) -> AsyncIterator[JobEnv]:
     """Yields the process's `JobEnv` (its run manager and queue). In the API with an embedded
     worker, and on SQLite, jobs run in the background until the block ends. A worker process
@@ -52,7 +54,7 @@ async def background(
     if not settings.uses_postgres:
         if role == "worker" or settings.worker_mode == "separate":
             raise RuntimeError("WORKER_MODE=separate and `python -m src.worker` need Postgres (DATABASE_URL).")
-        async with _in_process(settings, sessionmaker, memory, secrets, catalog) as env:
+        async with _in_process(settings, sessionmaker, memory, secrets, catalog, emails) as env:
             yield env
         return
 
@@ -72,7 +74,7 @@ async def background(
                 queue=queue,
                 catalog=catalog,
             )
-            env = JobEnv(runs=runs, queue=queue, sessionmaker=sessionmaker, settings=settings)
+            env = JobEnv(runs=runs, queue=queue, sessionmaker=sessionmaker, settings=settings, emails=emails)
             try:
                 if role == "api":
                     # Streams in this process hear about events other processes save.
@@ -102,6 +104,7 @@ async def _in_process(
     memory: MemoryService,
     secrets: SecretBox,
     catalog: ModelCatalog | None,
+    emails: Callable[[], EmailSender] | None = None,
 ) -> AsyncIterator[JobEnv]:
     """SQLite: jobs are asyncio tasks in this process, and nothing survives a restart."""
     queue = LocalQueue(JOBS)
@@ -115,7 +118,7 @@ async def _in_process(
             queue=queue,
             catalog=catalog,
         )
-        env = JobEnv(runs=runs, queue=queue, sessionmaker=sessionmaker, settings=settings)
+        env = JobEnv(runs=runs, queue=queue, sessionmaker=sessionmaker, settings=settings, emails=emails)
         await runs.recover_after_restart()
         # Not on an in-memory database (tests): it has a single connection, which a timer firing
         # mid-test would share with the test's own transaction.

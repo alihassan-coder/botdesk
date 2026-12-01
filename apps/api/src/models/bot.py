@@ -31,6 +31,10 @@ class Bot(IdMixin, CreatedAtMixin, Base):
     # Used for the rest of a run when the model's provider is down, busy or over its limit before the
     # reply starts. Empty = none.
     backup_model_id: Mapped[str] = mapped_column(String(200), default="", server_default=text("''"))
+    # Its own limits per task (each run): model steps and minutes. None: the server's (RUN_MAX_STEPS,
+    # RUN_MAX_SECONDS). Owners and admins set them, like the budget: more steps cost more.
+    max_steps: Mapped[int | None]
+    max_minutes: Mapped[int | None]
     security_level: Mapped[str] = mapped_column(String(30), default="ask-before-acting")
     monthly_budget_usd: Mapped[int] = mapped_column(default=50)
     # Off: the bot neither recalls nor saves memories (what it already knows stays until forgotten).

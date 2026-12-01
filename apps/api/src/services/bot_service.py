@@ -85,6 +85,9 @@ async def update_bot(db: AsyncSession, org: Organization, bot: Bot, changes: Bot
             bot.handle = make_handle(
                 fields["name"], await _taken_handles(db, bot.org_id, fields["name"], except_bot=bot.id)
             )
+    for limit in ("max_steps", "max_minutes"):  # 0: back to the server's limit
+        if fields.get(limit) == 0:
+            fields[limit] = None
     for field, value in fields.items():
         setattr(bot, field, value)
     return bot

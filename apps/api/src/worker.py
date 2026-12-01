@@ -17,6 +17,7 @@ from src.jobs.background import background
 from src.jobs.postgres import ProcrastinateQueue
 from src.runtime.memory import build_memory
 from src.services.credential_vault import CredentialVault
+from src.services.email_service import build_email_sender
 from src.services.memory_router import OrgMemory
 from src.services.model_catalog import ModelCatalog
 
@@ -45,6 +46,7 @@ async def main() -> None:
                 secrets,
                 ModelCatalog(http, allow_private_urls=allow_private, custom_http=custom),
                 role="worker",
+                emails=lambda: build_email_sender(settings, http),  # approval reminders
             ) as env,
         ):
             assert isinstance(env.queue, ProcrastinateQueue)  # `background` refuses SQLite for a worker

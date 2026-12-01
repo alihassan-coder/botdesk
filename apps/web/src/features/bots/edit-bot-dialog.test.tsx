@@ -33,6 +33,27 @@ describe("EditBotDialog", () => {
     expect(chief().backupModelId).toBe(backup.id);
   });
 
+  it("owners and admins give a bot its own limits per task; empty is the server's", async () => {
+    const { user } = renderUI(<EditBotDialog bot={chief()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const steps = screen.getByRole("spinbutton", { name: "Steps" });
+    expect(steps).toHaveValue(null);
+    expect(steps).toHaveAccessibleDescription(/Empty: the server's limits/);
+    await user.type(steps, "40");
+    await user.type(screen.getByRole("spinbutton", { name: "Minutes" }), "500"); // past the most: 120
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect([chief().maxSteps, chief().maxMinutes]).toEqual([40, 120]);
+  });
+
+  it("members see the limits but can't change them", async () => {
+    await actions.changeMemberRole("u_me", "member");
+    const { user } = renderUI(<EditBotDialog bot={chief()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("spinbutton", { name: "Steps" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("spinbutton", { name: "Minutes" })).toHaveAccessibleDescription(/Only owners and admins can change them/);
+  });
+
   it("members see the budget but can't change it", async () => {
     await actions.changeMemberRole("u_me", "member");
     const { user } = renderUI(<EditBotDialog bot={chief()} />);

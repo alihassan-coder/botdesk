@@ -681,6 +681,26 @@ async def finish_run(
     return result.first() is not None
 
 
+async def apply_bot_limits(db: AsyncSession, runs: Sequence[Run]) -> None:
+    """New runs take their bot's own limits per task, where it has them (the server's otherwise,
+    from `new_run`). Only runs that haven't taken a step: a continued run keeps the steps Continue
+    gave it. In the caller's transaction."""
+    fresh = [run for run in runs if not run.steps_used]
+    if not fresh:
+        return
+    rows = await db.execute(
+        select(Bot.id, Bot.max_steps, Bot.max_minutes).where(Bot.id.in_({run.bot_id for run in fresh}))
+    )
+    limits = {bot_id: (steps, minutes) for bot_id, steps, minutes in rows}
+    for run in fresh:
+        steps, minutes = limits.get(run.bot_id, (None, None))
+        if steps:
+            run.max_steps = steps
+        if minutes:
+            run.max_seconds = minutes * 60
+    await db.flush()
+
+
 CANT_CONTINUE = "Only a run that stopped at its limit can carry on."
 CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to carry on instead."
 TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
@@ -705,6 +725,7 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
         raise Conflict(CHAT_MOVED_ON, code="send_instead")
     if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
         raise Conflict(TASK_ENDED, code="send_instead")
+    bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()  # its own limit, if any
     result = await db.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == "failed", Run.error_code == "limit")
@@ -714,7 +735,7 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
             error_code=None,
             finished_at=None,
             stop_requested=False,
-            max_steps=Run.steps_used + settings.run_max_steps,
+            max_steps=Run.steps_used + func.coalesce(bot_steps, settings.run_max_steps),
         )
         .returning(Run.id)
     )

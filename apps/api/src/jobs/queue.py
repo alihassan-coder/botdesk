@@ -37,6 +37,7 @@ from src.core.config import Settings
 
 if TYPE_CHECKING:
     from src.runtime.runner import RunManager
+    from src.services.email_service import EmailSender
 
 JsonArgs = dict[str, str | int | float | bool | None]
 
@@ -81,6 +82,8 @@ class JobEnv:
     queue: JobQueue
     sessionmaker: async_sessionmaker[AsyncSession]
     settings: Settings
+    # The process's email sender, read when a job sends (a test swaps the API's). None: jobs send no email.
+    emails: "Callable[[], EmailSender] | None" = None
 
 
 Handler = Callable[..., Awaitable[None]]  # async def handler(env: JobEnv, **args) -> None

@@ -126,6 +126,8 @@ class Settings(BaseSettings):
     tool_timeout_seconds: int = 30
     # An approval nobody answers in this time counts as "no" (approvals fail closed).
     approval_expiry_hours: int = 72
+    # An approval still waiting this long is emailed once to the person it waits for. 0: no reminders.
+    approval_reminder_hours: int = 4
 
     # Memory (mem0 on pgvector, needs Postgres). Each organization can add its own memory key in
     # Settings → Memory (OpenAI or Gemini); MEMORY_ENABLED=true with OPENAI_API_KEY lends the

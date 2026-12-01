@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,6 +15,20 @@ import { ModelPicker } from "./model-picker";
 import { SecurityLevelPicker } from "./security-level-picker";
 
 type Editable = Omit<NewBotInput, "computerMode">;
+
+/** One limit per task: a whole number up to `max`; empty means the server's (sent as 0). */
+function LimitInput({ id, label, max, value, readOnly, onChange }: {
+  id: string; label: string; max: number; value: number; readOnly: boolean; onChange: (n: number) => void;
+}) {
+  return (
+    <Field className="max-w-32">
+      <FieldLabel htmlFor={id} className="font-normal text-muted-foreground">{label}</FieldLabel>
+      <Input id={id} type="number" inputMode="numeric" min={1} max={max} step={1} placeholder="Default"
+        value={value || ""} readOnly={readOnly} aria-describedby="edit-bot-limits-hint"
+        onChange={(e) => onChange(e.target.value === "" ? 0 : Math.min(max, Math.max(1, Math.round(Number(e.target.value)))))} />
+    </Field>
+  );
+}
 
 /** "Edit" in a bot's details: change who it is, how it works and what it may do. */
 export function EditBotDialog({ bot }: { bot: Bot }) {
@@ -40,6 +54,7 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   const [draft, setDraft] = useState<Editable>(() => ({
     name: bot.name, role: bot.role, description: bot.description, avatarColor: bot.avatarColor, instructions: bot.instructions,
     modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled,
+    maxSteps: bot.maxSteps ?? 0, maxMinutes: bot.maxMinutes ?? 0,
     computer: bot.computer,
   }));
   const [error, setError] = useState("");
@@ -120,6 +135,19 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
             onChange={(e) => update("monthlyBudgetUsd", Math.max(0, Number(e.target.value)))} />
           {!canChangeBudget && <FieldDescription id="edit-bot-budget-hint">Only owners and admins can change budgets.</FieldDescription>}
         </Field>
+        <FieldSet>
+          <FieldLegend variant="label">Limits per task</FieldLegend>
+          <div className="flex gap-3">
+            <LimitInput id="edit-bot-max-steps" label="Steps" max={200} value={draft.maxSteps ?? 0} readOnly={!canChangeBudget}
+              onChange={(n) => update("maxSteps", n)} />
+            <LimitInput id="edit-bot-max-minutes" label="Minutes" max={120} value={draft.maxMinutes ?? 0} readOnly={!canChangeBudget}
+              onChange={(n) => update("maxMinutes", n)} />
+          </div>
+          <FieldDescription id="edit-bot-limits-hint">
+            How far one task may go before it stops and offers Continue. Empty: the server&apos;s limits.
+            {!canChangeBudget && " Only owners and admins can change them."}
+          </FieldDescription>
+        </FieldSet>
         <Field orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="edit-bot-memory">Memory</FieldLabel>

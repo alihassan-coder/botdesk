@@ -79,6 +79,9 @@ export interface ApiBot {
   modelId: string;
   /** Answers when the model's provider can't; "" for none. Left out by an older API. */
   backupModelId?: string;
+  /** Its own limits per task; null: the server's. Sending 0 clears one. Left out by an older API. */
+  maxSteps?: number | null;
+  maxMinutes?: number | null;
   securityLevel: ApiSecurityLevel;
   monthlyBudgetUsd: number;
   memoryEnabled: boolean;
@@ -91,7 +94,7 @@ export interface ApiBot {
 /** What you send to hire or edit a bot; the API fills in id, handle, status and createdAt. */
 export type ApiBotInput = Pick<
   ApiBot,
-  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "computer"
+  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "computer" | "maxSteps" | "maxMinutes"
 >;
 
 /* ---------- Usage and budgets ---------- */

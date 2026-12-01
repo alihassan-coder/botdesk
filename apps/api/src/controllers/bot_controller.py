@@ -38,6 +38,7 @@ async def get_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> BotOut
 
 
 BUDGET_ADMINS_ONLY = "Only owners and admins can change budgets."
+LIMITS_ADMINS_ONLY = "Only owners and admins can change a bot's limits per task."
 DEFAULT_BOT_BUDGET_USD: int = BotIn.model_fields["monthly_budget_usd"].default
 
 
@@ -52,6 +53,8 @@ async def create_bot(
     # come with smaller ones), but not a bigger one, and not 0 (no limit).
     if not _is_admin(access) and not 0 < body.monthly_budget_usd <= DEFAULT_BOT_BUDGET_USD:
         raise Forbidden(BUDGET_ADMINS_ONLY)
+    if not _is_admin(access) and (body.max_steps is not None or body.max_minutes is not None):
+        raise Forbidden(LIMITS_ADMINS_ONLY)
     await provider_service.require_usable_model(db, access.org.id, body.model_id, settings, member_id=access.user.id)
     await provider_service.require_usable_model(
         db, access.org.id, body.backup_model_id, settings, member_id=access.user.id
@@ -72,6 +75,11 @@ async def update_bot(
     budget = body.monthly_budget_usd
     if budget is not None and budget != bot.monthly_budget_usd and not _is_admin(access):
         raise Forbidden(BUDGET_ADMINS_ONLY)
+    if not _is_admin(access) and (
+        (body.max_steps is not None and (body.max_steps or None) != bot.max_steps)
+        or (body.max_minutes is not None and (body.max_minutes or None) != bot.max_minutes)
+    ):
+        raise Forbidden(LIMITS_ADMINS_ONLY)
     if body.model_id and body.model_id != bot.model_id:  # a model picked earlier stays valid
         await provider_service.require_usable_model(
             db, access.org.id, body.model_id, settings, member_id=access.user.id

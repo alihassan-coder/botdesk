@@ -7,6 +7,8 @@ Anything a person typed (names, organization names) is escaped before it goes in
 
 from html import escape
 
+from botdesk_plugin_sdk import show_hidden
+
 type Email = tuple[str, str, str]  # (subject, html, text)
 
 INK = "#0E0E14"
@@ -57,6 +59,26 @@ def password_reset_email(*, url: str, minutes: int) -> Email:
     return (
         "Reset your BotDesk password",
         _layout(paragraph_html=escape(paragraph), button=button, url=url),
+        _text(paragraph=paragraph, button=button, url=url),
+    )
+
+
+def approval_reminder_email(*, bot_name: str, title: str, summary: str, hours_left: int, url: str) -> Email:
+    """An approval still waiting for you. `summary` is what the bot asked to do, in its own words: escaped,
+    and cut short."""
+    # As on the approval card: hidden and reversing characters show as [U+202E], so the email reads as what runs.
+    title, summary = show_hidden(" ".join(title.split()))[:80], show_hidden(" ".join(summary.split()))
+    summary = summary if len(summary) <= 200 else summary[:199] + "…"
+    left = f"{hours_left} hour" + ("" if hours_left == 1 else "s")
+    paragraph = f"{bot_name} is still waiting for your OK: {summary} If nobody answers in {left}, it counts as no."
+    paragraph_html = (
+        f"<strong>{escape(bot_name)}</strong> is still waiting for your OK: {escape(summary)} "
+        f"If nobody answers in {left}, it counts as no."
+    )
+    button = "Review it"
+    return (
+        _one_line(f"{bot_name} is waiting for your OK: {title}"),
+        _layout(paragraph_html=paragraph_html, button=button, url=url),
         _text(paragraph=paragraph, button=button, url=url),
     )
 

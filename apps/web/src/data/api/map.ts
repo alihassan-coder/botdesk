@@ -52,7 +52,7 @@ export function toBot({ createdAt, computer = "browser", ...bot }: ApiBot): Bot 
 /** The fields of a bot the API stores, ready to send. Anything else (computer, status…) stays behind. */
 export function toApiBot(bot: Partial<Bot>): Partial<ApiBotInput> {
   const fields: Partial<ApiBotInput> = {};
-  for (const key of ["name", "role", "description", "instructions", "avatarColor", "modelId", "backupModelId", "securityLevel", "memoryEnabled", "computer"] as const) {
+  for (const key of ["name", "role", "description", "instructions", "avatarColor", "modelId", "backupModelId", "securityLevel", "memoryEnabled", "computer", "maxSteps", "maxMinutes"] as const) {
     if (bot[key] !== undefined) Object.assign(fields, { [key]: bot[key] });
   }
   if (bot.monthlyBudgetUsd !== undefined) fields.monthlyBudgetUsd = Math.round(bot.monthlyBudgetUsd);

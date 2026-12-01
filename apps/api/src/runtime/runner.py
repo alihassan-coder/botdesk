@@ -188,7 +188,8 @@ class RunManager:
 
     async def start(self, db: AsyncSession, runs: list[Run]) -> None:
         """Defer a job for each new run, in `db`'s transaction: the runs and their jobs are saved
-        together when the caller commits."""
+        together when the caller commits. New runs take their bot's own limits per task first."""
+        await run_service.apply_bot_limits(db, runs)
         if not self.enabled:
             return
         for run in runs:

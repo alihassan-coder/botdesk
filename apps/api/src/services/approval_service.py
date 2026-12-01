@@ -8,7 +8,7 @@ UPDATE on `status = 'pending'`; whoever doesn't win gets 409. Callers own the tr
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from botdesk_plugin_sdk import show_hidden
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
-from src.models import Approval, Connection, ThreadParticipant, ToolExecution, User
+from src.models import Approval, Bot, Connection, Membership, Run, ThreadParticipant, ToolExecution, User
 from src.models.approval import ApprovalStatus
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
@@ -272,6 +272,106 @@ async def overdue(db: AsyncSession, *, limit: int = EXPIRE_BATCH) -> list[uuid.U
         .limit(limit)
     )
     return list(rows)
+
+
+REMIND_BATCH = 50
+
+
+@dataclass(frozen=True)
+class Reminder:
+    """One approval's reminder email: who it goes to, and what it says."""
+
+    approval_id: uuid.UUID
+    thread_id: uuid.UUID
+    bot_name: str
+    title: str
+    summary: str
+    expires_at: datetime
+    to: list[tuple[str, str]]  # (email, name)
+
+
+async def due_reminders(db: AsyncSession, *, hours: int, limit: int = REMIND_BATCH) -> list[uuid.UUID]:
+    """Approvals still pending `hours` after they were asked, not reminded yet and not expired, oldest first."""
+    now = utcnow()
+    rows = await db.scalars(
+        select(Approval.id)
+        .where(
+            Approval.status == "pending",
+            Approval.reminded_at.is_(None),
+            Approval.created_at <= now - timedelta(hours=hours),
+            Approval.expires_at > now,
+        )
+        .order_by(Approval.created_at)
+        .limit(limit)
+    )
+    return list(rows)
+
+
+async def take_reminder(db: AsyncSession, approval_id: uuid.UUID) -> Reminder | None:
+    """Mark the approval reminded (once, whoever else is sending reminders: at most once, so a send that
+    fails isn't tried again) and say who to email: the person the run acts for, else the others in its
+    chat, and only those who can open and decide it (still in the organization, in the chat, and for a
+    call on a member's own account, that member). None: it was decided, reminded or expired meanwhile,
+    or nobody can decide it. The caller commits, then sends."""
+    marked = await db.execute(
+        update(Approval)
+        .where(Approval.id == approval_id, Approval.status == "pending", Approval.reminded_at.is_(None))
+        .values(reminded_at=utcnow())
+        .returning(
+            Approval.org_id,
+            Approval.run_id,
+            Approval.thread_id,
+            Approval.bot_id,
+            Approval.title,
+            Approval.summary,
+            Approval.expires_at,
+            Approval.connection_id,
+        )
+    )
+    row = marked.first()
+    if row is None:
+        return None
+    # Only people who can open it and decide it: still in the organization, in its chat, and (a call on a
+    # member's own account) that member.
+    deciders = (
+        select(User.id, User.email, User.name)
+        .join(Membership, and_(Membership.user_id == User.id, Membership.org_id == row.org_id))
+        .join(
+            ThreadParticipant,
+            and_(
+                ThreadParticipant.thread_id == row.thread_id,
+                ThreadParticipant.participant_type == "user",
+                ThreadParticipant.participant_id == User.id,
+            ),
+        )
+    )
+    owner = (
+        await db.scalar(
+            select(Connection.owner_user_id).where(
+                Connection.id == row.connection_id, Connection.owner_kind == "member"
+            )
+        )
+        if row.connection_id
+        else None
+    )
+    if owner is not None:
+        deciders = deciders.where(User.id == owner)
+    requester = await db.scalar(select(Run.requester_id).where(Run.id == row.run_id))
+    to = list(await db.execute(deciders.where(User.id == requester))) if requester else []
+    if not to:  # the person it acts for left, or nobody asked in person: whoever else can decide it
+        to = list(await db.execute(deciders))
+    if not to:
+        return None
+    bot_name = await db.scalar(select(Bot.name).where(Bot.id == row.bot_id)) or "A bot"
+    return Reminder(
+        approval_id=approval_id,
+        thread_id=row.thread_id,
+        bot_name=bot_name,
+        title=row.title,
+        summary=row.summary,
+        expires_at=row.expires_at,
+        to=[(email, name) for _id, email, name in to],
+    )
 
 
 async def expire(db: AsyncSession, approval_id: uuid.UUID) -> bool:

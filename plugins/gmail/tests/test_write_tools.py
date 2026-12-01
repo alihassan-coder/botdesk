@@ -2,7 +2,7 @@
 
 Labels, archive, drafts, send and trash: each needs `gmail.modify`, makes exactly one change in
 Gmail per call, and declares its risk so the app's policy asks a person when it should (the
-policy itself is tested through the pipeline in `apps/api/tests/test_gmail_tools.py`).
+policy itself is tested through the pipeline in `apps/api/tests/apps/test_gmail_tools.py`).
 """
 
 import base64

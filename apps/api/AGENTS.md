@@ -7,7 +7,7 @@ Python 3.13 + FastAPI. Read [docs/backend/README.md](../../docs/backend/README.m
 - **Tenant data:** routes under `/orgs/{org_id}/…` must take `OrgAccess` and filter by `access.org.id`.
 - **Schema changes:** edit the model, then `pnpm db:revision "what changed"` in `apps/api`, review the file, run `pnpm test`. Never edit the database by hand.
 - **JSON is camelCase:** response/request models extend `schemas.common.ApiModel`. Error text matches the web app's wording.
-- **Tests first for logic** (`mattpocock-skills:tdd`). HTTP tests use the `client` fixture in `tests/conftest.py` (in-memory SQLite, runs never start). Anything touching runs, checkpoints, locks or JSONB uses the `pg` fixture (real Postgres from `TEST_DATABASE_URL`; skipped when unset).
+- **Tests first for logic** (`mattpocock-skills:tdd`). HTTP tests use the `client` fixture in `tests/conftest.py` (in-memory SQLite, runs never start). Anything touching runs, checkpoints, locks or JSONB uses the `pg` fixture (real Postgres from `TEST_DATABASE_URL`; skipped when unset). Tests live in folders by area (`tests/account`, `bots`, `chat`, `runs`, `tools`, `apps`, `computers`, `memory`, `skills`, `routines`, `usage`, `files`, `platform`, and `journeys` for end-to-end ones): put a new test in its area. Fakes shared across areas go in `tests/support/`.
 - **Before committing:** `pnpm lint && pnpm typecheck && pnpm test` in `apps/api` (ruff, mypy strict, pytest).
 - **Dependencies:** `uv add <pkg>` (dev: `uv add --dev`). MIT/Apache/BSD only; anything else needs an ADR (psycopg's LGPL is recorded in ADR 0003).
 - **Windows:** keep `--loop asyncio:SelectorEventLoop` in the uvicorn scripts; psycopg async needs it.

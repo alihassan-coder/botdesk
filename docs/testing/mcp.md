@@ -54,7 +54,7 @@ How to check by hand that a remote MCP server's tools become bot tools only afte
    - [ ] It's gone, with its entry in every bot's Tools; the provider no longer lists BotDesk.
 7. **Members.** As the member: no Sign in / Reconnect buttons; in a bot's Tools the server can't be switched (it uses the organization's sign-in).
 
-Not tried by hand here: a server whose authorization server reads **Client ID Metadata Documents** (BotDesk uses `{API_PUBLIC_URL}/api/v1/oauth/client-metadata/<server id>.json` as its client ID only when `API_PUBLIC_URL` is public https; open that address in a browser to see the document), and **403 `insufficient_scope`** (the row says "needs more access (…scopes…)" and Reconnect asks for them). Both are covered by `tests/test_mcp_oauth.py`.
+Not tried by hand here: a server whose authorization server reads **Client ID Metadata Documents** (BotDesk uses `{API_PUBLIC_URL}/api/v1/oauth/client-metadata/<server id>.json` as its client ID only when `API_PUBLIC_URL` is public https; open that address in a browser to see the document), and **403 `insufficient_scope`** (the row says "needs more access (…scopes…)" and Reconnect asks for them). Both are covered by `tests/apps/test_mcp_oauth.py`.
 
 ## C. A tool that changes (drift)
 

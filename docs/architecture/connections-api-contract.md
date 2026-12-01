@@ -155,7 +155,7 @@ Write `connection.bound` and `connection.unbound` lines to the audit log.
 
 - [ ] Migration covering `bot_tools`, `runs.requester_id` and `oauth_flows`, plus both backfills; apply it to the dev DB.
 - [x] Settings `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` (SecretStr); add both to `apps/api/.env.example` and `deploy/.env.example`.
-- [ ] `runtime/toolset.py` and its wiring into the graph, pipeline and `tool_access`; remove `usable_for_run`. Update `tests/test_connections.py`, whose 5.1 tests assume the automatic choice of connection.
+- [ ] `runtime/toolset.py` and its wiring into the graph, pipeline and `tool_access`; remove `usable_for_run`. Update `tests/apps/test_connections.py`, whose 5.1 tests assume the automatic choice of connection.
 - [ ] `requester_id` set in `create_runs` and `save_reply` (routines set their own).
 - [ ] Default bindings for new bots.
 - [ ] `GET`/`PUT /bots/{bot}/tools`, with the permission and audit rules above.

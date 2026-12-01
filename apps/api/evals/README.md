@@ -14,7 +14,7 @@ uv run python -m evals --model groq:openai/gpt-oss-120b --only looks-it-up,respe
 - Results are saved in `evals/results/` (not committed) as JSON, one file per run.
 - Everything runs in-process on a throwaway in-memory database; nothing is sent anywhere except to the model's provider. The demo plugin's tools are pretend: no email leaves.
 
-A failure is the model's choice, not always a bug: a smaller model misses more. Compare runs of the same model, and change the agent only for failures that several models share. A case that **broke** (an error, not a failure) means the evaluation needs fixing: `tests/test_evals.py` runs every case with the stand-in model to catch that in CI.
+A failure is the model's choice, not always a bug: a smaller model misses more. Compare runs of the same model, and change the agent only for failures that several models share. A case that **broke** (an error, not a failure) means the evaluation needs fixing: `tests/journeys/test_evals.py` runs every case with the stand-in model to catch that in CI.
 
 | Case | Checks |
 |---|---|

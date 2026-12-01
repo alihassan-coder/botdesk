@@ -82,7 +82,7 @@ known-third-party = ["mcp"]  # the SDK, not src/mcp (ruff's default `src` roots 
 python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests", "migrations"]
+files = ["src", "tests", "migrations", "evals"]
 
 [[tool.mypy.overrides]]
 module = ["mem0", "mem0.*", "croniter"]  # ship no type hints

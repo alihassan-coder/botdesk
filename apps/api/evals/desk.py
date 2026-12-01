@@ -1,0 +1,104 @@
+"""The desk an evaluation works at: the real app in-process (a throwaway in-memory database), a signed-up
+person, and a fresh bot with its own chat for each case, so no case sees another's history."""
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from fastapi import FastAPI
+
+from src.core.config import Settings
+from src.main import create_app
+from tests.conftest import sign_up
+
+BOT = {
+    "name": "Scout",
+    "role": "Research assistant",
+    "instructions": "You help the team with quick research and small tasks. Be brief.",
+}
+
+
+@dataclass
+class Reply:
+    """The bot's last message in the chat."""
+
+    text: str
+    tools: dict[str, str]  # tool name → its call's status (succeeded, failed, denied…), the last call of each
+    planned: bool  # it showed a plan
+
+    def used(self, tool: str) -> bool:
+        return self.tools.get(tool) == "succeeded"
+
+
+@dataclass
+class Desk:
+    app: FastAPI
+    client: httpx.AsyncClient
+    org: str
+    model: str
+    backup: str
+    bot_id: str = ""
+    chat: str = ""
+
+    async def new_bot(self, **fields: Any) -> str:
+        """A fresh bot (and its chat) for the next case."""
+        models = {"modelId": self.model} if self.model else {}  # none: the server's default
+        body = {**BOT, **models, **({"backupModelId": self.backup} if self.backup else {}), **fields}
+        created = await self.client.post(f"{self.org}/bots", json=body)
+        created.raise_for_status()
+        self.bot_id = created.json()["id"]
+        chat = (await self.client.post(f"{self.org}/threads/dm", json={"botId": self.bot_id})).json()
+        self.chat = f"{self.org}/threads/{chat['id']}"
+        return self.bot_id
+
+    async def send(self, text: str) -> dict[str, Any]:
+        """Send a message and wait until the bot is done (or waiting for an approval). The run."""
+        sent = await self.client.post(f"{self.chat}/messages", json={"text": text})
+        sent.raise_for_status()
+        await self.idle()
+        return await self.run(str(sent.json()["runIds"][0]))
+
+    async def idle(self) -> None:
+        await self.app.state.runs.wait_until_idle()
+
+    async def run(self, run_id: str) -> dict[str, Any]:
+        run: dict[str, Any] = (await self.client.get(f"{self.org}/runs/{run_id}")).json()
+        return run
+
+    async def reply(self) -> Reply:
+        listed = (await self.client.get(f"{self.chat}/messages")).json()
+        message: dict[str, Any] = next((m for m in reversed(listed) if m["author"]["type"] == "bot"), {"parts": []})
+        parts = message.get("parts", [])
+        return Reply(
+            text=" ".join(p.get("text", "") for p in parts if p.get("type") == "text").strip(),
+            tools={p["tool"]: p.get("status", "") for p in parts if p.get("type") == "tool-call"},
+            planned=any(p.get("type") == "work-log" for p in parts),
+        )
+
+    async def approvals(self) -> list[dict[str, Any]]:
+        pending: list[dict[str, Any]] = (await self.client.get(f"{self.org}/approvals")).json()
+        return [a for a in pending if a.get("botId", self.bot_id) == self.bot_id]
+
+    async def decide(self, approval_id: str, decision: str) -> None:
+        answered = await self.client.post(f"{self.org}/approvals/{approval_id}/decide", json={"decision": decision})
+        answered.raise_for_status()
+        await self.idle()
+
+    async def deny_all(self) -> None:
+        """Leave nothing waiting for the next case."""
+        for approval in await self.approvals():
+            await self.decide(approval["id"], "deny")
+
+
+@asynccontextmanager
+async def open_desk(settings: Settings, *, model: str, backup: str = "") -> AsyncIterator[Desk]:
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        app.state.runs.enabled = True
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://evals", timeout=180) as client:
+            me = await sign_up(client, email=f"evals-{uuid.uuid4().hex[:8]}@example.com")
+            yield Desk(app, client, f"/api/v1/orgs/{me['organizations'][0]['id']}", model, backup)

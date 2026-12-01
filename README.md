@@ -57,21 +57,22 @@ All screenshots are from the demo (**Explore the demo** on the sign-in page). Ev
 
 ## Status
 
-BotDesk is in **early development**. Here's what works today:
+BotDesk is **early, and it works**: the web app runs on the real API, bots do real work with your own model key, and every part below is covered by automated tests (about 2,500 of them). It hasn't run for a long time with many teams yet, so expect rough edges.
 
 | Area | State |
 |---|---|
-| Web app (every screen, desktop and phone) | ✅ Built. Runs on demo data, or on the real API for the parts below |
-| Accounts: sign up, sign in, sign out, profile, password, reset by email | ✅ API done, web connected |
-| Organizations, members, roles, invites (sent by email) | ✅ API done, web connected |
-| Bots (create, edit, remove) | ✅ API done, web connected |
-| Chats: direct and group, history, sending | ✅ API done, web connected |
-| Bots that reply, streamed live, with optional memory (mem0) | ✅ API done, web connected |
-| Tools and approvals (risky actions wait for Approve / Edit / Deny) | ✅ API done, web connected |
-| Plugin SDK (`packages/plugin-sdk`) with a built-in demo plugin | ✅ API done |
-| Gmail, routines, handoffs, MCP | 📋 Planned |
+| Accounts, organizations, members, roles, invites by email | ✅ Works |
+| Bots: create, edit, a marketplace of ready-made bots, budgets and limits | ✅ Works |
+| Chats: DMs and groups, replies streamed live, bots handing work to each other | ✅ Works |
+| Tools and approvals: risky actions wait for Approve / Edit / Deny, "always allow" with fixed limits | ✅ Works |
+| Agent loop: plans, self-check, many tools found on demand, skills, guard rails against loops | ✅ Works |
+| Apps: Gmail, any MCP server, web search, files, a browser of its own | ✅ Works (Gmail and MCP tested against fakes) |
+| Work on its own: routines on a schedule, new email, webhooks from any app | ✅ Works |
+| Memory (mem0), backup model, Continue after a limit, 👍 / 👎 feedback | ✅ Works |
+| Any model: Anthropic, OpenAI, Gemini, OpenRouter, Groq, your own OpenAI-compatible server | ✅ Works |
+| Bots that see images, desktop and mobile apps | 📋 Planned |
 
-What is done and what comes next, as one checklist: [docs/ROADMAP.md](docs/ROADMAP.md). The dated history is in [docs/PROGRESS.md](docs/PROGRESS.md).
+What each part can do and how it's tested: [docs/product/agent-capabilities.md](docs/product/agent-capabilities.md). What's done and what's next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Try it in two minutes (no backend needed)
 

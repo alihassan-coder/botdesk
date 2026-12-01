@@ -78,7 +78,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] An empty answer gets one reminder to answer the person
 - [x] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; a misspelt tool name gets the closest real names
 - [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
-- [ ] A real-model evaluation suite (today's real checks first), run before releases with a key, with a pass rate to compare
+- [x] A real-model evaluation suite (`apps/api/evals`): 14 real tasks judged by what the bot did, with a pass rate to compare; run before releases with a key
 - [ ] Later runs see a digest of the tool work earlier runs did in the chat
 - [ ] Read-only lookups in one step run at the same time
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count

@@ -52,7 +52,7 @@ async def world(providers: FakeProviders) -> AsyncIterator[World]:
 
 async def _stopped_run(world: World) -> str:
     """A run that needs three tool calls, so it stops at its limit of two model calls."""
-    world.model.plan = [("team.list_bots", {}), ("team.list_bots", {}), ("team.list_bots", {})]
+    world.model.plan = [("demo__current_time", {}), ("demo__current_time", {}), ("demo__current_time", {})]
     await world.send("Check the team three times")
     async with world.app.state.sessionmaker() as db:
         from sqlalchemy import select
@@ -118,7 +118,7 @@ async def test_another_organization_cannot_continue_a_run(world: World) -> None:
 async def test_continue_gives_the_bots_own_steps_again(world: World) -> None:
     bot = (await world.client.get(f"{world.org}/bots")).json()[0]
     assert (await world.client.patch(f"{world.org}/bots/{bot['id']}", json={"maxSteps": 3})).status_code == 200
-    world.model.plan = [("team.list_bots", {})] * 4  # one more than its three steps
+    world.model.plan = [("demo__current_time", {})] * 4  # one more than its three steps
     await world.send("Check the team four times")
     async with world.app.state.sessionmaker() as db:
         from sqlalchemy import select

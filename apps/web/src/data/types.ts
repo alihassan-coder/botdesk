@@ -1130,3 +1130,24 @@ export interface BotFeedback {
   /** `updatedAt`: when it was given, or last changed. */
   notes: { rating: "up" | "down"; note: string; by: string; messageId: ID; threadId: ID; updatedAt: ISODate }[];
 }
+
+/** A bot's webhook (ADR 0027): a secret URL any app can post events to. Never its secret. */
+export interface Webhook {
+  id: ID;
+  botId: ID;
+  name: string;
+  /** What the bot does with each event (an owner's or admin's words). */
+  instructions: string;
+  /** The URL's last 4 characters, to tell webhooks apart. */
+  secretHint: string;
+  enabled: boolean;
+  received: number;
+  lastReceivedAt?: ISODate;
+  createdBy: ID;
+  createdAt: ISODate;
+}
+
+export interface WebhookList {
+  status: "loading" | "ready" | "error";
+  items: Webhook[];
+}

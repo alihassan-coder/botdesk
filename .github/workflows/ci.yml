@@ -83,6 +83,17 @@ jobs:
           ../../.venv/bin/mypy
           ../../.venv/bin/pytest -q
 
+      # Migrations are written by hand (apps/api/AGENTS.md): from nothing, they must build exactly the
+      # tables, columns and indexes the models describe. A throwaway SQLite file, so it never meets
+      # the Postgres tests' database.
+      - name: Migrations match the models
+        working-directory: apps/api
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/migrations.db
+        run: |
+          ../../.venv/bin/alembic upgrade head
+          ../../.venv/bin/alembic check
+
       - name: Check web and API
         run: pnpm check
 

@@ -45,6 +45,7 @@ import {
   type ApiRoutine,
   type ApiRoutineInput,
   type ApiFoundSkill,
+  type ApiWebhook,
   type ApiBotFeedback,
   type ApiFeedback,
   type ApiSkill,
@@ -484,4 +485,17 @@ export const feedbackApi = {
     apiFetch<void>(`/api/v1/orgs/${orgId}/threads/${threadId}/messages/${messageId}/feedback`, { method: "DELETE" }),
   ofThread: (orgId: string, threadId: string) => apiFetch<ApiFeedback[]>(`/api/v1/orgs/${orgId}/threads/${threadId}/feedback`),
   ofBot: (orgId: string, botId: string) => apiFetch<ApiBotFeedback>(`/api/v1/orgs/${orgId}/bots/${botId}/feedback`),
+};
+
+/** A bot's webhooks (ADR 0027). Owners and admins change them; the URL comes back only when made or renewed. */
+export const webhookApi = {
+  list: (orgId: string, botId: string) => apiFetch<ApiWebhook[]>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks`),
+  create: (orgId: string, botId: string, body: { name: string; instructions: string }) =>
+    apiFetch<ApiWebhook & { url: string }>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks`, { method: "POST", body }),
+  update: (orgId: string, botId: string, webhookId: string, change: { name?: string; instructions?: string; enabled?: boolean }) =>
+    apiFetch<ApiWebhook>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks/${webhookId}`, { method: "PATCH", body: change }),
+  newUrl: (orgId: string, botId: string, webhookId: string) =>
+    apiFetch<ApiWebhook & { url: string }>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks/${webhookId}/new-url`, { method: "POST" }),
+  remove: (orgId: string, botId: string, webhookId: string) =>
+    apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks/${webhookId}`, { method: "DELETE" }),
 };

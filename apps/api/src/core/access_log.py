@@ -3,6 +3,7 @@
 A provider sends the browser back to `/api/v1/oauth/callback?code=…&state=…`: the code can be
 exchanged for a token (with the verifier) and the state names a sign-in in progress. uvicorn's
 access log would print both, so its lines for these paths show `?<redacted>` instead of the query.
+A webhook's URL (ADR 0027) is its secret: `/api/v1/hooks/<secret>` shows as `/api/v1/hooks/<redacted>`.
 `create_app` installs this, so `pnpm dev`, `start` and any other server get it.
 """
 
@@ -10,6 +11,8 @@ import logging
 
 # Paths whose query string never reaches a log line.
 REDACTED_QUERY_PATHS = ("/api/v1/oauth/callback",)
+# Paths whose last part is a secret.
+SECRET_PATH_PREFIXES = ("/api/v1/hooks/",)
 ACCESS_LOGGER = "uvicorn.access"
 
 
@@ -23,6 +26,8 @@ class RedactOAuthCallback(logging.Filter):
             path, has_query, _ = args[2].partition("?")
             if has_query and path in REDACTED_QUERY_PATHS:
                 record.args = (*args[:2], f"{path}?<redacted>", *args[3:])
+            elif prefix := next((p for p in SECRET_PATH_PREFIXES if path.startswith(p)), None):
+                record.args = (*args[:2], f"{prefix}<redacted>", *args[3:])
         return True
 
 

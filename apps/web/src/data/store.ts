@@ -32,10 +32,10 @@ import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-ceiling";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, feedbackApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, feedbackApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
+import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
@@ -44,7 +44,7 @@ import * as mock from "./mock/fixtures";
 import type {
   AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
-  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, BotFeedback, ReplyFeedback,
+  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, BotFeedback, ReplyFeedback, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -176,6 +176,8 @@ interface State {
   skills: SkillLibrary;
   /** Your ratings of bots' replies, by message id (loaded per chat). */
   feedback: Record<string, ReplyFeedback>;
+  /** Each bot's webhooks (ADR 0027), by bot id, as last loaded. */
+  webhooks: Record<string, WebhookList>;
   /** Settings → Computers: where the org keeps bots' files. */
   storage: StorageLoad;
   /** Each bot's files as last loaded, by bot id. The demo starts with Inbox Manager's. */
@@ -244,6 +246,7 @@ function seed(): State {
     templates: { status: "ready", items: mock.templates },
     skills: { status: "ready", items: mock.skills },
     feedback: {},
+    webhooks: {},
     storage: { status: "ready", current: mock.storage },
     fileLists: demoFileLists(),
     browsers: {},
@@ -295,6 +298,7 @@ function apiSeed(): State {
     templates: { status: "loading", items: [] },
     skills: { status: "loading", items: [] },
     feedback: {},
+    webhooks: {},
     storage: { status: "loading" },
     fileLists: {},
     browsers: {},
@@ -492,6 +496,7 @@ function enterOrg(org: Membership) {
     templates: { status: "loading", items: [] },
     skills: { status: "loading", items: [] },
     feedback: {},
+    webhooks: {},
     storage: { status: "loading" },
     fileLists: {},
     browsers: {},
@@ -3010,6 +3015,88 @@ function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 }
 
+/* ---------- Webhooks (ADR 0027) ----------
+ * A bot's secret URLs other apps post events to. Owners and admins change them; a URL is only in the
+ * answer that made or renewed it, so the actions hand it back and nothing keeps it. MOCK: needs the API.
+ */
+
+const WEBHOOKS_IN_DEMO = "Webhooks work when BotDesk is connected to its API, not in the demo.";
+
+function setWebhooks(orgId: string, botId: string, change: (items: Webhook[]) => Webhook[]) {
+  set((st) => {
+    if (st.org.id !== orgId) return st;
+    const list = st.webhooks[botId] ?? { status: "ready" as const, items: [] };
+    return { ...st, webhooks: { ...st.webhooks, [botId]: { ...list, items: change(list.items) } } };
+  });
+}
+
+const webhookActions = {
+  async loadWebhooks(botId: string): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    set((st) => ({ ...st, webhooks: { ...st.webhooks, [botId]: { status: "loading", items: st.webhooks[botId]?.items ?? [] } } }));
+    const listed = await webhookApi.list(orgId, botId).catch(() => null);
+    set((st) => {
+      if (st.org.id !== orgId) return st;
+      const items = listed ? listed.map(toWebhook) : (st.webhooks[botId]?.items ?? []);
+      return { ...st, webhooks: { ...st.webhooks, [botId]: { status: listed ? "ready" : "error", items } } };
+    });
+  },
+
+  /** Owners and admins. The URL comes back this once. */
+  async createWebhook(botId: string, input: { name: string; instructions: string }): Promise<{ ok: true; webhook: Webhook; url: string } | { ok: false; error: string }> {
+    if (isDemoMode()) return { ok: false, error: WEBHOOKS_IN_DEMO };
+    const orgId = state.org.id;
+    try {
+      const made = await webhookApi.create(orgId, botId, input);
+      const webhook = toWebhook(made);
+      setWebhooks(orgId, botId, (items) => [...items, webhook]);
+      return { ok: true, webhook, url: made.url };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: rename it, change its instructions, or switch it off or on. */
+  async updateWebhook(botId: string, webhookId: string, change: { name?: string; instructions?: string; enabled?: boolean }): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: WEBHOOKS_IN_DEMO };
+    const orgId = state.org.id;
+    try {
+      const saved = toWebhook(await webhookApi.update(orgId, botId, webhookId, change));
+      setWebhooks(orgId, botId, (items) => items.map((w) => (w.id === webhookId ? saved : w)));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: a new URL; the old one stops working at once. */
+  async newWebhookUrl(botId: string, webhookId: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+    if (isDemoMode()) return { ok: false, error: WEBHOOKS_IN_DEMO };
+    const orgId = state.org.id;
+    try {
+      const renewed = await webhookApi.newUrl(orgId, botId, webhookId);
+      const saved = toWebhook(renewed);
+      setWebhooks(orgId, botId, (items) => items.map((w) => (w.id === webhookId ? saved : w)));
+      return { ok: true, url: renewed.url };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  async removeWebhook(botId: string, webhookId: string): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: WEBHOOKS_IN_DEMO };
+    const orgId = state.org.id;
+    try {
+      await webhookApi.remove(orgId, botId, webhookId);
+      setWebhooks(orgId, botId, (items) => items.filter((w) => w.id !== webhookId));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+};
+
 /** A skill as the library lists it: without its instructions. */
 function toSkillListItem({ id, name, description, source, sourceRef, files, botIds, updatedAt }: SkillDetail): Skill {
   return { id, name, description, source, ...(sourceRef ? { sourceRef } : {}), files, botIds, updatedAt };
@@ -3084,6 +3171,7 @@ export const actions = {
   ...memoryKeyActions,
   ...skillActions,
   ...feedbackActions,
+  ...webhookActions,
 
   /**
    * Sends your message, with files you uploaded for it (`uploadFile`: in a DM to its bot, in a group
@@ -4123,6 +4211,7 @@ export const useTemplates = () => useStore(useCallback((s: State) => s.templates
 export const useTemplateList = () => useStore(useCallback((s: State) => s.templates, []));
 export const useRoutines = () => useStore(useCallback((s: State) => s.routines, []));
 export const useSkills = () => useStore(useCallback((s: State) => s.skills, []));
+export const useBotWebhooks = (botId: string) => useStore(useCallback((s: State) => s.webhooks[botId] as WebhookList | undefined, [botId]));
 export const useReplyFeedback = (messageId: string) =>
   useStore(useCallback((s: State) => s.feedback[messageId] as ReplyFeedback | undefined, [messageId]));
 export const useRoutine = (routineId?: string) =>

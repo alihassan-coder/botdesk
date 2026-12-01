@@ -11,6 +11,7 @@ import type { AccountConnection, Bot, BotToolPlugin, BotTrigger } from "@/data/t
 import { ToolList } from "@/features/apps/tool-list";
 import { bindableConnections } from "@/lib/connections";
 import { aboutTokens } from "@/lib/tool-weight";
+import { BotWebhooks } from "./bot-webhooks";
 import { ToolsWeightNote } from "./tools-weight-note";
 
 /** Radix Select can't hold an empty value, so "No account" has a name of its own (account ids never look like it). */
@@ -75,6 +76,7 @@ export function BotTools({ bot }: { bot: Bot }) {
           onTrigger={(trigger, enabled) => void switchTrigger(plugin, trigger, enabled)}
         />
       ))}
+      <BotWebhooks bot={bot} />
     </div>
   );
 }

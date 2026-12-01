@@ -708,3 +708,18 @@ export interface ApiBotFeedback {
   down: number;
   notes: { rating: "up" | "down"; note: string; by: string; messageId: string; threadId: string; updatedAt: string }[];
 }
+
+/** Webhook triggers (ADR 0027). `url` only when it was just made (or renewed). */
+export interface ApiWebhook {
+  id: string;
+  botId: string;
+  name: string;
+  instructions: string;
+  secretHint: string;
+  enabled: boolean;
+  received: number;
+  lastReceivedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  url?: string;
+}

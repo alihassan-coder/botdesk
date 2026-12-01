@@ -26,6 +26,7 @@ from src.models.tracing_setting import TracingSetting
 from src.models.trigger_subscription import TriggerSubscription
 from src.models.usage import UsageRecord
 from src.models.user import PasswordResetToken, Session, User
+from src.models.webhook import Webhook
 
 __all__ = [
     "Approval",
@@ -63,4 +64,5 @@ __all__ = [
     "TriggerSubscription",
     "UsageRecord",
     "User",
+    "Webhook",
 ]

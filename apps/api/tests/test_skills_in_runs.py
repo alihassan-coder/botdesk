@@ -89,7 +89,7 @@ async def test_a_bot_reads_its_skill_and_its_files(world: World) -> None:
     await world.send("Write the launch post for our new release")
 
     prompt = world.system_prompt()
-    assert "read it with read_skill first" in prompt
+    assert "call read_skill for it first" in prompt
     assert "- launch-posts: Writes LinkedIn launch posts in our voice." in prompt
     assert world.model.offered[0][0] == READ_SKILL
 

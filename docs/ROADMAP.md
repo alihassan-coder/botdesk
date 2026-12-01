@@ -68,6 +68,23 @@ When you finish something, tick it here in the same pull request.
 
 ## Next
 
+### The agent's working capability (the focus from 2026-12-01)
+
+Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks, rather than adding product surface. From the 2026-12-01 review of the agent loop ([what bots can do today](product/agent-capabilities.md)); in order:
+
+- [ ] Cap every tool result where it comes back (head and tail kept, a note on how to read the rest), so one big result can't overflow a model's limit
+- [ ] A smarter step budget: plan, find-tools and read-skill steps don't count; a run near its limit wraps up with what it did and what's left; LangGraph's recursion limit follows the run's step limit (today a bot limit above about 45 steps hits it first)
+- [ ] An empty answer after tool use gets one nudge to answer the person
+- [ ] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; tool errors say whether trying again can help
+- [ ] A real-model evaluation suite (today's real checks first), run before releases with a key, with a pass rate to compare
+- [ ] Later runs see a digest of the tool work earlier runs did in the chat
+- [ ] Read-only lookups in one step run at the same time
+- [ ] On-demand tools switch on by the tools' size in tokens, not only their count
+- [ ] Files: edit part of a file and search across files
+- [ ] Prompt order for caching (stable parts first) and caching on providers that support it
+- [ ] Learning from 👎 notes: the latest corrections in the bot's prompt
+- [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
+
 ### Real AI
 - [ ] Set `SECRET_KEY` in `apps/api/.env`, then add a real key in Settings → Models & keys (owner, no code)
 - [x] Models and keys in settings, saved per organization: Anthropic, OpenAI, Gemini, OpenRouter, Groq and custom OpenAI-compatible servers; keys checked live and encrypted; live model lists; a searchable model picker for bots
@@ -152,5 +169,5 @@ When you finish something, tick it here in the same pull request.
 - [x] A bot's own limits per task (steps and minutes), and approval reminders by email before an approval expires
 - [x] Visible plans, a self-check before the final answer, and long runs compacted as they go
 - [x] Feedback on replies (thumbs up or down, with a note), counted in the bot's details
-- [ ] Event triggers beyond Gmail (webhooks), and test sets per bot
+- [x] Webhook triggers: a bot's secret URL any app can post events to, each starting a task (ADR 0027)
 - [ ] Desktop app, then mobile

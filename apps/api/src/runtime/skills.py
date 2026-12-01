@@ -45,8 +45,9 @@ class SkillCard:
 
 
 SKILLS_INTRO = (
-    "You have skills: know-how your team wrote down for tasks like these. When a task matches a skill, "
-    "read it with read_skill first and follow it. Your skills:"
+    "You have skills: know-how your team wrote down. Before you answer any message, check this list: when a "
+    "skill's description fits the message (some say they're for every reply), call read_skill for it first, "
+    "then answer following it exactly. Never guess what a skill says. Your skills:"
 )
 
 

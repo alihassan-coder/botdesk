@@ -261,7 +261,7 @@ async def record(
             "payload": event.payload,
         }
         assert thread is not None
-        message = _system_message(db, thread, [thread_service.text_part(event.summary), part])
+        message = system_message(db, thread, [thread_service.text_part(event.summary), part])
         await db.flush()
         run = run_service.queued_run(
             thread, bot_id=target.bot_id, trigger=message, settings=settings, requester_id=target.subscriber_id
@@ -269,12 +269,12 @@ async def record(
         run.tainted = target.spec.untrusted_payload  # outside text from its first step (ADR 0011 §4)
         db.add(run)
         await db.flush()
-        await _saved(db, message, thread, run.id)
+        await save_event_message(db, message, thread, run.id)
         runs.append(run)
         seen.append(event.external_id)
     if result.notice and thread is not None:
-        notice = _system_message(db, thread, [thread_service.text_part(result.notice)])
-        await _saved(db, notice, thread, None)
+        notice = system_message(db, thread, [thread_service.text_part(result.notice)])
+        await save_event_message(db, notice, thread, None)
     subscription.cursor = result.cursor
     subscription.seen = seen[-SEEN_KEPT:]
     subscription.problem = None
@@ -282,7 +282,8 @@ async def record(
     return thread, runs
 
 
-def _system_message(db: AsyncSession, thread: Thread, parts: list[dict[str, Any]]) -> Message:
+def system_message(db: AsyncSession, thread: Thread, parts: list[dict[str, Any]]) -> Message:
+    """A system message in the chat (an event, a notice): added, not saved yet."""
     message = Message(
         org_id=thread.org_id, thread_id=thread.id, author_type="system", author_id=None, parts=parts, status="complete"
     )
@@ -290,7 +291,8 @@ def _system_message(db: AsyncSession, thread: Thread, parts: list[dict[str, Any]
     return message
 
 
-async def _saved(db: AsyncSession, message: Message, thread: Thread, run_id: uuid.UUID | None) -> None:
+async def save_event_message(db: AsyncSession, message: Message, thread: Thread, run_id: uuid.UUID | None) -> None:
+    """Save it, move the chat to the top, and send its `message_saved` (with the run it starts, if any)."""
     await db.flush()
     thread.last_message_at = message.created_at
     out = thread_service.message_out(message).model_dump(mode="json", by_alias=True)

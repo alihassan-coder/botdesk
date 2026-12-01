@@ -29,6 +29,7 @@ from src.api.v1.routes import (
     tracing,
     usage,
     voice,
+    webhooks,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -60,3 +61,5 @@ api_router.include_router(mcp_servers.router)
 api_router.include_router(templates.router)
 api_router.include_router(voice.router)
 api_router.include_router(tracing.router)
+api_router.include_router(webhooks.router)
+api_router.include_router(webhooks.hooks_router)

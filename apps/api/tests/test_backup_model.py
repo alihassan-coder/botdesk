@@ -123,7 +123,7 @@ async def test_a_provider_that_cant_serve_hands_the_run_to_the_backup(world: Wor
 
 async def test_after_switching_the_rest_of_the_run_stays_on_the_backup(world: World) -> None:
     """Each step would otherwise wait out the provider's own retries again."""
-    world.backup.plan = [("team.list_bots", {}), ("team.list_bots", {})]
+    world.backup.plan = [("demo__current_time", {}), ("demo__current_time", {})]
     await world.send("Who is on the team?")
     assert len(world.main.prompts) == 1  # tried once
     assert len(world.backup.prompts) == 3  # every step after

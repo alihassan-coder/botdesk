@@ -627,6 +627,21 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **Compaction.** A model call whose tool results add up to more than 100,000 characters sends its older results cut to their first 600 characters, oldest first, with a note saying what was cut (`runtime/compaction.py`); the latest three stay whole, and the run's state keeps everything. A cut result from outside stays inside its `<untrusted-content>` label (the closing tag is put back), and every tool call keeps its answer, as providers require.
 - Tests: `test_plans_and_compaction.py`.
 
+### Webhook triggers (ADR 0027)
+
+A bot's webhooks: secret URLs any app can post events to ([ADR 0027](../adr/0027-webhook-triggers.md)). Owners and admins add, change and remove them; everyone in the organization sees them, never their secrets (only a SHA-256 and the last 4 characters are kept).
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/orgs/{id}/bots/{botId}/webhooks` | The bot's webhooks: name, instructions, `secretHint`, `enabled`, `received`, `lastReceivedAt` |
+| POST | same | `{name, instructions}`: a new webhook; its `url` is in this answer only (admins) |
+| PATCH | `…/webhooks/{webhookId}` | `name`, `instructions`, `enabled` (admins) |
+| POST | `…/webhooks/{webhookId}/new-url` | A new URL; the old one stops working at once (admins) |
+| DELETE | `…/webhooks/{webhookId}` | Remove it (admins) |
+| POST | `/hooks/{secret}` | **The door apps post to**: no session; a JSON or text body of at most 64 KB; 202 once its task is queued, 404 for an unknown or switched-off webhook (or one whose adder left), 413 too big, 429 past 30 events a minute |
+
+An event works like a Gmail trigger's (`trigger_service.record`): in the bot's DM with whoever added the webhook, a system message ("Stripe payments received an event") with a `trigger-event` part, and a queued run that acts for them and **starts tainted**. `trigger_prompt` puts the body inside `<untrusted-content>` and the webhook's own instructions after it. The hooks path is exempt from the origin check (no cookie is used there). Tests: `test_webhooks.py`.
+
 ### Feedback on replies
 
 A person in a chat rates a bot's reply thumbs up or down, with an optional note (`message_feedback`: one per person per reply, rating again replaces it, removed with its reply).

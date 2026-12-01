@@ -75,7 +75,7 @@ async def world(providers: FakeProviders) -> AsyncIterator[World]:
 async def test_a_bot_shows_its_plan_live_and_the_reply_keeps_the_latest(world: World) -> None:
     first = {"steps": [{"step": "Check the team", "status": "in_progress"}, {"step": "Report", "status": "pending"}]}
     then = {"steps": [{"step": "Check the team", "status": "done"}, {"step": "Report", "status": "done"}]}
-    world.model.plan = [(UPDATE_PLAN, first), ("team.list_bots", {}), (UPDATE_PLAN, then)]
+    world.model.plan = [(UPDATE_PLAN, first), ("demo__current_time", {}), (UPDATE_PLAN, then)]
     await world.send("Who is on the team? Plan it first")
 
     assert UPDATE_PLAN in world.model.offered[0]

@@ -1,7 +1,7 @@
-import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, FilePart, FileStorage, HandoffPart, Invitation, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User } from "../types";
+import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, FilePart, FileStorage, HandoffPart, Invitation, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiFile, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser } from "./types";
+import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiFile, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -293,4 +293,12 @@ export function toSkillDetail(skill: ApiSkillDetail): SkillDetail {
 
 export function toSkillPreview({ ref, name, description, instructions, files, otherFiles, hash, taken }: ApiSkillPreview): SkillPreview {
   return { ref, name, description, instructions, files, otherFiles, hash, taken };
+}
+
+/** A webhook, without the URL (shown once, by the action that made it). */
+export function toWebhook({ id, botId, name, instructions, secretHint, enabled, received, lastReceivedAt, createdBy, createdAt }: ApiWebhook): Webhook {
+  return {
+    id, botId, name, instructions, secretHint, enabled, received, createdBy, createdAt: asUtc(createdAt),
+    ...(lastReceivedAt ? { lastReceivedAt: asUtc(lastReceivedAt) } : {}),
+  };
 }

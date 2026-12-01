@@ -2,6 +2,7 @@
 (Alembic relies on that to see the tables)."""
 
 from src.models.approval import Approval
+from src.models.approval_rule import ApprovalRule
 from src.models.bot import Bot
 from src.models.bot_computer import BotComputer
 from src.models.bot_tool import BotTool
@@ -17,6 +18,7 @@ from src.models.organization import Membership, Organization
 from src.models.provider_credential import ProviderCredential
 from src.models.routine import Routine, RoutineRun
 from src.models.run import Run, RunEvent, ToolExecution
+from src.models.skill import BotSkill, Skill
 from src.models.task import Task
 from src.models.thread import Message, Thread, ThreadParticipant
 from src.models.tracing_setting import TracingSetting
@@ -26,9 +28,11 @@ from src.models.user import PasswordResetToken, Session, User
 
 __all__ = [
     "Approval",
+    "ApprovalRule",
     "AuditEntry",
     "Bot",
     "BotComputer",
+    "BotSkill",
     "BotTool",
     "BrowserProfile",
     "ComputerProvider",
@@ -48,6 +52,7 @@ __all__ = [
     "Run",
     "RunEvent",
     "Session",
+    "Skill",
     "Task",
     "Thread",
     "ThreadParticipant",

@@ -3,6 +3,7 @@ import { apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
   type ApiApproval,
+  type ApiApprovalRule,
   type ApiApprovalStatus,
   type ApiDecision,
   type ApiBot,
@@ -43,6 +44,10 @@ import {
   type ApiRole,
   type ApiRoutine,
   type ApiRoutineInput,
+  type ApiFoundSkill,
+  type ApiSkill,
+  type ApiSkillDetail,
+  type ApiSkillPreview,
   type ApiRunEvent,
   type ApiSecurityLevel,
   type ApiSentMessage,
@@ -218,9 +223,14 @@ export const approvalApi = {
     return apiFetch<ApiApproval[]>(`/api/v1/orgs/${orgId}/approvals?${query}`);
   },
   get: (orgId: string, approvalId: string) => apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}`),
-  /** Decides once: 409 if someone already did (or it expired), 400 if edited args don't fit the tool. */
+  /** Decides once: 409 if someone already did (or it expired), 400 if edited args don't fit the tool or the rule to remember can't be saved. */
   decide: (orgId: string, approvalId: string, decision: ApiDecision) =>
     apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}/decide`, { method: "POST", body: decision }),
+  /** A bot's approval rules, "Always allow" (ADR 0026), oldest first. */
+  rules: (orgId: string, botId: string) => apiFetch<ApiApprovalRule[]>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules`),
+  /** Owners, admins and whoever saved it: 403 for anyone else, 404 once it's gone. */
+  removeRule: (orgId: string, botId: string, ruleId: string) =>
+    apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules/${ruleId}`, { method: "DELETE" }),
 };
 
 export const runApi = {
@@ -434,4 +444,30 @@ export const routineApi = {
   /** Run it once now, in its creator's DM. 409 while its last run is still going. */
   runNow: (orgId: string, routineId: string) =>
     apiFetch<{ runId: string; threadId: string }>(`/api/v1/orgs/${orgId}/routines/${routineId}/run-now`, { method: "POST" }),
+};
+
+/** Skills (ADR 0025): the organization's library, which bots have each skill, and skills.sh. */
+export const skillApi = {
+  list: (orgId: string) => apiFetch<ApiSkill[]>(`/api/v1/orgs/${orgId}/skills`),
+  get: (orgId: string, skillId: string) => apiFetch<ApiSkillDetail>(`/api/v1/orgs/${orgId}/skills/${skillId}`),
+  /** Owners and admins. */
+  create: (orgId: string, input: { name: string; description: string; instructions: string }) =>
+    apiFetch<ApiSkillDetail>(`/api/v1/orgs/${orgId}/skills`, { method: "POST", body: input }),
+  /** What it says: owners and admins. Which bots have it (`botIds`, all of them): any member. */
+  update: (orgId: string, skillId: string, change: { description?: string; instructions?: string; botIds?: string[] }) =>
+    apiFetch<ApiSkillDetail>(`/api/v1/orgs/${orgId}/skills/${skillId}`, { method: "PATCH", body: change }),
+  /** Owners and admins: out of the library and off every bot. */
+  remove: (orgId: string, skillId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/skills/${skillId}`, { method: "DELETE" }),
+  /** skills.sh's search (owners and admins). */
+  search: (orgId: string, query: string) =>
+    apiFetch<ApiFoundSkill[]>(`/api/v1/orgs/${orgId}/skills/search?q=${encodeURIComponent(query)}`),
+  /** Every file of a skills.sh skill, before it's imported (owners and admins). */
+  preview: (orgId: string, ref: string) =>
+    apiFetch<ApiSkillPreview>(`/api/v1/orgs/${orgId}/skills/preview`, { method: "POST", body: { ref } }),
+  /** Import it as previewed: 409 if it changed since, or the name is taken (owners and admins). */
+  import: (orgId: string, ref: string, hash: string) =>
+    apiFetch<ApiSkillDetail>(`/api/v1/orgs/${orgId}/skills/import`, { method: "POST", body: { ref, hash } }),
+  /** Exactly these skills switched on for a bot (any member). */
+  setOfBot: (orgId: string, botId: string, skillIds: string[]) =>
+    apiFetch<string[]>(`/api/v1/orgs/${orgId}/bots/${botId}/skills`, { method: "PUT", body: { skillIds } }),
 };

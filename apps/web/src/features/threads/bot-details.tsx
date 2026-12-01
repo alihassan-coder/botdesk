@@ -11,25 +11,28 @@ import { actions, useBotRoutines, useCurrentUser, useModel, useOrg } from "@/dat
 import type { Bot, SecurityLevel } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { BotTools } from "@/features/bots/bot-tools";
+import { BotSkills } from "@/features/skills/bot-skills";
 import { EditBotDialog } from "@/features/bots/edit-bot-dialog";
 import { BotBrowser } from "@/features/browser/bot-browser";
 import { BotCloudComputer } from "@/features/computer/bot-cloud-computer";
 import { BotFiles } from "@/features/files/bot-files";
 import { BotMemories } from "@/features/memory/bot-memories";
 import { RemoveBotButton } from "@/features/bots/remove-bot-button";
+import { AlwaysAllowed } from "@/features/approvals/always-allowed";
 import { canChangeRoutine, toggle } from "@/features/routines/routine-card";
 import { barColor } from "@/features/settings/budget-list";
 import { securityLabel } from "@/features/bots/security-levels";
 
-/** The details pane for a DM: who this bot is, its tools, routines, what it remembers, its files. */
+/** The details pane for a DM: who this bot is, its tools, skills, routines, what it remembers, its files. */
 export function BotDetails({ bot }: { bot: Bot }) {
   return (
     <Tabs defaultValue="details" className="flex h-full flex-col gap-0">
-      {/* Five tabs in a narrow pane: small type so all of them fit, each as wide as its name (never squeezed
+      {/* Six tabs in a narrow pane: small type so all of them fit, each as wide as its name (never squeezed
           under it), and a pane narrower still scrolls them sideways. */}
       <TabsList className="mx-4 mt-3 flex w-auto shrink-0 justify-start overflow-x-auto scroll-fade-x scrollbar-none *:text-xs">
         <TabsTrigger value="details">Details</TabsTrigger>
         <TabsTrigger value="tools">Tools</TabsTrigger>
+        <TabsTrigger value="skills">Skills</TabsTrigger>
         <TabsTrigger value="routines">Routines</TabsTrigger>
         <TabsTrigger value="memory">Memory</TabsTrigger>
         <TabsTrigger value="computer">Computer</TabsTrigger>
@@ -37,6 +40,7 @@ export function BotDetails({ bot }: { bot: Bot }) {
       <div className="flex-1 overflow-y-auto p-4">
         <TabsContent value="details"><Profile bot={bot} /></TabsContent>
         <TabsContent value="tools"><BotTools bot={bot} /></TabsContent>
+        <TabsContent value="skills"><BotSkills bot={bot} /></TabsContent>
         <TabsContent value="routines"><Routines botId={bot.id} /></TabsContent>
         <TabsContent value="memory"><BotMemories bot={bot} compact /></TabsContent>
         <TabsContent value="computer"><Computer bot={bot} /></TabsContent>
@@ -73,6 +77,7 @@ function Profile({ bot }: { bot: Bot }) {
         <dd>{describeBotComputer(bot.computer)}</dd>
       </dl>
       <BudgetThisMonth bot={bot} />
+      <AlwaysAllowed bot={bot} />
     </div>
   );
 }

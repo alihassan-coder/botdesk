@@ -72,6 +72,7 @@ async def decide(
         approve=approve,
         edited_args=body.edited_args,
         registry=registry,
+        remember=body.remember,
     )
     approval = decided.view.approval
     run_event_service.add_event(

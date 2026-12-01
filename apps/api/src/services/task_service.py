@@ -625,7 +625,7 @@ async def handoff_lines(db: AsyncSession, parts: list[dict[str, Any]]) -> list[s
     if not cards:
         return []
     ids = {uuid.UUID(str(card["toBotId"])) for card in cards if card.get("toBotId")}
-    handles = dict((await db.execute(select(Bot.id, Bot.handle).where(Bot.id.in_(ids)))).tuples().all())
+    handles = dict((await db.execute(select(Bot.id, Bot.handle).where(Bot.id.in_(ids)))).all())
     lines = []
     for card in cards:
         to_bot = card.get("toBotId")

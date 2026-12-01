@@ -1,7 +1,7 @@
 """A run's toolset: the tools this run of a bot may use, and the connection each plugin's calls
 go through (slice 5.2, ADR 0010 §3).
 
-    toolset = await toolset.load(db, registry, run_id)   # two queries
+    toolset = await toolset.load(db, registry, run_id)   # three queries
     toolset.get("demo__send_email")                       # None when not bound for this run
     toolset.tools()                                       # what the model is offered
     toolset.connection_ids                                # {plugin_id: connection id}
@@ -30,14 +30,15 @@ refused when the run resumes.
 
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from botdesk_plugin_sdk import Auth, OAuth2Auth, PluginManifest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import Connection
 from src.plugins.registry import RegisteredTool, ToolRegistry
-from src.services import binding_service, mcp_server_service
+from src.runtime.approval_rules import RuleRow
+from src.services import approval_rule_service, binding_service, mcp_server_service
 from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
 
 
@@ -102,6 +103,9 @@ class Toolset:
     _tools: Mapping[str, RegisteredTool] = field(default_factory=dict)
     _registry: ToolRegistry | None = None
     connections: Mapping[str, ConnectionRow] = field(default_factory=dict)  # by plugin id
+    # The bot's approval rules (ADR 0026), read with the toolset: a rule removed mid-run stops
+    # covering calls from the next step on.
+    approval_rules: tuple[RuleRow, ...] = ()
 
     def get(self, name: str) -> RegisteredTool | None:
         """By full name (`demo.create_note`) or the model's name (`demo__create_note`)."""
@@ -153,8 +157,9 @@ def _effective_scopes(auth: Auth | None, granted: Iterable[str]) -> frozenset[st
 
 
 async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp: McpRuntime | None = None) -> Toolset:
-    """The run's toolset, read from the database now (two queries; a third when the bot has an
-    MCP server bound, to add the organization's servers as plugins). A run that's gone has none."""
+    """The run's toolset and its bot's approval rules, read from the database now (three queries;
+    a fourth when the bot has an MCP server bound, to add the organization's servers as plugins).
+    A run that's gone has none."""
     rows = await binding_service.run_bindings(db, run_id)
     if rows is None:
         return Toolset(_registry=registry)
@@ -169,7 +174,7 @@ async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp:
         thread_bot_id=thread.bot_id,
         computer=computer,
     )
-    return resolve(
+    resolved = resolve(
         registry,
         (
             BindingRow(
@@ -181,6 +186,7 @@ async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp:
         ),
         scope,
     )
+    return replace(resolved, approval_rules=await approval_rule_service.for_bot(db, run.bot_id))
 
 
 def _row(connection: Connection) -> ConnectionRow:

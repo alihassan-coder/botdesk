@@ -32,18 +32,19 @@ import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-ceiling";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toTemplate, toThread, toUsage, toUser } from "./api/map";
+import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
-  AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalStatus, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -129,6 +130,8 @@ interface State {
   approvals: Approval[];
   /** API only: how far back the Approvals page has paged, by bot filter ("all" or a bot's id). */
   approvalHistory: Record<string, ApprovalHistory>;
+  /** Each bot's approval rules ("Always allow", ADR 0026), by bot id, once asked for. */
+  approvalRules: Record<string, ApprovalRuleList>;
   connectors: typeof mock.connectors;
   /** API only: the plugins the server loaded (Connect apps). The demo has none. */
   plugins: PluginList;
@@ -169,6 +172,8 @@ interface State {
   spentByBot: Record<string, number>;
   /** The marketplace. On the API it loads once you're signed in (the same for every organization). */
   templates: TemplateList;
+  /** The organization's Skills library (ADR 0025). */
+  skills: SkillLibrary;
   /** Settings → Computers: where the org keeps bots' files. */
   storage: StorageLoad;
   /** Each bot's files as last loaded, by bot id. The demo starts with Inbox Manager's. */
@@ -210,6 +215,7 @@ function seed(): State {
     taskChanges: {},
     approvals: mock.approvals,
     approvalHistory: {},
+    approvalRules: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
     connections: mock.connections,
@@ -234,6 +240,7 @@ function seed(): State {
     usageLoading: false,
     spentByBot: {},
     templates: { status: "ready", items: mock.templates },
+    skills: { status: "ready", items: mock.skills },
     storage: { status: "ready", current: mock.storage },
     fileLists: demoFileLists(),
     browsers: {},
@@ -266,6 +273,7 @@ function apiSeed(): State {
     messages: [],
     approvals: [],
     approvalHistory: {},
+    approvalRules: {},
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -282,6 +290,7 @@ function apiSeed(): State {
     usage: EMPTY_USAGE,
     usageLoading: true,
     templates: { status: "loading", items: [] },
+    skills: { status: "loading", items: [] },
     storage: { status: "loading" },
     fileLists: {},
     browsers: {},
@@ -454,6 +463,7 @@ function enterOrg(org: Membership) {
     taskChanges: {},
     approvals: [],
     approvalHistory: {},
+    approvalRules: {},
     models: [],
     modelProviders: [],
     myKeys: null,
@@ -476,6 +486,7 @@ function enterOrg(org: Membership) {
     spentByBot: {},
     // The same for every org, but the demo's never stay (the API's are fetched again, a small list).
     templates: { status: "loading", items: [] },
+    skills: { status: "loading", items: [] },
     storage: { status: "loading" },
     fileLists: {},
     browsers: {},
@@ -1537,15 +1548,19 @@ const approvalActions = {
    * Approve or deny. Approving with `editedArgs` runs the action with your changes ("edited").
    * If someone else decided first (409), the card is refreshed to show what happened.
    */
-  async decideApproval(approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>): Promise<DecideResult> {
+  async decideApproval(
+    approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, remember?: RememberRule,
+  ): Promise<DecideResult> {
     if (isDemoMode()) {
       decideMockApproval(approvalId, decision, editedArgs);
       return { ok: true };
     }
     const orgId = state.org.id;
     try {
-      const decided = await approvalApi.decide(orgId, approvalId, { decision, ...(editedArgs ? { editedArgs } : {}) });
+      const decided = await approvalApi.decide(orgId, approvalId, { decision, ...(editedArgs ? { editedArgs } : {}), ...(remember ? { remember } : {}) });
       putApprovals(orgId, [toApproval(decided)]);
+      // Saved with an Always allow: a bot's list that's showing picks the new rule up.
+      if (remember && state.approvalRules[decided.botId]) void approvalActions.loadApprovalRules(decided.botId);
       return { ok: true };
     } catch (error) {
       const { error: message } = failure(error);
@@ -1597,7 +1612,55 @@ const approvalActions = {
     if (force) forgetLoad(`approvals:${orgId}`);
     return loadOnce(`approvals:${orgId}`, 2_000, () => fetchPendingApprovals(orgId));
   },
+
+  /** A bot's approval rules ("Always allow", ADR 0026), for its details. The demo has none. */
+  async loadApprovalRules(botId: string): Promise<ActionResult> {
+    const orgId = state.org.id;
+    const before = state.approvalRules[botId];
+    setApprovalRules(orgId, botId, { loading: !before, items: before?.items ?? [] });
+    if (isDemoMode()) {
+      setApprovalRules(orgId, botId, { loading: false, items: before?.items ?? [] });
+      return { ok: true };
+    }
+    try {
+      const rules = await approvalApi.rules(orgId, botId);
+      setApprovalRules(orgId, botId, { loading: false, items: rules.map(toApprovalRule) });
+      return { ok: true };
+    } catch (error) {
+      const result = failure(error);
+      setApprovalRules(orgId, botId, { loading: false, items: before?.items ?? [], error: result.error });
+      return result;
+    }
+  },
+
+  /**
+   * Remove a rule: the bot asks again from its next step. Owners, admins and whoever saved it may;
+   * one someone else removed first is gone here too.
+   */
+  async removeApprovalRule(botId: string, ruleId: string): Promise<ActionResult> {
+    const orgId = state.org.id;
+    const drop = () => {
+      const list = state.approvalRules[botId];
+      if (list) setApprovalRules(orgId, botId, { ...list, items: list.items.filter((r) => r.id !== ruleId) });
+    };
+    if (isDemoMode()) {
+      drop();
+      return { ok: true };
+    }
+    try {
+      await approvalApi.removeRule(orgId, botId, ruleId);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) return failure(error);
+    }
+    drop();
+    return { ok: true };
+  },
 };
+
+/** Puts a bot's approval rules in place, unless you switched org meanwhile. */
+function setApprovalRules(orgId: string, botId: string, list: ApprovalRuleList) {
+  set((st) => (st.org.id === orgId ? { ...st, approvalRules: { ...st.approvalRules, [botId]: list } } : st));
+}
 
 /** The Approvals page's history comes this many at a time. */
 export const APPROVALS_PAGE_SIZE = 30;
@@ -2683,6 +2746,171 @@ const tracingActions = {
   },
 };
 
+/* ---------- Skills (ADR 0025) ----------
+ * The organization's Skills library: know-how written once and given to any bots. Everyone sees it and
+ * switches skills on for bots; owners and admins write, change, remove and import skills from skills.sh.
+ * MOCK: the demo's library is in its seed; skills.sh needs the API.
+ */
+
+function withSkill(items: Skill[], saved: Skill): Skill[] {
+  return items.some((s) => s.id === saved.id) ? items.map((s) => (s.id === saved.id ? saved : s)) : [...items, saved].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Each bot's skill saves on their way, so the next waits its turn (`setBotSkill`). */
+const botSkillSaves = new Map<string, Promise<unknown>>();
+
+/** The library with one skill switched on or off for one bot. */
+function switchedFor(items: Skill[], botId: string, skillId: string, on: boolean): Skill[] {
+  return items.map((s) => (s.id !== skillId ? s : { ...s, botIds: on ? [...new Set([...s.botIds, botId])] : s.botIds.filter((b) => b !== botId) }));
+}
+
+function setSkills(orgId: string, change: (items: Skill[]) => Skill[]) {
+  set((st) => (st.org.id === orgId ? { ...st, skills: { ...st.skills, items: change(st.skills.items) } } : st));
+}
+
+const SKILLS_SH_IN_DEMO = "Searching skills.sh works when BotDesk is connected to its API, not in the demo.";
+
+const skillActions = {
+  /** The library, by name, with the bots each skill is on for. */
+  async loadSkills(): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    const listed = await skillApi.list(orgId).catch(() => null);
+    set((st) => {
+      if (st.org.id !== orgId) return st;
+      return { ...st, skills: listed ? { status: "ready", items: listed.map(toSkill) } : { ...st.skills, status: "error" } };
+    });
+  },
+
+  /** One skill with its instructions. */
+  async loadSkill(skillId: string): Promise<{ ok: true; skill: SkillDetail } | { ok: false; error: string }> {
+    if (isDemoMode()) {
+      const skill = state.skills.items.find((s) => s.id === skillId);
+      if (!skill) return { ok: false, error: "That skill isn't in your library." };
+      return { ok: true, skill: { ...skill, instructions: (skill as Partial<SkillDetail>).instructions ?? "", otherFiles: (skill as Partial<SkillDetail>).otherFiles ?? [] } };
+    }
+    try {
+      return { ok: true, skill: toSkillDetail(await skillApi.get(state.org.id, skillId)) };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: a new skill, written here. */
+  async createSkill(input: SkillInput): Promise<{ ok: true; skillId: string } | { ok: false; error: string }> {
+    const orgId = state.org.id;
+    if (isDemoMode()) {
+      const name = input.name.trim();
+      if (state.skills.items.some((s) => s.name === name)) return { ok: false, error: `Your library already has a skill called ${name}.` };
+      const skill: SkillDetail = {
+        id: `s_${id()}`, name, description: input.description.trim(), source: "custom", botIds: [], updatedAt: now(),
+        files: [{ path: "SKILL.md", sizeBytes: new Blob([input.instructions]).size }], instructions: input.instructions.trim(), otherFiles: [],
+      };
+      setSkills(orgId, (items) => withSkill(items, skill));
+      return { ok: true, skillId: skill.id };
+    }
+    try {
+      const saved = toSkillDetail(await skillApi.create(orgId, input));
+      setSkills(orgId, (items) => withSkill(items, toSkillListItem(saved)));
+      return { ok: true, skillId: saved.id };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: change what it says. */
+  async updateSkill(skillId: string, change: { description?: string; instructions?: string }): Promise<{ ok: true; skill: SkillDetail } | { ok: false; error: string }> {
+    const orgId = state.org.id;
+    if (isDemoMode()) {
+      const skill = state.skills.items.find((s) => s.id === skillId) as SkillDetail | undefined;
+      if (!skill) return { ok: false, error: "That skill isn't in your library." };
+      const saved: SkillDetail = { ...skill, ...change, updatedAt: now() };
+      setSkills(orgId, (items) => withSkill(items, saved));
+      return { ok: true, skill: saved };
+    }
+    try {
+      const saved = toSkillDetail(await skillApi.update(orgId, skillId, change));
+      setSkills(orgId, (items) => withSkill(items, toSkillListItem(saved)));
+      return { ok: true, skill: saved };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: out of the library, and off every bot that had it. */
+  async removeSkill(skillId: string): Promise<ActionResult> {
+    const orgId = state.org.id;
+    if (!isDemoMode()) {
+      try {
+        await skillApi.remove(orgId, skillId);
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    setSkills(orgId, (items) => items.filter((s) => s.id !== skillId));
+    return { ok: true };
+  },
+
+  /** Any member: switch one skill on or off for one bot. Shown at once; put back if the API refuses. */
+  async setBotSkill(botId: string, skillId: string, on: boolean): Promise<ActionResult> {
+    const orgId = state.org.id;
+    setSkills(orgId, (items) => switchedFor(items, botId, skillId, on));
+    if (isDemoMode()) return { ok: true };
+    // One save per bot at a time, each sending the bot's skills as they are when it goes: quick
+    // switches never overtake each other, and the last save holds every one of them.
+    const save = () => skillApi.setOfBot(orgId, botId, state.skills.items.filter((s) => s.botIds.includes(botId)).map((s) => s.id));
+    const saving = (botSkillSaves.get(botId) ?? Promise.resolve()).catch(() => undefined).then(save);
+    botSkillSaves.set(botId, saving);
+    try {
+      await saving;
+      return { ok: true };
+    } catch (error) {
+      setSkills(orgId, (items) => switchedFor(items, botId, skillId, !on)); // only this switch goes back
+      return failure(error);
+    } finally {
+      if (botSkillSaves.get(botId) === saving) botSkillSaves.delete(botId);
+    }
+  },
+
+  /** Owners and admins: skills.sh's search. */
+  async searchSkillsSh(query: string): Promise<{ ok: true; items: FoundSkill[] } | { ok: false; error: string }> {
+    if (isDemoMode()) return { ok: false, error: SKILLS_SH_IN_DEMO };
+    try {
+      return { ok: true, items: await skillApi.search(state.org.id, query) };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: every file of a skills.sh skill, before it's imported. */
+  async previewSkillsSh(ref: string): Promise<{ ok: true; preview: SkillPreview } | { ok: false; error: string }> {
+    if (isDemoMode()) return { ok: false, error: SKILLS_SH_IN_DEMO };
+    try {
+      return { ok: true, preview: toSkillPreview(await skillApi.preview(state.org.id, ref)) };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: import it as previewed (refused if it changed on skills.sh since). */
+  async importSkillsSh(ref: string, hash: string): Promise<{ ok: true; skillId: string } | { ok: false; error: string }> {
+    if (isDemoMode()) return { ok: false, error: SKILLS_SH_IN_DEMO };
+    const orgId = state.org.id;
+    try {
+      const saved = toSkillDetail(await skillApi.import(orgId, ref, hash));
+      setSkills(orgId, (items) => withSkill(items, toSkillListItem(saved)));
+      return { ok: true, skillId: saved.id };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+};
+
+/** A skill as the library lists it: without its instructions. */
+function toSkillListItem({ id, name, description, source, sourceRef, files, botIds, updatedAt }: SkillDetail): Skill {
+  return { id, name, description, source, ...(sourceRef ? { sourceRef } : {}), files, botIds, updatedAt };
+}
+
 /* ---------- The memory key (Settings → Memory) ----------
  * An OpenAI or Gemini key the org's memory uses instead of the server's. Sent once and never kept:
  * the store holds only its last 4 characters. MOCK: a key "works" unless it starts with "bad".
@@ -2750,6 +2978,7 @@ export const actions = {
   ...voiceActions,
   ...tracingActions,
   ...memoryKeyActions,
+  ...skillActions,
 
   /**
    * Sends your message, with files you uploaded for it (`uploadFile`: in a DM to its bot, in a group
@@ -3683,6 +3912,8 @@ export const useThreadMessages = (threadId: string) =>
   useStore(useCallback((s: State) => s.messages.filter((m) => m.threadId === threadId), [threadId]));
 
 export const useApproval = (id: string) => useStore(useCallback((s: State) => s.approvals.find((a) => a.id === id), [id]));
+/** A bot's approval rules ("Always allow"); undefined until `loadApprovalRules` asks for them. */
+export const useApprovalRules = (botId: string) => useStore(useCallback((s: State) => s.approvalRules[botId], [botId]));
 
 export type { ActiveRun };
 
@@ -3786,6 +4017,7 @@ export const useTemplates = () => useStore(useCallback((s: State) => s.templates
 /** The marketplace with whether it has loaded (API), for a loading or error state. */
 export const useTemplateList = () => useStore(useCallback((s: State) => s.templates, []));
 export const useRoutines = () => useStore(useCallback((s: State) => s.routines, []));
+export const useSkills = () => useStore(useCallback((s: State) => s.skills, []));
 export const useRoutine = (routineId?: string) =>
   useStore(useCallback((s: State) => s.routines.find((r) => r.id === routineId), [routineId]));
 /** API only: true while the org's routines are on their way. */

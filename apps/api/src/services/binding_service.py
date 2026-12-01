@@ -179,7 +179,7 @@ async def run_bindings(
         .outerjoin(Connection, (Connection.id == BotTool.connection_id) & (Connection.org_id == BotTool.org_id))
         .where(BotTool.bot_id == run.bot_id, BotTool.enabled.is_(True))
     )
-    return run, thread, [(binding, connection) for binding, connection in bindings.tuples()], computer
+    return run, thread, [(binding, connection) for binding, connection in bindings], computer
 
 
 # Changing

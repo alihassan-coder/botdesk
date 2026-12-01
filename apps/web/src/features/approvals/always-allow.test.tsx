@@ -1,0 +1,94 @@
+import { screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { actions, getStoreSnapshot } from "@/data/store";
+import { renderUI } from "@/test/render";
+import { signInOnApi, withFakeApi } from "@/test/fake-api";
+import { ApprovalCard } from "./approval-card";
+
+/* Always allow (ADR 0026) on an approval card: offered only when a rule may cover the call, saying exactly what it allows. */
+
+const api = withFakeApi();
+const DECIDE = "POST /api/v1/orgs/o1/approvals/a1/decide";
+
+const approval = (patch: Record<string, unknown> = {}) => ({
+  id: "a1", runId: "r1", threadId: "t1", botId: "b1", toolExecutionId: "x1", tool: "computer.run",
+  title: "Run a command", summary: "Run `npm test -- --watch=false` on the bot's computer", riskClass: "write-external",
+  reason: "level=Ask before acting · risk=write-external · tainted=no → ask", tainted: false,
+  args: { command: "npm test -- --watch=false", cwd: "", timeout: 120 }, finalArgs: null, argsSchema: null,
+  preview: [{ label: "Command", value: "npm test -- --watch=false" }], status: "pending",
+  requestedAt: "2026-12-01T09:00:00Z", expiresAt: "2099-12-04T09:00:00Z", decidedAt: null, decidedBy: null,
+  alwaysAllow: { commandPrefix: "npm test", stillAsksWhenTainted: true },
+  ...patch,
+});
+
+async function showCard(patch: Record<string, unknown> = {}) {
+  api.routes["GET /api/v1/orgs/o1/approvals?status=all&limit=30"] = { status: 200, body: [approval(patch)] };
+  await signInOnApi();
+  await actions.loadApprovals();
+  return renderUI(<ApprovalCard approvalId="a1" />);
+}
+
+const sentDecision = () => api.sent.find((r) => r.key === DECIDE)?.body;
+
+describe("Always allow on an approval card", () => {
+  it("offers the commands that start with the same words, and approving saves them", async () => {
+    const { user } = await showCard();
+    api.routes[DECIDE] = { status: 200, body: approval({ status: "approved", decidedBy: { id: "u1", name: "Zara" } }) };
+
+    await user.click(screen.getByRole("checkbox", { name: /Always allow/ }));
+    const words = screen.getByRole("textbox", { name: "Commands starting with" });
+    expect(words).toHaveValue("npm test");
+    expect(screen.getByText(/Still asks once Scout has read outside content/)).toBeInTheDocument();
+    await user.clear(words);
+    await user.type(words, "npm");
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(sentDecision()).toEqual({ decision: "approve", remember: { commandPrefix: "npm" } });
+    expect(await screen.findByText(/Approved by you/)).toBeInTheDocument();
+  });
+
+  it("left unticked, Approve approves this one only", async () => {
+    const { user } = await showCard();
+    api.routes[DECIDE] = { status: 200, body: approval({ status: "approved", decidedBy: { id: "u1", name: "Zara" } }) };
+
+    expect(screen.queryByRole("textbox", { name: "Commands starting with" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(sentDecision()).toEqual({ decision: "approve" });
+  });
+
+  it("for any other tool, it allows the whole action, with any details", async () => {
+    const { user } = await showCard({
+      tool: "gmail.add_label", title: "Label an email", riskClass: "write-external", args: { id: "m1", label: "Receipts" },
+      alwaysAllow: { commandPrefix: null, stillAsksWhenTainted: false },
+    });
+    api.routes[DECIDE] = { status: 200, body: approval({ status: "approved", decidedBy: { id: "u1", name: "Zara" } }) };
+
+    await user.click(screen.getByRole("checkbox", { name: "Always allow Scout to label an email" }));
+    expect(screen.getByText("With any details, from now on, without asking.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(sentDecision()).toEqual({ decision: "approve", remember: {} });
+  });
+
+  it("isn't offered when no rule may cover the action", async () => {
+    await showCard({ args: { command: "npm test && rm -rf ~" }, alwaysAllow: null });
+    expect(screen.queryByRole("checkbox", { name: /Always allow/ })).not.toBeInTheDocument();
+  });
+
+  it("a rule that can't be saved says why next to the words, and the card still waits", async () => {
+    const { user } = await showCard();
+    const detail = "This command doesn't start with “pnpm test”.";
+    api.routes[DECIDE] = { status: 400, body: { detail } };
+
+    await user.click(screen.getByRole("checkbox", { name: /Always allow/ }));
+    const words = screen.getByRole("textbox", { name: "Commands starting with" });
+    await user.clear(words);
+    await user.type(words, "pnpm test");
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(words).toHaveAttribute("aria-invalid", "true");
+    expect(getStoreSnapshot().approvals.find((a) => a.id === "a1")?.status).toBe("pending");
+  });
+});

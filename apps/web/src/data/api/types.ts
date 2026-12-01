@@ -291,9 +291,29 @@ export interface ApiApproval {
   expiresAt: string;
   decidedAt: string | null;
   decidedBy: { id: string; name: string } | null;
+  /** What "Always allow" would save (ADR 0026); null when no rule may cover this call. Older APIs leave it out. */
+  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
 }
 
-export type ApiDecision = { decision: "approve" | "deny"; editedArgs?: Record<string, unknown> };
+export type ApiDecision = {
+  decision: "approve" | "deny";
+  editedArgs?: Record<string, unknown>;
+  /** Approve and always allow: for a command tool, the words its commands start with. */
+  remember?: { commandPrefix?: string };
+};
+
+/** One of a bot's approval rules, "Always allow" (`GET /orgs/{id}/bots/{botId}/approval-rules`). */
+export interface ApiApprovalRule {
+  id: string;
+  botId: string;
+  tool: string;
+  title: string;
+  commandPrefix: string | null;
+  connectionId: string | null;
+  accountLabel: string | null;
+  createdBy: { id: string; name: string } | null;
+  createdAt: string;
+}
 
 /**
  * One live update from `GET /threads/{id}/events` (the SSE `data:` line).
@@ -630,4 +650,40 @@ export interface ApiRoutineInput {
   cron: string;
   timezone: string;
   enabled: boolean;
+}
+
+/** Skills (ADR 0025). */
+export interface ApiSkill {
+  id: string;
+  name: string;
+  description: string;
+  source: "custom" | "skills.sh";
+  sourceRef: string | null;
+  files: { path: string; sizeBytes: number }[];
+  botIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiSkillDetail extends ApiSkill {
+  instructions: string;
+  otherFiles: { path: string; sizeBytes: number; contents: string }[];
+}
+
+export interface ApiFoundSkill {
+  ref: string;
+  name: string;
+  source: string;
+  installs: number;
+}
+
+export interface ApiSkillPreview {
+  ref: string;
+  name: string;
+  description: string;
+  instructions: string;
+  files: { path: string; sizeBytes: number }[];
+  otherFiles: { path: string; sizeBytes: number; contents: string }[];
+  hash: string;
+  taken: boolean;
 }

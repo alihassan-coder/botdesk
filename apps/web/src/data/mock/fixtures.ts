@@ -18,6 +18,7 @@ import type {
   ModelProvider,
   Org,
   Routine,
+  SkillDetail,
   Template,
   Thread,
   UsageDay,
@@ -455,5 +456,43 @@ export const templates: Template[] = [
     instructions:
       "You research questions thoroughly. Break a question into parts, use several independent sources where you can, and answer with a short summary first, then the details. Cite where each claim comes from, say how sure you are, and point out where sources disagree or the evidence is thin.",
     avatarColor: "orange", securityLevel: "read-only", plugins: [], installs: 9_760,
+  },
+];
+
+/** The demo's Skills library (ADR 0025): one written here, one imported from skills.sh. */
+export const skills: SkillDetail[] = [
+  {
+    id: "s_reply_style",
+    name: "email-replies",
+    description: "How we answer customer email: tone, length and sign-off. Use for any reply to a customer.",
+    source: "custom",
+    files: [{ path: "SKILL.md", sizeBytes: 612 }],
+    otherFiles: [],
+    botIds: ["b_inbox"],
+    updatedAt: ago(60 * 26),
+    instructions:
+      "# Email replies\n\n1. Thank them in the first line, by name.\n2. Answer the question before anything else.\n3. Keep it under 120 words.\n4. Sign off with **The Acme team**.",
+  },
+  {
+    id: "s_bug_reports",
+    name: "bug-triage",
+    description: "Turns a bug report into a reproducible issue with steps, expected and actual. Use when someone reports a bug.",
+    source: "skills.sh",
+    sourceRef: "acme-labs/agent-skills/bug-triage",
+    files: [
+      { path: "SKILL.md", sizeBytes: 1480 },
+      { path: "references/labels.md", sizeBytes: 420 },
+    ],
+    otherFiles: [
+      {
+        path: "references/labels.md",
+        sizeBytes: 420,
+        contents: "# Labels\n\n- `bug`: something is broken.\n- `regression`: it worked before.\n- `needs-info`: we can't reproduce it yet.",
+      },
+    ],
+    botIds: ["b_bugs"],
+    updatedAt: ago(60 * 24 * 3),
+    instructions:
+      "# Bug triage\n\n- Reproduce it first; write the exact steps.\n- Say what you expected and what happened.\n- Label it with one of the labels in `references/labels.md`.",
   },
 ];

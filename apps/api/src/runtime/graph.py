@@ -79,10 +79,19 @@ from src.runtime.prompt import (
     results_text,
 )
 from src.runtime.reporter import RunReporter
+from src.runtime.skills import READ_SKILL, READ_SKILL_SPEC, SkillCard, not_found_text, read_text
 from src.runtime.token_batcher import BackgroundSender, TokenBatcher
 from src.runtime.tool_access import ToolAccessProvider
 from src.runtime.tool_pipeline import ToolCallRequest, finished_event
-from src.services import pricing, run_event_service, run_service, task_service, tool_execution_service, usage_service
+from src.services import (
+    pricing,
+    run_event_service,
+    run_service,
+    skill_service,
+    task_service,
+    tool_execution_service,
+    usage_service,
+)
 from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
 from src.services.task_service import Refused
 from src.services.tool_execution_service import RunRef
@@ -168,6 +177,9 @@ class RunState(TypedDict, total=False):
     # the run started, and the tools found for this run (matching its message, then `find_tools`), in order.
     most_used_tools: list[str]
     found_tools: list[str]
+    # Skills (ADR 0025; missing in older checkpoints: none): the bot's skills when the run started,
+    # {"name", "description"}, as its system prompt lists them. `read_skill` reads them fresh.
+    skills: list[dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -278,6 +290,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             limit=tool_search.MOST_USED,
             exclude_plugins=CORE_PLUGIN_IDS,
         )
+        skills = await skill_service.cards_of_bot(db, runtime.context.bot_id)
     return {
         "bot_name": context.bot_name,
         "instructions": context.instructions,
@@ -307,6 +320,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "pending_calls": [],
         "approval_ids": [],
         "most_used_tools": most_used,
+        "skills": [{"name": skill.name, "description": skill.description} for skill in skills],
     }
 
 
@@ -384,6 +398,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         task=_task_brief(state),
         summary=state.get("summary"),
         more_tools=_more_tools(tools_of_run) if offered.on_demand else None,
+        skills=_skill_cards(state),
     )
     turns = state.get("turns", [])
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
@@ -403,7 +418,10 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     messages = [*prompt, *messages_from_dict(turns)]
     # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
     cap = output_cap(remaining_usd, price.pricing, prompt_chars)
-    model = cap_output(_with_tools(chat_model, offered.tools, with_find_tools=offered.on_demand), chat_model, cap)
+    with_tools = _with_tools(
+        chat_model, offered.tools, with_find_tools=offered.on_demand, with_read_skill=bool(state.get("skills"))
+    )
+    model = cap_output(with_tools, chat_model, cap)
     streamed = Streamed()
     try:
         answer = await _stream_reply(
@@ -605,12 +623,15 @@ async def _record_usage(deps: RunDeps, price: ModelPrice, tokens: TokensUsed) ->
         logger.exception("Couldn't record usage for run %s", deps.run_id)
 
 
-def _with_tools(model: BaseChatModel, offered: list[RegisteredTool], *, with_find_tools: bool) -> Runnable[Any, Any]:
-    """The model, told about the tools it may call: `find_tools` first (on-demand tools), so the start of
-    the list stays the same as found tools join at its end (providers cache it). Models that can't call
-    tools answer without them."""
+def _with_tools(
+    model: BaseChatModel, offered: list[RegisteredTool], *, with_find_tools: bool, with_read_skill: bool = False
+) -> Runnable[Any, Any]:
+    """The model, told about the tools it may call: `read_skill` (skills) and `find_tools` (on-demand
+    tools) first, so the start of the list stays the same as found tools join at its end (providers
+    cache it). Models that can't call tools answer without them."""
+    read = [READ_SKILL_SPEC] if with_read_skill else []
     find = [tool_search.FIND_TOOLS_SPEC] if with_find_tools else []
-    tools = [*find, *(tool.for_model() for tool in offered)]
+    tools = [*read, *find, *(tool.for_model() for tool in offered)]
     if not tools:
         return model
     try:
@@ -655,15 +676,21 @@ async def _stream_reply(
     return cast(AIMessage, message_chunk_to_message(streamed.answer))
 
 
-def _next_call(state: RunState) -> Literal["find_tools", "prepare_call"] | None:
-    """Where the next pending tool call goes: `find_tools` is answered by its own node."""
+def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "prepare_call"] | None:
+    """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
+    (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have)."""
     pending = state.get("pending_calls")
     if not pending:
         return None
-    return "find_tools" if pending[0]["name"] == tool_search.FIND_TOOLS else "prepare_call"
+    name = pending[0]["name"]
+    if name == tool_search.FIND_TOOLS:
+        return "find_tools"
+    if name == READ_SKILL and state.get("skills"):
+        return "read_skill"
+    return "prepare_call"
 
 
-def after_model(state: RunState) -> Literal["find_tools", "prepare_call", "save_reply"]:
+def after_model(state: RunState) -> Literal["find_tools", "read_skill", "prepare_call", "save_reply"]:
     return _next_call(state) or "save_reply"
 
 
@@ -686,6 +713,32 @@ async def find_tools(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         # Found again after making room: moved to the end, the newest, so it's offered.
         "found_tools": [*(name for name in found if name not in names), *names],
     }
+
+
+def _skill_cards(state: RunState) -> list[SkillCard]:
+    return [
+        SkillCard(name=str(skill.get("name", "")), description=str(skill.get("description", "")))
+        for skill in state.get("skills") or []
+    ]
+
+
+async def read_skill(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
+    """`read_skill` (ADR 0025): one of the bot's skills, its instructions or a file of it. It changes
+    nothing in the world and reads only the bot's own skills (read now, so one switched off mid-run
+    isn't read), so no approval and no tool record. A skill is instructions an owner or admin chose,
+    so its text is trusted like the bot's own; what it asks for still goes through the policy."""
+    first, *rest = state["pending_calls"]
+    args = first.get("args") or {}
+    name = str(args.get("name", "")).strip()
+    file = str(args.get("file") or "").strip() or None
+    async with runtime.context.sessionmaker() as db:
+        found = await skill_service.read(db, runtime.context.bot_id, name, file)
+    if found is None:
+        content = not_found_text(name, file, [skill.name for skill in _skill_cards(state)])
+    else:
+        content = read_text(name, file, found.contents, found.other_files)
+    answer = ToolMessage(content=content, tool_call_id=first["id"], name=READ_SKILL)
+    return {"pending_calls": rest, "turns": [*state.get("turns", []), message_to_dict(answer)]}
 
 
 async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -877,7 +930,9 @@ def finish_call(state: RunState) -> RunState:
     return {"turns": [*state.get("turns", []), message_to_dict(answer)], "call": {}, "approval_ids": approvals}
 
 
-def after_call(state: RunState) -> Literal["find_tools", "prepare_call", "save_progress", "call_model"]:
+def after_call(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "prepare_call", "save_progress", "call_model"]:
     if next_call := _next_call(state):
         return next_call
     return "save_progress" if state.get("handoff_task_ids") else "call_model"
@@ -976,6 +1031,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("save_progress", save_progress)
     graph.add_node("wait_for_tasks", wait_for_tasks)
     graph.add_node("find_tools", find_tools)  # on-demand tools (ADR 0024)
+    graph.add_node("read_skill", read_skill)  # skills (ADR 0025)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_edge("recall", "call_model")
@@ -989,6 +1045,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_edge("wait_for_tasks", "call_model")
     graph.add_conditional_edges("finish_call", after_call)
     graph.add_conditional_edges("find_tools", after_call)
+    graph.add_conditional_edges("read_skill", after_call)
     graph.add_edge("save_reply", "remember")
     graph.add_edge("remember", END)
     return graph.compile(checkpointer=checkpointer)

@@ -21,7 +21,9 @@ from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Approval, Connection, ThreadParticipant, ToolExecution, User
 from src.models.approval import ApprovalStatus
 from src.plugins.registry import RegisteredTool, ToolRegistry
-from src.schemas.approval import ApprovalOut, Decider, PreviewLine
+from src.runtime import approval_rules
+from src.schemas.approval import AlwaysAllowOffer, ApprovalOut, Decider, PreviewLine, RememberIn
+from src.services import approval_rule_service
 from src.services.tool_execution_service import args_hash
 
 LIST_LIMIT = 100
@@ -29,6 +31,8 @@ ALREADY_DECIDED = "This approval was already decided."
 EXPIRED = "This approval expired, so the bot didn't do it."
 NOT_FOUND = "This approval doesn't exist."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
+TOOL_GONE = "This tool isn't available any more."
+ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 # What the paused run is told when it carries on (the model reads these).
 DENIED_MESSAGE = "A person denied this action, so it wasn't done. Don't try it again without asking."
 EXPIRED_MESSAGE = "Nobody approved this action in time, so it wasn't done."
@@ -128,7 +132,7 @@ def _checked_args(registry: ToolRegistry, tool_name: str, edited: dict[str, Any]
     """The edited arguments, validated, and the summary they give."""
     tool = registry.get(tool_name)
     if tool is None:
-        raise Conflict("This tool isn't available any more.")
+        raise Conflict(TOOL_GONE)
     try:
         args = tool.spec.args_model.model_validate(edited).model_dump(mode="json")
     except ValidationError as error:
@@ -146,13 +150,17 @@ async def decide(
     approve: bool,
     edited_args: dict[str, Any] | None,
     registry: ToolRegistry,
+    remember: RememberIn | None = None,
 ) -> Decided:
     """Approve (maybe with edited arguments) or deny. Only a pending approval can be decided,
-    and only once, even when two people click at the same moment."""
+    and only once, even when two people click at the same moment. `remember`: approve and always
+    allow (ADR 0026); the rule is checked before anything is decided and saved with the decision."""
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     await require_may_decide(db, approval.connection_id, user.id)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
+    if remember is not None and not approve:
+        raise BadRequest(ALWAYS_ALLOW_NEEDS_APPROVE)
 
     if as_utc(approval.expires_at) <= utcnow():
         if not await _settle(db, approval, status="expired", user_id=None, final_args=None):
@@ -162,6 +170,12 @@ async def decide(
     final_args, summary = approval.args, approval.summary
     if approve and edited_args is not None:
         final_args, summary = _checked_args(registry, approval.tool_name, edited_args)
+    command_prefix: str | None = None
+    if remember is not None:
+        tool = registry.get(approval.tool_name)
+        if tool is None:
+            raise Conflict(TOOL_GONE)
+        command_prefix = approval_rule_service.checked_prefix(tool, final_args, remember.command_prefix)
     status: ApprovalStatus = "denied"
     if approve:
         status = "edited" if final_args != approval.args else "approved"
@@ -175,6 +189,8 @@ async def decide(
     )
     if not settled:
         raise Conflict(ALREADY_DECIDED)
+    if remember is not None:
+        await approval_rule_service.save(db, approval, command_prefix=command_prefix, user_id=user.id)
     return Decided(view=await view_by_id(db, approval.id), expired=False)
 
 
@@ -313,7 +329,15 @@ def approval_out(view: ApprovalView, registry: ToolRegistry) -> ApprovalOut:
         expires_at=approval.expires_at,
         decided_at=approval.decided_at,
         decided_by=view.decider,
+        always_allow=_always_allow(tool, approval.final_args or approval.args),
     )
+
+
+def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAllowOffer | None:
+    offer = approval_rules.offer(tool, args) if tool else None
+    if offer is None:
+        return None
+    return AlwaysAllowOffer(command_prefix=offer.command_prefix, still_asks_when_tainted=offer.still_asks_when_tainted)
 
 
 def approval_json(view: ApprovalView, registry: ToolRegistry) -> dict[str, Any]:

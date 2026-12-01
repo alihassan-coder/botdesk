@@ -4,11 +4,12 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { actions, useApproval } from "@/data/store";
-import type { Approval } from "@/data/types";
+import { actions, useApproval, useBot } from "@/data/store";
+import type { Approval, RememberRule } from "@/data/types";
 import { useNow } from "@/hooks/use-now";
 import { explainReason, expiryLabel } from "@/lib/approval-text";
 import { PartCard } from "@/features/messages/part-card";
+import { AlwaysAllow } from "./always-allow";
 import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
 import { ApprovalEditor } from "./approval-editor";
 import { RISK } from "./risk";
@@ -29,6 +30,10 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   /** Someone else decided while your edit was open: the form is gone, and the card says so. */
   const [editOverruled, setEditOverruled] = useState(false);
   const [deciding, setDeciding] = useState<"approve" | "deny" | null>(null);
+  /** Always allow (ADR 0026): the rule to save with Approve, and why the API wouldn't. */
+  const [remember, setRemember] = useState<RememberRule | null>(null);
+  const [rememberError, setRememberError] = useState<string>();
+  const botName = useBot(approval?.botId)?.name ?? "this bot";
   const editButton = useRef<HTMLButtonElement>(null);
   const decisionLine = useRef<HTMLParagraphElement>(null);
   /** Where focus goes after the next render: back to Edit, or to the decision line. */
@@ -58,12 +63,24 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   if (!approval) return null;
   const risk = RISK[approval.riskClass];
 
+  const alwaysAllow = approval.alwaysAllow;
+  const saving = alwaysAllow !== undefined && remember !== null;
+
   async function decide(decision: "approve" | "deny") {
     setDeciding(decision);
-    const result = await actions.decideApproval(approvalId, decision);
+    setRememberError(undefined);
+    const rule = decision === "approve" && saving ? remember : undefined;
+    const result = await actions.decideApproval(approvalId, decision, undefined, rule);
     setDeciding(null);
     if (result.ok) focusNext.current = "decision";
+    // A rule the API won't save: say why next to it; nothing was decided.
+    else if (rule && result.reason === "invalid") setRememberError(result.error);
     else toast.error(result.error);
+  }
+
+  function changeRemember(next: RememberRule | null) {
+    setRemember(next);
+    setRememberError(undefined);
   }
 
   function closeEditor(decided: boolean) {
@@ -96,9 +113,20 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
+          {alwaysAllow && (
+            <AlwaysAllow
+              offer={alwaysAllow}
+              botName={botName}
+              title={approval.title}
+              remember={remember}
+              onChange={changeRemember}
+              error={rememberError}
+              disabled={deciding !== null}
+            />
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => decide("approve")} disabled={deciding !== null}>
-              {deciding === "approve" ? <Spinner /> : <Check />} Approve
+              {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
             </Button>
             <Button ref={editButton} size="sm" variant="outline" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
               Edit

@@ -26,7 +26,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -42,10 +42,12 @@ from src.models.bot import SecurityLevel
 from src.plugins.computer import CALL_TIMEOUT_SECONDS as COMPUTER_CALL_TIMEOUT_SECONDS
 from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
+from src.runtime import approval_rules
+from src.runtime.approval_rules import RuleRow
 from src.runtime.policy import LEVEL_NAMES, STAYS_INSIDE, PolicyDecision, decide
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import NO_ACCESS, ToolAccess, ToolAccessProvider
-from src.runtime.toolset import ConnectionRow
+from src.runtime.toolset import ConnectionRow, Toolset
 from src.services import approval_service
 from src.services import tool_execution_service as executions
 from src.services.mcp_server_service import CALL_TIMEOUT_SECONDS as MCP_CALL_TIMEOUT_SECONDS
@@ -103,10 +105,13 @@ def prepare(
     tainted: bool,
     connections: Mapping[str, ConnectionRow] | None = None,
     capped_by_ceiling: bool = False,
+    rules: Sequence[RuleRow] | None = None,
 ) -> PreparedCall:
     """Validate the arguments, work out the risk and ask the policy. No side effects.
     `connections`: the toolset's connection for each plugin (by plugin id). `capped_by_ceiling`:
-    `level` is the organization's ceiling, below the bot's own (a refusal names the right one)."""
+    `level` is the organization's ceiling, below the bot's own (a refusal names the right one).
+    `rules`: the bot's approval rules (ADR 0026); by default a toolset's own, read with it. One
+    that covers the call turns "ask" into "auto", never past the fixed limits."""
     tool = tools.get(request.name)
     if tool is None:
         unknown = f"There is no tool called {request.name}."
@@ -121,6 +126,7 @@ def prepare(
             request, tool, tool.name, request.args, tool.spec.risk, "invalid", "invalid args", wrong, connection
         )
     policy = decide(level, tool.spec.risk, tainted=tainted, egress=tool.spec.egress)
+    decision, trace = policy.decision, policy.trace
     refusal: str | None = None
     if policy.decision == "deny":
         whose = "your organization's highest security level" if capped_by_ceiling else "this bot's security level"
@@ -128,8 +134,20 @@ def prepare(
             f"Not allowed: {whose} ({LEVEL_NAMES[level]}) doesn't allow "
             f"{policy.risk} actions. Tell the person what you would have done instead."
         )
-    trace = policy.trace + (_via(tool.plugin_id, connection) if connection else "")
-    return PreparedCall(request, tool, tool.name, args, policy.risk, policy.decision, trace, refusal, connection)
+    if policy.decision == "ask":
+        bot_rules = rules if rules is not None else (tools.approval_rules if isinstance(tools, Toolset) else ())
+        rule = approval_rules.matching(
+            bot_rules,
+            tool,
+            args,
+            risk=policy.risk,
+            tainted=tainted,
+            connection_id=connection.id if connection else None,
+        )
+        if rule is not None:
+            decision, trace = "auto", f"{trace.rsplit(' → ', 1)[0]} → auto · rule={rule.id}"
+    trace += _via(tool.plugin_id, connection) if connection else ""
+    return PreparedCall(request, tool, tool.name, args, policy.risk, decision, trace, refusal, connection)
 
 
 def _via(plugin_id: str, connection: ConnectionRow) -> str:

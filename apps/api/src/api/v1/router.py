@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from src.api.v1.routes import (
+    approval_rules,
     approvals,
     auth,
     bots,
@@ -21,6 +22,7 @@ from src.api.v1.routes import (
     providers,
     routines,
     runs,
+    skills,
     templates,
     threads,
     tracing,
@@ -41,6 +43,7 @@ api_router.include_router(computer.provider_router)
 api_router.include_router(threads.router)
 api_router.include_router(runs.router)
 api_router.include_router(approvals.router)
+api_router.include_router(approval_rules.router)
 api_router.include_router(providers.router)
 api_router.include_router(plugins.router)
 api_router.include_router(connections.router)
@@ -49,6 +52,7 @@ api_router.include_router(files.router)
 api_router.include_router(oauth.router)
 api_router.include_router(routines.router)
 api_router.include_router(memories.router)
+api_router.include_router(skills.router)
 api_router.include_router(usage.router)
 api_router.include_router(mcp_servers.router)
 api_router.include_router(templates.router)

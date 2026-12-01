@@ -1,7 +1,7 @@
-import type { AccountConnection, Approval, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, FilePart, FileStorage, HandoffPart, Invitation, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Template, Thread, UsageSummary, User } from "../types";
+import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, FilePart, FileStorage, HandoffPart, Invitation, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User } from "../types";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiApproval, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiFile, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser } from "./types";
+import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiFile, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -111,6 +111,19 @@ export function toApproval(a: ApiApproval): Approval {
     status: a.status, requestedAt: asUtc(a.requestedAt), expiresAt: asUtc(a.expiresAt),
     ...(a.decidedAt ? { decidedAt: asUtc(a.decidedAt) } : {}),
     ...(a.decidedBy ? { decidedBy: a.decidedBy.id, decidedByName: a.decidedBy.name } : {}),
+    ...(a.alwaysAllow
+      ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}) } }
+      : {}),
+  };
+}
+
+/** A bot's approval rule ("Always allow"); the API's nulls are left out. */
+export function toApprovalRule(r: ApiApprovalRule): ApprovalRule {
+  return {
+    id: r.id, botId: r.botId, tool: r.tool, title: r.title, createdAt: asUtc(r.createdAt),
+    ...(r.commandPrefix ? { commandPrefix: r.commandPrefix } : {}),
+    ...(r.accountLabel ? { accountLabel: r.accountLabel } : {}),
+    ...(r.createdBy ? { createdBy: r.createdBy.id, createdByName: r.createdBy.name } : {}),
   };
 }
 
@@ -267,4 +280,17 @@ export function toRoutine(r: ApiRoutine): Routine {
     ...(r.disabledReason ? { disabledReason: r.disabledReason } : {}),
     ...(r.instructions === null ? { instructionsHidden: true } : {}),
   };
+}
+
+/** A skill in the library (ADR 0025). */
+export function toSkill({ id, name, description, source, sourceRef, files, botIds, updatedAt }: ApiSkill): Skill {
+  return { id, name, description, source, ...(sourceRef ? { sourceRef } : {}), files, botIds, updatedAt: asUtc(updatedAt) };
+}
+
+export function toSkillDetail(skill: ApiSkillDetail): SkillDetail {
+  return { ...toSkill(skill), instructions: skill.instructions, otherFiles: skill.otherFiles };
+}
+
+export function toSkillPreview({ ref, name, description, instructions, files, otherFiles, hash, taken }: ApiSkillPreview): SkillPreview {
+  return { ref, name, description, instructions, files, otherFiles, hash, taken };
 }

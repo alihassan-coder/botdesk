@@ -332,6 +332,45 @@ export interface Approval {
   /** The decider's name, for people the store doesn't know (say, someone who left). */
   decidedByName?: string;
   decidedAt?: ISODate;
+  /** What "Always allow" would save while approving (ADR 0026). Absent when no rule may cover this call. */
+  alwaysAllow?: AlwaysAllowOffer;
+}
+
+/** "Always allow" on a card: the whole tool, or (for a command tool) the commands that start with `commandPrefix`. */
+export interface AlwaysAllowOffer {
+  /** A narrow suggestion: the command's first words, up to its first flag. You can change it. */
+  commandPrefix?: string;
+  /** In a run that read outside content, this tool counts as sending something out, so it asks anyway. */
+  stillAsksWhenTainted: boolean;
+}
+
+/** Approve and always allow: for a command tool, the words its commands start with. */
+export interface RememberRule {
+  commandPrefix?: string;
+}
+
+/** An approval rule (GLOSSARY.md → Approval rule), "Always allow" in the app: what a bot may do without asking. */
+export interface ApprovalRule {
+  id: ID;
+  botId: ID;
+  /** Plugin id + tool name, like "computer.run". */
+  tool: string;
+  /** The tool's title, like "Run a command". */
+  title: string;
+  /** Only commands that start with these words. Absent: the whole tool, with any details. */
+  commandPrefix?: string;
+  /** The account it covers, when the tool works through one. */
+  accountLabel?: string;
+  createdBy?: ID;
+  createdByName?: string;
+  createdAt: ISODate;
+}
+
+/** A bot's approval rules as loaded (API only): `loading` while they're on their way. */
+export interface ApprovalRuleList {
+  loading: boolean;
+  items: ApprovalRule[];
+  error?: string;
 }
 
 /* ---------- Integrations (plugins) ---------- */
@@ -992,4 +1031,79 @@ export interface Template {
 export interface TemplateList {
   status: "loading" | "ready" | "error";
   items: Template[];
+}
+
+/**
+ * A skill in the organization's Skills library (ADR 0025): know-how for one kind of task in the Agent
+ * Skills format (a name, when to use it, instructions, and any reference files), kept once and given
+ * to any bots that need it. Bots see its name and description, and read it when a task matches.
+ */
+export interface Skill {
+  id: ID;
+  /** Lowercase words with hyphens, like `launch-posts`. */
+  name: string;
+  /** When to use it: what a bot reads to choose it. */
+  description: string;
+  /** Written here, or imported from skills.sh. */
+  source: "custom" | "skills.sh";
+  /** From skills.sh: "owner/repo/skill". */
+  sourceRef?: string;
+  /** Its files, SKILL.md first. */
+  files: SkillFile[];
+  /** The bots it's switched on for. */
+  botIds: ID[];
+  updatedAt: string;
+}
+
+export interface SkillFile {
+  path: string;
+  sizeBytes: number;
+}
+
+/** A file of a skill besides SKILL.md, with its text: what a bot reads when the instructions point to it. */
+export interface SkillFileText extends SkillFile {
+  contents: string;
+}
+
+/** A skill with what it tells a bot to do (its SKILL.md without the frontmatter). */
+export interface SkillDetail extends Skill {
+  instructions: string;
+  /** Every file besides SKILL.md, with its text. */
+  otherFiles: SkillFileText[];
+}
+
+export interface SkillLibrary {
+  status: "loading" | "ready" | "error";
+  items: Skill[];
+}
+
+/** A new skill written here. */
+export interface SkillInput {
+  name: string;
+  description: string;
+  instructions: string;
+}
+
+/** A skill on skills.sh, as its search lists it. */
+export interface FoundSkill {
+  /** "owner/repo/skill": what to preview and import. */
+  ref: string;
+  name: string;
+  /** "owner/repo". */
+  source: string;
+  installs: number;
+}
+
+/** A skills.sh skill before it's imported: every file, and the hash the import must match. */
+export interface SkillPreview {
+  ref: string;
+  name: string;
+  description: string;
+  instructions: string;
+  files: SkillFile[];
+  /** Every file besides SKILL.md, with its text: all of it is read before importing. */
+  otherFiles: SkillFileText[];
+  hash: string;
+  /** The library already has a skill by this name. */
+  taken: boolean;
 }

@@ -348,7 +348,9 @@ A **routine** (`routines`, migration `e1c4d7a92b30`) is a saved task a bot repea
 | `GET /api/v1/orgs/{id}/models` | Live models of every connected provider, merged, as your runs reach them (your own key first); `?provider=` for one, `?refresh=true` skips the 10 minute cache. A provider that's down is listed in `errors`, the rest still come back. Any member |
 | `GET /api/v1/orgs/{id}/usage` | Daily spend for `?days=` (default 14, max 90), this month's total, the org's budget and each bot's spend against its budget. Any member. See [Usage and budgets](#usage-and-budgets) |
 | `GET /api/v1/orgs/{id}/bots/{botId}/usage` | One bot's spend this month, its budget and daily totals. Any member |
-| `POST /api/v1/orgs/{id}/approvals/{approvalId}/decide` | `{decision: "approve" or "deny", editedArgs?}`. Decides once and resumes the run. 409 if already decided or expired, 400 if `editedArgs` don't fit the tool |
+| `POST /api/v1/orgs/{id}/approvals/{approvalId}/decide` | `{decision: "approve" or "deny", editedArgs?, remember?}`. Decides once and resumes the run. 409 if already decided or expired, 400 if `editedArgs` don't fit the tool or the `remember` rule can't be saved. See [Always allow](#always-allow-adr-0026) |
+| `GET /api/v1/orgs/{id}/bots/{botId}/approval-rules` | The bot's approval rules ("Always allow"), oldest first. Any member |
+| `DELETE /api/v1/orgs/{id}/bots/{botId}/approval-rules/{ruleId}` | Remove one: the bot asks again from its next step. Owners, admins and whoever saved it (403 otherwise), 204 |
 
 #### Live events
 
@@ -609,6 +611,28 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **The Tools tab** (`GET /bots/{id}/tools`) marks those plugins `onDemand` (the same `is_on_demand`, counting the tools of switched-on plugins: a run that can't use some, for want of an account or a scope, may get all its tools while the tab says on demand).
 - Tests: `test_tool_search.py` (search, the choice and the cap) and `test_on_demand_tools.py` (real runs on SQLite: preselection, `find_tools`, found tools staying, a found risky tool still asking and staying after the pause, most-used tools without core ones, an MCP description kept out of the prompt, a bot with few tools unchanged).
 
+### Skills (ADR 0025)
+
+The organization's **Skills library** ([ADR 0025](../adr/0025-skills.md)): know-how in the [Agent Skills](https://agentskills.io) folder format, `SKILL.md` (YAML frontmatter `name` and `description`, then the instructions) plus reference files, kept as text in the `skills` table (`files` JSON, `SKILL.md` first; 512 KB and 100 files per skill). `bot_skills` says which bots have each one.
+
+| Method | Path | Who | Does |
+|---|---|---|---|
+| GET | `/orgs/{id}/skills` | members | The library, by name, with `botIds` |
+| POST | `/orgs/{id}/skills` | admins | Write one: `name` (lowercase words with hyphens), `description` (when to use it), `instructions` |
+| GET | `/orgs/{id}/skills/{skillId}` | members | One skill with its `instructions` (SKILL.md without the frontmatter) |
+| PATCH | `/orgs/{id}/skills/{skillId}` | admins: `description`, `instructions`; members: `botIds` | Change it; its other frontmatter keys and files stay |
+| DELETE | `/orgs/{id}/skills/{skillId}` | admins | Out of the library and off every bot |
+| GET | `/orgs/{id}/skills/search?q=` | admins | skills.sh's search: `ref` ("owner/repo/skill"), `name`, `source`, `installs` |
+| POST | `/orgs/{id}/skills/preview` | admins | `{ref}` → the instructions, every other file with its text (`otherFiles`), the download's `hash`; `taken` when the name is in use |
+| POST | `/orgs/{id}/skills/import` | admins | `{ref, hash}`: downloads it again; 409 if the hash changed since the preview or the name is taken |
+| GET / PUT | `/orgs/{id}/bots/{botId}/skills` | members | The skill ids switched on for a bot / exactly these |
+
+- **skills.sh** is called with the `Outbound` transport (`GET https://skills.sh/api/search?q=`, `GET /api/download/{owner}/{repo}/{skill}`), user agent `BotDesk`, no redirects, an answer read no further than 4 MB. Paths that leave the skill's folder are dropped; a download without `SKILL.md`, over 512 KB or over 100 files is refused. The imported copy is the organization's: nothing updates it.
+- **In a run:** `load_context` reads the bot's skills (name, description) into `skills` in the run's state; the system prompt lists them (`runtime/skills.py`, `skill_lines`). `read_skill(name, file?)` is offered first, before `find_tools`, only to a bot with skills, and answered by its own graph node like `find_tools`: no approval, no `tool_executions` row. It reads the skill now (`skill_service.read`), so one switched off mid-run isn't read; with no file it answers the instructions and lists the skill's other files. One read is cut at 40,000 characters.
+- Frontmatter is read as plain YAML: no aliases (a few lines can expand into gigabytes) and at most 8 KB; anything else reads as no frontmatter. Saving a bot's skills locks the bot's row (a skill's bots, the skill's), and a clash with a change made at the same moment is a 409 to try again.
+- Skill text is trusted like a bot's instructions (an owner or admin chose it); what it asks for still goes through the tools and the policy. Scripts in a skill are kept as text and never run.
+- Tests: `test_skills.py` (the library, bots, roles, skills.sh search, preview, import, a changed hash, bad downloads) and `test_skills_in_runs.py` (real runs on SQLite: the prompt, `read_skill` and its files, a bot without skills, one switched off).
+
 ### MCP servers
 
 Slices 7.2-7.4 ([ADR 0012](../adr/0012-mcp-servers.md); what changed while building 7.3/7.4: [ADR 0016](../adr/0016-mcp-sign-in-and-review-as-built.md), proposed). An owner or admin adds a remote MCP server (Streamable HTTP over https); it becomes the organization's plugin `mcp-<8 hex>`, and its tools are offered to bots only after an admin reviews them and the server is on in a bot's Tools. Manual test: [docs/testing/mcp.md](../testing/mcp.md).
@@ -653,6 +677,10 @@ Slices 7.2-7.4 ([ADR 0012](../adr/0012-mcp-servers.md); what changed while build
 ```
 
 `decide` body: `{"decision": "approve"}`, `{"decision": "deny"}`, or `{"decision": "approve", "editedArgs": {…all args…}}` (checked against `argsSchema`; 400 `"Those changes don't fit this action: …"`). An edit also rebuilds `summary` from the edited arguments (the tool's own summary function, as when it asked), so the card describes what runs; `preview` follows `finalArgs` too. In `title`, `summary` and `preview`, a character that doesn't show or reorders the text around it (a zero-width space, a right-to-left override, the invisible "tag" letters; the SDK's `show_hidden`) is written as `[U+202E]`, for every tool, so a card never reads differently from what runs; emoji and scripts keep the joiners they need, `args` stay as they are. Errors: 409 `"This approval was already decided."`, 409 `"This approval expired, so the bot didn't do it."`, 404 `"This approval doesn't exist."`.
+
+### Always allow (ADR 0026)
+
+`ApprovalOut.alwaysAllow` says what approving with "Always allow" would save: `{"commandPrefix": "npm test" | null, "stillAsksWhenTainted": bool}`, or null when no rule may cover the call. `decide` with `"remember": {}` (a whole tool) or `"remember": {"commandPrefix": "npm test"}` (a command tool: `computer.run`, `computer.start_app`) saves an approval rule for the bot, the tool and the approval's account, in the same transaction as the decision; it is checked first, and a 400 leaves the approval waiting (`"Actions that need a login can't be always allowed. Approve each one."`, `"This command doesn't start with “npm run”."`, ``"Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."``, `"Always allow goes with Approve."`…). `tool_pipeline.prepare` turns *ask* into *auto* when a rule covers the call (`runtime/approval_rules.py`): command words split as the shell does, whole words only, never a command with a shell control character; never `credential`, `destructive` or `spend`; a tainted call that counts as `external-send` still asks (so `open` tools like `computer.run` and MCP tools only until the run reads outside content). The trace ends `→ auto · rule=<id>`. Rules ride on the run's toolset (`Toolset.approval_rules`, one more query per step).
 
 The bot's final reply starts with its cards, in the order the calls were made, then the text part, so a reloaded chat shows what showed live. Per call: its `{"type": "approval", "approvalId"}` card if it asked, then `{"type": "tool-call", "toolExecutionId", "tool", "status", "error"?}` (the same fields as `tool_finished`; `status` is `succeeded`, `failed` or `denied`, `error` only when it didn't succeed). A call a person denied (or that expired) has only its card, which already says so. They are built from `tool_executions` (one query) when the reply is saved. There is no org-wide approvals stream yet: the inbox polls the list, chats get the events.
 
@@ -874,6 +902,6 @@ The invite flow is the one that already existed: the link is `/invite/<token>`; 
 
 ## Not yet (in order)
 
-1. Approval follow-ups: saved rules ("always allow"), per-call risk raising, `run_steps` audit rows, a tool-calls-per-run limit, an org-wide approvals stream. Then the rest of step 3: `plugins/_template`, a generated and CI-checked `manifest.json`, import rules in CI, release-please for the SDK. Full order: [agents-and-plugins.md §14](../architecture/agents-and-plugins.md#14-build-order-each-step-small-tested-and-usable).
+1. Approval follow-ups: per-call risk raising, `run_steps` audit rows, a tool-calls-per-run limit, an org-wide approvals stream. Then the rest of step 3: `plugins/_template`, a generated and CI-checked `manifest.json`, import rules in CI, release-please for the SDK. Full order: [agents-and-plugins.md §14](../architecture/agents-and-plugins.md#14-build-order-each-step-small-tested-and-usable).
 2. Memory: the org's OpenAI key for memory, `memory_audit`, tainted memories; trimming old `run_events` and checkpoints.
 3. Email verification; rate limits shared between several API copies.

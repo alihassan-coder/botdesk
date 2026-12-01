@@ -922,3 +922,19 @@ async def test_a_grandchild_out_of_budget_fails_its_task_and_each_parent_carries
     assert (grandchild.hop, grandchild.status) == (2, "failed")
     assert f'bot="Research (@research)" status="failed" error="{sales_task.error}"' in org.prompt_text("Sales")
     assert chief_task.status == "done" and (await org.run(parent)).status == "succeeded"
+
+
+async def test_the_handoff_message_keeps_the_plan_shown_before_it(org: Org) -> None:
+    """A plan shown, then a handoff: the handoff message is saved with the plan, so it doesn't vanish."""
+    plan = {"steps": [{"step": "Ask Sales", "status": "in_progress"}, {"step": "Sum up", "status": "pending"}]}
+    org.model.plans["Chief"] = [
+        ("Planning.", [("update_plan", plan), handoff("@sales", "Draft openers")]),
+    ]
+    thread = await org.dm("chief")
+    parent = await org.send(thread, "Plan tonight's outreach")
+    assert (await org.run(parent)).status == "succeeded"
+
+    handoff_message = (await org.messages(thread))[1]
+    assert handoff_message["parts"][0]["type"] == "work-log"
+    assert [i["label"] for i in handoff_message["parts"][0]["items"]] == ["Ask Sales", "Sum up"]
+    assert [p["type"] for p in handoff_message["parts"][1:]] == ["text", "handoff"]

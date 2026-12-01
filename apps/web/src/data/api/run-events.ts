@@ -1,6 +1,6 @@
 import type { Approval, Message, MessagePart, Thread, ToolCallPart } from "../types";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
-import { asUtc, toApproval, toMessage, toTaskChange, toThread } from "./map";
+import { asUtc, toApproval, toMessage, toPart, toTaskChange, toThread } from "./map";
 import type { ApiRun, ApiRunEvent } from "./types";
 
 /**
@@ -191,6 +191,10 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const messages = chat.messages.map((m) => (m === reply ? { ...m, status: "streaming" as const } : m));
       return { ...chat, messages, runs: upsertRun(chat.runs, resumed) };
     }
+
+    case "plan_updated":
+      // The bot's checklist, in its reply (one per reply: the newest replaces it).
+      return withRunCard(chat, event, event.data.botId, toPart(event.data.part));
 
     case "run_needs_attention":
       return pauseRun(chat, event.runId, event.threadId, run?.botId, { status: "needs_attention", error: event.data.error });
@@ -423,6 +427,7 @@ function putCard(parts: MessagePart[], card: MessagePart): MessagePart[] {
 function sameCard(a: MessagePart, b: MessagePart) {
   if (a.type === "approval" && b.type === "approval") return a.approvalId === b.approvalId;
   if (a.type === "tool-call" && b.type === "tool-call") return a.toolExecutionId === b.toolExecutionId;
+  if (a.type === "work-log" && b.type === "work-log") return true; // a reply has one plan
   return false;
 }
 

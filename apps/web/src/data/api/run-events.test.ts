@@ -106,6 +106,24 @@ describe("a chat's live updates", () => {
     expect(after.messages[0]).toMatchObject({ status: "streaming", parts: [{ type: "text", text: "Checked two of three\n\nand the third." }] });
   });
 
+  it("a bot's plan shows as a checklist above its words, and the newest plan replaces it", () => {
+    const plan = (done: boolean) =>
+      event({
+        kind: "plan_updated",
+        data: {
+          messageId: "m1", botId: "b1",
+          part: { type: "work-log", title: "Plan", items: [{ label: "Check the team", done, active: !done }] },
+        },
+      });
+    const chat = play(started, delta("Checking"), plan(false), plan(true));
+    expect(chat.messages[0].parts).toEqual([
+      { type: "work-log", title: "Plan", items: [{ label: "Check the team", done: true, active: false }] },
+      { type: "text", text: "Checking" },
+    ]);
+    // Before any words: the plan holds the stand-in reply.
+    expect(play(started, plan(false)).messages[0]).toMatchObject({ id: "typing-r1", parts: [{ type: "work-log" }, { type: "text", text: "" }] });
+  });
+
   it("your own saved message (no run) is added once, however often it arrives", () => {
     const mine = apiMessage("m5", "Hi", { type: "user", id: "u1" }, "2026-11-12T09:00:03Z");
     const saved = event({ kind: "message_saved", runId: null, data: { message: mine } });

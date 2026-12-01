@@ -149,7 +149,8 @@ export interface ReasoningPart {
 export interface WorkLogPart {
   type: "work-log";
   title: string;
-  items: { label: string; detail?: string; done: boolean }[];
+  /** `active`: the step the bot is on now (a bot's plan, `update_plan`). */
+  items: { label: string; detail?: string; done: boolean; active?: boolean }[];
 }
 
 export interface ComputerTaskPart {

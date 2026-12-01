@@ -147,11 +147,12 @@ def results_text(tasks: list[dict[str, Any]]) -> str:
 # time; read failures; end with evidence. Kept short: it's in every prompt.
 WORKING_METHOD = (
     "How you work: find things out with your tools instead of guessing, and never invent results, links or file "
-    "contents. For a job with several steps, decide the steps, then do one at a time and check each result before "
-    "the next. When a tool fails, read the error and change your approach instead of repeating the call. Finish "
-    "with what you did and what you found, with the evidence (a link, a file, a command and its result); if you "
-    "couldn't finish, say what's left and why. If a request is unclear and a wrong guess could do harm, ask one "
-    "short question first."
+    "contents. For a job with several steps, decide the steps and show them with update_plan, then do one at a "
+    "time, check each result before the next, and tick it off. When a tool fails, read the error and change your "
+    "approach instead of repeating the call. Before your final answer, check it against the request: every part "
+    "answered, every claim backed by what you found; fix it if not. Finish with what you did and what you found, "
+    "with the evidence (a link, a file, a command and its result); if you couldn't finish, say what's left and "
+    "why. If a request is unclear and a wrong guess could do harm, ask one short question first."
 )
 
 # A bot with a cloud computer (ADR 0020 §7): a careful engineer's habits. Shown when it has

@@ -620,6 +620,13 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **Continue.** A run that fails at its limit saves `error_code` "limit". `POST /orgs/{id}/runs/{runId}/continue` (anyone in the chat) queues it again with `max_steps` = steps used + `RUN_MAX_STEPS`, only while it is the newest run of its chat and isn't a handoff's task (409 otherwise: the web then sends "Continue where you left off." instead). The runner sees a queued run that has used steps, sends `run_resumed` (`after: "limit"`) and resumes its checkpoint, so the bot goes on with every tool step it took; the reply streams on into the same message. Without a checkpoint (in-memory ones don't survive a restart) it starts over.
 - Tests: `test_backup_model.py`, `test_continue_run.py` (real runs on SQLite).
 
+### Plans, self-check and compaction
+
+- **Visible plans.** Every bot is offered `update_plan(steps: [{step, status}])` (`runtime/plans.py`; status `pending`, `in_progress` or `done`, 12 steps at most), answered by its own graph node like `find_tools`: no approval and no `tool_executions` row. Each update saves a `plan_updated` event (`{messageId, botId, part}`, the web's `work-log` card titled Plan) and keeps the plan in the run's state (`plan`); `save_reply` puts the latest plan first in the reply's parts. A plan that can't be shown (no steps, a wrong status) is the bot's to fix: it's told why.
+- **Self-check.** The working method (`WORKING_METHOD` in `prompt.py`) tells every bot to show its plan for a job of several steps, tick each step off, and check its final answer against the request (every part answered, every claim backed by what it found) before sending it.
+- **Compaction.** A model call whose tool results add up to more than 100,000 characters sends its older results cut to their first 600 characters, oldest first, with a note saying what was cut (`runtime/compaction.py`); the latest three stay whole, and the run's state keeps everything. A cut result from outside stays inside its `<untrusted-content>` label (the closing tag is put back), and every tool call keeps its answer, as providers require.
+- Tests: `test_plans_and_compaction.py`.
+
 ### Skills (ADR 0025)
 
 The organization's **Skills library** ([ADR 0025](../adr/0025-skills.md)): know-how in the [Agent Skills](https://agentskills.io) folder format, `SKILL.md` (YAML frontmatter `name` and `description`, then the instructions) plus reference files, kept as text in the `skills` table (`files` JSON, `SKILL.md` first; 512 KB and 100 files per skill). `bot_skills` says which bots have each one.

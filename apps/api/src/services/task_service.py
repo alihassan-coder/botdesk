@@ -263,14 +263,17 @@ async def save_segment(
     message_id: uuid.UUID,
     reply_text: str,
     exclude_execution_ids: Collection[str],
+    plan: dict[str, Any] | None = None,
 ) -> Message | None:
     """Rewrite the handoff message with every card of this step (a later call in the same step
-    may have added one), with `message_saved`. Safe to call twice. None if it doesn't exist."""
+    may have added one), and the bot's plan first when it has one, with `message_saved`. Safe to call
+    twice. None if it doesn't exist."""
     run = await _lock_run(db, run_id)
     message = await db.get(Message, message_id, populate_existing=True)
     if run is None or message is None:
         return None
-    message.parts = await segment_parts(db, run_id, message_id, reply_text, exclude_execution_ids)
+    parts = await segment_parts(db, run_id, message_id, reply_text, exclude_execution_ids)
+    message.parts = [plan, *parts] if plan else parts
     _message_saved(db, run, message)
     return message
 

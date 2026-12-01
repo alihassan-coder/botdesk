@@ -345,6 +345,8 @@ export type ApiRunEvent = {
   | { kind: "approval_decided"; data: { approval: ApiApproval } }
   /** `after` is missing on older events: read it as "approval". "attention": a person said whether a half-run call was done. */
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }
+  /** A bot showed or updated its plan: the reply's checklist card (`part` is a work-log part). */
+  | { kind: "plan_updated"; data: { messageId: string | null; botId: string; part: Record<string, unknown> } }
   | { kind: "run_needs_attention"; data: { status: "needs_attention"; error: string } }
   /** Sent on the parent run: a Task was created, started or ended. */
   | { kind: "task_updated"; data: { task: ApiTask } }
@@ -359,7 +361,7 @@ export type ApiRunEvent = {
 export const RUN_EVENT_KINDS = [
   "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
   "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
-  "task_updated", "run_waiting_handoff", "thread_updated", "message_read",
+  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated",
 ] as const satisfies readonly ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */

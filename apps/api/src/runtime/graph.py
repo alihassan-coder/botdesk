@@ -66,8 +66,10 @@ from src.runtime.chat_model import (
     output_cap,
     provider_unavailable,
 )
+from src.runtime.compaction import compact
 from src.runtime.limits import RunLimits, limit_reached
 from src.runtime.memory import MemoryScope, MemoryService
+from src.runtime.plans import UPDATE_PLAN, UPDATE_PLAN_SPEC, plan_part, plan_steps, updated_text
 from src.runtime.policy import LEVELS, looser_than, strictest_level
 from src.runtime.prompt import (
     COMPUTER_RUN_TOOL,
@@ -193,6 +195,8 @@ class RunState(TypedDict, total=False):
     # The backup model (missing in older checkpoints: none): answers when `model_id`'s provider can't
     # serve us, then becomes `model_id` for the rest of the run, and this is emptied.
     backup_model_id: str
+    # Its plan as last shown (`update_plan`): [{"step", "status"}] (missing in older checkpoints: none).
+    plan: list[dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -426,15 +430,17 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     taken_before = state.get("taken_message_ids", [])
     news = await _take_new_messages(deps, already=taken_before)
     turns = [*turns, *(message_to_dict(HumanMessage(content=text)) for text in news.values())]
+    # Older tool results are cut short once a run has read a lot (compaction): the state keeps them whole.
+    messages = compact([*prompt, *messages_from_dict(turns)])
     call = ModelCall(
-        messages=[*prompt, *messages_from_dict(turns)],
+        messages=messages,
         tools=offered.tools,
         with_find_tools=offered.on_demand,
         with_read_skill=bool(state.get("skills")),
         message_id=message_id,
         separator=STEP_SEPARATOR if earlier else "",
         remaining_usd=remaining_usd,
-        prompt_chars=prompt_chars,
+        prompt_chars=sum(len(str(message.content)) for message in messages),
     )
     try:
         try:
@@ -687,7 +693,9 @@ def _with_tools(
     cache it). Models that can't call tools answer without them."""
     read = [READ_SKILL_SPEC] if with_read_skill else []
     find = [tool_search.FIND_TOOLS_SPEC] if with_find_tools else []
-    tools = [*read, *find, *(tool.for_model() for tool in offered)]
+    # Its plan, for a bot that works with tools (a model that can't use tools still answers without any).
+    plan = [UPDATE_PLAN_SPEC] if offered or read or find else []
+    tools = [*read, *find, *plan, *(tool.for_model() for tool in offered)]
     if not tools:
         return model
     try:
@@ -734,7 +742,7 @@ async def _stream_reply(
     return cast(AIMessage, message_chunk_to_message(streamed.answer))
 
 
-def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "prepare_call"] | None:
+def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call"] | None:
     """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
     (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have)."""
     pending = state.get("pending_calls")
@@ -745,10 +753,12 @@ def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "prepare_
         return "find_tools"
     if name == READ_SKILL and state.get("skills"):
         return "read_skill"
+    if name == UPDATE_PLAN:
+        return "update_plan"
     return "prepare_call"
 
 
-def after_model(state: RunState) -> Literal["find_tools", "read_skill", "prepare_call", "save_reply"]:
+def after_model(state: RunState) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "save_reply"]:
     return _next_call(state) or "save_reply"
 
 
@@ -797,6 +807,28 @@ async def read_skill(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         content = read_text(name, file, found.contents, found.other_files)
     answer = ToolMessage(content=content, tool_call_id=first["id"], name=READ_SKILL)
     return {"pending_calls": rest, "turns": [*state.get("turns", []), message_to_dict(answer)]}
+
+
+async def update_plan(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
+    """`update_plan`: the bot's plan, shown in its reply as a checklist (live, then saved with the reply).
+    It changes nothing in the world and shows only the bot's own words to the chat, so no approval and no
+    tool record. A plan that can't be shown is the bot's to fix (it's told why)."""
+    deps = runtime.context
+    first, *rest = state["pending_calls"]
+    steps = plan_steps(first.get("args") or {})
+    changes: RunState = {"pending_calls": rest}
+    if isinstance(steps, str):
+        content = steps
+    else:
+        content = updated_text(steps)
+        changes["plan"] = steps
+        await deps.reporter.send(
+            "plan_updated",
+            {"messageId": state.get("reply_message_id"), "botId": str(deps.bot_id), "part": plan_part(steps)},
+        )
+    answer = ToolMessage(content=content, tool_call_id=first["id"], name=UPDATE_PLAN)
+    changes["turns"] = [*state.get("turns", []), message_to_dict(answer)]
+    return changes
 
 
 async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -990,7 +1022,7 @@ def finish_call(state: RunState) -> RunState:
 
 def after_call(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "prepare_call", "save_progress", "call_model"]:
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "save_progress", "call_model"]:
     if next_call := _next_call(state):
         return next_call
     return "save_progress" if state.get("handoff_task_ids") else "call_model"
@@ -1008,6 +1040,7 @@ async def save_progress(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             message_id=uuid.UUID(state["reply_message_id"]),
             reply_text=state.get("reply", ""),
             exclude_execution_ids=shown,
+            plan=plan_part(plan) if (plan := state.get("plan")) else None,
         )
         now_shown = await tool_execution_service.execution_ids(db, deps.run_id)
         await db.commit()
@@ -1039,6 +1072,8 @@ async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         cards = await tool_execution_service.reply_cards(
             db, deps.run_id, exclude_execution_ids=state.get("shown_execution_ids", [])
         )
+        if plan := state.get("plan"):  # its checklist goes first, as it showed live
+            cards = [plan_part(plan), *cards]
         saved = await run_service.save_reply(
             db,
             run_id=deps.run_id,
@@ -1090,6 +1125,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("wait_for_tasks", wait_for_tasks)
     graph.add_node("find_tools", find_tools)  # on-demand tools (ADR 0024)
     graph.add_node("read_skill", read_skill)  # skills (ADR 0025)
+    graph.add_node("update_plan", update_plan)  # visible plans
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_edge("recall", "call_model")
@@ -1104,6 +1140,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_conditional_edges("finish_call", after_call)
     graph.add_conditional_edges("find_tools", after_call)
     graph.add_conditional_edges("read_skill", after_call)
+    graph.add_conditional_edges("update_plan", after_call)
     graph.add_edge("save_reply", "remember")
     graph.add_edge("remember", END)
     return graph.compile(checkpointer=checkpointer)

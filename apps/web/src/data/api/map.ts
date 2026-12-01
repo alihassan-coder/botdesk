@@ -86,7 +86,7 @@ export function toMessage({ id, threadId, author, parts, status, createdAt }: Ap
  * Parts are served as stored. A handoff card's nulls ("no result yet") and a file's null `botId`
  * (the shared folder) become missing fields.
  */
-function toPart(part: Record<string, unknown>): MessagePart {
+export function toPart(part: Record<string, unknown>): MessagePart {
   if (part.type !== "handoff" && part.type !== "file") return part as unknown as MessagePart;
   return Object.fromEntries(Object.entries(part).filter(([, value]) => value !== null)) as unknown as HandoffPart | FilePart;
 }

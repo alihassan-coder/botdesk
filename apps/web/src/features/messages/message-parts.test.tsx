@@ -13,7 +13,7 @@ const everyPart: Message = {
   parts: [
     { type: "text", text: "Hello @sales" },
     { type: "reasoning", text: "Thinking it through.", durationSec: 3 },
-    { type: "work-log", title: "Tonight's run", items: [{ label: "Inbox", detail: "12 flagged", done: true }, { label: "Send", done: false }] },
+    { type: "work-log", title: "Tonight's run", items: [{ label: "Inbox", detail: "12 flagged", done: true }, { label: "Draft", done: false, active: true }, { label: "Send", done: false }] },
     { type: "computer-task", title: "Queue drafts", app: "LinkedIn", status: "needs-takeover", stepCount: 4 },
     { type: "approval", approvalId: "a_1" },
     { type: "question", question: "Archive cold emails?", options: ["Yes", "No"] },
@@ -29,6 +29,8 @@ const everyPart: Message = {
 describe("MessageParts", () => {
   it("renders every kind of card", () => {
     renderUI(<MessageParts message={everyPart} isOwn={false} />);
+    expect(screen.getByText("Draft").closest("li")).toHaveTextContent("In progress: Draft");
+    expect(screen.getByText("Inbox").closest("li")).toHaveTextContent("Done: Inbox");
 
     // Tools the bot used, as compact lines with their outcome.
     expect(screen.getByText("Send email").parentElement).toHaveTextContent("Used Send email · done");
@@ -40,7 +42,7 @@ describe("MessageParts", () => {
     expect(screen.getAllByText("@sales")).toHaveLength(2); // the text's highlighted mention, and the handoff card's handle
     expect(screen.getByText("Thought for 3s")).toBeInTheDocument(); // reasoning
     expect(screen.getByText("Tonight's run")).toBeInTheDocument(); // work log
-    expect(screen.getByLabelText("Not done yet")).toBeInTheDocument();
+    expect(screen.getByText("Not done yet:", { exact: false }).closest("li")).toHaveTextContent("Not done yet: Send");
     expect(screen.getByRole("button", { name: "Take over" })).toBeInTheDocument(); // computer task
     expect(screen.getByText("Send reply to Vicky (Globex)")).toBeInTheDocument(); // approval
     expect(screen.getByText("Archive cold emails?")).toBeInTheDocument(); // question

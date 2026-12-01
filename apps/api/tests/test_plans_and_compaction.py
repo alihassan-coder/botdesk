@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from sqlalchemy import func, select
 
 from src.models import RunEvent, ToolExecution
@@ -27,7 +27,8 @@ def test_a_plan_is_tidied_or_refused_with_a_reason() -> None:
         {"steps": [{"step": "  Read   the  inbox ", "status": "done"}, {"step": "Draft", "status": "in_progress"}]}
     )
     assert steps == [{"step": "Read the inbox", "status": "done"}, {"step": "Draft", "status": "in_progress"}]
-    assert plan_part(steps)["items"] == [  # type: ignore[arg-type]
+    assert not isinstance(steps, str)
+    assert plan_part(steps)["items"] == [
         {"label": "Read the inbox", "done": True, "active": False},
         {"label": "Draft", "done": False, "active": True},
     ]
@@ -103,8 +104,8 @@ async def test_a_plan_that_cant_be_shown_is_the_bots_to_fix(world: World) -> Non
 # Compaction
 
 
-def _turns(sizes: list[int]) -> list[AIMessage | ToolMessage | HumanMessage]:
-    messages: list[AIMessage | ToolMessage | HumanMessage] = [HumanMessage(content="Research this")]
+def _turns(sizes: list[int]) -> list[BaseMessage]:
+    messages: list[BaseMessage] = [HumanMessage(content="Research this")]
     for i, size in enumerate(sizes):
         messages.append(AIMessage(content="", tool_calls=[{"id": f"c{i}", "name": "browser.read", "args": {}}]))
         messages.append(ToolMessage(content=f"result {i} " + "x" * size, tool_call_id=f"c{i}"))

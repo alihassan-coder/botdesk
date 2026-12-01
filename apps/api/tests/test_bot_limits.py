@@ -15,14 +15,15 @@ from tests.test_skills import _member, _org
 async def _bot(client: httpx.AsyncClient, org: str, **fields: object) -> dict[str, object]:
     created = await client.post(f"{org}/bots", json={"name": "Scout", **fields})
     assert created.status_code == 201, created.text
-    return created.json()
+    bot: dict[str, object] = created.json()
+    return bot
 
 
 async def _new_run(app: FastAPI, client: httpx.AsyncClient, org: str, bot_id: object) -> Run:
     thread = (await client.post(f"{org}/threads/dm", json={"botId": bot_id})).json()
     sent = (await client.post(f"{org}/threads/{thread['id']}/messages", json={"text": "Hi"})).json()
     async with app.state.sessionmaker() as db:
-        run = await db.scalar(select(Run).where(Run.id == uuid.UUID(sent["runIds"][0])))
+        run: Run | None = await db.scalar(select(Run).where(Run.id == uuid.UUID(sent["runIds"][0])))
     assert run is not None
     return run
 

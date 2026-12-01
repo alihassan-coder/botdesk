@@ -123,7 +123,7 @@ def test_those_words_cant_be_saved_or_suggested(command: str, refused: str) -> N
     with pytest.raises(approval_rules.RuleRefused, match=refused.replace("*", r"\*")):
         approval_rules.saved_prefix(tool, {"command": command}, " ".join(words))
     offered = approval_rules.offer(tool, {"command": command})
-    assert offered is None or approval_rules.prefix_problem(tuple(offered.command_prefix.split())) is None
+    assert offered is None or approval_rules.prefix_problem(tuple((offered.command_prefix or "").split())) is None
 
 
 def test_plain_commands_are_still_suggested_and_saved() -> None:

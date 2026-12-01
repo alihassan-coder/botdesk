@@ -58,7 +58,8 @@ async def _write(client: httpx.AsyncClient, org: str, name: str = "weekly-report
     }
     created = await client.post(f"{org}/skills", json={**body, **changes})
     assert created.status_code == 201, created.text
-    return created.json()
+    skill: dict[str, Any] = created.json()
+    return skill
 
 
 async def _member(client: httpx.AsyncClient, org: str) -> None:

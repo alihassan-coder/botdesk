@@ -25,7 +25,9 @@ def upgrade() -> None:
         sa.Column("org_id", sa.Uuid(), nullable=False),
         sa.Column("name", sa.String(length=64), nullable=False),
         sa.Column("description", sa.Text(), nullable=False),
-        sa.Column("files", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False),
+        sa.Column(
+            "files", sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql"), nullable=False
+        ),
         sa.Column("source", sa.String(length=20), nullable=False),
         sa.Column("source_ref", sa.String(length=300), nullable=True),
         sa.Column("source_hash", sa.String(length=128), nullable=True),
@@ -34,7 +36,9 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_skills_created_by_users", ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["org_id"], ["organizations.id"], name="fk_skills_org_id_organizations", ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["org_id"], ["organizations.id"], name="fk_skills_org_id_organizations", ondelete="CASCADE"
+        ),
         sa.PrimaryKeyConstraint("id", name="pk_skills"),
         sa.UniqueConstraint("org_id", "name", name="uq_skills_org_id_name"),
     )

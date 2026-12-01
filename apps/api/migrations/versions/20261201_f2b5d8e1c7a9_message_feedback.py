@@ -41,7 +41,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["thread_id"], ["threads.id"], name="fk_message_feedback_thread_id_threads", ondelete="CASCADE"
         ),
-        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_message_feedback_user_id_users", ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["users.id"], name="fk_message_feedback_user_id_users", ondelete="CASCADE"
+        ),
         sa.PrimaryKeyConstraint("id", name="pk_message_feedback"),
         sa.UniqueConstraint("message_id", "user_id", name="uq_message_feedback_message_id_user_id"),
     )

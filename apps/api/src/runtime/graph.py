@@ -56,7 +56,7 @@ from src.models.task import Task
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
-from src.runtime import tool_pipeline, tool_search, toolset
+from src.runtime import loop_guard, tool_pipeline, tool_search, toolset
 from src.runtime.chat_model import (
     ModelPrice,
     ModelUnavailable,
@@ -102,6 +102,15 @@ from src.services.tool_execution_service import RunRef
 logger = logging.getLogger(__name__)
 
 STEP_SEPARATOR = "\n\n"  # between the text of two model steps in one reply
+# Steps that only plan or look something up (their calls are all among these) don't use the run's step
+# limit, up to FREE_STEPS of them per run: a bot that keeps its plan up to date gets as many working
+# steps as one that doesn't, and one that only plans still stops. `steps_used` still counts every step.
+FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL})
+FREE_STEPS = 10
+ANSWER_REMINDER = (
+    "[BotDesk] You haven't written an answer yet. Write it now for the people in this chat, from what "
+    "you've found so far."
+)
 
 
 class RunError(Exception):
@@ -145,6 +154,7 @@ class CallState(TypedDict, total=False):
     approvalId: str | None
     refusal: str | None  # what the model is told when the call doesn't run
     result: str | None  # what the model is told when it ran
+    failed: bool  # it ran and failed (the loop guard counts these)
 
 
 class RunState(TypedDict, total=False):
@@ -197,6 +207,14 @@ class RunState(TypedDict, total=False):
     backup_model_id: str
     # Its plan as last shown (`update_plan`): [{"step", "status"}] (missing in older checkpoints: none).
     plan: list[dict[str, str]]
+    # Steps not counted against the step limit (FREE_STEPS; missing in older checkpoints: none).
+    free_steps: int
+    # The model answered with nothing and was reminded to answer (`ANSWER_REMINDER`, once per run):
+    # `answer_again` for the step that reminded it, `reminded` from then on (missing in older checkpoints: no).
+    answer_again: bool
+    reminded: bool
+    # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
+    failures_in_a_row: int
 
 
 @dataclass(frozen=True)
@@ -392,7 +410,10 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     if step.stop_requested:
         raise RunStopped
     elapsed = time.monotonic() - deps.started_at
-    if reason := limit_reached(deps.limits, steps_used=step.steps_used, elapsed_seconds=elapsed):
+    # The row's limit has grown by the free steps given since this stretch of the run started; the
+    # message still names the limit it started with.
+    given = step.max_steps - deps.limits.max_steps
+    if reason := limit_reached(deps.limits, steps_used=step.steps_used - given, elapsed_seconds=elapsed):
         raise LimitReached(reason)
 
     tools_of_run = await _toolset(deps)
@@ -462,7 +483,22 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         raise
     text = answer.text
     calls = [{"id": call["id"], "name": call["name"], "args": call["args"]} for call in answer.tool_calls]
+    free_steps = state.get("free_steps", 0)
+    only_planning = bool(calls) and free_steps < FREE_STEPS and all(call["name"] in FREE_TOOLS for call in calls)
+    # Some models stop without a word (often right after a tool's answer): remind them once, in the
+    # run's turns only (never saved to the chat), rather than post an empty reply. The empty answer
+    # itself isn't kept: some providers refuse an empty assistant message.
+    answer_again = not calls and not text.strip() and not state.get("reminded", False)
+    if answer_again:
+        turns = [*turns, message_to_dict(HumanMessage(content=ANSWER_REMINDER))]
+    if only_planning or answer_again:  # the quiet step is free too, so a bot quiet on its last step still answers
+        free_steps += 1
+        async with deps.sessionmaker() as db:
+            await run_service.give_free_step(db, deps.run_id)
     return {
+        "free_steps": free_steps,
+        "answer_again": answer_again,
+        "reminded": state.get("reminded", False) or answer_again,
         "reply": earlier + STEP_SEPARATOR + text if earlier and text else earlier or text,
         "reply_message_id": message_id,
         "turns": [*turns, message_to_dict(answer)] if calls else turns,
@@ -758,8 +794,10 @@ def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "update_p
     return "prepare_call"
 
 
-def after_model(state: RunState) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "save_reply"]:
-    return _next_call(state) or "save_reply"
+def after_model(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "call_model", "save_reply"]:
+    return _next_call(state) or ("call_model" if state.get("answer_again") else "save_reply")
 
 
 async def find_tools(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -1002,7 +1040,7 @@ async def execute_tool(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         ),
         uuid.UUID(call["executionId"]),
     )
-    update: RunState = {"call": {**call, "result": outcome.text}}
+    update: RunState = {"call": {**call, "result": outcome.text, "failed": outcome.failed}}
     if outcome.tainted:
         update["tainted"] = True
     return update
@@ -1013,11 +1051,21 @@ def finish_call(state: RunState) -> RunState:
     reject a conversation where a tool call has no result."""
     call = state["call"]
     text = call.get("result") or call.get("refusal") or "Not done."
+    failed = bool(call.get("failed")) or call.get("decision") in ("deny", "invalid")
+    failures = loop_guard.failures_in_a_row(state.get("failures_in_a_row", 0), failed=failed)
+    turns = state.get("turns", [])
+    if note := loop_guard.steering_note(turns, call["toolCallId"], failures):
+        text = f"{text}\n\n{note}"
     answer = ToolMessage(content=text, tool_call_id=call["toolCallId"], name=call["tool"])
     approvals = state.get("approval_ids", [])
     if (approval_id := call.get("approvalId")) and approval_id not in approvals:
         approvals = [*approvals, approval_id]
-    return {"turns": [*state.get("turns", []), message_to_dict(answer)], "call": {}, "approval_ids": approvals}
+    return {
+        "turns": [*turns, message_to_dict(answer)],
+        "call": {},
+        "approval_ids": approvals,
+        "failures_in_a_row": failures,
+    }
 
 
 def after_call(

@@ -54,6 +54,12 @@ The end-to-end walk through most of this, in one file: `apps/api/tests/journeys/
 | A backup model answers when the model's provider is down, busy or over its limit | Works (needs a second provider's key) | `tests/runs/test_backup_model.py` |
 | Continue picks a task that hit its limit up where it stopped | Works | `tests/runs/test_continue_run.py` |
 | A tool call that may have half run stops for a person to check | Works | `tests/runs/test_needs_attention.py` |
+| A huge tool answer reaches the model cut to about 12,000 characters (its start and end, and a note) | Works | `tests/runs/test_agent_loop.py` |
+| Steps that only plan, find tools or read a skill don't use the step limit (up to 10 a run) | Works | `tests/runs/test_agent_loop.py` |
+| A bot that stops without a word is reminded once to answer | Works | `tests/runs/test_agent_loop.py` |
+| The same call three times, or three failures in a row: the bot is told to change approach | Works | `tests/runs/test_agent_loop.py` |
+| A misspelt tool name gets the closest real names back | Works | `tests/runs/test_agent_loop.py` |
+| Long tasks run to the bot's own step limit (up to 200 steps) | Works | `tests/runs/test_agent_loop.py` |
 
 ## Getting better
 

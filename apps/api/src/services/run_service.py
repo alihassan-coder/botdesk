@@ -207,21 +207,29 @@ async def stop_requested(db: AsyncSession, run_id: uuid.UUID) -> bool:
 @dataclass(frozen=True)
 class StepStart:
     steps_used: int  # before this step
+    max_steps: int  # the run's step limit now: its own, plus the free steps it was given
     stop_requested: bool
 
 
 async def start_step(db: AsyncSession, run_id: uuid.UUID) -> StepStart:
-    """Count one model step and read the Stop flag, in one round trip."""
+    """Count one model step and read the Stop flag and the step limit, in one round trip."""
     row = (
         await db.execute(
             update(Run)
             .where(Run.id == run_id)
             .values(steps_used=Run.steps_used + 1)
-            .returning(Run.steps_used, Run.stop_requested)
+            .returning(Run.steps_used, Run.max_steps, Run.stop_requested)
         )
     ).one()
     await db.commit()
-    return StepStart(steps_used=row.steps_used - 1, stop_requested=row.stop_requested)
+    return StepStart(steps_used=row.steps_used - 1, max_steps=row.max_steps, stop_requested=row.stop_requested)
+
+
+async def give_free_step(db: AsyncSession, run_id: uuid.UUID) -> None:
+    """A step that doesn't count (only planning or looking something up): the run's limit grows by one,
+    so `steps_used` stays the true count and Continue's "as many steps again" stays right."""
+    await db.execute(update(Run).where(Run.id == run_id).values(max_steps=Run.max_steps + 1))
+    await db.commit()
 
 
 @dataclass(frozen=True)

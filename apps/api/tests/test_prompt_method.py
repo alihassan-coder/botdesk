@@ -12,6 +12,7 @@ def test_every_bot_checks_instead_of_guessing_and_ends_with_evidence() -> None:
     text = system()
     assert WORKING_METHOD in text
     assert "never invent results" in text and "evidence" in text
+    assert "several tool calls in one answer" in text  # independent lookups in one step
 
 
 def test_only_a_bot_with_a_computer_is_told_how_to_work_on_it() -> None:

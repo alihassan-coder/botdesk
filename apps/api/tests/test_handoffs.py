@@ -425,7 +425,8 @@ async def test_a_bot_with_team_switched_off_isnt_offered_the_tool(org: Org) -> N
     first_prompt = org.prompt_text("Chief", 0)
     assert "team__handoff" not in first_prompt
     tool_result = next(m for m in org.model.prompts["Chief"][-1] if isinstance(m, ToolMessage))
-    assert tool_result.text == "There is no tool called team__handoff."
+    assert tool_result.text.startswith("There is no tool called team__handoff.")
+    assert "Did you mean" not in tool_result.text  # nothing close among the tools it has
 
 
 async def test_the_team_plugin_is_on_every_bots_tools_tab(org: Org) -> None:

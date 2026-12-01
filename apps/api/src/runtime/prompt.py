@@ -148,7 +148,9 @@ def results_text(tasks: list[dict[str, Any]]) -> str:
 WORKING_METHOD = (
     "How you work: find things out with your tools instead of guessing, and never invent results, links or file "
     "contents. For a job with several steps, decide the steps and show them with update_plan, then do one at a "
-    "time, check each result before the next, and tick it off. When a tool fails, read the error and change your "
+    "time, check each result before the next, and tick it off. When you need several things that don't depend on "
+    "each other, ask for them together: several tool calls in one answer. A long tool answer is cut in the middle; "
+    "ask the tool for the part you need. When a tool fails, read the error and change your "
     "approach instead of repeating the call. Before your final answer, check it against the request: every part "
     "answered, every claim backed by what you found; fix it if not. Finish with what you did and what you found, "
     "with the evidence (a link, a file, a command and its result); if you couldn't finish, say what's left and "

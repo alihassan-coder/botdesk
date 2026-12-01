@@ -142,7 +142,7 @@ def test_bad_arguments_and_unknown_tools_never_reach_the_policy() -> None:
     assert bad.refusal and "arguments for demo.send_email are wrong" in bad.refusal
     unknown = tool_pipeline.prepare(registry, ToolCallRequest("c2", "rm_rf", {}), level="autonomous", tainted=False)
     assert unknown.decision == "invalid"
-    assert unknown.refusal == "There is no tool called rm_rf."
+    assert unknown.refusal and unknown.refusal.startswith("There is no tool called rm_rf.")
 
 
 # On SQLite: recording, running at most once, and approvals over HTTP

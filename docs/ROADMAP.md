@@ -72,10 +72,12 @@ When you finish something, tick it here in the same pull request.
 
 Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks, rather than adding product surface. From the 2026-12-01 review of the agent loop ([what bots can do today](product/agent-capabilities.md)); in order:
 
-- [ ] Cap every tool result where it comes back (head and tail kept, a note on how to read the rest), so one big result can't overflow a model's limit
-- [ ] A smarter step budget: plan, find-tools and read-skill steps don't count; a run near its limit wraps up with what it did and what's left; LangGraph's recursion limit follows the run's step limit (today a bot limit above about 45 steps hits it first)
-- [ ] An empty answer after tool use gets one nudge to answer the person
-- [ ] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; tool errors say whether trying again can help
+- [x] Cap every tool result where it comes back (head and tail kept, a note on how to read the rest), so one big result can't overflow a model's limit
+- [x] A smarter step budget: plan, find-tools and read-skill steps don't count (up to 10 a run); LangGraph's recursion limit follows the run's step limit (a bot limit above about 45 steps used to hit it first)
+- [ ] A run near its step limit wraps up with what it did and what's left, instead of stopping mid-task
+- [x] An empty answer gets one reminder to answer the person
+- [x] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; a misspelt tool name gets the closest real names
+- [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
 - [ ] A real-model evaluation suite (today's real checks first), run before releases with a key, with a pass rate to compare
 - [ ] Later runs see a digest of the tool work earlier runs did in the chat
 - [ ] Read-only lookups in one step run at the same time

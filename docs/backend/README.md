@@ -627,6 +627,15 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **Compaction.** A model call whose tool results add up to more than 100,000 characters sends its older results cut to their first 600 characters, oldest first, with a note saying what was cut (`runtime/compaction.py`); the latest three stay whole, and the run's state keeps everything. A cut result from outside stays inside its `<untrusted-content>` label (the closing tag is put back), and every tool call keeps its answer, as providers require.
 - Tests: `test_plans_and_compaction.py`.
 
+### The loop's guard rails
+
+- **Tool answers are cut for the model.** `tool_pipeline.fit` keeps the start and the last 2,000 characters of an answer over `RESULT_CHARS` (12,000), with a note of how much was cut, never more than the limit in all; an outside answer is cut inside its `<untrusted-content>` label, so the label always closes. Only the model's copy is cut: the saved result and the tool line keep it whole.
+- **Free steps.** A step whose calls are all `update_plan`, `find_tools` or `read_skill` doesn't count toward the step limit, up to `FREE_STEPS` (10) a run (`free_steps` in the run's state): it raises the run's own `max_steps` by one (`run_service.give_free_step`), so `steps_used` still counts every model call and Continue's "as many steps again" stays right. LangGraph's own recursion limit follows the run's step limit (`runner.recursion_limit`), and hitting it anyway fails the run with code "limit", so Continue works.
+- **One reminder.** A step that answers with no text and no calls gets `ANSWER_REMINDER` added to the run's turns (never to the chat) and one more, free, model call. Once a run.
+- **Loop guard** (`runtime/loop_guard.py`): the same call (tool and arguments) three times in a row, or three calls in a row that failed or were refused, adds a note to that call's answer telling the bot to change approach. The run carries on; the step limit still ends it.
+- **Unknown tools** get the closest of the run's own tools (`difflib`, never a tool the bot doesn't have).
+- Tests: `test_agent_loop.py` (real runs on SQLite).
+
 ### Webhook triggers (ADR 0027)
 
 A bot's webhooks: secret URLs any app can post events to ([ADR 0027](../adr/0027-webhook-triggers.md)). Owners and admins add, change and remove them; everyone in the organization sees them, never their secrets (only a SHA-256 and the last 4 characters are kept).

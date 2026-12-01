@@ -39,6 +39,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
@@ -463,7 +464,7 @@ class RunManager:
     def _config(ticket: RunTicket) -> RunnableConfig:
         # Checkpoints are saved under the run id. Our step limit (checked in call_model) is the
         # real guard; LangGraph's recursion limit only stops a graph that loops by mistake.
-        return {"configurable": {"thread_id": str(ticket.id)}, "recursion_limit": 200}
+        return {"configurable": {"thread_id": str(ticket.id)}, "recursion_limit": recursion_limit(ticket.max_steps)}
 
     async def _execute(self, ticket: RunTicket, reporter: RunReporter, graph_input: Any) -> Outcome:
         """Run the graph (from the start, or on from a pause) until it ends or pauses."""
@@ -516,6 +517,10 @@ class RunManager:
             if half_done := await self._unknown_outcome(ticket.id):
                 return Outcome("needs_attention", f"{time_limit_message(ticket.max_seconds)} {half_done}")
             return Outcome("failed", time_limit_message(ticket.max_seconds))
+        except GraphRecursionError:
+            # Only a graph looping by mistake gets here (`recursion_limit` follows the step limit): a limit stop.
+            logger.error("Run %s hit LangGraph's recursion limit", ticket.id)
+            return Outcome("failed", LOOPED, code="limit")
         except NeedsAttention as error:
             return Outcome("needs_attention", str(error))
         except RunError as error:
@@ -602,6 +607,19 @@ class RunManager:
             await work
         except Exception:
             logger.exception("Background work failed")
+
+
+# LangGraph's own loop limit, in graph steps (nodes). A model step with tool calls takes about 5 per call
+# (prepare, approval, re-check, run, finish), and a step may make several calls: so it follows the run's
+# step limit, generously. The step and time limits are the real guards; this one only stops a graph that
+# loops by mistake (`LOOPED`).
+GRAPH_STEPS_PER_MODEL_STEP = 50
+GRAPH_STEPS_TO_START = 50
+LOOPED = "This run went round more times than its limits allow, so it stopped. Continue picks it up."
+
+
+def recursion_limit(max_steps: int) -> int:
+    return GRAPH_STEPS_TO_START + max_steps * GRAPH_STEPS_PER_MODEL_STEP
 
 
 def run_job(run_id: uuid.UUID, thread_id: uuid.UUID) -> Job:

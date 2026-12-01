@@ -10,6 +10,7 @@ import { looserThan } from "@/lib/security-ceiling";
 import { actions, useBotRoutines, useCurrentUser, useModel, useOrg } from "@/data/store";
 import type { Bot, SecurityLevel } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
+import { BotFeedbackSummary } from "@/features/bots/bot-feedback";
 import { BotTools } from "@/features/bots/bot-tools";
 import { BotSkills } from "@/features/skills/bot-skills";
 import { EditBotDialog } from "@/features/bots/edit-bot-dialog";
@@ -78,6 +79,7 @@ function Profile({ bot }: { bot: Bot }) {
       </dl>
       <BudgetThisMonth bot={bot} />
       <AlwaysAllowed bot={bot} />
+      <BotFeedbackSummary bot={bot} />
     </div>
   );
 }

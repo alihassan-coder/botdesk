@@ -45,6 +45,8 @@ import {
   type ApiRoutine,
   type ApiRoutineInput,
   type ApiFoundSkill,
+  type ApiBotFeedback,
+  type ApiFeedback,
   type ApiSkill,
   type ApiSkillDetail,
   type ApiSkillPreview,
@@ -472,4 +474,14 @@ export const skillApi = {
   /** Exactly these skills switched on for a bot (any member). */
   setOfBot: (orgId: string, botId: string, skillIds: string[]) =>
     apiFetch<string[]>(`/api/v1/orgs/${orgId}/bots/${botId}/skills`, { method: "PUT", body: { skillIds } }),
+};
+
+/** Feedback on bots' replies: yours, by chat; a bot's summary (notes for owners and admins). */
+export const feedbackApi = {
+  give: (orgId: string, threadId: string, messageId: string, body: { rating: "up" | "down"; note?: string }) =>
+    apiFetch<ApiFeedback>(`/api/v1/orgs/${orgId}/threads/${threadId}/messages/${messageId}/feedback`, { method: "PUT", body }),
+  takeBack: (orgId: string, threadId: string, messageId: string) =>
+    apiFetch<void>(`/api/v1/orgs/${orgId}/threads/${threadId}/messages/${messageId}/feedback`, { method: "DELETE" }),
+  ofThread: (orgId: string, threadId: string) => apiFetch<ApiFeedback[]>(`/api/v1/orgs/${orgId}/threads/${threadId}/feedback`),
+  ofBot: (orgId: string, botId: string) => apiFetch<ApiBotFeedback>(`/api/v1/orgs/${orgId}/bots/${botId}/feedback`),
 };

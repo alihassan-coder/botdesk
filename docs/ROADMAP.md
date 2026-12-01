@@ -151,6 +151,6 @@ When you finish something, tick it here in the same pull request.
 - [x] A backup model per bot, used when its model's provider is down or over its limit; Continue picks a run that stopped at its limit up where it stopped
 - [x] A bot's own limits per task (steps and minutes), and approval reminders by email before an approval expires
 - [x] Visible plans, a self-check before the final answer, and long runs compacted as they go
-- [ ] Feedback on replies (thumbs up or down, with a note)
+- [x] Feedback on replies (thumbs up or down, with a note), counted in the bot's details
 - [ ] Event triggers beyond Gmail (webhooks), and test sets per bot
 - [ ] Desktop app, then mobile

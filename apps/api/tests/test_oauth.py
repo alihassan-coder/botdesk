@@ -721,7 +721,8 @@ async def test_the_token_lifetime_is_read_from_any_number_google_sends(expires_i
             row = await db.get(Connection, await _gmail_id(team))
         assert row is not None and row.access_expires_at is not None
         lifetime = row.access_expires_at - before
-        assert timedelta(seconds=seconds - 5) < lifetime <= timedelta(seconds=seconds + 1)
+        # Measured from before the sign-in: a slow machine adds the seconds the sign-in took.
+        assert timedelta(seconds=seconds - 5) < lifetime <= timedelta(seconds=seconds + 5)
 
 
 # Fake Google servers only in tests

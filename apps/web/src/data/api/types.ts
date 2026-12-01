@@ -694,3 +694,17 @@ export interface ApiSkillPreview {
   hash: string;
   taken: boolean;
 }
+
+/** Feedback on bots' replies. */
+export interface ApiFeedback {
+  messageId: string;
+  rating: "up" | "down";
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface ApiBotFeedback {
+  up: number;
+  down: number;
+  notes: { rating: "up" | "down"; note: string; by: string; messageId: string; threadId: string; updatedAt: string }[];
+}

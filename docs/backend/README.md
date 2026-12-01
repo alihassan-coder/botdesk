@@ -627,6 +627,19 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **Compaction.** A model call whose tool results add up to more than 100,000 characters sends its older results cut to their first 600 characters, oldest first, with a note saying what was cut (`runtime/compaction.py`); the latest three stay whole, and the run's state keeps everything. A cut result from outside stays inside its `<untrusted-content>` label (the closing tag is put back), and every tool call keeps its answer, as providers require.
 - Tests: `test_plans_and_compaction.py`.
 
+### Feedback on replies
+
+A person in a chat rates a bot's reply thumbs up or down, with an optional note (`message_feedback`: one per person per reply, rating again replaces it, removed with its reply).
+
+| Method | Path | Does |
+|---|---|---|
+| PUT | `/orgs/{id}/threads/{threadId}/messages/{messageId}/feedback` | `{rating: "up" or "down", note?}`: rate a bot's reply in a chat you're in (400 for a message that isn't a bot's) |
+| DELETE | same | Take your rating back |
+| GET | `/orgs/{id}/threads/{threadId}/feedback` | Your ratings in that chat |
+| GET | `/orgs/{id}/bots/{botId}/feedback` | The bot's ratings in the last 30 days (`up`, `down`) and, for owners and admins, the latest notes with who wrote them (a note may quote a private chat) |
+
+The web shows Good reply / Bad reply under each bot reply (thumbs down asks what went wrong, optional) and the summary in the bot's details. Tests: `test_feedback.py`.
+
 ### Skills (ADR 0025)
 
 The organization's **Skills library** ([ADR 0025](../adr/0025-skills.md)): know-how in the [Agent Skills](https://agentskills.io) folder format, `SKILL.md` (YAML frontmatter `name` and `description`, then the instructions) plus reference files, kept as text in the `skills` table (`files` JSON, `SKILL.md` first; 512 KB and 100 files per skill). `bot_skills` says which bots have each one.

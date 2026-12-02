@@ -9,6 +9,7 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
     "argon2-cffi>=25.1.0",
+    "botdesk-plugin-brave-search",
     "botdesk-plugin-demo",
     "botdesk-plugin-gmail",
     "botdesk-plugin-sdk",
@@ -43,6 +44,7 @@ package = false  # an app, not a library: the code runs from src/ (imports are `
 # installed in editable mode, so a change to them shows up here at once.
 [tool.uv.sources]
 botdesk-plugin-sdk = { workspace = true }
+botdesk-plugin-brave-search = { workspace = true }
 botdesk-plugin-demo = { workspace = true }
 botdesk-plugin-gmail = { workspace = true }
 

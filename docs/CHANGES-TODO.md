@@ -60,7 +60,8 @@ Changes the owner asked for, written down to build later. Tick each one when it'
       points:
       - research works out of the box: load `brave-search` by default (`PLUGINS` in both
         `.env.example` files) and ship a browser in the Docker image, so a new bot can search
-        and read the web;
+        and read the web (`brave-search` is on by default now, and installed with the API; the browser in
+        Docker is still open);
       - when a tool refuses or fails, the bot reads why and tries the right way once, instead of
         stopping or repeating the same call (see the `computer.inspect` item above);
       - check the system prompt and tool descriptions are short and clear, and that the bot says

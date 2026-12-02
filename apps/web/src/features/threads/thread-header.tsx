@@ -6,6 +6,7 @@ import { useBot } from "@/data/store";
 import type { Thread } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { BOT_STATUS } from "@/features/bots/bot-status";
+import { WatchComputer } from "@/features/computer/watch-computer";
 
 /** Top of a chat: back (phones), who you're talking to and what they're doing, details toggle. */
 export function ThreadHeader({ thread, onToggleDetails }: { thread: Thread; onToggleDetails: () => void }) {
@@ -28,14 +29,17 @@ export function ThreadHeader({ thread, onToggleDetails }: { thread: Thread; onTo
         </p>
       </div>
 
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="ml-auto" onClick={onToggleDetails} aria-label="Details">
-            <PanelRight />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Details</TooltipContent>
-      </Tooltip>
+      <div className="ml-auto flex items-center gap-1">
+        {bot?.computer === "cloud" && bot.status === "working" && <WatchComputer bot={bot} />}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" onClick={onToggleDetails} aria-label="Details">
+              <PanelRight />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Details</TooltipContent>
+        </Tooltip>
+      </div>
     </header>
   );
 }

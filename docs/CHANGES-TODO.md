@@ -45,8 +45,8 @@ Changes the owner asked for, written down to build later. Tick each one when it'
       screen about once a second (`features/computer/use-computer-screen.ts`), and shows it only in
       the bot's Computer section (`bot-cloud-computer.tsx`), not in the chat where the run is.
       Fix:
-      - show the live screen in the thread while a run uses the computer (a "Watch" panel next to
-        the run, like the browser's take over), not only on the bot's page;
+      - ~~show the live screen in the thread while a run uses the computer~~ done: **Watch** in the chat's
+        header while a cloud bot works opens its live screen (with Take over) in a side panel;
       - for real smooth video, pass Orgo's VNC stream through our API (a WebSocket proxy, the
         password stays on the server) and show it with noVNC (MPL-2.0: check the licence first),
         keeping the 1-second pictures as the fallback.

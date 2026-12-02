@@ -21,7 +21,7 @@ from sqlalchemy.orm import aliased
 
 from src.core.config import Settings
 from src.core.database import utcnow
-from src.core.errors import Conflict, NotFound
+from src.core.errors import Conflict, Forbidden, NotFound
 from src.core.handles import mentioned_handles
 from src.models import (
     Approval,
@@ -392,6 +392,53 @@ async def org_ceiling(db: AsyncSession, org_id: uuid.UUID) -> SecurityLevel:
     return ceiling if ceiling in LEVELS else "read-only"
 
 
+def _levels(
+    org_ceiling: SecurityLevel, bot_level: SecurityLevel, run_level: SecurityLevel | None
+) -> tuple[SecurityLevel, SecurityLevel]:
+    """A run's level, and its own without the organization's ceiling: the strictest of the ceiling,
+    the bot's level and the run's own (ADR 0004). A routine can make its bot stricter, never looser:
+    its run keeps the level it started with (`Run.security_level`)."""
+    own = strictest_level(bot_level, run_level or bot_level)
+    return strictest_level(org_ceiling, own), own
+
+
+@dataclass(frozen=True)
+class BotNow:
+    """A run's bot as it is now, read before each step, so edits made while it works apply from its
+    next step: its name, instructions, models, and level (tightening one never waits for a new run)."""
+
+    name: str
+    instructions: str
+    model_id: str
+    backup_model_id: str
+    security_level: SecurityLevel
+    own_security_level: SecurityLevel
+
+
+async def bot_now(db: AsyncSession, run_id: uuid.UUID) -> BotNow | None:
+    """In one query. None when the run or its bot is gone (the run is being deleted with it)."""
+    row = (
+        await db.execute(
+            select(
+                Bot.name,
+                Bot.instructions,
+                Bot.model_id,
+                Bot.backup_model_id,
+                Bot.security_level,
+                Run.security_level.label("run_level"),
+                Organization.max_security_level.label("org_ceiling"),
+            )
+            .join(Bot, Bot.id == Run.bot_id)
+            .join(Organization, Organization.id == Run.org_id)
+            .where(Run.id == run_id)
+        )
+    ).first()
+    if row is None:
+        return None
+    level, own = _levels(row.org_ceiling, row.security_level, row.run_level)
+    return BotNow(row.name, row.instructions, row.model_id, row.backup_model_id or "", level, own)
+
+
 async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     """The bot and the chat so far, in two queries: the run with its bot, chat and trigger, then the
     last `HISTORY_LENGTH` messages up to and including the trigger, each with its author and
@@ -516,8 +563,8 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         # with (`Run.security_level`), even if the routine is loosened or removed. The ceiling and
         # the bot's level are read now, so tightening either reaches runs already queued (and the
         # graph reads the ceiling again before each tool call).
-        security_level=strictest_level(row.org_ceiling, row.security_level, row.run_level or row.security_level),
-        own_security_level=strictest_level(row.security_level, row.run_level or row.security_level),
+        security_level=_levels(row.org_ceiling, row.security_level, row.run_level)[0],
+        own_security_level=_levels(row.org_ceiling, row.security_level, row.run_level)[1],
         memory_enabled=row.memory_enabled,
         tainted=tainted,
         group=row.kind == "group",
@@ -713,6 +760,25 @@ async def apply_bot_limits(db: AsyncSession, runs: Sequence[Run]) -> None:
         if minutes:
             run.max_seconds = minutes * 60
     await db.flush()
+
+
+NOT_YOURS_TO_SEND = "Only the person who sent a message can send it now."
+NOT_WAITING = "This message isn't waiting any more."
+
+
+async def send_now(db: AsyncSession, run: Run, *, user_id: uuid.UUID) -> None:
+    """Send now, for a message that waits its turn (ADR 0022): its run is marked `deliver_now`, so
+    the bot working in its chat takes it at its next step (`take_new_messages`) instead of after its
+    task. Only its sender may, and only while it waits; with no bot of its own working, it simply
+    starts in its turn as before. The caller commits."""
+    if run.requester_id != user_id or run.hop != 0:
+        raise Forbidden(NOT_YOURS_TO_SEND)
+    marked = await db.execute(
+        update(Run).where(Run.id == run.id, Run.status == "queued").values(deliver_now=True).returning(Run.id)
+    )
+    if marked.first() is None:
+        raise Conflict(NOT_WAITING)
+    await db.refresh(run)
 
 
 CANT_CONTINUE = "Only a run that stopped at its limit can carry on."

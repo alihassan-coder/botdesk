@@ -8,6 +8,7 @@ import { MessageActions } from "@/features/messages/message-actions";
 import { MessageParts } from "@/features/messages/message-parts";
 import { BudgetStopNotice } from "./budget-stop-notice";
 import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
+import { QueuedNotice } from "./queued-notice";
 import { SystemNotice } from "./system-notice";
 
 /**
@@ -48,6 +49,7 @@ export function MessageItem({ message, isGroup, dmBotId }: { message: Message; i
             ))}
           </div>
         ) : null}
+        {isOwn && <QueuedNotice messageId={message.id} />}
         {message.readWhileWorking && (
           <p className="-mt-1 flex items-center gap-1 text-xs text-muted-foreground">
             <Zap aria-hidden className="size-3" /> Read while working

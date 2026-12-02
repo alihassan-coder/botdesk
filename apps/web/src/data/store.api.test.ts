@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actions, getStoreSnapshot as state, isDemoMode, LEFT_CHAT_CHECK_MS } from "./store";
+import { actions, getStoreSnapshot as state, isDemoMode, LEFT_CHAT_CHECK_MS, queuedRunOf } from "./store";
 
 /*
  * The store when NEXT_PUBLIC_API_URL is set: auth and the organization come from the API.
@@ -468,6 +468,49 @@ describe("chats on the API", () => {
     ...patch,
   });
 
+  it("a message waiting behind a working bot shows as queued, and Send now has the bot read it at its next step", async () => {
+    routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = {
+      status: 200,
+      body: { runs: [apiRun(), apiRun({ id: "r2", triggerMessageId: "m5", status: "queued", startedAt: null })], lastEventId: 0, replayFrom: 0 },
+    };
+    routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = { status: 200, body: [message("m1", "Hi Scout"), message("m5", "Also check pricing")] };
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(queuedRunOf(state(), "m5")).toEqual({ runId: "r2", botId: "b1", sendingNow: false }));
+    expect(queuedRunOf(state(), "m1")).toBeUndefined(); // the one being answered isn't waiting
+
+    routes["POST /api/v1/orgs/o1/runs/r2/send-now"] = { status: 200, body: apiRun({ id: "r2", status: "queued" }) };
+    await expect(actions.sendQueuedNow("r2")).resolves.toEqual({ ok: true });
+    expect(calls).toContain("POST /api/v1/orgs/o1/runs/r2/send-now");
+    expect(queuedRunOf(state(), "m5")?.sendingNow).toBe(true);
+
+    // The working bot takes it: its own run ends, and the message is marked read.
+    const stream = FakeEventSource.last!;
+    stream.emit("run_finished", { runId: "r2", data: { status: "cancelled" } });
+    stream.emit("message_read", { runId: "r1", data: { messageId: "m5" } });
+    expect(queuedRunOf(state(), "m5")).toBeUndefined();
+    expect(state().messages.find((m) => m.id === "m5")?.readWhileWorking).toBe(true);
+  });
+
+  it("a message you queue while the bot works is known as waiting, until its own reply starts", async () => {
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));
+    const stream = FakeEventSource.last!;
+    stream.emit("run_started", { runId: "r1", data: { botId: "b1" } });
+    routes["POST /api/v1/orgs/o1/threads/t1/messages"] = { status: 201, body: { ...message("m5", "Also check pricing"), runIds: ["r2"] } };
+
+    actions.sendMessage("t1", "Also check pricing", [], "queue");
+    await vi.waitFor(() => expect(queuedRunOf(state(), "m5")).toMatchObject({ runId: "r2", botId: "b1" }));
+
+    stream.emit("run_finished", { runId: "r1", data: { status: "succeeded" } });
+    stream.emit("run_started", { runId: "r2", data: { botId: "b1" } });
+    expect(queuedRunOf(state(), "m5")).toBeUndefined();
+  });
+
+  it("Send now for a message no longer waiting says why", async () => {
+    routes["POST /api/v1/orgs/o1/runs/r2/send-now"] = { status: 409, body: { detail: "This message isn't waiting any more." } };
+    await expect(actions.sendQueuedNow("r2")).resolves.toEqual({ ok: false, error: "This message isn't waiting any more." });
+  });
+
   it("opening a chat where a bot is mid-reply shows it thinking, and follows on from where the list left off", async () => {
     routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [apiRun()], lastEventId: 42, replayFrom: 30 } };
     actions.openThread("t1");
@@ -560,7 +603,8 @@ describe("chats on the API", () => {
     expect(state().threads.find((t) => t.id === "t1")?.lastMessagePreview).toBe("Find me leads");
     await vi.waitFor(() => expect(state().messages.some((m) => m.id === "m3")).toBe(true));
     expect(texts()).toEqual(["Hi Scout", "Hello!", "Find me leads"]);
-    expect(state().runs).toEqual([{ id: "r1", threadId: "t1" }]);
+    // Its reply waits its turn until it starts; Send now acts on the message that started it.
+    expect(state().runs).toEqual([{ id: "r1", threadId: "t1", triggerMessageId: "m3", queued: true }]);
   });
 
   it("a reply streams in: thinking, words, the saved message, done", async () => {

@@ -15,6 +15,13 @@ async def get_run(run_id: uuid.UUID, access: OrgAccess, db: Db) -> RunOut:
     return await run_controller.get_run(db, access, run_id)
 
 
+@router.post("/{run_id}/send-now")
+async def send_now(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> RunOut:
+    """Send now, for your message waiting its turn: the bot working in the chat reads it at its next
+    step (ADR 0022). 403 unless you sent it; 409 once it isn't waiting any more."""
+    return await run_controller.send_now(db, access, runs, run_id)
+
+
 @router.post("/{run_id}/cancel")
 async def cancel_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> RunOut:
     """Stop button. A queued run is cancelled at once; a running one stops within moments."""

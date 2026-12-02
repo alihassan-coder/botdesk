@@ -52,6 +52,12 @@ export interface ActiveRun {
   taskIds?: string[];
   /** The newest of its events this chat has applied (event ids only grow within a chat). */
   lastEventId?: number;
+  /** The person's message that started it, when known: what Send now acts on (ADR 0022). */
+  triggerMessageId?: string;
+  /** It hasn't started yet: its message waits its turn behind the reply being written. */
+  queued?: boolean;
+  /** Send now was pressed: the bot working in the chat reads its message at its next step. */
+  sendingNow?: boolean;
 }
 
 export interface ChatSlice {
@@ -91,7 +97,9 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
 
     case "run_started": {
       if (!event.runId || hasEnded(chat, event.runId)) return chat; // a replay of a run that has ended
-      const started: ActiveRun = { ...run, id: event.runId, threadId: event.threadId, botId: event.data.botId };
+      const started: ActiveRun = {
+        ...run, id: event.runId, threadId: event.threadId, botId: event.data.botId, queued: undefined, sendingNow: undefined,
+      };
       const hasReply = chat.messages.some((m) => m.id === run?.messageId || m.id === typingId(event.runId!));
       const typing: Message = {
         id: typingId(event.runId), threadId: event.threadId, author: { type: "bot", id: event.data.botId },
@@ -299,7 +307,12 @@ export function withActiveRuns(
       continue;
     }
     const known = next.runs.find((r) => r.id === apiRun.id);
-    const running: ActiveRun = { ...known, id: apiRun.id, threadId, botId: apiRun.botId, status: undefined, error: undefined };
+    const queued = apiRun.status === "queued";
+    const running: ActiveRun = {
+      ...known, id: apiRun.id, threadId, botId: apiRun.botId, status: undefined, error: undefined,
+      triggerMessageId: apiRun.triggerMessageId ?? known?.triggerMessageId,
+      queued: queued || undefined, sendingNow: queued ? known?.sendingNow : undefined,
+    };
     next = { ...next, runs: upsertRun(next.runs, running) };
     if (apiRun.status === "running" && !replyOf(next, apiRun.id)) {
       const typing: Message = {

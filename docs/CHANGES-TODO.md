@@ -4,7 +4,7 @@ Changes the owner asked for, written down to build later. Tick each one when it'
 
 ## Chat
 
-- [ ] **Show queued messages, with "Send now".** When someone presses Alt+Enter while a bot is
+- [x] **Show queued messages, with "Send now".** Done: your waiting message says "Queued: … answers it after this task", and Send now (`POST /runs/{id}/send-now`) has the working bot read it at its next step. When someone presses Alt+Enter while a bot is
       working, the message goes to the queue (ADR 0022, `features/threads/composer.tsx`), but the
       screen doesn't show it. Show each queued message in the thread, marked as waiting in the
       queue (for example "Queued: sends when the bot finishes"), with a **Send now** button that
@@ -21,7 +21,7 @@ Changes the owner asked for, written down to build later. Tick each one when it'
 
 ## Bots
 
-- [ ] **Settings changed during a run apply at once.** If someone changes a bot's settings
+- [x] **Settings changed during a run apply at once.** Done: the bot's level, name, instructions and models are read again before every step (`run_service.bot_now`); its tools and approval rules already were. If someone changes a bot's settings
       while it is working (its security level, such as Full access, its tools, model or
       instructions), the run picks up the new settings from its next step, not only on the next
       run. Making a bot stricter must apply right away, so a run never keeps more access than the

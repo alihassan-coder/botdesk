@@ -329,7 +329,7 @@ describe("withActiveRuns (the chat's runs that haven't finished, when it opens)"
     const chat = withActiveRuns(empty, "t1", [apiRun()]);
     expect(only(chat)).toMatchObject({ id: "typing-r1", status: "streaming", author: { type: "bot", id: "b1" } });
     expect(chat.messages[0].createdAt).toBe("2026-11-12T09:00:01Z");
-    expect(chat.runs).toEqual([{ id: "r1", threadId: "t1", botId: "b1", status: undefined, error: undefined }]);
+    expect(chat.runs).toEqual([{ id: "r1", threadId: "t1", botId: "b1", status: undefined, error: undefined, triggerMessageId: "m0" }]);
   });
 
   it("a queued run can be stopped but isn't typing yet", () => {

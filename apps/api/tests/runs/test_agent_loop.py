@@ -13,9 +13,9 @@ from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolSpec
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from src.models import Run
+from src.models import Bot, Run, ToolExecution
 from src.runtime.graph import FREE_STEPS
 from src.runtime.loop_guard import REPEATED
 from src.runtime.tool_pipeline import RESULT_CHARS
@@ -239,3 +239,46 @@ async def test_continue_gives_as_many_working_steps_again_not_the_free_ones_twic
     assert (await desk.client.post(f"{desk.org}/runs/{run.id}/continue")).status_code < 300
     await desk.app.state.runs.wait_until_idle()
     assert len(desk.model.prompts) == 5 + 3
+
+
+SEND = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Hi"})
+
+
+async def _change_bot(desk: Desk, **values: Any) -> None:
+    async with desk.app.state.sessionmaker() as db:
+        await db.execute(update(Bot).where(Bot.id == uuid.UUID(desk.bot_id)).values(**values))
+        await db.commit()
+
+
+def _on_first_call(desk: Desk, change: dict[str, Any], models: list[str]) -> None:
+    """The bot is changed while its first step is with the model (someone edits it mid-run)."""
+
+    async def model_for(_org: uuid.UUID, model: str, _requester: uuid.UUID | None = None) -> BaseChatModel:
+        if not models:
+            await _change_bot(desk, **change)
+        models.append(model)
+        return desk.model
+
+    desk.app.state.runs.model_for = model_for
+
+
+async def test_making_a_bot_stricter_mid_run_applies_at_its_next_tool_call(desk: Desk) -> None:
+    """Sam is Autonomous and sets out to send an email; it's made Read only before the call is made."""
+    _on_first_call(desk, {"security_level": "read-only"}, [])
+    desk.model.plan = [SEND]
+    run = await desk.run("Email Sara")
+    async with desk.app.state.sessionmaker() as db:
+        call = await db.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
+    assert call is not None
+    assert (call.decision, call.status) == ("deny", "denied")
+    assert "Read only" in (call.error or "")
+
+
+async def test_a_new_model_and_instructions_apply_from_the_next_step(desk: Desk) -> None:
+    models: list[str] = []
+    _on_first_call(desk, {"instructions": "Always answer in French.", "model_id": "groq:new-model"}, models)
+    desk.model.plan = [(CLOCK, {})]
+    await desk.run("What time is it?")
+    assert models[1:] == ["groq:new-model"]  # the second step asked the new model
+    second_prompt = str(desk.model.prompts[1][0].content)
+    assert "Always answer in French." in second_prompt

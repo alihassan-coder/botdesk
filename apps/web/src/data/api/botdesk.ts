@@ -244,6 +244,8 @@ export const runApi = {
     apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/resolve`, { method: "POST", body: { outcome } }),
   /** Continue, on a run that stopped at its limit: it goes on from where it stopped. 409 if the chat moved on. */
   continue: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/continue`, { method: "POST" }),
+  /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
+  sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),
 };
 
 /** Connect apps: the plugins the server loaded. */

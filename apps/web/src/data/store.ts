@@ -341,7 +341,16 @@ export const getStoreSnapshot = () => state;
 function shallowEqual(a: unknown, b: unknown) {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+  }
   return false;
+}
+
+/** `{…}` made by a selector (not an array, a Date or a class), so it can be compared field by field. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 }
 
 /**
@@ -1427,6 +1436,17 @@ const chatActions = {
     return { ok: true };
   },
 
+  /** Send now, for your message waiting its turn: the bot working in the chat reads it at its next step. API only. */
+  async sendQueuedNow(runId: string): Promise<ActionResult> {
+    try {
+      await runApi.sendNow(state.org.id, runId);
+      set((st) => ({ ...st, runs: st.runs.map((r) => (r.id === runId && r.queued ? { ...r, sendingNow: true } : r)) }));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
   async resolveRun(runId: string, outcome: "done" | "not_done"): Promise<ActionResult> {
     if (isDemoMode()) {
       setMockRun(null, runId);
@@ -1547,7 +1567,10 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
       // The stream may have delivered the saved message first; then just drop the local copy.
       const arrived = st.messages.some((m) => m.id === saved.id);
       const messages = arrived ? st.messages.filter((m) => m.id !== local.id) : st.messages.map((m) => (m.id === local.id ? saved : m));
-      const newRuns = sent.runIds.filter((runId) => !st.runs.some((r) => r.id === runId)).map((runId) => ({ id: runId, threadId }));
+      // Each waits its turn until its reply starts (`run_started`).
+      const newRuns = sent.runIds
+        .filter((runId) => !st.runs.some((r) => r.id === runId))
+        .map((runId): ActiveRun => ({ id: runId, threadId, triggerMessageId: saved.id, queued: true }));
       return { ...st, messages, runs: [...st.runs, ...newRuns] };
     });
     // Sent, then off to another chat before the API answered: the reply still lands.
@@ -4057,6 +4080,24 @@ export const useIsDemo = () => useStore(useCallback((s: State) => isDemo(s), [])
 export const useCurrentUser = () => useStore(useCallback((s: State) => s.users.find((u) => u.id === s.currentUserId)!, []));
 export const useUser = (id?: string) => useStore(useCallback((s: State) => s.users.find((u) => u.id === id), [id]));
 export const useBot = (id?: string) => useStore(useCallback((s: State) => s.bots.find((b) => b.id === id), [id]));
+
+/** A person's message waiting its turn behind the reply being written, and the bot writing it. */
+export interface QueuedRun {
+  runId: string;
+  /** The bot working in the chat now: the one that reads it if you Send now. */
+  botId: string;
+  sendingNow: boolean;
+}
+
+/** Whether this message waits its turn (ADR 0022): its reply hasn't started while another bot works here. */
+export function queuedRunOf(st: Pick<State, "runs">, messageId: string): QueuedRun | undefined {
+  const run = st.runs.find((r) => r.triggerMessageId === messageId && r.queued);
+  if (!run) return undefined;
+  const working = st.runs.find((r) => r.threadId === run.threadId && r.id !== run.id && !r.queued && r.botId !== undefined);
+  return working?.botId ? { runId: run.id, botId: working.botId, sendingNow: Boolean(run.sendingNow) } : undefined;
+}
+
+export const useQueuedRun = (messageId: string) => useStore(useCallback((s: State) => queuedRunOf(s, messageId), [messageId]));
 export const useModel = (id?: string) => useStore(useCallback((s: State) => s.models.find((m) => m.id === id), [id]));
 export const useThread = (id?: string) => useStore(useCallback((s: State) => s.threads.find((t) => t.id === id), [id]));
 

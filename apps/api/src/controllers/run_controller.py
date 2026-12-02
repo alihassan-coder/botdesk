@@ -45,6 +45,16 @@ async def continue_run(
     return run_service.run_out(run)
 
 
+async def send_now(db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID) -> RunOut:
+    """Send now, for a message waiting its turn: marked in one statement, so a bot taking its
+    messages at the same moment either sees it or leaves it to start in its turn."""
+    run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
+    await run_service.send_now(db, run, user_id=access.user.id)
+    await db.commit()
+    runs.bus.announce(run.thread_id)
+    return run_service.run_out(run)
+
+
 async def resolve_run(db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID, body: ResolveIn) -> RunOut:
     """It was done / It wasn't done, for a run that needs attention. The answer, its tool line
     (`tool_finished` with the real status) and the job that resumes the run are saved in one

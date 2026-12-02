@@ -70,7 +70,7 @@ from src.runtime.compaction import compact
 from src.runtime.limits import RunLimits, limit_reached
 from src.runtime.memory import MemoryScope, MemoryService
 from src.runtime.plans import UPDATE_PLAN, UPDATE_PLAN_SPEC, plan_part, plan_steps, updated_text
-from src.runtime.policy import LEVELS, looser_than, strictest_level
+from src.runtime.policy import LEVELS, looser_than
 from src.runtime.prompt import (
     COMPUTER_RUN_TOOL,
     HistoryLine,
@@ -215,6 +215,9 @@ class RunState(TypedDict, total=False):
     reminded: bool
     # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
     failures_in_a_row: int
+    # The bot's [model, backup] as last read (missing in older checkpoints): when they change mid-run,
+    # the next step takes them; while they don't, a backup that took over keeps the run.
+    configured_models: list[str]
 
 
 @dataclass(frozen=True)
@@ -297,13 +300,24 @@ def _history_lines(state: RunState) -> list[HistoryLine]:
 
 
 async def _level_now(state: RunState, deps: RunDeps, db: AsyncSession) -> tuple[SecurityLevel, bool]:
-    """The run's level for a tool decision now: the one it loaded with, under the organization's
-    ceiling read again (so lowering it reaches a run already going; it never loosens one). Also
-    whether a ceiling, not the bot's or the run's own level, is what sets it."""
-    level = strictest_level(_security_level(state), await run_service.org_ceiling(db, deps.org_id))
-    own = state.get("own_security_level", "")
-    capped = own in LEVELS and looser_than(own, level)
-    return level, capped
+    """The run's level for a tool decision now, read again before every call: the bot's level, the
+    run's own and the organization's ceiling as they are now, so making the bot (or the organization)
+    stricter reaches a run already going at its next call. Also whether the ceiling, not the bot's or
+    the run's own level, is what sets it. A bot that's gone gets the strictest level: fail closed."""
+    now = await run_service.bot_now(db, deps.run_id)
+    if now is None:
+        return "read-only", False
+    return now.security_level, looser_than(now.own_security_level, now.security_level)
+
+
+def _models_now(state: RunState, now: run_service.BotNow) -> tuple[str, str]:
+    """The step's model and backup. The bot's own, as they are now; but a run whose backup took over
+    (`backup_model_id` emptied) keeps it, unless someone has since changed the bot's models."""
+    configured = [now.model_id, now.backup_model_id]
+    loaded = state.get("configured_models") or [state["model_id"], state.get("backup_model_id") or ""]
+    if configured != loaded:
+        return now.model_id, now.backup_model_id
+    return state["model_id"], state.get("backup_model_id") or ""
 
 
 def _security_level(state: RunState) -> SecurityLevel:
@@ -331,6 +345,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "instructions": context.instructions,
         "model_id": context.model_id,
         "backup_model_id": context.backup_model_id,
+        "configured_models": [context.model_id, context.backup_model_id or ""],
         "security_level": context.security_level,
         "own_security_level": context.own_security_level,
         "tainted": context.tainted,
@@ -416,6 +431,11 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     if reason := limit_reached(deps.limits, steps_used=step.steps_used - given, elapsed_seconds=elapsed):
         raise LimitReached(reason)
 
+    # The bot as it is now: an edit made while it works (name, instructions, models) applies from this step.
+    async with deps.sessionmaker() as db:
+        now = await run_service.bot_now(db, deps.run_id)
+    if now is None:
+        raise RunError("This bot was removed while it worked.")
     tools_of_run = await _toolset(deps)
     found = state.get("found_tools")
     if found is None:  # the run's first call: the tools that match the message that started it
@@ -423,8 +443,8 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         found = _matching_names(first_offer, tools_of_run, _trigger_text(state), limit=tool_search.PRESELECTED)
     offered = _offered(state, tools_of_run, found)
     prompt = build_prompt(
-        bot_name=state["bot_name"],
-        instructions=state["instructions"],
+        bot_name=now.name,
+        instructions=now.instructions,
         memories=state.get("memories", []),
         history=_history_lines(state),
         group=state.get("group", False),
@@ -441,7 +461,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     )
     turns = state.get("turns", [])
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
-    model_id, backup = state["model_id"], state.get("backup_model_id") or ""
+    model_id, backup = _models_now(state, now)
     price = await deps.price_for(model_id)
     remaining_usd = await _check_budget(deps, price, prompt_chars)
     # The reply's id is chosen at the first step, so every streamed piece and the saved message share it.
@@ -507,6 +527,11 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "found_tools": found,
         "model_id": model_id,
         "backup_model_id": backup,
+        "configured_models": [now.model_id, now.backup_model_id],
+        "bot_name": now.name,
+        "instructions": now.instructions,
+        "security_level": now.security_level,
+        "own_security_level": now.own_security_level,
     }
 
 

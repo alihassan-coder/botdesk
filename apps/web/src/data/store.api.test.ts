@@ -506,6 +506,17 @@ describe("chats on the API", () => {
     expect(queuedRunOf(state(), "m5")).toBeUndefined();
   });
 
+  it("a message for another bot than the one working isn't offered Send now: only its own bot could read it", async () => {
+    routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = {
+      status: 200,
+      body: { runs: [apiRun(), apiRun({ id: "r2", botId: "b2", triggerMessageId: "m5", status: "queued", startedAt: null })], lastEventId: 0, replayFrom: 0 },
+    };
+    routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = { status: 200, body: [message("m1", "Hi Scout"), message("m5", "@writer a post")] };
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(state().runs.some((r) => r.id === "r2" && r.queued)).toBe(true));
+    expect(queuedRunOf(state(), "m5")).toBeUndefined();
+  });
+
   it("Send now for a message no longer waiting says why", async () => {
     routes["POST /api/v1/orgs/o1/runs/r2/send-now"] = { status: 409, body: { detail: "This message isn't waiting any more." } };
     await expect(actions.sendQueuedNow("r2")).resolves.toEqual({ ok: false, error: "This message isn't waiting any more." });

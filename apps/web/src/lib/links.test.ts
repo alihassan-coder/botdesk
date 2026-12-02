@@ -45,3 +45,12 @@ describe("splitLinks", () => {
     expect(splitLinks("no links here")).toEqual([{ text: "no links here" }]);
   });
 });
+
+describe("splitLinks on long text", () => {
+  it("stays quick with a very long run of closing brackets", () => {
+    const text = `https://example.com/x${")".repeat(100_000)}`;
+    const started = performance.now();
+    expect(splitLinks(text)[0]).toEqual({ text: "https://example.com/x", href: "https://example.com/x" });
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});

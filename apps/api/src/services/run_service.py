@@ -764,15 +764,29 @@ async def apply_bot_limits(db: AsyncSession, runs: Sequence[Run]) -> None:
 
 NOT_YOURS_TO_SEND = "Only the person who sent a message can send it now."
 NOT_WAITING = "This message isn't waiting any more."
+NOT_ITS_TURN = "The bot it's for isn't working in this chat now: it answers in its turn."
 
 
 async def send_now(db: AsyncSession, run: Run, *, user_id: uuid.UUID) -> None:
     """Send now, for a message that waits its turn (ADR 0022): its run is marked `deliver_now`, so
     the bot working in its chat takes it at its next step (`take_new_messages`) instead of after its
-    task. Only its sender may, and only while it waits; with no bot of its own working, it simply
-    starts in its turn as before. The caller commits."""
+    task. Only its sender may, only while it waits, and only when the bot it's for is the one at
+    work there for them (a bot only takes its own new messages). The caller commits."""
     if run.requester_id != user_id or run.hop != 0:
         raise Forbidden(NOT_YOURS_TO_SEND)
+    at_work = await db.scalar(
+        select(
+            exists().where(
+                Run.thread_id == run.thread_id,
+                Run.bot_id == run.bot_id,
+                Run.requester_id == user_id,
+                Run.id != run.id,
+                Run.status.in_(("running", *PAUSED_STATUSES)),
+            )
+        )
+    )
+    if run.status == "queued" and not at_work:
+        raise Conflict(NOT_ITS_TURN)
     marked = await db.execute(
         update(Run).where(Run.id == run.id, Run.status == "queued").values(deliver_now=True).returning(Run.id)
     )

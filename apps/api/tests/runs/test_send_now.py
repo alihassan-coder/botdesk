@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.models import Run
 from tests.account.test_members import _sign_in, _team
@@ -49,10 +49,17 @@ async def _group_with_a_bot(client: httpx.AsyncClient) -> tuple[str, str]:
     return org, f"{org}/threads/{group.json()['id']}"
 
 
+async def _working(app: FastAPI, run_id: str) -> None:
+    """The run starts (runs don't start on their own here)."""
+    async with app.state.sessionmaker() as db:
+        await db.execute(update(Run).where(Run.id == uuid.UUID(run_id)).values(status="running"))
+        await db.commit()
+
+
 async def test_the_sender_has_a_queued_message_read_now(app_and_client: tuple[FastAPI, httpx.AsyncClient]) -> None:
     app, client = app_and_client
     org, chat = await _group_with_a_bot(client)
-    await _queued(client, chat, "@sam draft the launch post")  # the bot's task
+    await _working(app, await _queued(client, chat, "@sam draft the launch post"))  # the bot's task
     waiting = await _queued(client, chat, "@sam and make it short")
     assert not await _deliver_now(app, waiting)
 
@@ -83,3 +90,22 @@ async def test_a_message_already_being_answered_says_so(client: httpx.AsyncClien
 
     assert response.status_code == 409
     assert response.json()["detail"] == "This message isn't waiting any more."
+
+
+async def test_a_message_for_a_bot_that_isnt_working_waits_its_turn(
+    app_and_client: tuple[FastAPI, httpx.AsyncClient],
+) -> None:
+    """Sam works; the message is for Max. Only the bot it's for can read it at its next step."""
+    app, client = app_and_client
+    org, chat = await _group_with_a_bot(client)
+    max_bot = (await client.post(f"{org}/bots", json={"name": "Max"})).json()
+    added = await client.post(f"{chat}/participants", json={"botIds": [max_bot["id"]]})
+    assert added.status_code in (200, 201), added.text
+    await _working(app, await _queued(client, chat, "@sam draft the launch post"))
+    waiting = await _queued(client, chat, "@max check the numbers")
+
+    response = await client.post(f"{org}/runs/{waiting}/send-now")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "The bot it's for isn't working in this chat now: it answers in its turn."
+    assert not await _deliver_now(app, waiting)

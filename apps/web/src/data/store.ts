@@ -4089,11 +4089,17 @@ export interface QueuedRun {
   sendingNow: boolean;
 }
 
-/** Whether this message waits its turn (ADR 0022): its reply hasn't started while another bot works here. */
+/**
+ * Whether this message waits its turn behind a reply its own bot is writing (ADR 0022), so Send now
+ * can have that bot read it at its next step. A bot only reads its own new messages: one waiting for
+ * another bot isn't offered it (just sent, its bot isn't known yet; the API then says so).
+ */
 export function queuedRunOf(st: Pick<State, "runs">, messageId: string): QueuedRun | undefined {
   const run = st.runs.find((r) => r.triggerMessageId === messageId && r.queued);
   if (!run) return undefined;
-  const working = st.runs.find((r) => r.threadId === run.threadId && r.id !== run.id && !r.queued && r.botId !== undefined);
+  const working = st.runs.find(
+    (r) => r.threadId === run.threadId && r.id !== run.id && !r.queued && r.botId !== undefined && (run.botId ?? r.botId) === r.botId,
+  );
   return working?.botId ? { runId: run.id, botId: working.botId, sendingNow: Boolean(run.sendingNow) } : undefined;
 }
 

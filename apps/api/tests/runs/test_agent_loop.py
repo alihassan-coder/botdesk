@@ -2,6 +2,7 @@
 results stay small enough for any model, free steps don't use the budget, an empty answer gets a nudge,
 and a bot going round in circles is told to change approach."""
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolSpec
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
+from pydantic import BaseModel
 from sqlalchemy import select, update
 
 from src.models import Bot, Run, ToolExecution
@@ -20,6 +22,7 @@ from src.runtime.graph import FREE_STEPS
 from src.runtime.loop_guard import REPEATED
 from src.runtime.tool_pipeline import RESULT_CHARS
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
+from tests.runs.test_handoffs import TeamModel
 from tests.tools.test_on_demand_tools import PlannedModel
 
 CLOCK = "demo__current_time"
@@ -282,3 +285,45 @@ async def test_a_new_model_and_instructions_apply_from_the_next_step(desk: Desk)
     assert models[1:] == ["groq:new-model"]  # the second step asked the new model
     second_prompt = str(desk.model.prompts[1][0].content)
     assert "Always answer in French." in second_prompt
+
+
+class Nth(BaseModel):
+    n: int
+
+
+def _together_plugin(how_many: int) -> PluginManifest:
+    """A read tool that answers only once `how_many` of its calls are running at the same time
+    (one at a time, each gives up after a few seconds): proof the calls ran together."""
+    running: list[int] = []
+    all_in = asyncio.Event()
+
+    async def look(args: Nth, _ctx: ToolContext) -> dict[str, Any]:
+        running.append(args.n)
+        if len(running) == how_many:
+            all_in.set()
+        try:
+            await asyncio.wait_for(all_in.wait(), timeout=3)
+        except TimeoutError:
+            return {"n": args.n, "together": False}
+        return {"n": args.n, "together": True}
+
+    tool = ToolSpec(name="look", title="Look", description="Looks.", args_model=Nth, risk="read", handler=look)
+    return PluginManifest(id="wait", name="Wait", version="1", description="Waits.", tools=(tool,))
+
+
+async def test_reads_asked_for_together_run_at_the_same_time(desk: Desk) -> None:
+    """Three lookups in one answer (the bot's multitasking): they run at once, and their answers
+    reach the model in the order it asked."""
+    desk.app.state.runs.registry.register(_together_plugin(3))
+    switch_on = {"plugins": [{"pluginId": "wait", "enabled": True, "connectionId": None}]}
+    assert (await desk.client.put(f"{desk.org}/bots/{desk.bot_id}/tools", json=switch_on)).status_code == 200
+    team = TeamModel(plans={"Sam": [("", [("wait.look", {"n": 1}), ("wait.look", {"n": 2}), ("wait.look", {"n": 3})])]})
+
+    async def model_for(_org: uuid.UUID, _model: str, _requester: uuid.UUID | None = None) -> BaseChatModel:
+        return team
+
+    desk.app.state.runs.model_for = model_for
+    run = await desk.run("Look three times")
+    assert run.status == "succeeded"
+    answers = [str(m.content) for m in team.prompts["Sam"][-1] if isinstance(m, ToolMessage)]
+    assert answers == [f'{{"n": {n}, "together": true}}' for n in (1, 2, 3)]

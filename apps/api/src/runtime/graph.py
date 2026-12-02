@@ -18,6 +18,7 @@ resumes, `approval_gate` starts again from its first line, which is why it does 
 pause. Side effects happen only in `execute_tool`, after the decision is saved.
 """
 
+import asyncio
 import json
 import logging
 import math
@@ -218,6 +219,8 @@ class RunState(TypedDict, total=False):
     # The bot's [model, backup] as last read (missing in older checkpoints): when they change mid-run,
     # the next step takes them; while they don't, a backup that took over keeps the run.
     configured_models: list[str]
+    # Whether `run_reads` ran the step's next calls together (else they go one at a time). Transient.
+    read_together: bool
 
 
 @dataclass(frozen=True)
@@ -803,13 +806,25 @@ async def _stream_reply(
     return cast(AIMessage, message_chunk_to_message(streamed.answer))
 
 
-def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call"] | None:
+def _next_call(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads"] | None:
     """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
-    (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have)."""
+    (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have). Two or more
+    tool calls in a row go to `run_reads` first, which runs the reads among them at the same time."""
     pending = state.get("pending_calls")
     if not pending:
         return None
-    name = pending[0]["name"]
+    route = _route_of(pending[0], state)
+    if route == "prepare_call" and len(pending) > 1 and _route_of(pending[1], state) == "prepare_call":
+        return "run_reads"
+    return route
+
+
+def _route_of(
+    call: dict[str, Any], state: RunState
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call"]:
+    name = call["name"]
     if name == tool_search.FIND_TOOLS:
         return "find_tools"
     if name == READ_SKILL and state.get("skills"):
@@ -821,7 +836,7 @@ def _next_call(state: RunState) -> Literal["find_tools", "read_skill", "update_p
 
 def after_model(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "call_model", "save_reply"]:
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "save_reply"]:
     return _next_call(state) or ("call_model" if state.get("answer_again") else "save_reply")
 
 
@@ -926,6 +941,69 @@ async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "refusal": execution.error,
     }
     return {"pending_calls": rest, "call": call}
+
+
+async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
+    """Multitasking: the reads the model asked for together (two or more, first in the step's calls)
+    run at the same time, through the same pipeline as one call (validated, decided, recorded, run at
+    most once), and their answers reach the model in the order it asked. Only calls that run without
+    asking and only read: anything that asks, writes or sends goes one at a time (`prepare_call`).
+    Fewer than two such calls: nothing happens here (`read_together` false) and they go one at a time."""
+    deps = runtime.context
+    tainted = state.get("tainted", False)
+    tools = await _toolset(deps)
+    reads: list[tuple[dict[str, Any], tool_pipeline.PreparedCall]] = []
+    async with deps.sessionmaker() as db:
+        level, capped = await _level_now(state, deps, db)
+        for pending in state["pending_calls"]:
+            if _route_of(pending, state) != "prepare_call":
+                break
+            request = ToolCallRequest(id=pending["id"], name=pending["name"], args=dict(pending.get("args") or {}))
+            prepared = tool_pipeline.prepare(
+                tools, request, level=level, tainted=tainted, connections=tools.connections, capped_by_ceiling=capped
+            )
+            if prepared.decision != "auto" or prepared.risk != "read" or prepared.tool_name == HANDOFF_TOOL:
+                break
+            reads.append((pending, prepared))
+        if len(reads) < 2:
+            return {"read_together": False}
+        recorded = [
+            await tool_pipeline.record(
+                db, deps.run_ref, prepared, tainted=tainted, approval_expiry=deps.approval_expiry
+            )
+            for _, prepared in reads
+        ]
+        await db.commit()
+    run_deps = _execute_deps(deps, tools)
+    outcomes = await asyncio.gather(
+        *(tool_pipeline.execute(run_deps, each.execution.id) for each in recorded), return_exceptions=True
+    )
+    for outcome in outcomes:  # every call has finished (or stopped) before one's error ends the step
+        if isinstance(outcome, BaseException):
+            raise outcome
+    turns = state.get("turns", [])
+    failures = state.get("failures_in_a_row", 0)
+    for (pending, _), each, outcome in zip(reads, recorded, outcomes, strict=True):
+        assert not isinstance(outcome, BaseException)
+        failures = loop_guard.failures_in_a_row(failures, failed=outcome.failed)
+        text = outcome.text
+        if note := loop_guard.steering_note(turns, pending["id"], failures):
+            text = f"{text}\n\n{note}"
+        answer = ToolMessage(content=text, tool_call_id=pending["id"], name=each.execution.tool_name)
+        turns = [*turns, message_to_dict(answer)]
+    return {
+        "pending_calls": state["pending_calls"][len(reads) :],
+        "turns": turns,
+        "failures_in_a_row": failures,
+        "tainted": tainted or any(not isinstance(o, BaseException) and o.tainted for o in outcomes),
+        "read_together": True,
+    }
+
+
+def after_reads(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+    return after_call(state) if state.get("read_together") else "prepare_call"
 
 
 def after_prepare(state: RunState) -> Literal["hand_off", "execute_tool", "approval_gate", "finish_call"]:
@@ -1048,23 +1126,24 @@ def handoff_result(task: Task) -> dict[str, Any]:
     }
 
 
+def _execute_deps(deps: RunDeps, tools: toolset.Toolset) -> tool_pipeline.ExecuteDeps:
+    return tool_pipeline.ExecuteDeps(
+        sessionmaker=deps.sessionmaker,
+        tools=tools,
+        reporter=deps.reporter,
+        run=deps.run_ref,
+        timeout_seconds=deps.tool_timeout_seconds,
+        access=deps.tool_access,
+        connection_ids=tools.connection_ids,
+    )
+
+
 async def execute_tool(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     """Run the tool, at most once (the `tool_executions` record makes sure)."""
     deps = runtime.context
     call = state["call"]
     tools = await _toolset(deps)
-    outcome = await tool_pipeline.execute(
-        tool_pipeline.ExecuteDeps(
-            sessionmaker=deps.sessionmaker,
-            tools=tools,
-            reporter=deps.reporter,
-            run=deps.run_ref,
-            timeout_seconds=deps.tool_timeout_seconds,
-            access=deps.tool_access,
-            connection_ids=tools.connection_ids,
-        ),
-        uuid.UUID(call["executionId"]),
-    )
+    outcome = await tool_pipeline.execute(_execute_deps(deps, tools), uuid.UUID(call["executionId"]))
     update: RunState = {"call": {**call, "result": outcome.text, "failed": outcome.failed}}
     if outcome.tainted:
         update["tainted"] = True
@@ -1095,7 +1174,7 @@ def finish_call(state: RunState) -> RunState:
 
 def after_call(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "save_progress", "call_model"]:
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
     if next_call := _next_call(state):
         return next_call
     return "save_progress" if state.get("handoff_task_ids") else "call_model"
@@ -1199,6 +1278,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("find_tools", find_tools)  # on-demand tools (ADR 0024)
     graph.add_node("read_skill", read_skill)  # skills (ADR 0025)
     graph.add_node("update_plan", update_plan)  # visible plans
+    graph.add_node("run_reads", run_reads)  # reads asked for together run at the same time
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_edge("recall", "call_model")
@@ -1214,6 +1294,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_conditional_edges("find_tools", after_call)
     graph.add_conditional_edges("read_skill", after_call)
     graph.add_conditional_edges("update_plan", after_call)
+    graph.add_conditional_edges("run_reads", after_reads)
     graph.add_edge("save_reply", "remember")
     graph.add_edge("remember", END)
     return graph.compile(checkpointer=checkpointer)

@@ -80,7 +80,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
 - [x] A real-model evaluation suite (`apps/api/evals`): 14 real tasks judged by what the bot did, with a pass rate to compare; run before releases with a key
 - [ ] Later runs see a digest of the tool work earlier runs did in the chat
-- [ ] Read-only lookups in one step run at the same time
+- [x] Read-only lookups in one step run at the same time (`run_reads`)
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count
 - [ ] Files: edit part of a file and search across files
 - [ ] Prompt order for caching (stable parts first) and caching on providers that support it

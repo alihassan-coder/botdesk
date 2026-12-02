@@ -40,6 +40,12 @@ class PlatformAccess(Protocol):
     async def set_security_level(self, ctx: ToolContext, *, handle: str, level: str) -> ToolResult: ...
     async def set_budget(self, ctx: ToolContext, *, handle: str, monthly_usd: int) -> ToolResult: ...
     async def switch_tool(self, ctx: ToolContext, *, handle: str, tool: str, on: bool) -> ToolResult: ...
+    async def create_routine(
+        self, ctx: ToolContext, *, handle: str, name: str, instructions: str, cron: str, timezone: str
+    ) -> ToolResult: ...
+    async def set_routine(self, ctx: ToolContext, *, name: str, enabled: bool) -> ToolResult: ...
+    async def delete_routine(self, ctx: ToolContext, *, name: str) -> ToolResult: ...
+    async def delete_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult: ...
 
 
 class BotArgs(BaseModel):
@@ -88,6 +94,20 @@ class ToolSwitchArgs(BaseModel):
     )
 
 
+class RoutineArgs(BaseModel):
+    handle: str = Field(min_length=1, max_length=60, description="The bot that does it. " + _HANDLE)
+    name: str = Field(min_length=1, max_length=120, description="Its name, like Morning plan.")
+    instructions: str = Field(min_length=1, max_length=20000, description="What the bot should do each time.")
+    cron: str = Field(
+        min_length=1, max_length=120, description="When, as 5 cron fields: minute hour day month weekday (0 9 * * 1-5)."
+    )
+    timezone: str = Field(default="UTC", max_length=64, description="An IANA time zone, like Asia/Karachi.")
+
+
+class RoutineNameArgs(BaseModel):
+    name: str = Field(min_length=1, max_length=120, description="The routine's name, as get_bot lists it.")
+
+
 def _handle(raw: str) -> str:
     return raw.strip().lstrip("@").lower()
 
@@ -100,6 +120,7 @@ class _Unavailable:
 
     list_bots = get_bot = list_approvals = usage = _refuse
     create_bot = edit_bot = set_security_level = set_budget = switch_tool = _refuse
+    create_routine = set_routine = delete_routine = delete_bot = _refuse
 
 
 def manifest(access: PlatformAccess | None = None) -> PluginManifest:
@@ -137,6 +158,28 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
 
     async def switch_tool_off(args: ToolSwitchArgs, ctx: ToolContext) -> ToolResult:
         return await platform.switch_tool(ctx, handle=_handle(args.handle), tool=args.tool, on=False)
+
+    async def create_routine(args: RoutineArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.create_routine(
+            ctx,
+            handle=_handle(args.handle),
+            name=args.name,
+            instructions=args.instructions,
+            cron=args.cron,
+            timezone=args.timezone,
+        )
+
+    async def pause_routine(args: RoutineNameArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.set_routine(ctx, name=args.name, enabled=False)
+
+    async def resume_routine(args: RoutineNameArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.set_routine(ctx, name=args.name, enabled=True)
+
+    async def delete_routine(args: RoutineNameArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.delete_routine(ctx, name=args.name)
+
+    async def delete_bot(args: BotArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.delete_bot(ctx, handle=_handle(args.handle))
 
     async def list_approvals(_args: NoArgs, ctx: ToolContext) -> ToolResult:
         return await platform.list_approvals(ctx)
@@ -222,6 +265,35 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 idempotent=True,
                 summarize=lambda args: f"Switch {args.tool} off for @{_handle(args.handle)}",
             ),
+            ToolSpec(
+                name="create_routine",
+                title="Create a routine",
+                description="Have a bot do something on a schedule (a cron), in a time zone.",
+                args_model=RoutineArgs,
+                risk="write-external",
+                handler=create_routine,
+                summarize=lambda args: f"Create the routine {args.name} for @{_handle(args.handle)}",
+            ),
+            ToolSpec(
+                name="pause_routine",
+                title="Pause a routine",
+                description="Stop a routine from running until it's resumed.",
+                args_model=RoutineNameArgs,
+                risk="write-external",
+                handler=pause_routine,
+                idempotent=True,
+                summarize=lambda args: f"Pause the routine {args.name}",
+            ),
+            ToolSpec(
+                name="resume_routine",
+                title="Resume a routine",
+                description="Let a paused routine run on its schedule again.",
+                args_model=RoutineNameArgs,
+                risk="write-external",
+                handler=resume_routine,
+                idempotent=True,
+                summarize=lambda args: f"Resume the routine {args.name}",
+            ),
             # Giving power and spending (ADR 0029 §3): always ask a person, at every level.
             ToolSpec(
                 name="set_security_level",
@@ -252,6 +324,27 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=switch_tool_on,
                 idempotent=True,
                 summarize=lambda args: f"Switch {args.tool} on for @{_handle(args.handle)}",
+            ),
+            # Removing (ADR 0029 §3): always asks.
+            ToolSpec(
+                name="delete_routine",
+                title="Delete a routine",
+                description="Delete a routine for good. A person always approves this.",
+                args_model=RoutineNameArgs,
+                risk="destructive",
+                handler=delete_routine,
+                idempotent=True,
+                summarize=lambda args: f"Delete the routine {args.name}",
+            ),
+            ToolSpec(
+                name="delete_bot",
+                title="Delete a bot",
+                description="Remove a bot, its chats' work and its files, for good. A person always approves this.",
+                args_model=BotArgs,
+                risk="destructive",
+                handler=delete_bot,
+                idempotent=True,
+                summarize=lambda args: f"Delete the bot @{_handle(args.handle)}",
             ),
         ),
     )

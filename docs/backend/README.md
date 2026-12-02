@@ -644,9 +644,10 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **`platform`**, a core plugin shown as "BotDesk": off for every new bot (`OPT_IN_PLUGIN_IDS`); the Marketplace's **Manager** template has it on, and anyone who may edit a bot can switch it on.
 - **As the person who asked.** `api/platform_tools.py` (`PlatformTools`, the plugin's `PlatformAccess`) finds the run's requester and their role, and calls the same controllers as the web's routes, so the bot can do for someone what they could do in the app, and no more. A run with no requester is refused.
 - **Reading (`read`):** `platform.list_bots`, `platform.get_bot` (settings, instructions, tools on and off, routines), `platform.list_approvals` (what waits, never decided by a bot), `platform.usage` (spend over the last days and per bot this month).
-- **Changing the team (`write-external`: asks under Ask before acting):** `platform.create_bot` (never freer than Ask before acting, or the organization's stricter default), `platform.edit_bot` (name, role, instructions, model), `platform.switch_tool_off`.
+- **Changing the team (`write-external`: asks under Ask before acting):** `platform.create_bot` (never freer than Ask before acting, or the organization's stricter default), `platform.edit_bot` (name, role, instructions, model), `platform.switch_tool_off`, `platform.create_routine`, `platform.pause_routine`, `platform.resume_routine` (a routine is found by its name).
 - **Giving power or spending (always ask):** `platform.set_security_level` and `platform.switch_tool_on` (`credential`), `platform.set_budget` (`spend`).
-- **Never itself:** a change to the bot that's asking is refused (`CANT_CHANGE_ITSELF`). Routines and deletes come next.
+- **Removing (`destructive`: always asks):** `platform.delete_routine`, `platform.delete_bot` (through the web's own delete: its handoffs end, its runs stop, its files and computer go).
+- **Never itself:** a change to the bot that's asking is refused (`CANT_CHANGE_ITSELF`), even once approved.
 - Tests: `tests/tools/test_platform_tools.py`.
 
 ### Webhook triggers (ADR 0027)

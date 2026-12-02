@@ -158,7 +158,7 @@ class RunManager:
             files_access=files_access,
             browser_access=browser_access,
             computer_access=computer_access,
-            platform_access=PlatformTools(sessionmaker, lambda: self),
+            platform_access=PlatformTools(sessionmaker, lambda: self, vault),
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.

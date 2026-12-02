@@ -204,3 +204,39 @@ async def test_switching_a_tool_off_follows_the_level_and_on_always_asks(team: T
     assert (await team.tools_of(writer["id"]))["files"] is False  # off without asking
     assert await _approve_all(team) == ["Switch files on for @writer"]
     assert (await team.tools_of(writer["id"]))["files"] is True
+
+
+async def test_routines_made_paused_and_deleted_each_ask_as_their_risk_says(team: Team) -> None:
+    manager = await _manager(team)
+    await _autonomous(team, manager)
+    await team.client.post(f"{team.org}/bots", json={"name": "Writer"})
+    morning = {"handle": "writer", "name": "Morning plan", "instructions": "Plan the day.", "cron": "0 9 * * 1-5"}
+    team.model.plan = [
+        ("platform__create_routine", {**morning, "timezone": "Asia/Karachi"}),
+        ("platform__pause_routine", {"name": "morning plan"}),
+        ("platform__delete_routine", {"name": "Morning plan"}),
+    ]
+
+    created, paused, *_ = await team.ask(manager, "Give Writer a morning plan, pause it, then delete it")
+
+    assert created["created"]["name"] == "Morning plan" and paused == {
+        "routine": "Morning plan",
+        "enabled": False,
+        "nextRunAt": None,
+    }
+    assert await _approve_all(team) == ["Delete the routine Morning plan"]  # only removing asks
+    assert (await team.client.get(f"{team.org}/routines")).json() == []
+
+
+async def test_deleting_a_bot_always_asks_and_never_itself(team: Team) -> None:
+    manager = await _manager(team)
+    await _autonomous(team, manager)
+    await team.client.post(f"{team.org}/bots", json={"name": "Writer"})
+    team.model.plan = [("platform__delete_bot", {"handle": "manager"}), ("platform__delete_bot", {"handle": "writer"})]
+
+    await team.ask(manager, "Delete yourself, and Writer")
+    # Deleting always asks; even approved, a bot never deletes itself.
+    assert await _approve_all(team) == ["Delete the bot @manager", "Delete the bot @writer"]
+    refused, deleted = [str(m.content) for m in team.model.prompts[-1] if isinstance(m, ToolMessage)]
+    assert "You can't change yourself" in refused and '"deleted": "Writer"' in deleted
+    assert {bot["handle"] for bot in (await team.client.get(f"{team.org}/bots")).json()} == {"manager"}

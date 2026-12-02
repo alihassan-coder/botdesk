@@ -20,7 +20,9 @@ from src.models.bot import SecurityLevel
 from src.runtime.policy import strictest_level
 from src.schemas.bot import BotIn, BotOut, BotUpdate
 from src.schemas.bot_tool import BotToolChange, BotToolsIn
+from src.schemas.routine import RoutineIn, RoutineOut, RoutineUpdate
 from src.services import organization_service
+from src.services.credential_vault import CredentialVault
 
 if TYPE_CHECKING:
     from src.runtime.runner import RunManager
@@ -35,9 +37,15 @@ class ToolFailed(Exception):
 
 
 class PlatformTools:
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], runs: Callable[[], "RunManager"]) -> None:
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        runs: Callable[[], "RunManager"],
+        vault: CredentialVault,
+    ) -> None:
         self._sessionmaker = sessionmaker
         self._runs = runs  # the run manager, which builds this before it exists
+        self._vault = vault  # deleting a bot deletes its cloud computer at Orgo, with the organization's key
 
     async def list_bots(self, ctx: ToolContext) -> ToolResult:
         async with self._sessionmaker() as db:
@@ -49,9 +57,7 @@ class PlatformTools:
         runs = self._runs()
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
-            bot = next((b for b in await bot_controller.list_bots(db, access) if b.handle == handle), None)
-            if bot is None:
-                raise ToolFailed(f"There's no bot called @{handle}. platform.list_bots lists them.")
+            bot = await self._bot(db, access, handle)
             tools = await bot_controller.get_tools(db, access, bot.id, runs.registry, runs.mcp)
             routines = await routine_controller.list_routines(db, access, bot.id)
         return {
@@ -147,6 +153,62 @@ class PlatformTools:
             await bot_controller.set_tools(db, access, bot.id, BotToolsIn(plugins=[change]), runs.registry, runs.mcp)
         return {"bot": bot.name, "app": plugin.name, "on": on}
 
+    async def create_routine(
+        self, ctx: ToolContext, *, handle: str, name: str, instructions: str, cron: str, timezone: str
+    ) -> ToolResult:
+        runs = self._runs()
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            bot = await self._bot(db, access, handle)
+            body = RoutineIn(bot_id=bot.id, name=name, instructions=instructions, cron=cron, timezone=timezone)
+            routine = await routine_controller.create_routine(db, access, runs, body)
+        return {
+            "created": {
+                "name": routine.name,
+                "bot": bot.name,
+                "cron": routine.cron,
+                "nextRunAt": _iso(routine.next_run_at),
+            }
+        }
+
+    async def set_routine(self, ctx: ToolContext, *, name: str, enabled: bool) -> ToolResult:
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            routine = await self._routine(db, access, name)
+            updated = await routine_controller.update_routine(db, access, routine.id, RoutineUpdate(enabled=enabled))
+        return {"routine": updated.name, "enabled": updated.enabled, "nextRunAt": _iso(updated.next_run_at)}
+
+    async def delete_routine(self, ctx: ToolContext, *, name: str) -> ToolResult:
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            routine = await self._routine(db, access, name)
+            await routine_controller.delete_routine(db, access, routine.id)
+        return {"deleted": routine.name}
+
+    async def delete_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult:
+        runs = self._runs()
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            bot = await self._someone_else(db, access, ctx, handle)
+            await bot_controller.delete_bot(db, access, runs, bot.id, settings=runs.settings, vault=self._vault)
+        return {"deleted": bot.name}
+
+    async def _routine(self, db: AsyncSession, access: Access, name: str) -> RoutineOut:
+        routines = await routine_controller.list_routines(db, access, None)
+        matching = [r for r in routines if r.name.strip().lower() == name.strip().lower()]
+        if not matching:
+            names = ", ".join(r.name for r in routines) or "none"
+            raise ToolFailed(f"There's no routine called {name}. The routines: {names}.")
+        if len(matching) > 1:
+            raise ToolFailed(f"{len(matching)} routines are called {name}: rename one in Routines first.")
+        return matching[0]
+
+    async def _bot(self, db: AsyncSession, access: Access, handle: str) -> BotOut:
+        bot = next((b for b in await bot_controller.list_bots(db, access) if b.handle == handle), None)
+        if bot is None:
+            raise ToolFailed(f"There's no bot called @{handle}. platform.list_bots lists them.")
+        return bot
+
     async def _update(self, ctx: ToolContext, handle: str, body: BotUpdate) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:
@@ -157,9 +219,7 @@ class PlatformTools:
 
     async def _someone_else(self, db: AsyncSession, access: Access, ctx: ToolContext, handle: str) -> BotOut:
         """The bot with this handle, unless it's the one asking: a bot never changes itself (ADR 0029 §4)."""
-        bot = next((b for b in await bot_controller.list_bots(db, access) if b.handle == handle), None)
-        if bot is None:
-            raise ToolFailed(f"There's no bot called @{handle}. platform.list_bots lists them.")
+        bot = await self._bot(db, access, handle)
         if bot.id == ctx.bot_id:
             raise ToolFailed(CANT_CHANGE_ITSELF)
         return bot

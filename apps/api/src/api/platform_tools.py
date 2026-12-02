@@ -6,15 +6,19 @@ someone exactly what they could do themselves, and no more. A run with no person
 these tools. Answers are kept short: what a bot needs to report or decide, not every field.
 """
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, cast
+import functools
+import logging
+from collections.abc import Callable, Coroutine
+from typing import TYPE_CHECKING, Any, Concatenate, cast
 
-from botdesk_plugin_sdk import ToolContext, ToolResult
+from botdesk_plugin_sdk import NotDone, ToolContext, ToolResult
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.api.deps import Access
 from src.controllers import approval_controller, bot_controller, routine_controller, usage_controller
+from src.core.errors import AppError
 from src.models import Run, User
 from src.models.bot import SecurityLevel
 from src.runtime.policy import strictest_level
@@ -27,13 +31,43 @@ from src.services.credential_vault import CredentialVault
 if TYPE_CHECKING:
     from src.runtime.runner import RunManager
 
+logger = logging.getLogger(__name__)
+
 NO_PERSON = "These tools act for the person who asked, and no person asked for this task."
 CANT_CHANGE_ITSELF = "You can't change yourself: ask the person to change your settings in BotDesk."
 _BOT_FIELDS = ("name", "handle", "role", "model_id", "security_level", "status", "monthly_budget_usd")
 
 
-class ToolFailed(Exception):
-    """A message for the bot ("There's no bot called @x.")."""
+class ToolFailed(NotDone):
+    """A message for the bot ("There's no bot called @x."): it stopped before changing anything, so the
+    call is failed and the bot may try again (never "may have been done")."""
+
+
+def _plain_errors[**P](
+    method: Callable[Concatenate["PlatformTools", ToolContext, P], Coroutine[Any, Any, ToolResult]],
+) -> Callable[Concatenate["PlatformTools", ToolContext, P], Coroutine[Any, Any, ToolResult]]:
+    """What reaches the bot when a tool can't: the app's own refusals as they are ("Only owners and
+    admins can do that."), arguments that don't fit in a line, and anything unexpected as one plain
+    sentence (logged), never the internals. Refusals come before anything is saved (`NotDone`)."""
+
+    @functools.wraps(method)
+    async def plain(self: "PlatformTools", ctx: ToolContext, /, *args: P.args, **kwargs: P.kwargs) -> ToolResult:
+        try:
+            return await method(self, ctx, *args, **kwargs)
+        except ToolFailed:
+            raise
+        except AppError as refused:  # the app's own checks refuse before anything is saved
+            raise ToolFailed(refused.message) from None
+        except ValidationError as invalid:
+            first = invalid.errors()[0]
+            where = ".".join(str(part) for part in first["loc"]) or "it"
+            raise ToolFailed(f"That doesn't fit ({where}: {first['msg']}).") from None
+        except Exception:
+            # Unexpected: it may have got partway, so not `NotDone`: the run asks a person to check.
+            logger.exception("BotDesk tool %s failed in run %s", method.__name__, ctx.run_id)
+            raise RuntimeError("BotDesk couldn't finish that. Check in BotDesk before trying again.") from None
+
+    return plain
 
 
 class PlatformTools:
@@ -47,12 +81,14 @@ class PlatformTools:
         self._runs = runs  # the run manager, which builds this before it exists
         self._vault = vault  # deleting a bot deletes its cloud computer at Orgo, with the organization's key
 
+    @_plain_errors
     async def list_bots(self, ctx: ToolContext) -> ToolResult:
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
             bots = await bot_controller.list_bots(db, access)
         return {"bots": [_short(bot.model_dump(mode="json", include=set(_BOT_FIELDS))) for bot in bots]}
 
+    @_plain_errors
     async def get_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:
@@ -78,6 +114,7 @@ class PlatformTools:
             ],
         }
 
+    @_plain_errors
     async def list_approvals(self, ctx: ToolContext) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:
@@ -93,6 +130,7 @@ class PlatformTools:
             ]
         }
 
+    @_plain_errors
     async def usage(self, ctx: ToolContext, *, days: int) -> ToolResult:
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
@@ -109,6 +147,7 @@ class PlatformTools:
 
     # Changing the team (ADR 0029 §3). The tool's risk class has had a person approve it where it must.
 
+    @_plain_errors
     async def create_bot(self, ctx: ToolContext, *, name: str, role: str, instructions: str, model: str) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:
@@ -119,6 +158,7 @@ class PlatformTools:
             bot = await bot_controller.create_bot(db, access, body, runs.settings, runs.registry)
         return {"created": _short(bot.model_dump(mode="json", include=set(_BOT_FIELDS)))}
 
+    @_plain_errors
     async def edit_bot(
         self,
         ctx: ToolContext,
@@ -132,12 +172,15 @@ class PlatformTools:
         body = BotUpdate(name=name, role=role, instructions=instructions, model_id=model)
         return await self._update(ctx, handle, body)
 
+    @_plain_errors
     async def set_security_level(self, ctx: ToolContext, *, handle: str, level: str) -> ToolResult:
         return await self._update(ctx, handle, BotUpdate(security_level=cast("SecurityLevel", level)))
 
+    @_plain_errors
     async def set_budget(self, ctx: ToolContext, *, handle: str, monthly_usd: int) -> ToolResult:
         return await self._update(ctx, handle, BotUpdate(monthly_budget_usd=monthly_usd))
 
+    @_plain_errors
     async def switch_tool(self, ctx: ToolContext, *, handle: str, tool: str, on: bool) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:
@@ -153,13 +196,14 @@ class PlatformTools:
             await bot_controller.set_tools(db, access, bot.id, BotToolsIn(plugins=[change]), runs.registry, runs.mcp)
         return {"bot": bot.name, "app": plugin.name, "on": on}
 
+    @_plain_errors
     async def create_routine(
         self, ctx: ToolContext, *, handle: str, name: str, instructions: str, cron: str, timezone: str
     ) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
-            bot = await self._bot(db, access, handle)
+            bot = await self._someone_else(db, access, ctx, handle)  # never a schedule for itself
             body = RoutineIn(bot_id=bot.id, name=name, instructions=instructions, cron=cron, timezone=timezone)
             routine = await routine_controller.create_routine(db, access, runs, body)
         return {
@@ -171,6 +215,7 @@ class PlatformTools:
             }
         }
 
+    @_plain_errors
     async def set_routine(self, ctx: ToolContext, *, name: str, enabled: bool) -> ToolResult:
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
@@ -178,6 +223,7 @@ class PlatformTools:
             updated = await routine_controller.update_routine(db, access, routine.id, RoutineUpdate(enabled=enabled))
         return {"routine": updated.name, "enabled": updated.enabled, "nextRunAt": _iso(updated.next_run_at)}
 
+    @_plain_errors
     async def delete_routine(self, ctx: ToolContext, *, name: str) -> ToolResult:
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
@@ -185,6 +231,7 @@ class PlatformTools:
             await routine_controller.delete_routine(db, access, routine.id)
         return {"deleted": routine.name}
 
+    @_plain_errors
     async def delete_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult:
         runs = self._runs()
         async with self._sessionmaker() as db:

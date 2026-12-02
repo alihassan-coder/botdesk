@@ -20,6 +20,7 @@ from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Approval, Bot, Connection, Membership, Run, ThreadParticipant, ToolExecution, User
 from src.models.approval import ApprovalStatus
+from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
 from src.schemas.approval import AlwaysAllowOffer, ApprovalOut, Decider, PreviewLine, RememberIn
@@ -31,6 +32,7 @@ ALREADY_DECIDED = "This approval was already decided."
 EXPIRED = "This approval expired, so the bot didn't do it."
 NOT_FOUND = "This approval doesn't exist."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
+NOT_YOUR_REQUEST = "Only the person who asked the Manager can decide what it does for them."
 TOOL_GONE = "This tool isn't available any more."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 # What the paused run is told when it carries on (the model reads these).
@@ -157,6 +159,7 @@ async def decide(
     allow (ADR 0026); the rule is checked before anything is decided and saved with the decision."""
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     await require_may_decide(db, approval.connection_id, user.id)
+    await _require_asker_for_platform(db, approval, registry, user.id)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
@@ -192,6 +195,19 @@ async def decide(
     if remember is not None:
         await approval_rule_service.save(db, approval, command_prefix=command_prefix, user_id=user.id)
     return Decided(view=await view_by_id(db, approval.id), expired=False)
+
+
+async def _require_asker_for_platform(
+    db: AsyncSession, approval: Approval, registry: ToolRegistry, user_id: uuid.UUID
+) -> None:
+    """The Manager's BotDesk tools act with the rights of the person who asked (ADR 0029): only they
+    decide them, so nobody else in the chat can approve an action that would run with their rights."""
+    tool = registry.get(approval.tool_name)
+    if tool is None or tool.plugin_id != PLATFORM_PLUGIN_ID:
+        return
+    asker = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
+    if asker != user_id:
+        raise Forbidden(NOT_YOUR_REQUEST)
 
 
 async def require_may_decide(db: AsyncSession, connection_id: uuid.UUID | None, user_id: uuid.UUID) -> None:

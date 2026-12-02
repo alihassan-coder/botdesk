@@ -20,12 +20,12 @@ class PlatformAccess(Protocol):
     """What the tools do, provided by the app. Each method raises an exception whose message is for
     the bot when it can't (no such bot, not allowed)."""
 
-    async def list_bots(self, ctx: ToolContext) -> ToolResult: ...
-    async def get_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult: ...
-    async def list_approvals(self, ctx: ToolContext) -> ToolResult: ...
-    async def usage(self, ctx: ToolContext, *, days: int) -> ToolResult: ...
+    async def list_bots(self, ctx: ToolContext, /) -> ToolResult: ...
+    async def get_bot(self, ctx: ToolContext, /, *, handle: str) -> ToolResult: ...
+    async def list_approvals(self, ctx: ToolContext, /) -> ToolResult: ...
+    async def usage(self, ctx: ToolContext, /, *, days: int) -> ToolResult: ...
     async def create_bot(
-        self, ctx: ToolContext, *, name: str, role: str, instructions: str, model: str
+        self, ctx: ToolContext, /, *, name: str, role: str, instructions: str, model: str
     ) -> ToolResult: ...
     async def edit_bot(
         self,
@@ -37,15 +37,15 @@ class PlatformAccess(Protocol):
         instructions: str | None,
         model: str | None,
     ) -> ToolResult: ...
-    async def set_security_level(self, ctx: ToolContext, *, handle: str, level: str) -> ToolResult: ...
-    async def set_budget(self, ctx: ToolContext, *, handle: str, monthly_usd: int) -> ToolResult: ...
-    async def switch_tool(self, ctx: ToolContext, *, handle: str, tool: str, on: bool) -> ToolResult: ...
+    async def set_security_level(self, ctx: ToolContext, /, *, handle: str, level: str) -> ToolResult: ...
+    async def set_budget(self, ctx: ToolContext, /, *, handle: str, monthly_usd: int) -> ToolResult: ...
+    async def switch_tool(self, ctx: ToolContext, /, *, handle: str, tool: str, on: bool) -> ToolResult: ...
     async def create_routine(
-        self, ctx: ToolContext, *, handle: str, name: str, instructions: str, cron: str, timezone: str
+        self, ctx: ToolContext, /, *, handle: str, name: str, instructions: str, cron: str, timezone: str
     ) -> ToolResult: ...
-    async def set_routine(self, ctx: ToolContext, *, name: str, enabled: bool) -> ToolResult: ...
-    async def delete_routine(self, ctx: ToolContext, *, name: str) -> ToolResult: ...
-    async def delete_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult: ...
+    async def set_routine(self, ctx: ToolContext, /, *, name: str, enabled: bool) -> ToolResult: ...
+    async def delete_routine(self, ctx: ToolContext, /, *, name: str) -> ToolResult: ...
+    async def delete_bot(self, ctx: ToolContext, /, *, handle: str) -> ToolResult: ...
 
 
 class BotArgs(BaseModel):
@@ -232,7 +232,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=usage,
                 idempotent=True,
             ),
-            # Changing the team (ADR 0029 §3): asks under Ask before acting.
+            # Changing the team (ADR 0029 §3): asks under Ask before acting; editing a bot and giving it a
+            # routine always ask, since they steer what another bot does with its own tools.
             ToolSpec(
                 name="create_bot",
                 title="Create a bot",
@@ -248,9 +249,12 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
             ToolSpec(
                 name="edit_bot",
                 title="Edit a bot",
-                description="Change a bot's name, role, instructions or model. Leave out what stays the same.",
+                description=(
+                    "Change a bot's name, role, instructions or model. Leave out what stays the same. A person always "
+                    "approves this: new instructions can steer what that bot does with its tools."
+                ),
                 args_model=EditBotArgs,
-                risk="write-external",
+                risk="credential",
                 handler=edit_bot,
                 idempotent=True,
                 summarize=lambda args: f"Edit @{_handle(args.handle)}",
@@ -268,9 +272,12 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
             ToolSpec(
                 name="create_routine",
                 title="Create a routine",
-                description="Have a bot do something on a schedule (a cron), in a time zone.",
+                description=(
+                    "Have another bot do something on a schedule (a cron), in a time zone. A person always approves "
+                    "this: the bot will act on its own, for the person who asked, each time."
+                ),
                 args_model=RoutineArgs,
-                risk="write-external",
+                risk="credential",
                 handler=create_routine,
                 summarize=lambda args: f"Create the routine {args.name} for @{_handle(args.handle)}",
             ),

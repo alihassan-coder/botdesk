@@ -27,6 +27,7 @@ from typing import Any
 
 from botdesk_plugin_sdk import RiskClass
 
+from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime.policy import effective_risk
 
@@ -63,6 +64,7 @@ NEVER: Mapping[RiskClass, str] = {
     "spend": "Actions that spend money can't be always allowed. Approve each one.",
 }
 ONLY_WHEN_TAINTED = "This asks only because the bot read outside content, and that can't be always allowed."
+ACTS_FOR_SOMEONE = "The Manager acts with your rights, so what it does can't be always allowed. Approve each one."
 CHAINED = "Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."
 NEEDS_WORDS = "Say which commands to always allow: the words they start with, like npm test."
 NOT_A_COMMAND = "Only commands are always allowed by the words they start with."
@@ -149,7 +151,7 @@ def _still_asks_when_tainted(tool: RegisteredTool) -> bool:
 
 def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
     """What a card for this call may offer to always allow, or None when no rule could cover it."""
-    if tool.spec.risk not in RULE_RISKS:
+    if tool.spec.risk not in RULE_RISKS or tool.plugin_id == PLATFORM_PLUGIN_ID:
         return None
     if tool.name not in COMMAND_TOOLS:
         return Offer(command_prefix=None, still_asks_when_tainted=_still_asks_when_tainted(tool))
@@ -169,6 +171,8 @@ def saved_prefix(tool: RegisteredTool, args: Mapping[str, Any], command_prefix: 
     """The rule to save while approving this call (`args`: what runs, after any edit): None for the
     whole tool, or the command's first words as `shlex.join` writes them. It must cover this call.
     Raises `RuleRefused` past the fixed limits."""
+    if tool.plugin_id == PLATFORM_PLUGIN_ID:  # the Manager acts with someone's rights (ADR 0029)
+        raise RuleRefused(ACTS_FOR_SOMEONE)
     if tool.spec.risk in NEVER:
         raise RuleRefused(NEVER[tool.spec.risk])
     if tool.spec.risk not in RULE_RISKS:

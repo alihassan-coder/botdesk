@@ -9,7 +9,7 @@ Changes the owner asked for, written down to build later. Tick each one when it'
       screen doesn't show it. Show each queued message in the thread, marked as waiting in the
       queue (for example "Queued: sends when the bot finishes"), with a **Send now** button that
       sends it at once instead of waiting.
-- [ ] **Switching chats while a bot works.** Give one bot a prompt, then move to another bot or
+- [x] **Switching chats while a bot works.** Checked: a test runs two bots in two chats at once (`store.api.test.ts`, "two bots at once"): each reply lands in its own chat, statuses stay right, nothing mixes. Nothing needed fixing. Give one bot a prompt, then move to another bot or
       thread and give that one a prompt too. Make sure both work correctly: the first bot keeps
       working in the background and its reply lands in its own thread, nothing mixes between
       the two, and coming back to the first thread shows its progress and reply. Test it end to

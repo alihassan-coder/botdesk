@@ -705,6 +705,43 @@ describe("chats on the API", () => {
       expect(calls.filter((c) => c.includes("/threads/t1/runs")).length).toBe(asked);
     });
 
+    it("two bots at once: Writer works in its chat while Scout's reply lands in Scout's, and nothing mixes", async () => {
+      await leaveWhileReplying(); // Scout is working in t1; you went to Writer's chat
+      const botOf = (id: string) => state().bots.find((b) => b.id === id);
+      const textsIn = (threadId: string) =>
+        state().messages.filter((m) => m.threadId === threadId).map((m) => (m.parts[0]?.type === "text" ? m.parts[0].text : ""));
+      routes["GET /api/v1/orgs/o1/threads/t2/messages?limit=50"] = { status: 200, body: [] };
+      actions.openThread("t2");
+      await vi.waitFor(() => expect(state().threadLoads.t2?.status).toBe("ready"));
+      const writer = FakeEventSource.last!;
+      expect(writer.url).toContain("/threads/t2/");
+      writer.emit("run_started", { threadId: "t2", runId: "r2", data: { botId: "b2" } });
+      writer.emit("message_delta", { threadId: "t2", runId: "r2", data: { messageId: "m20", botId: "b2", text: "Drafting" } });
+      expect([botOf("b1")?.status, botOf("b2")?.status]).toEqual(["working", "working"]);
+
+      // Scout finishes in its chat while you're in Writer's.
+      routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [], lastEventId: 50, replayFrom: 50 } };
+      await vi.advanceTimersByTimeAsync(LEFT_CHAT_CHECK_MS);
+      await vi.waitFor(() => expect(botOf("b1")?.status).toBe("idle"));
+      expect(botOf("b2")?.status).toBe("working"); // Writer is still at it
+      expect(textsIn("t2")).toEqual(["Drafting"]);
+      expect(textsIn("t1")).not.toContain("Drafting");
+
+      writer.emit("message_saved", { threadId: "t2", runId: "r2", data: { message: { ...message("m20", "Draft ready.", { type: "bot", id: "b2" }), threadId: "t2" } } });
+      writer.emit("run_finished", { threadId: "t2", runId: "r2", data: { status: "succeeded" } });
+      expect(botOf("b2")?.status).toBe("idle");
+
+      // Back to Scout's chat: its reply is there, and only its own messages.
+      routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = {
+        status: 200,
+        body: [message("m1", "Hi Scout"), message("m2", "Hello!", scoutSays), message("m9", "On it.", scoutSays, "2026-11-12T09:00:20Z")],
+      };
+      actions.openThread("t1");
+      await vi.waitFor(() => expect(textsIn("t1")).toEqual(["Hi Scout", "Hello!", "On it."]));
+      expect(textsIn("t2")).toEqual(["Draft ready."]);
+      expect(state().runs).toEqual([]);
+    });
+
     it("coming back to the chat hands it back to its stream: no more checks", async () => {
       await leaveWhileReplying();
       routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [apiRun()], lastEventId: 45, replayFrom: 30 } };

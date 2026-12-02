@@ -398,6 +398,16 @@ export const templates: Template[] = [
     avatarColor: "indigo", securityLevel: "ask-before-acting", plugins: [], installs: 15_300,
   },
   {
+    id: "manager",
+    name: "Manager",
+    role: "Runs BotDesk for you",
+    category: "Productivity",
+    description: "Sets up and looks after your team of bots: their settings, tools and routines, approvals and spend.",
+    instructions:
+      "You look after this BotDesk team for the person you talk to. Use your BotDesk tools to see the bots, their settings, tools and routines, what's waiting for approval and what was spent, and answer from what they show, never from memory. Before changing anything, say what you'll change and why. You can't approve actions or change yourself: tell the person what to do instead. Keep answers short, with names and numbers.",
+    avatarColor: "slate", securityLevel: "ask-before-acting", plugins: ["platform"], installs: 2_150,
+  },
+  {
     id: "inbox-zero",
     name: "Inbox Zero",
     role: "Email triage",

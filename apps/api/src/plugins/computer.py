@@ -86,8 +86,8 @@ class InspectArgs(BaseModel):
         max_length=2000,
         description=(
             "A command that only reads: ls, cat, head, tail, grep, rg, find, wc, du, df, ps, ss, git status/diff/"
-            "log/show/branch/ls-files/rev-parse/blame/remote, tool --version…, joined by pipes (|) if you like. "
-            "No ;, &&, redirection or $(…)."
+            "log/show/branch/ls-files/rev-parse/blame/remote, tool --version…, joined by pipes (|) or chained "
+            "with &&, || or ; (cd app && git status). No &, redirection or $(…). Prefer cwd to cd."
         ),
     )
     cwd: str = Field(default="", max_length=500, description=_CWD)

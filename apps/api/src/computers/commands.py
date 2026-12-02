@@ -1,11 +1,12 @@
 """Which shell commands `computer.inspect` runs without asking (ADR 0020 §4): only ones that read.
 
 A strict allowlist, not a guess about what a command does. A command is one or more allowed
-programs joined by pipes (`|`), each with flags it allows. Anything else is refused, with a
-reason and a pointer at `computer.run` (which a person may be asked to approve):
+programs joined by pipes (`|`) or chained with `&&`, `||` and `;` (`cd app && git status`), each
+checked on its own with the flags it allows. Anything else is refused, with a reason and a pointer
+at `computer.run` (which a person may be asked to approve):
 
-- no `;`, `&&`, `||`, `&`, newlines, redirection (`>`, `<`), subshells or `$`-expansion outside
-  single quotes (`$(…)`, `${…}`, `$VAR`), and no backticks;
+- no `&` (a command left running in the background), newlines, redirection (`>`, `<`), subshells
+  or `$`-expansion outside single quotes (`$(…)`, `${…}`, `$VAR`), and no backticks;
 - no unquoted braces, and no `*`, `?` or `[` pattern at the start of a word or a flag (a file
   named `--output=x` would become a flag): `./*.py` and `'*.py'` are fine;
 - programs by name only (no paths, no `VAR=value` in front);
@@ -140,10 +141,16 @@ _HOSTNAME_FLAGS = frozenset(
 
 @dataclass
 class _Scan:
-    """The command split at unquoted pipes, or why it can't run."""
+    """The command split at unquoted operators (`|`, `&&`, `||`, `;`), or why it can't run.
+    `joins[i]` is the operator between `parts[i]` and `parts[i + 1]`."""
 
     parts: list[str] = field(default_factory=list)
+    joins: list[str] = field(default_factory=list)
     refusal: str | None = None
+
+    def split(self, part: str, join: str) -> None:
+        self.parts.append(part)
+        self.joins.append(join)
 
 
 def check(command: str) -> str | None:
@@ -159,7 +166,7 @@ def check(command: str) -> str | None:
         except ValueError as error:
             return f"The command couldn't be read ({error}). {USE_RUN}"
         if not argv:
-            return "A pipe (|) needs a command on both sides."
+            return "A pipe (|), &&, || or ; needs a command on both sides."
         refusal = _check_program(argv)
         if refusal:
             return f"{refusal} {USE_RUN}"
@@ -170,11 +177,14 @@ def hardened(command: str) -> str:
     """The command as it is sent, once `check` allowed it: each `git` in it gets BotDesk's own
     config and options first (`GIT_SAFE_CONFIG`), so a repository's config can't make a read run
     a program. Everything else is sent as written."""
-    parts = []
-    for part in _scan(command).parts:
+    scan = _scan(command)
+    words: list[str] = []
+    for i, part in enumerate(scan.parts):
         argv = shlex.split(part, posix=True)
-        parts.append(_hardened_git(argv) if argv[0] == "git" else part.strip())
-    return " | ".join(parts)
+        words.append(_hardened_git(argv) if argv[0] == "git" else part.strip())
+        if i < len(scan.joins):
+            words.append(scan.joins[i])
+    return " ".join(words)
 
 
 def _hardened_git(argv: list[str]) -> str:
@@ -238,24 +248,36 @@ def _scan(command: str) -> _Scan:
             return _Scan(refusal="Braces expand into other words; put them inside quotes.")
         elif char in "\n\r":
             return _Scan(refusal="A command here is one line: one command, or several joined by pipes (|).")
-        elif char in ";&":
-            return _Scan(refusal="Only one command, or several joined by pipes (|): no ;, && or &.")
+        elif char == ";":
+            scan.split(command[start:i], ";")
+            start, word = i + 1, ""
+        elif char == "&":
+            if command[i + 1 : i + 2] != "&":
+                return _Scan(refusal="& leaves a command running in the background, which isn't allowed here.")
+            scan.split(command[start:i], "&&")
+            i += 1
+            start, word = i + 1, ""
         elif char in "<>":
             return _Scan(refusal="Redirection (< or >) isn't allowed: it can write files.")
         elif char in "()":
             return _Scan(refusal="Subshells and process substitution aren't allowed.")
         elif char == "|":
             if command[i + 1 : i + 2] == "|":
-                return _Scan(refusal="Only one command, or several joined by pipes (|): no ||.")
-            scan.parts.append(command[start:i])
-            start = i + 1
-            word = ""
+                scan.split(command[start:i], "||")
+                i += 1
+            else:
+                scan.split(command[start:i], "|")
+            start, word = i + 1, ""
         else:
             word += char
         i += 1
     if quote:
         return _Scan(refusal="A quote isn't closed.")
-    scan.parts.append(command[start:])
+    last = command[start:]
+    if not last.strip() and scan.joins and scan.joins[-1] == ";":
+        scan.joins.pop()  # `ls;`: a ; at the end ends the command, as in bash
+    else:
+        scan.parts.append(last)
     return scan
 
 
@@ -383,7 +405,15 @@ def _uniq(args: list[str]) -> str | None:
     return None
 
 
+def _cd(args: list[str]) -> str | None:
+    """`cd` changes only where the next commands in the chain read (`cd app && ls`)."""
+    if len(args) > 1 or (args and args[0].startswith("-") and args[0] != "-"):
+        return "cd takes one folder (or none, for your home folder), with no flags."
+    return None
+
+
 _SPECIAL: dict[str, Callable[[list[str]], str | None]] = {
+    "cd": _cd,
     "find": _find,
     "git": _git,
     "date": _date,

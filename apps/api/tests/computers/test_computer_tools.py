@@ -122,7 +122,8 @@ async def test_inspect_runs_without_asking_and_starts_the_computer_on_first_use(
 async def test_inspect_refuses_a_command_that_could_change_something(coder: Coder) -> None:
     _, recorded = await coder.record("computer.inspect", {"command": "ls; rm -rf ~"})
     outcome = await coder.execute(recorded)
-    assert outcome.text.startswith("The tool failed: Only one command") and "computer.run" in outcome.text
+    assert outcome.text.startswith("The tool failed: rm isn't one of the programs that only read")
+    assert "computer.run" in outcome.text
     assert coder.orgo.commands == [] and coder.orgo.made() == 0  # nothing reached the computer
 
 

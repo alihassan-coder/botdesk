@@ -29,7 +29,7 @@ Changes the owner asked for, written down to build later. Tick each one when it'
 
 ## Cloud computers
 
-- [ ] **`computer.inspect` refuses commands joined with `&&` or `;`.** A bot on an Orgo cloud computer
+- [x] **`computer.inspect` refuses commands joined with `&&` or `;`.** Done ([ADR 0028](adr/0028-chained-read-only-commands.md)): chains of reads with `&&`, `||` and `;` run, `cd` works in a chain, `&` is still refused. A bot on an Orgo cloud computer
       got: "Only one command, or several joined by pipes (|): no ;, && or &. Use computer.run for
       it". Why: `computer.inspect` runs read-only commands without asking anyone, so it allows
       only one command or a pipe (`apps/api/src/computers/commands.py:242`, ADR 0020 §4). Models

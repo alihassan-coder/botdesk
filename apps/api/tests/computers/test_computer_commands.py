@@ -69,10 +69,10 @@ def test_reading_commands_run(command: str) -> None:
     ("command", "why"),
     [
         ("rm -rf ~/app", "isn't one of the programs that only read"),
-        ("ls; rm -rf /", "no ;, && or &"),
-        ("ls && rm x", "no ;, && or &"),
-        ("ls || rm x", "no ||"),
-        ("sleep 100 &", "no ;, && or &"),
+        ("ls; rm -rf /", "isn't one of the programs that only read"),
+        ("ls && rm x", "isn't one of the programs that only read"),
+        ("ls || rm x", "isn't one of the programs that only read"),
+        ("sleep 100 &", "background"),
         ("cat a > b", "Redirection"),
         ("cat < /etc/passwd", "Redirection"),
         ("echo $(rm -rf ~)", "$ expands"),
@@ -194,3 +194,46 @@ def test_every_git_runs_with_botdesks_own_config_and_options_first() -> None:
 def test_other_commands_are_sent_as_written() -> None:
     for command in ("ls ./*.py | wc -l", "grep -rn 'a|b' src", "cat package.json | jq '.scripts'"):
         assert hardened(command) == command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd ~/app && ls -la",
+        "cd app && git status && git log --oneline -n 5",
+        "ls; cat README.md",
+        "ls src; wc -l src/main.py;",
+        "git status || git log -1",
+        "cd app && cat package.json | jq '.scripts'",
+        "cd",
+        "cd -",
+    ],
+)
+def test_reading_commands_can_be_chained(command: str) -> None:
+    """Several reads in one call (&&, ||, ;), each checked on its own: models write `cd app && ls`."""
+    assert check(command) is None, check(command)
+
+
+@pytest.mark.parametrize(
+    ("command", "why"),
+    [
+        ("cd app && rm -rf x", "isn't one of the programs that only read"),
+        ("ls; npm install", "only shows its version"),
+        ("cat a & rm b", "background"),
+        ("tail -n 5 log &", "background"),
+        ("ls &&", "both sides"),
+        ("; ls", "both sides"),
+        ("ls || || ls", "both sides"),
+        ("cd a b", "one folder"),
+        ("cd -P /etc", "one folder"),
+    ],
+)
+def test_a_chain_is_refused_when_any_part_is(command: str, why: str) -> None:
+    refusal = check(command)
+    assert refusal is not None, f"{command!r} should be refused"
+    assert why.lower() in refusal.lower(), refusal
+
+
+def test_every_git_in_a_chain_is_hardened_and_the_joins_are_kept() -> None:
+    assert hardened("cd repo && git status") == f"cd repo && git {SAFE} status"
+    assert hardened("ls; git log -1 || pwd") == f"ls ; git {SAFE} log --no-ext-diff --no-textconv -1 || pwd"

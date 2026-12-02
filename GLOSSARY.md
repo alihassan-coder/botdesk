@@ -11,6 +11,7 @@ The words BotDesk uses for its domain. Use these exact terms in code, UI copy, d
 | **Session** | A signed-in member on one device. Signing out ends it. |
 | **Bot** | An AI teammate: a name, `@handle`, role, instructions, model, tools, memory, security level, budget, and usually its own computer. |
 | **Chief** | The chief-of-staff bot. It splits work, hands the parts to specialist bots, and combines their results into one answer. It is an ordinary bot with the handoff tool and instructions to delegate, not a special type. |
+| **Manager** | The bot that looks after the team for you: it sees the bots, their settings, tools and routines, what waits for approval and what was spent, and changes them when asked. An ordinary bot with the **BotDesk tools** (the `platform` plugin) switched on; it acts as the person who asked and never decides approvals ([ADR 0029](docs/adr/0029-manager-bot-platform-tools.md)). |
 | **Computer** | A bot's persistent cloud sandbox (a whole desktop). Not built yet; until then a bot has a **Browser** and **Files** ([ADR 0017](docs/adr/0017-bot-browsers-and-file-storage.md)). |
 | **Browser** | A bot's own web browser, run by the organization's **browser provider** (today: Local, on the BotDesk server). The bot opens pages, reads them, and clicks and types through the normal policy. One per bot. |
 | **Browser profile** | What a bot's browser remembers between sessions, above all its sign-ins. Bot-owned: anyone who can talk to the bot uses what it is signed in to. "Forget sign-ins" clears it. |

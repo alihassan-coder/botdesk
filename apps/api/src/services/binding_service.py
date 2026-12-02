@@ -24,7 +24,7 @@ from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Bot, BotTool, Connection, Run, Thread, TriggerSubscription
 from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.computer import COMPUTER_PLUGIN_ID
-from src.plugins.core import CORE_PLUGIN_IDS
+from src.plugins.core import CORE_PLUGIN_IDS, OPT_IN_PLUGIN_IDS
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime.tool_search import is_on_demand
 from src.schemas.bot_tool import BotToolChange, BotToolMcpOut, BotToolOut, BotToolsOut, BotTriggerOut
@@ -186,9 +186,9 @@ async def run_bindings(
 
 
 def on_by_default(plugin: PluginManifest) -> bool:
-    """A new bot gets every loaded plugin that doesn't sign in with OAuth: one that does needs an
-    account chosen first."""
-    return not isinstance(plugin.auth, OAuth2Auth)
+    """A new bot gets every loaded plugin that doesn't sign in with OAuth (one that does needs an
+    account chosen first), except the opt-in ones (the Manager's BotDesk tools, ADR 0029)."""
+    return not isinstance(plugin.auth, OAuth2Auth) and plugin.id not in OPT_IN_PLUGIN_IDS
 
 
 #: Plugins whose tools only pretend (the demo's send_email sends nothing). A new bot gets them only

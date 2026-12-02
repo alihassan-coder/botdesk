@@ -149,11 +149,16 @@ class RunManager:
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
+        # The Manager's BotDesk tools act through the web's own controllers (ADR 0029): that layer imports
+        # this module, so it's imported here, once the runner exists.
+        from src.api.platform_tools import PlatformTools
+
         self.registry = registry or build_registry(
             settings.plugin_ids,
             files_access=files_access,
             browser_access=browser_access,
             computer_access=computer_access,
+            platform_access=PlatformTools(sessionmaker, lambda: self),
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.

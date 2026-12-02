@@ -142,12 +142,14 @@ async def test_oauth_plugins_start_off_and_are_listed_off_for_bots_without_a_bin
 async def test_any_member_switches_plugins_and_only_the_plugins_sent_change(team: Team) -> None:
     await team.sign_in("sara@acme.dev")  # a member, not Scout's creator
     off = await team.bind(None, enabled=False)
-    # The core plugins are listed first, on by default (ADR 0014, 0017); only demo was sent. Scout
-    # is on its browser, so the cloud computer's plugin isn't listed (ADR 0020).
+    # The core plugins are listed first, on by default (ADR 0014, 0017) but for the Manager's BotDesk
+    # tools, which are opt-in (ADR 0029); only demo was sent. Scout is on its browser, so the cloud
+    # computer's plugin isn't listed (ADR 0020).
     assert [(p["pluginId"], p["enabled"]) for p in off["plugins"]] == [
         ("team", True),
         ("files", True),
         ("browser", True),
+        ("platform", False),
         ("demo", False),
     ]
     assert (await _tools(team))["demo"]["enabled"] is False

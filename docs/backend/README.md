@@ -639,6 +639,13 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **Unknown tools** get the closest of the run's own tools (`difflib`, never a tool the bot doesn't have).
 - Tests: `test_agent_loop.py` (real runs on SQLite).
 
+### The Manager's BotDesk tools (ADR 0029)
+
+- **`platform`**, a core plugin shown as "BotDesk": off for every new bot (`OPT_IN_PLUGIN_IDS`); the Marketplace's **Manager** template has it on, and anyone who may edit a bot can switch it on.
+- **As the person who asked.** `api/platform_tools.py` (`PlatformTools`, the plugin's `PlatformAccess`) finds the run's requester and their role, and calls the same controllers as the web's routes, so the bot can do for someone what they could do in the app, and no more. A run with no requester is refused.
+- **Tools so far (all `read`):** `platform.list_bots`, `platform.get_bot` (settings, instructions, tools on and off, routines), `platform.list_approvals` (what waits, never decided by a bot), `platform.usage` (spend over the last days and per bot this month). Changing the team comes next, with the risk classes ADR 0029 sets.
+- Tests: `tests/tools/test_platform_tools.py`.
+
 ### Webhook triggers (ADR 0027)
 
 A bot's webhooks: secret URLs any app can post events to ([ADR 0027](../adr/0027-webhook-triggers.md)). Owners and admins add, change and remove them; everyone in the organization sees them, never their secrets (only a SHA-256 and the last 4 characters are kept).

@@ -68,7 +68,7 @@ Changes the owner asked for, written down to build later. Tick each one when it'
         plainly what it did and didn't do;
       - LangSmith tracing (already on the roadmap) to see where runs go wrong.
 
-- [ ] **A Manager bot that runs the platform for you.** One bot you ask to do BotDesk work for
+- [ ] **A Manager bot that runs the platform for you.** In progress ([ADR 0029](adr/0029-manager-bot-platform-tools.md)): the Manager template and its reading tools (bots, settings, tools, routines, approvals, spend) are built; changing the team is next. One bot you ask to do BotDesk work for
       you: create and set up bots, change their settings and tools, make and change routines,
       check runs, approvals and usage, and tidy up. Today the Chief only splits work between
       bots (`team.handoff`, ADR 0014); it can't change the platform itself. Build it the same

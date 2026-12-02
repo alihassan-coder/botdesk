@@ -116,7 +116,8 @@ def test_the_demo_plugin_is_found_through_its_entry_point() -> None:
 def test_only_allowlisted_plugins_are_imported() -> None:
     # `missing-module` is installed but not allowlisted: never imported, so no error.
     registry = build_registry(["good", "static", "good"])
-    assert [plugin.id for plugin in registry.plugins()] == ["team", "files", "browser", "computer", "platform", "good", "static"]
+    core = ["team", "files", "browser", "computer", "platform"]
+    assert [plugin.id for plugin in registry.plugins()] == [*core, "good", "static"]
     assert registry.get("good__ping") is not None
     assert registry.get("good.ping") is registry.get("good__ping")  # a full name is looked up as it is
 

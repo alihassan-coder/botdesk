@@ -7,7 +7,7 @@ The handlers only check arguments and call `PlatformAccess`, which the app provi
 checks as the web, so a bot can't do for someone what they couldn't do themselves.
 """
 
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolResult, ToolSpec
 from pydantic import BaseModel, Field
@@ -24,6 +24,22 @@ class PlatformAccess(Protocol):
     async def get_bot(self, ctx: ToolContext, *, handle: str) -> ToolResult: ...
     async def list_approvals(self, ctx: ToolContext) -> ToolResult: ...
     async def usage(self, ctx: ToolContext, *, days: int) -> ToolResult: ...
+    async def create_bot(
+        self, ctx: ToolContext, *, name: str, role: str, instructions: str, model: str
+    ) -> ToolResult: ...
+    async def edit_bot(
+        self,
+        ctx: ToolContext,
+        *,
+        handle: str,
+        name: str | None,
+        role: str | None,
+        instructions: str | None,
+        model: str | None,
+    ) -> ToolResult: ...
+    async def set_security_level(self, ctx: ToolContext, *, handle: str, level: str) -> ToolResult: ...
+    async def set_budget(self, ctx: ToolContext, *, handle: str, monthly_usd: int) -> ToolResult: ...
+    async def switch_tool(self, ctx: ToolContext, *, handle: str, tool: str, on: bool) -> ToolResult: ...
 
 
 class BotArgs(BaseModel):
@@ -34,6 +50,48 @@ class UsageArgs(BaseModel):
     days: int = Field(default=7, ge=1, le=90, description="How many days back, up to today (7 for a week).")
 
 
+class CreateBotArgs(BaseModel):
+    name: str = Field(min_length=1, max_length=80, description="Its name, like Writer.")
+    role: str = Field(default="", max_length=80, description="Its job in a few words, like Writes blog posts.")
+    instructions: str = Field(default="", max_length=20000, description="How it should work: what it does and how.")
+    model: str = Field(
+        default="", max_length=200, description="A model id like groq:openai/gpt-oss-120b. Empty: the default."
+    )
+
+
+class EditBotArgs(BaseModel):
+    handle: str = Field(min_length=1, max_length=60, description=_HANDLE)
+    name: str | None = Field(default=None, min_length=1, max_length=80, description="A new name. Leave out to keep it.")
+    role: str | None = Field(default=None, max_length=80, description="A new role. Leave out to keep it.")
+    instructions: str | None = Field(
+        default=None, max_length=20000, description="New instructions, whole. Leave out to keep them."
+    )
+    model: str | None = Field(default=None, max_length=200, description="A new model id. Leave out to keep it.")
+
+
+class LevelArgs(BaseModel):
+    handle: str = Field(min_length=1, max_length=60, description=_HANDLE)
+    level: Literal["read-only", "ask-before-acting", "autonomous"] = Field(
+        description="read-only, ask-before-acting (asks before risky actions) or autonomous (acts within limits)."
+    )
+
+
+class BudgetArgs(BaseModel):
+    handle: str = Field(min_length=1, max_length=60, description=_HANDLE)
+    monthly_usd: int = Field(ge=0, le=100_000, description="Its monthly budget in US dollars (0: it can't spend).")
+
+
+class ToolSwitchArgs(BaseModel):
+    handle: str = Field(min_length=1, max_length=60, description=_HANDLE)
+    tool: str = Field(
+        min_length=1, max_length=80, description="The app, as get_bot lists it: Gmail, Brave Search, Files…"
+    )
+
+
+def _handle(raw: str) -> str:
+    return raw.strip().lstrip("@").lower()
+
+
 class _Unavailable:
     """Where the app gave no `PlatformAccess` (a registry built only to read manifests)."""
 
@@ -41,6 +99,7 @@ class _Unavailable:
         raise RuntimeError("BotDesk's own tools aren't available here.")
 
     list_bots = get_bot = list_approvals = usage = _refuse
+    create_bot = edit_bot = set_security_level = set_budget = switch_tool = _refuse
 
 
 def manifest(access: PlatformAccess | None = None) -> PluginManifest:
@@ -50,7 +109,34 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
         return await platform.list_bots(ctx)
 
     async def get_bot(args: BotArgs, ctx: ToolContext) -> ToolResult:
-        return await platform.get_bot(ctx, handle=args.handle.strip().lstrip("@").lower())
+        return await platform.get_bot(ctx, handle=_handle(args.handle))
+
+    async def create_bot(args: CreateBotArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.create_bot(
+            ctx, name=args.name, role=args.role, instructions=args.instructions, model=args.model
+        )
+
+    async def edit_bot(args: EditBotArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.edit_bot(
+            ctx,
+            handle=_handle(args.handle),
+            name=args.name,
+            role=args.role,
+            instructions=args.instructions,
+            model=args.model,
+        )
+
+    async def set_security_level(args: LevelArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.set_security_level(ctx, handle=_handle(args.handle), level=args.level)
+
+    async def set_budget(args: BudgetArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.set_budget(ctx, handle=_handle(args.handle), monthly_usd=args.monthly_usd)
+
+    async def switch_tool_on(args: ToolSwitchArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.switch_tool(ctx, handle=_handle(args.handle), tool=args.tool, on=True)
+
+    async def switch_tool_off(args: ToolSwitchArgs, ctx: ToolContext) -> ToolResult:
+        return await platform.switch_tool(ctx, handle=_handle(args.handle), tool=args.tool, on=False)
 
     async def list_approvals(_args: NoArgs, ctx: ToolContext) -> ToolResult:
         return await platform.list_approvals(ctx)
@@ -102,6 +188,70 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 risk="read",
                 handler=usage,
                 idempotent=True,
+            ),
+            # Changing the team (ADR 0029 §3): asks under Ask before acting.
+            ToolSpec(
+                name="create_bot",
+                title="Create a bot",
+                description=(
+                    "Create a new bot. It starts at Ask before acting (or stricter) with the usual tools; make it "
+                    "freer, give it more tools or a bigger budget with the other tools, which always ask a person."
+                ),
+                args_model=CreateBotArgs,
+                risk="write-external",
+                handler=create_bot,
+                summarize=lambda args: f"Create the bot {args.name}",
+            ),
+            ToolSpec(
+                name="edit_bot",
+                title="Edit a bot",
+                description="Change a bot's name, role, instructions or model. Leave out what stays the same.",
+                args_model=EditBotArgs,
+                risk="write-external",
+                handler=edit_bot,
+                idempotent=True,
+                summarize=lambda args: f"Edit @{_handle(args.handle)}",
+            ),
+            ToolSpec(
+                name="switch_tool_off",
+                title="Switch a tool off",
+                description="Switch one of a bot's apps off (its tools stop being offered to it).",
+                args_model=ToolSwitchArgs,
+                risk="write-external",
+                handler=switch_tool_off,
+                idempotent=True,
+                summarize=lambda args: f"Switch {args.tool} off for @{_handle(args.handle)}",
+            ),
+            # Giving power and spending (ADR 0029 §3): always ask a person, at every level.
+            ToolSpec(
+                name="set_security_level",
+                title="Set a bot's security level",
+                description="Change how freely a bot acts. A person always approves this.",
+                args_model=LevelArgs,
+                risk="credential",
+                handler=set_security_level,
+                idempotent=True,
+                summarize=lambda args: f"Set @{_handle(args.handle)}'s security level to {args.level}",
+            ),
+            ToolSpec(
+                name="set_budget",
+                title="Set a bot's budget",
+                description="Change a bot's monthly budget. A person always approves this.",
+                args_model=BudgetArgs,
+                risk="spend",
+                handler=set_budget,
+                idempotent=True,
+                summarize=lambda args: f"Set @{_handle(args.handle)}'s monthly budget to ${args.monthly_usd}",
+            ),
+            ToolSpec(
+                name="switch_tool_on",
+                title="Switch a tool on",
+                description="Switch one of a bot's apps on, giving it those tools. A person always approves this.",
+                args_model=ToolSwitchArgs,
+                risk="credential",
+                handler=switch_tool_on,
+                idempotent=True,
+                summarize=lambda args: f"Switch {args.tool} on for @{_handle(args.handle)}",
             ),
         ),
     )

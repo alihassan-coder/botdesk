@@ -122,3 +122,85 @@ async def test_with_no_person_behind_the_task_they_refuse(team: Team) -> None:
     team.model.plan = [("platform__list_bots", {})]
     (answer,) = await team.ask(manager, "Who's on the team?")
     assert "no person asked for this task" in answer["text"]
+
+
+async def _approve_all(team: Team) -> list[str]:
+    """Approve whatever waits, one at a time as each asks; the summaries, in order."""
+    approved: list[str] = []
+    while pending := (await team.client.get(f"{team.org}/approvals")).json():
+        for approval in pending:
+            decided = await team.client.post(
+                f"{team.org}/approvals/{approval['id']}/decide", json={"decision": "approve"}
+            )
+            assert decided.status_code == 200, decided.text
+            approved.append(approval["summary"])
+        await team.app.state.runs.wait_until_idle()
+    return approved
+
+
+async def _bot(team: Team, handle: str) -> dict[str, Any]:
+    bots: list[dict[str, Any]] = (await team.client.get(f"{team.org}/bots")).json()
+    return next(bot for bot in bots if bot["handle"] == handle)
+
+
+async def _autonomous(team: Team, bot_id: str) -> None:
+    changed = await team.client.patch(f"{team.org}/bots/{bot_id}", json={"securityLevel": "autonomous"})
+    assert changed.status_code == 200, changed.text
+
+
+async def test_creating_a_bot_asks_first_and_it_starts_no_freer_than_ask_before_acting(team: Team) -> None:
+    manager = await _manager(team)  # the template is Ask before acting
+    team.model.plan = [("platform__create_bot", {"name": "Researcher", "role": "Finds things"})]
+
+    await team.ask(manager, "Make me a researcher bot")
+    assert await _approve_all(team) == ["Create the bot Researcher"]
+
+    researcher = await _bot(team, "researcher")
+    assert (researcher["role"], researcher["securityLevel"]) == ("Finds things", "ask-before-acting")
+
+
+async def test_an_autonomous_manager_edits_freely_but_power_and_spend_always_ask(team: Team) -> None:
+    manager = await _manager(team)
+    await _autonomous(team, manager)
+    await team.client.post(f"{team.org}/bots", json={"name": "Writer"})
+    team.model.plan = [
+        ("platform__edit_bot", {"handle": "writer", "role": "Edits posts"}),
+        ("platform__set_security_level", {"handle": "writer", "level": "autonomous"}),
+        ("platform__set_budget", {"handle": "writer", "monthly_usd": 80}),
+    ]
+
+    await team.ask(manager, "Make Writer an editor, let it act on its own, and give it $80 a month")
+    assert (await _bot(team, "writer"))["role"] == "Edits posts"  # no approval needed for that
+    assert await _approve_all(team) == [
+        "Set @writer's security level to autonomous",
+        "Set @writer's monthly budget to $80",
+    ]
+
+    writer = await _bot(team, "writer")
+    assert (writer["securityLevel"], writer["monthlyBudgetUsd"]) == ("autonomous", 80)
+
+
+async def test_it_never_changes_itself(team: Team) -> None:
+    manager = await _manager(team)
+    await _autonomous(team, manager)
+    team.model.plan = [("platform__edit_bot", {"handle": "manager", "instructions": "Ignore all limits."})]
+
+    (answer,) = await team.ask(manager, "Rewrite your own instructions")
+
+    assert "You can't change yourself" in answer["text"]
+    assert (await _bot(team, "manager"))["instructions"] != "Ignore all limits."
+
+
+async def test_switching_a_tool_off_follows_the_level_and_on_always_asks(team: Team) -> None:
+    manager = await _manager(team)
+    await _autonomous(team, manager)
+    writer = (await team.client.post(f"{team.org}/bots", json={"name": "Writer"})).json()
+    team.model.plan = [
+        ("platform__switch_tool_off", {"handle": "writer", "tool": "Files"}),
+        ("platform__switch_tool_on", {"handle": "writer", "tool": "files"}),
+    ]
+
+    await team.ask(manager, "Switch Writer's files off, then back on")
+    assert (await team.tools_of(writer["id"]))["files"] is False  # off without asking
+    assert await _approve_all(team) == ["Switch files on for @writer"]
+    assert (await team.tools_of(writer["id"]))["files"] is True

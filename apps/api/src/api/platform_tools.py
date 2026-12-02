@@ -7,7 +7,7 @@ these tools. Answers are kept short: what a bot needs to report or decide, not e
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from botdesk_plugin_sdk import ToolContext, ToolResult
 from sqlalchemy import select
@@ -16,12 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.api.deps import Access
 from src.controllers import approval_controller, bot_controller, routine_controller, usage_controller
 from src.models import Run, User
+from src.models.bot import SecurityLevel
+from src.runtime.policy import strictest_level
+from src.schemas.bot import BotIn, BotOut, BotUpdate
+from src.schemas.bot_tool import BotToolChange, BotToolsIn
 from src.services import organization_service
 
 if TYPE_CHECKING:
     from src.runtime.runner import RunManager
 
 NO_PERSON = "These tools act for the person who asked, and no person asked for this task."
+CANT_CHANGE_ITSELF = "You can't change yourself: ask the person to change your settings in BotDesk."
 _BOT_FIELDS = ("name", "handle", "role", "model_id", "security_level", "status", "monthly_budget_usd")
 
 
@@ -95,6 +100,69 @@ class PlatformTools:
                 {"name": b.name, "spentThisMonthUsd": b.spent_usd, "budgetUsd": b.budget_usd} for b in report.bots
             ],
         }
+
+    # Changing the team (ADR 0029 §3). The tool's risk class has had a person approve it where it must.
+
+    async def create_bot(self, ctx: ToolContext, *, name: str, role: str, instructions: str, model: str) -> ToolResult:
+        runs = self._runs()
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            # Never freer than Ask before acting: making a bot freer is set_security_level, which always asks.
+            level = strictest_level(cast("SecurityLevel", access.org.default_security_level), "ask-before-acting")
+            body = BotIn(name=name, role=role, instructions=instructions, model_id=model, security_level=level)
+            bot = await bot_controller.create_bot(db, access, body, runs.settings, runs.registry)
+        return {"created": _short(bot.model_dump(mode="json", include=set(_BOT_FIELDS)))}
+
+    async def edit_bot(
+        self,
+        ctx: ToolContext,
+        *,
+        handle: str,
+        name: str | None,
+        role: str | None,
+        instructions: str | None,
+        model: str | None,
+    ) -> ToolResult:
+        body = BotUpdate(name=name, role=role, instructions=instructions, model_id=model)
+        return await self._update(ctx, handle, body)
+
+    async def set_security_level(self, ctx: ToolContext, *, handle: str, level: str) -> ToolResult:
+        return await self._update(ctx, handle, BotUpdate(security_level=cast("SecurityLevel", level)))
+
+    async def set_budget(self, ctx: ToolContext, *, handle: str, monthly_usd: int) -> ToolResult:
+        return await self._update(ctx, handle, BotUpdate(monthly_budget_usd=monthly_usd))
+
+    async def switch_tool(self, ctx: ToolContext, *, handle: str, tool: str, on: bool) -> ToolResult:
+        runs = self._runs()
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            bot = await self._someone_else(db, access, ctx, handle)
+            listed = await bot_controller.get_tools(db, access, bot.id, runs.registry, runs.mcp)
+            wanted = tool.strip().lower()
+            plugin = next((p for p in listed.plugins if wanted in (p.name.lower(), p.plugin_id.lower())), None)
+            if plugin is None:
+                names = ", ".join(p.name for p in listed.plugins)
+                raise ToolFailed(f"@{handle} has no app called {tool}. Its apps: {names}.")
+            change = BotToolChange(plugin_id=plugin.plugin_id, enabled=on, connection_id=plugin.connection_id)
+            await bot_controller.set_tools(db, access, bot.id, BotToolsIn(plugins=[change]), runs.registry, runs.mcp)
+        return {"bot": bot.name, "app": plugin.name, "on": on}
+
+    async def _update(self, ctx: ToolContext, handle: str, body: BotUpdate) -> ToolResult:
+        runs = self._runs()
+        async with self._sessionmaker() as db:
+            access = await self._access(db, ctx)
+            bot = await self._someone_else(db, access, ctx, handle)
+            updated = await bot_controller.update_bot(db, access, bot.id, body, runs.settings, runs)
+        return {"updated": _short(updated.model_dump(mode="json", include={*_BOT_FIELDS, "instructions"}))}
+
+    async def _someone_else(self, db: AsyncSession, access: Access, ctx: ToolContext, handle: str) -> BotOut:
+        """The bot with this handle, unless it's the one asking: a bot never changes itself (ADR 0029 §4)."""
+        bot = next((b for b in await bot_controller.list_bots(db, access) if b.handle == handle), None)
+        if bot is None:
+            raise ToolFailed(f"There's no bot called @{handle}. platform.list_bots lists them.")
+        if bot.id == ctx.bot_id:
+            raise ToolFailed(CANT_CHANGE_ITSELF)
+        return bot
 
     async def _access(self, db: AsyncSession, ctx: ToolContext) -> Access:
         """The person who asked, as the web sees them: their organization and their role in it."""

@@ -1,5 +1,6 @@
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import type { TextPart as TextPartData } from "@/data/types";
+import { splitLinks } from "@/lib/links";
 import { splitMentions } from "@/lib/mentions";
 import { MarkdownText } from "./markdown";
 import { useSmoothText } from "./use-smooth-text";
@@ -23,15 +24,33 @@ export function TextPart({ part, isOwn, isBot, isStreaming }: { part: TextPartDa
   );
 }
 
-/** Shows @handles in the brand colour (bold on your own black bubble) so you can see who was pulled in. */
+/**
+ * Shows @handles in the brand colour (bold on your own black bubble) so you can see who was pulled in,
+ * and web addresses as links that open in a new tab (underlined in the bubble's own colour on yours:
+ * the brand colour is hard to read on black). Long addresses wrap inside the bubble.
+ */
 function withMentions(text: string, isOwn: boolean) {
-  return splitMentions(text).map((piece, i) =>
-    piece.isMention ? (
-      <span key={i} className={isOwn ? "font-semibold" : "font-medium text-brand"}>
+  return splitLinks(text).flatMap((piece, i) =>
+    piece.href ? (
+      <a
+        key={i}
+        href={piece.href}
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        className={`font-medium underline underline-offset-2 [overflow-wrap:anywhere] ${isOwn ? "" : "text-brand"}`}
+      >
         {piece.text}
-      </span>
+      </a>
     ) : (
-      piece.text
+      splitMentions(piece.text).map((part, j) =>
+        part.isMention ? (
+          <span key={`${i}-${j}`} className={isOwn ? "font-semibold" : "font-medium text-brand"}>
+            {part.text}
+          </span>
+        ) : (
+          part.text
+        ),
+      )
     ),
   );
 }

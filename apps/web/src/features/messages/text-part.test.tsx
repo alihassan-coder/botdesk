@@ -95,4 +95,23 @@ describe("TextPart while a reply streams in", () => {
     rerender(<TextPart part={{ type: "text", text: "Plan:\n\nThis is **really** done." }} isOwn={false} isBot />);
     expect(container.querySelector(".streaming-caret")).toBeNull();
   });
+
+  it("makes links in a person's message clickable, opening in a new tab", () => {
+    renderUI(<TextPart part={{ type: "text", text: "@sam check https://example.com/report." }} isOwn={false} isBot={false} />);
+
+    const link = screen.getByRole("link", { name: "https://example.com/report" });
+    expect(link).toHaveAttribute("href", "https://example.com/report");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener noreferrer"));
+    expect(screen.getByText("@sam")).toHaveClass("text-brand"); // mentions still stand out
+  });
+
+  it("shows links readably on your own bubble too", () => {
+    renderUI(<TextPart part={{ type: "text", text: "see www.botdesk.dev" }} isOwn isBot={false} />);
+
+    const link = screen.getByRole("link", { name: "www.botdesk.dev" });
+    expect(link).toHaveAttribute("href", "https://www.botdesk.dev");
+    expect(link.className).toContain("underline");
+    expect(link.className).not.toContain("text-brand"); // brand on black is hard to read: it keeps the bubble's colour
+  });
 });

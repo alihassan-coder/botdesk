@@ -14,7 +14,7 @@ Changes the owner asked for, written down to build later. Tick each one when it'
       working in the background and its reply lands in its own thread, nothing mixes between
       the two, and coming back to the first thread shows its progress and reply. Test it end to
       end and fix what breaks.
-- [ ] **Links in messages are clickable.** When a message someone sends to a bot has a link in
+- [x] **Links in messages are clickable.** Done: http(s) and www. addresses in people's messages are links (new tab); bots' replies already were. When a message someone sends to a bot has a link in
       it, show the link in a link colour (the theme's link/primary colour, readable in light and
       dark) and make it clickable. It opens in a new tab (`target="_blank"`,
       `rel="noopener noreferrer"`).

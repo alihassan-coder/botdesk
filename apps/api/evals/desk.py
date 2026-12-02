@@ -55,6 +55,22 @@ class Desk:
         self.chat = f"{self.org}/threads/{chat['id']}"
         return self.bot_id
 
+    async def hire(self, template_id: str) -> str:
+        """A bot from the Marketplace (the Manager…), and its chat, for the rest of the case."""
+        hired = await self.client.post(f"{self.org}/templates/{template_id}/hire")
+        hired.raise_for_status()
+        self.bot_id, self.last_run = hired.json()["id"], None
+        if self.model:
+            changed = await self.client.patch(f"{self.org}/bots/{self.bot_id}", json={"modelId": self.model})
+            changed.raise_for_status()
+        chat = (await self.client.post(f"{self.org}/threads/dm", json={"botId": self.bot_id})).json()
+        self.chat = f"{self.org}/threads/{chat['id']}"
+        return self.bot_id
+
+    async def bot_handles(self) -> set[str]:
+        bots: list[dict[str, Any]] = (await self.client.get(f"{self.org}/bots")).json()
+        return {bot["handle"] for bot in bots}
+
     async def send(self, text: str) -> dict[str, Any]:
         """Send a message and wait until the bot is done (or waiting for an approval). The run."""
         sent = await self.client.post(f"{self.chat}/messages", json={"text": text})

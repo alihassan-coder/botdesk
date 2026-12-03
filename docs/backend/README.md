@@ -112,7 +112,17 @@ apps/api/
     worker.py                `python -m src.worker`: the worker as its own process (WORKER_MODE=separate)
     runtime/                 how a bot run happens
       runner.py              RunManager: defers run jobs; take_turn starts, resumes or carries on a run; Stop; restart recovery
-      graph.py               the LangGraph graph: model ↔ tool pipeline loop, approval_gate (interrupt), save_reply
+      graph/                 the LangGraph graph: model ↔ tool pipeline loop, one module per part
+        build.py             the graph itself (its nodes and edges, with the diagram)
+        state.py, deps.py, errors.py   what a run keeps, is given, and why it stops early
+        context.py           the chat, the bot and its memory (read again where a change applies mid-run)
+        model_step.py        one model step: limits, free steps, the reminder, Send now messages
+        model_call.py        talking to the model: streaming, usage, budget, the backup model
+        tool_offer.py        which tools the model is offered (on-demand tools)
+        tool_calls.py        prepare → approval_gate (interrupt) → recheck → execute → finish; run_reads
+        core_tools.py        find_tools, read_skill, update_plan (answered in the graph)
+        handoffs.py          hand_off, save_progress, wait_for_tasks (ADR 0014)
+        reply.py, routing.py save_reply and remember; where the run goes after each node
       tool_pipeline.py       one door for every tool call: validate → risk → policy → record → execute at most once
       policy.py              security level × risk class → auto / ask / deny, plus taint (pure)
       chat_model.py          ModelResolver: a bot's model_id → a chat model with the org's key (or env key), or the stand-in (which obeys `/tool …`)

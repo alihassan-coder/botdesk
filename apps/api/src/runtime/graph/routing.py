@@ -1,0 +1,76 @@
+"""Where the run goes after each node: the next tool call, the model again, or the reply."""
+
+from typing import Any, Literal
+
+from src.plugins.team import HANDOFF_TOOL
+from src.runtime import tool_search
+from src.runtime.graph.state import RunState
+from src.runtime.plans import UPDATE_PLAN
+from src.runtime.skills import READ_SKILL
+
+
+def _next_call(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads"] | None:
+    """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
+    (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have). Two or more
+    tool calls in a row go to `run_reads` first, which runs the reads among them at the same time."""
+    pending = state.get("pending_calls")
+    if not pending:
+        return None
+    route = _route_of(pending[0], state)
+    if route == "prepare_call" and len(pending) > 1 and _route_of(pending[1], state) == "prepare_call":
+        return "run_reads"
+    return route
+
+
+def _route_of(
+    call: dict[str, Any], state: RunState
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call"]:
+    name = call["name"]
+    if name == tool_search.FIND_TOOLS:
+        return "find_tools"
+    if name == READ_SKILL and state.get("skills"):
+        return "read_skill"
+    if name == UPDATE_PLAN:
+        return "update_plan"
+    return "prepare_call"
+
+
+def after_model(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "save_reply"]:
+    return _next_call(state) or ("call_model" if state.get("answer_again") else "save_reply")
+
+
+def after_reads(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+    return after_call(state) if state.get("read_together") else "prepare_call"
+
+
+def after_prepare(state: RunState) -> Literal["hand_off", "execute_tool", "approval_gate", "finish_call"]:
+    decision = state["call"]["decision"]
+    if decision == "auto":
+        return "hand_off" if state["call"].get("tool") == HANDOFF_TOOL else "execute_tool"
+    if decision == "ask":
+        return "approval_gate"
+    return "finish_call"
+
+
+def after_gate(state: RunState) -> Literal["recheck_call", "finish_call"]:
+    return "recheck_call" if state["call"]["decision"] == "approved" else "finish_call"
+
+
+def after_recheck(state: RunState) -> Literal["hand_off", "execute_tool", "finish_call"]:
+    if state["call"]["decision"] != "approved":
+        return "finish_call"
+    return "hand_off" if state["call"].get("tool") == HANDOFF_TOOL else "execute_tool"
+
+
+def after_call(
+    state: RunState,
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+    if next_call := _next_call(state):
+        return next_call
+    return "save_progress" if state.get("handoff_task_ids") else "call_model"

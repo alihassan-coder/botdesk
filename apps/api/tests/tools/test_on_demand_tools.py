@@ -20,8 +20,8 @@ from src.core.database import utcnow
 from src.models import ToolExecution
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import ToolRegistry
-from src.runtime import graph
 from src.runtime.chat_model import StandInModel
+from src.runtime.graph import routing, tool_offer
 from src.runtime.prompt import PluginTools, build_prompt
 from src.runtime.tool_search import MAX_TOOLS_PER_CALL
 from src.runtime.toolset import Toolset
@@ -231,7 +231,7 @@ def test_an_mcp_servers_own_description_never_reaches_the_system_prompt() -> Non
     )
     tools = Toolset({tool.name: tool for tool in registry.tools()}, registry)
 
-    more = graph._more_tools(tools)
+    more = tool_offer._more_tools(tools)
     assert more == [
         PluginTools(name="CRM", tools=60, about="Deals, customers and invoices."),
         PluginTools(name="Wiki", tools=3, about=""),
@@ -243,7 +243,7 @@ def test_an_mcp_servers_own_description_never_reaches_the_system_prompt() -> Non
 
 def test_find_tools_and_another_call_in_one_step_are_answered_in_order() -> None:
     pending = [{"id": "a", "name": "find_tools", "args": {}}, {"id": "b", "name": "crm__tool_01", "args": {}}]
-    assert graph.after_model({"pending_calls": pending}) == "find_tools"
-    assert graph.after_call({"pending_calls": pending[1:]}) == "prepare_call"
-    assert graph.after_call({"pending_calls": [pending[0]]}) == "find_tools"
-    assert graph.after_call({"pending_calls": []}) == "call_model"
+    assert routing.after_model({"pending_calls": pending}) == "find_tools"
+    assert routing.after_call({"pending_calls": pending[1:]}) == "prepare_call"
+    assert routing.after_call({"pending_calls": [pending[0]]}) == "find_tools"
+    assert routing.after_call({"pending_calls": []}) == "call_model"

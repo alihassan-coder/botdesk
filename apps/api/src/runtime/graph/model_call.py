@@ -1,0 +1,224 @@
+"""Talking to the model: one call, streamed into the chat, its usage recorded and checked against
+the budget, with the backup model when the provider can't answer."""
+
+import logging
+import math
+import time
+from dataclasses import dataclass
+from typing import Any, cast
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    message_chunk_to_message,
+)
+from langchain_core.runnables import Runnable
+
+from src.core.database import utcnow
+from src.plugins.registry import RegisteredTool
+from src.runtime import tool_search
+from src.runtime.chat_model import (
+    ModelPrice,
+    ModelUnavailable,
+    StandInModel,
+    cap_output,
+    describe_model_error,
+    output_cap,
+    provider_unavailable,
+)
+from src.runtime.graph.deps import RunDeps
+from src.runtime.graph.errors import BudgetReached, ModelCallFailed
+from src.runtime.plans import UPDATE_PLAN_SPEC
+from src.runtime.skills import READ_SKILL_SPEC
+from src.runtime.token_batcher import BackgroundSender, TokenBatcher
+from src.services import (
+    pricing,
+    usage_service,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ModelCall:
+    """One model call of a step, whichever model makes it."""
+
+    messages: list[BaseMessage]
+    tools: list[RegisteredTool]
+    with_find_tools: bool
+    with_read_skill: bool
+    message_id: str
+    separator: str  # before the reply's first piece: this step's text follows an earlier step's
+    remaining_usd: float | None
+    prompt_chars: int
+
+
+async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
+    """Stream one model's answer to the chat. Its usage is recorded however the call ends (tokens a
+    failed or stopped call used are billed too). Raises `ModelCallFailed`."""
+    try:
+        chat_model = await deps.model_for(model_id)
+    except ModelUnavailable as error:
+        raise ModelCallFailed(str(error), backup_may_answer=True) from error
+    # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
+    cap = output_cap(call.remaining_usd, price.pricing, call.prompt_chars)
+    with_tools = _with_tools(
+        chat_model, call.tools, with_find_tools=call.with_find_tools, with_read_skill=call.with_read_skill
+    )
+    model = cap_output(with_tools, chat_model, cap)
+    streamed = Streamed()
+    try:
+        return await _stream_reply(deps, model, call.messages, call.message_id, streamed, separator=call.separator)
+    finally:
+        tokens = usage_of(streamed, call.prompt_chars)
+        if tokens and not isinstance(chat_model, StandInModel):  # the stand-in costs nothing
+            await deps.unstoppable(_record_usage(deps, price, tokens))
+
+
+async def _check_budget(deps: RunDeps, price: ModelPrice, prompt_chars: int) -> float | None:
+    """Before each model call (§4.2): stop if this month's spend plus a small estimate of this call
+    would pass the bot's or the organization's budget. Returns what's left (None = no limit)."""
+    estimate = pricing.estimate_usd(price.pricing, prompt_chars)
+    async with deps.sessionmaker() as db:
+        check = await usage_service.check_budget(
+            db, org_id=deps.org_id, bot_id=deps.bot_id, estimate_usd=estimate, now=utcnow()
+        )
+    if check.stop:
+        raise BudgetReached(check.stop)
+    return check.remaining_usd
+
+
+@dataclass
+class Streamed:
+    """What one model call has sent back so far. The caller holds it, so a call that fails or is
+    stopped partway still shows what it used."""
+
+    answer: AIMessageChunk | None = None
+    output_chars: int = 0  # reply text and tool call arguments streamed so far
+    complete: bool = False  # the stream ended normally
+
+    # (input, output) tokens: the largest count any chunk reported, None if none did. Not their sum:
+    # some providers (Gemini) repeat their running totals on every chunk, others send input first
+    # and output last; the largest is right for both.
+    reported: tuple[int, int] | None = None
+
+    def add(self, chunk: AIMessageChunk) -> None:
+        self.answer = chunk if self.answer is None else self.answer + chunk
+        args = sum(len(call.get("args") or "") for call in chunk.tool_call_chunks)
+        self.output_chars += len(chunk.text) + args
+        if usage := chunk.usage_metadata:
+            seen = self.reported or (0, 0)
+            self.reported = (
+                max(seen[0], int(usage.get("input_tokens", 0))),
+                max(seen[1], int(usage.get("output_tokens", 0))),
+            )
+
+
+@dataclass(frozen=True)
+class TokensUsed:
+    input_tokens: int
+    output_tokens: int
+    estimated: bool = False  # guessed from characters, not reported by the provider
+
+
+def usage_of(streamed: Streamed, prompt_chars: int) -> TokensUsed | None:
+    """The tokens to record for one call, or None to record nothing.
+
+    - A finished call records what the provider reported (a model that reports nothing records nothing).
+    - A call that failed or was stopped records what was reported so far. Providers often report
+      output tokens only at the end, so its output counts at least the streamed characters / 4.
+    - With nothing reported, a call that streamed something records an estimate: the prompt's
+      characters / 4 in, the streamed characters / 4 out. One that streamed nothing records nothing.
+    """
+    reported = streamed.reported
+    if streamed.complete:
+        return TokensUsed(*reported) if reported else None
+    guessed_output = math.ceil(streamed.output_chars / pricing.CHARS_PER_TOKEN)
+    if reported:
+        input_tokens, output_tokens = reported
+        if guessed_output > output_tokens:
+            return TokensUsed(input_tokens, guessed_output, estimated=True)
+        return TokensUsed(input_tokens, output_tokens)
+    if not streamed.output_chars:
+        return None
+    return TokensUsed(prompt_chars // pricing.CHARS_PER_TOKEN, guessed_output, estimated=True)
+
+
+async def _record_usage(deps: RunDeps, price: ModelPrice, tokens: TokensUsed) -> None:
+    """After each model call: one short insert with its tokens and cost."""
+    try:
+        async with deps.sessionmaker() as db:
+            usage_service.record(
+                db,
+                org_id=deps.org_id,
+                bot_id=deps.bot_id,
+                run_id=deps.run_id,
+                provider=price.provider,
+                model_id=price.model_id,
+                input_tokens=tokens.input_tokens,
+                output_tokens=tokens.output_tokens,
+                cost_usd=pricing.cost_usd(price.pricing, tokens.input_tokens, tokens.output_tokens),
+                estimated=tokens.estimated,
+            )
+            await db.commit()
+    except Exception:  # the reply matters more than its bookkeeping
+        logger.exception("Couldn't record usage for run %s", deps.run_id)
+
+
+def _with_tools(
+    model: BaseChatModel, offered: list[RegisteredTool], *, with_find_tools: bool, with_read_skill: bool = False
+) -> Runnable[Any, Any]:
+    """The model, told about the tools it may call: `read_skill` (skills) and `find_tools` (on-demand
+    tools) first, so the start of the list stays the same as found tools join at its end (providers
+    cache it). Models that can't call tools answer without them."""
+    read = [READ_SKILL_SPEC] if with_read_skill else []
+    find = [tool_search.FIND_TOOLS_SPEC] if with_find_tools else []
+    # Its plan, for a bot that works with tools (a model that can't use tools still answers without any).
+    plan = [UPDATE_PLAN_SPEC] if offered or read or find else []
+    tools = [*read, *find, *plan, *(tool.for_model() for tool in offered)]
+    if not tools:
+        return model
+    try:
+        return model.bind_tools(tools)
+    except NotImplementedError:
+        return model
+
+
+async def _stream_reply(
+    deps: RunDeps,
+    model: Runnable[Any, Any],
+    prompt: list[BaseMessage],
+    message_id: str,
+    streamed: Streamed,
+    *,
+    separator: str,
+) -> AIMessage:
+    """Send the reply's text to the chat in small batches as it arrives, and return the whole
+    answer (text and tool calls). `separator` goes before the first piece, when there is one.
+    The answer builds up in `streamed`, which the caller reads even when this fails."""
+
+    async def save_delta(text: str) -> None:
+        await deps.reporter.send("message_delta", {"messageId": message_id, "botId": str(deps.bot_id), "text": text})
+
+    batcher = TokenBatcher()
+    async with BackgroundSender(save_delta) as sender:
+        try:
+            async for chunk in model.astream(prompt):
+                streamed.add(chunk)
+                if token := str(chunk.text):
+                    if separator:
+                        token, separator = separator + token, ""
+                    if batch := batcher.add(token, now=time.monotonic()):
+                        sender.send(batch)
+        except Exception as error:
+            # Another model may answer only if nothing reached the chat yet: never a reply written twice.
+            unavailable = provider_unavailable(error) and streamed.output_chars == 0
+            raise ModelCallFailed(describe_model_error(error), backup_may_answer=unavailable) from error
+        streamed.complete = True
+        if rest := batcher.flush():
+            sender.send(rest)
+    if streamed.answer is None:
+        return AIMessage(content="")
+    return cast(AIMessage, message_chunk_to_message(streamed.answer))

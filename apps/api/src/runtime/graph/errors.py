@@ -1,0 +1,32 @@
+"""Why a run stops early: each error carries what people see and, where Continue can help, a code."""
+
+
+class RunError(Exception):
+    """A run can't go on. The message is shown to people as the run's error."""
+
+
+class ModelCallFailed(RunError):
+    """A model call failed. `backup_may_answer`: its provider or model can't serve us now (down, busy,
+    over a limit, the key refused) and nothing reached the chat, so the bot's backup model may answer."""
+
+    def __init__(self, message: str, *, backup_may_answer: bool) -> None:
+        super().__init__(message)
+        self.backup_may_answer = backup_may_answer
+
+
+class LimitReached(RunError):
+    """The run used its steps or its time. It fails with `code` "limit", so the web can offer to
+    carry on with a fresh run (Continue)."""
+
+    code = "limit"
+
+
+class BudgetReached(RunError):
+    """The bot or its organization is out of budget this month. The run fails with `code` "budget",
+    so the web can show the message with a way to raise the budget."""
+
+    code = "budget"
+
+
+class RunStopped(Exception):
+    """Someone pressed Stop."""

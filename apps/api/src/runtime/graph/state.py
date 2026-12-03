@@ -1,0 +1,82 @@
+"""What a run keeps between its steps (saved by the checkpointer after every node). Fields added
+later are read with `.get`, so a run paused before they existed still resumes."""
+
+from typing import Any, TypedDict
+
+
+class CallState(TypedDict, total=False):
+    """The tool call going through the pipeline now."""
+
+    toolCallId: str
+    tool: str
+    executionId: str
+    decision: str  # auto | ask | deny | invalid, then approved | denied after the gate
+    approvalId: str | None
+    refusal: str | None  # what the model is told when the call doesn't run
+    result: str | None  # what the model is told when it ran
+    failed: bool  # it ran and failed (the loop guard counts these)
+
+
+class RunState(TypedDict, total=False):
+    bot_name: str
+    instructions: str
+    model_id: str
+    security_level: str
+    # The bot's and the run's own level without the ceiling (missing in old checkpoints: the same
+    # as `security_level`), so a refusal can say the organization's ceiling caused it.
+    own_security_level: str
+    tainted: bool
+    member_id: str | None
+    group: bool  # a group chat: messages are labelled with who wrote them (missing in old checkpoints: a DM)
+    guest: bool  # pulled into someone's DM by an @mention (ADR 0009; missing in old checkpoints: no)
+    hop: int  # 0 when a person's message started the run (missing in old checkpoints: 0)
+    memory_on: bool  # the bot's memory switch when the run started (missing in old checkpoints)
+    # Oldest first, ending with the trigger: {"fromThisBot", "text", "authorType", "author"}
+    # (checkpoints saved before speaker labels have only the first two).
+    history: list[dict[str, Any]]
+    # The chat's summary of messages older than `history` (ADR 0019; missing in old checkpoints: none).
+    summary: str | None
+    memories: list[str]
+    reply_message_id: str
+    reply: str  # the text of every model step so far, joined
+    turns: list[dict[str, Any]]  # this run's tool round trips, as LangChain message dicts
+    pending_calls: list[dict[str, Any]]  # tool calls not handled yet: {"id", "name", "args"}
+    call: CallState
+    # Approvals asked for in this run. Kept for checkpoints already saved; the reply's cards
+    # now come from the tool calls recorded in the database (`reply_cards`).
+    approval_ids: list[str]
+    # Handoffs (ADR 0014); all missing in older checkpoints.
+    handoff_task_ids: list[str]  # tasks handed off in this stretch, not waited for yet
+    shown_execution_ids: list[str]  # tool calls whose cards are in an earlier message of this run
+    # A child run's task: {"taskId", "fromBotName", "fromBotHandle", "requesterName"}.
+    task: dict[str, Any] | None
+    teammates: list[dict[str, Any]]  # {"name", "handle", "role"}: the org's other bots, by name
+    more_teammates: int  # how many more bots the organization has than `teammates` lists
+    # Messages sent with "send now" that this run has taken into `turns` (ADR 0022; missing in older
+    # checkpoints: none), so one taken just before a restart is read again, never twice.
+    taken_message_ids: list[str]
+    # On-demand tools (ADR 0024; missing in older checkpoints: none): the bot's most used tools when
+    # the run started, and the tools found for this run (matching its message, then `find_tools`), in order.
+    most_used_tools: list[str]
+    found_tools: list[str]
+    # Skills (ADR 0025; missing in older checkpoints: none): the bot's skills when the run started,
+    # {"name", "description"}, as its system prompt lists them. `read_skill` reads them fresh.
+    skills: list[dict[str, str]]
+    # The backup model (missing in older checkpoints: none): answers when `model_id`'s provider can't
+    # serve us, then becomes `model_id` for the rest of the run, and this is emptied.
+    backup_model_id: str
+    # Its plan as last shown (`update_plan`): [{"step", "status"}] (missing in older checkpoints: none).
+    plan: list[dict[str, str]]
+    # Steps not counted against the step limit (FREE_STEPS; missing in older checkpoints: none).
+    free_steps: int
+    # The model answered with nothing and was reminded to answer (`ANSWER_REMINDER`, once per run):
+    # `answer_again` for the step that reminded it, `reminded` from then on (missing in older checkpoints: no).
+    answer_again: bool
+    reminded: bool
+    # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
+    failures_in_a_row: int
+    # The bot's [model, backup] as last read (missing in older checkpoints): when they change mid-run,
+    # the next step takes them; while they don't, a backup that took over keeps the run.
+    configured_models: list[str]
+    # Whether `run_reads` ran the step's next calls together (else they go one at a time). Transient.
+    read_together: bool

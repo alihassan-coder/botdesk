@@ -10,6 +10,7 @@ import { BudgetStopNotice } from "./budget-stop-notice";
 import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
 import { QueuedNotice } from "./queued-notice";
 import { SystemNotice } from "./system-notice";
+import { ThinkingIndicator } from "./thinking-indicator";
 
 /**
  * One message. Yours line up on the right; bots and teammates on the left.
@@ -31,7 +32,7 @@ export function MessageItem({ message, isGroup, dmBotId }: { message: Message; i
       <div className={cn("flex min-w-0 flex-1 flex-col gap-2", isOwn && "items-end")}>
         {showAuthor && <AuthorLine message={message} />}
         <MessageParts message={message} isOwn={isOwn} />
-        {isThinking && <TypingDots />}
+        {isThinking && <ThinkingIndicator botId={message.author.id} />}
         {message.status === "error" &&
           (message.errorCode === "budget" ? (
             <BudgetStopNotice message={message} />
@@ -74,16 +75,5 @@ function AuthorLine({ message }: { message: Message }) {
       <span className="font-semibold">{name}</span>
       <ClockTime iso={message.createdAt} className="ml-2 text-muted-foreground" />
     </p>
-  );
-}
-
-/** Shown while a bot is thinking and hasn't written any words yet. */
-function TypingDots() {
-  return (
-    <span className="flex w-fit gap-1 rounded-2xl bg-muted px-3.5 py-3" aria-label="Typing">
-      {[0, 150, 300].map((delay) => (
-        <span key={delay} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60" style={{ animationDelay: `${delay}ms` }} />
-      ))}
-    </span>
   );
 }

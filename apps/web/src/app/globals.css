@@ -184,6 +184,91 @@
   }
 }
 
+/*
+ * A bot that's thinking (features/threads/thinking-indicator.tsx). The orb is the logo's online light:
+ * ultramarine, breathing slowly, with a soft halo that swells and fades on the out-breath. "Thinking"
+ * has a light sweeping through its letters, at a constant pace. Reduced motion: both hold still.
+ */
+.thinking-orb {
+  position: relative;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 9999px;
+  background: var(--brand);
+  animation: thinking-breathe 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.thinking-orb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--brand);
+  opacity: 0;
+  animation: thinking-halo 1.8s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+.thinking-shimmer {
+  color: transparent;
+  background: linear-gradient(
+      90deg,
+      var(--muted-foreground) 0%,
+      var(--muted-foreground) 40%,
+      var(--foreground) 50%,
+      var(--muted-foreground) 60%,
+      var(--muted-foreground) 100%
+    )
+    0 0 / 250% 100%;
+  background-clip: text;
+  animation: thinking-sweep 2.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-orb,
+  .thinking-orb::after,
+  .thinking-shimmer {
+    animation: none;
+  }
+  .thinking-shimmer {
+    color: var(--muted-foreground);
+    background: none;
+  }
+}
+
+@keyframes thinking-breathe {
+  0%,
+  100% {
+    transform: scale(0.82);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes thinking-halo {
+  0%,
+  45% {
+    transform: scale(1);
+    opacity: 0;
+  }
+  55% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes thinking-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
+}
+
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

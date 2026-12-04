@@ -5,8 +5,8 @@
   </picture>
 </p>
 
-<p align="center"><strong>Your AI team, always on.</strong><br>
-Bots that work in your apps, talk with you in chat, and ask before doing anything risky.</p>
+<p align="center"><strong>Your mind, multiplied.</strong><br>
+Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.</p>
 
 <p align="center">
   <a href="LICENSE">MIT license</a> ·

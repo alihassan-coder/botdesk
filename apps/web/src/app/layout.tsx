@@ -8,7 +8,7 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 
 export const metadata: Metadata = {
   title: { default: "botdesk", template: "%s · botdesk" },
-  description: "Your AI team. Always on. Bots that work in your apps, talk in threads, and ask before anything risky.",
+  description: "Your mind, multiplied. Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.",
 };
 
 export const viewport: Viewport = {

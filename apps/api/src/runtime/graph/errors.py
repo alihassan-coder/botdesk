@@ -7,11 +7,14 @@ class RunError(Exception):
 
 class ModelCallFailed(RunError):
     """A model call failed. `backup_may_answer`: its provider or model can't serve us now (down, busy,
-    over a limit, the key refused) and nothing reached the chat, so the bot's backup model may answer."""
+    over a limit, the key refused) and nothing reached the chat, so the bot's backup model may answer.
+    `refusal`: the provider refused a tool call the model made, saying this, and nothing reached the
+    chat, so the model may fix the call and try again."""
 
-    def __init__(self, message: str, *, backup_may_answer: bool) -> None:
+    def __init__(self, message: str, *, backup_may_answer: bool, refusal: str | None = None) -> None:
         super().__init__(message)
         self.backup_may_answer = backup_may_answer
+        self.refusal = refusal
 
 
 class LimitReached(RunError):

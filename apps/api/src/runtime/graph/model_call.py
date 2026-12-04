@@ -4,7 +4,7 @@ the budget, with the backup model when the provider can't answer."""
 import logging
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from langchain_core.language_models import BaseChatModel
@@ -12,6 +12,7 @@ from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
+    HumanMessage,
     message_chunk_to_message,
 )
 from langchain_core.runnables import Runnable
@@ -28,6 +29,7 @@ from src.runtime.chat_model import (
     describe_model_error,
     output_cap,
     provider_unavailable,
+    refused_tool_call,
 )
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import BudgetReached, ModelCallFailed
@@ -54,6 +56,36 @@ class ModelCall:
     separator: str  # before the reply's first piece: this step's text follows an earlier step's
     remaining_usd: float | None
     prompt_chars: int
+
+
+# A tool call its provider refused (its name or arguments didn't fit the tool): the model is told why
+# and asked again, at most this many times per model call.
+REFUSED_TOOL_CALL_RETRIES = 2
+
+REFUSED_TOOL_CALL_NOTE = (
+    "[BotDesk] The model provider refused your last tool call: {reason}\n"
+    "Call the tool again with a name and arguments that fit its schema, or answer without it."
+)
+
+
+async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
+    """One model's answer (see `_ask_model`). When its provider refuses a tool call the model made
+    (Groq checks every call against the tool's schema) before any of the reply reached the chat, the
+    model is told why and asked again, at most REFUSED_TOOL_CALL_RETRIES times. The note goes with
+    that call only: never into the chat or the run's turns. Raises `ModelCallFailed`."""
+    asked, retries = call, 0
+    while True:
+        try:
+            return await _ask_model(deps, asked, model_id, price)
+        except ModelCallFailed as failed:
+            if failed.refusal is None or retries == REFUSED_TOOL_CALL_RETRIES:
+                raise
+            retries += 1
+            logger.info("Run %s: %s's tool call was refused (%s); asking again", deps.run_id, model_id, failed.refusal)
+            note = HumanMessage(content=REFUSED_TOOL_CALL_NOTE.format(reason=failed.refusal))
+            # The refused call may have cost something: the budget is checked again before each retry.
+            remaining_usd = await _check_budget(deps, price, call.prompt_chars)
+            asked = replace(call, messages=[*call.messages, note], remaining_usd=remaining_usd)
 
 
 async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
@@ -235,9 +267,14 @@ async def _stream_reply(
                     if batch := batcher.add(token, now=time.monotonic()):
                         sender.send(batch)
         except Exception as error:
-            # Another model may answer only if nothing reached the chat yet: never a reply written twice.
+            # Another model may answer, or this one again, only if nothing reached the chat yet: never a
+            # reply written twice.
             unavailable = provider_unavailable(error) and streamed.output_chars == 0
-            raise ModelCallFailed(describe_model_error(error), backup_may_answer=unavailable) from error
+            nothing_said = streamed.answer is None or not streamed.answer.text
+            refusal = refused_tool_call(error) if nothing_said else None
+            raise ModelCallFailed(
+                describe_model_error(error), backup_may_answer=unavailable, refusal=refusal
+            ) from error
         streamed.complete = True
         if rest := batcher.flush():
             sender.send(rest)

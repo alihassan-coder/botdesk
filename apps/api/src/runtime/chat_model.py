@@ -413,6 +413,32 @@ def provider_unavailable(error: BaseException) -> bool:
     return False
 
 
+# How a provider says it refused a tool call the model made (its name or arguments didn't fit the
+# tool): Groq checks every call against the tool's schema and answers with code "tool_use_failed".
+_REFUSED_TOOL_CALL_CODES = frozenset({"tool_use_failed"})
+_REFUSED_TOOL_CALL = ("tool call validation failed", "failed to call a function")
+# The provider's own words are enough for the model to fix its call; a long one is cut here.
+REFUSAL_REASON_CHARS = 1_000
+
+
+def refused_tool_call(error: BaseException) -> str | None:
+    """The provider's reason when it refused a tool call the model made, else None. The model can
+    fix such a call and try again, unlike other bad requests. Follows `__cause__`/`__context__`."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        body = getattr(current, "body", None)
+        said = body.get("message") if isinstance(body, dict) else None
+        reason = said if isinstance(said, str) and said else str(current)
+        if getattr(current, "code", None) in _REFUSED_TOOL_CALL_CODES or any(
+            phrase in reason.lower() for phrase in _REFUSED_TOOL_CALL
+        ):
+            return reason[:REFUSAL_REASON_CHARS]
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def describe_model_error(error: Exception, *secrets: str) -> str:
     """A model call failed mid-run: say why in words people can act on. Never includes a key:
     the key the request carried (and any in `secrets`) is removed exactly, whatever its format,
@@ -437,6 +463,11 @@ def describe_model_error(error: Exception, *secrets: str) -> str:
         )
     if any(phrase in lowered for phrase in _NO_TOOLS):
         return "This model can't use tools. Pick another model in the bot's settings."
+    if reason := refused_tool_call(error):
+        return (
+            "The model called a tool the wrong way, so its provider refused the call: "
+            f"{scrub(reason, *secrets, *keys_in(error))}. Try again, or pick another model in the bot's settings."
+        )
     if status == 404 or "model_not_found" in lowered or "does not exist" in lowered:
         return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
     if status == 429:

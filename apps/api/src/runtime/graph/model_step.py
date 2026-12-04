@@ -27,7 +27,7 @@ from src.runtime.graph.context import (
 )
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LimitReached, ModelCallFailed, RunError, RunStopped
-from src.runtime.graph.model_call import ModelCall, _ask_model, _check_budget
+from src.runtime.graph.model_call import ModelCall, _check_budget, ask_model
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_offer import _matching_names, _more_tools, _offered
 from src.runtime.limits import limit_reached
@@ -128,7 +128,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     )
     try:
         try:
-            answer = await _ask_model(deps, call, model_id, price)
+            answer = await ask_model(deps, call, model_id, price)
         except ModelCallFailed as failed:
             if not (failed.backup_may_answer and backup and backup != model_id):
                 raise
@@ -139,7 +139,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             price = await deps.price_for(model_id)
             # Its own budget check: the backup may cost more. BudgetReached gives the messages back below.
             call = replace(call, remaining_usd=await _check_budget(deps, price, call.prompt_chars))
-            answer = await _ask_model(deps, call, model_id, price)
+            answer = await ask_model(deps, call, model_id, price)
     except Exception:
         # The model never read them: their own runs answer them (not on Stop, which cancels instead).
         await _give_back(deps, list(news))

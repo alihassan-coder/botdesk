@@ -15,7 +15,7 @@ from src.core.access_log import RedactOAuthCallback
 from src.models import Membership, Run
 from tests.conftest import PASSWORD, TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.skills.test_skills import _member
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 
 async def _setup(client: httpx.AsyncClient) -> tuple[str, dict[str, Any]]:

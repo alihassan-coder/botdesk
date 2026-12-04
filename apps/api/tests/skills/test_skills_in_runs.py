@@ -16,7 +16,7 @@ from src.models import ToolExecution
 from src.runtime.skills import MAX_READ_CHARS, READ_SKILL
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.skills.test_skills import DOWNLOAD, skills_sh
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 ORGS = "/api/v1/orgs"
 

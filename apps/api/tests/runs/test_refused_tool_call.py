@@ -21,7 +21,7 @@ from sqlalchemy import select
 from src.models import Run
 from src.runtime.chat_model import ModelPrice, refused_tool_call
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 GROQ = "https://api.groq.com/openai/v1/chat/completions"
 REASON = (

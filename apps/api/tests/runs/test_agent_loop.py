@@ -23,7 +23,7 @@ from src.runtime.loop_guard import REPEATED
 from src.runtime.tool_pipeline import RESULT_CHARS
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.runs.test_handoffs import TeamModel
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 CLOCK = "demo__current_time"
 

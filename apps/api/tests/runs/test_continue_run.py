@@ -12,7 +12,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
 
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 STEPS = 2  # each stretch of a run: two model calls
 

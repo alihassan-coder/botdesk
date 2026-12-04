@@ -16,7 +16,7 @@ from sqlalchemy import update
 
 from src.models import Run
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 
 @dataclass

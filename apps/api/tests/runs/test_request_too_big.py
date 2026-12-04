@@ -23,7 +23,7 @@ from sqlalchemy import select
 from src.models import Run
 from src.runtime.chat_model import ModelPrice, request_too_big
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 PAGE = "A long page about the team plan. " * 600  # about 20,000 characters
 

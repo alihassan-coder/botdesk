@@ -2,7 +2,7 @@
 and that a found tool runs like any other."""
 
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -12,45 +12,22 @@ import pytest
 from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolSpec
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
-from pydantic import Field
+from langchain_core.messages import SystemMessage, ToolMessage
 from sqlalchemy import select
 
 from src.core.database import utcnow
 from src.models import ToolExecution
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import ToolRegistry
-from src.runtime.chat_model import StandInModel
 from src.runtime.graph import routing, tool_offer
 from src.runtime.prompt import PluginTools, build_prompt
 from src.runtime.tool_search import MAX_TOOLS_PER_CALL
 from src.runtime.toolset import Toolset
 from src.services import tool_execution_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
+from tests.support.models import PlannedModel
 
 ORGS = "/api/v1/orgs"
-
-
-class PlannedModel(StandInModel):
-    """Makes the tool calls in `plan` (one per step, as `(model tool name, args)`), then answers.
-    Records the tools each call was offered and the prompts it read."""
-
-    plan: list[tuple[str, dict[str, Any]]] = Field(default_factory=list)
-    offered: list[list[str]] = Field(default_factory=list)
-    prompts: list[list[BaseMessage]] = Field(default_factory=list)
-
-    def bind_tools(self, tools: Sequence[Any], *, tool_choice: str | None = None, **kwargs: Any) -> Any:
-        self.offered.append([tool["function"]["name"] for tool in tools])
-        return self
-
-    def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
-        self.prompts.append(messages)
-        last_person = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
-        step = sum(1 for m in messages[last_person:] if isinstance(m, ToolMessage))
-        if step < len(self.plan):
-            name, args = self.plan[step]
-            return "", {"name": name, "args": args, "id": f"call_{uuid.uuid4().hex[:12]}"}
-        return "Done.", None
 
 
 async def _run_tool(_args: NoArgs, _ctx: ToolContext) -> dict[str, Any]:

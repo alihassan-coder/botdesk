@@ -17,7 +17,7 @@ from src.runtime.compaction import CUT_TO, KEEP_LATEST, MAX_RESULT_CHARS, compac
 from src.runtime.plans import MAX_STEPS, UPDATE_PLAN, plan_part, plan_steps
 from src.runtime.prompt import WORKING_METHOD
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 # The plan
 

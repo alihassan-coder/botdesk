@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from src.models import Bot, Run
 from src.runtime.chat_model import ModelPrice, ModelUnavailable, provider_unavailable
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
-from tests.tools.test_on_demand_tools import PlannedModel
+from tests.support.models import PlannedModel
 
 MAIN = "anthropic:claude-main"
 BACKUP = "openai:gpt-backup"

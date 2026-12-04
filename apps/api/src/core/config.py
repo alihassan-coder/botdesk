@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # Bots: the model when a bot doesn't name one ("provider:model"), and instance-wide provider
     # keys. Organizations add their own keys in Settings → Models & keys; those come first, these
     # are the fallback for self-hosting. A provider with neither gets a stand-in model.
-    default_model_id: str = "anthropic:claude-sonnet-4-5"
+    default_model_id: str = "anthropic:claude-sonnet-5-5"
     # SecretStr, so a key never shows up in a repr, a log line or an error page by accident.
     anthropic_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")

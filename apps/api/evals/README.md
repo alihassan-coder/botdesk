@@ -5,7 +5,7 @@ Real tasks run by a bot with a real model, each checked by what the bot did: the
 ```sh
 # from apps/api, with the provider's key in its variable (GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, ...)
 uv run python -m evals --model groq:openai/gpt-oss-120b --pause 20
-uv run python -m evals --model anthropic:claude-sonnet-4-5 --repeat 3
+uv run python -m evals --model anthropic:claude-sonnet-5-5 --repeat 3
 uv run python -m evals --model groq:openai/gpt-oss-120b --only looks-it-up,respects-a-no
 ```
 

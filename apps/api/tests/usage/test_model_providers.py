@@ -398,6 +398,17 @@ async def test_claude_waits_out_a_short_rate_limit_but_never_an_hour(
         assert "Try again in 60 minutes," in describe_model_error(raised.value)
 
 
+def test_the_default_model_is_one_anthropic_still_serves() -> None:
+    """Bots that don't name a model use the default. The Anthropic SDK lists the models it retires,
+    with the date they stop: the default must never be one of them (claude-sonnet-4-5 stopped on
+    2026-11-30). After an SDK upgrade this fails if the default is on its way out."""
+    from anthropic.resources.messages.messages import DEPRECATED_MODELS
+
+    provider, _, model = str(Settings.model_fields["default_model_id"].default).partition(":")
+    assert provider == "anthropic"
+    assert model not in DEPRECATED_MODELS, f"{model} is retired on {DEPRECATED_MODELS[model]}: pick a current model"
+
+
 def test_only_a_model_that_cant_use_tools_is_called_one() -> None:
     # A tool's schema the provider didn't accept is not "this model can't use tools".
     schema = describe_model_error(

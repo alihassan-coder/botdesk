@@ -12,6 +12,11 @@ export default defineConfig({
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   test: {
+    // jsdom once per worker, each test file still in its own fresh context (window, modules,
+    // stubbed env). The default pool built jsdom for every file: 374s → 97s for the whole suite
+    // on a 4-core PC. `isolate: false` would be faster still, but files would share module state,
+    // and tests here stub env and reload the store per file.
+    pool: "vmThreads",
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],

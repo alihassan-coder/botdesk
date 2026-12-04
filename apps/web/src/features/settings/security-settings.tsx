@@ -10,7 +10,7 @@ import { RISK } from "@/features/approvals/risk";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { POLICY, RISK_CLASSES, SECURITY_LEVELS, botLevelLocks, defaultLevelLocks, securityLabel } from "@/features/bots/security-levels";
 import { SecurityLevelPicker } from "@/features/bots/security-level-picker";
-import { looserThan } from "@/lib/security-ceiling";
+import { looserThan } from "@/lib/security-level";
 import { SecurityCeiling } from "./security-ceiling";
 import { SettingsSection } from "./settings-shell";
 

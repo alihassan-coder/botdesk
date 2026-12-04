@@ -2,7 +2,7 @@ import { ShieldAlert, ShieldCheck, ShieldEllipsis, ShieldOff } from "lucide-reac
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { SecurityLevel } from "@/data/types";
-import { looserThan } from "@/lib/security-ceiling";
+import { looserThan } from "@/lib/security-level";
 import { cn } from "@/lib/utils";
 import { SECURITY_LEVELS, securityLabel, type LevelLocks } from "./security-levels";
 

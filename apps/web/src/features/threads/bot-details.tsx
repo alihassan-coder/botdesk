@@ -6,7 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { budgetUse } from "@/lib/budget";
 import { describeBotComputer } from "@/lib/computer";
 import { formatUsd } from "@/lib/format";
-import { looserThan } from "@/lib/security-ceiling";
+import { looserThan } from "@/lib/security-level";
 import { actions, useBotRoutines, useCurrentUser, useModel, useOrg } from "@/data/store";
 import type { Bot, SecurityLevel } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";

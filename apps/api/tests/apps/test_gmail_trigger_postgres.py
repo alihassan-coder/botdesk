@@ -10,14 +10,12 @@ from sqlalchemy import select
 from src.models import Message, Run, TriggerSubscription
 from tests.apps.test_gmail_trigger import INVOICE, ME, _on_and_baselined, _poll, history
 from tests.apps.test_oauth import GOOGLE_SETTINGS, acme
-from tests.conftest import TEST_DATABASE_URL, _empty_database
+from tests.conftest import TEST_DATABASE_URL, _empty_database, postgres_url
 
 
 @pytest.fixture
 async def on_postgres() -> None:
-    if not TEST_DATABASE_URL:
-        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
-    await _empty_database(TEST_DATABASE_URL)
+    await _empty_database(postgres_url())
 
 
 @pytest.mark.usefixtures("on_postgres")

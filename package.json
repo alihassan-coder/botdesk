@@ -39,11 +39,11 @@
     "start:api": "pnpm --filter @botdesk/api start",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
+    "test": "turbo run test --concurrency=1",
     "test:web": "pnpm --filter @botdesk/web test",
     "test:api": "pnpm --filter @botdesk/api test",
     "test:e2e": "pnpm --filter @botdesk/web test:e2e",
-    "check": "turbo run typecheck lint test",
+    "check": "turbo run typecheck lint && turbo run test --concurrency=1",
     "db:migrate": "pnpm --filter @botdesk/api db:migrate",
     "db:seed": "pnpm --filter @botdesk/api db:seed"
   },

@@ -13,7 +13,7 @@ from src.core.config import Settings
 from src.core.database import POOL_MAX_LIFETIME_SECONDS, IdleCheck, create_engine
 from src.runtime.memory import memory_pool
 from src.runtime.runner import checkpoint_pool
-from tests.conftest import TEST_DATABASE_URL
+from tests.conftest import postgres_url
 
 
 class FakeConnection:
@@ -65,9 +65,7 @@ def test_the_checkpoint_pool_checks_idle_connections() -> None:
 
 
 def _postgres() -> Settings:
-    if not TEST_DATABASE_URL:
-        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
-    return Settings(database_url=TEST_DATABASE_URL, _env_file=None)
+    return Settings(database_url=postgres_url(), _env_file=None)
 
 
 async def _kill(settings: Settings, pid: int) -> None:
@@ -76,6 +74,7 @@ async def _kill(settings: Settings, pid: int) -> None:
         await other.execute("SELECT pg_terminate_backend(%s)", (pid,))
 
 
+@pytest.mark.postgres
 async def test_the_engine_replaces_a_connection_that_died_while_idle() -> None:
     settings = _postgres()
     engine = create_engine(settings.sqlalchemy_url, idle_ping_seconds=0)
@@ -90,6 +89,7 @@ async def test_the_engine_replaces_a_connection_that_died_while_idle() -> None:
         await engine.dispose()
 
 
+@pytest.mark.postgres
 async def test_the_checkpoint_pool_replaces_a_connection_that_died_while_idle() -> None:
     settings = _postgres()
     pool: Any = checkpoint_pool(settings.direct_url, idle_check=IdleCheck(seconds=0))
@@ -106,6 +106,7 @@ async def test_the_checkpoint_pool_replaces_a_connection_that_died_while_idle() 
         await pool.close()
 
 
+@pytest.mark.postgres
 async def test_mem0s_pool_replaces_a_connection_that_died_while_idle() -> None:
     settings = _postgres()
     pool = memory_pool(settings.direct_url, idle_check=IdleCheck(seconds=0))

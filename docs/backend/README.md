@@ -20,11 +20,11 @@ Open **http://localhost:8000/api/docs** to see and try every route.
 |---|---|
 | `pnpm dev:api` | Migrate, then run the API with auto-reload on :8000 |
 | `pnpm start:api` | Migrate, then run without reload. In production, migrations will move to their own `migrate` step ([ADR 0005](../adr/0005-job-queue-and-scaling.md)) |
-| `pnpm test:api` | pytest: unit and HTTP tests on in-memory SQLite (seconds, no network), plus the Postgres tests when `TEST_DATABASE_URL` is set |
+| `pnpm test:api` | pytest: unit and HTTP tests on in-memory SQLite (no network) on several workers, then the Postgres tests one at a time when `TEST_DATABASE_URL` is set. See [Running the tests](#running-the-tests) |
 | `pnpm db:migrate` | Apply migrations to `DATABASE_URL` |
 | `pnpm --filter @botdesk/api worker` | The job worker as its own process, for `WORKER_MODE=separate` (not needed by default: the API runs one inside) |
 | `pnpm db:seed` | Add the demo team (ali@acme.dev / botdesk123, Sara, Omar in Acme Labs) and three bots. Not in production |
-| `pnpm check` | typecheck (mypy) + lint (ruff) + tests, for web, API, plugin SDK and plugins together |
+| `pnpm check` | typecheck (mypy, tsc) + lint (ruff, ESLint) for web, API, plugin SDK and plugins together, then their tests one package at a time |
 
 Inside `apps/api`: `pnpm db:revision "add bots"` writes a new migration from model changes; `pnpm format` formats and fixes lint.
 
@@ -65,13 +65,29 @@ Every setting is in [`apps/api/.env.example`](../../apps/api/.env.example). The 
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Proxies whose `X-Forwarded-For` / `X-Forwarded-Proto` are believed (IPs or CIDRs, comma-separated). Never `*` where clients can reach the API directly: anyone could then pick their own address and dodge the limits. Rate limits key on the client address, so behind a reverse proxy list the proxy here. The same variable uvicorn uses; the app applies it itself (uvicorn runs with `--no-proxy-headers`) |
 | `REQUEST_MAX_MB` | empty | The largest request body the API reads. Bigger ones get 413 "That request is too big…" before they're read (by `Content-Length`, or once a body without one passes it). Empty = the largest upload (`FILE_MAX_MB`, or a 25 MB voice note) + 5 MB |
 
+### Running the tests
+
+The API's tests run in two passes. From `apps/api`:
+
+| Command | What it runs |
+|---|---|
+| `pnpm test` | Both passes below, SQLite first (the same as `pnpm test:api` from the root) |
+| `pnpm test:sqlite` | Every test but the Postgres ones, on several workers: `pytest -n auto -m "not postgres"` |
+| `pnpm test:postgres` | The tests marked `postgres`, one at a time: `pytest -m postgres`. Skipped without `TEST_DATABASE_URL` |
+
+- **Workers.** `-n auto` keeps one CPU free (at most 3 workers) and starts 2 when under 2 GB of memory is available, since each worker loads the whole app (about half a GB). On a 4-core PC the SQLite pass takes about 5½ minutes on 3 workers, against 14½ one at a time. Pick a number yourself with `-n 2`; `-n 0` runs one at a time.
+- **Some of the tests:** add the path, e.g. `pnpm test:sqlite tests/bots`. For a handful of tests, `uv run pytest tests/bots/test_bots.py` (one at a time) starts quicker than workers do.
+- **Postgres tests run one at a time.** They share one database and empty it before each test. A test is marked `postgres` by itself when it uses the `pg` fixture or lives in a `*_postgres.py` file; any other test that reaches Postgres needs `@pytest.mark.postgres` and gets the address from `postgres_url()` in `tests/conftest.py`. A Postgres test on several workers stops with a message saying so, and on CI an unmarked one fails.
+- **One suite at a time.** Don't run the API and web tests at once on a small machine: each uses every CPU it gets. From the root, `pnpm check` and `pnpm test` run each package's tests in turn.
+- **CI** (`.github/workflows/ci.yml`) runs the checks as jobs at the same time: API lint, types and plugins; API SQLite tests on 4 workers; API Postgres tests on their own Postgres service; web type check and lint; web tests; and the self-hosting smoke test.
+
 ### Tests on Postgres
 
 There's no Docker here, so the Postgres tests use a second database on the same Neon project:
 
 1. In the Neon SQL editor (or `psql`): `CREATE DATABASE botdesk_test;`
 2. In `apps/api/.env`: `TEST_DATABASE_URL=` the **direct** address with `/botdesk_test` as the database. Never your dev database: the tests refuse to run if it's the same as `DATABASE_URL`.
-3. `pnpm test:api`. The first test creates the tables; each test then empties them.
+3. `pnpm test:api` (or only these: `pnpm test:postgres` in `apps/api`). The first test creates the tables; each test then empties them, so they run one at a time.
 
 Neon is far from a laptop, so these take a few minutes. CI runs them on a Postgres service in seconds.
 

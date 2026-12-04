@@ -188,6 +188,20 @@ class ModelPrice:
     pricing: Pricing | None
 
 
+# Where langchain-anthropic reports a prompt-cache write: in `cache_creation`, or (when Anthropic
+# breaks it down by lifetime) under the lifetime's key with `cache_creation` at 0.
+_CACHE_WRITE_KEYS = ("cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+
+
+def cache_tokens(usage: Any) -> tuple[int, int]:
+    """(read, written): the prompt tokens a provider read from its prompt cache and wrote to it, from
+    LangChain's `usage_metadata` (both are part of its `input_tokens`). (0, 0) when it says nothing."""
+    details = (usage or {}).get("input_token_details") or {}
+    read = int(details.get("cache_read") or 0)
+    written = sum(int(details.get(key) or 0) for key in _CACHE_WRITE_KEYS)
+    return read, written
+
+
 # Output caps from the budget (see `output_cap`): never fewer tokens than this, and no cap at all
 # when the budget leaves room for more (the model's own limit applies then).
 MIN_OUTPUT_CAP = 256

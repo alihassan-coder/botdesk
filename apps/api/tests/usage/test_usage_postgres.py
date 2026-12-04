@@ -75,6 +75,28 @@ async def test_each_model_call_records_its_tokens_and_cost(pg: Postgres) -> None
     assert abs(usage["bots"][0]["spentUsd"] - 0.0054) < 1e-9
 
 
+async def test_a_call_that_reads_the_prompt_cache_records_it_and_costs_less(pg: Postgres) -> None:
+    cached = UsageMetadata(
+        input_tokens=10_000,
+        output_tokens=100,
+        total_tokens=10_100,
+        # The declared keys only: the model's pydantic field drops any other (such as the
+        # `ephemeral_5m_input_tokens` key, covered in test_usage.py).
+        input_token_details={"cache_read": 8_000, "cache_creation": 1_000},
+    )
+    use_model(pg, CountingModel(tokens=["Hi"], usage=cached))
+    use_price(pg, Pricing(input_per_mtok=2.0, output_per_mtok=10.0, cache_read_per_mtok=0.10, cache_write_per_mtok=2.5))
+    _org, thread = await _bot_chat(pg.client)
+
+    await _send(pg.client, thread, "Hello")
+    await pg.runs.wait_until_idle()
+
+    [record] = await _records(pg)
+    assert (record.input_tokens, record.cache_read_tokens, record.cache_write_tokens) == (10_000, 8_000, 1_000)
+    # 1,000 at $2, 8,000 at $0.10, 1,000 at $2.50 (per million), and 100 out at $10.
+    assert record.cost_usd is not None and abs(record.cost_usd - 0.0063) < 1e-9
+
+
 async def test_a_model_with_an_unknown_price_records_tokens_and_no_cost(pg: Postgres) -> None:
     use_model(pg, CountingModel(usage=USAGE))
     use_price(pg, None, model_id="custom-1:llama3.2")

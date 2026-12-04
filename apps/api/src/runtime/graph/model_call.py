@@ -23,6 +23,7 @@ from src.runtime.chat_model import (
     ModelPrice,
     ModelUnavailable,
     StandInModel,
+    cache_tokens,
     cap_output,
     describe_model_error,
     output_cap,
@@ -103,6 +104,9 @@ class Streamed:
     # some providers (Gemini) repeat their running totals on every chunk, others send input first
     # and output last; the largest is right for both.
     reported: tuple[int, int] | None = None
+    # (read, written): the input tokens read from the provider's prompt cache and written to it,
+    # the largest any chunk reported (part of the input above).
+    cached: tuple[int, int] = (0, 0)
 
     def add(self, chunk: AIMessageChunk) -> None:
         self.answer = chunk if self.answer is None else self.answer + chunk
@@ -114,13 +118,17 @@ class Streamed:
                 max(seen[0], int(usage.get("input_tokens", 0))),
                 max(seen[1], int(usage.get("output_tokens", 0))),
             )
+            read, written = cache_tokens(usage)
+            self.cached = (max(self.cached[0], read), max(self.cached[1], written))
 
 
 @dataclass(frozen=True)
 class TokensUsed:
-    input_tokens: int
+    input_tokens: int  # the whole prompt, cached tokens included
     output_tokens: int
     estimated: bool = False  # guessed from characters, not reported by the provider
+    cache_read_tokens: int = 0  # of the input: read from the provider's prompt cache
+    cache_write_tokens: int = 0  # of the input: written to it
 
 
 def usage_of(streamed: Streamed, prompt_chars: int) -> TokensUsed | None:
@@ -133,14 +141,20 @@ def usage_of(streamed: Streamed, prompt_chars: int) -> TokensUsed | None:
       characters / 4 in, the streamed characters / 4 out. One that streamed nothing records nothing.
     """
     reported = streamed.reported
+    read, written = streamed.cached
     if streamed.complete:
-        return TokensUsed(*reported) if reported else None
+        return TokensUsed(*reported, cache_read_tokens=read, cache_write_tokens=written) if reported else None
     guessed_output = math.ceil(streamed.output_chars / pricing.CHARS_PER_TOKEN)
     if reported:
         input_tokens, output_tokens = reported
-        if guessed_output > output_tokens:
-            return TokensUsed(input_tokens, guessed_output, estimated=True)
-        return TokensUsed(input_tokens, output_tokens)
+        estimated = guessed_output > output_tokens
+        return TokensUsed(
+            input_tokens,
+            max(output_tokens, guessed_output),
+            estimated=estimated,
+            cache_read_tokens=read,
+            cache_write_tokens=written,
+        )
     if not streamed.output_chars:
         return None
     return TokensUsed(prompt_chars // pricing.CHARS_PER_TOKEN, guessed_output, estimated=True)
@@ -159,7 +173,15 @@ async def _record_usage(deps: RunDeps, price: ModelPrice, tokens: TokensUsed) ->
                 model_id=price.model_id,
                 input_tokens=tokens.input_tokens,
                 output_tokens=tokens.output_tokens,
-                cost_usd=pricing.cost_usd(price.pricing, tokens.input_tokens, tokens.output_tokens),
+                cache_read_tokens=tokens.cache_read_tokens,
+                cache_write_tokens=tokens.cache_write_tokens,
+                cost_usd=pricing.cost_usd(
+                    price.pricing,
+                    tokens.input_tokens,
+                    tokens.output_tokens,
+                    cache_read_tokens=tokens.cache_read_tokens,
+                    cache_write_tokens=tokens.cache_write_tokens,
+                ),
                 estimated=tokens.estimated,
             )
             await db.commit()

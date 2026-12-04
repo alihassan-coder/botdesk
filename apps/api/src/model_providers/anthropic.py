@@ -16,6 +16,13 @@ from src.model_providers.base import ModelInfo, get_json
 API_URL = "https://api.anthropic.com/v1/models"
 API_VERSION = "2023-06-01"
 
+# Automatic prompt caching (https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
+# Anthropic caches the prompt up to its last block and moves that point forward as a run or chat
+# grows, so each step reads the unchanged start (tools, instructions, history) at a tenth of the
+# price or less. A 5-minute cache: a run's steps and a chat's replies come well within it, and
+# writing one costs 1.25x (a 1-hour one costs 2x). Prices: `services/pricing.py`.
+AUTO_CACHE = {"type": "ephemeral"}
+
 
 def _model_info(raw: dict[str, Any]) -> ModelInfo | None:
     if raw.get("lifecycle", "active") != "active" or not raw.get("id"):
@@ -46,4 +53,9 @@ class AnthropicAdapter:
         """`base_url` and `transport` are unused: Anthropic is only ever api.anthropic.com."""
         from src.model_providers.anthropic_chat import SafeChatAnthropic  # slow SDK: load on first use
 
-        return SafeChatAnthropic(model=model, anthropic_api_key=SecretStr(api_key), max_retries=2)
+        return SafeChatAnthropic(
+            model=model,
+            anthropic_api_key=SecretStr(api_key),
+            max_retries=2,
+            model_kwargs={"cache_control": dict(AUTO_CACHE)},  # sent as is: the top-level request field
+        )

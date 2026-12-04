@@ -45,8 +45,9 @@ def test_a_change_takes_effect_at_utc_midnight_whatever_the_time_zone_of_the_mom
 
 
 def test_unchanged_models_keep_their_price_and_the_default_moment_is_now() -> None:
-    assert pricing.table_price("anthropic", "claude-sonnet-5-5", at=JANUARY_FIRST) == Pricing(2.0, 10.0)
-    assert pricing.table_price("anthropic", "claude-sonnet-5-5") == Pricing(2.0, 10.0)
+    sonnet = Pricing(2.0, 10.0, cache_read_per_mtok=0.10, cache_write_per_mtok=2.50)
+    assert pricing.table_price("anthropic", "claude-sonnet-5-5", at=JANUARY_FIRST) == sonnet
+    assert pricing.table_price("anthropic", "claude-sonnet-5-5") == sonnet
 
 
 def test_every_dated_entry_starts_at_the_beginning_and_runs_oldest_first() -> None:

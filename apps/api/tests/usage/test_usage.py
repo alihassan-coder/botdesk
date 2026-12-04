@@ -36,11 +36,12 @@ from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up, sq
 
 
 def test_the_price_table_knows_common_models_and_drops_date_suffixes() -> None:
-    assert pricing.table_price("anthropic", "claude-sonnet-5-5") == Pricing(2.0, 10.0)
-    assert pricing.table_price("anthropic", "claude-sonnet-4-5-20250929") == Pricing(3.0, 15.0)
+    assert pricing.table_price("anthropic", "claude-sonnet-5-5") == Pricing(2.0, 10.0, 0.10, 2.50)
+    sonnet_4_5 = pricing.table_price("anthropic", "claude-sonnet-4-5-20250929")
+    assert sonnet_4_5 is not None and (sonnet_4_5.input_per_mtok, sonnet_4_5.output_per_mtok) == (3.0, 15.0)
     assert pricing.table_price("openai", "gpt-4o-2024-08-06") == Pricing(2.50, 10.0)
     assert pricing.table_price("gemini", "models/gemini-2.5-flash-lite") == Pricing(0.10, 0.40)
-    assert pricing.table_price("groq", "openai/gpt-oss-120b") == Pricing(0.15, 0.60)
+    assert pricing.table_price("groq", "openai/gpt-oss-120b") == Pricing(0.15, 0.60, cache_read_per_mtok=0.075)
 
 
 def test_a_model_missing_from_the_table_has_an_unknown_price() -> None:
@@ -54,6 +55,41 @@ def test_cost_is_tokens_times_the_price_per_million() -> None:
     assert pricing.cost_usd(price, 1_000_000, 0) == pytest.approx(3.0)
     assert pricing.cost_usd(price, 2_000, 500) == pytest.approx(0.006 + 0.0075)
     assert pricing.cost_usd(None, 2_000, 500) is None
+
+
+def test_claude_prices_cache_reads_and_cache_writes_on_their_own() -> None:
+    # https://platform.claude.com/docs/en/build-with-claude/prompt-caching: a read costs 0.1x the
+    # input price (Opus 5.5 and Sonnet 5.5 less), a 5-minute write 1.25x.
+    opus_5_5 = pricing.table_price("anthropic", "claude-opus-5-5")
+    assert opus_5_5 is not None
+    assert (opus_5_5.cache_read_per_mtok, opus_5_5.cache_write_per_mtok) == (0.20, 5.0)
+    fable_5_2 = pricing.table_price("anthropic", "claude-fable-5-2")
+    assert fable_5_2 is not None and fable_5_2.cache_read_per_mtok == 0.20
+    opus_5 = pricing.table_price("anthropic", "claude-opus-5")
+    assert opus_5 is not None
+    assert opus_5.cache_read_per_mtok == pytest.approx(0.50)
+    assert opus_5.cache_write_per_mtok == pytest.approx(6.25)
+
+
+def test_tokens_read_from_the_cache_and_written_to_it_cost_their_own_price() -> None:
+    price = Pricing(input_per_mtok=2.0, output_per_mtok=10.0, cache_read_per_mtok=0.10, cache_write_per_mtok=2.50)
+    # 100,000 tokens in: 80,000 read from the cache, 15,000 written to it, 5,000 at the full price.
+    cost = pricing.cost_usd(price, 100_000, 1_000, cache_read_tokens=80_000, cache_write_tokens=15_000)
+    assert cost == pytest.approx((5_000 * 2.0 + 80_000 * 0.10 + 15_000 * 2.50 + 1_000 * 10.0) / 1_000_000)
+
+
+def test_cached_tokens_without_a_cache_price_cost_the_full_input_price() -> None:
+    # Never less than they might cost: a budget must not let a run overspend.
+    price = Pricing(input_per_mtok=3.0, output_per_mtok=15.0)
+    assert pricing.cost_usd(price, 100_000, 0, cache_read_tokens=80_000, cache_write_tokens=10_000) == pytest.approx(
+        0.3
+    )
+
+
+def test_groq_prices_its_cached_tokens_at_half() -> None:
+    # https://console.groq.com/docs/prompt-caching: 50% off cached input on the gpt-oss models.
+    gpt_oss = pricing.table_price("groq", "openai/gpt-oss-120b")
+    assert gpt_oss is not None and gpt_oss.cache_read_per_mtok == pytest.approx(0.075)
 
 
 def test_the_estimate_before_a_call_is_small_and_zero_without_a_price() -> None:
@@ -302,7 +338,7 @@ async def test_prices_come_from_the_table_from_openrouters_list_or_nowhere(acme:
     )
 
     anthropic = await resolver.price(acme.id, "anthropic:claude-haiku-5-5")
-    assert (anthropic.provider, anthropic.pricing) == ("anthropic", Pricing(0.10, 0.50))
+    assert (anthropic.provider, anthropic.pricing) == ("anthropic", Pricing(0.10, 0.50, 0.01, 0.125))
     openrouter = await resolver.price(acme.id, "openrouter:meta/llama-4")
     assert openrouter.pricing == Pricing(0.2, 0.6)
     assert (await resolver.price(acme.id, "openrouter:not/listed")).pricing is None
@@ -469,6 +505,33 @@ def test_input_reported_first_and_output_at_the_end_are_both_kept() -> None:
         complete=True,
     )
     assert usage_of(done, 4_000) == TokensUsed(900, 250)
+
+
+def test_tokens_read_from_and_written_to_the_cache_are_kept_apart() -> None:
+    # Claude: the cache's share of the input comes with the first chunk. langchain-anthropic puts a
+    # 5-minute write under `ephemeral_5m_input_tokens` (and `cache_creation` at 0) when Anthropic
+    # breaks it down by lifetime.
+    start = UsageMetadata(
+        input_tokens=10_000,
+        output_tokens=1,
+        total_tokens=10_001,
+        # langchain-anthropic adds this key, which LangChain's TypedDict doesn't declare.
+        input_token_details={"cache_read": 8_000, "cache_creation": 0, "ephemeral_5m_input_tokens": 1_500},  # type: ignore[typeddict-unknown-key]
+    )
+    end = UsageMetadata(input_tokens=0, output_tokens=200, total_tokens=200)
+    done = _streamed(
+        AIMessageChunk(content="", usage_metadata=start),
+        AIMessageChunk(content="ok", usage_metadata=end),
+        complete=True,
+    )
+    assert usage_of(done, 4_000) == TokensUsed(10_000, 200, cache_read_tokens=8_000, cache_write_tokens=1_500)
+
+    # OpenAI-compatible providers report only reads.
+    openai = UsageMetadata(
+        input_tokens=5_000, output_tokens=50, total_tokens=5_050, input_token_details={"cache_read": 3_072}
+    )
+    done = _streamed(AIMessageChunk(content="ok", usage_metadata=openai), complete=True)
+    assert usage_of(done, 4_000) == TokensUsed(5_000, 50, cache_read_tokens=3_072)
 
 
 def test_a_call_cut_short_records_an_estimate_of_what_it_streamed() -> None:

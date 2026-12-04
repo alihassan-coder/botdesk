@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.database import utcnow
 from src.jobs.queue import Job
-from src.runtime.chat_model import ModelPrice, StandInModel
+from src.runtime.chat_model import ModelPrice, StandInModel, cache_tokens, cap_output
 from src.services import history_service, pricing, usage_service
 from src.services.history_service import SummaryBatch
 
@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 SUMMARIZE_THREAD = "summarize_thread"
 SUMMARY_MAX_CHARS = 1_500
+# The answer's limit in tokens: a summary needs about 400, and a reasoning model thinks within the
+# same limit. A limit is needed: Claude's own default (128K) is more than the Anthropic library
+# will ask for without streaming, and it refuses the call.
+SUMMARY_MAX_TOKENS = 4_000
 SUMMARY_TIMEOUT_SECONDS = 90
 # Summaries one job writes at most: a chat that fell far behind catches up over a few run ends.
 MAX_FOLDS_PER_JOB = 3
@@ -129,13 +133,14 @@ async def _fold_once(
             logger.info("Chat %s: no summary, the organization's budget is used up.", thread_id)
             return False
     async with asyncio.timeout(SUMMARY_TIMEOUT_SECONDS):
-        answer = await model.ainvoke(prompt)
+        answer = await cap_output(model, model, SUMMARY_MAX_TOKENS).ainvoke(prompt)
     text = clean_summary(answer.text)
     usage = getattr(answer, "usage_metadata", None)
     input_tokens = int(usage.get("input_tokens", 0)) if usage else prompt_chars // pricing.CHARS_PER_TOKEN
     output_tokens = (
         int(usage.get("output_tokens", 0)) if usage else math.ceil(len(answer.text) / pricing.CHARS_PER_TOKEN)
     )
+    cache_read, cache_written = cache_tokens(usage)
     async with sessionmaker() as db:
         usage_service.record(
             db,
@@ -146,7 +151,15 @@ async def _fold_once(
             model_id=price.model_id,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            cost_usd=pricing.cost_usd(price.pricing, input_tokens, output_tokens),
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_written,
+            cost_usd=pricing.cost_usd(
+                price.pricing,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens=cache_read,
+                cache_write_tokens=cache_written,
+            ),
             estimated=usage is None,
         )
         saved = bool(text) and await history_service.save_summary(db, batch, text)

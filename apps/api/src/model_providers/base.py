@@ -28,10 +28,13 @@ MAX_MESSAGE = 200
 
 @dataclass(frozen=True)
 class Pricing:
-    """US dollars per million tokens."""
+    """US dollars per million tokens. Input tokens the provider read from its prompt cache, or wrote
+    to it, have prices of their own when known; None = the full input price (never too low)."""
 
     input_per_mtok: float
     output_per_mtok: float
+    cache_read_per_mtok: float | None = None
+    cache_write_per_mtok: float | None = None
 
 
 @dataclass(frozen=True)

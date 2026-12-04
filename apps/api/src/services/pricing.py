@@ -34,29 +34,38 @@ PriceSteps = list[tuple[date, Pricing | None]]
 DECEMBER_2026 = date(2026, 12, 1)
 JANUARY_2027 = date(2027, 1, 1)
 
-# US dollars per million tokens (input, output), standard rates without caching or batch
-# discounts. Keys are the provider's model id without a date suffix (see `_base_model`).
+
+def _claude(input_per_mtok: float, output_per_mtok: float, cache_read_per_mtok: float | None = None) -> Pricing:
+    """A Claude model's price. Its prompt cache (https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
+    a read costs 0.1x the input price unless the model has its own price, a 5-minute write 1.25x
+    (BotDesk asks for the 5-minute cache, `model_providers/anthropic.py`)."""
+    read = cache_read_per_mtok if cache_read_per_mtok is not None else round(input_per_mtok * 0.1, 6)
+    return Pricing(input_per_mtok, output_per_mtok, read, round(input_per_mtok * 1.25, 6))
+
+
+# US dollars per million tokens (input, output, and the prompt cache where known), standard rates
+# without batch discounts. Keys are the provider's model id without a date suffix (see `_base_model`).
 PRICE_TABLE: dict[str, dict[str, Pricing | PriceSteps]] = {
     # https://platform.claude.com/docs/en/about-claude/pricing
     "anthropic": {
-        "claude-fable-5-2": Pricing(8.0, 40.0),
-        "claude-mythos-5-2": Pricing(8.0, 40.0),
-        "claude-fable-5-1": Pricing(10.0, 50.0),
-        "claude-mythos-5-1": Pricing(10.0, 50.0),
-        "claude-fable-5": Pricing(10.0, 50.0),
-        "claude-mythos-5": Pricing(10.0, 50.0),
-        "claude-opus-5-5": Pricing(4.0, 20.0),
-        "claude-opus-5": Pricing(5.0, 25.0),
-        "claude-opus-4-8": Pricing(5.0, 25.0),
-        "claude-opus-4-7": Pricing(5.0, 25.0),
-        "claude-opus-4-6": Pricing(5.0, 25.0),
-        "claude-opus-4-5": Pricing(5.0, 25.0),
-        "claude-sonnet-5-5": Pricing(2.0, 10.0),
-        "claude-sonnet-5": Pricing(2.0, 10.0),
-        "claude-sonnet-4-6": Pricing(3.0, 15.0),
-        "claude-sonnet-4-5": Pricing(3.0, 15.0),
-        "claude-haiku-5-5": Pricing(0.10, 0.50),  # prompts up to 100K tokens
-        "claude-haiku-4-5": Pricing(1.0, 5.0),
+        "claude-fable-5-2": _claude(8.0, 40.0, cache_read_per_mtok=0.20),
+        "claude-mythos-5-2": _claude(8.0, 40.0, cache_read_per_mtok=0.20),
+        "claude-fable-5-1": _claude(10.0, 50.0, cache_read_per_mtok=0.25),
+        "claude-mythos-5-1": _claude(10.0, 50.0, cache_read_per_mtok=0.25),
+        "claude-fable-5": _claude(10.0, 50.0),
+        "claude-mythos-5": _claude(10.0, 50.0),
+        "claude-opus-5-5": _claude(4.0, 20.0, cache_read_per_mtok=0.20),
+        "claude-opus-5": _claude(5.0, 25.0),
+        "claude-opus-4-8": _claude(5.0, 25.0),
+        "claude-opus-4-7": _claude(5.0, 25.0),
+        "claude-opus-4-6": _claude(5.0, 25.0),
+        "claude-opus-4-5": _claude(5.0, 25.0),
+        "claude-sonnet-5-5": _claude(2.0, 10.0, cache_read_per_mtok=0.10),
+        "claude-sonnet-5": _claude(2.0, 10.0),
+        "claude-sonnet-4-6": _claude(3.0, 15.0),
+        "claude-sonnet-4-5": _claude(3.0, 15.0),
+        "claude-haiku-5-5": _claude(0.10, 0.50),  # prompts up to 100K tokens
+        "claude-haiku-4-5": _claude(1.0, 5.0),
     },
     # https://developers.openai.com/api/docs/pricing (formerly platform.openai.com/docs/pricing)
     "openai": {
@@ -92,10 +101,12 @@ PRICE_TABLE: dict[str, dict[str, Pricing | PriceSteps]] = {
         "gemini-2.5-flash": [(date.min, Pricing(0.30, 2.50)), (DECEMBER_2026, None)],
         "gemini-2.5-flash-lite": Pricing(0.10, 0.40),
     },
-    # https://console.groq.com/docs/models (groq.com/pricing links here for per-model prices)
+    # https://console.groq.com/docs/models (groq.com/pricing links here for per-model prices). The
+    # gpt-oss models cache prompts by themselves, at half the input price for what they read
+    # (https://console.groq.com/docs/prompt-caching); writing costs nothing extra.
     "groq": {
-        "openai/gpt-oss-120b": Pricing(0.15, 0.60),
-        "openai/gpt-oss-20b": Pricing(0.075, 0.30),
+        "openai/gpt-oss-120b": Pricing(0.15, 0.60, cache_read_per_mtok=0.075),
+        "openai/gpt-oss-20b": Pricing(0.075, 0.30, cache_read_per_mtok=0.0375),
         "qwen/qwen3.8-27b": Pricing(0.80, 4.0),
     },
 }
@@ -124,11 +135,31 @@ def table_price(provider_kind: str, model: str, *, at: datetime | None = None) -
     return in_effect[-1] if in_effect else None
 
 
-def cost_usd(pricing: Pricing | None, input_tokens: int, output_tokens: int) -> float | None:
-    """What these tokens cost, or None when the price is unknown."""
+def cost_usd(
+    pricing: Pricing | None,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> float | None:
+    """What these tokens cost, or None when the price is unknown.
+
+    `input_tokens` is the whole prompt, as LangChain reports it for every provider: the tokens read
+    from the prompt cache and written to it are part of it, and cost their own price when the
+    model has one (the full input price otherwise)."""
     if pricing is None:
         return None
-    return (input_tokens * pricing.input_per_mtok + output_tokens * pricing.output_per_mtok) / 1_000_000
+    read = min(cache_read_tokens, input_tokens)
+    written = min(cache_write_tokens, input_tokens - read)
+    read_price = pricing.input_per_mtok if pricing.cache_read_per_mtok is None else pricing.cache_read_per_mtok
+    write_price = pricing.input_per_mtok if pricing.cache_write_per_mtok is None else pricing.cache_write_per_mtok
+    return (
+        (input_tokens - read - written) * pricing.input_per_mtok
+        + read * read_price
+        + written * write_price
+        + output_tokens * pricing.output_per_mtok
+    ) / 1_000_000
 
 
 def estimate_usd(pricing: Pricing | None, prompt_chars: int) -> float:

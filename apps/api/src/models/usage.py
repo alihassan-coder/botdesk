@@ -28,8 +28,12 @@ class UsageRecord(IdMixin, Base):
     kind: Mapped[str] = mapped_column(String(20), default="model")  # model | computer (a cloud computer's running time)
     provider: Mapped[str] = mapped_column(String(80))  # "anthropic", "openrouter", "custom-<id>"…
     model_id: Mapped[str] = mapped_column(String(200))  # "provider:model"
-    input_tokens: Mapped[int] = mapped_column(default=0)
+    input_tokens: Mapped[int] = mapped_column(default=0)  # the whole prompt, cached tokens included
     output_tokens: Mapped[int] = mapped_column(default=0)
+    # Of the input: tokens the provider read from its prompt cache, and wrote to it (cheaper and
+    # dearer than the rest). Shows how well a bot's prompts are cached.
+    cache_read_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
     cost_usd: Mapped[float | None] = mapped_column(Float)
     # True when the provider never said how many tokens were used (the call failed or was stopped
     # partway): the tokens are guessed from the characters sent and streamed back.

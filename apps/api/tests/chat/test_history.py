@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
@@ -37,6 +38,7 @@ from src.runtime.prompt import build_prompt
 from src.services import history_service, run_service
 from src.services.thread_service import text_part
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
+from tests.support.anthropic_fake import claude_message, claude_with, sent_body
 
 SUMMARY = "Ali and Chief agreed the launch is on Friday."
 
@@ -230,6 +232,31 @@ async def test_no_summary_from_the_stand_in_model(chat: Chat) -> None:
     sessionmaker = chat.app.state.sessionmaker
     assert not await summarizer.summarize(sessionmaker, stand_in, no_price, chat.thread_id, chat.bot_id)
     assert (await chat.thread()).summary is None
+
+
+async def test_a_claude_bots_chat_gets_its_summary(chat: Chat) -> None:
+    """Claude may answer up to 128K tokens unless told otherwise, and the Anthropic library won't
+    ask for that much without streaming. A summary is short, so it asks for a short answer."""
+    await chat.add(50, start=utcnow() - timedelta(days=1))
+    usage = {"input_tokens": 400, "cache_read_input_tokens": 600, "output_tokens": 100}
+
+    def anthropic_api(request: httpx2.Request) -> httpx2.Response:
+        assert sent_body(request)["cache_control"] == {"type": "ephemeral"}
+        return claude_message(SUMMARY, usage=usage)
+
+    async def claude(_org: uuid.UUID, _model: str, _requester: uuid.UUID | None) -> BaseChatModel:
+        return claude_with(anthropic_api)
+
+    async def price(_org: uuid.UUID, _model: str, _requester: uuid.UUID | None) -> ModelPrice:
+        return ModelPrice("anthropic:claude-sonnet-5-5", "anthropic", Pricing(2.0, 10.0, 0.10, 2.50))
+
+    assert await summarizer.summarize(chat.app.state.sessionmaker, claude, price, chat.thread_id, chat.bot_id)
+    assert (await chat.thread()).summary == SUMMARY
+    async with chat.db() as db:
+        record = (await db.execute(select(UsageRecord))).scalars().one()
+    assert (record.input_tokens, record.cache_read_tokens, record.output_tokens) == (1_000, 600, 100)
+    # 400 new tokens at $2, 600 read from the cache at $0.10 and 100 written at $10, per million.
+    assert record.cost_usd == pytest.approx(0.00186)
 
 
 async def test_no_summary_over_the_organizations_budget(chat: Chat) -> None:

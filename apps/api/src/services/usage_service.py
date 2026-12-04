@@ -46,11 +46,14 @@ def record(
     cost_usd: float | None,
     estimated: bool = False,
     kind: str = "model",
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> UsageRecord:
     """Add one model call's usage. The caller commits (one short insert, outside any long transaction).
     `estimated` marks tokens guessed from characters, for calls the provider never reported. A call
     made for the whole organization (a chat's summary) has no bot or run. `kind` "computer" is a
-    bot's cloud computer's running time (ADR 0020 §3): no tokens, no run."""
+    bot's cloud computer's running time (ADR 0020 §3): no tokens, no run. The cache's tokens are part
+    of `input_tokens`: how much of the prompt the provider read from its prompt cache or wrote to it."""
     row = UsageRecord(
         org_id=org_id,
         bot_id=bot_id,
@@ -60,6 +63,8 @@ def record(
         model_id=model_id,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_write_tokens=cache_write_tokens,
         cost_usd=cost_usd,
         estimated=estimated,
     )

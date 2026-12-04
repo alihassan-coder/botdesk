@@ -126,4 +126,14 @@ describe("starting in API mode", () => {
     expect(fresh.getStoreSnapshot().usage).toEqual({ days: [], monthToDateUsd: 0, unpricedTokens: 0 });
     expect(fresh.getStoreSnapshot().usageLoading).toBe(true);
   });
+
+  it("the usage screen opening before the organization has loaded asks for nothing (opening the org loads it)", async () => {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test");
+    const fresh = await import("./store");
+    sent = [];
+    await fresh.actions.loadUsage();
+    expect(sent.map((s) => s.key)).toEqual([]);
+    expect(fresh.getStoreSnapshot().usageLoading).toBe(true);
+  });
 });

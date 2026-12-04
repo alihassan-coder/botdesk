@@ -2060,9 +2060,10 @@ function scheduleUsageRefresh(orgId: string) {
 }
 
 const usageActions = {
-  /** Fetch the usage report again (a usage screen opened). */
+  /** Fetch the usage report again (a usage screen opened). Before any organization is open there is
+   * nothing to ask for: opening one loads its usage. */
   loadUsage(): Promise<void> {
-    if (isDemoMode()) return Promise.resolve();
+    if (isDemoMode() || !state.org.id) return Promise.resolve();
     return loadUsage(state.org.id);
   },
 

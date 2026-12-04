@@ -10,6 +10,7 @@ import {
 import { MessagesSkeleton } from "@/components/page-skeletons";
 import { useThreadLoad, useThreadMessages } from "@/data/store";
 import type { Thread } from "@/data/types";
+import { FreshStartDivider, isFreshStart } from "@/features/messages/fresh-start-divider";
 import { startsADay } from "@/lib/days";
 import { DayDivider, FloatingDay } from "./day-divider";
 import { DmWelcome } from "./dm-welcome";
@@ -69,7 +70,11 @@ export function MessageList({ thread }: { thread: Thread }) {
                 className="rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 {newDay[index] && <DayDivider at={message.createdAt} />}
-                <MessageItem message={message} isGroup={thread.kind === "group"} dmBotId={thread.botId} />
+                {isFreshStart(message) ? (
+                  <FreshStartDivider thread={thread} />
+                ) : (
+                  <MessageItem message={message} isGroup={thread.kind === "group"} dmBotId={thread.botId} />
+                )}
               </MessageScrollerItem>
             ))}
             <RunWaitingNotices threadId={thread.id} />

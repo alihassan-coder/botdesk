@@ -142,6 +142,12 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 ### Onboarding
 - [x] First-time setup at `/welcome` for the owner of a new organization (no bots yet): name it, add an AI key, hire Chief (or another bot), connect Gmail; every step skippable, Finish opens the first bot's DM with its welcome; never shown to invited members, the demo, or again after finishing or skipping
 
+### Slash commands (from 2026-12-04)
+- [x] Typing `/` in a chat lists the slash commands from the API (`GET /orgs/{id}/slash-commands`), like the @ list: `/help`, `/summarize`, `/research`, `/remember`, `/forget`, `/routine`, `/approvals`, `/new`, `/stop`
+- [x] Sidebar sections (Pinned, Bots, Groups, Workspace) fold with one click, like VS Code, remembered per browser; one thin scrollbar across the app
+- [ ] `/research` with helpers: sub-agents of the same bot researching in parallel (next-level plan item 8; needs an ADR)
+- [ ] An organization's own slash commands (a saved prompt as `/weekly-report`)
+
 ### Later
 - [x] Usage and budgets on the API
 - [x] Model prices (`apps/api/src/services/pricing.py`) are effective-dated, so they switch by themselves: on **2026-12-01** Gemini 4 Carbon and Argon double, and gemini-2.5-pro / 2.5-flash switch models (no price from then); on **2027-01-01** gemini-3.8-flash doubles

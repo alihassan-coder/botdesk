@@ -1,8 +1,11 @@
 import { screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getStoreSnapshot } from "@/data/store";
 import { renderUI } from "@/test/render";
 import { Composer } from "./composer";
+
+// Slash commands like /approvals open other pages.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const salesThread = () => getStoreSnapshot().threads.find((t) => t.id === "t_sales")!;
 const lastText = () => {

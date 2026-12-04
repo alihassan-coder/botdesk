@@ -141,6 +141,16 @@ export interface TextPart {
   text: string;
 }
 
+/**
+ * Sent with a slash command (`/summarize the dates`): the message's text is what was typed, and
+ * this part tells the bot which command it is. Nothing of it is shown; the text shows the command.
+ */
+export interface SlashCommandPart {
+  type: "slash-command";
+  name: string;
+  args: string;
+}
+
 export interface ReasoningPart {
   type: "reasoning";
   text: string;
@@ -249,7 +259,8 @@ export type MessagePart =
   | QuestionPart
   | RoutineCreatedPart
   | FilePart
-  | HandoffPart;
+  | HandoffPart
+  | SlashCommandPart;
 
 export interface Message {
   id: ID;
@@ -1151,4 +1162,20 @@ export interface Webhook {
 export interface WebhookList {
   status: "loading" | "ready" | "error";
   items: Webhook[];
+}
+
+/* ---------- Slash commands ---------- */
+
+/**
+ * What typing `/` at the start of a message offers (GLOSSARY: Slash command). The API owns the
+ * list. `app`: the app does it and nothing is sent (Help, Stop, Forget, Routine, Approvals);
+ * `task`: sent as your message and the bot does it; `direct`: sent, and BotDesk does it with no bot
+ * replying (New conversation). `argsHint`: an example of the words after the name, empty when none.
+ */
+export interface SlashCommand {
+  name: string;
+  title: string;
+  description: string;
+  kind: "app" | "task" | "direct";
+  argsHint: string;
 }

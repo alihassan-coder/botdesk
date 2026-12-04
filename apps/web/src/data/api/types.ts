@@ -54,6 +54,15 @@ export interface ApiNewInvitation extends ApiInvitation {
 export type ApiSecurityLevel = "read-only" | "ask-before-acting" | "autonomous" | "full-access";
 
 /** A marketplace template (`GET /templates`). */
+/** `GET /orgs/{id}/slash-commands`: what typing `/` offers (services/slash_command_service.py). */
+export interface ApiSlashCommand {
+  name: string;
+  title: string;
+  description: string;
+  kind: "app" | "task" | "direct";
+  argsHint: string;
+}
+
 export interface ApiTemplate {
   id: string;
   name: string;

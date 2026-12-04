@@ -22,18 +22,24 @@ const noSubscribe = () => () => {};
 const useBrowserTimeZone = () =>
   useSyncExternalStore(noSubscribe, () => Intl.DateTimeFormat().resolvedOptions().timeZone, () => undefined);
 
+/** A new routine's starting bot and words, e.g. from `/routine check my inbox` in a chat. */
+export interface RoutinePrefill {
+  botId?: string;
+  instructions?: string;
+}
+
 /**
  * Create or edit a routine. On the API: who runs it, what to do (in plain words) and when (a
  * preset or a cron line, in your time zone). The demo also keeps a step list.
  */
-export function RoutineForm({ routine }: { routine?: Routine }) {
+export function RoutineForm({ routine, prefill }: { routine?: Routine; prefill?: RoutinePrefill }) {
   const router = useRouter();
   const isDemo = useIsDemo();
   const bots = useBots();
   const browserZone = useBrowserTimeZone();
   const [name, setName] = useState(routine?.name ?? "");
-  const [botId, setBotId] = useState(routine?.botId || bots[0]?.id || "");
-  const [description, setDescription] = useState(routine?.description ?? "");
+  const [botId, setBotId] = useState(routine?.botId || prefill?.botId || bots[0]?.id || "");
+  const [description, setDescription] = useState(routine?.description ?? prefill?.instructions ?? "");
   const [schedule, setSchedule] = useState<Schedule>(routine?.cron ? fromCron(routine.cron) : { kind: "weekdays", time: "09:00" });
   const [steps, setSteps] = useState(routine?.steps.length ? routine.steps : [""]);
   const [enabled, setEnabled] = useState(routine?.enabled ?? true);

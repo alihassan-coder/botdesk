@@ -27,12 +27,13 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { fileNameOf, freePath, previewOf } from "@/lib/attachments";
 import { makeHandle } from "@/lib/handle";
 import { parseMentions } from "@/lib/mentions";
+import { parseSlashCommand } from "@/lib/slash-commands";
 import { HOP_LIMIT, chainStoppedText, routeMessage, type BotReply, type ChatBots } from "@/lib/mention-routing";
 import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-level";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, feedbackApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, feedbackApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
@@ -44,7 +45,7 @@ import * as mock from "./mock/fixtures";
 import type {
   AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
-  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, BotFeedback, ReplyFeedback, Webhook, WebhookList,
+  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, BotFeedback, ReplyFeedback, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -170,6 +171,8 @@ interface State {
   usageLoading: boolean;
   /** API only: each bot's spend this month, by bot id, so bots loaded after the report still show it. */
   spentByBot: Record<string, number>;
+  /** What typing `/` in a chat offers (the API's list; `loadSlashCommands`). */
+  slashCommands: SlashCommand[];
   /** The marketplace. On the API it loads once you're signed in (the same for every organization). */
   templates: TemplateList;
   /** The organization's Skills library (ADR 0025). */
@@ -243,6 +246,7 @@ function seed(): State {
     usage: mockUsage(),
     usageLoading: false,
     spentByBot: {},
+    slashCommands: mock.slashCommands,
     templates: { status: "ready", items: mock.templates },
     skills: { status: "ready", items: mock.skills },
     feedback: {},
@@ -295,6 +299,7 @@ function apiSeed(): State {
     myKeys: null,
     usage: EMPTY_USAGE,
     usageLoading: true,
+    slashCommands: [],
     templates: { status: "loading", items: [] },
     skills: { status: "loading", items: [] },
     feedback: {},
@@ -502,6 +507,7 @@ function enterOrg(org: Membership) {
     usageLoading: true,
     spentByBot: {},
     // The same for every org, but the demo's never stay (the API's are fetched again, a small list).
+    slashCommands: [],
     templates: { status: "loading", items: [] },
     skills: { status: "loading", items: [] },
     feedback: {},
@@ -1586,8 +1592,10 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
 
 /** What you send: the text (if any), then each attached file, the way the API saves it. */
 function messageParts(text: string, attachments: BotFile[]): MessagePart[] {
+  const command = parseSlashCommand(text, state.slashCommands);
   return [
     ...(text ? [{ type: "text" as const, text }] : []),
+    ...(command && command.command.kind !== "app" ? [{ type: "slash-command" as const, name: command.command.name, args: command.args }] : []),
     ...attachments.map((f): FilePart => ({
       type: "file", fileId: f.id, ...(f.botId ? { botId: f.botId } : {}), path: f.path, contentType: f.contentType, sizeBytes: f.sizeBytes,
     })),
@@ -3227,6 +3235,8 @@ export const actions = {
     // MOCK: the same rules as the API (lib/mention-routing.ts mirrors services/mention_routing.py).
     const thread = s.threads.find((t) => t.id === threadId);
     if (!thread) return;
+    // A direct command (/new) is done by BotDesk itself: no bot replies, as on the API.
+    if (parseSlashCommand(text, s.slashCommands)?.command.kind === "direct") return;
     const routing = routeMessage(mockChatBots(s, thread), text, { orgBots: s.bots, hopLimit: HOP_LIMIT });
     // Files alone: the fake reply quotes their names instead of the (empty) text.
     queueMockReplies(threadId, routing.replies, text || attachments.map((f) => fileNameOf(f.path)).join(", "));
@@ -3349,6 +3359,14 @@ export const actions = {
   },
 
   /** The marketplace again, after it failed to load (API). The demo has its own. */
+  /** The slash commands for the chat box, read once per organization (the demo has its own). */
+  async loadSlashCommands(): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    const listed = await loadOnce(`slash-commands:${orgId}`, 300_000, () => slashCommandApi.list(orgId)).catch(() => null);
+    if (listed) set((st) => (st.org.id !== orgId ? st : { ...st, slashCommands: listed }));
+  },
+
   async loadTemplates(): Promise<void> {
     if (!isDemoMode() && state.authStatus === "signed-in") await loadTemplates();
   },
@@ -4254,6 +4272,7 @@ export const useMyKeys = () => useStore(useCallback((s: State) => s.myKeys, []))
 export const useModelProblems = () => useStore(useCallback((s: State) => s.modelProblems, []));
 /** API only: true while providers and models are on their way. */
 export const useModelsLoading = () => useStore(useCallback((s: State) => s.modelsLoading, []));
+export const useSlashCommands = () => useStore(useCallback((s: State) => s.slashCommands, []));
 export const useTemplates = () => useStore(useCallback((s: State) => s.templates.items, []));
 /** The marketplace with whether it has loaded (API), for a loading or error state. */
 export const useTemplateList = () => useStore(useCallback((s: State) => s.templates, []));

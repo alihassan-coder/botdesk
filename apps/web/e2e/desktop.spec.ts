@@ -14,7 +14,8 @@ test("home shows your team at a glance, and asking a bot opens its chat", async 
   await ask.getByRole("textbox").fill("Plan my week");
   await ask.getByRole("textbox").press("Enter");
   await expect(page).toHaveURL(/\/chat\/t_chief$/);
-  await expect(page.getByText("Plan my week")).toBeVisible();
+  // Exact: the demo reply quotes it too ("I'll take care of “Plan my week”…").
+  await expect(page.getByText("Plan my week", { exact: true }).last()).toBeVisible();
 });
 
 test("sidebar lists pinned bots, bots and groups with approvals waiting", async ({ page }) => {

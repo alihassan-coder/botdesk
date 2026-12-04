@@ -41,7 +41,9 @@ test("creating an account signs you in", async ({ page }) => {
   await page.getByLabel("Password", { exact: true }).fill("long-enough-pw");
   await page.getByRole("button", { name: "Create account" }).click();
 
-  await expect(page).toHaveURL(/\/chat\//);
+  // A new account lands on the home screen (your team at a glance).
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Zara");
   await expect(page.getByRole("button", { name: "Account: Zara Ahmed" })).toBeVisible();
 });
 

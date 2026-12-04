@@ -4,10 +4,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
-import { actions, useChatActivity, useCurrentUser, useIsReplying, useThreadMessages } from "@/data/store";
-import type { Delivery, Thread } from "@/data/types";
+import { actions, useChatActivity, useCurrentUser, useIsReplying, useSlashCommands, useThreadMessages } from "@/data/store";
+import type { Delivery, SlashCommand, Thread } from "@/data/types";
 import { clearDraft, insertAtCaret, loadDraft, saveDraft, stepHistory } from "@/lib/drafts";
 import { activeMention, insertMention, rankMentionables, type ActiveMention } from "@/lib/mentions";
+import { insertSlashCommand, parseSlashCommand, runsWhenPicked } from "@/lib/slash-commands";
 import { cn } from "@/lib/utils";
 import { RecordingBar } from "@/features/voice/recording-bar";
 import { useVoiceInput } from "@/features/voice/use-voice-input";
@@ -16,12 +17,16 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { AttachFilesButton } from "./attach-files-button";
 import { AttachmentChips } from "./attachment-chips";
 import { MENTION_LIST_ID, MentionSuggestions, mentionOptionId, type MentionOption } from "./mention-suggestions";
+import { SlashCommandHelp } from "./slash-command-help";
+import { SLASH_COMMAND_LIST_ID, SlashCommandSuggestions, slashCommandOptionId } from "./slash-command-suggestions";
+import { stopReplies, useAppSlashCommands } from "./use-app-slash-commands";
 import { useAttachments } from "./use-attachments";
 import { useMentionOptions } from "./use-mention-options";
+import { useSlashCommandMenu } from "./use-slash-command-menu";
 
 /**
  * Where you type. Enter sends, Shift+Enter adds a new line, and the box grows with your text.
- * Typing @ lists the bots and people in this chat. Files come in with the paperclip, by dropping
+ * Typing @ lists the bots and people in this chat; / at the start lists the slash commands. Files come in with the paperclip, by dropping
  * them on the box or by pasting. The microphone writes down what you say into the box (ADR 0021).
  *
  * What you write is kept in this browser until you send it, per chat; Up brings back what you sent
@@ -43,6 +48,10 @@ export function Composer({ thread }: { thread: Thread }) {
   const canSend = !attachments.isUploading && (hasText || attachments.uploaded.length > 0);
   const isReplying = useIsReplying(thread.id);
   const options = useMentionOptions(thread);
+  const commands = useSlashCommands();
+  const slash = useSlashCommandMenu(commands);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const doAppCommand = useAppSlashCommands(thread, () => setHelpOpen(true));
   const sent = useSentTexts(thread.id);
   const worker = thread.kind === "dm" ? thread.title : "The bot";
   // Paused for a person (an approval), a bot isn't working: a message sent now is answered right away (ADR 0022).
@@ -81,6 +90,7 @@ export function Composer({ thread }: { thread: Thread }) {
   // Asked each time a chat opens (cheap: the API keeps the answer), so a key added meanwhile turns voice on.
   useEffect(() => {
     void actions.loadVoice();
+    void actions.loadSlashCommands();
   }, [thread.id]);
 
   const voice = useVoiceInput({
@@ -106,7 +116,8 @@ export function Composer({ thread }: { thread: Thread }) {
   }, [talking]);
 
   const matches = useMemo(() => (mention ? rankMentionables(mention.query, options) : []), [mention, options]);
-  const listOpen = matches.length > 0;
+  // One list at a time: a message that starts with / is a command, not a mention.
+  const listOpen = !slash.open && matches.length > 0;
   const highlighted = listOpen ? matches[Math.min(activeIndex, matches.length - 1)] : undefined;
 
   function updateMention(value: string, caret: number) {
@@ -128,18 +139,41 @@ export function Composer({ thread }: { thread: Thread }) {
     });
   }
 
+  /** Puts `/name ` in the box for your words; an app command that needs none (Help, Stop) is done at once instead. */
+  function pickCommand(command: SlashCommand) {
+    slash.close();
+    if (runsWhenPicked(command)) return runAppCommand(command.name, "");
+    const box = boxRef.current;
+    const next = insertSlashCommand(text, box?.selectionStart ?? text.length, command.name);
+    setText(next.text);
+    requestAnimationFrame(() => {
+      boxRef.current?.focus();
+      boxRef.current?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
+  /** App commands happen here and nothing is sent; the box empties as if it had been. */
+  function runAppCommand(name: string, args: string) {
+    setText("");
+    clearDraft(thread.id);
+    doAppCommand(name, args);
+  }
+
   function send(delivery?: Delivery) {
     if (attachments.isUploading) {
       attachments.announce("Wait for the files to finish uploading.");
       return;
     }
     if (!canSend) return;
+    const command = parseSlashCommand(text, commands);
+    if (command?.command.kind === "app") return runAppCommand(command.command.name, command.args);
     // Paused for you (an approval), the bot isn't working: the message is answered right away either way.
     const working = isReplying && !paused;
     actions.sendMessage(thread.id, text.trim(), attachments.uploaded, working ? (delivery ?? "now") : undefined);
     if (working && delivery === "queue") toast(`Queued. ${worker} answers it after it finishes.`);
     setText("");
     setMention(null);
+    slash.close();
     setHistoryAt(null);
     clearDraft(thread.id);
     attachments.clear();
@@ -184,6 +218,9 @@ export function Composer({ thread }: { thread: Thread }) {
           talking && "ring-2 ring-brand/30",
         )}
       >
+        {slash.open && (
+          <SlashCommandSuggestions commands={slash.matches} activeIndex={slash.activeIndex} onPick={pickCommand} onHover={slash.setIndex} />
+        )}
         {listOpen && (
           <MentionSuggestions options={matches} activeIndex={matches.indexOf(highlighted!)} onPick={pick} onHover={setActiveIndex} />
         )}
@@ -203,10 +240,17 @@ export function Composer({ thread }: { thread: Thread }) {
                 setText(e.target.value);
                 setHistoryAt(null); // editing a recalled message makes it yours
                 updateMention(e.target.value, e.target.selectionStart);
+                slash.update(e.target.value, e.target.selectionStart);
               }}
               // Moving the caret with arrows or a click can enter or leave an @word.
-              onSelect={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)}
-              onBlur={() => setMention(null)}
+              onSelect={(e) => {
+                updateMention(e.currentTarget.value, e.currentTarget.selectionStart);
+                slash.update(e.currentTarget.value, e.currentTarget.selectionStart);
+              }}
+              onBlur={() => {
+                setMention(null);
+                slash.close();
+              }}
               onPaste={(e) => {
                 // Pasted files attach. Excel and Word also put a picture of the selection beside its
                 // text, so when there's text, the text is what was meant.
@@ -216,6 +260,25 @@ export function Composer({ thread }: { thread: Thread }) {
                 attachments.add(files, { pasted: true });
               }}
               onKeyDown={(e) => {
+                // The whole name typed already ("/summarize"): Enter sends it rather than completing it.
+                const typedInFull = text.trim().toLowerCase() === `/${slash.highlighted?.name}`;
+                if (slash.highlighted && !(e.key === "Enter" && typedInFull)) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    slash.move(e.key === "ArrowDown" ? 1 : -1);
+                    return;
+                  }
+                  if ((e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) || e.key === "Tab") {
+                    e.preventDefault();
+                    pickCommand(slash.highlighted);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    slash.close();
+                    return;
+                  }
+                }
                 if (listOpen && highlighted) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
@@ -253,8 +316,10 @@ export function Composer({ thread }: { thread: Thread }) {
               placeholder={`Message ${thread.title}`}
               aria-label={`Message ${thread.title}`}
               aria-autocomplete="list"
-              aria-controls={listOpen ? MENTION_LIST_ID : undefined}
-              aria-activedescendant={highlighted ? mentionOptionId(highlighted) : undefined}
+              aria-controls={slash.open ? SLASH_COMMAND_LIST_ID : listOpen ? MENTION_LIST_ID : undefined}
+              aria-activedescendant={
+                slash.highlighted ? slashCommandOptionId(slash.highlighted) : highlighted ? mentionOptionId(highlighted) : undefined
+              }
               className="field-sizing-content block max-h-60 min-h-11 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[15px] leading-6 outline-none placeholder:text-muted-foreground"
             />
             <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
@@ -273,7 +338,7 @@ export function Composer({ thread }: { thread: Thread }) {
               <KeyHint replying={isReplying} paused={paused} worker={worker} browsing={historyAt !== null} />
               <div className="ml-auto flex items-center gap-1.5">
                 {isReplying && (
-                  <Button type="button" variant="outline" size="icon" className="shrink-0 rounded-full" onClick={() => stop(thread.id)} aria-label="Stop replying">
+                  <Button type="button" variant="outline" size="icon" className="shrink-0 rounded-full" onClick={() => stopReplies(thread.id)} aria-label="Stop replying">
                     <Square className="fill-current" />
                   </Button>
                 )}
@@ -297,6 +362,15 @@ export function Composer({ thread }: { thread: Thread }) {
         )}
       </div>
       <p role="status" className="sr-only">{attachments.announcement}</p>
+      <SlashCommandHelp
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+        commands={commands}
+        onPick={(command) => {
+          setHelpOpen(false);
+          pickCommand(command);
+        }}
+      />
     </form>
   );
 }
@@ -336,7 +410,7 @@ function KeyHint({ replying, paused, worker, browsing }: { replying: boolean; pa
       ) : (
         <>
           <Kbd>Enter</Kbd> to send, <Kbd>Shift</Kbd>
-          <Kbd>Enter</Kbd> for a new line
+          <Kbd>Enter</Kbd> for a new line, <Kbd>/</Kbd> for commands
         </>
       )}
     </p>
@@ -377,9 +451,4 @@ function SendWhileWorking({ worker, onSend }: { worker: string; onSend: (deliver
       </DropdownMenu>
     </div>
   );
-}
-
-async function stop(threadId: string) {
-  const result = await actions.stopReplies(threadId);
-  if (!result.ok) toast.error(result.error);
 }

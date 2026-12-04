@@ -22,6 +22,12 @@ describe("Routines in the demo", () => {
     expect(screen.getByRole("button", { name: "Save routine" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add step" })).toBeInTheDocument();
   });
+
+  it("New routine from /routine in a chat starts with that chat's bot and words", () => {
+    renderUI(<CreateRoutineScreen prefill={{ botId: "b_sales", instructions: "Check my inbox every morning" }} />);
+    expect(screen.getByRole("combobox", { name: "Who runs it" })).toHaveTextContent("Sales Outbound");
+    expect(screen.getByRole("textbox", { name: "What it does" })).toHaveValue("Check my inbox every morning");
+  });
 });
 
 const apiRoutine = {

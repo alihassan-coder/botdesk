@@ -56,6 +56,19 @@ describe("sendMessage", () => {
     ]);
   });
 
+  it.each(["t_chief", "t_launch"])("/new starts a new conversation in %s: it's kept, and no bot replies", (threadId) => {
+    vi.useFakeTimers();
+    actions.sendMessage(threadId, "/new");
+    finishBotReply();
+
+    const message = lastMessageIn(threadId);
+    expect(message.author).toEqual({ type: "user", id: "u_me" });
+    expect(message.parts).toEqual([
+      { type: "text", text: "/new" },
+      { type: "slash-command", name: "new", args: "" },
+    ]);
+  });
+
   it("in a group, a message that mentions no bot goes to the lead", () => {
     vi.useFakeTimers();
     actions.sendMessage("t_launch", "Where are we?");

@@ -81,4 +81,12 @@ describe("MemorySettings", () => {
     const list = await screen.findByRole("list", { name: "What Sales Outbound remembers" });
     expect(list).toHaveTextContent("Don't contact anyone reached in the last 30 days.");
   });
+
+  it("opened by /forget in a chat, shows that bot's memories searched for its words", async () => {
+    renderUI(<MemorySettings botId="b_sales" query="contact" />);
+    expect(screen.getByRole("combobox", { name: "Show memories of" })).toHaveTextContent("Sales Outbound");
+    expect(screen.getByLabelText("Search what Sales Outbound remembers")).toHaveValue("contact");
+    const list = await screen.findByRole("list", { name: "What Sales Outbound remembers" });
+    expect(list).toHaveTextContent("Don't contact anyone reached in the last 30 days.");
+  });
 });

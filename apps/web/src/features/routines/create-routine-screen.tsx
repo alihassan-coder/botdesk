@@ -2,15 +2,15 @@
 
 import { useRoutine, useRoutinesLoading } from "@/data/store";
 import { PageHeader } from "@/features/shell/page-header";
-import { RoutineForm } from "./routine-form";
+import { RoutineForm, type RoutinePrefill } from "./routine-form";
 
-/** /routines/new — a job a bot repeats: who runs it, what to do and when. */
-export function CreateRoutineScreen() {
+/** /routines/new — a job a bot repeats: who runs it, what to do and when. `/routine` in a chat fills in the first two. */
+export function CreateRoutineScreen({ prefill }: { prefill?: RoutinePrefill }) {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="New routine" />
       <div className="flex-1 overflow-y-auto">
-        <RoutineForm />
+        <RoutineForm prefill={prefill} />
       </div>
     </div>
   );

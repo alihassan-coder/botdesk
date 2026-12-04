@@ -14,6 +14,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { usePendingApprovalCount } from "@/data/store";
+import { SidebarSection } from "./sidebar-section";
 import { ThreadList } from "./thread-list";
 import { UserMenu } from "./user-menu";
 import { WorkspaceHeader } from "./workspace-header";
@@ -66,17 +67,20 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="px-2 pb-3">
-        <SidebarMenu>
-          {FOOTER_LINKS.map(({ href, label, icon: Icon }) => (
-            <SidebarMenuItem key={href}>
-              <SidebarMenuButton asChild tooltip={label}>
-                <Link href={href} onClick={closeOnPhone}>
-                  <Icon /> <span>{label}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
+        {/* Folded, the chats get the room; the pages are one click away. */}
+        <SidebarSection id="workspace" title="Workspace">
+          <SidebarMenu>
+            {FOOTER_LINKS.map(({ href, label, icon: Icon }) => (
+              <SidebarMenuItem key={href}>
+                <SidebarMenuButton asChild tooltip={label}>
+                  <Link href={href} onClick={closeOnPhone}>
+                    <Icon /> <span>{label}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarSection>
         <UserMenu />
       </SidebarFooter>
       <SidebarRail />

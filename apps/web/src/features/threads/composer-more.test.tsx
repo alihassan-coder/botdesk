@@ -5,6 +5,9 @@ import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { renderUI } from "@/test/render";
 import { Composer } from "./composer";
 
+// Slash commands like /approvals open other pages.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 const toast = vi.fn();
 vi.mock("sonner", () => ({ toast: Object.assign((message: string) => toast(message), { error: (message: string) => toast(message) }) }));
 

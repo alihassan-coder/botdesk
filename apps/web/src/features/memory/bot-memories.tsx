@@ -13,13 +13,13 @@ const SEARCH_DELAY_MS = 300;
 
 /**
  * Everything one bot remembers that you may see: search it, correct it, forget it.
- * Used by Settings → Memory and the Memory tab in a bot's details (`compact`).
+ * Used by Settings → Memory and the Memory tab in a bot's details (`compact`). `initialQuery` starts it searched (`/forget`).
  */
-export function BotMemories({ bot, compact = false }: { bot: Bot; compact?: boolean }) {
+export function BotMemories({ bot, compact = false, initialQuery = "" }: { bot: Bot; compact?: boolean; initialQuery?: string }) {
   const status = useMemoryStatus();
   const list = useMemoryList(bot.id);
   const role = useCurrentUser().role;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
 
   useEffect(() => void actions.loadMemoryStatus(), []);
 

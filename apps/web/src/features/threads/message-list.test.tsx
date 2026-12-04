@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { getStoreSnapshot } from "@/data/store";
+import { actions, getStoreSnapshot } from "@/data/store";
 import type { Thread } from "@/data/types";
 import { renderUI } from "@/test/render";
 import { MessageList } from "./message-list";
@@ -28,5 +28,25 @@ describe("MessageList while messages load", () => {
     const { container } = renderUI(<MessageList thread={thread} />);
     expect(screen.queryByRole("status", { name: "Loading messages" })).not.toBeInTheDocument();
     expect(container.querySelectorAll("[data-slot=message-scroller-item]").length).toBeGreaterThan(0);
+  });
+});
+
+describe("MessageList after /new", () => {
+  it("shows a new conversation as a divider, not a bubble, naming the DM's bot", () => {
+    actions.sendMessage("t_chief", "/new");
+    const thread = getStoreSnapshot().threads.find((t) => t.id === "t_chief")!;
+    renderUI(<MessageList thread={thread} />);
+
+    expect(screen.getByText("New conversation")).toBeInTheDocument();
+    expect(screen.getByText("Chief won't read the messages above. What it remembers stays.")).toBeInTheDocument();
+    expect(screen.queryByText("/new")).not.toBeInTheDocument();
+  });
+
+  it("in a group, says the bots won't read what came before", () => {
+    actions.sendMessage("t_launch", "/new");
+    const thread = getStoreSnapshot().threads.find((t) => t.id === "t_launch")!;
+    renderUI(<MessageList thread={thread} />);
+
+    expect(screen.getByText("Bots won't read the messages above. What they remember stays.")).toBeInTheDocument();
   });
 });

@@ -35,7 +35,7 @@ class SummaryBatch:
     org_id: uuid.UUID
     thread_id: uuid.UUID
     model_id: str  # the bot's model ("" = the server's default)
-    summary: str | None  # the summary so far
+    summary: str | None  # the summary so far (None: none yet, or only one from before /new)
     since: datetime | None  # what the summary so far covers up to (None = no summary yet)
     through: datetime  # the newest message folded in: its time…
     through_id: uuid.UUID  # …and its id
@@ -43,12 +43,23 @@ class SummaryBatch:
     lines: list[ChatLine]  # oldest first
 
 
-def _unsummarized(query: Any, state: Any) -> Any:
-    """`query` limited to the messages people and bots wrote (no notices) after the summary."""
+def _current(state: Any, fresh: tuple[datetime, uuid.UUID] | None) -> bool:
+    """The chat has a summary and it's newer than the latest /new. A summary from before /new holds
+    what came before it, which runs no longer read: it is set aside, and the next starts afresh."""
+    return state.summary_through is not None and (
+        fresh is None or run_service.is_after(state.summary_through, state.summary_through_id, fresh)
+    )
+
+
+def _unsummarized(query: Any, state: Any, fresh: tuple[datetime, uuid.UUID] | None) -> Any:
+    """`query` limited to the messages people and bots wrote (no notices) after the summary, and
+    after the latest /new (`fresh`)."""
     query = query.where(Message.author_type != "system")
-    if state.summary_through is None:
-        return query
-    return query.where(after_message(state.summary_through, state.summary_through_id))
+    if _current(state, fresh):
+        return query.where(after_message(state.summary_through, state.summary_through_id))
+    if fresh is not None:
+        return query.where(after_message(*fresh))
+    return query
 
 
 async def _summary_state(db: AsyncSession, thread_id: uuid.UUID) -> Any:
@@ -75,7 +86,8 @@ async def summary_due(db: AsyncSession, thread_id: uuid.UUID) -> bool:
     if state is None or not state.history_summaries:
         return False
     window = HISTORY_LENGTH + SUMMARY_EVERY
-    newest = _unsummarized(select(Message.id).where(Message.thread_id == thread_id), state)
+    fresh = await run_service.fresh_start(db, thread_id)
+    newest = _unsummarized(select(Message.id).where(Message.thread_id == thread_id), state, fresh)
     count = await db.scalar(select(func.count()).select_from(newest.limit(window).subquery()))
     return (count or 0) >= window
 
@@ -88,8 +100,10 @@ async def next_batch(db: AsyncSession, thread_id: uuid.UUID, bot_id: uuid.UUID) 
     state = await _summary_state(db, thread_id)
     if state is None or not state.history_summaries:
         return None
-    query = _unsummarized(run_service.chat_lines(thread_id), state).limit(HISTORY_LENGTH + FOLD_MAX)
-    if state.summary_through is None:  # the first summary: the newest messages that dropped out
+    fresh = await run_service.fresh_start(db, thread_id)
+    current = _current(state, fresh)
+    query = _unsummarized(run_service.chat_lines(thread_id), state, fresh).limit(HISTORY_LENGTH + FOLD_MAX)
+    if not current:  # the first summary (or the first since /new): the newest messages that dropped out
         rows = list(reversed((await db.execute(query.order_by(Message.created_at.desc(), Message.id.desc()))).all()))
     else:  # carry on from the summary, oldest first
         rows = list((await db.execute(query.order_by(Message.created_at, Message.id))).all())
@@ -101,11 +115,11 @@ async def next_batch(db: AsyncSession, thread_id: uuid.UUID, bot_id: uuid.UUID) 
         org_id=state.org_id,
         thread_id=thread_id,
         model_id=model_id or "",
-        summary=state.summary,
-        since=state.summary_through,
+        summary=state.summary if current else None,
+        since=state.summary_through,  # what `save_summary` checks, even for a summary set aside
         through=fold[-1].created_at,
         through_id=fold[-1].id,
-        tainted=state.summary_tainted or any(row.tainted for row in fold),
+        tainted=(current and state.summary_tainted) or any(row.tainted for row in fold),
         lines=await run_service.as_chat_lines(db, fold, bot_id=bot_id),
     )
 

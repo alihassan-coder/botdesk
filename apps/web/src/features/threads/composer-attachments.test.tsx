@@ -5,6 +5,9 @@ import { renderUI } from "@/test/render";
 import { apiDm, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { Composer } from "./composer";
 
+// Slash commands like /approvals open other pages.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 const thread = (id: string) => getStoreSnapshot().threads.find((t) => t.id === id)!;
 const lastMessage = (threadId: string) => getStoreSnapshot().messages.filter((m) => m.threadId === threadId).at(-1)!;
 const picker = () => screen.getByLabelText("Choose files to attach");

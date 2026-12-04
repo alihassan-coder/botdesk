@@ -94,6 +94,21 @@ class Chat:
             await db.commit()
             return added
 
+    async def start_fresh(self, at: datetime) -> Message:
+        """Ali sends /new (a fresh start) at `at`."""
+        async with self.db() as db:
+            message = Message(
+                org_id=self.org_id,
+                thread_id=self.thread_id,
+                author_type="user",
+                author_id=self.user_id,
+                parts=[text_part("/new"), {"type": "slash-command", "name": "new", "args": ""}],
+                created_at=at,
+            )
+            db.add(message)
+            await db.commit()
+            return message
+
     async def run_for(self, trigger: Message, **fields: Any) -> uuid.UUID:
         async with self.db() as db:
             run = Run(
@@ -480,3 +495,73 @@ async def test_history_settings_are_for_owners_and_admins(chat: Chat) -> None:
     await sign_up(chat.client, name="Sara", email="sara@acme.dev")
     assert (await chat.client.post("/api/v1/invitations/accept", json={"token": token})).status_code == 200
     assert (await chat.client.patch(chat.org, json={"historyRetentionDays": 30})).status_code == 403
+
+
+# /new (a fresh start): later runs read only what follows it, so a summary of what came before
+# isn't read, the next summary starts after it, and what came before no longer taints a run.
+
+
+async def test_after_new_a_run_doesnt_read_the_summary_of_what_came_before(chat: Chat) -> None:
+    messages = await chat.add(50, start=utcnow() - timedelta(days=1))
+    assert await chat.summarize()
+    await chat.start_fresh(messages[-1].created_at + timedelta(minutes=1))
+    after = await chat.add(1, start=messages[-1].created_at + timedelta(minutes=2), numbered_from=51)
+
+    run_id = await chat.run_for(after[-1])
+    async with chat.db() as db:
+        context = await run_service.run_context(db, run_id)
+    assert context.summary is None
+    assert [line.text for line in context.history] == ["message 51"]
+
+
+async def test_after_new_messages_before_it_dont_count_toward_a_summary(chat: Chat) -> None:
+    messages = await chat.add(49, start=utcnow() - timedelta(days=1))
+    await chat.start_fresh(messages[-1].created_at + timedelta(minutes=1))
+    await chat.add(2, start=messages[-1].created_at + timedelta(minutes=2), numbered_from=50)
+
+    async with chat.db() as db:
+        assert not await history_service.summary_due(db, chat.thread_id)
+    assert not await chat.summarize()
+
+
+async def test_after_new_the_next_summary_starts_afresh(chat: Chat) -> None:
+    start = utcnow() - timedelta(days=1)
+    await chat.add(50, start=start)
+    assert await chat.summarize()
+    await chat.start_fresh(start + timedelta(minutes=50))
+    more = await chat.add(50, start=start + timedelta(minutes=51), numbered_from=51)
+    async with chat.db() as db:
+        assert await history_service.summary_due(db, chat.thread_id)
+
+    chat.model.answer = "Sara owns the press release."
+    assert await chat.summarize()
+    prompt = str(chat.model.prompts[-1][-1].content)
+    assert SUMMARY not in prompt  # the summary of what came before isn't carried forward
+    assert "message 51\n" in prompt and "message 70\n" in prompt
+    assert "message 50\n" not in prompt and "/new" not in prompt and "message 71" not in prompt
+    thread = await chat.thread()
+    assert (thread.summary, thread.summary_through) == ("Sara owns the press release.", more[19].created_at)
+
+    run_id = await chat.run_for(more[-1])
+    async with chat.db() as db:
+        context = await run_service.run_context(db, run_id)
+    assert context.summary == "Sara owns the press release."
+    assert [line.text for line in context.history] == [f"message {n}" for n in range(71, 101)]
+
+
+async def test_after_new_what_came_before_no_longer_taints_a_run(chat: Chat) -> None:
+    messages = await chat.add(50, start=utcnow() - timedelta(days=1))
+    for trigger, reply in ((messages[4], messages[5]), (messages[44], messages[45])):  # summarized; read word for word
+        await chat.run_for(trigger, tainted=True, reply_message_id=reply.id, status="succeeded")
+    assert await chat.summarize()
+    assert (await chat.thread()).summary_tainted
+    await chat.start_fresh(messages[-1].created_at + timedelta(minutes=1))
+    after = await chat.add(1, start=messages[-1].created_at + timedelta(minutes=2), numbered_from=51)
+
+    run_id = await chat.run_for(after[-1])
+    async with chat.db() as db:
+        context = await run_service.run_context(db, run_id)
+        await db.commit()
+        run = await db.get(Run, run_id)
+        assert run is not None and not run.tainted
+    assert not context.tainted

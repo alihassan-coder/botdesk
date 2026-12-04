@@ -3,6 +3,7 @@
  * Only src/data/store.ts imports it.
  */
 import type {
+  SlashCommand,
   AccountConnection,
   Approval,
   ArgsSchema,
@@ -386,6 +387,19 @@ export const usage: UsageDay[] = Array.from({ length: 14 }, (_, i) => {
  * The marketplace: the API's catalogue (`apps/api/src/templates/catalogue.json`), word for word,
  * plus made-up hire counts. `templates.test.ts` keeps the two the same.
  */
+/** MOCK: the API's slash commands (services/slash_command_service.py), for the demo. */
+export const slashCommands: SlashCommand[] = [
+  { name: "help", title: "Help", description: "See every slash command and what it does.", kind: "app", argsHint: "" },
+  { name: "summarize", title: "Summarize", description: "Decisions, open questions and next steps from this chat.", kind: "task", argsHint: "focus on the launch dates" },
+  { name: "research", title: "Research", description: "Deep research from several sources, with a report and links.", kind: "task", argsHint: "best CRM for a 10-person team" },
+  { name: "remember", title: "Remember", description: "Teach the bot something about you, kept for later chats.", kind: "task", argsHint: "I like short replies" },
+  { name: "forget", title: "Forget", description: "Find what the bot remembers and remove it.", kind: "app", argsHint: "my old address" },
+  { name: "routine", title: "Routine", description: "Have the bot do something on a schedule.", kind: "app", argsHint: "check my inbox every morning" },
+  { name: "approvals", title: "Approvals", description: "See what's waiting for your OK.", kind: "app", argsHint: "" },
+  { name: "new", title: "New conversation", description: "Start fresh: the bot stops reading the messages above.", kind: "direct", argsHint: "" },
+  { name: "stop", title: "Stop", description: "Stop the bot's reply now.", kind: "app", argsHint: "" },
+];
+
 export const templates: Template[] = [
   {
     id: "chief",

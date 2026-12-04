@@ -7,11 +7,14 @@ import { BotMemories } from "@/features/memory/bot-memories";
 import { MemoryKeyCard } from "./memory-key-card";
 import { SettingsSection } from "./settings-shell";
 
-/** Settings → Memory: pick a bot to see what it remembers, correct it, or make it forget; and the org's memory key. */
-export function MemorySettings() {
+/**
+ * Settings → Memory: pick a bot to see what it remembers, correct it, or make it forget; and the org's memory key.
+ * `/forget` in a chat opens it on that chat's bot (`botId`) with its words searched (`query`).
+ */
+export function MemorySettings({ botId, query }: { botId?: string; query?: string } = {}) {
   const bots = useBots();
   const loading = useBotsLoading();
-  const [picked, setPicked] = useState<string>();
+  const [picked, setPicked] = useState(botId);
   const bot = bots.find((b) => b.id === picked) ?? bots[0];
 
   return (
@@ -31,7 +34,7 @@ export function MemorySettings() {
         }
       >
         {bot ? (
-          <BotMemories key={bot.id} bot={bot} />
+          <BotMemories key={bot.id} bot={bot} initialQuery={bot.id === botId ? query : undefined} />
         ) : (
           <p className="py-8 text-center text-sm text-muted-foreground">
             {loading ? "Loading your bots…" : "Hire a bot first. What it learns will show up here."}

@@ -17,8 +17,13 @@ from src.core.errors import BadRequest, Forbidden, NotFound
 from src.models import Bot, File, Membership, Message, Thread, ThreadParticipant
 from src.models.thread import ParticipantType
 from src.schemas.thread import AuthorOut, MessageOut, ParticipantOut, ThreadOut
+from src.services import slash_command_service
 
 PREVIEW_LENGTH = 80
+# /new (GLOSSARY: slash command): a fresh start. Nothing is deleted; runs after it read only the
+# messages that follow it (`run_service.fresh_start`), and no bot replies to it.
+FRESH_START = "new"
+NEW_TAKES_NOTHING = "/new starts a new conversation and is sent on its own: send your message after it."
 NOT_FOUND = "This chat doesn't exist."
 LEAD_NOT_IN_GROUP = "The lead must be one of the group's bots."
 NOT_IN_ORG = "Some of those people or bots aren't in this organization."
@@ -494,7 +499,11 @@ async def list_messages(
 async def post_message(
     db: AsyncSession, *, thread: Thread, user_id: uuid.UUID, text: str, attachments: list[File] | None = None
 ) -> Message:
-    parts = [text_part(text.strip())] if text.strip() else []
+    parts: list[dict[str, Any]] = [text_part(text.strip())] if text.strip() else []
+    if command := slash_command_service.message_part(text):  # refuses an app command (/stop)
+        if command["name"] == FRESH_START and (command["args"] or attachments):
+            raise BadRequest(NEW_TAKES_NOTHING)
+        parts.append(command)
     message = Message(
         org_id=thread.org_id,
         thread_id=thread.id,

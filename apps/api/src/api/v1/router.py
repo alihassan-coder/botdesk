@@ -24,6 +24,7 @@ from src.api.v1.routes import (
     routines,
     runs,
     skills,
+    slash_commands,
     templates,
     threads,
     tracing,
@@ -59,6 +60,7 @@ api_router.include_router(feedback.router)
 api_router.include_router(usage.router)
 api_router.include_router(mcp_servers.router)
 api_router.include_router(templates.router)
+api_router.include_router(slash_commands.router)
 api_router.include_router(voice.router)
 api_router.include_router(tracing.router)
 api_router.include_router(webhooks.router)

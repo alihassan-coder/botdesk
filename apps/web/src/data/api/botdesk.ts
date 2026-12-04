@@ -54,6 +54,7 @@ import {
   type ApiRunEvent,
   type ApiSecurityLevel,
   type ApiSentMessage,
+  type ApiSlashCommand,
   type ApiTemplate,
   type ApiThread,
   type ApiThreadRuns,
@@ -138,6 +139,11 @@ export const botApi = {
 };
 
 /** The marketplace: the same templates for every organization on this server. */
+/** Slash commands: the API owns the list, so every app offers the same ones. */
+export const slashCommandApi = {
+  list: (orgId: string) => apiFetch<ApiSlashCommand[]>(`/api/v1/orgs/${orgId}/slash-commands`),
+};
+
 export const templateApi = {
   list: () => apiFetch<ApiTemplate[]>("/api/v1/templates"),
   /** Creates the template's bot (its instructions, Tools and starting level are the API's call). Open its DM next. */

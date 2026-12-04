@@ -282,4 +282,68 @@
   html {
     @apply font-sans;
   }
+  /*
+   * One scrollbar for the whole app: 6px, a soft rounded thumb in the text's own colour, no track
+   * and no arrow buttons, so chats, lists and menus scroll the same way and the bar never crowds
+   * the content. `--scrollbar-thumb` / `--scrollbar-track` let a scroller hide it for a moment.
+   *
+   * Chrome and Safari draw it from the ::-webkit-scrollbar rules. Chrome ignores those rules on any
+   * element with `scrollbar-width` or `scrollbar-color` set (and on Linux then draws its wide bar
+   * with arrows), so the standard properties are only for Firefox.
+   */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: var(--scrollbar-track, transparent);
+  }
+  ::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: var(--scrollbar-thumb, color-mix(in oklab, var(--muted-foreground) 35%, transparent));
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb, color-mix(in oklab, var(--muted-foreground) 60%, transparent));
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  @supports (-moz-appearance: none) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb, color-mix(in oklab, var(--muted-foreground) 35%, transparent))
+        var(--scrollbar-track, transparent);
+    }
+  }
+}
+
+/*
+ * Outside Firefox, nothing may set `scrollbar-width` or `scrollbar-color` (Tailwind's own
+ * `scrollbar-thin`, used by components/ui/message-scroller.tsx, does): either one makes Chrome drop
+ * the bar above for its own wide one. Unlayered, so it wins over every utility. Scrollers that hide
+ * their bar on purpose (`no-scrollbar`, `scrollbar-none`, `[scrollbar-width:none]`) keep `none`.
+ */
+@supports not (-moz-appearance: none) {
+  *:not(.no-scrollbar, .scrollbar-none, [class*="scrollbar-width:none"]) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
+/* The scrollbar helpers the chat's message list uses (components/ui/message-scroller.tsx). */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+@utility scrollbar-gutter-stable {
+  scrollbar-gutter: stable;
+}
+@utility scrollbar-thumb-transparent {
+  --scrollbar-thumb: transparent;
+}
+@utility scrollbar-track-transparent {
+  --scrollbar-track: transparent;
 }

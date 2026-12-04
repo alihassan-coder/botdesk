@@ -42,10 +42,10 @@ from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
 from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt
 from src.schemas.run import RunOut
-from src.services import approval_service
+from src.services import approval_service, slash_command_service
 from src.services.mention_routing import BotAuthor, ChatBots, Reply, route
 from src.services.run_event_service import add_event
-from src.services.thread_service import FILE_PART, message_out, text_of, text_part
+from src.services.thread_service import FILE_PART, FRESH_START, message_out, text_of, text_part
 from src.services.tool_execution_service import runs_with_a_started_call, settle_by_a_person, started_call
 
 HISTORY_LENGTH = 30  # messages the bot sees: the newest ones up to its trigger
@@ -143,7 +143,10 @@ async def create_runs(
 ) -> list[Run]:
     """A member's message: a queued run (hop 0) for each bot that should reply (see
     `mention_routing`). Saved with the message, in the same transaction. `deliver_now` (ADR 0022):
-    a working run of the same bot may take the message at its next step (`take_new_messages`)."""
+    a working run of the same bot may take the message at its next step (`take_new_messages`).
+    A direct command (/new) starts none: BotDesk acts on it itself, and no bot replies."""
+    if (command := slash_command_service.parse(text)) and command[0].kind == "direct":
+        return []
     routing = route(
         await _chat_bots(db, thread, with_guests=False),
         text,
@@ -316,7 +319,7 @@ def trigger_prompt(parts: list[dict[str, Any]]) -> str | None:
     )
 
 
-def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str]) -> ChatLine:
+def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: bool = True) -> ChatLine:
     if line.author_type == "system":  # only a run's own trigger gets here: a routine's or a trigger's
         text = routine_prompt(line.parts) or trigger_prompt(line.parts) or ""
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text)
@@ -325,7 +328,15 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str]) -> ChatLine:
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),
         text="\n".join(
-            filter(None, [text_of(line.parts), *_file_lines(line.parts, bot_id), *_handoff_lines(line.parts, handles)])
+            filter(
+                None,
+                [
+                    # Sent with a slash command: the command's instruction instead of the bare "/name".
+                    slash_command_service.instruction_of(line.parts, memory_on=memory_on) or text_of(line.parts),
+                    *_file_lines(line.parts, bot_id),
+                    *_handoff_lines(line.parts, handles),
+                ],
+            )
         ),
     )
 
@@ -440,12 +451,13 @@ async def bot_now(db: AsyncSession, run_id: uuid.UUID) -> BotNow | None:
 
 
 async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
-    """The bot and the chat so far, in two queries: the run with its bot, chat and trigger, then the
-    last `HISTORY_LENGTH` messages up to and including the trigger, each with its author and
-    whether a tainted run wrote it. A queued run answers its own message, not whatever is newest
-    when its turn comes.
+    """The bot and the chat so far, in three queries: the run with its bot, chat and trigger, the
+    chat's latest /new before the trigger, then the last `HISTORY_LENGTH` messages after that /new
+    up to and including the trigger, each with its author and whether a tainted run wrote it. A
+    queued run answers its own message, not whatever is newest when its turn comes.
 
-    When the history carries taint into a clean run, the run is marked tainted here (one UPDATE);
+    Taint comes only from what the run reads: messages before /new no longer taint it. When the
+    history carries taint into a clean run, the run is marked tainted here (one UPDATE);
     the caller commits."""
     trigger, from_bot, requester = aliased(Message), aliased(Bot), aliased(User)
     row = (
@@ -491,8 +503,14 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
             .where(Run.id == run_id)
         )
     ).one()
+    # The latest /new up to the trigger: the run reads only what follows it (a run that waited in
+    # line still reads the chat as it was when its message was sent).
+    fresh = await fresh_start(
+        db, row.thread_id, up_to=(row.trigger_at, row.trigger_id) if row.trigger_at is not None else None
+    )
     # The summary, when summaries are on and it's older than the trigger (a run that waited in line
-    # never reads a summary of messages written after its own).
+    # never reads a summary of messages written after its own), and newer than the latest /new (a
+    # summary of what came before it is set aside).
     summary = (
         row.summary
         if row.history_summaries
@@ -507,6 +525,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 and row.summary_through_id < row.trigger_id
             )
         )
+        and (fresh is None or is_after(row.summary_through, row.summary_through_id, fresh))
         else None
     )
     query = (
@@ -519,6 +538,8 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     )
     if summary:  # what the summary doesn't cover
         query = query.where(after_message(row.summary_through, row.summary_through_id))
+    elif fresh is not None:  # what follows /new, not /new itself
+        query = query.where(after_message(*fresh))
     if row.trigger_at is not None:  # up to the trigger; ties on the time go by id
         query = query.where(
             or_(
@@ -544,7 +565,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         # A child's trigger (the handoff message) is its task, as its request.
         ChatLine(from_this_bot=False, author_type="user", author="", text=handoff_prompt(task))
         if task is not None and line.id == row.trigger_id
-        else _line(line, bot_id=row.bot_id, handles=handles)
+        else _line(line, bot_id=row.bot_id, handles=handles, memory_on=row.memory_enabled)
         for line in lines
     ]
     teammates, more = await _teammates(db, org_id=row.org_id, bot_id=row.bot_id)
@@ -585,6 +606,32 @@ def after_message(at: datetime, message_id: uuid.UUID | None) -> ColumnElement[b
     if message_id is None:
         return Message.created_at > at
     return or_(Message.created_at > at, and_(Message.created_at == at, Message.id > message_id))
+
+
+def is_after(at: datetime, message_id: uuid.UUID | None, other: tuple[datetime, uuid.UUID]) -> bool:
+    """The message at `at` with id `message_id` came after `other` (as `after_message` orders them)."""
+    return at > other[0] or (at == other[0] and message_id is not None and message_id > other[1])
+
+
+async def fresh_start(
+    db: AsyncSession, thread_id: uuid.UUID, *, up_to: tuple[datetime, uuid.UUID] | None = None
+) -> tuple[datetime, uuid.UUID] | None:
+    """The time and id of the chat's latest /new (up to the message `up_to`, a run's trigger), or
+    None. Runs and summaries read only the messages after it. A /new message's parts are always
+    its text, then its `slash-command` part (`thread_service.post_message`)."""
+    command = Message.parts[1]
+    query = select(Message.created_at, Message.id).where(
+        Message.thread_id == thread_id,
+        Message.author_type == "user",
+        command["type"].as_string() == slash_command_service.SLASH_COMMAND_PART,
+        command["name"].as_string() == FRESH_START,
+    )
+    if up_to is not None:
+        query = query.where(
+            or_(Message.created_at < up_to[0], and_(Message.created_at == up_to[0], Message.id <= up_to[1]))
+        )
+    row = (await db.execute(query.order_by(Message.created_at.desc(), Message.id.desc()).limit(1))).first()
+    return (row.created_at, row.id) if row is not None else None
 
 
 def chat_lines(thread_id: uuid.UUID) -> Select[Any]:

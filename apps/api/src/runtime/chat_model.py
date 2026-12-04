@@ -15,6 +15,7 @@ streaming, tools, approvals) works offline and in tests. The stand-in is determi
 import asyncio
 import json
 import logging
+import math
 import re
 import shlex
 import time
@@ -463,6 +464,52 @@ def request_too_big(error: BaseException) -> bool:
     return False
 
 
+# How providers say how long to wait in words: Groq and OpenAI "Please try again in 1m12.5s" (a Go
+# duration), Gemini "Please retry in 25.4s".
+_WAIT_SAID = re.compile(r"(?:try again|retry) in ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)")
+_WAIT_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+_SECONDS_PER = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
+
+
+def _wait_asked(error: BaseException) -> float | None:
+    """How many seconds the provider asked us to wait before trying again, when it said: its
+    `retry-after-ms` or `retry-after` header (in seconds), else its own words. The provider SDKs
+    already wait out a short one before giving up. Follows `__cause__`/`__context__`."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        headers = getattr(getattr(current, "response", None), "headers", None)
+        if headers is not None:
+            for header, per_second in (("retry-after-ms", 1000), ("retry-after", 1)):
+                try:
+                    seconds = float(headers.get(header) or "") / per_second
+                except ValueError:
+                    continue  # absent, or a date (no provider BotDesk talks to sends one)
+                if math.isfinite(seconds) and seconds >= 0:
+                    return seconds
+        if said := _WAIT_SAID.search(str(current)):
+            return sum(float(amount) * _SECONDS_PER[unit] for amount, unit in _WAIT_PART.findall(said.group(1)))
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _plural(count: int, unit: str) -> str:
+    return f"{count} {unit}" + ("" if count == 1 else "s")
+
+
+def _wait_in_words(seconds: float) -> str:
+    """A wait as people read it, rounded up: "8 seconds", "15 minutes", "2 hours 4 minutes"."""
+    whole = max(1, math.ceil(seconds))
+    if whole < 90:
+        return _plural(whole, "second")
+    minutes = math.ceil(whole / 60)
+    if minutes < 90:
+        return _plural(minutes, "minute")
+    hours, minutes = divmod(minutes, 60)
+    return _plural(hours, "hour") + (f" {_plural(minutes, 'minute')}" if minutes else "")
+
+
 def describe_model_error(error: Exception, *secrets: str) -> str:
     """A model call failed mid-run: say why in words people can act on. Never includes a key:
     the key the request carried (and any in `secrets`) is removed exactly, whatever its format,
@@ -495,6 +542,16 @@ def describe_model_error(error: Exception, *secrets: str) -> str:
     if status == 404 or "model_not_found" in lowered or "does not exist" in lowered:
         return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
     if status == 429:
+        if (wait := _wait_asked(error)) is not None:
+            return (
+                f"The model provider says we're over its rate limit. Try again in {_wait_in_words(wait)}, "
+                "or pick another model in the bot's settings."
+            )
+        if "insufficient_quota" in lowered:
+            return (
+                "The model provider says this API key is out of credit or over its plan's quota. Add credit with the "
+                "provider, or use another key in Settings → Models & keys."
+            )
         return "The model provider says we're over its rate limit or quota. Try again in a little while."
     if isinstance(status, int) and status >= 500:  # 500 to 504, and Anthropic's 529 "overloaded"
         return "The model provider had a problem on its side. Try again in a moment."

@@ -1,10 +1,13 @@
 """Models & keys without HTTP routes: encryption, the SSRF guard, adapters, the cache, and which
 key a run uses."""
 
+import asyncio
 import uuid
 from typing import Any
 
 import httpx
+import httpx2
+import openai
 import pytest
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
@@ -288,6 +291,111 @@ def test_openrouter_and_gemini_wordings_are_understood_too() -> None:
     assert describe_model_error(gemini_too_long).startswith(
         "The chat and the bot's tools are longer than this model can read"
     )
+
+
+def _rate_limited(
+    message: str, *, headers: dict[str, str] | None = None, code: str = "rate_limit_exceeded"
+) -> Exception:
+    """What the OpenAI SDK raises on a 429 (Groq, OpenAI and Gemini all answer BotDesk through it)."""
+    body = {"message": message, "type": "tokens", "code": code}
+    request = httpx2.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    response = httpx2.Response(429, headers=headers or {}, request=request)
+    return openai.RateLimitError(f"Error code: 429 - {{'error': {body}}}", response=response, body=body)
+
+
+def test_a_rate_limit_says_how_long_the_provider_asks_to_wait() -> None:
+    # The provider SDKs already wait out a short limit; what ends a run says when to try again.
+    groq_minute = _rate_limited(
+        "Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_test` service tier `on_demand` "
+        "on tokens per minute (TPM): Limit 12000, Used 11500, Requested 1200. Please try again in 3.5s.",
+        headers={"retry-after": "8"},  # the header is read first
+    )
+    assert describe_model_error(groq_minute) == (
+        "The model provider says we're over its rate limit. Try again in 8 seconds, "
+        "or pick another model in the bot's settings."
+    )
+    groq_day = _rate_limited(
+        "Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_test` service tier `on_demand` "
+        "on requests per day (RPD): Limit 1000, Used 1000, Requested 1. Please try again in 14m24.5s."
+    )
+    assert "Try again in 15 minutes," in describe_model_error(groq_day)
+    gemini_body = [
+        {
+            "error": {
+                "code": 429,
+                "message": "You exceeded your current quota, please check your plan and billing details.\n"
+                "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, "
+                "limit: 10\nPlease retry in 25.418377337s.",
+                "status": "RESOURCE_EXHAUSTED",
+            }
+        }
+    ]
+    gemini = openai.RateLimitError(
+        f"Error code: 429 - {gemini_body}",
+        response=httpx2.Response(429, request=httpx2.Request("POST", "https://generativelanguage.googleapis.com")),
+        body=gemini_body,
+    )
+    assert "Try again in 26 seconds," in describe_model_error(gemini)
+
+
+@pytest.mark.parametrize(
+    ("said", "words"),
+    [
+        ("502ms", "1 second"),
+        ("7.56s", "8 seconds"),
+        ("1m12.5s", "73 seconds"),
+        ("14m24.5s", "15 minutes"),
+        ("2h3m1.2s", "2 hours 4 minutes"),
+    ],
+)
+def test_the_wait_is_said_in_words_people_read(said: str, words: str) -> None:
+    error = _rate_limited(f"Rate limit reached on tokens per minute (TPM). Please try again in {said}.")
+    assert f"Try again in {words}," in describe_model_error(error)
+
+
+def test_a_key_out_of_credit_is_not_told_to_wait() -> None:
+    out_of_credit = _rate_limited(
+        "You exceeded your current quota, please check your plan and billing details.", code="insufficient_quota"
+    )
+    assert describe_model_error(out_of_credit) == (
+        "The model provider says this API key is out of credit or over its plan's quota. Add credit with the "
+        "provider, or use another key in Settings → Models & keys."
+    )
+    no_hint = _rate_limited("Too many requests")
+    assert describe_model_error(no_hint) == (
+        "The model provider says we're over its rate limit or quota. Try again in a little while."
+    )
+
+
+@pytest.mark.parametrize(("retry_after", "requests"), [("0.01", 3), ("3600", 1)], ids=["short", "an-hour"])
+async def test_claude_waits_out_a_short_rate_limit_but_never_an_hour(
+    monkeypatch: pytest.MonkeyPatch, retry_after: str, requests: int
+) -> None:
+    """The Anthropic SDK waits as long as `retry-after` asks, even hours, with the run silent all the
+    while. BotDesk's Claude client waits at most two minutes, like the OpenAI SDK; past that the run
+    ends at once and says when to try again."""
+    import anthropic
+
+    from src.model_providers import anthropic_chat
+
+    sent: list[httpx2.Request] = []
+
+    def rate_limited(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        error = {"type": "rate_limit_error", "message": "This request would exceed your rate limit."}
+        return httpx2.Response(429, headers={"retry-after": retry_after}, json={"type": "error", "error": error})
+
+    def on_fake_network(**kwargs: Any) -> anthropic.DefaultAsyncHttpxClient:
+        return anthropic.DefaultAsyncHttpxClient(**kwargs, transport=httpx2.MockTransport(rate_limited))
+
+    monkeypatch.setattr(anthropic_chat, "_NoRedirectAsyncClient", on_fake_network)
+    claude = adapter_for("anthropic").chat_model("claude-sonnet-5-5", "test-anthropic-not-real-1234", None)
+    with pytest.raises(anthropic.RateLimitError) as raised:
+        async with asyncio.timeout(10):
+            await claude.ainvoke("Hello")
+    assert len(sent) == requests
+    if retry_after == "3600":
+        assert "Try again in 60 minutes," in describe_model_error(raised.value)
 
 
 def test_only_a_model_that_cant_use_tools_is_called_one() -> None:

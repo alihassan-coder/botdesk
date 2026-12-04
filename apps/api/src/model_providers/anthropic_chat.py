@@ -8,12 +8,33 @@ import asyncio
 from functools import cached_property
 
 import anthropic
+import httpx2
 from langchain_anthropic import ChatAnthropic
 
 from src.model_providers.base import CHAT_TIMEOUT
 
 # The Anthropic SDK runs on httpx2 (and refuses httpx objects), so its timeout is its own type.
 _SDK_TIMEOUT = anthropic.Timeout(**CHAT_TIMEOUT.as_dict())
+
+
+# The longest wait a provider may ask for (`retry-after`) that the SDK sits out before trying again,
+# as the OpenAI SDK does. The Anthropic SDK waits as long as asked, even hours, with the run silent;
+# past this the call fails at once and the run says when to try again.
+LONGEST_RETRY_WAIT_SECONDS = 120.0
+
+
+def _asks_too_long(wait: float | None) -> bool:
+    return wait is not None and wait > LONGEST_RETRY_WAIT_SECONDS
+
+
+class _Client(anthropic.Client):
+    def _should_retry(self, response: httpx2.Response) -> bool:
+        return not _asks_too_long(self._parse_retry_after_header(response.headers)) and super()._should_retry(response)
+
+
+class _AsyncClient(anthropic.AsyncClient):
+    def _should_retry(self, response: httpx2.Response) -> bool:
+        return not _asks_too_long(self._parse_retry_after_header(response.headers)) and super()._should_retry(response)
 
 
 class _NoRedirectAsyncClient(anthropic.DefaultAsyncHttpxClient):
@@ -28,7 +49,8 @@ class _NoRedirectAsyncClient(anthropic.DefaultAsyncHttpxClient):
 
 
 class SafeChatAnthropic(ChatAnthropic):
-    """`ChatAnthropic` whose HTTP clients never follow redirects and always time out.
+    """`ChatAnthropic` whose HTTP clients never follow redirects and always time out, and whose SDK
+    clients wait at most LONGEST_RETRY_WAIT_SECONDS when a rate limit asks them to.
 
     The Anthropic SDK's clients follow redirects by default, and `ChatAnthropic` takes no HTTP
     client of its own, so these two properties (which build the SDK clients) are replaced.
@@ -39,10 +61,10 @@ class SafeChatAnthropic(ChatAnthropic):
     def _client(self) -> anthropic.Client:
         params = {**self._client_params, "timeout": _SDK_TIMEOUT}
         http = anthropic.DefaultHttpxClient(base_url=params["base_url"], timeout=_SDK_TIMEOUT, follow_redirects=False)
-        return anthropic.Client(**params, http_client=http)
+        return _Client(**params, http_client=http)
 
     @cached_property
     def _async_client(self) -> anthropic.AsyncClient:
         params = {**self._client_params, "timeout": _SDK_TIMEOUT}
         http = _NoRedirectAsyncClient(base_url=params["base_url"], timeout=_SDK_TIMEOUT, follow_redirects=False)
-        return anthropic.AsyncClient(**params, http_client=http)
+        return _AsyncClient(**params, http_client=http)

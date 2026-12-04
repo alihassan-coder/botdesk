@@ -1,4 +1,5 @@
-"""The policy: security level and risk class → auto, ask or deny (ADR 0004 §4 and §5).
+"""The policy: security level and risk class → auto, ask or deny (ADR 0004 §4 and §5, and ADR 0030
+for Full access, which never asks).
 
 A pure function, no database: inputs in, decision out, so a table of cases can test it.
 Every decision comes with a trace that says why, e.g.
@@ -14,12 +15,16 @@ from src.models.bot import SecurityLevel
 
 Decision = Literal["auto", "ask", "deny"]
 
-LEVELS: tuple[SecurityLevel, ...] = ("read-only", "ask-before-acting", "autonomous")  # strictest first
+LEVELS: tuple[SecurityLevel, ...] = ("read-only", "ask-before-acting", "autonomous", "full-access")  # strictest first
 LEVEL_NAMES: dict[SecurityLevel, str] = {
     "read-only": "Read only",
     "ask-before-acting": "Ask before acting",
     "autonomous": "Autonomous within limits",
+    "full-access": "Full access",
 }
+# The loosest level a bot reaches without a person choosing it: the default for new bots, templates
+# and the Manager's platform tools stop here, and only an owner raises the ceiling above it (ADR 0030).
+HIGHEST_WITHOUT_A_PERSON: SecurityLevel = "autonomous"
 
 
 def _row(*decisions: Decision) -> dict[RiskClass, Decision]:
@@ -32,6 +37,7 @@ POLICY: dict[SecurityLevel, dict[RiskClass, Decision]] = {
     "read-only": _row("auto", "auto", "deny", "deny", "deny", "deny", "deny"),
     "ask-before-acting": _row("auto", "auto", "ask", "ask", "ask", "ask", "ask"),
     "autonomous": _row("auto", "auto", "auto", "auto", "ask", "ask", "ask"),
+    "full-access": _row("auto", "auto", "auto", "auto", "auto", "auto", "auto"),  # ADR 0030
 }
 
 # Risk classes whose calls change nothing outside BotDesk. Above them, a tainted run always asks
@@ -66,10 +72,11 @@ def effective_risk(risk: RiskClass, *, egress: Egress, tainted: bool) -> RiskCla
 
 
 def decide(level: SecurityLevel, risk: RiskClass, *, tainted: bool, egress: Egress = "fixed") -> PolicyDecision:
-    """Look up the table, then apply the stricter-only taint rule."""
+    """Look up the table, then apply the stricter-only taint rule (every level but Full access, which
+    the organization's owner chose knowing it acts after outside text too: ADR 0030 §2)."""
     risk = effective_risk(risk, egress=egress, tainted=tainted)
     decision = POLICY[level][risk]
-    if tainted and decision == "auto" and risk not in _TAINT_FREE:
+    if tainted and decision == "auto" and risk not in _TAINT_FREE and level != "full-access":
         decision = "ask"
     trace = f"level={LEVEL_NAMES[level]} · risk={risk} · tainted={'yes' if tainted else 'no'} → {decision}"
     return PolicyDecision(decision=decision, risk=risk, trace=trace)

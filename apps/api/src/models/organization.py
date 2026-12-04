@@ -22,7 +22,8 @@ class Organization(IdMixin, CreatedAtMixin, Base):
         String(30), default="ask-before-acting", server_default=text("'ask-before-acting'")
     )
     # The ceiling: no run in the organization acts above this level, whatever its bot's level
-    # (ADR 0004: the strictest of org, bot and routine wins). "autonomous" = no ceiling.
+    # (ADR 0004: the strictest of org, bot and routine wins). "full-access" = no ceiling, which only
+    # an owner sets (ADR 0030); every organization starts at "autonomous".
     max_security_level: Mapped[str] = mapped_column(
         String(30), default="autonomous", server_default=text("'autonomous'")
     )

@@ -12,7 +12,7 @@ from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.core.handles import handle_prefix, make_handle, slugify
 from src.models import Membership, Organization, User
 from src.models.bot import SecurityLevel
-from src.runtime.policy import LEVEL_NAMES, looser_than, strictest_level
+from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, LEVEL_NAMES, looser_than, strictest_level
 from src.schemas.organization import MemberOut, OrgOut
 from src.services import provider_service, thread_service
 
@@ -20,11 +20,17 @@ SLUG_TAKEN = "That address is taken. Try another."
 SLUG_ROOM = 56  # a slug made from a name: short enough for "-NN" within the column's 64
 
 
-def above_the_ceiling(ceiling: SecurityLevel) -> str:
-    return (
-        f"This organization's highest security level is {LEVEL_NAMES[ceiling]}. "
-        "Owners and admins can raise it in Settings → Security."
+FULL_ACCESS_OWNERS_ONLY = "Only owners can allow Full access."
+NO_FULL_ACCESS_DEFAULT = "New bots never start at Full access. Give it to each bot that needs it."
+
+
+def above_the_ceiling(ceiling: SecurityLevel, level: SecurityLevel | None = None) -> str:
+    who = (
+        "Only owners can allow Full access, in Settings → Security."
+        if level == "full-access"
+        else "Owners and admins can raise it in Settings → Security."
     )
+    return f"This organization's highest security level is {LEVEL_NAMES[ceiling]}. {who}"
 
 
 def require_under_ceiling(org: Organization, level: SecurityLevel, *, ceiling: SecurityLevel | None = None) -> None:
@@ -32,7 +38,17 @@ def require_under_ceiling(org: Organization, level: SecurityLevel, *, ceiling: S
     `ceiling`: the one being saved with it, when it changes in the same request."""
     ceiling = ceiling or cast("SecurityLevel", org.max_security_level)
     if looser_than(level, ceiling):
-        raise BadRequest(above_the_ceiling(ceiling))
+        raise BadRequest(above_the_ceiling(ceiling, level))
+
+
+def require_may_raise_ceiling(org: Organization, ceiling: SecurityLevel | None, role: str) -> None:
+    """Only an owner allows Full access (ADR 0030 §3). Saving the ceiling it already has, or
+    lowering it, is not allowing it."""
+    allowing = (
+        ceiling is not None and looser_than(ceiling, HIGHEST_WITHOUT_A_PERSON) and org.max_security_level != ceiling
+    )
+    if allowing and role != "owner":
+        raise Forbidden(FULL_ACCESS_OWNERS_ONLY)
 
 
 @dataclass(frozen=True)
@@ -136,8 +152,11 @@ async def update_org(
 ) -> Organization:
     """Checks everything before changing anything. A default for new bots must sit at or under
     the ceiling (the new one, when both change); lowering the ceiling below the default lowers the
-    default with it. A lowered ceiling reaches every run at its next tool call."""
+    default with it. A lowered ceiling reaches every run at its next tool call. New bots never
+    start at Full access: a person gives it to each bot (ADR 0030 §5)."""
     if default_security_level:
+        if looser_than(default_security_level, HIGHEST_WITHOUT_A_PERSON):
+            raise BadRequest(NO_FULL_ACCESS_DEFAULT)
         require_under_ceiling(org, default_security_level, ceiling=max_security_level)
     if slug and slug != org.slug:
         if await db.scalar(select(Organization.id).where(Organization.slug == slug)):

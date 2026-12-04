@@ -17,6 +17,7 @@ import { BotPreview } from "./bot-preview";
 import { ColorPicker } from "./color-picker";
 import { ModelPicker } from "./model-picker";
 import { SecurityLevelPicker } from "./security-level-picker";
+import { botLevelLocks } from "./security-levels";
 
 /** The most a member may give a new bot; owners and admins can set any budget (the API checks too). */
 const MEMBER_MAX_BUDGET_USD = 50;
@@ -41,7 +42,8 @@ export function CreateBotScreen() {
   const [bot, setBot] = useState(() => ({ ...BLANK, securityLevel: defaultLevel }));
   const [showErrors, setShowErrors] = useState(false);
   const [creating, startCreating] = useTransition();
-  const budgetLimit = useCurrentUser().role === "member" ? MEMBER_MAX_BUDGET_USD : undefined;
+  const role = useCurrentUser().role;
+  const budgetLimit = role === "member" ? MEMBER_MAX_BUDGET_USD : undefined;
   const update = <K extends keyof NewBotInput>(key: K, value: NewBotInput[K]) => setBot((b) => ({ ...b, [key]: value }));
 
   const missing = { name: !bot.name.trim(), role: !bot.role.trim() };
@@ -120,7 +122,7 @@ export function CreateBotScreen() {
             </Section>
 
             <Section title="What it may do">
-              <SecurityLevelPicker value={bot.securityLevel} max={ceiling} onChange={(l) => update("securityLevel", l)} />
+              <SecurityLevelPicker value={bot.securityLevel} max={ceiling} locked={botLevelLocks(role)} onChange={(l) => update("securityLevel", l)} />
               <Field>
                 <FieldLabel htmlFor="bot-budget">Monthly budget (USD)</FieldLabel>
                 <Input id="bot-budget" type="number" min={budgetLimit ? 1 : 0} max={budgetLimit} step={5} value={bot.monthlyBudgetUsd} className="max-w-40"

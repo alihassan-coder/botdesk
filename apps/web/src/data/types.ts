@@ -21,7 +21,8 @@ export type RiskClass =
 
 export type PolicyDecision = "auto" | "ask" | "deny";
 
-export type SecurityLevel = "read-only" | "ask-before-acting" | "autonomous";
+/** Strictest first. "full-access" never asks (ADR 0030): only a person gives it to a bot. */
+export type SecurityLevel = "read-only" | "ask-before-acting" | "autonomous" | "full-access";
 
 export interface User {
   id: ID;
@@ -48,7 +49,7 @@ export interface Org {
   slug: string;
   /** The security level a new bot starts at (never above the ceiling). Owners and admins change it in Settings → Security. */
   defaultSecurityLevel: SecurityLevel;
-  /** The ceiling: no bot here acts above this level, whatever its own (ADR 0004). "autonomous" = no ceiling. */
+  /** The ceiling: no bot here acts above this level, whatever its own (ADR 0004). Starts at "autonomous"; "full-access" = no ceiling, owners only (ADR 0030). */
   maxSecurityLevel: SecurityLevel;
   /** Bots also read a short summary of a chat's messages older than the last 30 (ADR 0019). On by default. */
   historySummaries: boolean;

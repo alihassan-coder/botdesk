@@ -6,7 +6,26 @@ import { SecurityLevelPicker } from "./security-level-picker";
 describe("SecurityLevelPicker", () => {
   it("offers every level when the organization has no ceiling", () => {
     renderUI(<SecurityLevelPicker value="ask-before-acting" onChange={vi.fn()} />);
-    for (const name of [/^Read only/, /^Ask before acting/, /^Autonomous/]) expect(screen.getByRole("radio", { name })).toBeEnabled();
+    for (const name of [/^Read only/, /^Ask before acting/, /^Autonomous/, /^Full access/]) expect(screen.getByRole("radio", { name })).toBeEnabled();
+  });
+
+  it("Full access above the ceiling says only owners can allow it (ADR 0030)", () => {
+    renderUI(<SecurityLevelPicker value="autonomous" onChange={vi.fn()} max="autonomous" />);
+    const full = screen.getByRole("radio", { name: /^Full access/ });
+    expect(full).toBeDisabled();
+    expect(full).toHaveAccessibleDescription(/Only owners can allow Full access/);
+  });
+
+  it("a locked level can't be picked and says why", async () => {
+    const onChange = vi.fn();
+    const locked = { "full-access": "Only owners and admins can give a bot Full access." } as const;
+    const { user } = renderUI(<SecurityLevelPicker value="autonomous" onChange={onChange} locked={locked} />);
+
+    const full = screen.getByRole("radio", { name: /^Full access/ });
+    expect(full).toBeDisabled();
+    expect(full).toHaveAccessibleDescription("Only owners and admins can give a bot Full access.");
+    await user.click(full);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("shows levels above the ceiling as unavailable, and says why", async () => {

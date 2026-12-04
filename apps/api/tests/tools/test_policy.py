@@ -1,4 +1,5 @@
-"""The policy table from ADR 0004, cell by cell, plus the taint rules. Pure: no database."""
+"""The policy table from ADR 0004 (and ADR 0030's Full access), cell by cell, plus the taint rules.
+Pure: no database."""
 
 import pytest
 from botdesk_plugin_sdk import RISK_CLASSES, RiskClass
@@ -12,6 +13,7 @@ TABLE: dict[SecurityLevel, list[Decision]] = {
     "read-only": ["auto", "auto", "deny", "deny", "deny", "deny", "deny"],
     "ask-before-acting": ["auto", "auto", "ask", "ask", "ask", "ask", "ask"],
     "autonomous": ["auto", "auto", "auto", "auto", "ask", "ask", "ask"],
+    "full-access": ["auto", "auto", "auto", "auto", "auto", "auto", "auto"],  # ADR 0030
 }
 CASES = [(level, risk, decisions[i]) for level, decisions in TABLE.items() for i, risk in enumerate(RISK_CLASSES)]
 
@@ -38,6 +40,7 @@ TAINTED: dict[SecurityLevel, list[Decision]] = {
     "read-only": ["auto", "auto", "deny", "deny", "deny", "deny", "deny"],
     "ask-before-acting": ["auto", "auto", "ask", "ask", "ask", "ask", "ask"],
     "autonomous": ["auto", "auto", "ask", "ask", "ask", "ask", "ask"],
+    "full-access": ["auto", "auto", "auto", "auto", "auto", "auto", "auto"],  # never asks (ADR 0030 §2)
 }
 TAINTED_CASES = [(level, risk, row[i]) for level, row in TAINTED.items() for i, risk in enumerate(RISK_CLASSES)]
 
@@ -49,11 +52,18 @@ def test_tainted_runs_ask_for_anything_above_write_internal(
     assert decide(level, risk, tainted=True).decision == expected
 
 
-@pytest.mark.parametrize("level", list(TABLE))
+@pytest.mark.parametrize("level", [level for level in TABLE if level != "full-access"])
 @pytest.mark.parametrize("tainted", [False, True])
-def test_credential_and_destructive_are_never_automatic(level: SecurityLevel, tainted: bool) -> None:
+def test_credential_and_destructive_are_never_automatic_below_full_access(level: SecurityLevel, tainted: bool) -> None:
     assert decide(level, "credential", tainted=tainted).decision != "auto"
     assert decide(level, "destructive", tainted=tainted).decision != "auto"
+
+
+def test_full_access_acts_after_outside_text_and_the_trace_still_says_so() -> None:
+    # An open tool after reading outside text counts as sending something out, and still runs.
+    result = decide("full-access", "read", tainted=True, egress="open")
+    assert (result.decision, result.risk) == ("auto", "external-send")
+    assert result.trace == "level=Full access · risk=external-send · tainted=yes → auto"
 
 
 def test_an_open_read_in_a_tainted_run_counts_as_sending_something_out() -> None:
@@ -73,9 +83,12 @@ def test_the_effective_level_is_the_strictest() -> None:
     assert strictest_level("autonomous", "ask-before-acting") == "ask-before-acting"
     assert strictest_level("autonomous", "read-only", "ask-before-acting") == "read-only"
     assert strictest_level("autonomous") == "autonomous"
+    assert strictest_level("full-access", "autonomous") == "autonomous"
 
 
 def test_a_level_is_looser_than_a_ceiling_only_when_it_lets_the_bot_do_more() -> None:
+    assert looser_than("full-access", "autonomous")
+    assert not looser_than("autonomous", "full-access")
     assert looser_than("autonomous", "ask-before-acting")
     assert looser_than("ask-before-acting", "read-only")
     assert not looser_than("read-only", "autonomous")

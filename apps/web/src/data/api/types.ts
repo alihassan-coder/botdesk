@@ -18,7 +18,7 @@ export interface ApiOrg {
   /** null = no limit. */
   monthlyBudgetUsd?: number | null;
   defaultSecurityLevel: ApiSecurityLevel;
-  /** The ceiling: no bot here acts above it ("autonomous" = none). */
+  /** The ceiling: no bot here acts above it ("full-access" = none; organizations start at "autonomous"). */
   maxSecurityLevel: ApiSecurityLevel;
   /** Chat history (ADR 0019). Left out by an older API: summaries on, messages kept forever. */
   historySummaries?: boolean;
@@ -51,7 +51,7 @@ export interface ApiNewInvitation extends ApiInvitation {
   inviteUrl: string;
 }
 
-export type ApiSecurityLevel = "read-only" | "ask-before-acting" | "autonomous";
+export type ApiSecurityLevel = "read-only" | "ask-before-acting" | "autonomous" | "full-access";
 
 /** A marketplace template (`GET /templates`). */
 export interface ApiTemplate {

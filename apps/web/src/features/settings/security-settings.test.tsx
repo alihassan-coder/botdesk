@@ -134,3 +134,27 @@ describe("Settings → Security's ceiling, on the API", () => {
     expect(screen.getByText("Only owners and admins can change the highest level.")).toBeInTheDocument();
   });
 });
+
+describe("Full access in Settings → Security (ADR 0030), on the API", () => {
+  const api = withFakeApi();
+
+  it("an admin can't allow it as the highest level, and new bots never start at it", async () => {
+    api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, organizations: [{ ...apiOrg, role: "admin" }] } };
+    api.routes["GET /api/v1/orgs/o1/members"] = { status: 200, body: [{ ...apiMe.user, role: "admin" }] };
+    await signInOnApi();
+    renderUI(<SecuritySettings />);
+
+    const highest = ceilingPicker().getByRole("radio", { name: /^Full access/ });
+    expect(highest).toBeDisabled();
+    expect(highest).toHaveAccessibleDescription("Only owners can allow Full access.");
+    const asDefault = defaultPicker().getByRole("radio", { name: /^Full access/ });
+    expect(asDefault).toBeDisabled();
+    expect(asDefault).toHaveAccessibleDescription(/Only owners can allow Full access|New bots never start at Full access/);
+  });
+
+  it("an owner can allow it", async () => {
+    await signInOnApi();
+    renderUI(<SecuritySettings />);
+    expect(ceilingPicker().getByRole("radio", { name: /^Full access/ })).toBeEnabled();
+  });
+});

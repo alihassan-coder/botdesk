@@ -30,6 +30,7 @@ def get_one(access: Access) -> OrgOut:
 
 async def update(db: AsyncSession, access: Access, body: OrgUpdate) -> OrgOut:
     access.require_admin()
+    organization_service.require_may_raise_ceiling(access.org, body.max_security_level, access.role)
     org = await organization_service.update_org(
         db,
         access.org,

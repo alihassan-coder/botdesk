@@ -8,7 +8,7 @@ import { actions, useBots, useCurrentUser, useOrg } from "@/data/store";
 import type { PolicyDecision, SecurityLevel } from "@/data/types";
 import { RISK } from "@/features/approvals/risk";
 import { BotAvatar } from "@/features/bots/bot-avatar";
-import { POLICY, RISK_CLASSES, SECURITY_LEVELS, securityLabel } from "@/features/bots/security-levels";
+import { POLICY, RISK_CLASSES, SECURITY_LEVELS, botLevelLocks, defaultLevelLocks, securityLabel } from "@/features/bots/security-levels";
 import { SecurityLevelPicker } from "@/features/bots/security-level-picker";
 import { looserThan } from "@/lib/security-ceiling";
 import { SecurityCeiling } from "./security-ceiling";
@@ -42,7 +42,14 @@ function DefaultLevel() {
 
   return (
     <>
-      <SecurityLevelPicker label="Default security level" value={saving ?? saved} max={ceiling} onChange={(level) => void change(level)} disabled={!canEdit} />
+      <SecurityLevelPicker
+        label="Default security level"
+        value={saving ?? saved}
+        max={ceiling}
+        locked={defaultLevelLocks()}
+        onChange={(level) => void change(level)}
+        disabled={!canEdit}
+      />
       {!canEdit && <p className="mt-3 text-sm text-muted-foreground">Only owners and admins can change the default.</p>}
     </>
   );
@@ -52,6 +59,7 @@ function DefaultLevel() {
 export function SecuritySettings() {
   const bots = useBots();
   const ceiling = useOrg().maxSecurityLevel;
+  const role = useCurrentUser().role;
 
   return (
     <div className="flex flex-col gap-8">
@@ -80,10 +88,12 @@ export function SecuritySettings() {
               <Select value={bot.securityLevel} onValueChange={(v) => changeLevel(bot.id, v as SecurityLevel)}>
                 <SelectTrigger className="w-40 @md:w-56" aria-label={`Security level for ${bot.name}`}><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {SECURITY_LEVELS.map((l) => (
-                    // Above the ceiling can't be picked, but a bot already there still shows its own level.
-                    <SelectItem key={l.value} value={l.value} disabled={looserThan(l.value, ceiling) && l.value !== bot.securityLevel}>{l.label}</SelectItem>
-                  ))}
+                  {SECURITY_LEVELS.map((l) => {
+                    // Above the ceiling, or Full access for a member, can't be picked; a bot already there still shows its own level.
+                    const locked = botLevelLocks(role, bot.securityLevel)[l.value] !== undefined;
+                    const unavailable = (looserThan(l.value, ceiling) || locked) && l.value !== bot.securityLevel;
+                    return <SelectItem key={l.value} value={l.value} disabled={unavailable}>{l.label}</SelectItem>;
+                  })}
                 </SelectContent>
               </Select>
             </li>
@@ -124,7 +134,8 @@ export function SecuritySettings() {
         </div>
         <p className="mt-3 text-sm text-muted-foreground">
           Once a bot reads outside content in a run (an email, a web page), it asks before anything beyond internal notes for
-          the rest of that run, at every level. Outside text can try to trick a bot; a person decides.
+          the rest of that run, at every level but Full access. Outside text can try to trick a bot; a person decides. A Full
+          access bot never asks, so it acts on what it read.
         </p>
       </SettingsSection>
     </div>

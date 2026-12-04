@@ -6,7 +6,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base, CreatedAtMixin, IdMixin
 
-SecurityLevel = Literal["read-only", "ask-before-acting", "autonomous"]
+# Strictest first (ADR 0004). "full-access" never asks (ADR 0030): only a person sets it.
+SecurityLevel = Literal["read-only", "ask-before-acting", "autonomous", "full-access"]
 AvatarColor = Literal["indigo", "violet", "sky", "emerald", "amber", "rose", "orange", "slate"]
 # browser: Files and a browser (ADR 0017). cloud: Files and its own cloud computer (ADR 0020).
 ComputerMode = Literal["browser", "cloud"]

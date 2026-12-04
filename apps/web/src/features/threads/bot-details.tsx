@@ -147,7 +147,11 @@ function Empty({ text }: { text: string }) {
 /** The bot's own level, and the organization's ceiling when that's lower (it's what applies). */
 function BotLevel({ level }: { level: SecurityLevel }) {
   const ceiling = useOrg().maxSecurityLevel;
-  if (!looserThan(level, ceiling)) return securityLabel(level);
+  if (!looserThan(level, ceiling)) {
+    if (level !== "full-access") return securityLabel(level);
+    // A warning, not a plain label: this bot acts without asking anyone (ADR 0030 §7).
+    return <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">Full access · never asks</span>;
+  }
   return (
     <>
       {securityLabel(level)}

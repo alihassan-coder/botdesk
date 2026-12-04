@@ -1,7 +1,8 @@
-"""Handles bot requests. Any member can hire and edit bots; removing one, or changing its monthly
-budget, takes an admin (members may hire a bot with a budget up to the default). Nobody sets a bot
-above the organization's security level ceiling. A bot's model must belong to a connected provider
-(Settings → Models & keys: the organization's key, the server's env, or the editor's own key)."""
+"""Handles bot requests. Any member can hire and edit bots; removing one, changing its monthly
+budget, or giving it Full access takes an admin (members may hire a bot with a budget up to the
+default). Nobody sets a bot above the organization's security level ceiling. A bot's model must
+belong to a connected provider (Settings → Models & keys: the organization's key, the server's env,
+or the editor's own key)."""
 
 import uuid
 
@@ -11,7 +12,9 @@ from src.api.deps import Access
 from src.core.config import Settings
 from src.core.errors import Forbidden
 from src.models import BotTool
+from src.models.bot import SecurityLevel
 from src.plugins.registry import ToolRegistry
+from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, looser_than
 from src.runtime.runner import RunManager
 from src.schemas.bot import BotIn, BotOut, BotUpdate
 from src.schemas.bot_tool import BotToolsIn, BotToolsOut, BotTriggerIn
@@ -39,11 +42,19 @@ async def get_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> BotOut
 
 BUDGET_ADMINS_ONLY = "Only owners and admins can change budgets."
 LIMITS_ADMINS_ONLY = "Only owners and admins can change a bot's limits per task."
+FULL_ACCESS_ADMINS_ONLY = "Only owners and admins can give a bot Full access."
 DEFAULT_BOT_BUDGET_USD: int = BotIn.model_fields["monthly_budget_usd"].default
 
 
 def _is_admin(access: Access) -> bool:
     return access.role in ("owner", "admin")
+
+
+def _require_may_give(access: Access, level: SecurityLevel | None, current: str | None = None) -> None:
+    """Full access (ADR 0030 §4): owners and admins give it. Keeping it (an edit sends the level
+    back unchanged) or lowering it is anyone's who may edit the bot."""
+    if level and level != current and looser_than(level, HIGHEST_WITHOUT_A_PERSON) and not _is_admin(access):
+        raise Forbidden(FULL_ACCESS_ADMINS_ONLY)
 
 
 async def create_bot(
@@ -55,6 +66,7 @@ async def create_bot(
         raise Forbidden(BUDGET_ADMINS_ONLY)
     if not _is_admin(access) and (body.max_steps is not None or body.max_minutes is not None):
         raise Forbidden(LIMITS_ADMINS_ONLY)
+    _require_may_give(access, body.security_level)
     await provider_service.require_usable_model(db, access.org.id, body.model_id, settings, member_id=access.user.id)
     await provider_service.require_usable_model(
         db, access.org.id, body.backup_model_id, settings, member_id=access.user.id
@@ -80,6 +92,7 @@ async def update_bot(
         or (body.max_minutes is not None and (body.max_minutes or None) != bot.max_minutes)
     ):
         raise Forbidden(LIMITS_ADMINS_ONLY)
+    _require_may_give(access, body.security_level, bot.security_level)
     if body.model_id and body.model_id != bot.model_id:  # a model picked earlier stays valid
         await provider_service.require_usable_model(
             db, access.org.id, body.model_id, settings, member_id=access.user.id

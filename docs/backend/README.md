@@ -544,13 +544,22 @@ call_model ──(tool calls, one at a time)──→ prepare_call: validate arg
 
 ### The security ceiling
 
-`organizations.max_security_level` (`maxSecurityLevel`, default `autonomous` = no ceiling): the highest level any bot in the organization acts at (ADR 0004 §4, "effective level"). Owners and admins set it in Settings → Security (`PATCH /orgs/{id}`); members get 403.
+`organizations.max_security_level` (`maxSecurityLevel`, default `autonomous`; `full-access` = no ceiling, owner-only, see below): the highest level any bot in the organization acts at (ADR 0004 §4, "effective level"). Owners and admins set it in Settings → Security (`PATCH /orgs/{id}`); members get 403.
 
 - **Bots under it:** hiring a bot with a level above it, or raising a bot above it, is 400 "This organization's highest security level is Ask before acting. Owners and admins can raise it in Settings → Security." for every role (an admin raises the ceiling first). Lowering a bot, or sending back the level it already has (the editor sends every field), is always fine, so a bot that was above a ceiling lowered later can still be edited. Its own level is kept; what applies is the ceiling.
 - **The default stays under it:** a `defaultSecurityLevel` above the ceiling (the new one, when both are sent) is 400; lowering the ceiling below the default lowers the default with it. A bot hired without a level gets the default.
 - **Runs:** `run_context` takes the strictest of the ceiling, the bot's level and the run's own when the run loads its context, and `prepare_call` reads the ceiling again before every tool call (`run_service.org_ceiling`, one query), so lowering it reaches a run already going from its next tool call. Re-reading only ever makes a run stricter: raising the ceiling applies to runs that load their context after it. Routines, the Gmail new-email trigger and handoff children all go through `run_context`, so they're capped too (a child also keeps its parent's level as its own).
 - **Approved after the ceiling dropped:** an approved call meets the policy again before it runs (`recheck_call`, between `approval_gate` and `execute_tool` / `hand_off`). Still `ask`: the approval stands. `deny`: the call is saved `denied` and never runs; its tool line ("Didn't use Send email · not allowed") and the model get "Not done: your organization's highest security level was lowered to Read only after this was approved…", the approval stays Approved (the person's decision), and the trace gets the second decision.
 - **Who set it:** a refusal says "your organization's highest security level (…)" when the ceiling is below the bot's and the run's own level (`RunContext.own_security_level`), else "this bot's security level (…)".
+
+### Full access (ADR 0030)
+
+A fourth level, `full-access`, above `autonomous`: every risk class is `auto`, and taint asks nothing (`decide` skips the taint rule for it; the run is still marked tainted and the trace says so: `level=Full access · risk=external-send · tainted=yes → auto`).
+
+- **Off until an owner allows it:** every organization's ceiling starts at `autonomous`. Raising it to `full-access` is owner-only (403 "Only owners can allow Full access." for admins); admins may lower it, and sending back the ceiling it already has is fine. A bot above an `autonomous` ceiling gets "…Only owners can allow Full access, in Settings → Security."
+- **Bots:** owners and admins give a bot Full access (hiring or editing); a member gets 403 "Only owners and admins can give a bot Full access." Keeping it (the editor sends the level back) or lowering it is any editor's.
+- **Never without a person:** `defaultSecurityLevel: "full-access"` is 400 ("New bots never start at Full access…"), so template hires (stricter of the template's level and the default) never get it, and the Manager's platform tools only take the three other levels. `policy.HIGHEST_WITHOUT_A_PERSON` names that line.
+- **Still holds:** the ceiling, routine and handoff caps, test sets at Read only, budgets, steps and time per task, loop guard rails, and the stop for a call that may have half run.
 
 ### Plugins
 

@@ -13,6 +13,7 @@ import { ColorPicker } from "./color-picker";
 import { ComputerChoice } from "./computer-choice";
 import { ModelPicker } from "./model-picker";
 import { SecurityLevelPicker } from "./security-level-picker";
+import { botLevelLocks } from "./security-levels";
 
 type Editable = Omit<NewBotInput, "computerMode">;
 
@@ -59,7 +60,8 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   }));
   const [error, setError] = useState("");
   const [saving, startSaving] = useTransition();
-  const canChangeBudget = useCurrentUser().role !== "member";
+  const role = useCurrentUser().role;
+  const canChangeBudget = role !== "member";
   const ceiling = useOrg().maxSecurityLevel;
   const update = <K extends keyof Editable>(key: K, value: Editable[K]) => {
     setDraft((d) => ({ ...d, [key]: value }));
@@ -122,7 +124,12 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
         </Field>
         <Field>
           <FieldLabel>Security level</FieldLabel>
-          <SecurityLevelPicker value={draft.securityLevel} max={ceiling} onChange={(l) => update("securityLevel", l)} />
+          <SecurityLevelPicker
+            value={draft.securityLevel}
+            max={ceiling}
+            locked={botLevelLocks(role, bot.securityLevel)}
+            onChange={(l) => update("securityLevel", l)}
+          />
         </Field>
         <Field>
           <FieldLabel>Computer</FieldLabel>

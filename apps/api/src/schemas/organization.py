@@ -22,7 +22,8 @@ class OrgOut(ApiModel):
     monthly_budget_usd: int | None = None
     # What a new bot gets when whoever hires it doesn't pick a level.
     default_security_level: SecurityLevel = "ask-before-acting"
-    # The ceiling: no bot in the organization acts above it. "autonomous" = no ceiling.
+    # The ceiling: no bot in the organization acts above it. "full-access" = no ceiling (only an
+    # owner allows it, ADR 0030); organizations start at "autonomous".
     max_security_level: SecurityLevel = "autonomous"
     # Chat history (ADR 0019): bots read a summary of older messages; messages older than this many
     # days are deleted every night (None = kept forever).

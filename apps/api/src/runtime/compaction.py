@@ -7,6 +7,9 @@ budget, every result older than the latest few is cut, so from one step to the n
 that just stopped being one of the latest changes, near the end of the history. (Cutting "oldest first
 until it fits" would change an early message at almost every step, and miss the cache each time.)
 
+`tight` is the last resort, for a call the provider refused as too big (a small model, or a free tier
+that takes few tokens at once): every result but the latest is cut, and the latest too.
+
 A cut result keeps its start and says what was cut. Outside text stays inside its <untrusted-content>
 label (its closing tag is put back), so a cut never lets it read as if the system were talking."""
 
@@ -16,25 +19,37 @@ from langchain_core.messages import BaseMessage, ToolMessage
 MAX_RESULT_CHARS = 100_000
 KEEP_LATEST = 3  # the latest results are never cut: they're what the bot is working with now
 CUT_TO = 600  # what an older result keeps
+TIGHT_LATEST = 4_000  # what the latest result keeps when the request was too big
 _CLOSE = "\n</untrusted-content>"
+_READ_BEFORE = "to keep this task light. You read them earlier in this task."
+_TOO_BIG = "because the whole result is too big for this model. Ask for a smaller part if you need more."
 
 
-def compact(messages: list[BaseMessage]) -> list[BaseMessage]:
+def compact(messages: list[BaseMessage], *, tight: bool = False) -> list[BaseMessage]:
     """`messages` with every tool result but the latest KEEP_LATEST cut, once all results together
-    pass MAX_RESULT_CHARS. Results that aren't text (images) count, and are kept as they are."""
+    pass MAX_RESULT_CHARS; with `tight`, every result but the latest cut, and the latest cut to
+    TIGHT_LATEST. Results that aren't text (images) count, and are kept as they are."""
     results = [i for i, message in enumerate(messages) if isinstance(message, ToolMessage)]
-    if sum(len(str(messages[i].content)) for i in results) <= MAX_RESULT_CHARS:
+    if tight:
+        older, latest = results[:-1], results[-1:]
+    elif sum(len(str(messages[i].content)) for i in results) > MAX_RESULT_CHARS:
+        older, latest = results[:-KEEP_LATEST], []
+    else:
         return messages
     compacted = list(messages)
-    for i in results[:-KEEP_LATEST]:
+    for i in older:
         content = compacted[i].content
         if isinstance(content, str) and len(content) > CUT_TO * 2:
-            compacted[i] = compacted[i].model_copy(update={"content": _cut(content)})
+            compacted[i] = compacted[i].model_copy(update={"content": _cut(content, CUT_TO, _READ_BEFORE)})
+    for i in latest:
+        content = compacted[i].content
+        if isinstance(content, str) and len(content) > TIGHT_LATEST:
+            compacted[i] = compacted[i].model_copy(update={"content": _cut(content, TIGHT_LATEST, _TOO_BIG)})
     return compacted
 
 
-def _cut(content: str) -> str:
+def _cut(content: str, keep: int, why: str) -> str:
     close = content.rfind(_CLOSE)
     body, tail = (content[:close], content[close:]) if close != -1 else (content, "")
-    note = f"\n[{len(body) - CUT_TO} more characters cut to keep this task light. You read them earlier in this task.]"
-    return body[:CUT_TO] + note + tail
+    note = f"\n[{len(body) - keep} more characters cut {why}]"
+    return body[:keep] + note + tail

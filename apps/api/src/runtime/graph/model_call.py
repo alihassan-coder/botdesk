@@ -30,7 +30,9 @@ from src.runtime.chat_model import (
     output_cap,
     provider_unavailable,
     refused_tool_call,
+    request_too_big,
 )
+from src.runtime.compaction import compact
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import BudgetReached, ModelCallFailed
 from src.runtime.plans import UPDATE_PLAN_SPEC
@@ -69,23 +71,39 @@ REFUSED_TOOL_CALL_NOTE = (
 
 
 async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
-    """One model's answer (see `_ask_model`). When its provider refuses a tool call the model made
-    (Groq checks every call against the tool's schema) before any of the reply reached the chat, the
-    model is told why and asked again, at most REFUSED_TOOL_CALL_RETRIES times. The note goes with
-    that call only: never into the chat or the run's turns. Raises `ModelCallFailed`."""
-    asked, retries = call, 0
+    """One model's answer (see `_ask_model`), with two ways to get past a refusal before any of the
+    reply reached the chat; whatever they change goes with this call only, never into the chat or
+    the run's turns. Raises `ModelCallFailed`.
+
+    - Too big (longer than the model reads, or than a free tier takes at once): sent once more with
+      what the run read cut short (`compact(tight=True)`).
+    - A tool call the provider refused (Groq checks every call against the tool's schema): the model
+      is told why and asked again, at most REFUSED_TOOL_CALL_RETRIES times."""
+    asked, retries, shrunk = call, 0, False
     while True:
         try:
             return await _ask_model(deps, asked, model_id, price)
         except ModelCallFailed as failed:
-            if failed.refusal is None or retries == REFUSED_TOOL_CALL_RETRIES:
+            if failed.too_big and not shrunk:
+                shrunk = True
+                logger.info("Run %s: too big for %s; sending what it read cut short", deps.run_id, model_id)
+                call, asked = _shrunk(call), _shrunk(asked)
+            elif failed.refusal is not None and retries < REFUSED_TOOL_CALL_RETRIES:
+                retries += 1
+                logger.info(
+                    "Run %s: %s's tool call was refused (%s); asking again", deps.run_id, model_id, failed.refusal
+                )
+                note = HumanMessage(content=REFUSED_TOOL_CALL_NOTE.format(reason=failed.refusal))
+                asked = replace(call, messages=[*call.messages, note])
+            else:
                 raise
-            retries += 1
-            logger.info("Run %s: %s's tool call was refused (%s); asking again", deps.run_id, model_id, failed.refusal)
-            note = HumanMessage(content=REFUSED_TOOL_CALL_NOTE.format(reason=failed.refusal))
             # The refused call may have cost something: the budget is checked again before each retry.
-            remaining_usd = await _check_budget(deps, price, call.prompt_chars)
-            asked = replace(call, messages=[*call.messages, note], remaining_usd=remaining_usd)
+            asked = replace(asked, remaining_usd=await _check_budget(deps, price, asked.prompt_chars))
+
+
+def _shrunk(call: ModelCall) -> ModelCall:
+    messages = compact(call.messages, tight=True)
+    return replace(call, messages=messages, prompt_chars=sum(len(str(message.content)) for message in messages))
 
 
 async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
@@ -271,9 +289,11 @@ async def _stream_reply(
             # reply written twice.
             unavailable = provider_unavailable(error) and streamed.output_chars == 0
             nothing_said = streamed.answer is None or not streamed.answer.text
-            refusal = refused_tool_call(error) if nothing_said else None
             raise ModelCallFailed(
-                describe_model_error(error), backup_may_answer=unavailable, refusal=refusal
+                describe_model_error(error),
+                backup_may_answer=unavailable,
+                refusal=refused_tool_call(error) if nothing_said else None,
+                too_big=nothing_said and request_too_big(error),
             ) from error
         streamed.complete = True
         if rest := batcher.flush():

@@ -9,12 +9,16 @@ class ModelCallFailed(RunError):
     """A model call failed. `backup_may_answer`: its provider or model can't serve us now (down, busy,
     over a limit, the key refused) and nothing reached the chat, so the bot's backup model may answer.
     `refusal`: the provider refused a tool call the model made, saying this, and nothing reached the
-    chat, so the model may fix the call and try again."""
+    chat, so the model may fix the call and try again. `too_big`: the provider refused the request for
+    its size and nothing reached the chat, so a shorter one may be sent instead."""
 
-    def __init__(self, message: str, *, backup_may_answer: bool, refusal: str | None = None) -> None:
+    def __init__(
+        self, message: str, *, backup_may_answer: bool, refusal: str | None = None, too_big: bool = False
+    ) -> None:
         super().__init__(message)
         self.backup_may_answer = backup_may_answer
         self.refusal = refusal
+        self.too_big = too_big
 
 
 class LimitReached(RunError):

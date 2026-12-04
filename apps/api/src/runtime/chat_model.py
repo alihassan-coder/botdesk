@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.exceptions import ContextOverflowError
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.messages.tool import tool_call_chunk
@@ -437,6 +438,29 @@ def refused_tool_call(error: BaseException) -> str | None:
             return reason[:REFUSAL_REASON_CHARS]
         current = current.__cause__ or current.__context__
     return None
+
+
+def request_too_big(error: BaseException) -> bool:
+    """Whether the provider refused the request for its size: longer than the model reads (LangChain's
+    adapters raise `ContextOverflowError`; other providers say so in words) or bigger than it takes at
+    once (413, like Groq's "Request too large" past its per-minute token limit). Sending less may work;
+    waiting won't. Follows `__cause__`/`__context__`."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ContextOverflowError):
+            return True
+        status = getattr(current, "status_code", None) or getattr(
+            getattr(current, "response", None), "status_code", None
+        )
+        lowered = str(current).lower()
+        if status == 413 or "request too large" in lowered:
+            return True
+        if any(phrase in lowered for phrase in _TOO_LONG) or _GEMINI_TOO_LONG.search(lowered):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def describe_model_error(error: Exception, *secrets: str) -> str:

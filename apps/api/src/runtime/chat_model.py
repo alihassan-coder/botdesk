@@ -466,8 +466,8 @@ def request_too_big(error: BaseException) -> bool:
 
 # How providers say how long to wait in words: Groq and OpenAI "Please try again in 1m12.5s" (a Go
 # duration), Gemini "Please retry in 25.4s".
-_WAIT_SAID = re.compile(r"(?:try again|retry) in ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)")
-_WAIT_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+_WAIT_SAID = re.compile(r"(?:try again|retry) in ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)", re.IGNORECASE)
+_WAIT_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)", re.IGNORECASE)
 _SECONDS_PER = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
 
 
@@ -489,7 +489,7 @@ def _wait_asked(error: BaseException) -> float | None:
                 if math.isfinite(seconds) and seconds >= 0:
                     return seconds
         if said := _WAIT_SAID.search(str(current)):
-            return sum(float(amount) * _SECONDS_PER[unit] for amount, unit in _WAIT_PART.findall(said.group(1)))
+            return sum(float(amount) * _SECONDS_PER[unit.lower()] for amount, unit in _WAIT_PART.findall(said.group(1)))
         current = current.__cause__ or current.__context__
     return None
 
@@ -542,15 +542,15 @@ def describe_model_error(error: Exception, *secrets: str) -> str:
     if status == 404 or "model_not_found" in lowered or "does not exist" in lowered:
         return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
     if status == 429:
+        if "insufficient_quota" in lowered:  # out of credit: waiting won't help, whatever the provider says
+            return (
+                "The model provider says this API key is out of credit or over its plan's quota. Add credit with the "
+                "provider, or use another key in Settings → Models & keys."
+            )
         if (wait := _wait_asked(error)) is not None:
             return (
                 f"The model provider says we're over its rate limit. Try again in {_wait_in_words(wait)}, "
                 "or pick another model in the bot's settings."
-            )
-        if "insufficient_quota" in lowered:
-            return (
-                "The model provider says this API key is out of credit or over its plan's quota. Add credit with the "
-                "provider, or use another key in Settings → Models & keys."
             )
         return "The model provider says we're over its rate limit or quota. Try again in a little while."
     if isinstance(status, int) and status >= 500:  # 500 to 504, and Anthropic's 529 "overloaded"

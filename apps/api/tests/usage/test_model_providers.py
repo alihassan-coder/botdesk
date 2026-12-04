@@ -351,11 +351,15 @@ def test_a_rate_limit_says_how_long_the_provider_asks_to_wait() -> None:
 def test_the_wait_is_said_in_words_people_read(said: str, words: str) -> None:
     error = _rate_limited(f"Rate limit reached on tokens per minute (TPM). Please try again in {said}.")
     assert f"Try again in {words}," in describe_model_error(error)
+    capitalised = _rate_limited(f"Rate limit reached on tokens per minute (TPM). Try again in {said}.")
+    assert f"Try again in {words}," in describe_model_error(capitalised)
 
 
 def test_a_key_out_of_credit_is_not_told_to_wait() -> None:
     out_of_credit = _rate_limited(
-        "You exceeded your current quota, please check your plan and billing details.", code="insufficient_quota"
+        "You exceeded your current quota, please check your plan and billing details.",
+        code="insufficient_quota",
+        headers={"retry-after": "20"},  # waiting won't bring credit back
     )
     assert describe_model_error(out_of_credit) == (
         "The model provider says this API key is out of credit or over its plan's quota. Add credit with the "

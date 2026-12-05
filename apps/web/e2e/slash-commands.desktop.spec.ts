@@ -66,10 +66,14 @@ test("/forget opens this bot's memories, searched for your words", async ({ page
 
 test("/new starts a fresh conversation without deleting anything", async ({ page }) => {
   await page.goto("/chat/t_chief");
-  const before = await page.getByRole("log").or(page.locator("main")).first().textContent();
+  const earlier = page.getByText(/The 36 drafts are sitting in the queue/);
+  await expect(earlier).toBeVisible();
+
   await box(page).fill("/new");
   await box(page).press("Enter");
+
   await expect(page.getByText("New conversation", { exact: true })).toBeVisible();
-  // What was there before is still on the page.
-  expect(before?.length ?? 0).toBeGreaterThan(0);
+  await expect(page.getByText(/Chief won't read the messages above. What it remembers stays./)).toBeVisible();
+  // Nothing was deleted: what was said before is still in the chat.
+  await expect(earlier).toBeAttached();
 });

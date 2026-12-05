@@ -166,4 +166,69 @@ describe("Slash commands in the message box", () => {
     expect(push).toHaveBeenCalledWith("/approvals");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  describe("the keyboard", () => {
+    it("Down and Up move the highlight, and Tab picks it", async () => {
+      const { user } = renderUI(<Composer thread={chief()} />);
+      await user.type(box(), "/");
+      const selected = () => screen.getByRole("option", { selected: true }).textContent ?? "";
+      expect(selected()).toMatch(/^\/help/);
+
+      await user.keyboard("{ArrowDown}");
+      expect(selected()).toMatch(/^\/summarize/);
+      await user.keyboard("{ArrowDown}{ArrowUp}{ArrowUp}");
+      expect(selected()).toMatch(/^\/help/);
+      await user.keyboard("{ArrowUp}"); // wraps round to the last one
+      expect(selected()).toMatch(/^\/stop/);
+
+      await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{Tab}"); // up to /research
+      expect(box()).toHaveValue("/research ");
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    });
+
+    it("the box points assistive tech at the highlighted command", async () => {
+      const { user } = renderUI(<Composer thread={chief()} />);
+      await user.type(box(), "/rem");
+      expect(box()).toHaveAttribute("aria-activedescendant", "slash-command-remember");
+      expect(box()).toHaveAttribute("aria-controls", "slash-command-suggestions");
+    });
+  });
+
+  describe("each task command is sent for the bot", () => {
+    it.each([
+      ["/research best CRM for us", "research", "best CRM for us"],
+      ["/remember I like short replies", "remember", "I like short replies"],
+      ["/summarize", "summarize", ""],
+    ])("%s", async (typed, name, args) => {
+      const { user } = renderUI(<Composer thread={chief()} />);
+
+      await user.type(box(), `${typed}{Enter}`);
+
+      expect(chiefMessages().at(-1)!.parts).toEqual([
+        { type: "text", text: typed },
+        { type: "slash-command", name, args },
+      ]);
+    });
+
+    // A demo reply starts at once by setting the bot to "Thinking…" (the words come later).
+    const chiefThinks = () => getStoreSnapshot().bots.find((b) => b.id === chief().botId)!.statusText === "Thinking…";
+
+    it("an ordinary message gets the bot thinking (the check below means something)", async () => {
+      const { user } = renderUI(<Composer thread={chief()} />);
+      await user.type(box(), "What's next?{Enter}");
+      expect(chiefThinks()).toBe(true);
+    });
+
+    it("/new is sent and no bot replies to it", async () => {
+      const { user } = renderUI(<Composer thread={chief()} />);
+      const before = chiefMessages().length;
+
+      await user.type(box(), "/new{Enter}");
+
+      expect(chiefThinks()).toBe(false);
+      const after = chiefMessages().slice(before);
+      expect(after).toHaveLength(1);
+      expect(after[0].parts[1]).toEqual({ type: "slash-command", name: "new", args: "" });
+    });
+  });
 });

@@ -1,7 +1,9 @@
 """The `tool_executions` record: every tool call, before and after it runs (ADR 0004 §2).
 
 `run_id` + `tool_call_id` is the idempotency key. Preparing a call twice finds the first row;
-running it twice finds `started` or `succeeded` and doesn't call the tool again. Every change
+running it twice finds `started` or `succeeded` and doesn't call the tool again. The saved
+`tool_call_id` is the provider's id with the run's step (`call_key`): some providers reuse ids
+("call_0") from one step to the next, and a later step's call is a new one that must run. Every change
 of status is a conditional UPDATE. Callers own the transaction (they commit).
 """
 
@@ -73,6 +75,23 @@ class Recorded:
     created: bool  # False when this call was already recorded (the node ran again)
 
 
+# Room for the step after the provider's id; a longer id is hashed so the key fits its column (120).
+_ID_ROOM = 100
+
+
+def call_key(provider_id: str, step: int) -> str:
+    """The saved `tool_call_id`: the provider's id and the run's step (`Run.steps_used`, counted by
+    each model step). The same call met again in its step (a node replayed after a crash) gets the
+    same key; a reused id in a later step gets a new one, even with the same arguments."""
+    if len(provider_id) > _ID_ROOM:
+        provider_id = hashlib.sha256(provider_id.encode()).hexdigest()
+    return f"{provider_id}#{step}"
+
+
+async def _step(db: AsyncSession, run_id: uuid.UUID) -> int:
+    return await db.scalar(select(Run.steps_used).where(Run.id == run_id)) or 0
+
+
 _STATUS_FOR = {"auto": "ready", "ask": "waiting_approval", "deny": "denied", "invalid": "failed"}
 
 
@@ -88,15 +107,17 @@ async def find(db: AsyncSession, run_id: uuid.UUID, tool_call_id: str) -> Record
 
 
 async def record_call(db: AsyncSession, run: RunRef, call: NewCall, approval: ApprovalDraft | None) -> Recorded:
-    """Save the call (and its approval when the policy asks), or return what's already saved."""
-    if existing := await find(db, run.run_id, call.tool_call_id):
+    """Save the call (and its approval when the policy asks), or return what's already saved.
+    `call.tool_call_id` is the provider's id; the row keeps `call_key` of it."""
+    key = call_key(call.tool_call_id, await _step(db, run.run_id))
+    if existing := await find(db, run.run_id, key):
         return existing
     now = utcnow()
     execution = ToolExecution(
         id=uuid.uuid4(),
         org_id=run.org_id,
         run_id=run.run_id,
-        tool_call_id=call.tool_call_id,
+        tool_call_id=key,
         tool_name=call.tool_name,
         status=_STATUS_FOR[call.decision],
         risk=call.risk,
@@ -137,7 +158,7 @@ async def record_call(db: AsyncSession, run: RunRef, call: NewCall, approval: Ap
                 db.add(pending)
                 await db.flush()
     except IntegrityError:  # recorded a moment ago by another attempt
-        if existing := await find(db, run.run_id, call.tool_call_id):
+        if existing := await find(db, run.run_id, key):
             return existing
         raise
     return Recorded(execution=execution, approval=pending, created=True)

@@ -147,6 +147,7 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 args_model=OpenArgs,
                 risk="read",
                 handler=open_page,
+                egress="open",  # any address: the bot's words can ride in it, so after outside text it asks
                 idempotent=True,
                 untrusted_output=True,
             ),
@@ -177,6 +178,7 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 args_model=SearchArgs,
                 risk="read",
                 handler=search,
+                egress="open",  # the page decides where the typed words go, so after outside text it asks
                 idempotent=True,
                 untrusted_output=True,
                 summarize=lambda args: f'Search for "{args.text}"',

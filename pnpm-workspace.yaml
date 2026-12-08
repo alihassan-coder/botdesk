@@ -5,5 +5,9 @@ packages:
   - "!plugins/_template"
 
 allowBuilds:
+  # The desktop app (apps/desktop): Electron downloads its own program when installed.
+  electron: true
+  # Only for Squirrel installers, which BotDesk doesn't build (it uses NSIS).
+  electron-winstaller: false
   sharp: true
   unrs-resolver: true

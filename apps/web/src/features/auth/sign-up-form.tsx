@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { actions } from "@/data/store";
+import { legalPagesOn } from "@/features/site/legal";
 import { looksLikeEmail } from "@/lib/email";
 import { FormError } from "./form-error";
 import { PasswordInput } from "./password-input";
@@ -63,7 +64,20 @@ export function SignUpForm({ inviteToken }: { inviteToken: string | null }) {
         <Button type="submit" size="lg" disabled={!ready || creating}>
           {creating ? "Creating account…" : "Create account"}
         </Button>
-        <p className="text-xs text-muted-foreground">By creating an account you agree to the terms and privacy policy.</p>
+        {legalPagesOn() && (
+          <p className="text-xs text-muted-foreground">
+            By creating an account you agree to the{" "}
+            {/* A new tab, so what's typed in the form stays. */}
+            <a href="/terms" target="_blank" className="underline underline-offset-2 hover:text-foreground">
+              terms of service
+            </a>{" "}
+            and{" "}
+            <a href="/privacy" target="_blank" className="underline underline-offset-2 hover:text-foreground">
+              privacy policy
+            </a>
+            .
+          </p>
+        )}
       </FieldGroup>
     </form>
   );

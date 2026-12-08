@@ -25,3 +25,7 @@ __pycache__/
 
 # Bots' Local files (ADR 0017)
 apps/api/data/
+
+# Vercel: the linked project, and the short-lived token `vercel link` writes
+.vercel
+/.env.local

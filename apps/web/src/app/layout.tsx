@@ -8,6 +8,8 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 
 export const metadata: Metadata = {
   title: { default: "botdesk", template: "%s · botdesk" },
+  // A stable mark the desktop app's "Connect to your BotDesk" check looks for (apps/desktop/src/rules.ts).
+  applicationName: "botdesk",
   description: "Your mind, multiplied. Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.",
 };
 

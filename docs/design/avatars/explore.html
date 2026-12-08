@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>BotDesk bot characters, round 3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --night: #0B0B18; --deep: #10102A; --text: #ECEBFF; --muted: #A4A3C4; --line: rgba(236, 235, 255, .09);
+  --ultra: #3B30FF; --light: #8F88FF;
+  --st-ok: #2fcb7a; --st-work: #f5a524; --st-ask: #7b73ff; --st-sleep: #8e8e93; --st-bad: #ff6467;
+}
+.light-theme { --st-ok: #1a9e5c; --st-work: #d98a00; --st-ask: #3b30ff; --st-sleep: #8e8e93; --st-bad: #e5484d; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--night); color: var(--text); font: 400 17px/1.55 Outfit, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--light); outline-offset: 3px; border-radius: 10px; }
+.wrap { width: min(1200px, 100% - 48px); margin-inline: auto; }
+h1 { font-size: clamp(42px, 6.4vw, 80px); line-height: .98; letter-spacing: -.03em; font-weight: 800; max-width: 13ch; text-wrap: balance; }
+h2 { font-size: clamp(30px, 3.6vw, 44px); line-height: 1.05; letter-spacing: -.02em; font-weight: 800; }
+.sub, .lede { color: var(--muted); max-width: 58ch; text-wrap: pretty; }
+.lede { font-size: 19px; margin-top: 22px; }
+.sub { margin-top: 12px; }
+section { padding-top: 136px; }
+
+/* hero */
+.top { display: flex; justify-content: space-between; align-items: center; padding: 30px 0 56px; }
+.top img { height: 26px; width: auto; display: block; }
+.top span { color: var(--muted); font-size: 15px; }
+.lineup { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: clamp(4px, 1.2vw, 18px);
+  width: min(1440px, 100% - 32px); margin: 48px auto 0; border-bottom: 1px solid var(--line); --u: clamp(40px, 8.4vw, 136px); }
+.lineup .who { position: relative; width: calc(var(--u) * var(--f)); transition: scale 150ms ease-out; }
+.lineup .who:not(:disabled):active { scale: .96; }
+.lineup .who svg { display: block; width: 100%; height: auto; }
+.tag { position: absolute; left: 50%; bottom: calc(100% + 2px); translate: -50% 0; white-space: nowrap; font-size: 13px; font-weight: 600;
+  padding: 3px 10px; border-radius: 99px; background: #fff; color: var(--night); opacity: 0; transition: opacity 150ms ease-out; pointer-events: none; }
+.tag.on { opacity: 1; }
+.hint { color: var(--muted); font-size: 15px; padding: 18px 0 0; text-align: center; }
+
+/* faces */
+.faces { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 40px 20px; margin-top: 56px; }
+.face svg { width: 120px; height: 120px; display: block; }
+.face b { display: block; margin-top: 14px; font-weight: 600; }
+.face p { color: var(--muted); font-size: 14.5px; line-height: 1.45; margin-top: 4px; max-width: 22ch; }
+
+/* split sections */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
+.split .copy p + p { margin-top: 14px; }
+.split .copy h2 + p { margin-top: 18px; }
+.split .copy p { color: var(--muted); max-width: 52ch; }
+.stage { display: grid; place-items: center; }
+.stage svg { width: min(360px, 80vw); height: auto; display: block; }
+.controls { display: grid; gap: 14px; width: min(360px, 100%); margin-top: 28px; font-size: 15px; color: var(--muted); }
+.controls label { display: grid; grid-template-columns: 9.5em 1fr; align-items: center; gap: 12px; }
+.controls label.check { grid-template-columns: auto 1fr; }
+.controls input { accent-color: var(--light); }
+.controls button { justify-self: start; padding: 8px 16px; border-radius: 99px; border: 1px solid var(--line); color: var(--text); transition: scale 150ms ease-out, background-color 150ms ease-out; }
+.controls button:not(:disabled):active { scale: .96; }
+.controls button[aria-pressed="true"] { background: rgba(143, 136, 255, .16); border-color: transparent; }
+
+/* team scene */
+.scene { position: relative; aspect-ratio: 1000 / 540; margin-top: 48px; background: var(--deep); border-radius: 28px; overflow: hidden; }
+.net { position: absolute; inset: 0; width: 100%; height: 100%; }
+.edge { fill: none; stroke: rgba(236, 235, 255, .1); stroke-width: 2; transition: stroke 150ms ease-out; }
+.edge.live { stroke: rgba(143, 136, 255, .55); }
+.dot-core { fill: var(--light); }
+.dot-halo { fill: var(--light); opacity: .22; }
+.node { position: absolute; width: 12.5%; translate: -50% -50%; }
+.node svg { display: block; width: 100%; height: auto; }
+.node .who { position: absolute; top: 100%; left: 50%; translate: -50% 0; text-align: center; white-space: nowrap; font-size: clamp(11px, 1.3vw, 15px); line-height: 1.3; }
+.node .who b { display: block; font-weight: 600; }
+.node .who span { color: var(--muted); }
+.story { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; min-height: 72px; margin-top: 20px; }
+.story p { font-size: 18px; }
+.ask { display: flex; align-items: center; gap: 10px; }
+.ask[hidden] { display: none; }
+.ask button { padding: 10px 20px; border-radius: 99px; font-weight: 600; transition: scale 150ms ease-out, background-color 150ms ease-out; }
+.ask button:not(:disabled):active { scale: .96; }
+.ask .yes { background: var(--ultra); color: #fff; }
+.ask .yes:hover { background: #5148ff; }
+.ask .no { border: 1px solid var(--line); }
+
+/* in the app */
+.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 48px; }
+.panel { border-radius: 24px; padding: 28px; background: #15151F; }
+.panel.light-theme { background: #fff; color: #0E0E14; --muted: #6B6B80; --line: rgba(14, 14, 20, .08); }
+.panel h3 { font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 10px; }
+.list { list-style: none; padding: 0; }
+.list li { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 12px; padding: 9px 8px; border-radius: 12px; }
+.list li:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
+.list .av svg { width: 32px; height: 32px; display: block; }
+.list b { font-weight: 600; display: block; line-height: 1.2; }
+.list small { color: var(--muted); font-size: 13.5px; }
+.list .st { color: var(--muted); font-size: 13.5px; }
+.msg { display: grid; grid-template-columns: 32px 1fr; gap: 12px; margin-top: 22px; padding-top: 22px; border-top: 1px solid var(--line); }
+.msg svg { width: 32px; height: 32px; display: block; }
+.msg b { font-weight: 600; }
+.msg small { color: var(--muted); margin-left: 6px; }
+.msg p { margin-top: 2px; }
+.ladder { display: flex; align-items: flex-end; gap: 22px; margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+.ladder figure { margin: 0; display: grid; justify-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.ladder svg { display: block; }
+
+/* maker */
+.pick { display: grid; grid-template-columns: repeat(5, max-content); gap: 8px; margin-top: 22px; }
+#colorPick { grid-template-columns: repeat(9, max-content); }
+@media (max-width: 560px) { #colorPick { grid-template-columns: repeat(5, max-content); } }
+.pick button { border-radius: 14px; padding: 6px; transition: scale 150ms ease-out, background-color 150ms ease-out; }
+.pick button:not(:disabled):active { scale: .96; }
+.pick button[aria-pressed="true"] { background: rgba(143, 136, 255, .18); }
+.pick svg { width: 44px; height: 44px; display: block; }
+.swatch { width: 44px; height: 44px; display: grid; place-items: center; }
+.swatch i { width: 28px; height: 28px; border-radius: 50%; display: block; }
+.foot { color: var(--muted); font-size: 14px; padding: 120px 0 56px; }
+
+@media (max-width: 860px) {
+  .split, .panels { grid-template-columns: 1fr; gap: 40px; }
+  section { padding-top: 96px; }
+  .story p { font-size: 16px; }
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap top">
+    <img src="../logo/svg/wordmark-white.svg" alt="botdesk">
+    <span>Bot characters, round 3</span>
+  </div>
+  <div class="wrap">
+    <h1>Bots you can read at a glance</h1>
+    <p class="lede">Every bot gets its own shape and colour. Its eyes show what it is doing. The small light is the online light from our logo, and it shows the bot's status.</p>
+  </div>
+  <div class="lineup" id="lineup"></div>
+  <p class="wrap hint">Move your pointer and they watch it. Hover a bot to say hi. Click one to change what it is doing.</p>
+</header>
+
+<section id="faces" class="wrap">
+  <h2>Read their faces</h2>
+  <p class="sub">One bot, seven moments. The eyes change shape and the light changes colour, so you can tell what it is doing at any size.</p>
+  <div class="faces" id="facesGrid"></div>
+</section>
+
+<section id="trick" class="wrap split">
+  <div class="stage">
+    <div id="trickBot"></div>
+    <div class="controls">
+      <label class="check"><input type="checkbox" id="ballToggle" checked> Show the invisible ball</label>
+      <label>Turn left or right <input type="range" id="yawIn" min="-40" max="40" value="0"></label>
+      <label>Look up or down <input type="range" id="pitchIn" min="-30" max="30" value="0"></label>
+      <button id="follow" aria-pressed="true">Follow my pointer</button>
+    </div>
+  </div>
+  <div class="copy">
+    <h2>Flat, but it looks round</h2>
+    <p>The body is one flat shape. The eyes are holes cut out of it, and they sit on an invisible ball inside. When the bot turns, the eyes slide around the ball, and the eye moving away gets narrower, just like it would on a real ball. Your brain fills in the rest and sees a head turning.</p>
+    <p>There is no 3D model and no image file. It is a little maths each frame, so fifty bots on one screen stay smooth, and they stop when you scroll away.</p>
+    <p>This is the trick behind OpenBot's lively bots. We learned how it works and wrote our own version, with our own shapes, eyes and light.</p>
+  </div>
+</section>
+
+<section id="team" class="wrap">
+  <h2>A team at work</h2>
+  <p class="sub">Bots look at whoever is talking. Watch a task travel from bot to bot, and answer when one asks you.</p>
+  <div class="scene" id="scene"><svg class="net" viewBox="0 0 1000 540" aria-hidden="true"></svg></div>
+  <div class="story">
+    <p id="storyText" aria-live="polite"></p>
+    <div class="ask" id="ask" hidden>
+      <button class="yes" id="askYes">Approve</button>
+      <button class="no" id="askNo">Not yet</button>
+    </div>
+  </div>
+</section>
+
+<section id="app" class="wrap">
+  <h2>In the app</h2>
+  <p class="sub">At small sizes the eyes grow a little and the light grows more, so the status still reads at 24 pixels. The same bots work on light and dark.</p>
+  <div class="panels">
+    <div class="panel light-theme" id="paneLight"></div>
+    <div class="panel" id="paneDark"></div>
+  </div>
+</section>
+
+<section id="maker" class="wrap split">
+  <div class="stage" id="makerBot"></div>
+  <div class="copy">
+    <h2>Make your own</h2>
+    <p>When you hire a bot, it gets a shape and colour from its name. You can change both here. The swap happens during a blink, so you never see it jump.</p>
+    <div class="pick" id="shapePick" role="group" aria-label="Shape"></div>
+    <div class="pick" id="colorPick" role="group" aria-label="Colour"></div>
+  </div>
+</section>
+
+<footer class="wrap foot">Round 3. Our own shapes, eyes, light and code. Nothing here is copied from OpenBot or Grok.</footer>
+
+<script>
+'use strict';
+/* ============ maths helpers ============ */
+const NS = 'http://www.w3.org/2000/svg', TAU = Math.PI * 2, DEG = Math.PI / 180;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mix = (a, b, k) => a + (b - a) * k;
+const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+const plateau = (p, i = .18, o = .78) => smooth(0, i, p) * (1 - smooth(o, 1, p));
+const rand = (a, b) => a + Math.random() * (b - a);
+const f2 = n => Math.round(n * 100) / 100;
+const pt = p => f2(p[0]) + ' ' + f2(p[1]);
+function el(tag, attrs = {}, parent) {
+  const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+/* rotations: x right, y down, z towards you */
+const rotY = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]; };
+const rotX = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c]; };
+const rotZ = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]; };
+
+/* ============ shapes (100 × 100 box) ============ */
+function smoothClosed(pts) {
+  const n = pts.length; let d = 'M' + pt(pts[0]);
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i - 1 + n) % n], b = pts[i], c = pts[(i + 1) % n], e = pts[(i + 2) % n];
+    d += 'C' + pt([b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6]) + ' ' + pt([c[0] - (e[0] - b[0]) / 6, c[1] - (e[1] - b[1]) / 6]) + ' ' + pt(c);
+  }
+  return d + 'Z';
+}
+function polarShape(r, { cx = 50, cy = 50, s = 44, n = 120, sx = 1, sy = 1, rot = 0 } = {}) {
+  const pts = [];
+  for (let i = 0; i < n; i++) { const t = i / n * TAU; const k = r(t - rot * DEG) * s; pts.push([cx + Math.cos(t) * k * sx, cy + Math.sin(t) * k * sy]); }
+  return smoothClosed(pts);
+}
+function roundPoly(v, rad) {
+  const n = v.length; let d = '';
+  for (let i = 0; i < n; i++) {
+    const a = v[(i - 1 + n) % n], p = v[i], b = v[(i + 1) % n];
+    const la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]), r = Math.min(rad, la / 2, lb / 2);
+    const s = [p[0] + (a[0] - p[0]) / la * r, p[1] + (a[1] - p[1]) / la * r], e = [p[0] + (b[0] - p[0]) / lb * r, p[1] + (b[1] - p[1]) / lb * r];
+    d += (i ? 'L' : 'M') + pt(s) + 'C' + pt([mix(s[0], p[0], .6), mix(s[1], p[1], .6)]) + ' ' + pt([mix(e[0], p[0], .6), mix(e[1], p[1], .6)]) + ' ' + pt(e);
+  }
+  return d + 'Z';
+}
+const regular = (n, r, cx, cy, start) => Array.from({ length: n }, (_, i) => { const a = (start + i * 360 / n) * DEG; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; });
+const superellipse = p => t => Math.pow(Math.pow(Math.abs(Math.cos(t)), p) + Math.pow(Math.abs(Math.sin(t)), p), -1 / p);
+const roundRect = (x, y, w, h, r) => `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+function dropPath() {
+  const pts = [];
+  for (let i = 0; i < 120; i++) { const t = i / 120 * TAU; pts.push([50 + 54 * Math.sin(t) * Math.sin(t / 2), 51 - 44 * Math.cos(t)]); }
+  return smoothClosed(pts);
+}
+const starR = t => { const g = (1 + Math.cos(5 * (t + Math.PI / 2))) / 2; return .7 + .3 * Math.pow(g, 1.4); };
+
+/* face: [x, y, radius of the invisible ball]; light: [x, y] */
+const SHAPES = {
+  squircle: { name: 'Squircle', d: polarShape(superellipse(4.2), { s: 42, cy: 52 }), face: [50, 54, 30], light: [82, 21] },
+  cookie:   { name: 'Cookie', d: polarShape(t => 1 + .05 * Math.cos(9 * t), { s: 43, cy: 51, rot: -90 }), face: [50, 53, 30], light: [80, 21] },
+  drop:     { name: 'Drop', d: dropPath(), face: [50, 63, 25], light: [74, 34] },
+  arch:     { name: 'Arch', d: 'M11 53A39 39 0 0 1 89 53V83C89 90 85 94 78 94H22C15 94 11 90 11 83Z', face: [50, 57, 29], light: [79, 25] },
+  gem:      { name: 'Gem', d: roundPoly(regular(6, 47, 50, 52, 0), 13), face: [50, 53, 29], light: [75, 18] },
+  clover:   { name: 'Clover', d: polarShape(t => .87 + .13 * Math.cos(4 * t), { s: 49, cy: 51, rot: 45 }), face: [50, 52, 27], light: [80, 21] },
+  star:     { name: 'Star', d: polarShape(starR, { s: 49, cy: 55, n: 160 }), face: [50, 58, 23], light: [85, 40] },
+  capsule:  { name: 'Capsule', d: roundRect(24, 5, 52, 90, 26), face: [50, 40, 22], light: [70, 15] },
+  blob:     { name: 'Pebble', d: polarShape(t => 1 + .06 * Math.sin(2 * t + .5) + .045 * Math.cos(3 * t + .3), { s: 43, sx: 1.05, sy: .95, cy: 53 }), face: [50, 55, 29], light: [80, 26] },
+  tri:      { name: 'Peak', d: roundPoly([[50, 8], [95, 90], [5, 90]], 20), face: [50, 64, 21], light: [68, 39] },
+};
+const COLORS = {
+  ultra: ['Ultramarine', '#3B30FF'], lilac: ['Lilac', '#8F88FF'], sky: ['Sky', '#2E9BFF'], mint: ['Mint', '#1FCB8B'], lime: ['Lime', '#B4E33D'],
+  sun: ['Sun', '#FFC233'], tangerine: ['Tangerine', '#FF7A2F'], pink: ['Pink', '#FF5FA8'], snow: ['Snow', '#E6E4FF'],
+};
+
+/* ============ expressions ============
+   spread/rise: where the eyes sit on the ball (degrees); w/h: eye size (× ball radius);
+   top/bot: how round the upper and lower edge is (negative bot = happy crescent);
+   tilt: inner corners down (+) or up (−); gaze: how much it looks at you; tau: how fast the head turns (ms) */
+const EXPR = {
+  ready:     { spread: 22, rise: 5, w: .30, h: .44, top: 1, bot: 1, tilt: 0, gaze: 1, dYaw: 0, dPitch: 0, dRoll: 0, tau: 110 },
+  thinking:  { spread: 21, rise: 5, w: .30, h: .36, top: 1, bot: .55, tilt: -5, gaze: .2, dYaw: 0, dPitch: 16, dRoll: -5, tau: 320 },
+  working:   { spread: 20, rise: 1, w: .34, h: .28, top: .6, bot: 1, tilt: 2, gaze: .1, dYaw: 0, dPitch: -12, dRoll: 0, tau: 48 },
+  approval:  { spread: 23, rise: 6, w: .32, h: .50, top: 1, bot: 1, tilt: -6, gaze: 1, dYaw: 0, dPitch: 3, dRoll: 9, tau: 130 },
+  done:      { spread: 23, rise: 6, w: .37, h: .42, top: 1, bot: -.5, tilt: 0, gaze: .8, dYaw: 0, dPitch: 5, dRoll: 0, tau: 110 },
+  sleeping:  { spread: 22, rise: 0, w: .34, h: .17, top: .08, bot: 1, tilt: -3, gaze: 0, dYaw: 0, dPitch: -13, dRoll: 3, tau: 400, noBlink: true },
+  attention: { spread: 20, rise: 3, w: .28, h: .36, top: 1, bot: 1, tilt: -14, gaze: .55, dYaw: 0, dPitch: -5, dRoll: 0, tau: 120 },
+};
+const ORDER = ['ready', 'thinking', 'working', 'approval', 'done', 'sleeping', 'attention'];
+const LABEL = { ready: 'Ready', thinking: 'Thinking', working: 'Working', approval: 'Needs your approval', done: 'Done', sleeping: 'Sleeping', attention: 'Needs attention' };
+const LIGHT = { ready: ['--st-ok'], thinking: ['--st-work', 'slow'], working: ['--st-work', 'breath'], approval: ['--st-ask', 'ring'],
+  done: ['--st-ok'], sleeping: ['--st-sleep'], attention: ['--st-bad', 'slow'] };
+const SHAPE_KEYS = ['spread', 'rise', 'w', 'h', 'top', 'bot', 'tilt'], BODY_KEYS = ['lift', 'sx', 'sy'];
+
+/* ============ hover reactions (picked at random, never the same twice in a row) ============ */
+const RX = {
+  hello:    { dur: 950, fn(T, p) { const e = Math.sin(Math.PI * clamp(p * 1.25, 0, 1)); T.h *= 1 + .18 * e; T.w *= 1 + .1 * e; T.lift -= 3.2 * e; } },
+  wink:     { dur: 1000, fn(T, p, lid) { const e = plateau(p, .12, .6); lid[1] = Math.min(lid[1], 1 - .94 * e); T.roll += 8 * plateau(p); T.bot = mix(T.bot, -.25, plateau(p)); } },
+  happy:    { dur: 1200, fn(T, p) { const e = plateau(p); T.top = 1; T.bot = mix(T.bot, -.5, e); T.w = mix(T.w, .37, e); T.h = mix(T.h, .42, e); T.lift -= 3 * e; } },
+  nod:      { dur: 900, fn(T, p) { T.pitch += -13 * Math.sin(TAU * p) * (1 - p * .5); } },
+  look:     { dur: 1500, fn(T, p) { const l = smooth(0, .08, p) * (1 - smooth(.36, .44, p)), r = smooth(.42, .5, p) * (1 - smooth(.8, .9, p)); T.yaw = T.yaw * (1 - Math.max(l, r)) - 30 * l + 30 * r; } },
+  shy:      { dur: 1400, fn(T, p) { const e = plateau(p); T.yaw = mix(T.yaw, -26, e); T.pitch = mix(T.pitch, -13, e); T.roll -= 9 * e; T.top = 1; T.bot = mix(T.bot, -.45, e); } },
+  surprise: { dur: 850, fn(T, p) { const e = plateau(p, .08, .6); T.w = mix(T.w, .36, e); T.h = mix(T.h, .55, e); T.top = mix(T.top, 1, e); T.bot = mix(T.bot, 1, e); T.lift -= 2.5 * Math.sin(Math.PI * p); } },
+};
+let lastGlobalRx = '';
+
+/* ============ pointer, visibility, motion setting ============ */
+const pointer = { x: 0, y: 0, active: false, last: 0 };
+addEventListener('pointermove', e => { if (e.pointerType === 'touch') return; pointer.x = e.clientX; pointer.y = e.clientY; pointer.active = true; pointer.last = performance.now(); }, { passive: true });
+document.documentElement.addEventListener('pointerleave', () => { pointer.active = false; });
+let epoch = 0;
+addEventListener('scroll', () => epoch++, { passive: true });
+addEventListener('resize', () => epoch++);
+setInterval(() => epoch++, 600);
+const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+let reduced = motionQuery.matches;
+const io = new IntersectionObserver(es => es.forEach(e => { e.target.__bot.visible = e.isIntersecting; }), { rootMargin: '80px' });
+
+/* ============ the bot ============ */
+const bots = []; let uid = 0;
+function blinkCurve(ms) { if (ms < 70) return 1 - ms / 70; if (ms < 90) return 0; if (ms < 200) return smooth(90, 200, ms); return 1; }
+
+class Bot {
+  constructor(o = {}) {
+    Object.assign(this, { shape: 'squircle', color: COLORS.ultra[1], state: 'ready', name: 'Bot', track: true, life: 1, reacts: true }, o);
+    this.id = ++uid; this.seed = rand(0, 100);
+    this.T = {}; this.P = {}; this.lid = [1, 1];
+    this.blinkAt = -1e9; this.nextBlink = performance.now() + rand(500, 3500);
+    this.rx = null; this.lastRx = ''; this.pending = null; this.pendingShape = null;
+    this.glance = { yaw: 0, pitch: 0, until: 0, next: performance.now() + rand(1500, 4000) };
+    this.rest = { yaw: rand(-14, 14), pitch: rand(-4, 8) };
+    this.manual = null; this.lookAt = null; this.visible = false; this.small = false;
+    this.build();
+    this.computeTargets(0, 0, true); Object.assign(this.P, this.T);
+    bots.push(this);
+  }
+  build() {
+    const s = this.svg = el('svg', { viewBox: '-8 -12 116 116', class: 'bot', role: 'img' });
+    const defs = el('defs', {}, s);
+    const m = el('mask', { id: 'm' + this.id, maskUnits: 'userSpaceOnUse', x: -20, y: -20, width: 140, height: 140 }, defs);
+    el('rect', { x: -20, y: -20, width: 140, height: 140, fill: '#fff' }, m);
+    this.eyes = [el('path', { fill: '#000' }, m), el('path', { fill: '#000' }, m)];
+    this.halo = el('circle', { fill: '#000' }, m);
+    this.rig = el('g', {}, s);
+    this.body = el('path', { mask: `url(#m${this.id})` }, this.rig);
+    this.ring = el('circle', { fill: 'none', 'stroke-width': 1.6, opacity: 0 }, this.rig);
+    this.light = el('circle', {}, this.rig);
+    s.__bot = this; io.observe(s);
+    s.addEventListener('pointerenter', () => { if (this.reacts && !this.small) this.react(); });
+    this.applyShape(); this.applyLabel();
+  }
+  mount(parent) { parent.appendChild(this.svg); epoch++; return this; }
+  applyShape() {
+    const S = SHAPES[this.shape];
+    this.body.setAttribute('d', S.d); this.body.style.fill = this.color;
+    this.applyLight();
+  }
+  applyLight() {
+    const S = SHAPES[this.shape], r = this.small ? 11 : 7.5;
+    for (const c of [this.light, this.ring, this.halo]) { c.setAttribute('cx', S.light[0]); c.setAttribute('cy', S.light[1]); }
+    this.light.setAttribute('r', r); this.halo.setAttribute('r', r * 1.48); this.lightR = r;
+    const [v] = LIGHT[this.state]; this.light.style.fill = `var(${v})`; this.ring.style.stroke = `var(${v})`;
+  }
+  applyLabel() { this.svg.setAttribute('aria-label', `${this.name}, ${LABEL[this.state]}`); }
+  setState(s) {
+    if (s === this.state && !this.pending) return;
+    if (reduced || !this.visible) { this.state = s; this.pending = null; this.afterState(); return; }
+    this.pending = s; this.blinkAt = performance.now();
+  }
+  afterState() { this.applyLight(); this.applyLabel(); this.onState?.(this.state); if (reduced) this.still(); if (this.state === 'done' && !reduced) this.react('happy', true); }
+  setShape(k) { if (reduced || !this.visible) { this.shape = k; this.applyShape(); if (reduced) this.still(); return; } this.pendingShape = k; this.blinkAt = performance.now(); }
+  setColor(c) { this.color = c; this.body.style.fill = c; }
+  react(kind, force) {
+    if (reduced) return;
+    const now = performance.now();
+    if (!force && this.rx && now < this.rx.t0 + this.rx.dur + 250) return;
+    if (!kind) { const keys = Object.keys(RX).filter(k => k !== this.lastRx && k !== lastGlobalRx); kind = keys[Math.floor(Math.random() * keys.length)]; }
+    this.rx = { kind, t0: now, dur: RX[kind].dur }; this.lastRx = lastGlobalRx = kind;
+  }
+  center() {
+    if (this._ep !== epoch) {
+      const r = this.svg.getBoundingClientRect();
+      this._c = { x: r.left + r.width / 2, y: r.top + r.height * .52 };
+      const small = r.width > 0 && r.width <= 44;
+      if (small !== this.small) { this.small = small; this.applyLight(); }
+      this._ep = epoch;
+    }
+    return this._c;
+  }
+  target() {
+    if (this.lookAt) return typeof this.lookAt === 'function' ? this.lookAt() : this.lookAt;
+    return this.track && pointer.active ? pointer : null;
+  }
+  computeTargets(now, dt, still) {
+    const t = now / 1000, E = EXPR[this.state], T = this.T;
+    for (const k of SHAPE_KEYS) T[k] = E[k];
+    T.lift = 0; T.sx = 1; T.sy = 1;
+    let gy, gp, gw = E.gaze;
+    const tg = still ? null : this.target();
+    if (this.manual) { gy = this.manual.yaw; gp = this.manual.pitch; gw = 1; }
+    else if (still) { const k = this.life < 1 ? .25 : 1; gy = this.rest.yaw * k; gp = this.rest.pitch * k; }
+    else if (tg) {
+      const c = this.center();
+      gy = 34 * Math.tanh((tg.x - c.x) / 320) + 1.2 * Math.sin(t * 1.9 + this.seed);
+      gp = -22 * Math.tanh((tg.y - c.y) / 280) + Math.sin(t * 2.3 + this.seed);
+    } else {
+      if (now > this.glance.next) this.glance = { yaw: rand(-24, 24), pitch: rand(-8, 12), until: now + rand(700, 1700), next: now + rand(2600, 6500) };
+      const g = now < this.glance.until ? this.glance : { yaw: 0, pitch: 0 };
+      gy = (g.yaw + 6 * Math.sin(t * .53 + this.seed) + 2.5 * Math.sin(t * 1.31 + this.seed * 2)) * this.life;
+      gp = (g.pitch + 3.5 * Math.sin(t * .71 + this.seed * 3)) * this.life;
+    }
+    T.yaw = gy * gw + E.dYaw; T.pitch = gp * gw + E.dPitch;
+    T.roll = E.dRoll + (still ? 0 : 1.5 * Math.sin(t * .41 + this.seed) * this.life);
+    this.tauGaze = E.tau;
+    if (!still) {
+      const s = this.state;
+      if (s === 'thinking') T.yaw += 14 * Math.sign(Math.sin(t * TAU / 3.4 + this.seed));
+      if (s === 'working') { const i = Math.floor(t / .42 + this.seed); T.yaw += [-11, -4, 3, 10][i % 4]; T.pitch += (i % 8 < 4) ? 0 : 2.5; }
+      if (s === 'approval') T.roll += 2.2 * Math.sin(t * TAU / 2.6);
+      if (s === 'sleeping') { const b = Math.sin(t * TAU / 3.8 + this.seed); T.sy = 1 + .02 * b; T.sx = 1 - .008 * b; }
+      if (s === 'attention') { const ph = (t + this.seed) % 3.4; if (ph < .55) T.roll += 6 * Math.sin(ph / .55 * TAU * 2) * (1 - ph / .55); }
+    } else if (this.state === 'working') T.yaw -= 4;
+    if (this.manual && !still) T.yaw = this.manual.yaw + E.dYaw * .2, T.pitch = this.manual.pitch + E.dPitch * .2;
+  }
+  paint(now, dt) {
+    const P = this.P, T = this.T;
+    const lidNow = Math.min(this.lid[0], this.lid[1]);
+    if (this.pending && lidNow < .3) { this.state = this.pending; this.pending = null; this.afterState(); }
+    if (this.pendingShape && lidNow < .3) { this.shape = this.pendingShape; this.pendingShape = null; this.applyShape(); }
+    this.computeTargets(now, dt, false);
+    // blinks: on a timer, now and then twice, and when the head turns a lot
+    const E = EXPR[this.state];
+    if (!E.noBlink && now >= this.nextBlink) { this.blinkAt = now; this.nextBlink = now + (Math.random() < .16 ? 280 : rand(2300, 5600)); }
+    if (!E.noBlink && Math.abs(T.yaw - P.yaw) > 24 && now - this.blinkAt > 900) this.blinkAt = now;
+    const b = blinkCurve(now - this.blinkAt);
+    this.lid[0] = this.lid[1] = b;
+    if (this.rx) {
+      const p = (now - this.rx.t0) / this.rx.dur;
+      if (p >= 1) this.rx = null; else RX[this.rx.kind].fn(T, p, this.lid);
+    }
+    const a = tau => 1 - Math.exp(-dt / tau);
+    const ag = a(this.tauGaze), ar = a(170), as = a(110), ab = a(95);
+    P.yaw += (T.yaw - P.yaw) * ag; P.pitch += (T.pitch - P.pitch) * ag; P.roll += (T.roll - P.roll) * ar;
+    for (const k of SHAPE_KEYS) P[k] += (T[k] - P[k]) * as;
+    for (const k of BODY_KEYS) P[k] += (T[k] - P[k]) * ab;
+    this.draw(now / 1000);
+  }
+  still() { this.computeTargets(0, 0, true); Object.assign(this.P, this.T); this.lid[0] = this.lid[1] = 1; this.center(); this.draw(0, true); }
+  draw(t, still) {
+    const P = this.P, S = SHAPES[this.shape], [fx, fy, R] = S.face;
+    const boost = this.small ? 1.25 : 1, spread = (P.spread + 3) * (this.small ? 1.05 : 1);
+    const yaw = P.yaw * DEG, pitch = P.pitch * DEG, roll = P.roll * DEG;
+    const rot = v => rotZ(rotX(rotY(v, yaw), pitch), roll);
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1, A = side * spread * DEG, B = P.rise * DEG;
+      const dir = rot([Math.sin(A) * Math.cos(B), -Math.sin(B), Math.cos(A) * Math.cos(B)]);
+      const u = rot([Math.cos(A), 0, -Math.sin(A)]);
+      const w = rot([Math.sin(A) * Math.sin(B), Math.cos(B), Math.cos(A) * Math.sin(B)]);
+      const vis = clamp(dir[2] / .25, 0, 1);
+      const H = P.h * EYE * boost * (.07 + .93 * this.lid[i]) * vis, W = P.w * EYE * boost * vis;
+      this.eyes[i].setAttribute('d', eyePath(fx + dir[0] * R, fy + dir[1] * R, u, w, R, W, H, P.top, P.bot, side < 0 ? P.tilt : -P.tilt));
+    }
+    const shift = Math.sin(yaw) * 1.4;
+    this.rig.setAttribute('transform', `translate(${f2(50 + shift)} ${f2(93 + P.lift)}) rotate(${f2(P.roll * .3)}) scale(${f2(P.sx)} ${f2(P.sy)}) translate(-50 -93)`);
+    // the online light
+    const [, pulse] = LIGHT[this.state];
+    let lo = 1, ro = 0, rr = this.lightR;
+    if (!still && !reduced) {
+      if (pulse === 'breath') lo = .5 + .5 * (.5 + .5 * Math.sin(t * TAU / 1.1));
+      if (pulse === 'slow') lo = .72 + .28 * Math.sin(t * TAU / 2.4);
+      if (pulse === 'ring') { const p = (t % 1.8) / 1.8; rr = this.lightR * (1 + 1.6 * p); ro = .85 * Math.pow(1 - p, 1.6); }
+    }
+    this.light.setAttribute('opacity', f2(lo)); this.ring.setAttribute('r', f2(rr)); this.ring.setAttribute('opacity', f2(ro));
+    if (this.ball) this.drawBall(rot, fx, fy, R);
+  }
+  drawBall(rot, fx, fy, R) {
+    const line = fn => {
+      let d = '', pen = false;
+      for (let i = 0; i <= 72; i++) {
+        const v = rot(fn(i / 72 * TAU));
+        if (v[2] > -.01) { d += (pen ? 'L' : 'M') + f2(fx + v[0] * R) + ' ' + f2(fy + v[1] * R); pen = true; } else pen = false;
+      }
+      return d;
+    };
+    let d = '';
+    for (const lat of [-30, 0, 30]) { const c = Math.cos(lat * DEG), s = Math.sin(lat * DEG); d += line(th => [c * Math.sin(th), -s, c * Math.cos(th)]); }
+    for (const lon of [-50, 0, 50]) { const s = Math.sin(lon * DEG), c = Math.cos(lon * DEG); d += line(th => [s * Math.cos(th), Math.sin(th), c * Math.cos(th)]); }
+    this.ballLines.setAttribute('d', d);
+    this.ballEdge.setAttribute('cx', fx); this.ballEdge.setAttribute('cy', fy); this.ballEdge.setAttribute('r', R);
+  }
+  showBall(on) {
+    if (!this.ballG) {
+      this.ballG = el('g', { fill: 'none', stroke: 'rgba(255,255,255,.62)', 'stroke-width': .42, 'pointer-events': 'none' }, this.rig);
+      this.ballEdge = el('circle', { 'stroke-dasharray': '1.4 1.4' }, this.ballG);
+      this.ballLines = el('path', {}, this.ballG);
+    }
+    this.ball = on; this.ballG.style.display = on ? '' : 'none';
+    if (reduced) this.still();
+  }
+}
+
+/* one eye: an outline of four curves in the eye's own plane, laid onto the ball */
+const K = .5523, EYE = 1.45;
+function eyePath(px, py, u, w, R, W, H, top, bot, tilt) {
+  const hw = W / 2, ht = H / 2 * top, hb = H / 2 * bot;
+  const L = [[-hw, 0], [-hw, -K * ht], [-K * hw, -ht], [0, -ht], [K * hw, -ht], [hw, -K * ht], [hw, 0],
+    [hw, K * hb], [K * hw, hb], [0, hb], [-K * hw, hb], [-hw, K * hb], [-hw, 0]];
+  const c = Math.cos(tilt * DEG), s = Math.sin(tilt * DEG);
+  const o = L.map(([x, y]) => { const a = x * c - y * s, b = x * s + y * c; return [px + (u[0] * a + w[0] * b) * R, py + (u[1] * a + w[1] * b) * R]; });
+  let d = 'M' + pt(o[0]);
+  for (let i = 1; i < 13; i += 3) d += 'C' + pt(o[i]) + ' ' + pt(o[i + 1]) + ' ' + pt(o[i + 2]);
+  return d + 'Z';
+}
+
+/* ============ the loop ============ */
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(50, now - lastT); lastT = now;
+  if (pointer.active && now - pointer.last > 4500) pointer.active = false;
+  if (!reduced) for (const b of bots) if (b.visible) b.paint(now, dt);
+  requestAnimationFrame(frame);
+}
+
+/* ============ hero line-up ============ */
+const LINEUP = [
+  ['Ada', 'arch', 'tangerine', 1], ['Scout', 'drop', 'sky', 1.04], ['Writer', 'cookie', 'pink', 1.12], ['Rex', 'capsule', 'lime', 1],
+  ['Manager', 'squircle', 'ultra', 1.62], ['Coder', 'gem', 'mint', 1.08], ['Designer', 'clover', 'sun', 1.12], ['Nova', 'star', 'lilac', 1.04], ['Pip', 'blob', 'snow', .94],
+];
+const lineup = document.getElementById('lineup');
+for (const [name, shape, color, f] of LINEUP) {
+  const btn = document.createElement('button');
+  btn.className = 'who'; btn.style.setProperty('--f', f);
+  btn.setAttribute('aria-label', `${name}. Click to change what ${name} is doing.`);
+  const tag = document.createElement('span'); tag.className = 'tag';
+  const bot = new Bot({ name, shape, color: COLORS[color][1] }).mount(btn);
+  btn.appendChild(tag);
+  let hide;
+  btn.addEventListener('click', () => {
+    const next = ORDER[(ORDER.indexOf(bot.pending || bot.state) + 1) % ORDER.length];
+    bot.setState(next);
+    tag.textContent = LABEL[next]; tag.classList.add('on');
+    clearTimeout(hide); hide = setTimeout(() => tag.classList.remove('on'), 1600);
+  });
+  lineup.appendChild(btn);
+}
+
+/* ============ faces ============ */
+const facesGrid = document.getElementById('facesGrid');
+const FACE_NOTES = {
+  ready: 'Free for a new task. It looks at you.',
+  thinking: 'Planning the next step. Eyes up, light glows amber.',
+  working: 'Busy. The eyes scan like reading a page.',
+  approval: 'Waiting for your yes. Big eyes, head tilted, the light pulses.',
+  done: 'Finished. Happy eyes for a moment.',
+  sleeping: 'Off until its next routine. Eyes closed, slow breath.',
+  attention: 'Something went wrong. Worried eyes and a red light.',
+};
+for (const s of ORDER) {
+  const fig = document.createElement('div'); fig.className = 'face';
+  new Bot({ name: 'Manager', state: s }).mount(fig);
+  fig.insertAdjacentHTML('beforeend', `<b>${LABEL[s]}</b><p>${FACE_NOTES[s]}</p>`);
+  facesGrid.appendChild(fig);
+}
+
+/* ============ the trick ============ */
+const trick = new Bot({ name: 'Manager', reacts: false }).mount(document.getElementById('trickBot'));
+trick.showBall(true);
+const yawIn = document.getElementById('yawIn'), pitchIn = document.getElementById('pitchIn'), follow = document.getElementById('follow');
+const setManual = () => { trick.manual = { yaw: +yawIn.value, pitch: +pitchIn.value }; follow.setAttribute('aria-pressed', 'false'); if (reduced) trick.still(); };
+yawIn.addEventListener('input', setManual); pitchIn.addEventListener('input', setManual);
+follow.addEventListener('click', () => { trick.manual = null; follow.setAttribute('aria-pressed', 'true'); if (reduced) { trick.manual = { yaw: 26, pitch: 10 }; trick.still(); } });
+document.getElementById('ballToggle').addEventListener('change', e => trick.showBall(e.target.checked));
+
+/* ============ team scene ============ */
+const NODES = { manager: [500, 255], scout: [190, 135], writer: [810, 135], designer: [190, 395], coder: [810, 395] };
+const TEAM = [
+  { key: 'manager', name: 'Manager', role: 'Runs the team', shape: 'squircle', color: 'ultra', state: 'ready' },
+  { key: 'scout', name: 'Scout', role: 'Finds numbers and leads', shape: 'drop', color: 'sky', state: 'working' },
+  { key: 'writer', name: 'Writer', role: 'Writes reports', shape: 'cookie', color: 'pink', state: 'approval' },
+  { key: 'designer', name: 'Designer', role: 'Makes images', shape: 'clover', color: 'sun', state: 'sleeping' },
+  { key: 'coder', name: 'Coder', role: 'Fixes the website', shape: 'gem', color: 'mint', state: 'attention' },
+];
+const scene = document.getElementById('scene'), net = scene.querySelector('.net');
+const EDGES = [['manager', 'scout'], ['manager', 'writer'], ['manager', 'designer'], ['manager', 'coder'], ['scout', 'writer'], ['designer', 'coder']];
+const edgeEl = {};
+for (const [a, b] of EDGES) {
+  const A = NODES[a], B = NODES[b], dx = B[0] - A[0], dy = B[1] - A[1];
+  const c = [(A[0] + B[0]) / 2 - dy * .08, (A[1] + B[1]) / 2 + dx * .08];
+  edgeEl[a + '>' + b] = el('path', { class: 'edge', d: `M${pt(A)}Q${pt(c)} ${pt(B)}` }, net);
+}
+const dot = el('g', { opacity: 0 }, net);
+el('circle', { r: 17, class: 'dot-halo' }, dot); el('circle', { r: 7, class: 'dot-core' }, dot);
+const dotPos = { x: 0, y: 0 };
+const dotClient = () => { const r = scene.getBoundingClientRect(); return { x: r.left + dotPos.x / 1000 * r.width, y: r.top + dotPos.y / 540 * r.height }; };
+const sb = {};
+for (const m of TEAM) {
+  const node = document.createElement('div'); node.className = 'node';
+  node.style.left = NODES[m.key][0] / 10 + '%'; node.style.top = NODES[m.key][1] / 5.4 + '%';
+  const bot = new Bot({ name: m.name, shape: m.shape, color: COLORS[m.color][1], state: reduced ? m.state : 'ready', track: false });
+  bot.mount(node);
+  node.insertAdjacentHTML('beforeend', `<div class="who"><b>${m.name}</b><span>${LABEL[bot.state]}</span></div>`);
+  const st = node.querySelector('.who span');
+  bot.onState = s => { st.textContent = LABEL[s]; };
+  scene.appendChild(node); sb[m.key] = bot;
+}
+const storyText = document.getElementById('storyText'), ask = document.getElementById('ask');
+const say = html => { storyText.innerHTML = html; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const lookAll = (fn, except = []) => { for (const k in sb) if (!except.includes(k)) sb[k].lookAt = fn; };
+const lookAtBot = k => () => sb[k].center();
+function travel(a, b, ms = 1000) {
+  let path = edgeEl[a + '>' + b], rev = false;
+  if (!path) { path = edgeEl[b + '>' + a]; rev = true; }
+  const len = path.getTotalLength(); path.classList.add('live'); dot.setAttribute('opacity', 1);
+  lookAll(dotClient, ['coder', 'designer']);
+  return new Promise(res => {
+    const t0 = performance.now();
+    const step = now => {
+      const p = clamp((now - t0) / ms, 0, 1), e = p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      const q = path.getPointAtLength(len * (rev ? 1 - e : e));
+      dotPos.x = q.x; dotPos.y = q.y; dot.setAttribute('transform', `translate(${f2(q.x)} ${f2(q.y)})`);
+      if (p < 1) requestAnimationFrame(step); else { path.classList.remove('live'); dot.setAttribute('opacity', 0); res(); }
+    };
+    requestAnimationFrame(step);
+  });
+}
+function askYou(timeout) {
+  return new Promise(res => {
+    ask.hidden = false;
+    const yes = document.getElementById('askYes'), no = document.getElementById('askNo');
+    const done = v => { ask.hidden = true; clearTimeout(tm); yes.onclick = no.onclick = null; res(v); };
+    yes.onclick = () => done('yes'); no.onclick = () => done('no');
+    const tm = setTimeout(() => done('auto'), timeout);
+  });
+}
+let sceneVisible = false;
+new IntersectionObserver(es => { sceneVisible = es[0].isIntersecting; }, { threshold: .35 }).observe(scene);
+const untilVisible = async () => { while (!sceneVisible) await sleep(250); };
+async function story() {
+  const { manager: m, scout: s, writer: w, designer: d, coder: c } = sb;
+  for (;;) {
+    await untilVisible();
+    for (const k in sb) sb[k].lookAt = null;
+    m.setState('ready'); s.setState('ready'); w.setState('ready'); d.setState('sleeping'); c.setState('working');
+    say('<b>You</b> asked Manager: “Send the weekly report to the team.”');
+    lookAll(lookAtBot('manager'), ['manager', 'coder', 'designer']);
+    await sleep(900); m.setState('thinking'); await sleep(1900);
+    say('Manager asks Scout to collect this week’s numbers.');
+    m.setState('ready'); await travel('manager', 'scout');
+    s.setState('working'); lookAll(lookAtBot('scout'), ['scout', 'coder', 'designer']); m.lookAt = lookAtBot('scout');
+    await sleep(2600);
+    say('Scout hands the numbers to Writer.');
+    s.setState('done'); await travel('scout', 'writer');
+    w.setState('working'); lookAll(lookAtBot('writer'), ['writer', 'coder', 'designer']);
+    say('Writer writes the report.');
+    await sleep(2400);
+    w.setState('approval'); w.lookAt = null; w.track = true;
+    lookAll(lookAtBot('writer'), ['writer', 'designer']);
+    say('Writer wants to email the report to 12 people. It waits for you.');
+    const answer = await askYou(9000);
+    w.track = false;
+    if (answer === 'no') {
+      w.setState('ready'); say('Okay. Writer keeps the report as a draft until you say so.');
+      for (const k in sb) sb[k].lookAt = null;
+      await sleep(3200);
+    } else {
+      say(answer === 'auto' ? 'No answer, so this demo approves it for you. Writer sends the report.' : 'Approved. Writer sends the report.');
+      w.setState('done'); await travel('writer', 'manager');
+      m.setState('done'); for (const k of ['scout', 'writer']) sb[k].react('happy', true);
+      lookAll(null);
+      say('Done. 12 people got the weekly report.');
+      await sleep(3400);
+    }
+  }
+}
+
+/* ============ in the app ============ */
+function paneHTML(title) {
+  return `<h3>${title}</h3><ul class="list"></ul>
+    <div class="msg"><span class="av"></span><div><b>Writer</b><small>just now</small><p>The weekly report is ready. Can I email it to 12 people?</p></div></div>
+    <div class="ladder"></div>`;
+}
+for (const [id, title] of [['paneLight', 'Light theme'], ['paneDark', 'Dark theme']]) {
+  const pane = document.getElementById(id); pane.innerHTML = paneHTML(title);
+  const ul = pane.querySelector('.list');
+  for (const m of TEAM) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="av"></span><span><b>${m.name}</b><small>${m.role}</small></span><span class="st">${LABEL[m.state]}</span>`;
+    new Bot({ name: m.name, shape: m.shape, color: COLORS[m.color][1], state: m.state, track: false, life: .35, reacts: false }).mount(li.querySelector('.av'));
+    ul.appendChild(li);
+  }
+  new Bot({ name: 'Writer', shape: 'cookie', color: COLORS.pink[1], state: 'approval', track: false, life: .35, reacts: false }).mount(pane.querySelector('.msg .av'));
+  const ladder = pane.querySelector('.ladder');
+  for (const px of [24, 32, 40, 64, 96]) {
+    const fig = document.createElement('figure');
+    const b = new Bot({ name: 'Manager', track: px >= 64, life: .5, reacts: px >= 64 });
+    b.svg.setAttribute('width', px); b.svg.setAttribute('height', px);
+    fig.appendChild(b.svg); fig.insertAdjacentHTML('beforeend', `<figcaption>${px}</figcaption>`);
+    ladder.appendChild(fig);
+  }
+}
+
+/* ============ maker ============ */
+const maker = new Bot({ name: 'Your bot', shape: 'cookie', color: COLORS.lilac[1] }).mount(document.getElementById('makerBot'));
+const shapePick = document.getElementById('shapePick'), colorPick = document.getElementById('colorPick');
+const shapeBtns = [], colorBtns = [];
+for (const k in SHAPES) {
+  const btn = document.createElement('button');
+  btn.setAttribute('aria-label', SHAPES[k].name); btn.setAttribute('aria-pressed', k === maker.shape);
+  new Bot({ name: SHAPES[k].name, shape: k, color: '#ECEBFF', track: false, life: .3, reacts: false }).mount(btn);
+  btn.addEventListener('click', () => { maker.setShape(k); shapeBtns.forEach(b => b.setAttribute('aria-pressed', b === btn)); if (!reduced) setTimeout(() => maker.react('happy', true), 220); });
+  shapeBtns.push(btn); shapePick.appendChild(btn);
+}
+for (const k in COLORS) {
+  const [name, hex] = COLORS[k];
+  const btn = document.createElement('button'); btn.className = 'swatch';
+  btn.setAttribute('aria-label', name); btn.setAttribute('aria-pressed', hex === maker.color);
+  btn.innerHTML = `<i style="background:${hex}"></i>`;
+  btn.addEventListener('click', () => { maker.setColor(hex); colorBtns.forEach(b => b.setAttribute('aria-pressed', b === btn)); });
+  colorBtns.push(btn); colorPick.appendChild(btn);
+}
+
+/* ============ start ============ */
+function stillAll() { for (const b of bots) b.still(); }
+function startStill() {
+  trick.manual = { yaw: 26, pitch: 10 };
+  for (const m of TEAM) sb[m.key].setState(m.state);
+  say('Writer wants to email the report to 12 people. It waits for you.'); ask.hidden = false;
+  document.getElementById('askYes').onclick = () => { sb.writer.setState('done'); ask.hidden = true; say('Approved. Writer sends the report.'); };
+  document.getElementById('askNo').onclick = () => { sb.writer.setState('ready'); ask.hidden = true; say('Okay. Writer keeps the report as a draft.'); };
+  stillAll();
+}
+document.fonts.ready.then(() => { epoch++; if (reduced) stillAll(); });
+if (reduced) startStill(); else { story(); }
+motionQuery.addEventListener('change', e => { reduced = e.matches; if (reduced) startStill(); else location.reload(); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

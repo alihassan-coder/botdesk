@@ -8,6 +8,11 @@ export const LINKS = {
   contributing: `${REPO}/blob/main/CONTRIBUTING.md`,
   security: `${REPO}/blob/main/SECURITY.md`,
   license: `${REPO}/blob/main/LICENSE`,
+  issues: `${REPO}/issues`,
   signUp: "/sign-up",
   signIn: "/sign-in",
+  terms: "/terms",
+  privacy: "/privacy",
+  /** The maintainers' published contact (the same one SECURITY.md gives). */
+  contactEmail: "alihassan.coder@gmail.com",
 } as const;

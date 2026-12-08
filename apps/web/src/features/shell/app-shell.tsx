@@ -6,12 +6,14 @@ import { CommandPalette } from "@/features/command-palette/command-palette";
 import { useApplySavedAccent } from "@/features/settings/accent";
 import { AppSidebar } from "./app-sidebar";
 import { AuthGate } from "./auth-gate";
+import { DesktopApprovals } from "./desktop-approvals";
 import { GuestBanner } from "./guest-banner";
 
 /**
  * The frame around every signed-in page: the bot sidebar on the left, the page on the right.
  * The sidebar collapses to an icon rail (remembered in this browser); on phones it's a sheet.
- * Nothing renders until you're signed in (AuthGate).
+ * Nothing renders until you're signed in (AuthGate). In the desktop app it also reports waiting
+ * approvals to the taskbar and as notifications (DesktopApprovals).
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
   useApplySavedAccent();
@@ -32,6 +34,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="min-h-0 flex-1">{children}</div>
         </SidebarInset>
         <CommandPalette />
+        <DesktopApprovals />
       </SidebarProvider>
     </AuthGate>
   );

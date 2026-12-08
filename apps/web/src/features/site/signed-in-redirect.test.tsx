@@ -24,6 +24,16 @@ describe("SignedInRedirect (on the landing page)", () => {
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/home"));
   });
 
+  it("in the desktop app, goes on to the app even when signed out (the app asks to sign in)", async () => {
+    (window as { botdesk?: unknown }).botdesk = { isDesktop: true, version: "0.1.0", notify: vi.fn(), setWaitingCount: vi.fn() };
+    try {
+      render(<SignedInRedirect />);
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/home"));
+    } finally {
+      delete (window as { botdesk?: unknown }).botdesk;
+    }
+  });
+
   it("leaves a guest exploring the demo on the landing page", async () => {
     await actions.enterGuestMode();
     actions.reset(); // a fresh page load in the same tab: still a guest

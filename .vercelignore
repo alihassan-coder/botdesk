@@ -1,0 +1,29 @@
+# What `vercel deploy` never uploads from this folder (gitignore syntax).
+
+# Local settings and secrets: Vercel gets its settings from the project, never from these files.
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Local data, caches and build output.
+apps/api/data/
+**/node_modules/
+**/.venv/
+**/.next/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.turbo/
+**/test-results/
+**/playwright-report/
+
+# Not needed to build or run BotDesk.
+docs/
+.claude/
+apps/mobile/
+# The desktop app isn't built here, but its package.json must come along: the workspace's
+# pnpm-lock.yaml lists it, and a frozen install fails if a listed project is missing.
+apps/desktop/*
+!apps/desktop/package.json

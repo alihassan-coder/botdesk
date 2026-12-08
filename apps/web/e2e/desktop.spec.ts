@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures";
 /* Desktop, 1440×900: sidebar + chat + details pane. Each test starts from fresh mock data (a page load resets it). */
 
 test("home shows your team at a glance, and asking a bot opens its chat", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/home");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Good (morning|afternoon|evening)|Hello/);
   await expect(page.getByRole("region", { name: "Your bots" })).toContainText("Chief");
   await expect(page.getByRole("region", { name: "Waiting for you" })).toBeVisible();
@@ -119,5 +119,5 @@ test("⌘K opens the command palette and jumps to a bot", async ({ page }) => {
 test("an unknown chat says so and links home", async ({ page }) => {
   await page.goto("/chat/does-not-exist");
   await expect(page.getByRole("heading", { name: "This chat doesn't exist" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Back to your bots" })).toHaveAttribute("href", "/");
+  await expect(page.getByRole("link", { name: "Back to your bots" })).toHaveAttribute("href", "/home");
 });

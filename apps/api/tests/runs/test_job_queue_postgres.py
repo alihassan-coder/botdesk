@@ -24,7 +24,7 @@ from src.main import create_app
 from src.models import Approval, Run, ToolExecution, User
 from src.runtime.memory import NoMemory
 from src.runtime.runner import RunManager
-from tests.conftest import TEST_DATABASE_URL, Postgres, _client_for, _empty_database, pg_settings, sign_up
+from tests.conftest import Postgres, _client_for, _empty_database, pg_settings, postgres_url, sign_up
 from tests.runs.test_runs_postgres import ScriptedModel, _bot_chat, _events, _send, _wait_for_status, use_model
 from tests.tools.test_approvals_postgres import SEND, _chat, _paused_on_approval
 
@@ -44,9 +44,7 @@ async def _app(**settings: object) -> AsyncIterator[tuple[FastAPI, httpx.AsyncCl
 
 @pytest.fixture
 async def empty() -> None:
-    if not TEST_DATABASE_URL:
-        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
-    await _empty_database(TEST_DATABASE_URL)
+    await _empty_database(postgres_url())
 
 
 async def test_runs_in_one_chat_take_turns_through_the_queue(pg: Postgres) -> None:

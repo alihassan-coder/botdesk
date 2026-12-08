@@ -1,6 +1,7 @@
-# Runs on every pull request and every push to main:
-# type checks, linting and tests for the web app, the API, the plugin SDK and the built-in
-# plugins (`pnpm check`).
+# Runs on every pull request and every push to main. The checks run as separate jobs at the same
+# time (a public repo gets up to 20 jobs at once, 4 CPUs each): the API's lint, types and plugin
+# checks; its SQLite tests on 4 workers; its Postgres tests; the web app's type check and lint; its
+# tests; and the self-hosting smoke test. On your machine, `pnpm check` runs the same checks.
 name: CI
 
 on:
@@ -16,12 +17,92 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: Type check, lint and test
+  api-checks:
+    name: API lint, types and plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # uv's downloads are cached between runs (keyed on uv.lock), so installing takes seconds.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # One uv workspace at the repo root (ADR 0006): the API, packages/plugin-sdk and plugins/*
+      # share one lockfile and one .venv. --all-packages installs every member, not just one.
+      - name: Install Python packages
+        run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # Each plugin checks in manifest.json, generated from its code by the SDK. Regenerate it
+      # in memory and fail if the file differs (the message says which command fixes it).
+      - name: Plugin manifests are up to date
+        run: python -m botdesk_plugin_sdk manifest --check plugins/*/
+
+      # Plugins (and the SDK) import only the standard library, their own package and what their
+      # pyproject.toml declares: never the API app (`src.`), never an undeclared library.
+      - name: Plugin import rules
+        run: python -m botdesk_plugin_sdk check-imports packages/plugin-sdk plugins/*/
+
+      - name: Lint and type check the API
+        working-directory: apps/api
+        run: |
+          ruff check .
+          ruff format --check .
+          mypy
+
+      # What each one's package.json runs. plugins/_template is outside the uv and pnpm workspaces
+      # (it's copied, never installed), so only this loop checks it, with the workspace's tools.
+      - name: Lint, type check and test the plugin SDK and the plugins
+        run: |
+          for dir in packages/plugin-sdk plugins/*/; do
+            echo "::group::$dir"
+            (cd "$dir" && ruff check . && ruff format --check . && mypy && pytest -q)
+            echo "::endgroup::"
+          done
+
+      # Migrations are written by hand (apps/api/AGENTS.md): from nothing, they must build exactly the
+      # tables, columns and indexes the models describe. A throwaway SQLite file.
+      - name: Migrations match the models
+        working-directory: apps/api
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/migrations.db
+        run: |
+          alembic upgrade head
+          alembic check
+
+  api-sqlite:
+    name: API tests (SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python packages
+        run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # Every test but the Postgres ones, on 4 workers (one per CPU). Each worker has its own
+      # in-memory databases and temp folders. Bots' browser tests use the runner's Chrome.
+      - name: Test
+        working-directory: apps/api
+        run: pytest -q -n 4 -m "not postgres" --durations=15
+
+  api-postgres:
+    name: API tests (Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # Real Postgres (with pgvector, for memory) so the runtime tests run here too.
+    # Real Postgres (with pgvector, for memory), for runs, the job queue, checkpoints and locks.
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -43,7 +124,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python packages
+        run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # The tests marked `postgres`. They share one database and empty it before each test, so
+      # they run one at a time.
+      - name: Test
+        working-directory: apps/api
+        run: pytest -q -m postgres --durations=15
+
+  web-checks:
+    name: Web type check and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
       # pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      # pnpm's package store is cached between runs (keyed on pnpm-lock.yaml).
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install JavaScript packages
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check and lint
+        run: pnpm exec turbo run typecheck lint --filter=@botdesk/web --filter=@botdesk/characters
+
+  web-tests:
+    name: Web tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -51,51 +177,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
       - name: Install JavaScript packages
         run: pnpm install --frozen-lockfile
 
-      # One uv workspace at the repo root (ADR 0006): the API, packages/plugin-sdk and plugins/*
-      # share one lockfile and one .venv. --all-packages installs every member, not just one.
-      - name: Install Python packages
-        run: uv sync --frozen --all-packages
-
-      # Each plugin checks in manifest.json, generated from its code by the SDK. Regenerate it
-      # in memory and fail if the file differs (the message says which command fixes it).
-      - name: Plugin manifests are up to date
-        run: .venv/bin/python -m botdesk_plugin_sdk manifest --check plugins/*/
-
-      # Plugins (and the SDK) import only the standard library, their own package and what their
-      # pyproject.toml declares: never the API app (`src.`), never an undeclared library.
-      - name: Plugin import rules
-        run: .venv/bin/python -m botdesk_plugin_sdk check-imports packages/plugin-sdk plugins/*/
-
-      # plugins/_template is outside the uv and pnpm workspaces (it's copied, never installed),
-      # so `pnpm check` skips it. Check it here with the workspace's tools.
-      - name: Check the plugin template
-        working-directory: plugins/_template
-        run: |
-          ../../.venv/bin/ruff check .
-          ../../.venv/bin/ruff format --check .
-          ../../.venv/bin/mypy
-          ../../.venv/bin/pytest -q
-
-      # Migrations are written by hand (apps/api/AGENTS.md): from nothing, they must build exactly the
-      # tables, columns and indexes the models describe. A throwaway SQLite file, so it never meets
-      # the Postgres tests' database.
-      - name: Migrations match the models
-        working-directory: apps/api
-        env:
-          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/migrations.db
-        run: |
-          ../../.venv/bin/alembic upgrade head
-          ../../.venv/bin/alembic check
-
-      - name: Check web and API
-        run: pnpm check
+      - name: Test
+        run: pnpm --filter @botdesk/characters --filter @botdesk/web test
 
   # Self-hosting (docs/self-hosting): build both images, start deploy/docker-compose.yml, and check
   # that migrations ran, the API answers and can use the database, and the web app serves pages.

@@ -30,7 +30,7 @@ export function SkillCard({ skill, onOpen }: { skill: Skill; onOpen: () => void 
             <>
               <span className="flex -space-x-1.5">
                 {bots.slice(0, AVATARS).map((bot) => (
-                  <BotAvatar key={bot.id} name={bot.name} color={bot.avatarColor} size="sm" className="rounded-md ring-2 ring-card" />
+                  <BotAvatar key={bot.id} name={bot.name} color={bot.avatarColor} size="sm" className="bot-cutout [--cutout:var(--card)]" />
                 ))}
               </span>
               <span>

@@ -213,7 +213,7 @@ GitHub looks for these by name. Locations are the ones GitHub recognises.
 
 ### CI (GitHub Actions)
 
-Workflows in `.github/workflows/`. Today only a simple `ci.yml` exists (it runs `pnpm check`); the rest is the plan:
+Workflows in `.github/workflows/`. Today only `ci.yml` exists: parallel jobs for the API's lint, types and plugins, its SQLite tests, its Postgres tests, the web app's type check and lint, its tests, and the compose smoke test (it doesn't yet pick jobs by what changed); the rest is the plan:
 
 | Workflow | Runs on | Does |
 |---|---|---|

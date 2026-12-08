@@ -30,7 +30,7 @@ describe("Create organization, on the API", () => {
     expect(api.sent.find((r) => r.key === "POST /api/v1/orgs")?.body).toEqual({ name: "Acme Labs" });
     expect(getStoreSnapshot().orgs.map((o) => [o.name, o.role])).toEqual([["Zara's team", "owner"], ["Acme Labs", "owner"]]);
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith("/home");
   });
 
   it("shows the API's refusal and stays where you are", async () => {

@@ -19,7 +19,7 @@ from src.models import Connection
 from src.runtime.runner import RunManager
 from src.services.tool_execution_service import RunRef
 from tests.apps.test_oauth import CLIENT_ID, CLIENT_SECRET, PROFILE, FakeGoogle, _gmail_tool
-from tests.conftest import TEST_DATABASE_URL, _client_for, _empty_database, pg_settings, sign_up
+from tests.conftest import _client_for, _empty_database, pg_settings, postgres_url, sign_up
 
 
 class SlowGoogle(FakeGoogle):
@@ -33,9 +33,7 @@ class SlowGoogle(FakeGoogle):
 
 @pytest.fixture
 async def world() -> AsyncIterator[tuple[httpx.AsyncClient, RunManager, SlowGoogle, str]]:
-    if not TEST_DATABASE_URL:
-        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
-    await _empty_database(TEST_DATABASE_URL)
+    await _empty_database(postgres_url())
     google = SlowGoogle()
     settings = pg_settings(
         plugins="demo,gmail",

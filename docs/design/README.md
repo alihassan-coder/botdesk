@@ -6,8 +6,9 @@ BotDesk's visual identity and UI design, decided here before it is built in `app
 
 1. **Logo** → [logo/](logo/README.md) (done: the botdesk wordmark with an online light on the o; files, icons, favicons, social images)
 2. **Brand tokens**: colour, type, radius, motion, derived from the chosen logo
-3. **Avatar system** for bots (BotDesk's own, never Grok's blob with eyes)
+3. **Bot characters** → [avatars/](avatars/README.md) (done: flat shapes with eyes on an invisible ball and the online light as status; code in `packages/characters`)
 4. **App shell and screens**, built on the tokens
+5. **Landing page** → [landing/plan.md](landing/plan.md) (done: built in `apps/web` at `/`, code in `src/features/site`)
 
 Each step is approved by the owner before the next one starts.
 

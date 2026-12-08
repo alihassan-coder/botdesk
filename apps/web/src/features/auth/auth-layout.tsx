@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Check } from "lucide-react";
 import { BotdeskLockup, BotdeskMark } from "@/features/shell/logo";
 
@@ -9,7 +10,10 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="grid min-h-svh lg:grid-cols-[1fr_minmax(0,560px)]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-neutral-950 p-12 text-white lg:flex">
-        <BotdeskLockup className="text-white" />
+        {/* The logo leads to the landing page, for anyone who wants to read about BotDesk first. */}
+        <Link href="/" className="w-fit rounded-md">
+          <BotdeskLockup className="text-white" />
+        </Link>
 
         {/* A <p>, not a heading: each auth page's own title is its one h1. */}
         <div className="flex max-w-md flex-col gap-8">
@@ -43,7 +47,9 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
 
       <main className="flex flex-col justify-center px-6 py-12 sm:px-12">
         <div className="mx-auto w-full max-w-sm">
-          <BotdeskLockup className="mb-10 lg:hidden" />
+          <Link href="/" className="mb-10 block w-fit rounded-md lg:hidden">
+            <BotdeskLockup />
+          </Link>
           {children}
         </div>
       </main>

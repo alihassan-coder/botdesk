@@ -31,7 +31,7 @@ export function WelcomeScreen() {
 
   // Setup is the owner's job, and the demo is already set up: anyone else goes into the app.
   useEffect(() => {
-    if (signedIn && !allowed) router.replace("/");
+    if (signedIn && !allowed) router.replace("/home");
   }, [signedIn, allowed, router]);
 
   // The page renders (hidden) before sign-in; the steps need the org, so they wait for it.
@@ -40,7 +40,7 @@ export function WelcomeScreen() {
   const markDone = () => markOnboardingDone(org.id);
   const finish = () => {
     markDone();
-    router.replace(threadId ? `/chat/${threadId}` : "/");
+    router.replace(threadId ? `/chat/${threadId}` : "/home");
   };
   const next = () => setStep((s) => s + 1);
 

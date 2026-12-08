@@ -43,7 +43,7 @@ function AcceptInvite({ token }: { token: string }) {
   useEffect(() => {
     if (!joined) return;
     toast.success(`You joined ${org.name}`);
-    router.replace("/");
+    router.replace("/home");
   }, [joined, org.name, router]);
 
   const accept = () =>

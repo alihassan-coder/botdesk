@@ -68,7 +68,7 @@ BotDesk is **early, and it works**: the web app runs on the real API, bots do re
 | Agent loop: plans, self-check, many tools found on demand, skills, guard rails against loops | ✅ Works |
 | Apps: Gmail, any MCP server, web search, files, a browser of its own | ✅ Works (Gmail and MCP tested against fakes) |
 | Work on its own: routines on a schedule, new email, webhooks from any app | ✅ Works |
-| Memory (mem0), backup model, Continue after a limit, 👍 / 👎 feedback | ✅ Works |
+| Memory (mem0), backup model, Continue after a limit | ✅ Works |
 | Any model: Anthropic, OpenAI, Gemini, OpenRouter, Groq, your own OpenAI-compatible server | ✅ Works |
 | Bots that see images, desktop and mobile apps | 📋 Planned |
 
@@ -85,7 +85,7 @@ pnpm install
 pnpm dev:web
 ```
 
-Open http://localhost:3000 and click **Explore the demo**, or sign in with `ali@acme.dev` / `botdesk123`. Everything runs on demo data in your browser.
+Open http://localhost:3000 (the landing page) and click **Try the demo**, or sign in with `ali@acme.dev` / `botdesk123`. Everything runs on demo data in your browser.
 
 To run the real backend too, follow **[docs/getting-started.md](docs/getting-started.md)**.
 

@@ -1128,21 +1128,6 @@ export interface SkillPreview {
   taken: boolean;
 }
 
-/** Your rating of a bot's reply: thumbs up or down, with an optional note. One per person per reply. */
-export interface ReplyFeedback {
-  messageId: ID;
-  rating: "up" | "down";
-  note?: string;
-}
-
-/** How a bot's replies were rated in the last 30 days. Notes go to owners and admins (a note may quote a private chat). */
-export interface BotFeedback {
-  up: number;
-  down: number;
-  /** `updatedAt`: when it was given, or last changed. */
-  notes: { rating: "up" | "down"; note: string; by: string; messageId: ID; threadId: ID; updatedAt: ISODate }[];
-}
-
 /** A bot's webhook (ADR 0027): a secret URL any app can post events to. Never its secret. */
 export interface Webhook {
   id: ID;

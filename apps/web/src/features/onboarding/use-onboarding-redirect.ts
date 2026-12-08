@@ -4,7 +4,7 @@ import { useAuthStatus, useBots, useBotsLoading, useCurrentUser, useIsDemo, useO
 import { needsOnboarding } from "@/lib/onboarding";
 import { onboardingDone } from "./done-flag";
 
-/** On "/": the owner of a brand-new organization goes to first-time setup instead. */
+/** On "/home": the owner of a brand-new organization goes to first-time setup instead. */
 export function useOnboardingRedirect() {
   const router = useRouter();
   const signedIn = useAuthStatus() === "signed-in";

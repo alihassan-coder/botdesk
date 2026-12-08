@@ -14,7 +14,7 @@ expect.extend(domMatchers);
  * jsdom has no layout engine, so the browser APIs our UI asks about are stubbed here.
  */
 
-// Screen-size checks (useIsMobile, the "/" redirect): pretend to be a desktop.
+// Screen-size checks (useIsMobile, the home redirect): pretend to be a desktop.
 Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: (query: string) => ({

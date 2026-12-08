@@ -12,15 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.database import create_engine, create_sessionmaker
 from src.models import Connection, Organization
-from tests.conftest import TEST_DATABASE_URL, _empty_database
+from tests.conftest import _empty_database, postgres_url
 
 
 @pytest.fixture
 async def db() -> AsyncIterator[AsyncSession]:
-    if not TEST_DATABASE_URL:
-        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
-    await _empty_database(TEST_DATABASE_URL)
-    engine = create_engine(Settings(database_url=TEST_DATABASE_URL, _env_file=None).sqlalchemy_url)
+    url = postgres_url()
+    await _empty_database(url)
+    engine = create_engine(Settings(database_url=url, _env_file=None).sqlalchemy_url)
     async with create_sessionmaker(engine)() as session:
         yield session
     await engine.dispose()

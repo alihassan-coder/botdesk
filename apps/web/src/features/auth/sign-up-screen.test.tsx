@@ -45,7 +45,7 @@ describe("SignUpScreen on the API", () => {
     await user.type(screen.getByLabelText("Password"), "long-enough");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/home"));
     const sent = api.sent.find((r) => r.key === "POST /api/v1/auth/sign-up");
     expect(sent?.body).toEqual({ name: "Zara", email: "zara@example.com", password: "long-enough", inviteToken: "tok123" });
   });

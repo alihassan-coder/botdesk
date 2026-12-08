@@ -7,15 +7,15 @@ describe("safeNextPath", () => {
   });
 
   it("goes home when there's no next page", () => {
-    expect(safeNextPath("")).toBe("/");
+    expect(safeNextPath("")).toBe("/home");
   });
 
   it("never leaves the site", () => {
-    expect(safeNextPath("?next=https://evil.com")).toBe("/");
-    expect(safeNextPath("?next=//evil.com")).toBe("/");
-    expect(safeNextPath("?next=/%5Cevil.com")).toBe("/");
+    expect(safeNextPath("?next=https://evil.com")).toBe("/home");
+    expect(safeNextPath("?next=//evil.com")).toBe("/home");
+    expect(safeNextPath("?next=/%5Cevil.com")).toBe("/home");
     // Browsers drop tabs and newlines from a URL, so this one would become "//evil.com".
-    expect(safeNextPath("?next=/%09/evil.com")).toBe("/");
+    expect(safeNextPath("?next=/%09/evil.com")).toBe("/home");
   });
 });
 

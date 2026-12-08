@@ -42,7 +42,7 @@ test("creating an account signs you in", async ({ page }) => {
   await page.getByRole("button", { name: "Create account" }).click();
 
   // A new account lands on the home screen (your team at a glance).
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Zara");
   await expect(page.getByRole("button", { name: "Account: Zara Ahmed" })).toBeVisible();
 });
@@ -98,8 +98,25 @@ test("a guest explores the demo, stays a guest on reload, and leaves to create a
   await page.reload();
   await expect(banner).toBeVisible();
 
+  // A guest can still read the landing page (no redirect), and Try the demo goes back in.
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try the demo" }).first().click();
+  await expect(page).toHaveURL(/\/home$/);
+  await expect(banner).toBeVisible();
+
   await banner.getByRole("button", { name: "Create an account" }).click();
   await expect(page).toHaveURL(/\/sign-up$/);
+  // Signed out, the app's home sends you to the landing page.
+  await page.goto("/home");
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("the landing page's old address, /about, still opens it", async ({ page }) => {
+  await page.goto("/about");
+  await expect(page).toHaveURL(/\/$/);
+});
+
+signedInTest("someone signed in on this device who opens the landing page goes on to the app", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveURL(/\/sign-in/);
+  await expect(page).toHaveURL(/\/home$/);
 });

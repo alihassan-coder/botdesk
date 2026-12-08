@@ -36,7 +36,7 @@ describe("connections", () => {
     expect(returnLabel("/apps")).toBe("Connect apps");
     expect(returnLabel("/apps?tab=mcp")).toBe("Connect apps");
     expect(returnLabel("/chat/t1")).toBe("the chat");
-    expect(returnLabel("/")).toBe("your chats");
+    expect(returnLabel("/home")).toBe("your chats");
     expect(returnLabel("/bots/b1")).toBe("where you were");
   });
 

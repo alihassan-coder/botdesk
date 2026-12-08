@@ -7,7 +7,8 @@ import { useChatListPolling } from "./use-chat-list-polling";
 
 /**
  * Shows the app only to signed-in people. On first load it checks for a saved session;
- * if there isn't one, it sends you to sign in and brings you back here afterwards.
+ * if there isn't one, it sends you to sign in and brings you back here afterwards. A visitor
+ * who opens the app's home (/home) signed out gets the landing page (/) instead.
  * Signing out (from the user menu) goes to a plain sign-in page, since you chose to leave.
  *
  * The page is always rendered, just hidden and inert until you're signed in. Next.js
@@ -44,6 +45,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 function signInAndComeBack() {
+  if (window.location.pathname === "/home") return "/";
   const here = window.location.pathname + window.location.search;
-  return here === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(here)}`;
+  return `/sign-in?next=${encodeURIComponent(here)}`;
 }

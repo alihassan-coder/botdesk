@@ -24,7 +24,7 @@ export function RemoveBotButton({ bot }: { bot: Bot }) {
     const result = await actions.removeBot(bot.id);
     if (!result.ok) return void toast.error(result.error);
     toast.success(`Removed ${bot.name}`);
-    router.push("/");
+    router.push("/home");
   };
 
   return (

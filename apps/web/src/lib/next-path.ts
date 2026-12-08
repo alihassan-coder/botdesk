@@ -12,7 +12,7 @@ export function sitePath(path: string | null | undefined, fallback: string): str
 
 /** Where to go after signing in: the `?next=` page you were sent away from, or home. */
 export function safeNextPath(search: string): string {
-  return sitePath(new URLSearchParams(search).get("next"), "/");
+  return sitePath(new URLSearchParams(search).get("next"), "/home");
 }
 
 /**

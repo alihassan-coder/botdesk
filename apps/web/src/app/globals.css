@@ -94,6 +94,13 @@
   --working: #d98a00;
   --success: #1a9e5c;
   --sleeping: #8e8e93;
+
+  /* The bot characters' online light (@botdesk/characters reads these). */
+  --bot-light-ready: var(--success);
+  --bot-light-working: var(--working);
+  --bot-light-approval: var(--brand);
+  --bot-light-sleeping: var(--sleeping);
+  --bot-light-attention: var(--destructive);
 }
 
 .dark {
@@ -346,4 +353,12 @@
 }
 @utility scrollbar-track-transparent {
   --scrollbar-track: transparent;
+}
+/*
+ * Bot characters stacked on top of each other: a thin outline in the surface colour follows
+ * each shape, so overlapping bots stay apart. Set --cutout to the surface behind them.
+ */
+@utility bot-cutout {
+  filter: drop-shadow(1.5px 0 0 var(--cutout, var(--background))) drop-shadow(-1.5px 0 0 var(--cutout, var(--background)))
+    drop-shadow(0 1.5px 0 var(--cutout, var(--background))) drop-shadow(0 -1.5px 0 var(--cutout, var(--background)));
 }

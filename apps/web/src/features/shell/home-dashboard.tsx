@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 const neverChanges = () => () => {};
 
 /**
- * "/" on bigger screens: your team at a glance, instead of dropping you into the last chat. Ask a
+ * "/home" on bigger screens: your team at a glance, instead of dropping you into the last chat. Ask a
  * bot (or a group) something right here; see what waits for you, which bots are working, and
  * what runs next. Every item opens the chat or page it's about.
  */

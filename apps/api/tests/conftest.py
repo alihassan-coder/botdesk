@@ -7,10 +7,17 @@
   queue (procrastinate, with the worker inside the app). Everything that depends on Postgres
   (runs, jobs, checkpoints, the one-run-per-chat guard, JSONB) is tested here.
   Skipped, with a reason, when TEST_DATABASE_URL isn't set.
+
+Tests run on several workers (pytest-xdist, `-n`), except the Postgres ones: they share one
+database and empty it before each test, so they run one at a time. Every test that reaches Postgres
+is marked `postgres` (by itself when it uses `pg` or lives in a `*_postgres.py` file), and the
+commands pick them with `-m postgres` or leave them out with `-m "not postgres"`.
 """
 
 import asyncio
+import ctypes
 import os
+import sys
 import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -63,6 +70,49 @@ if TEST_DATABASE_URL and TEST_DATABASE_URL in (_local.database_url, _local.datab
 def pytest_asyncio_loop_factories(config: pytest.Config, item: pytest.Item) -> Mapping[str, Callable[[], Any]]:
     """psycopg's async driver can't use Windows' default event loop; the selector loop works everywhere."""
     return {"selector": asyncio.SelectorEventLoop}
+
+
+@pytest.hookimpl(tryfirst=True)  # before `-m` picks tests by their marks
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark `postgres` every test that uses the `pg` fixture or lives in a `*_postgres.py` file."""
+    for item in items:
+        if "pg" in getattr(item, "fixturenames", ()) or item.path.name.endswith("_postgres.py"):
+            item.add_marker(pytest.mark.postgres)
+
+
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
+    """How many workers `-n auto` starts: one CPU stays free for you (at most 3 workers), and with
+    under 2 GB of memory available, 2, since each worker loads the whole app."""
+    workers = max(1, min(3, (os.cpu_count() or 1) - 1))
+    available = _available_memory()
+    if available is not None and available < 2 * 1024**3:
+        workers = min(workers, 2)
+    return workers
+
+
+def _available_memory() -> int | None:
+    """Bytes of memory free for new programs now (Linux and Windows), or None if unknown."""
+    if sys.platform == "win32":
+
+        class MemoryStatus(ctypes.Structure):  # Windows' MEMORYSTATUSEX
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong)
+                for name in ("total", "available", "page", "page_free", "virtual", "virtual_free", "extended")
+            ]
+
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(MemoryStatus)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return int(status.available)
+        return None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return None
 
 
 async def _client_for(app: FastAPI) -> httpx.AsyncClient:
@@ -165,6 +215,27 @@ async def _empty_database(url: str) -> None:
     await engine.dispose()
 
 
+def postgres_url() -> str:
+    """TEST_DATABASE_URL, for a test that uses Postgres: skipped when it isn't set. Fails on CI
+    without it (only the Postgres job has a database, and it runs just the tests marked `postgres`,
+    so this one lacks the mark), and on several workers (the Postgres tests share one database)."""
+    if not TEST_DATABASE_URL:
+        if os.environ.get("CI"):
+            pytest.fail(
+                "This test uses Postgres but isn't marked `postgres`: use the `pg` fixture, "
+                "name its file *_postgres.py or add @pytest.mark.postgres",
+                pytrace=False,
+            )
+        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
+    if int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1")) > 1:
+        pytest.fail(
+            'Postgres tests share one database, so they run one at a time: leave them out with -m "not postgres" '
+            "on several workers, and run them with -m postgres, without -n",
+            pytrace=False,
+        )
+    return TEST_DATABASE_URL
+
+
 def pg_settings(**changes: Any) -> Settings:
     changes = {"files_dir": TEST_SETTINGS.files_dir, "demo_tools_by_default": True, **changes}
     return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **changes)
@@ -172,9 +243,7 @@ def pg_settings(**changes: Any) -> Settings:
 
 @pytest.fixture
 async def pg() -> AsyncIterator[Postgres]:
-    if not TEST_DATABASE_URL:
-        pytest.skip("Postgres test: set TEST_DATABASE_URL to run it (see docs/backend/README.md)")
-    await _empty_database(TEST_DATABASE_URL)
+    await _empty_database(postgres_url())
     app = create_app(pg_settings())
     async with app.router.lifespan_context(app), await _client_for(app) as http:
         yield Postgres(client=http, runs=app.state.runs)

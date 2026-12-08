@@ -1,0 +1,4 @@
+# Build output: the compiled app and the installers (pnpm build, pnpm dist).
+dist/
+release/
+test-results/

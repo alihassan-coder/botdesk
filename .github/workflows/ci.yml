@@ -158,6 +158,8 @@ jobs:
 
       - name: Install JavaScript packages
         run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1" # the desktop app's Electron (~100 MB) isn't used by these checks
 
       - name: Type check and lint
         run: pnpm exec turbo run typecheck lint --filter=@botdesk/web --filter=@botdesk/characters
@@ -179,6 +181,8 @@ jobs:
 
       - name: Install JavaScript packages
         run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1" # the desktop app's Electron (~100 MB) isn't used by these checks
 
       - name: Test
         run: pnpm --filter @botdesk/characters --filter @botdesk/web test

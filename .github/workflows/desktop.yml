@@ -1,0 +1,167 @@
+# The desktop app's installers (ADR 0031 §7; how-to in docs/desktop/signing-and-releases.md).
+#
+# Push a tag like `desktop-v0.1.0` (the version in apps/desktop/package.json) and this builds the
+# Windows installer (.exe), the macOS disk images (.dmg, Intel and Apple Silicon) and the Linux
+# AppImage and .deb, each on its own system, and publishes them to one GitHub Release for that tag.
+# Installed apps update themselves from it. Run it by hand (Actions → Desktop app → Run workflow)
+# to build the installers without releasing them: they're attached to the run as artifacts.
+#
+# Signing switches on by itself when the repository has the certificate secrets; without them the
+# builds are unsigned and Windows and macOS warn on install.
+name: Desktop app
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write # create the release and upload the installers
+
+jobs:
+  release:
+    name: Draft the release
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # electron-builder uploads to the release named desktop-v<version>, so the two must match.
+      - name: The tag matches the app's version
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$GITHUB_REF_NAME" != "desktop-v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match apps/desktop/package.json version $version (expected desktop-v$version)."
+            exit 1
+          fi
+
+      # A draft until every installer is in it (the publish job below), so no one updates to half a release.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A re-run: the draft is there already (drafts are listed, but not found by tag).
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -qxF "$GITHUB_REF_NAME" && exit 0
+          cat > notes.md <<'EOF'
+          The BotDesk desktop app: a window onto your BotDesk server, with approval notifications, the waiting count and a tray icon.
+
+          - **Windows:** `BotDesk-Setup-<version>.exe`
+          - **macOS:** `BotDesk-<version>-arm64.dmg` (Apple Silicon) or `BotDesk-<version>-x64.dmg` (Intel)
+          - **Linux:** `BotDesk-<version>-x86_64.AppImage` or `BotDesk-<version>-amd64.deb`
+
+          Until the app is code-signed, Windows and macOS warn when you open the installer. What to do: [signing and releases](https://github.com/alihassan-coder/botdesk/blob/main/docs/desktop/signing-and-releases.md).
+          EOF
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "BotDesk desktop ${GITHUB_REF_NAME#desktop-v}" --notes-file notes.md
+
+  build:
+    name: Installers (${{ matrix.os }})
+    needs: release
+    # Runs on a tag (after the draft exists) and on a manual run (no release).
+    if: always() && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+          - os: macos-latest
+            target: --mac
+          - os: ubuntu-latest
+            target: --linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # pnpm's version comes from "packageManager" in the root package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Only the desktop app's packages. electron-builder fetches the Electron it packs by itself,
+      # so the one npm would download (for running the app in development) is skipped.
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @botdesk/desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: Build the app
+        run: pnpm --filter @botdesk/desktop run build
+
+      # Certificates are optional (docs/desktop/signing-and-releases.md). Each is passed on only when
+      # its secret exists: an empty one would make electron-builder try, and fail, to sign.
+      - name: Signing certificates, when the repository has them
+        shell: bash
+        env:
+          WIN_CERT: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          MAC_CERT: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+        run: |
+          put() { { echo "$1<<__BOTDESK_ENV__"; echo "$2"; echo "__BOTDESK_ENV__"; } >> "$GITHUB_ENV"; }
+          case "$RUNNER_OS" in
+            Windows)
+              if [ -n "$WIN_CERT" ]; then
+                put WIN_CSC_LINK "$WIN_CERT"; put WIN_CSC_KEY_PASSWORD "$WIN_CERT_PASSWORD"
+                echo "The Windows installer will be signed."
+              else
+                echo "No Windows certificate (WIN_CSC_LINK): the installer is unsigned."
+              fi ;;
+            macOS)
+              if [ -n "$MAC_CERT" ]; then
+                put CSC_LINK "$MAC_CERT"; put CSC_KEY_PASSWORD "$MAC_CERT_PASSWORD"
+                echo "The Mac app will be signed (and notarized if APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID are set)."
+              else
+                put CSC_IDENTITY_AUTO_DISCOVERY false
+                echo "No Mac certificate (MAC_CSC_LINK): the app is signed ad hoc only."
+              fi ;;
+            *) echo "Linux packages aren't signed." ;;
+          esac
+
+      - name: Build the installers${{ startsWith(github.ref, 'refs/tags/desktop-v') && ' and upload them to the release' || '' }}
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish ${{ startsWith(github.ref, 'refs/tags/desktop-v') && 'always' || 'never' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The draft was made minutes ago; don't let a slow build trip electron-builder's 2-hour check.
+          EP_GH_IGNORE_TIME: "true"
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Keep the installers with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: botdesk-desktop-${{ runner.os }}
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.yml
+            apps/desktop/release/*.blockmap
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Marked Latest: installed apps look for updates in the repository's latest release.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

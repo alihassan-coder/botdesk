@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CTA } from "./cta";
+import { legalPagesOn } from "./legal";
 import { LINKS } from "./links";
 import { LivingWordmark } from "./living-wordmark";
 import { TryDemoButton } from "./try-demo-button";
@@ -7,12 +8,18 @@ import { TryDemoButton } from "./try-demo-button";
 const REPO_FILE = (path: string) => `${LINKS.github}/blob/main/${path}`;
 
 /** The links, by what a visitor came to do. Headings name the group; no all-caps labels. */
-const GROUPS: { title: string; links: { label: string; href: string; internal?: boolean }[] }[] = [
+const groups = (): { title: string; links: { label: string; href: string; internal?: boolean }[] }[] => [
   {
     title: "Use it",
     links: [
       { label: "Create an account", href: LINKS.signUp, internal: true },
       { label: "Sign in", href: LINKS.signIn, internal: true },
+      ...(legalPagesOn()
+        ? [
+            { label: "Terms of service", href: LINKS.terms, internal: true },
+            { label: "Privacy policy", href: LINKS.privacy, internal: true },
+          ]
+        : []),
     ],
   },
   {
@@ -59,7 +66,7 @@ export function SiteFooter() {
           </div>
 
           <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-10 sm:grid-cols-3 lg:col-span-7">
-            {GROUPS.map((group) => (
+            {groups().map((group) => (
               <div key={group.title}>
                 <h2 className="text-[15px] font-semibold">{group.title}</h2>
                 <ul className="mt-3 flex flex-col sm:mt-4 sm:gap-1">

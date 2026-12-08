@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Packed inside the app: it loads nothing from the network and runs only its own script. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Connect to your BotDesk</title>
+    <link rel="stylesheet" href="connect.css" />
+    <script src="connect.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <picture>
+        <source srcset="wordmark-white.svg" media="(prefers-color-scheme: dark)" />
+        <img class="wordmark" src="wordmark-ink.svg" alt="botdesk" width="132" height="28" />
+      </picture>
+
+      <h1>Connect to your BotDesk</h1>
+      <p class="lead">Your bots work on your team's BotDesk server. Enter its address to open it here.</p>
+
+      <form id="connect" novalidate>
+        <label for="address">Server address</label>
+        <input
+          id="address"
+          name="address"
+          type="text"
+          inputmode="url"
+          autocomplete="url"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="https://botdesk.example.com"
+          aria-describedby="message"
+          required
+        />
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+        <div class="actions">
+          <button type="button" id="cancel" class="secondary" hidden>Cancel</button>
+          <button type="submit" id="submit" class="primary">Connect</button>
+        </div>
+      </form>
+
+      <p class="help">
+        No server yet?
+        <a href="https://github.com/alihassan-coder/botdesk/blob/main/docs/self-hosting/README.md" target="_blank" rel="noreferrer">Set one up</a>
+      </p>
+    </main>
+  </body>
+</html>

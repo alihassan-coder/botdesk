@@ -23,6 +23,18 @@ describe("AuthGate", () => {
     }
   });
 
+  it("in the desktop app, signed out on the app's home, you get sign-in instead of the landing page", () => {
+    window.history.pushState({}, "", "/home");
+    (window as { botdesk?: unknown }).botdesk = { isDesktop: true, version: "0.1.0", notify: vi.fn(), setWaitingCount: vi.fn() };
+    try {
+      render(<AuthGate><p>The page</p></AuthGate>);
+      expect(replace).toHaveBeenCalledWith(`/sign-in?next=${encodeURIComponent("/home")}`);
+    } finally {
+      delete (window as { botdesk?: unknown }).botdesk;
+      window.history.pushState({}, "", "/");
+    }
+  });
+
   it("sends you to sign in from any other page, and back there afterwards", () => {
     window.history.pushState({}, "", "/approvals?tab=mine");
     try {

@@ -14,6 +14,20 @@ describe("SignUpScreen in demo mode", () => {
     renderUI(<SignUpScreen inviteToken={null} />);
     expect(await screen.findByRole("button", { name: "Create account" })).toBeInTheDocument();
   });
+
+  it("links the terms and the privacy policy it asks you to agree to, on a server that has them", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LEGAL_PAGES", "on");
+    renderUI(<SignUpScreen inviteToken={null} />);
+    expect(await screen.findByRole("link", { name: "terms of service" })).toHaveAttribute("href", "/terms");
+    expect(screen.getByRole("link", { name: "privacy policy" })).toHaveAttribute("href", "/privacy");
+    vi.unstubAllEnvs();
+  });
+
+  it("asks you to agree to nothing on a server without legal pages", async () => {
+    renderUI(<SignUpScreen inviteToken={null} />);
+    await screen.findByRole("button", { name: "Create account" });
+    expect(screen.queryByText(/you agree to/)).not.toBeInTheDocument();
+  });
 });
 
 describe("SignUpScreen on the API", () => {

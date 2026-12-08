@@ -33,7 +33,7 @@ export function WorkspaceHeader({ query, onQueryChange, onNavigate }: { query: s
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2 px-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-0">
-        <Link href="/" onClick={onNavigate} className={`flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring ${RAIL_HIDDEN}`} aria-label="botdesk home">
+        <Link href="/home" onClick={onNavigate} className={`flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring ${RAIL_HIDDEN}`} aria-label="botdesk home">
           <BotdeskLockup className="h-[21px]" />
         </Link>
         <ExpandButton shortcut={toggleShortcut} />

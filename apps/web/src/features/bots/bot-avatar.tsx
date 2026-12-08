@@ -23,7 +23,8 @@ export const BOT_COLOR_HEX: Record<BotAvatarColor, string> = {
   slate: "#7C7A99",
 };
 
-const MOOD: Record<BotStatus, Mood> = {
+/** The face each status shows. */
+export const STATUS_MOOD: Record<BotStatus, Mood> = {
   idle: "ready",
   working: "working",
   "waiting-approval": "approval",
@@ -56,7 +57,7 @@ export function BotAvatar({ name, color, size = "md", status, className }: BotAv
       <BotCharacter
         shape={shapeForName(name)}
         color={BOT_COLOR_HEX[color]}
-        mood={status ? MOOD[status] : "ready"}
+        mood={status ? STATUS_MOOD[status] : "ready"}
         light={status !== undefined}
         track={lively}
         reacts={lively}

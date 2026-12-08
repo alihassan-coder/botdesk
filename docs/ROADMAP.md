@@ -25,7 +25,7 @@ When you finish something, tick it here in the same pull request.
 - [x] Pages: create bot, marketplace, approvals inbox, routines, create routine, connect apps, settings (profile, organization, appearance, models and keys, security, members, usage and budgets, memory)
 - [x] ⌘K command palette and keyboard shortcuts
 - [x] Guest mode: "Explore the demo" without an account
-- [x] Landing page at `/about` (signed-out visitors to `/` land there): the team handing off a task, a working approval card, light and dark ([plan](design/landing/plan.md))
+- [x] Landing page at `/` (the app's home is `/home`; someone signed in on this device goes there, and `/about` redirects to `/`): the team handing off a task, a working approval card, light and dark ([plan](design/landing/plan.md))
 - [x] Unit tests (vitest) and browser tests (Playwright, desktop and phone)
 - [x] README screenshots
 
@@ -86,7 +86,6 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count
 - [ ] Files: edit part of a file and search across files
 - [ ] Prompt order for caching (stable parts first) and caching on providers that support it
-- [ ] Learning from 👎 notes: the latest corrections in the bot's prompt
 - [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
 
 ### Real AI
@@ -178,6 +177,6 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] A backup model per bot, used when its model's provider is down or over its limit; Continue picks a run that stopped at its limit up where it stopped
 - [x] A bot's own limits per task (steps and minutes), and approval reminders by email before an approval expires
 - [x] Visible plans, a self-check before the final answer, and long runs compacted as they go
-- [x] Feedback on replies (thumbs up or down, with a note), counted in the bot's details
+- [x] ~~Feedback on replies (thumbs up or down, with a note), counted in the bot's details~~: removed at the owner's request on 2026-12-08 (web, API and the `message_feedback` table)
 - [x] Webhook triggers: a bot's secret URL any app can post events to, each starting a task (ADR 0027)
 - [ ] Desktop app, then mobile

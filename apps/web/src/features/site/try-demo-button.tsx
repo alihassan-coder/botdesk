@@ -16,7 +16,7 @@ export function TryDemoButton({ className }: { className?: string }) {
       className={className}
       onClick={async () => {
         await actions.openDemo();
-        router.push("/");
+        router.push("/home");
       }}
     >
       Try the demo

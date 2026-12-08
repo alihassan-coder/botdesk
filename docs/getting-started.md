@@ -31,7 +31,7 @@ pnpm install
 pnpm dev:web
 ```
 
-Open <http://localhost:3000>. Click **Explore the demo**, or sign in with `ali@acme.dev` / `botdesk123`.
+Open <http://localhost:3000> (the landing page). Click **Try the demo**, or sign in with `ali@acme.dev` / `botdesk123`.
 
 In this mode everything is pretend data that lives in your browser. Nothing is saved, and there's no server to set up. It's the fastest way to see what BotDesk does.
 

@@ -9,13 +9,18 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 beforeEach(() => replace.mockClear());
 
 describe("AuthGate", () => {
-  it("keeps the page rendered but hidden until you're signed in; signed out on the home page, you get the landing page", () => {
-    render(<AuthGate><p>The page</p></AuthGate>);
+  it("keeps the page rendered but hidden until you're signed in; signed out on the app's home, you get the landing page", () => {
+    window.history.pushState({}, "", "/home");
+    try {
+      render(<AuthGate><p>The page</p></AuthGate>);
 
-    // Rendered (Next.js prerenders every route segment under the gate), but not shown or usable.
-    expect(screen.getByText("The page", { selector: "p" })).not.toBeVisible();
-    expect(screen.getByLabelText("Loading botdesk")).toBeInTheDocument();
-    expect(replace).toHaveBeenCalledWith("/about");
+      // Rendered (Next.js prerenders every route segment under the gate), but not shown or usable.
+      expect(screen.getByText("The page", { selector: "p" })).not.toBeVisible();
+      expect(screen.getByLabelText("Loading botdesk")).toBeInTheDocument();
+      expect(replace).toHaveBeenCalledWith("/");
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
   });
 
   it("sends you to sign in from any other page, and back there afterwards", () => {

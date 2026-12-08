@@ -11,7 +11,7 @@ import { StepFrame } from "./step-frame";
 /**
  * Step 4: connect Gmail with the same dialog as Connect apps. Signing in with Google takes the
  * whole tab away (OAuth), so `onLeave` marks setup done when the dialog opens (cancelling it
- * still leaves you here, with Finish), and the sign-in comes back to the app ("/"), not to
+ * still leaves you here, with Finish), and the sign-in comes back to the app ("/home"), not to
  * setup's first step. A server without a Google client says so, with the setup guide, and the
  * step can be skipped.
  */
@@ -69,7 +69,7 @@ export function GmailStep({ onFinish, onLeave }: { onFinish: () => void; onLeave
           )}
         </div>
       )}
-      <AccountConnectDialog connector={connecting ? gmail ?? null : null} onClose={() => setConnecting(false)} returnTo="/" />
+      <AccountConnectDialog connector={connecting ? gmail ?? null : null} onClose={() => setConnecting(false)} returnTo="/home" />
     </StepFrame>
   );
 }

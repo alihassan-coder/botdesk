@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, useCurrentUser, useIsGuest } from "@/data/store";
 import { renderUI } from "@/test/render";
 import { ApprovalDemo } from "./approval-demo";
+import { AppsBand } from "./apps-band";
 import { LandingPage } from "./landing-page";
 import { LINKS } from "./links";
+import { MakerSection } from "./maker-section";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
@@ -33,7 +35,7 @@ describe("LandingPage", () => {
     await user.click(screen.getAllByRole("button", { name: "Try the demo" })[0]);
 
     expect(renderHook(() => useIsGuest()).result.current).toBe(true);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith("/home");
   });
 
   it("Try the demo takes someone already signed in on this device back to their own team", async () => {
@@ -45,7 +47,7 @@ describe("LandingPage", () => {
 
     expect(renderHook(() => useIsGuest()).result.current).toBe(false);
     expect(renderHook(() => useCurrentUser()).result.current.name).toBe("Sam Rivera");
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith("/home");
   });
 });
 
@@ -72,5 +74,35 @@ describe("ApprovalDemo", () => {
     await user.click(screen.getByRole("button", { name: "Deny" }));
     expect(screen.getByText("Denied by you. Nothing was sent.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+});
+
+describe("MakerSection", () => {
+  it("shows the bot you name, in the status you pick, as the app would", async () => {
+    const { user } = renderUI(<MakerSection />);
+
+    const name = screen.getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Pizza Orderer");
+    await user.click(screen.getByRole("radio", { name: "Working" }));
+
+    expect(screen.getByRole("img", { name: "Pizza Orderer, working" })).toBeInTheDocument();
+    expect(screen.getByText("Working on 3 tasks")).toBeInTheDocument();
+
+    await user.clear(name);
+    expect(screen.getByRole("img", { name: "Your bot, working" })).toBeInTheDocument();
+  });
+});
+
+describe("AppsBand", () => {
+  it("says what a bot can do in the app you pick", async () => {
+    const { user } = renderUI(<AppsBand />);
+
+    expect(screen.getByRole("button", { name: "Gmail" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Notion" }));
+
+    expect(screen.getByRole("button", { name: "Notion" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Gmail" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Search, read and edit pages and databases.")).toBeInTheDocument();
   });
 });

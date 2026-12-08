@@ -65,7 +65,6 @@ The end-to-end walk through most of this, in one file: `apps/api/tests/journeys/
 
 | Capability | Status | Tested in |
 |---|---|---|
-| 👍 / 👎 with a note on replies, counted per bot | Works | `tests/chat/test_feedback.py` |
 | LangSmith tracing of every run | Works | A LangSmith key | `tests/platform/test_tracing*.py` |
 
 ## Checked with a real model

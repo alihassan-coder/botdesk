@@ -41,7 +41,7 @@ export function CreateOrgDialog({ open, onOpenChange }: { open: boolean; onOpenC
               if (!result.ok) return setError(result.error);
               toast.success(`Created ${name.trim()}`);
               change(false);
-              router.push("/");
+              router.push("/home");
             });
           }}
         >

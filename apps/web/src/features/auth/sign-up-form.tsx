@@ -34,7 +34,7 @@ export function SignUpForm({ inviteToken }: { inviteToken: string | null }) {
         e.preventDefault();
         if (!ready) return;
         // Set before the call: the redirect runs as soon as the session starts.
-        landing.current = inviteToken ? "/" : null;
+        landing.current = inviteToken ? "/home" : null;
         startCreating(async () => {
           const result = await actions.signUp({ name, email, password, ...(inviteToken ? { inviteToken } : {}) });
           if (!result.ok) landing.current = null;

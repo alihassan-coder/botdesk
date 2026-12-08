@@ -66,7 +66,7 @@ export function oauthReturnPath(saved: string | null): string {
 export function returnLabel(path: string): string {
   if (path === CONNECT_APPS || path.startsWith(`${CONNECT_APPS}?`)) return "Connect apps";
   if (path.startsWith("/chat/")) return "the chat";
-  if (path === "/") return "your chats";
+  if (path === "/home") return "your chats";
   return "where you were";
 }
 

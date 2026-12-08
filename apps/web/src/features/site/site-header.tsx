@@ -21,7 +21,7 @@ export function SiteHeader() {
   return (
     <header className="site-field">
       <div className="mx-auto flex h-20 max-w-[1200px] items-center gap-1 px-6 sm:px-8">
-        <Link href="/about" className="-ml-1 mr-auto rounded-lg p-1">
+        <Link href="/" className="-ml-1 mr-auto rounded-lg p-1">
           {/* On the field the light is white, as on the app icon. */}
           <BotdeskLockup monochrome className="h-[26px] text-white" />
         </Link>

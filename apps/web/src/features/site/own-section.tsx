@@ -8,6 +8,8 @@ import {
   CodeBlockHeader,
   CodeBlockTitle,
 } from "@/components/ui/code-block";
+import type { ModelProviderKind } from "@/data/types";
+import { ProviderIcon } from "@/features/settings/provider-icon";
 import { CTA } from "./cta";
 import { LINKS } from "./links";
 import { GithubMark } from "./site-header";
@@ -17,8 +19,16 @@ const DOCKER = `cp deploy/.env.example deploy/.env
 # then set SECRET_KEY and POSTGRES_PASSWORD in deploy/.env
 docker compose -f deploy/docker-compose.yml up -d --build`;
 
+/** The providers Settings → Models & keys offers, by their own marks; "your own server" stays in words. */
+const PROVIDERS: { kind: ModelProviderKind; name: string }[] = [
+  { kind: "anthropic", name: "Anthropic" },
+  { kind: "openai", name: "OpenAI" },
+  { kind: "gemini", name: "Google Gemini" },
+  { kind: "openrouter", name: "OpenRouter" },
+  { kind: "groq", name: "Groq" },
+];
+
 const POINTS = [
-  ["Any model.", "Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, or your own server. Each bot picks its own, with a backup."],
   ["A budget for each bot.", "It pauses when it reaches it."],
   ["Memory you can read and edit.", ""],
   ["Built for teams.", "Organizations, roles and invites."],
@@ -38,6 +48,18 @@ export function OwnSection() {
             your own AI key. You pay your AI provider directly. BotDesk never charges.
           </p>
           <ul className="mt-10 flex flex-col divide-y divide-(--site-line) border-y border-(--site-line)">
+            <li className="py-4 text-[17px] leading-snug">
+              <span className="font-semibold">Any model.</span>
+              <span className="text-(--site-muted)"> Each bot picks its own, with a backup, from these or your own server.</span>
+              <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+                {PROVIDERS.map(({ kind, name }) => (
+                  <li key={kind} className="flex items-center gap-2 text-[15px]">
+                    <ProviderIcon kind={kind} />
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            </li>
             {POINTS.map(([title, text]) => (
               <li key={title} className="py-4 text-[17px] leading-snug">
                 <span className="font-semibold">{title}</span>

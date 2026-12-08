@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import type { Message } from "@/data/types";
 import { cn } from "@/lib/utils";
 import { ReadAloudButton } from "@/features/voice/read-aloud";
-import { FeedbackButtons } from "./feedback-buttons";
 
 /** The words of a message, as written (markdown included), for copying. */
 export function messageText(message: Message): string {
@@ -15,7 +14,7 @@ export function messageText(message: Message): string {
 }
 
 /**
- * Under a finished message: Copy, Read aloud and Good/Bad reply (a bot's), and the time it was sent (group chats
+ * Under a finished message: Copy, Read aloud (a bot's), and the time it was sent (group chats
  * already show the time by the author's name). Shown on hover or keyboard focus, always on touch screens.
  */
 export function MessageActions({ message, isOwn, showTime }: { message: Message; isOwn: boolean; showTime: boolean }) {
@@ -25,13 +24,12 @@ export function MessageActions({ message, isOwn, showTime }: { message: Message;
   return (
     <div
       className={cn(
-        "-mt-1 flex items-center gap-1.5 text-xs text-muted-foreground opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100 has-[[data-feedback-open]]:opacity-100 motion-safe:transition-opacity",
+        "-mt-1 flex items-center gap-1.5 text-xs text-muted-foreground opacity-0 group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity",
         isOwn && "flex-row-reverse",
       )}
     >
       <CopyMessageButton text={text} />
       {message.author.type === "bot" && <ReadAloudButton id={message.id} text={text} />}
-      {message.author.type === "bot" && message.status !== "error" && <FeedbackButtons message={message} />}
       {showTime && <ClockTime iso={message.createdAt} />}
     </div>
   );

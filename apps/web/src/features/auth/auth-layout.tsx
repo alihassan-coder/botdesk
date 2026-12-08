@@ -11,7 +11,7 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
     <div className="grid min-h-svh lg:grid-cols-[1fr_minmax(0,560px)]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-neutral-950 p-12 text-white lg:flex">
         {/* The logo leads to the landing page, for anyone who wants to read about BotDesk first. */}
-        <Link href="/about" className="w-fit rounded-md">
+        <Link href="/" className="w-fit rounded-md">
           <BotdeskLockup className="text-white" />
         </Link>
 
@@ -47,7 +47,7 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
 
       <main className="flex flex-col justify-center px-6 py-12 sm:px-12">
         <div className="mx-auto w-full max-w-sm">
-          <Link href="/about" className="mb-10 block w-fit rounded-md lg:hidden">
+          <Link href="/" className="mb-10 block w-fit rounded-md lg:hidden">
             <BotdeskLockup />
           </Link>
           {children}

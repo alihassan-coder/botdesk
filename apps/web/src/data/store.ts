@@ -33,7 +33,7 @@ import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-level";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, feedbackApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
@@ -45,7 +45,7 @@ import * as mock from "./mock/fixtures";
 import type {
   AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
-  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, BotFeedback, ReplyFeedback, Webhook, WebhookList,
+  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -177,8 +177,6 @@ interface State {
   templates: TemplateList;
   /** The organization's Skills library (ADR 0025). */
   skills: SkillLibrary;
-  /** Your ratings of bots' replies, by message id (loaded per chat). */
-  feedback: Record<string, ReplyFeedback>;
   /** Each bot's webhooks (ADR 0027), by bot id, as last loaded. */
   webhooks: Record<string, WebhookList>;
   /** Settings → Computers: where the org keeps bots' files. */
@@ -249,7 +247,6 @@ function seed(): State {
     slashCommands: mock.slashCommands,
     templates: { status: "ready", items: mock.templates },
     skills: { status: "ready", items: mock.skills },
-    feedback: {},
     webhooks: {},
     storage: { status: "ready", current: mock.storage },
     fileLists: demoFileLists(),
@@ -302,7 +299,6 @@ function apiSeed(): State {
     slashCommands: [],
     templates: { status: "loading", items: [] },
     skills: { status: "loading", items: [] },
-    feedback: {},
     webhooks: {},
     storage: { status: "loading" },
     fileLists: {},
@@ -510,7 +506,6 @@ function enterOrg(org: Membership) {
     slashCommands: [],
     templates: { status: "loading", items: [] },
     skills: { status: "loading", items: [] },
-    feedback: {},
     webhooks: {},
     storage: { status: "loading" },
     fileLists: {},
@@ -2980,82 +2975,6 @@ const skillActions = {
   },
 };
 
-/* ---------- Feedback on replies ----------
- * Your thumbs up or down (and a note) on a bot's reply, shown at once and put back if the API refuses.
- * MOCK: kept in this browser only; a bot's summary counts the demo's ratings.
- */
-
-const feedbackLoadKey = (threadId: string) => `feedback:${state.org.id}:${threadId}`;
-
-function setFeedback(change: (feedback: Record<string, ReplyFeedback>) => Record<string, ReplyFeedback>) {
-  set((st) => ({ ...st, feedback: change(st.feedback) }));
-}
-
-/** Each reply's rating saves on their way, so the next waits its turn (quick clicks never cross). */
-const feedbackSaves = new Map<string, Promise<unknown>>();
-
-/** Shows `next` at once, saves it after the reply's earlier saves, and puts the rating back only if
- * nothing changed it since. A chat's ratings are read again next time it opens. */
-async function saveFeedback(message: Message, next: ReplyFeedback | undefined, save: () => Promise<unknown>): Promise<ActionResult> {
-  const before = state.feedback[message.id];
-  setFeedback((all) => (next ? { ...all, [message.id]: next } : omit(all, message.id)));
-  if (isDemoMode()) return { ok: true };
-  const saving = (feedbackSaves.get(message.id) ?? Promise.resolve()).catch(() => undefined).then(save);
-  feedbackSaves.set(message.id, saving);
-  try {
-    await saving;
-    return { ok: true };
-  } catch (error) {
-    if (state.feedback[message.id] === next) setFeedback((all) => (before ? { ...all, [message.id]: before } : omit(all, message.id)));
-    return failure(error);
-  } finally {
-    if (feedbackSaves.get(message.id) === saving) feedbackSaves.delete(message.id);
-    forgetLoad(feedbackLoadKey(message.threadId));
-  }
-}
-
-const feedbackActions = {
-  /** Your ratings in a chat (once per chat for a while: every reply's buttons ask). A reply whose rating
-   * is being saved keeps what you just chose. */
-  async loadFeedback(threadId: string): Promise<void> {
-    if (isDemoMode()) return;
-    const orgId = state.org.id;
-    const rows = await loadOnce(feedbackLoadKey(threadId), 60_000, () => feedbackApi.ofThread(orgId, threadId)).catch(() => null);
-    if (!rows || state.org.id !== orgId) return;
-    const loaded = rows.filter((r) => !feedbackSaves.has(r.messageId));
-    setFeedback((all) => ({
-      ...all,
-      ...Object.fromEntries(loaded.map((r) => [r.messageId, { messageId: r.messageId, rating: r.rating, ...(r.note ? { note: r.note } : {}) }])),
-    }));
-  },
-
-  giveFeedback(message: Message, rating: "up" | "down", note?: string): Promise<ActionResult> {
-    const given: ReplyFeedback = { messageId: message.id, rating, ...(note ? { note } : {}) };
-    return saveFeedback(message, given, () => feedbackApi.give(state.org.id, message.threadId, message.id, { rating, ...(note ? { note } : {}) }));
-  },
-
-  takeBackFeedback(message: Message): Promise<ActionResult> {
-    return saveFeedback(message, undefined, () => feedbackApi.takeBack(state.org.id, message.threadId, message.id));
-  },
-
-  /** A bot's ratings in the last 30 days, with the notes for owners and admins. */
-  async loadBotFeedback(botId: string): Promise<{ ok: true; feedback: BotFeedback } | { ok: false; error: string }> {
-    if (isDemoMode()) {
-      const rated = Object.values(state.feedback).filter((f) => state.messages.some((m) => m.id === f.messageId && m.author.type === "bot" && m.author.id === botId));
-      return { ok: true, feedback: { up: rated.filter((f) => f.rating === "up").length, down: rated.filter((f) => f.rating === "down").length, notes: [] } };
-    }
-    try {
-      return { ok: true, feedback: await feedbackApi.ofBot(state.org.id, botId) };
-    } catch (error) {
-      return failure(error);
-    }
-  },
-};
-
-function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
-  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
-}
-
 /* ---------- Webhooks (ADR 0027) ----------
  * A bot's secret URLs other apps post events to. Owners and admins change them; a URL is only in the
  * answer that made or renewed it, so the actions hand it back and nothing keeps it. MOCK: needs the API.
@@ -3211,7 +3130,6 @@ export const actions = {
   ...tracingActions,
   ...memoryKeyActions,
   ...skillActions,
-  ...feedbackActions,
   ...webhookActions,
 
   /**
@@ -4150,7 +4068,7 @@ export const useCanChangeLead = (thread: Thread) =>
 /** All threads, newest activity first. */
 export const useThreads = () => useStore(useCallback((s: State) => [...s.threads].sort(newestFirst), []));
 
-/** The thread with the most recent activity: where "/" takes you on bigger screens. */
+/** The thread with the most recent activity (home used to open it on bigger screens; unused since the home dashboard). */
 export const useLatestThreadId = () => useStore(useCallback((s: State) => [...s.threads].sort(newestFirst)[0]?.id, []));
 
 /** API only: whether this chat's messages have arrived. Undefined in the mock, which has them all. */
@@ -4288,8 +4206,6 @@ export const useTemplateList = () => useStore(useCallback((s: State) => s.templa
 export const useRoutines = () => useStore(useCallback((s: State) => s.routines, []));
 export const useSkills = () => useStore(useCallback((s: State) => s.skills, []));
 export const useBotWebhooks = (botId: string) => useStore(useCallback((s: State) => s.webhooks[botId] as WebhookList | undefined, [botId]));
-export const useReplyFeedback = (messageId: string) =>
-  useStore(useCallback((s: State) => s.feedback[messageId] as ReplyFeedback | undefined, [messageId]));
 export const useRoutine = (routineId?: string) =>
   useStore(useCallback((s: State) => s.routines.find((r) => r.id === routineId), [routineId]));
 /** API only: true while the org's routines are on their way. */

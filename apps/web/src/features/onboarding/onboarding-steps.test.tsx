@@ -178,7 +178,7 @@ describe("Step 4: connect Gmail", () => {
     await user.click(screen.getByRole("button", { name: "Continue to Gmail" }));
     await vi.waitFor(() => expect(leave).toHaveBeenCalledWith("https://accounts.example/authorize"));
     // Setup is marked done, so Google's sign-in comes back to the app, not to the setup's first step.
-    expect(readOAuthReturn()).toBe("/");
+    expect(readOAuthReturn()).toBe("/home");
   });
 
   it("says when Gmail isn't set up on this server, links the guide, and can be skipped", async () => {

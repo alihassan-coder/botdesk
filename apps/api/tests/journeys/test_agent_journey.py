@@ -136,17 +136,6 @@ async def test_another_app_starts_a_task_with_a_webhook(team: Team) -> None:
     assert answer["author"]["type"] == "bot" and answer["status"] == "complete"
 
 
-async def test_people_rate_replies_and_the_bot_keeps_count(team: Team) -> None:
-    reply = await team.say("Hello")
-    rated = await team.client.put(
-        f"{team.chat}/messages/{reply['id']}/feedback", json={"rating": "down", "note": "Too vague"}
-    )
-    assert rated.status_code == 200, rated.text
-    summary = (await team.client.get(f"{team.org}/bots/{team.bot['id']}/feedback")).json()
-    assert (summary["up"], summary["down"]) == (0, 1)
-    assert summary["notes"][0]["note"] == "Too vague"
-
-
 async def test_continue_picks_up_a_task_that_hit_its_limit(team: Team) -> None:
     patched = await team.client.patch(f"{team.org}/bots/{team.bot['id']}", json={"maxSteps": 1})
     assert patched.status_code == 200, patched.text

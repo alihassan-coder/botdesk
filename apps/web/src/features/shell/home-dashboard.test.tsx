@@ -5,7 +5,7 @@ import { renderUI } from "@/test/render";
 import { HomeDashboard } from "./home-dashboard";
 
 const push = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/home" }));
 
 describe("Home on bigger screens (demo)", () => {
   it("greets you and shows your bots, what waits for you, and links to each chat", () => {

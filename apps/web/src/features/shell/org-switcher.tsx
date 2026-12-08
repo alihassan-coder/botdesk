@@ -30,7 +30,7 @@ export function OrgSwitcher({ onNavigate }: { onNavigate?: () => void }) {
     if (orgId === org.id) return;
     void actions.switchOrg(orgId);
     onNavigate?.();
-    router.push("/");
+    router.push("/home");
   };
 
   return (

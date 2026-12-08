@@ -1,20 +1,28 @@
 import type { Mood } from "@botdesk/characters";
+import type { HandoffJob, Helper } from "./handoff-jobs";
+import { TEAM } from "./team";
 import type { Decision } from "./use-handoff-timeline";
 
 /*
  * What each bot is doing at each step of the hand-off scene (see use-handoff-timeline.ts),
- * as a face and a line of text. The text always says it, so the light is never the only sign.
+ * as a face and a line of text, for the job being played. The text always says it, so the
+ * light is never the only sign.
  */
 export interface BotState {
   mood: Mood;
   line: string;
 }
 
-export type SceneBot = "chief" | "researcher" | "sales" | "inbox";
+export interface SceneStory {
+  chief: BotState;
+  /** The three teammates in the job's order; the third is the one that asks you. */
+  mates: [BotState, BotState, BotState];
+}
 
-export function storyAt(step: number, decision: Decision): Record<SceneBot, BotState> {
-  const helper = (doing: string, done: string): BotState =>
+export function storyAt(job: HandoffJob, step: number, decision: Decision): SceneStory {
+  const helper = ({ doing, done }: Helper): BotState =>
     step >= 5 ? { mood: "done", line: done } : step >= 4 ? { mood: "working", line: doing } : { mood: "ready", line: "Ready" };
+  const [first, second, asker] = job.mates;
 
   return {
     chief:
@@ -29,24 +37,31 @@ export function storyAt(step: number, decision: Decision): Record<SceneBot, BotS
               : step >= 2
                 ? { mood: "thinking", line: "Thinking" }
                 : { mood: "ready", line: "Ready" },
-    researcher: helper("Reading about Globex", "Brief ready"),
-    sales: helper("Pulling the deal history", "Deal history ready"),
-    inbox:
+    mates: [
+      helper(first),
+      helper(second),
       decision === "approved"
-        ? { mood: "done", line: "Reply sent" }
+        ? { mood: "done", line: asker.approved }
         : decision === "denied"
-          ? { mood: "ready", line: "Kept the reply as a draft" }
+          ? { mood: "ready", line: asker.denied }
           : step >= 6
             ? { mood: "approval", line: "Needs your approval" }
             : step >= 4
-              ? { mood: "working", line: "Drafting a reply to Vicky" }
+              ? { mood: "working", line: asker.doing }
               : { mood: "ready", line: "Ready" },
+    ],
   };
 }
 
 /** What Chief says in the thread, once it has read your message. */
-export function chiefSays(decision: Decision): string {
-  if (decision === "approved") return "All done. Your notes for Thursday are in Files.";
-  if (decision === "denied") return "Okay, the reply to Vicky stays a draft. Your notes are in Files.";
-  return "On it. Three tasks.";
+export function chiefSays(job: HandoffJob, decision: Decision): string {
+  if (decision === "approved") return job.chief.approved;
+  if (decision === "denied") return job.chief.denied;
+  return job.chief.reply;
+}
+
+/** The whole story in one paragraph, for screen readers. */
+export function storySummary(job: HandoffJob): string {
+  const [a, b, c] = job.mates.map((mate) => TEAM[mate.bot].name);
+  return `You ask Chief to ${job.ask}. Chief hands three tasks to ${a}, ${b} and ${c}. Two come back done; ${c} stops to ask you before ${job.risky}.`;
 }

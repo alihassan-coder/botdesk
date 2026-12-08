@@ -63,13 +63,13 @@ describe("Who goes to /welcome", () => {
     vi.unstubAllEnvs(); // no API: the demo, where Ali owns Acme
     await actions.signIn("ali@acme.dev", "botdesk123");
     renderUI(<WelcomeScreen />);
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/home"));
   });
 
   it("sends a member who opens /welcome into the app", async () => {
     await signInAs("member");
     renderUI(<WelcomeScreen />);
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/home"));
     expect(screen.queryByText("Step 1 of 4")).not.toBeInTheDocument();
   });
 });
@@ -105,7 +105,7 @@ describe("WelcomeScreen", () => {
     await signInAs("owner");
     const { user } = renderUI(<WelcomeScreen />);
     await user.click(screen.getByRole("button", { name: "Skip setup" }));
-    expect(replace).toHaveBeenCalledWith("/");
+    expect(replace).toHaveBeenCalledWith("/home");
     expect(onboardingDone("o1")).toBe(true);
   });
 });

@@ -16,7 +16,7 @@ export function ThreadHeader({ thread, onToggleDetails }: { thread: Thread; onTo
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-3 md:px-4">
       <Button asChild variant="ghost" size="icon-sm" className="md:hidden" aria-label="Back to bots">
-        <Link href="/">
+        <Link href="/home">
           <ArrowLeft />
         </Link>
       </Button>

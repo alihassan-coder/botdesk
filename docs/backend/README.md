@@ -703,19 +703,6 @@ A bot's webhooks: secret URLs any app can post events to ([ADR 0027](../adr/0027
 
 An event works like a Gmail trigger's (`trigger_service.record`): in the bot's DM with whoever added the webhook, a system message ("Stripe payments received an event") with a `trigger-event` part, and a queued run that acts for them and **starts tainted**. `trigger_prompt` puts the body inside `<untrusted-content>` and the webhook's own instructions after it. The hooks path is exempt from the origin check (no cookie is used there). Tests: `test_webhooks.py`.
 
-### Feedback on replies
-
-A person in a chat rates a bot's reply thumbs up or down, with an optional note (`message_feedback`: one per person per reply, rating again replaces it, removed with its reply).
-
-| Method | Path | Does |
-|---|---|---|
-| PUT | `/orgs/{id}/threads/{threadId}/messages/{messageId}/feedback` | `{rating: "up" or "down", note?}`: rate a bot's reply in a chat you're in (400 for a message that isn't a bot's) |
-| DELETE | same | Take your rating back |
-| GET | `/orgs/{id}/threads/{threadId}/feedback` | Your ratings in that chat |
-| GET | `/orgs/{id}/bots/{botId}/feedback` | The bot's ratings in the last 30 days (`up`, `down`) and, for owners and admins, the latest notes with who wrote them (a note may quote a private chat) |
-
-The web shows Good reply / Bad reply under each bot reply (thumbs down asks what went wrong, optional) and the summary in the bot's details. Tests: `test_feedback.py`.
-
 ### Skills (ADR 0025)
 
 The organization's **Skills library** ([ADR 0025](../adr/0025-skills.md)): know-how in the [Agent Skills](https://agentskills.io) folder format, `SKILL.md` (YAML frontmatter `name` and `description`, then the instructions) plus reference files, kept as text in the `skills` table (`files` JSON, `SKILL.md` first; 512 KB and 100 files per skill). `bot_skills` says which bots have each one.

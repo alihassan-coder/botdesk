@@ -5,8 +5,9 @@ import { useReducedMotion } from "./use-reduced-motion";
  * The hand-off scene's clock. It plays once, in under 5 seconds, when the scene is half in
  * view and the tab is visible; then it stops and waits for you. Steps:
  *   0 your message   1 it travels to Chief   2 Chief thinks   3 Chief hands out three tasks
- *   4 the teammates work   5 two are done   6 Inbox Manager asks for your approval (the last frame)
- * With reduced motion the scene is the last frame from the start.
+ *   4 the teammates work   5 two are done   6 the third teammate asks for your approval (the last frame)
+ * With reduced motion the scene is the last frame from the start. While `paused` (the scene is
+ * changing job) the clock waits, and starts from the top once the new job is in place.
  */
 export const FINAL_STEP = 6;
 const STEPS: [ms: number, step: number][] = [
@@ -20,7 +21,7 @@ const STEPS: [ms: number, step: number][] = [
 
 export type Decision = "approved" | "denied" | null;
 
-export function useHandoffTimeline(stage: RefObject<HTMLElement | null>) {
+export function useHandoffTimeline(stage: RefObject<HTMLElement | null>, paused = false) {
   const reduced = useReducedMotion();
   const [played, setPlayed] = useState(0);
   const [decision, setDecision] = useState<Decision>(null);
@@ -29,7 +30,7 @@ export function useHandoffTimeline(stage: RefObject<HTMLElement | null>) {
 
   useEffect(() => {
     const el = stage.current;
-    if (reduced || !el) return;
+    if (reduced || paused || !el) return;
     const timers: number[] = [];
     let started = false;
     let inView = false;
@@ -61,7 +62,7 @@ export function useHandoffTimeline(stage: RefObject<HTMLElement | null>) {
       document.removeEventListener("visibilitychange", startWhenSeen);
       timers.forEach(clearTimeout);
     };
-  }, [reduced, run, stage]);
+  }, [reduced, paused, run, stage]);
 
   const replay = useCallback(() => {
     setDecision(null);

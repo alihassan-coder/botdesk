@@ -135,6 +135,27 @@ Phone apps and a web client connect to the desktop host over WebRTC (lines 510â€
 - Imports agents from Grok Bot, memories included (`README.md` 395â€“399). They target the same users we do.
 - A shared voice prompt: plain words, warm, lightly witty, no filler (`src/backend/agent/openbot-personality.ts`).
 
+## 4b. The desktop app, and where agents run (read 2026-12-08)
+
+Read from the repo's `package.json`, `electron-builder.yml`, `src/main/AGENTS.md`, `README.md` ("Linux server with no screen", "Docker") and `docs/hosted-servers.md`.
+
+**Agents don't need your computer on.** The agents run inside the OpenBot app wherever it runs:
+- On your desktop (the default). Phones, `openbot.run/app` and other desktops connect to it over WebRTC.
+- As a **self-hosted server**: the same app's Linux build, headless, on a VPS or home server (`install-server.sh` + systemd) or in Docker (`ghcr.io/nightly-labs/openbot`, seccomp profile so the Electron sandbox stays on); also AWS ECS and Umbrel.
+- As a paid **hosted server**: one sandbox (boat.dev) or pool VPS per server, billed by Stripe plan (Starter, Standard, Pro). It sleeps after about 15 minutes with no use and wakes for a client, the next routine run, or a Slack, Discord or Telegram message.
+
+**How the Electron app is built.**
+- Tooling: Bun 1.4 (installs and scripts), Node 24 to match Electron's, `electron-vite` (Vite builds for main, preload and renderer), `electron-builder` (installers), `@electron/fuses`, Biome, TypeScript, Vitest, Storybook, Playwright.
+- `src/main`: the main process. Windows, lifecycle, tray, notifications, the `openbot://` link scheme, auto-update, and the trust boundary. IPC endpoints are declared in `packages/contracts` and handled one file per domain in `src/main/ipc/`; every message is checked for its sender, then decoded and validated.
+- `src/preload`: the bridge to the UI (context isolation), with a decoder for every message type.
+- `src/renderer`: the UI in SolidJS 2, Tailwind 4, Kobalte and Lucide; several windows (main, a browser window, a picture-in-picture browser, server setup, team WebRTC).
+- `src/backend`: the agent side: an ACP client that drives coding CLIs (Claude Code through `@anthropic-ai/claude-agent-sdk`, Codex, Gemini, Cursor, Cline, Copilot, Kimi, Devin and more), agent store, memory, routines, tasks, threads. Helper processes (agent database, process launcher, voice) run outside the asar archive.
+- Inside: MCP SDK, `node-pty` + xterm (terminals), `koffi` (native OS calls), `node-datachannel` (WebRTC), `electron-updater`, Effect, Zod, pino, `p-queue`, email (`imapflow`, `nodemailer`), the 1Password SDK, QuickJS, local voice models (sherpa-onnx, Whisper, Parakeet), and a `cua-driver` binary for computer use.
+- Packaging: asar with fuses (no run-as-node, cookie encryption, asar integrity, load only from asar). macOS dmg + zip, notarized, hardened runtime, permission texts for microphone, screen capture, automation and calendars. Windows NSIS x64, code-signed by their company. Linux AppImage with an AppArmor profile. Updates from GitHub Releases through `electron-updater`.
+- Development: `bun run dev` starts the account API (a Cloudflare Worker, locally), a Signal service and the Electron client with hot reload, on a profile per git worktree, seeded with demo data.
+
+**For BotDesk's desktop app.** The parts worth copying are the standard MIT tools and habits: `electron-builder`, `electron-updater`, fuses, a preload bridge with checked messages. Our bots run on the server, so the desktop app only needs to show the same web app; it never has to host agents.
+
 ## 5. Ideas for BotDesk, in our own style
 
 ### Characters

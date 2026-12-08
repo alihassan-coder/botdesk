@@ -4,39 +4,49 @@ import { useEffect, useRef } from "react";
 import type { CharacterHandle, LookTarget } from "@botdesk/characters";
 import { RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { chiefSays, storyAt } from "./handoff-story";
+import { flyDot } from "./fly-dot";
+import { JOBS } from "./handoff-jobs";
+import { chiefSays, storyAt, storySummary } from "./handoff-story";
+import { JobPicker } from "./job-picker";
 import { SceneApprovalCard } from "./scene-approval-card";
 import { SceneBot } from "./scene-bot";
+import { SceneMessage } from "./scene-message";
 import { TEAM } from "./team";
+import { useHandoffJob } from "./use-handoff-job";
 import { FINAL_STEP, useHandoffTimeline, type Decision } from "./use-handoff-timeline";
+import { useReducedMotion } from "./use-reduced-motion";
 import { TEAMMATES, useSceneWires, type WireId } from "./use-scene-wires";
 
-const WIRES: WireId[] = ["ask", "researcher", "sales", "inbox", "card"];
+const WIRES: WireId[] = ["ask", ...TEAMMATES, "card"];
 /** The step each line draws at, and how long after it (the three hand-offs, 120ms apart). */
 const WIRE_AT: Record<WireId, [step: number, delay: number]> = {
   ask: [1, 0],
-  researcher: [3, 0],
-  sales: [3, 120],
-  inbox: [3, 240],
+  first: [3, 0],
+  second: [3, 120],
+  third: [3, 240],
   card: [FINAL_STEP, 0],
 };
 const MATE_ROW = "pl-[68px] @min-[760px]/scene:pl-0";
 
 /**
  * The landing page's one motion moment: one ask becomes many. Your message reaches Chief,
- * Chief hands three tasks out, two come back done, and Inbox Manager stops to ask you before
- * it sends an email. The Approve button is real. Replay runs it again.
+ * Chief hands three tasks out, two come back done, and the third teammate stops to ask you
+ * before its risky step. The Approve button is real. Replay runs it again, and the visitor
+ * can pick another job for the team to play.
  */
 export function HandoffScene({ className }: { className?: string }) {
   const stage = useRef<HTMLDivElement>(null);
-  const { step, decision, decide, replay, reduced } = useHandoffTimeline(stage);
-  const wires = useSceneWires(stage);
-  const story = storyAt(step, decision);
+  const reduced = useReducedMotion();
+  const { chosen, shown: job, leaving, swapped, choose } = useHandoffJob(reduced);
+  const { step, decision, decide, replay } = useHandoffTimeline(stage, leaving);
+  const wires = useSceneWires(stage, job.id);
+  const story = storyAt(job, step, decision);
 
   const chief = useRef<CharacterHandle>(null);
-  const researcher = useRef<CharacterHandle>(null);
-  const sales = useRef<CharacterHandle>(null);
-  const inbox = useRef<CharacterHandle>(null);
+  const first = useRef<CharacterHandle>(null);
+  const second = useRef<CharacterHandle>(null);
+  const third = useRef<CharacterHandle>(null);
+  const mates = [first, second, third];
   const paths = useRef<Partial<Record<WireId, SVGPathElement | null>>>({});
   const dots = useRef<Partial<Record<WireId, SVGGElement | null>>>({});
   /** Where each task dot is now (stage pixels), so the bots can watch it travel. */
@@ -50,7 +60,7 @@ export function HandoffScene({ className }: { className?: string }) {
     for (const id of WIRES) {
       const [at, delay] = WIRE_AT[id];
       if (at !== step) continue;
-      const cancel = fly(paths.current[id], dots.current[id], delay, (point) => (dotAt.current[id] = point));
+      const cancel = flyDot(paths.current[id], dots.current[id], delay, (point) => (dotAt.current[id] = point));
       flights.current.add(cancel);
     }
   }, [step, reduced]);
@@ -59,6 +69,12 @@ export function HandoffScene({ className }: { className?: string }) {
     const inFlight = flights.current;
     return () => inFlight.forEach((cancel) => cancel());
   }, []);
+
+  /** Stops dots still travelling and reactions still to come, before the scene starts again. */
+  function land() {
+    flights.current.forEach((cancel) => cancel());
+    flights.current.clear();
+  }
 
   // Who looks at what: the dot coming their way, then the card that needs you.
   useEffect(() => {
@@ -73,18 +89,18 @@ export function HandoffScene({ className }: { className?: string }) {
       return s && p ? { x: s.left + p.x, y: s.top + p.y } : { x: 0, y: 0 };
     };
     const look = (who: React.RefObject<CharacterHandle | null>, target: LookTarget) => who.current?.lookAt(target);
-    const mates = [researcher, sales, inbox];
+    const team = [first, second, third];
 
-    if (decision || step === 0) [chief, ...mates].forEach((who) => look(who, null));
+    if (decision || step === 0) [chief, ...team].forEach((who) => look(who, null));
     else if (step === 1) {
       look(chief, dot("ask"));
-      mates.forEach((who) => look(who, part("chief")));
+      team.forEach((who) => look(who, part("chief")));
     } else if (step === 2) look(chief, null);
-    else if (step === 3) TEAMMATES.forEach((id, i) => look(mates[i], dot(id)));
-    else if (step === 4) mates.forEach((who) => look(who, null));
+    else if (step === 3) TEAMMATES.forEach((id, i) => look(team[i], dot(id)));
+    else if (step === 4) team.forEach((who) => look(who, null));
     else if (step === FINAL_STEP) {
-      [chief, researcher, sales].forEach((who) => look(who, part("card")));
-      look(inbox, null);
+      [chief, first, second].forEach((who) => look(who, part("card")));
+      look(third, null);
     }
   }, [step, decision]);
 
@@ -95,8 +111,8 @@ export function HandoffScene({ className }: { className?: string }) {
 
   function onDecide(next: Exclude<Decision, null>) {
     decide(next);
-    if (next === "denied") return inbox.current?.react("nod");
-    [inbox, chief, researcher, sales].forEach((who, i) => {
+    if (next === "denied") return third.current?.react("nod");
+    [third, chief, first, second].forEach((who, i) => {
       const timer = window.setTimeout(() => who.current?.react("happy"), i * 140);
       flights.current.add(() => clearTimeout(timer));
     });
@@ -108,6 +124,7 @@ export function HandoffScene({ className }: { className?: string }) {
   const refocus = useRef(false);
   function onReplay() {
     refocus.current = true;
+    land();
     replay();
   }
   useEffect(() => {
@@ -116,6 +133,15 @@ export function HandoffScene({ className }: { className?: string }) {
     const approve = region.current?.querySelector<HTMLElement>('[data-anchor="card"]:not([inert]) button');
     (approve ?? region.current)?.focus();
   }, [decision, step]);
+
+  // Another job: the scene goes back to the start at once and plays it once the new job is in
+  // place. Focus stays on the job you picked.
+  function onChoose(id: string) {
+    if (id === chosen.id) return;
+    land();
+    replay();
+    choose(id);
+  }
 
   const tracking = step === 0 || decision !== null;
   const done = step === FINAL_STEP;
@@ -131,9 +157,10 @@ export function HandoffScene({ className }: { className?: string }) {
         className,
       )}
     >
-      <p className="sr-only">
-        You ask Chief to get you ready for Thursday&apos;s Globex meeting. Chief hands three tasks to Researcher, Sales Outbound and
-        Inbox Manager. Two come back done; Inbox Manager stops to ask you before it sends an email.
+      <JobPicker jobs={JOBS} value={chosen.id} onChange={onChoose} className="mb-8 lg:mb-10" />
+      {/* Read when the job changes, so a screen reader hears the new story. */}
+      <p className="sr-only" aria-live="polite">
+        {storySummary(job)}
       </p>
       <div ref={stage} className="@container/scene relative">
         <svg aria-hidden className="pointer-events-none absolute top-0 left-0 overflow-visible" width={wires?.width ?? 0} height={wires?.height ?? 0}>
@@ -171,12 +198,7 @@ export function HandoffScene({ className }: { className?: string }) {
 
         <div className="relative mx-auto grid max-w-[560px] gap-y-8 @min-[760px]/scene:max-w-none @min-[760px]/scene:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)_minmax(0,1.2fr)] @min-[760px]/scene:items-center @min-[760px]/scene:gap-x-16">
           <div className="flex flex-col gap-8 @min-[760px]/scene:gap-10">
-            <div className="ml-auto max-w-[85%] @min-[760px]/scene:mx-0 @min-[760px]/scene:max-w-none">
-              <p className="mb-1.5 text-right text-sm font-medium text-(--site-muted) @min-[760px]/scene:text-left">You</p>
-              <p data-anchor="msg" className="rounded-2xl bg-foreground px-4 py-2.5 font-sans text-[15px] leading-snug text-background">
-                Get me ready for Thursday&apos;s Globex meeting.
-              </p>
-            </div>
+            <SceneMessage job={job} leaving={leaving} />
             <SceneBot
               id="chief"
               bot={TEAM.chief}
@@ -190,20 +212,23 @@ export function HandoffScene({ className }: { className?: string }) {
                 data-shown={step >= 3 || undefined}
                 className="scene-arrive mt-3 w-fit max-w-[260px] rounded-2xl bg-muted px-3.5 py-2 text-left font-sans text-sm leading-snug text-foreground @min-[760px]/scene:mx-auto"
               >
-                {chiefSays(decision)}
+                {chiefSays(job, decision)}
               </p>
             </SceneBot>
           </div>
 
           <div className={cn("flex flex-col gap-5 @min-[760px]/scene:gap-7", MATE_ROW)}>
-            {TEAMMATES.map((id) => (
+            {TEAMMATES.map((id, i) => (
               <SceneBot
                 key={id}
                 id={id}
-                bot={TEAM[id]}
-                state={story[id]}
-                track={tracking || (id === "inbox" && done)}
-                handle={{ researcher, sales, inbox }[id]}
+                bot={TEAM[job.mates[i].bot]}
+                state={story.mates[i]}
+                track={tracking || (id === "third" && done)}
+                handle={mates[i]}
+                // Another bot takes this place in the job just picked.
+                leaving={leaving && chosen.mates[i].bot !== job.mates[i].bot}
+                enter={swapped}
                 // As wide as its words, so the line to the approval card starts where they end.
                 className="w-fit"
                 characterClassName="w-11 @min-[760px]/scene:w-16"
@@ -212,7 +237,7 @@ export function HandoffScene({ className }: { className?: string }) {
           </div>
 
           <div className={cn("@min-[760px]/scene:self-end", MATE_ROW)}>
-            <SceneApprovalCard shown={done} decision={decision} onDecide={onDecide} decisionRef={decisionLine} />
+            <SceneApprovalCard job={job} shown={done} decision={decision} onDecide={onDecide} decisionRef={decisionLine} />
           </div>
         </div>
       </div>
@@ -230,33 +255,4 @@ export function HandoffScene({ className }: { className?: string }) {
       </div>
     </div>
   );
-}
-
-/** Moves a dot along a line in 600ms, easing out like the line's own drawing. Returns a cancel. */
-function fly(
-  path: SVGPathElement | null | undefined,
-  dot: SVGGElement | null | undefined,
-  delay: number,
-  onMove: (point: { x: number; y: number }) => void,
-): () => void {
-  if (!path || !dot || typeof path.getTotalLength !== "function" || typeof requestAnimationFrame !== "function") return () => {};
-  const length = path.getTotalLength();
-  let frame = 0;
-  const timer = window.setTimeout(() => {
-    const start = performance.now();
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / 600);
-      const { x, y } = path.getPointAtLength(length * (1 - (1 - p) ** 4));
-      dot.setAttribute("transform", `translate(${x} ${y})`);
-      dot.setAttribute("opacity", p < 1 ? "1" : "0");
-      onMove({ x, y });
-      if (p < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-  }, delay);
-  return () => {
-    clearTimeout(timer);
-    cancelAnimationFrame(frame);
-    dot.setAttribute("opacity", "0");
-  };
 }

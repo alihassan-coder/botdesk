@@ -21,7 +21,7 @@ export function LeaveGroupButton({ thread }: { thread: Thread }) {
     const result = await actions.leaveGroup(thread.id);
     if (!result.ok) return void toast.error(result.error);
     toast.success(`You left ${thread.title}`);
-    router.push("/");
+    router.push("/home");
   };
 
   return (

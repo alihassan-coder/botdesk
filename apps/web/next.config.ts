@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@botdesk/characters"],
   cacheComponents: true,
   partialPrefetching: true,
+  // The landing page lived at /about until it moved to /; old links still find it.
+  async redirects() {
+    return [{ source: "/about", destination: "/", permanent: true }];
+  },
   turbopack: {
     rules: {
       "*.css": {

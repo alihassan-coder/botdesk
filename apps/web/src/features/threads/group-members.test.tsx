@@ -87,7 +87,7 @@ describe("GroupMembers", () => {
     await user.click(screen.getByRole("button", { name: "Leave group" }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Leave" }));
     expect(getStoreSnapshot().threads.some((t) => t.id === "t_launch")).toBe(false);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith("/home");
   });
 
   it("leaving as the last person says the group is deleted", async () => {

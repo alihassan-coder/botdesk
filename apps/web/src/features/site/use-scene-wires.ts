@@ -5,8 +5,10 @@ import { useEffect, useState, type RefObject } from "react";
  * out with plain CSS (a row of three columns when wide, a tree from top to bottom when narrow)
  * and the lines still meet their ends. Coordinates are pixels inside the stage.
  */
-export type WireId = "ask" | "researcher" | "sales" | "inbox" | "card";
-export const TEAMMATES = ["researcher", "sales", "inbox"] as const;
+/** The teammates' places, whoever is in them for the job; the third one asks for approval. */
+export const TEAMMATES = ["first", "second", "third"] as const;
+export type Teammate = (typeof TEAMMATES)[number];
+export type WireId = "ask" | Teammate | "card";
 
 /** The stage width where the scene turns from a tree into columns. Matches `@min-[760px]/scene`. */
 export const WIDE_SCENE = 760;
@@ -59,10 +61,10 @@ function measure(stage: HTMLElement): SceneWires | null {
   const msg = box('[data-anchor="msg"]');
   const chief = box('[data-anchor="chief"]');
   const card = box('[data-anchor="card"]');
-  const inboxRow = box('[data-row="inbox"]');
+  const askerRow = box('[data-row="third"]');
   const mates = TEAMMATES.map((id) => box(`[data-anchor="${id}"]`));
-  if (!msg || !chief || !card || !inboxRow || mates.some((m) => !m)) return null;
-  const [researcher, sales, inbox] = mates as Box[];
+  if (!msg || !chief || !card || !askerRow || mates.some((m) => !m)) return null;
+  const [first, second, third] = mates as Box[];
   const gap = 6;
 
   const wide = stage.clientWidth >= WIDE_SCENE;
@@ -74,17 +76,18 @@ function measure(stage: HTMLElement): SceneWires | null {
     paths: {
       // Narrow, your message sits to the right of Chief: the line leaves from its left side.
       ask: wide ? down(msg.cx, msg.b + gap, chief.cx, chief.t - gap) : down(msg.l + 20, msg.b + gap, chief.cx, chief.t - gap),
-      researcher: toMate(researcher),
-      sales: toMate(sales),
-      inbox: toMate(inbox),
+      first: toMate(first),
+      second: toMate(second),
+      third: toMate(third),
       card: wide
-        ? across(inboxRow.r + gap, inbox.cy, card.l - gap, card.cy)
-        : `M${n(inbox.cx)} ${n(inbox.b + gap)}V${n(card.t - gap)}`,
+        ? across(askerRow.r + gap, third.cy, card.l - gap, card.cy)
+        : `M${n(third.cx)} ${n(third.b + gap)}V${n(card.t - gap)}`,
     },
   };
 }
 
-export function useSceneWires(stage: RefObject<HTMLElement | null>): SceneWires | null {
+/** `layout` names what is on stage (the job): when it changes, the new parts are measured and watched. */
+export function useSceneWires(stage: RefObject<HTMLElement | null>, layout?: string): SceneWires | null {
   const [wires, setWires] = useState<SceneWires | null>(null);
 
   useEffect(() => {
@@ -108,7 +111,7 @@ export function useSceneWires(stage: RefObject<HTMLElement | null>): SceneWires 
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, [stage]);
+  }, [stage, layout]);
 
   return wires;
 }

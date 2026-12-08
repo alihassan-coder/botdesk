@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { LandingPage } from "@/features/site/landing-page";
+import { SignedInRedirect } from "@/features/site/signed-in-redirect";
 
 const description =
   "Give a job to your own team of AI bots. They divide the work, use your apps, and ask you before anything risky. Free and open source.";
@@ -11,14 +12,15 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: "botdesk: your mind, multiplied", description },
 };
 
-/* The browser's own bar takes the colour of the field the page opens on. */
-export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#3b30ff" },
-    { media: "(prefers-color-scheme: dark)", color: "#1a1673" },
-  ],
-};
+/* The browser's own bar takes the colour of the field the page opens on: the same bright blue in light and dark. */
+export const viewport: Viewport = { themeColor: "#3b30ff" };
 
+/** `/`: the landing page. Someone signed in on this device (not a guest) goes on to the app at /home. */
 export default function Page() {
-  return <LandingPage />;
+  return (
+    <>
+      <SignedInRedirect />
+      <LandingPage />
+    </>
+  );
 }

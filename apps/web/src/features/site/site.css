@@ -1,7 +1,8 @@
 /*
  * The landing page's own look, scoped to `.site` so nothing leaks into the app.
  * Light: a white page that opens and closes on an Ultramarine field.
- * Dark: a Night page whose fields turn deep ultramarine, so it reads as designed, not inverted.
+ * Dark: a Night page that opens and closes on the same bright Ultramarine field (the owner's call:
+ * the brand colour stays the brand colour in both themes).
  * One band ("While you're away") is night in both themes, because there dark means night.
  */
 
@@ -40,9 +41,6 @@
   --site-muted: #a4a3c4;
   --site-line: rgb(236 235 255 / 0.1);
   --site-sunken: #10102a;
-  --site-field: #1a1673;
-  --site-field-muted: #cbc8ff;
-  --site-field-line: rgb(255 255 255 / 0.22);
   --site-panel: #0b0b18;
   --site-accent: #8f88ff;
   --site-accent-ink: #0b0b18;
@@ -183,6 +181,52 @@
   scale: 0.96;
 }
 
+/* A link whose underline draws in from the left on hover, and back out when the pointer leaves. */
+.site-underline {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 calc(50% + 0.75em);
+  background-size: 0% 1px;
+  transition-property: background-size, color;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (hover: hover) {
+  .site-underline:hover {
+    background-size: 100% 1px;
+  }
+}
+.site-underline:focus-visible {
+  background-size: 100% 1px;
+}
+
+/* ---------- the apps hub: the picked app's wire draws out from Chief ---------- */
+
+@keyframes hub-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes hub-arrive {
+  from {
+    opacity: 0;
+  }
+}
+.hub-wire {
+  fill: none;
+  stroke: var(--site-wire-live);
+  stroke-width: 0.45;
+  stroke-linecap: round;
+  stroke-dasharray: 1 2; /* as .scene-wire: no stray cap at the far end while it draws */
+  animation: hub-draw 450ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.hub-wire-end {
+  animation: hub-arrive 200ms cubic-bezier(0.23, 1, 0.32, 1) 350ms both;
+}
+
 /* ---------- the hand-off scene ---------- */
 
 .scene-wire {
@@ -190,7 +234,9 @@
   stroke: var(--site-wire);
   stroke-width: 1.5;
   stroke-linecap: round;
-  stroke-dasharray: 1;
+  /* A gap twice the line's length: with a gap of one, an undrawn line still showed the round cap
+     of the next dash, a faint dot at its far end. */
+  stroke-dasharray: 1 2;
   stroke-dashoffset: 1;
   transition: stroke-dashoffset 600ms cubic-bezier(0.23, 1, 0.32, 1);
 }
@@ -232,6 +278,13 @@
   .scene-wire,
   .scene-arrive {
     transition: none;
+  }
+  .site-underline {
+    transition-property: color;
+  }
+  .hub-wire,
+  .hub-wire-end {
+    animation: none;
   }
   .scene-swap {
     animation: none;

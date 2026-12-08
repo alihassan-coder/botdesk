@@ -28,9 +28,11 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/
 COPY apps/api/package.json apps/api/
 COPY packages/plugin-sdk/package.json packages/plugin-sdk/
+COPY packages/characters/package.json packages/characters/
 COPY plugins/demo/package.json plugins/demo/
 RUN pnpm install --frozen-lockfile --filter "@botdesk/web..."
 
+COPY packages/characters packages/characters
 COPY apps/web apps/web
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000

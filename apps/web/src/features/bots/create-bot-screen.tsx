@@ -76,7 +76,7 @@ export function CreateBotScreen() {
                 {templates.map((t) => (
                   <button key={t.id} type="button" onClick={() => setBot({ ...bot, ...fromTemplate(t, defaultLevel) })}
                     className="flex shrink-0 items-center gap-2 rounded-full border py-1 pr-3 pl-1 text-sm hover:bg-muted">
-                    <BotAvatar name={t.name} color={t.avatarColor} size="sm" className="[&>span]:rounded-full" /> {t.name}
+                    <BotAvatar name={t.name} color={t.avatarColor} size="sm" /> {t.name}
                   </button>
                 ))}
               </div>

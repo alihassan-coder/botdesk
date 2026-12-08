@@ -160,7 +160,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Type check and lint
-        run: pnpm exec turbo run typecheck lint --filter=@botdesk/web
+        run: pnpm exec turbo run typecheck lint --filter=@botdesk/web --filter=@botdesk/characters
 
   web-tests:
     name: Web tests
@@ -181,7 +181,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test
-        run: pnpm --filter @botdesk/web test
+        run: pnpm --filter @botdesk/characters --filter @botdesk/web test
 
   # Self-hosting (docs/self-hosting): build both images, start deploy/docker-compose.yml, and check
   # that migrations ran, the API answers and can use the database, and the web app serves pages.

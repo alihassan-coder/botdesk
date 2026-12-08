@@ -69,7 +69,7 @@ function GroupAvatar({ thread }: { thread: Thread }) {
     <span className="relative size-9 shrink-0 group-data-[collapsible=icon]:size-8">
       {first && <BotAvatar name={first.name} color={first.avatarColor} size="sm" className="absolute top-0 left-0" />}
       {second && (
-        <BotAvatar name={second.name} color={second.avatarColor} size="sm" className="absolute right-0 bottom-0 rounded-md ring-2 ring-sidebar" />
+        <BotAvatar name={second.name} color={second.avatarColor} size="sm" className="absolute right-0 bottom-0 bot-cutout [--cutout:var(--sidebar)]" />
       )}
     </span>
   );

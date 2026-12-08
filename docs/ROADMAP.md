@@ -135,6 +135,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 ### Self-hosting
 - [x] Job queue and a separate worker process ([ADR 0005](adr/0005-job-queue-and-scaling.md), [ADR 0013](adr/0013-the-job-queue-lands.md)); approvals expire on a timer
 - [x] `deploy/docker-compose.yml` for one-command self-hosting ([docs/self-hosting](self-hosting/README.md), checked by the CI smoke test)
+- [x] A free public server at botdesk-app.vercel.app (Vercel Services, with the worker as a Daemon), with Terms and Privacy pages ([ADR 0032](adr/0032-public-server-on-vercel.md))
 - [x] Sign-ups: open, invite-only or closed (`SIGNUP_MODE`); signing up from an invite link joins that organization
 - [ ] Row-level security in Postgres, before one install serves teams that don't trust each other
 - [x] Rate limits on sign-in, sign-up, forgot password and reset password (in-process; per address, and per email for sign-in and forgot password)
@@ -179,4 +180,6 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Visible plans, a self-check before the final answer, and long runs compacted as they go
 - [x] ~~Feedback on replies (thumbs up or down, with a note), counted in the bot's details~~: removed at the owner's request on 2026-12-08 (web, API and the `message_feedback` table)
 - [x] Webhook triggers: a bot's secret URL any app can post events to, each starting a task (ADR 0027)
-- [ ] Desktop app, then mobile
+- [x] Desktop app (Electron, `apps/desktop`): a window onto your BotDesk server, with approval notifications, the waiting count, a tray icon, start at login and a BotDesk-branded Windows installer, built and checked on Windows; the workflow that builds the macOS and Linux installers and publishes a GitHub Release on a `desktop-v*` tag ([ADR 0031](adr/0031-desktop-app.md), [releases and signing](desktop/signing-and-releases.md))
+- [ ] Desktop: the first tagged release (the first run of the macOS and Linux builds), code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
+- [ ] Mobile app

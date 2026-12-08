@@ -1,0 +1,38 @@
+{
+  "name": "@botdesk/desktop",
+  "productName": "BotDesk",
+  "desktopName": "botdesk.desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The BotDesk desktop app: a window onto your BotDesk server, with approval notifications, the waiting count and a tray icon.",
+  "license": "MIT",
+  "author": {
+    "name": "BotDesk contributors",
+    "email": "alihassan.coder@gmail.com"
+  },
+  "homepage": "https://github.com/alihassan-coder/botdesk",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alihassan-coder/botdesk.git",
+    "directory": "apps/desktop"
+  },
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-static.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "start": "pnpm run build && electron .",
+    "dist": "pnpm run build && electron-builder --config electron-builder.config.cjs --publish never",
+    "icons": "node scripts/make-icons.mjs",
+    "test": "pnpm run build && playwright test"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0",
+    "@types/node": "^22",
+    "electron": "45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5"
+  }
+}

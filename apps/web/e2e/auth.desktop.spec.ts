@@ -100,6 +100,7 @@ test("a guest explores the demo, stays a guest on reload, and leaves to create a
 
   await banner.getByRole("button", { name: "Create an account" }).click();
   await expect(page).toHaveURL(/\/sign-up$/);
+  // Signed out, the home page is the landing page.
   await page.goto("/");
-  await expect(page).toHaveURL(/\/sign-in/);
+  await expect(page).toHaveURL(/\/about$/);
 });

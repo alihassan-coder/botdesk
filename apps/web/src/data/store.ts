@@ -715,6 +715,15 @@ const authActions = {
     startGuestSession();
   },
 
+  /**
+   * "Try the demo" on the landing page, which anyone can open: someone already signed in on
+   * this device goes back to their own team; everyone else explores the demo as a guest.
+   */
+  async openDemo(): Promise<void> {
+    if (state.authStatus === "unknown") await authActions.restoreSession();
+    if (state.authStatus !== "signed-in") startGuestSession();
+  },
+
   async signIn(email: string, password: string): Promise<ActionResult> {
     if (state.guest) leaveGuestMode();
     if (isDemoMode()) return mockAuth.signIn(email, password);

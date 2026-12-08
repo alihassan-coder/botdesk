@@ -1,0 +1,239 @@
+/*
+ * The landing page's own look, scoped to `.site` so nothing leaks into the app.
+ * Light: a white page that opens and closes on an Ultramarine field.
+ * Dark: a Night page whose fields turn deep ultramarine, so it reads as designed, not inverted.
+ * One band ("While you're away") is night in both themes, because there dark means night.
+ */
+
+.site {
+  --site-ground: #ffffff;
+  --site-ink: #0e0e14;
+  --site-muted: #57566d;
+  --site-line: rgb(14 14 20 / 0.09);
+  --site-sunken: #f6f6fb;
+  --site-field: #3b30ff;
+  --site-field-ink: #ffffff;
+  --site-field-muted: #dcdaff;
+  --site-field-line: rgb(255 255 255 / 0.28);
+  --site-panel: #ffffff;
+  --site-accent: #3b30ff;
+  --site-accent-ink: #ffffff;
+  --site-focus: #3b30ff;
+  --site-online: #2fcb7a;
+  --site-wire: rgb(59 48 255 / 0.32);
+  --site-wire-live: #3b30ff;
+
+  /* Pin the logo's light to the brand, whatever accent someone picked in the app. */
+  --brand: #3b30ff;
+  --ring: #3b30ff;
+
+  font-family: var(--font-outfit), var(--font-geist-sans), system-ui, sans-serif;
+  background: var(--site-ground);
+  color: var(--site-ink);
+  caret-color: var(--site-accent);
+  -webkit-font-smoothing: antialiased;
+}
+
+.dark .site {
+  --site-ground: #0b0b18;
+  --site-ink: #ecebff;
+  --site-muted: #a4a3c4;
+  --site-line: rgb(236 235 255 / 0.1);
+  --site-sunken: #10102a;
+  --site-field: #1a1673;
+  --site-field-muted: #cbc8ff;
+  --site-field-line: rgb(255 255 255 / 0.22);
+  --site-panel: #0b0b18;
+  --site-accent: #8f88ff;
+  --site-accent-ink: #0b0b18;
+  --site-focus: #8f88ff;
+  --site-wire: rgb(143 136 255 / 0.34);
+  --site-wire-live: #8f88ff;
+  --brand: #8f88ff;
+  --ring: #8f88ff;
+
+  /* The app's dark surfaces are neutral grey; here they lean towards Night. */
+  --background: #0b0b18;
+  --card: #13132a;
+  --popover: #13132a;
+  --muted: #1c1c38;
+  --secondary: #1c1c38;
+  --accent: #1c1c38;
+  --muted-foreground: #a4a3c4;
+  --border: rgb(236 235 255 / 0.1);
+  --input: rgb(236 235 255 / 0.14);
+}
+
+/* The fields (hero and closing): white type, white focus, white selection. */
+.site-field {
+  background: var(--site-field);
+  color: var(--site-field-ink);
+  --site-focus: #ffffff;
+}
+.site-field ::selection {
+  background: #ffffff;
+  color: #3b30ff;
+}
+
+/* A product panel set on a field: back to the page's own focus and selection colours. */
+.site-field .site-panel {
+  --site-focus: var(--site-accent);
+}
+.site-field .site-panel ::selection {
+  background: #3b30ff;
+  color: #ffffff;
+}
+.dark .site-field .site-panel ::selection {
+  background: #8f88ff;
+  color: #0b0b18;
+}
+
+/* The night band: dark in both themes. `dark` on the band gives its product UI the dark tokens. */
+.site .site-night {
+  --site-ground: #0b0b18;
+  --site-ink: #ecebff;
+  --site-muted: #a4a3c4;
+  --site-line: rgb(236 235 255 / 0.1);
+  --site-focus: #8f88ff;
+  --site-accent: #8f88ff;
+  --brand: #8f88ff;
+  --background: #0b0b18;
+  --foreground: #ecebff;
+  --card: #13132a;
+  --card-foreground: #ecebff;
+  --muted: #1c1c38;
+  --muted-foreground: #a4a3c4;
+  --border: rgb(236 235 255 / 0.1);
+  --success: #2fcb7a;
+  --bot-light-ready: #2fcb7a;
+  --bot-light-working: #f5a524;
+  --bot-light-approval: #8f88ff;
+  --bot-light-attention: #ff6467;
+  background: var(--site-ground);
+  color: var(--site-ink);
+}
+.dark .site .site-night {
+  --site-ground: #06060f;
+}
+
+/* Browser details carry the brand too. */
+.site ::selection {
+  background: #3b30ff;
+  color: #ffffff;
+}
+.dark .site ::selection,
+.site .site-night ::selection {
+  background: #8f88ff;
+  color: #0b0b18;
+}
+.site :where(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--site-focus);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+.site a {
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+}
+
+/* Type: Outfit, set tight like the wordmark. */
+.site-display {
+  font-weight: 800;
+  font-size: clamp(3rem, 1.4rem + 5.4vw, 6rem);
+  line-height: 0.96;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+.site-heading {
+  font-weight: 800;
+  font-size: clamp(2.25rem, 1.45rem + 2.6vw, 3.75rem);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.site-lead {
+  font-size: 1.25rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.site-body {
+  font-size: 1.125rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* The full stop that is the logo's online light. The real "." stays for screen readers. */
+.site-stop {
+  display: inline-block;
+  width: 0.19em;
+  height: 0.19em;
+  margin-left: 0.05em;
+  border-radius: 9999px;
+  background: var(--site-online);
+  vertical-align: baseline;
+}
+
+/* Buttons pressed: a short scale, never on disabled ones. */
+.site-press {
+  transition-property: scale, background-color, color, border-color;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.site-press:not(:disabled):active {
+  scale: 0.96;
+}
+
+/* ---------- the hand-off scene ---------- */
+
+.scene-wire {
+  fill: none;
+  stroke: var(--site-wire);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 600ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.scene-wire[data-on] {
+  stroke-dashoffset: 0;
+}
+.scene-dot {
+  fill: var(--site-wire-live);
+}
+.scene-dot-halo {
+  fill: var(--site-wire-live);
+  opacity: 0.2;
+}
+
+/* Things that arrive during the scene: Chief's reply and the approval card. */
+.scene-arrive {
+  transition-property: opacity, translate;
+  transition-duration: 300ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.scene-arrive:not([data-shown]) {
+  opacity: 0;
+  translate: 0 8px;
+}
+
+/* A status line that changes: a quick cross-fade so the change is seen, never a jump. */
+@keyframes scene-swap {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+.scene-swap {
+  animation: scene-swap 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* Reduced motion: the scene shows its frames without travel. The press scale stays: it is feedback. */
+@media (prefers-reduced-motion: reduce) {
+  .scene-wire,
+  .scene-arrive {
+    transition: none;
+  }
+  .scene-swap {
+    animation: none;
+  }
+}

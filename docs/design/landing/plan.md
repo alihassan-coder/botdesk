@@ -1,6 +1,6 @@
 # Landing page plan
 
-A plan for the owner to approve. Nothing is built yet. The bot character is still being designed ([avatars/](../avatars/)), so this plan leaves room for it without assuming its shape.
+**Built on 2026-12-08** in `apps/web/src/features/site/`, at `/about`. This is the plan it was built from; the owner's decisions just below changed parts of it, and where they differ, those decisions and the page win.
 
 **Owner decisions, 2026-12-08** (these win over the plan below): the page lives inside `apps/web` at `/about`, not in a new `apps/site`, and signed-out visitors to `/` land there; it follows the app's light and dark themes; the characters are chosen ([avatars/](../avatars/README.md)) and may be large and animated; the main button is *Try the demo* (the app's guest demo), with *Get started* beside it; no star count yet.
 

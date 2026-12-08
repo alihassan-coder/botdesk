@@ -15,6 +15,7 @@ When you finish something, tick it here in the same pull request.
 - [x] Product spec, vision and research ([product/spec.md](product/spec.md), [research/](research/))
 - [x] Glossary of terms used in code and UI ([GLOSSARY.md](../GLOSSARY.md))
 - [x] Logo: the botdesk wordmark with an online light ([design/logo](design/logo/README.md))
+- [x] Bot characters: a flat shape for each bot, eyes that turn like a head, and the logo's online light as its status ([design/avatars](design/avatars/README.md), `packages/characters`)
 - [x] Architecture design, diagrams and ADRs 0001–0008 ([architecture/](architecture/README.md))
 - [x] Open-source files: MIT license, contributing guide, security policy, code of conduct, issue and pull request templates, CI
 
@@ -24,6 +25,7 @@ When you finish something, tick it here in the same pull request.
 - [x] Pages: create bot, marketplace, approvals inbox, routines, create routine, connect apps, settings (profile, organization, appearance, models and keys, security, members, usage and budgets, memory)
 - [x] ⌘K command palette and keyboard shortcuts
 - [x] Guest mode: "Explore the demo" without an account
+- [x] Landing page at `/about` (signed-out visitors to `/` land there): the team handing off a task, a working approval card, light and dark ([plan](design/landing/plan.md))
 - [x] Unit tests (vitest) and browser tests (Playwright, desktop and phone)
 - [x] README screenshots
 

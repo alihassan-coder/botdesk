@@ -36,30 +36,30 @@
 }
 
 .dark .site {
-  --site-ground: #0b0b18;
-  --site-ink: #ecebff;
-  --site-muted: #a4a3c4;
-  --site-line: rgb(236 235 255 / 0.1);
-  --site-sunken: #10102a;
-  --site-panel: #0b0b18;
-  --site-accent: #8f88ff;
-  --site-accent-ink: #0b0b18;
-  --site-focus: #8f88ff;
-  --site-wire: rgb(143 136 255 / 0.34);
-  --site-wire-live: #8f88ff;
-  --brand: #8f88ff;
-  --ring: #8f88ff;
+  /* Neutral black and greys, like the app's own dark theme: no tint in the page or its text. */
+  --site-ground: #0a0a0b;
+  --site-ink: #f5f5f6;
+  --site-muted: #a1a1aa;
+  --site-line: rgb(255 255 255 / 0.09);
+  --site-sunken: #141416;
+  --site-panel: #0f0f11;
+  --site-accent: #ffffff;
+  --site-accent-ink: #0a0a0b;
+  --site-focus: #ffffff;
+  --site-wire: rgb(255 255 255 / 0.18);
+  --site-wire-live: #7b73ff;
+  --brand: #7b73ff;
+  --ring: #7b73ff;
 
-  /* The app's dark surfaces are neutral grey; here they lean towards Night. */
-  --background: #0b0b18;
-  --card: #13132a;
-  --popover: #13132a;
-  --muted: #1c1c38;
-  --secondary: #1c1c38;
-  --accent: #1c1c38;
-  --muted-foreground: #a4a3c4;
-  --border: rgb(236 235 255 / 0.1);
-  --input: rgb(236 235 255 / 0.14);
+  --background: #0a0a0b;
+  --card: #141416;
+  --popover: #141416;
+  --muted: #1f1f23;
+  --secondary: #1f1f23;
+  --accent: #1f1f23;
+  --muted-foreground: #a1a1aa;
+  --border: rgb(255 255 255 / 0.09);
+  --input: rgb(255 255 255 / 0.14);
 }
 
 /* The fields (hero and closing): white type, white focus, white selection. */
@@ -82,36 +82,49 @@
   color: #ffffff;
 }
 .dark .site-field .site-panel ::selection {
-  background: #8f88ff;
-  color: #0b0b18;
+  background: #3b30ff;
+  color: #ffffff;
 }
 
 /* The night band: dark in both themes. `dark` on the band gives its product UI the dark tokens. */
 .site .site-night {
-  --site-ground: #0b0b18;
-  --site-ink: #ecebff;
-  --site-muted: #a4a3c4;
-  --site-line: rgb(236 235 255 / 0.1);
-  --site-focus: #8f88ff;
-  --site-accent: #8f88ff;
-  --brand: #8f88ff;
-  --background: #0b0b18;
-  --foreground: #ecebff;
-  --card: #13132a;
-  --card-foreground: #ecebff;
-  --muted: #1c1c38;
-  --muted-foreground: #a4a3c4;
-  --border: rgb(236 235 255 / 0.1);
+  --site-ground: #0a0a0b;
+  --site-ink: #f5f5f6;
+  --site-muted: #a1a1aa;
+  --site-line: rgb(255 255 255 / 0.09);
+  --site-focus: #ffffff;
+  --site-accent: #ffffff;
+  --brand: #7b73ff;
+  --background: #0a0a0b;
+  --foreground: #f5f5f6;
+  --card: #141416;
+  --card-foreground: #f5f5f6;
+  --muted: #1f1f23;
+  --muted-foreground: #a1a1aa;
+  --border: rgb(255 255 255 / 0.09);
   --success: #2fcb7a;
   --bot-light-ready: #2fcb7a;
   --bot-light-working: #f5a524;
-  --bot-light-approval: #8f88ff;
+  --bot-light-approval: #7b73ff;
   --bot-light-attention: #ff6467;
   background: var(--site-ground);
   color: var(--site-ink);
 }
 .dark .site .site-night {
-  --site-ground: #06060f;
+  --site-ground: #050506;
+}
+
+/* The footer: night, lit from below in Ultramarine behind the logo, so the letters stand out. */
+.site .site-footer::before {
+  content: "";
+  position: absolute;
+  inset: auto -20% -35% -20%;
+  height: 80%;
+  background: radial-gradient(ellipse 50% 55% at 50% 100%, rgb(59 48 255 / 0.55), rgb(59 48 255 / 0.12) 55%, transparent 75%);
+  pointer-events: none;
+}
+.dark .site .site-footer {
+  border-top: 1px solid var(--site-line);
 }
 
 /* Browser details carry the brand too. */
@@ -121,8 +134,8 @@
 }
 .dark .site ::selection,
 .site .site-night ::selection {
-  background: #8f88ff;
-  color: #0b0b18;
+  background: #3b30ff;
+  color: #ffffff;
 }
 .site :where(a, button, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--site-focus);
@@ -273,8 +286,142 @@
   animation: scene-swap 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-/* Reduced motion: the scene shows its frames without travel. The press scale stays: it is feedback. */
+/* ---------- the product window: the app as it is, light or dark with the site ---------- */
+
+/* The real app's own colours (app/globals.css), so the window looks like BotDesk, not like the page. */
+.app-window {
+  --background: #ffffff;
+  --foreground: oklch(0.145 0 0);
+  --card: #ffffff;
+  --card-foreground: oklch(0.145 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --secondary: oklch(0.97 0 0);
+  --accent: oklch(0.97 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-accent: oklch(0.955 0 0);
+  --brand: #3b30ff;
+  --success: #1a9e5c;
+  --working: #d98a00;
+  --bot-light-ready: var(--success);
+  --bot-light-working: var(--working);
+  --bot-light-approval: var(--brand);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  letter-spacing: -0.003em;
+}
+.dark .app-window {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.185 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --secondary: oklch(0.269 0 0);
+  --accent: oklch(0.269 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --sidebar: oklch(0.185 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-accent: oklch(0.269 0 0);
+  --brand: #7b73ff;
+  --success: #2fcb7a;
+  --working: #f5a524;
+}
+
+/* The tabs scroll sideways on a phone, without a scrollbar in the way. */
+.tour-tabs {
+  scrollbar-width: none;
+}
+.tour-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* A screen's parts rise in, one after another, when it opens. */
+@keyframes tour-rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+.tour-rise {
+  animation: tour-rise 420ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+
+/* The window's panes scroll like the app's: a thin bar, and the page never scrolls with them. */
+.tour-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  overscroll-behavior: contain;
+}
+
+/* A bot typing: three dots rising in turn. */
+@keyframes tour-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    translate: 0 0;
+  }
+  30% {
+    opacity: 1;
+    translate: 0 -3px;
+  }
+}
+.tour-typing {
+  animation: tour-typing 1s ease-in-out infinite;
+}
+
+/* The details panel slides in from the right edge it lives on. */
+@keyframes tour-panel {
+  from {
+    opacity: 0;
+    translate: 16px 0;
+  }
+}
+.tour-panel {
+  animation: tour-panel 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* A budget bar fills to what's spent. */
+@keyframes tour-fill {
+  from {
+    scale: 0 1;
+  }
+}
+.tour-fill {
+  transform-origin: left;
+  animation: tour-fill 900ms cubic-bezier(0.23, 1, 0.32, 1) 250ms both;
+}
+
+@keyframes tour-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion: things fade in place, nothing travels. The press scale stays: it is feedback. */
 @media (prefers-reduced-motion: reduce) {
+  .tour-rise {
+    animation-name: tour-fade;
+    animation-delay: 0ms;
+  }
+  .tour-panel {
+    animation-name: tour-fade;
+  }
+  .tour-typing {
+    animation: none;
+  }
+  .tour-fill {
+    animation: none;
+  }
   .scene-wire,
   .scene-arrive {
     transition: none;

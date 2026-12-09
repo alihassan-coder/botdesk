@@ -9,6 +9,8 @@
 Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.</p>
 
 <p align="center">
+  <a href="https://botdesk-app.vercel.app"><strong>Try it live</strong></a> ·
+  <a href="https://github.com/alihassan-coder/botdesk/releases/latest"><strong>Desktop app</strong></a> ·
   <a href="LICENSE">MIT license</a> ·
   <a href="docs/getting-started.md">Get started</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
@@ -21,6 +23,12 @@ Open-source AI agents that learn your style, work in your apps 24/7, and ask bef
   <img src="docs/screenshots/chat.png" alt="A chat with Chief, the bot that coordinates the team: it hands work to other bots and reports back" width="900">
 </p>
 
+## Try it
+
+- **In your browser:** open **[botdesk-app.vercel.app](https://botdesk-app.vercel.app)** and click **Try the demo** to look around with sample data, no account needed. Or create an account and bring your own AI key.
+- **On your computer:** the BotDesk desktop app for Windows, macOS and Linux opens the same place, and adds approval notifications and a tray icon. **[Download it](https://github.com/alihassan-coder/botdesk/releases/latest)**.
+- **On your own server:** see [Self-host it](#self-host-it) below.
+
 ## What is BotDesk?
 
 BotDesk gives your team a set of AI **bots**, each with a job: one manages your inbox, one fixes bugs, one coordinates the others. You talk to them in chat threads, the way you'd talk to a colleague. They can work while you're away, and whenever they want to do something risky, like sending an email, spending money or deleting something, they **stop and ask you first**. You approve, edit or say no.
@@ -32,10 +40,12 @@ BotDesk gives your team a set of AI **bots**, each with a job: one manages your 
 
 ## Screenshots
 
-All screenshots are from the demo (**Explore the demo** on the sign-in page). Every name and number is sample data.
+All screenshots are from the demo on [botdesk-app.vercel.app](https://botdesk-app.vercel.app) (**Try the demo**). Every name and number is sample data.
 
 | | |
 |---|---|
+| **The website.** What BotDesk does, with a team of bots handing off a job. | **Home.** What's waiting for you, and every bot at a glance. |
+| ![The BotDesk website](docs/screenshots/landing.png) | ![Home](docs/screenshots/home.png) |
 | **Approvals.** Risky actions wait here until someone approves, edits or denies them. | **Marketplace.** Hire a ready-made bot with sensible defaults. |
 | ![Approvals](docs/screenshots/approvals.png) | ![Marketplace](docs/screenshots/marketplace.png) |
 | **Routines.** Bots repeat work on a schedule. | **New bot.** Give it a job, instructions, a model, a security level and a budget. |
@@ -70,11 +80,12 @@ BotDesk is **early, and it works**: the web app runs on the real API, bots do re
 | Work on its own: routines on a schedule, new email, webhooks from any app | ✅ Works |
 | Memory (mem0), backup model, Continue after a limit | ✅ Works |
 | Any model: Anthropic, OpenAI, Gemini, OpenRouter, Groq, your own OpenAI-compatible server | ✅ Works |
-| Bots that see images, desktop and mobile apps | 📋 Planned |
+| Desktop app for Windows, macOS and Linux | ✅ Works ([download](https://github.com/alihassan-coder/botdesk/releases/latest)) |
+| Bots that see images, mobile app | 📋 Planned |
 
 What each part can do and how it's tested: [docs/product/agent-capabilities.md](docs/product/agent-capabilities.md). What's done and what's next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Try it in two minutes (no backend needed)
+## Run it on your computer in two minutes (no backend needed)
 
 You need [Node.js 22+](https://nodejs.org) and [pnpm](https://pnpm.io/installation).
 
@@ -105,7 +116,7 @@ botdesk/
 ├── apps/
 │   ├── web/      Next.js web app (the first client)
 │   ├── api/      Python API: FastAPI, SQLAlchemy, Alembic
-│   ├── desktop/  Desktop app (later)
+│   ├── desktop/  Desktop app for Windows, macOS and Linux (Electron)
 │   └── mobile/   Mobile app (later)
 ├── docs/         Product, architecture, design and decisions
 └── package.json  Root commands for the whole repo (pnpm + Turborepo)

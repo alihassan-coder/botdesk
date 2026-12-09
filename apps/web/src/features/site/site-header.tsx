@@ -1,3 +1,4 @@
+import { Download } from "lucide-react";
 import Link from "next/link";
 import { siGithub } from "simple-icons";
 import { BotdeskLockup } from "@/features/shell/logo";
@@ -16,7 +17,10 @@ export function GithubMark({ className }: { className?: string }) {
   );
 }
 
-/** The top of the landing page, on the hero's field: the logo, the docs and code, sign in, and the theme. */
+/**
+ * The top of the landing page, on the hero's field: the logo, the desktop app, the docs and code,
+ * sign in, and the theme. The download hides on phones, which can't install it.
+ */
 export function SiteHeader() {
   return (
     <header className="site-field">
@@ -26,6 +30,10 @@ export function SiteHeader() {
           <BotdeskLockup monochrome className="h-[26px] text-white" />
         </Link>
         <nav aria-label="Site" className="flex items-center gap-0.5">
+          <Link href={LINKS.downloads} className={`${NAV_LINK} max-sm:hidden`}>
+            <Download className="size-[18px]" aria-hidden />
+            Download
+          </Link>
           <a href={LINKS.docs} className={`${NAV_LINK} max-sm:hidden`}>
             Docs
           </a>

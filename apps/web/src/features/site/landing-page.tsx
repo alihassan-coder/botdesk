@@ -1,7 +1,9 @@
 import { ApprovalsSection } from "./approvals-section";
 import { AppsBand } from "./apps-band";
 import { AwaySection } from "./away-section";
+import type { DesktopRelease } from "@/lib/desktop-release";
 import { CloseSection } from "./close-section";
+import { DesktopSection } from "./desktop-section";
 import { Hero } from "./hero";
 import { MakerSection } from "./maker-section";
 import { OwnSection } from "./own-section";
@@ -12,10 +14,10 @@ import { TeamSection } from "./team-section";
 
 /**
  * BotDesk's public landing page (/), in the order of docs/design/landing/plan.md:
- * what it is and the team at work, the apps, approvals, the team, make your own, nights, ownership,
- * questions, try it.
+ * what it is and the team at work, the apps, approvals, the team, make your own, nights, the desktop
+ * app, ownership, questions, try it. `release` is the newest desktop release, for the download.
  */
-export function LandingPage() {
+export function LandingPage({ release }: { release: DesktopRelease | null }) {
   return (
     <>
       <SiteHeader />
@@ -26,6 +28,7 @@ export function LandingPage() {
         <TeamSection />
         <MakerSection />
         <AwaySection />
+        <DesktopSection release={release} />
         <OwnSection />
         <QuestionsSection />
         <CloseSection />

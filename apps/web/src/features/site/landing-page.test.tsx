@@ -1,6 +1,7 @@
 import { renderHook, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, useCurrentUser, useIsGuest } from "@/data/store";
+import { DESKTOP_RELEASE } from "@/test/desktop-release";
 import { renderUI } from "@/test/render";
 import { ApprovalDemo } from "./approval-demo";
 import { AppsBand } from "./apps-band";
@@ -15,7 +16,7 @@ beforeEach(() => push.mockClear());
 
 describe("LandingPage", () => {
   it("says what BotDesk is, and every way in goes somewhere real", () => {
-    renderUI(<LandingPage />);
+    renderUI(<LandingPage release={DESKTOP_RELEASE} />);
 
     expect(screen.getByRole("heading", { level: 1, name: "Your mind, multiplied." })).toBeInTheDocument();
     const hero = screen.getByRole("region", { name: "Your mind, multiplied." });
@@ -25,12 +26,15 @@ describe("LandingPage", () => {
     const header = screen.getByRole("banner");
     expect(within(header).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
     expect(within(header).getByRole("link", { name: "BotDesk on GitHub" })).toHaveAttribute("href", LINKS.github);
+    expect(within(header).getByRole("link", { name: "Download" })).toHaveAttribute("href", "/downloads");
+    const desktop = screen.getByRole("region", { name: "Your whole team, on your desktop." });
+    expect(within(desktop).getByRole("link", { name: "Every system, and how to install it" })).toHaveAttribute("href", "/downloads");
     expect(screen.getByRole("link", { name: "Read the self-hosting guide" })).toHaveAttribute("href", LINKS.selfHosting);
     for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/|https:\/\/github\.com\/alihassan-coder\/botdesk)/);
   });
 
   it("Try the demo opens the demo team as a guest, then the app", async () => {
-    const { user } = renderUI(<LandingPage />);
+    const { user } = renderUI(<LandingPage release={DESKTOP_RELEASE} />);
 
     await user.click(screen.getAllByRole("button", { name: "Try the demo" })[0]);
 
@@ -41,7 +45,7 @@ describe("LandingPage", () => {
   it("Try the demo takes someone already signed in on this device back to their own team", async () => {
     await actions.signUp({ name: "Sam Rivera", email: "sam@example.test", password: "test-password-not-real-1234" });
     actions.reset(); // a fresh page load: the session is saved, but not read yet
-    const { user } = renderUI(<LandingPage />);
+    const { user } = renderUI(<LandingPage release={DESKTOP_RELEASE} />);
 
     await user.click(screen.getAllByRole("button", { name: "Try the demo" })[0]);
 

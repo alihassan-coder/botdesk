@@ -9,6 +9,11 @@ export const LINKS = {
   security: `${REPO}/blob/main/SECURITY.md`,
   license: `${REPO}/blob/main/LICENSE`,
   issues: `${REPO}/issues`,
+  /** Every desktop release, with its notes and installers. */
+  releases: `${REPO}/releases`,
+  /** Building the desktop app for your own server. */
+  desktopOwnServer: `${REPO}/blob/main/apps/desktop/README.md#your-own-server`,
+  downloads: "/downloads",
   signUp: "/sign-up",
   signIn: "/sign-in",
   terms: "/terms",

@@ -1,4 +1,6 @@
+import { Download } from "lucide-react";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { CTA } from "./cta";
 import { legalPagesOn } from "./legal";
 import { LINKS } from "./links";
@@ -14,6 +16,7 @@ const groups = (): { title: string; links: { label: string; href: string; intern
     links: [
       { label: "Create an account", href: LINKS.signUp, internal: true },
       { label: "Sign in", href: LINKS.signIn, internal: true },
+      { label: "Desktop app", href: LINKS.downloads, internal: true },
       ...(legalPagesOn()
         ? [
             { label: "Terms of service", href: LINKS.terms, internal: true },
@@ -45,27 +48,36 @@ const groups = (): { title: string; links: { label: string; href: string; intern
 const LINK = "site-underline inline-flex min-h-11 items-center text-[16px] text-(--site-muted) hover:text-(--site-ink) sm:min-h-9";
 
 /**
- * The page's last word: what BotDesk is in one line, where everything lives, and the logo as big
- * as the page, with the team living in its letters (they watch the pointer and react to a hover).
+ * The page's last word, at night in both themes: what BotDesk is in one line with the two ways in,
+ * where everything lives, and the logo as big as the page, lit from below in the brand's blue,
+ * with the team living in its letters (they watch the pointer and react to a hover).
  */
 export function SiteFooter() {
   return (
-    <footer className="overflow-hidden border-t border-(--site-line)">
-      <div className="mx-auto max-w-[1200px] px-6 pt-20 pb-6 sm:px-8 sm:pt-28 sm:pb-8">
+    <footer className="site-night site-footer relative overflow-hidden">
+      <div className="relative mx-auto max-w-[1200px] px-6 pt-20 sm:px-8 sm:pt-28">
         <div className="grid gap-x-12 gap-y-14 lg:grid-cols-12">
           <div className="lg:col-span-5">
-            <p className="text-[32px] leading-[1.05] font-extrabold tracking-[-0.03em] sm:text-[40px]">
+            <p className="text-[34px] leading-[1.02] font-extrabold tracking-[-0.035em] sm:text-[46px]">
               Your AI team.
               <br />
-              Always on.
+              Always on<span className="text-(--site-online)">.</span>
             </p>
-            <p className="mt-4 max-w-[38ch] text-[17px] leading-relaxed text-(--site-muted)">
+            <p className="mt-5 max-w-[38ch] text-[17px] leading-relaxed text-(--site-muted)">
               Free and open source. Bring your own AI key and keep your data on your own server.
             </p>
-            <TryDemoButton className={`${CTA.onGround.primary} mt-7`} />
+            <div className="mt-8 flex flex-wrap gap-3">
+              <TryDemoButton className={CTA.onField.primary} />
+              <Button asChild variant="outline" className={CTA.onField.secondary}>
+                <Link href={LINKS.downloads}>
+                  <Download aria-hidden />
+                  Get the desktop app
+                </Link>
+              </Button>
+            </div>
           </div>
 
-          <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-10 sm:grid-cols-3 lg:col-span-7">
+          <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-10 sm:grid-cols-3 lg:col-span-7 lg:pt-3">
             {groups().map((group) => (
               <div key={group.title}>
                 <h2 className="text-[15px] font-semibold">{group.title}</h2>
@@ -89,7 +101,7 @@ export function SiteFooter() {
           </nav>
         </div>
 
-        <LivingWordmark className="mt-20 sm:mt-28" />
+        <LivingWordmark className="mt-24 mb-10 sm:mt-32 sm:mb-14" />
       </div>
     </footer>
   );

@@ -1,6 +1,6 @@
 # Local agents contract (desktops, local turns, `waiting_desktop`)
 
-Status: **designed, being built** on branch `feature/local-agents`. Reasons: [ADR 0033](../adr/0033-local-agents-on-the-desktop.md). Related: [ADR 0004](../adr/0004-agent-runtime-and-safety.md) (policy, taint, approvals), [ADR 0031](../adr/0031-desktop-app.md) (the desktop app and its bridge), [handoffs contract](handoffs-contract.md) (how a run pauses and resumes), [connections contract](connections-api-contract.md) (a member's own things serve only their own runs). Terms: [GLOSSARY.md](../../GLOSSARY.md) (**Local agent**, **Desktop**, **Local turn**).
+Status: **designed, being built** on branch `feature/local-agents`. *Built:* the server side (`apps/api`); see "Built: server notes" below. Reasons: [ADR 0033](../adr/0033-local-agents-on-the-desktop.md). Related: [ADR 0004](../adr/0004-agent-runtime-and-safety.md) (policy, taint, approvals), [ADR 0031](../adr/0031-desktop-app.md) (the desktop app and its bridge), [handoffs contract](handoffs-contract.md) (how a run pauses and resumes), [connections contract](connections-api-contract.md) (a member's own things serve only their own runs). Terms: [GLOSSARY.md](../../GLOSSARY.md) (**Local agent**, **Desktop**, **Local turn**).
 
 JSON is camelCase. Every route is under `/api/v1`. Errors are `{"detail": "<sentence people can read>"}`. When building changes something here, mark it *Built:* in this file.
 

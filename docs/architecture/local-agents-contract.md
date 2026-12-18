@@ -463,6 +463,40 @@ interface LocalAgentsState {
 
 The token never goes back to the page.
 
+## Desktop app updates, shown in the app (added 2026-12-18)
+
+The owner asked that the app say when a new version arrives. The app still downloads updates from GitHub Releases by itself (electron-updater, `autoDownload` and `autoInstallOnAppQuit` stay on). It now reports every step to the page through `window.botdesk.updates`, with the same sender and origin checks as the rest of the bridge:
+
+```ts
+interface UpdatesBridge {
+  getState(): Promise<UpdateState>;
+  check(): Promise<UpdateState>;            // also the app menu's "Check for updates…"
+  install(): Promise<void>;                 // restart and install, only when status is "ready"
+  onChange(listener: (state: UpdateState) => void): () => void;
+}
+interface UpdateState {
+  currentVersion: string;
+  status: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "ready" | "error" | "unsupported"; // unsupported: not an installed build
+  version: string | null;        // the new version
+  releaseNotes: string | null;   // plain text, ≤ 4000 chars
+  releaseUrl: string | null;     // the GitHub release page
+  percent: number | null;        // 0–100 while downloading
+  checkedAt: string | null;
+  error: string | null;
+}
+```
+
+**Web:**
+
+- A notice in the app shell:
+  - While the update downloads: "BotDesk 0.3.0 is downloading · 42%".
+  - When it's ready: "BotDesk 0.3.0 is ready", with **Restart to update** and **What's new** (the notes, plus a link to the release).
+  - People can dismiss it for the session.
+  - It never shows in a normal browser.
+- A settings row shows the app version, with **Check for updates**.
+
+`BOTDESK_FAKE_UPDATE=1` makes a development build walk through the steps with sample notes, so the notice can be built and tested without a release.
+
 ## Web (apps/web)
 
 - **`lib/desktop.ts`:** typed wrappers for `localAgents`, safe to call in a browser. They are the only code that touches `window.botdesk`.

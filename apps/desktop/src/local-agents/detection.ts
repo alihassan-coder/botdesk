@@ -21,3 +21,19 @@ export async function detectAgents(adapters: Map<AgentId, AgentAdapter>, env: Ag
   });
   return Promise.all(checks);
 }
+
+/**
+ * A new check, with one allowance: a ready agent whose re-check fails (a slow machine, a timeout) stays
+ * ready once, so turns don't fail for a hiccup; a second failure in a row counts. `excused` holds the
+ * agents on their allowance now.
+ */
+export function settleChecks(previous: readonly DetectedAgent[], next: readonly DetectedAgent[], excused: ReadonlySet<AgentId>): { agents: DetectedAgent[]; excused: Set<AgentId> } {
+  const stillExcused = new Set<AgentId>();
+  const agents = next.map((agent) => {
+    const before = previous.find((a) => a.id === agent.id);
+    if (agent.status !== "error" || before?.status !== "ready" || excused.has(agent.id)) return agent;
+    stillExcused.add(agent.id);
+    return before;
+  });
+  return { agents, excused: stillExcused };
+}

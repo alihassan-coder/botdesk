@@ -82,13 +82,21 @@ export class FakeDesktopServer {
         this.failNext--;
         return json(503, { detail: "Busy" });
       }
+      let clientLeft = false;
       if (this.queue.length === 0 && wait > 0) await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, wait * 1000);
-        this.wakeups.push(() => {
+        const wake = () => {
           clearTimeout(timer);
           resolve();
+        };
+        this.wakeups.push(wake);
+        // A poll whose client has gone (a stopped runner) must not take a turn.
+        response.once("close", () => {
+          clientLeft = !response.writableEnded;
+          wake();
         });
       });
+      if (clientLeft) return;
       const turn = this.queue.shift();
       if (!turn) return json(204);
       this.taken.push(turn.id);

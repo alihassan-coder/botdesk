@@ -509,7 +509,7 @@ interface UpdateState {
   - **In a browser:** what it is in two sentences, then "Get the desktop app" (→ `/downloads`) and the member's linked desktops, with online state and Unlink.
   - **In the desktop app:**
     - A "This computer" card: Use this computer / connected state, name, and the working folder with Change and Open.
-    - One row per tool: logo-free icon, name, version, status, and models count. Signed out shows the sign-in command with Copy. Ready shows its detail. When `usesApiKey`, it says an API key will be billed.
+    - One row per tool: the tool's own logo (see "Tool logos"), name, version, status, and models count. Signed out shows the sign-in command with Copy. Ready shows its detail. When `usesApiKey`, it says an API key will be billed.
     - Check again.
     - A plain warning: "Tools work in this folder with your permissions. BotDesk asks you before they edit files or run commands, as your bot's security level says."
     - Other linked desktops below.
@@ -521,6 +521,20 @@ interface UpdateState {
   - queued: "Waiting for Ali's PC…"
   - working: "Working in Claude Code on Ali's PC · 1:12", plus the last status.
 - **Approvals:** for an approval with `desktop`, show "On Ali's PC · Claude Code" and hide Edit and "Always allow".
+
+## Tool logos (added 2026-12-18, at the owner's request)
+
+Each local agent is shown with its own logo, so people recognise their tools. The logo appears on its Settings row, its "On your computer" models and the chat line. The logos are inline SVG in one component, `LocalAgentLogo`, never loaded from another site at run time:
+
+| Agent | Logo | Source | Licence of the drawing |
+|---|---|---|---|
+| `claude-code` | Claude's spark, `#D97757` | [Simple Icons](https://simpleicons.org) `claude` | CC0 |
+| `codex` | OpenAI's mark, in the text colour | Simple Icons `openai` | CC0 |
+| `opencode` | OpenCode's mark, in the text colour | Simple Icons `opencode` (from OpenCode's own `packages/identity/mark.svg`) | CC0 |
+| `copilot` | GitHub Copilot's mark, in the text colour | Simple Icons `githubcopilot` (from GitHub's Primer icons) | MIT |
+| `antigravity` | Antigravity's arch, in its own colours | Google's `https://antigravity.google/favicon.svg`, without its round background | Google's |
+
+The logos are the trademarks of their owners and are used only to name the tool a member has installed. BotDesk doesn't claim to be any of these products or endorsed by their makers, and the page says so in one quiet line.
 
 ## Tests each part ships
 

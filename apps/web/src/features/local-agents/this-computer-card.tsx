@@ -67,7 +67,7 @@ export function ThisComputerCard({ state }: { state: LocalAgentsState }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
         <div className="min-w-0 flex-1 basis-48">
           <p className="text-sm font-medium">Working folder</p>
-          <p className="truncate font-mono text-xs text-muted-foreground" title={state.folder}>{state.folder}</p>
+          <p translate="no" className="truncate font-mono text-xs text-muted-foreground" title={state.folder}>{state.folder}</p>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => void actions.chooseLocalAgentsFolder().then(showError)}>Change</Button>

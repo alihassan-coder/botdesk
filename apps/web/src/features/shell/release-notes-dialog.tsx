@@ -16,7 +16,7 @@ export function ReleaseNotesDialog({ update, children }: { update: AppUpdate; ch
           <DialogTitle>What&apos;s new in BotDesk {update.version}</DialogTitle>
           <DialogDescription>You have {update.currentVersion}. The new version installs when the app restarts.</DialogDescription>
         </DialogHeader>
-        <div className="max-h-[50dvh] overflow-y-auto rounded-xl bg-muted/50 p-4 text-sm leading-relaxed whitespace-pre-wrap">
+        <div className="max-h-[50dvh] overflow-y-auto overscroll-contain rounded-xl bg-muted/50 p-4 text-sm leading-relaxed whitespace-pre-wrap">
           {update.releaseNotes?.trim() || "No notes came with this version."}
         </div>
         {update.releaseUrl && (

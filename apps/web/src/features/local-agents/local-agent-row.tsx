@@ -36,16 +36,17 @@ export function LocalAgentRow({ agent }: { agent: LocalAgent }) {
         <Icon className="size-4.5" aria-hidden />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="flex flex-wrap items-baseline gap-x-2">
+        {/* The status sits at the end of the name's line, so the details below get the full width. */}
+        <div className="flex flex-wrap items-baseline gap-x-2">
           <span className={cn("font-medium", absent && "text-muted-foreground")}>{agent.name}</span>
           {agent.version && <span className="text-xs text-muted-foreground tabular-nums">{agent.version}</span>}
-        </p>
+          <span className="ml-auto flex items-center gap-1.5 self-center text-sm">
+            <span className={cn("size-2 rounded-full", status.dot)} aria-hidden />
+            <span className={cn(agent.status === "ready" ? "text-foreground" : "text-muted-foreground")}>{status.label}</span>
+          </span>
+        </div>
         <Details agent={agent} />
       </div>
-      <p className="flex shrink-0 items-center gap-1.5 pt-0.5 text-sm">
-        <span className={cn("size-2 rounded-full", status.dot)} aria-hidden />
-        <span className={cn(agent.status === "ready" ? "text-foreground" : "text-muted-foreground")}>{status.label}</span>
-      </p>
     </li>
   );
 }
@@ -59,8 +60,8 @@ function Details({ agent }: { agent: LocalAgent }) {
             {[agent.detail, agent.models.length > 0 ? modelCount(agent.models.length) : null].filter(Boolean).join(" · ")}
           </p>
           {agent.usesApiKey && (
-            <p className="flex items-start gap-1.5 text-sm text-pretty text-working">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <p className="flex items-start gap-1.5 text-sm text-pretty">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-working" aria-hidden />
               Uses an API key, so that key is billed, not your plan.
             </p>
           )}
@@ -70,8 +71,8 @@ function Details({ agent }: { agent: LocalAgent }) {
       return agent.signInCommand ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
           To sign in, run
-          <span className="inline-flex items-center gap-0.5 rounded-md border bg-muted/50 py-0.5 pr-0.5 pl-2">
-            <code className="font-mono text-xs text-foreground">{agent.signInCommand}</code>
+          <span className="inline-flex items-center gap-0.5 rounded-md border bg-muted/50 py-0.5 pr-0.5 pl-2 whitespace-nowrap">
+            <code translate="no" className="font-mono text-xs text-foreground">{agent.signInCommand}</code>
             <CodeBlockCopyButton value={agent.signInCommand} aria-label={`Copy ${agent.signInCommand}`} className="size-6" />
           </span>
           in a terminal, then check again.

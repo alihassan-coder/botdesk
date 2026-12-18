@@ -49,10 +49,10 @@ function DesktopRow({ desktop }: { desktop: Desktop }) {
           <span className="truncate">{desktop.name}</span>
           <RenameDesktopDialog desktop={desktop} />
         </p>
-        <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           <OnlineState desktop={desktop} />
-          {ready.length > 0 && <span>· {ready.join(", ")}</span>}
         </p>
+        {ready.length > 0 && <p className="text-xs text-muted-foreground">{ready.join(", ")}</p>}
       </div>
       <UnlinkDesktopButton desktopId={desktop.id} name={desktop.name} />
     </li>

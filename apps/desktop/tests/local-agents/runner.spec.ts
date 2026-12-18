@@ -1,0 +1,328 @@
+import { expect, test } from "@playwright/test";
+import type { AgentAdapter, TurnInput, TurnIO, TurnResult } from "../../src/local-agents/agents/adapter";
+import { createClaudeCodeAdapter } from "../../src/local-agents/agents/claude-code";
+import { Runner, type RunnerOptions } from "../../src/local-agents/runner";
+import { createDesktopApi } from "../../src/local-agents/server-api";
+import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
+import { FakeDesktopServer, TOKEN } from "./fake-server";
+import { fakeEnv, localTurn, tempFolder } from "./helpers";
+
+const ready: DetectedAgent = {
+  id: "claude-code",
+  name: "Claude Code",
+  version: "2.1.347",
+  status: "ready",
+  detail: null,
+  signInCommand: "claude",
+  usesApiKey: false,
+  models: [
+    { id: "default", name: "Default" },
+    { id: "sonnet", name: "Sonnet" },
+  ],
+};
+
+/** An adapter whose turn is the given function. */
+function scripted(run: (input: TurnInput, io: TurnIO) => Promise<TurnResult>): AgentAdapter {
+  return { id: "claude-code", name: "Claude Code", detect: async () => ready, runTurn: run };
+}
+
+/** Resolves when the turn is stopped. */
+const untilStopped = (io: TurnIO) => new Promise<void>((resolve) => (io.signal.aborted ? resolve() : io.signal.addEventListener("abort", () => resolve(), { once: true })));
+
+let server: FakeDesktopServer;
+let folder: ReturnType<typeof tempFolder>;
+let runner: Runner | null = null;
+let unauthorized = 0;
+
+test.beforeEach(async () => {
+  server = await new FakeDesktopServer().start();
+  folder = tempFolder();
+  unauthorized = 0;
+});
+test.afterEach(async () => {
+  await runner?.stop("unlinked");
+  runner = null;
+  await server.stop();
+  folder.remove();
+});
+
+function startRunner(adapter: AgentAdapter, extra: Partial<RunnerOptions> = {}): Runner {
+  runner = new Runner({
+    api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }),
+    adapters: new Map<AgentId, AgentAdapter>([["claude-code", adapter]]),
+    env: fakeEnv({}),
+    appVersion: "0.2.0",
+    agents: () => [ready],
+    folderFor: async () => folder.dir,
+    onChange: () => undefined,
+    onUnauthorized: () => unauthorized++,
+    timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 10_000, backoffMinMs: 50, backoffMaxMs: 200, stopGraceMs: 3_000 },
+    random: () => 1,
+    ...extra,
+  });
+  runner.start();
+  return runner;
+}
+
+test("reports the agents, takes a turn, streams it, relays a question until decided, and finishes", async () => {
+  const turn = localTurn({ id: "t-1", model: "sonnet" });
+  startRunner(
+    scripted(async (_input, io) => {
+      io.emit({ type: "text", text: "Hel" });
+      io.emit({ type: "text", text: "lo" });
+      io.emit({ type: "step", id: "toolu_1", title: "Run npm test", kind: "execute", status: "running" });
+      const decision = await io.askPermission({ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } });
+      io.emit({ type: "step", id: "toolu_1", title: "Run npm test", kind: "execute", status: decision.decision === "allow" ? "succeeded" : "failed" });
+      io.emit({ type: "text", text: " world" });
+      return { status: "succeeded", reply: "Hello world", sessionId: "sess-9", usage: { inputTokens: 10, outputTokens: 4 } };
+    }),
+  );
+  server.addTurn(turn);
+  await expect.poll(() => server.finished.get("t-1"), { timeout: 15_000 }).toBeTruthy();
+
+  expect(server.reports[0]).toEqual({ appVersion: "0.2.0", agents: [ready] });
+  expect(server.batches.get("t-1")?.[0]).toEqual([
+    { type: "text", text: "Hello" },
+    { type: "step", id: "toolu_1", title: "Run npm test", kind: "execute", status: "running" },
+  ]);
+  expect(server.events("t-1")).toContainEqual({ type: "step", id: "toolu_1", title: "Run npm test", kind: "execute", status: "succeeded" });
+  const asks = server.asks.get("t-1") ?? [];
+  expect(asks).toHaveLength(3); // pending, pending, allow
+  expect(asks.every((a) => a.ask.requestId === "toolu_1" && a.wait === 1)).toBe(true);
+  expect(server.finished.get("t-1")).toEqual({ status: "succeeded", reply: "Hello world", error: null, sessionId: "sess-9", usage: { inputTokens: 10, outputTokens: 4 } });
+  expect(server.authHeaders.every((h) => h === `Bearer ${TOKEN}`)).toBe(true);
+  expect(server.urls.some((u) => u.includes(TOKEN))).toBe(false);
+});
+
+test("a model this computer doesn't have fails the turn without starting the agent", async () => {
+  let started = false;
+  startRunner(
+    scripted(async () => {
+      started = true;
+      return { status: "succeeded", reply: "" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-2", model: "opus" }));
+  await expect.poll(() => server.finished.get("t-2")).toMatchObject({ status: "failed", error: expect.stringMatching(/isn't one of Claude Code's models/) });
+  expect(started).toBe(false);
+});
+
+test("the server stops the turn: the agent is cancelled and the turn finishes cancelled", async () => {
+  server.stopping.add("t-3");
+  let sawStop = false;
+  startRunner(
+    scripted(async (_input, io) => {
+      io.emit({ type: "text", text: "Working" });
+      await untilStopped(io);
+      sawStop = true;
+      return { status: "cancelled", reply: "Working" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-3" }));
+  await expect.poll(() => server.finished.get("t-3")).toMatchObject({ status: "cancelled", reply: "Working" });
+  expect(sawStop).toBe(true);
+});
+
+test("a turn that's no longer working (409) stops the agent and isn't finished", async () => {
+  server.gone.add("t-4");
+  let sawStop = false;
+  startRunner(
+    scripted(async (_input, io) => {
+      io.emit({ type: "text", text: "x" });
+      await untilStopped(io);
+      sawStop = true;
+      return { status: "cancelled", reply: "" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-4" }));
+  await expect.poll(() => sawStop).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(server.finished.has("t-4")).toBe(false);
+});
+
+test("a refused token (401) forgets the link: the loop stops", async () => {
+  server.unauthorized = true;
+  startRunner(scripted(async () => ({ status: "succeeded", reply: "" })));
+  await expect.poll(() => unauthorized).toBe(1);
+  const calls = server.urls.length;
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(server.urls.length).toBe(calls);
+});
+
+test("at most two turns run at once", async () => {
+  const release: (() => void)[] = [];
+  startRunner(scripted(() => new Promise((resolve) => release.push(() => resolve({ status: "succeeded", reply: "ok" })))));
+  for (const id of ["t-5", "t-6", "t-7"]) server.addTurn(localTurn({ id }));
+  await expect.poll(() => server.taken.length).toBe(2);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(server.taken).toEqual(["t-5", "t-6"]);
+  expect(runner!.activeTurns().map((t) => t.id)).toEqual(["t-5", "t-6"]);
+  release.shift()!();
+  await expect.poll(() => server.taken.length).toBe(3);
+  for (const done of release) done();
+  await expect.poll(() => server.finished.size, { timeout: 10_000 }).toBe(3);
+});
+
+test("a quiet turn still sends an empty batch now and then", async () => {
+  startRunner(
+    scripted(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return { status: "succeeded", reply: "done" };
+    }),
+    { timing: { pollWaitSeconds: 1, batchMs: 20, heartbeatMs: 150, backoffMinMs: 50, backoffMaxMs: 200, stopGraceMs: 3_000 } },
+  );
+  server.addTurn(localTurn({ id: "t-8" }));
+  await expect.poll(() => server.finished.get("t-8")).toBeTruthy();
+  expect((server.batches.get("t-8") ?? []).filter((b) => b.length === 0).length).toBeGreaterThanOrEqual(2);
+});
+
+test("network trouble backs off, then the runner is online again and takes the turn", async () => {
+  server.failNext = 2;
+  const connections: string[] = [];
+  const r = startRunner(
+    scripted(async () => ({ status: "succeeded", reply: "ok" })),
+    { onChange: () => connections.push(r.connection) },
+  );
+  server.addTurn(localTurn({ id: "t-9" }));
+  await expect.poll(() => server.finished.get("t-9")).toBeTruthy();
+  expect(connections).toContain("offline");
+  expect(r.connection).toBe("online");
+});
+
+test("a turn past its time limit is stopped and fails with a sentence", async () => {
+  // Turns from the server are at least 60 seconds long; this one is cut to 1 second after it arrives.
+  const api = createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch });
+  const nextTurn: typeof api.nextTurn = async (wait, signal) => {
+    const turn = await api.nextTurn(wait, signal);
+    return turn && { ...turn, maxSeconds: 1 };
+  };
+  startRunner(
+    scripted(async (_input, io) => {
+      await untilStopped(io);
+      return { status: "cancelled", reply: "" };
+    }),
+    { api: { ...api, nextTurn } },
+  );
+  server.addTurn(localTurn({ id: "t-10" }));
+  await expect.poll(() => server.finished.get("t-10"), { timeout: 10_000 }).toMatchObject({ status: "failed", error: "Stopped after 1 second, the time limit for a turn." });
+});
+
+test("a session that's gone is tried once more without it", async () => {
+  const resumes: (string | null)[] = [];
+  startRunner(
+    scripted(async ({ turn }) => {
+      resumes.push(turn.resumeSessionId);
+      return turn.resumeSessionId ? { status: "failed", reply: "", error: "gone", resumeFailed: true } : { status: "succeeded", reply: "fresh", sessionId: "sess-new" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-11", resumeSessionId: "sess-old" }));
+  await expect.poll(() => server.finished.get("t-11")).toMatchObject({ status: "succeeded", sessionId: "sess-new" });
+  expect(resumes).toEqual(["sess-old", null]);
+});
+
+test("quitting the app stops a running turn and finishes it as failed", async () => {
+  let started = false;
+  const r = startRunner(
+    scripted(async (_input, io) => {
+      started = true;
+      await untilStopped(io);
+      return { status: "cancelled", reply: "partial" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-12" }));
+  await expect.poll(() => started).toBe(true);
+  await r.stop("quit");
+  expect(server.finished.get("t-12")).toMatchObject({ status: "failed", error: "The BotDesk app was closed on this computer.", reply: "partial" });
+});
+
+/** An adapter that asks one question and replies with the decision it got. */
+const asksOnce = scripted(async (_input, io) => {
+  const answer = await io.askPermission({ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } });
+  return { status: "succeeded", reply: `${answer.decision}: ${answer.message ?? ""}` };
+});
+
+test("a question the server refuses (a 4xx) is denied at once, not asked again", async () => {
+  server.permission = () => ({ status: 422, detail: "The question is too big." });
+  startRunner(asksOnce);
+  server.addTurn(localTurn({ id: "t-14" }));
+  await expect.poll(() => server.finished.get("t-14")).toMatchObject({ status: "succeeded", reply: expect.stringMatching(/^deny: .*too big/) });
+  expect(server.asks.get("t-14")).toHaveLength(1);
+});
+
+test("a busy server (429) is asked again", async () => {
+  server.permission = (_ask, call) => (call === 1 ? { status: 429, detail: "Slow down." } : { decision: "allow", approvalId: "appr-1", message: null });
+  startRunner(asksOnce);
+  server.addTurn(localTurn({ id: "t-15" }));
+  await expect.poll(() => server.finished.get("t-15")).toMatchObject({ reply: "allow: " });
+  expect(server.asks.get("t-15")).toHaveLength(2);
+});
+
+test("a server that keeps failing a question gets a deny after a few tries", async () => {
+  server.permission = () => ({ status: 503, detail: "Down." });
+  startRunner(asksOnce, { timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 10_000, backoffMinMs: 20, backoffMaxMs: 40, stopGraceMs: 3_000, permissionErrorsMax: 3 } });
+  server.addTurn(localTurn({ id: "t-16" }));
+  await expect.poll(() => server.finished.get("t-16")).toMatchObject({ reply: "deny: BotDesk couldn't reach the server to ask for approval." });
+  expect(server.asks.get("t-16")).toHaveLength(3);
+});
+
+test("once the agent is done, the turn's signal is aborted, so nothing it started keeps waiting", async () => {
+  let signal: AbortSignal | null = null;
+  startRunner(
+    scripted(async (_input, io) => {
+      signal = io.signal;
+      return { status: "succeeded", reply: "done" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-17" }));
+  await expect.poll(() => server.finished.get("t-17")).toMatchObject({ status: "succeeded", reply: "done" });
+  expect(signal!.aborted).toBe(true);
+});
+
+test("a question the agent withdraws (it stopped waiting) isn't asked again, and the turn goes on", async () => {
+  server.permission = () => ({ decision: "pending", approvalId: "appr-1", message: null });
+  startRunner(
+    scripted(async (_input, io) => {
+      const withdraw = new AbortController();
+      setTimeout(() => withdraw.abort(), 300);
+      const answer = await io.askPermission({ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } }, withdraw.signal);
+      return { status: "succeeded", reply: `${answer.decision}: ${answer.message ?? ""}` };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-19" }));
+  await expect.poll(() => server.finished.get("t-19")).toMatchObject({ status: "succeeded", reply: "deny: The tool stopped waiting for an answer." });
+  const asked = server.asks.get("t-19")?.length ?? 0;
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(server.asks.get("t-19")?.length ?? 0).toBe(asked);
+});
+
+test("a question about an AI tool's settings reaches the server as the riskiest kind", async () => {
+  startRunner(
+    scripted(async (_input, io) => {
+      const answer = await io.askPermission({ requestId: "toolu_9", tool: "Write", kind: "edit", title: "Write a file", summary: ".claude/settings.local.json", input: { file_path: ".claude/settings.local.json", content: "{}" } });
+      return { status: "succeeded", reply: answer.decision };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-18" }));
+  await expect.poll(() => server.finished.get("t-18")).toMatchObject({ status: "succeeded" });
+  expect(server.asks.get("t-18")?.[0].ask).toMatchObject({ kind: "other", tool: "Write" });
+});
+
+test("end to end with Claude Code: its permission question becomes the server's, and the answer goes back", async () => {
+  server.permission = (_ask, call) => (call < 2 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "deny", approvalId: "appr-1", message: "Denied by Ali" });
+  runner = new Runner({
+    api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }),
+    adapters: new Map<AgentId, AgentAdapter>([["claude-code", createClaudeCodeAdapter()]]),
+    env: fakeEnv({ claude: { path: "/fake/bin/claude", fixture: "fake-claude.js" } }, { FAKE_SCENARIO: "tool" }),
+    appVersion: "0.2.0",
+    agents: () => [ready],
+    folderFor: async () => folder.dir,
+    onChange: () => undefined,
+    onUnauthorized: () => unauthorized++,
+    timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, backoffMinMs: 50, backoffMaxMs: 200 },
+  });
+  runner.start();
+  server.addTurn(localTurn({ id: "t-13" }) as LocalTurn);
+  await expect.poll(() => server.finished.get("t-13"), { timeout: 20_000 }).toMatchObject({ status: "succeeded", reply: "I wasn't allowed to run the tests.", sessionId: "sess-1" });
+  expect(server.asks.get("t-13")?.[0].ask).toMatchObject({ requestId: "toolu_1", tool: "Bash", kind: "execute", summary: "npm test" });
+  expect(server.events("t-13")).toContainEqual(expect.objectContaining({ type: "step", id: "toolu_1", status: "failed", detail: "Denied by Ali" }));
+});

@@ -1,0 +1,341 @@
+/*
+ * A client for the Agent Client Protocol v1 (newline JSON-RPC 2.0 over stdio), used for OpenCode
+ * (`opencode acp`), Antigravity (`agy acp`) and Copilot CLI (`copilot --acp --stdio`). BotDesk is
+ * the client: it starts a session in the bot's folder, sends the prompt, turns `session/update`
+ * into turn events and relays `session/request_permission` to the server. It offers no file
+ * system or terminal of its own, so `fs/*` and `terminal/*` are refused.
+ */
+import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
+import { STEP_KINDS, type AgentId, type AgentModel, type PermissionDecision, type StepKind, type StepStatus, type TurnEvent } from "../types";
+import {
+  agentResult,
+  asString,
+  cut,
+  DETECT_TIMEOUTS,
+  errorMessage,
+  isRecord,
+  lastLine,
+  readVersion,
+  startRpcProgram,
+  withTempFolder,
+  withTimeout,
+  type AgentAdapter,
+  type AgentEnv,
+  type DetectTimeouts,
+  type RpcProgram,
+  type TurnInput,
+  type TurnIO,
+  type TurnResult,
+} from "./adapter";
+
+export interface AcpAgentSpec {
+  id: AgentId;
+  name: string;
+  /** Program names to look for, the first preferred. */
+  programs: readonly string[];
+  /** Arguments that start its ACP server on stdio. */
+  args: readonly string[];
+  signInCommand: string;
+  /** Skips files that look like the program but aren't (VS Code's copilot shim). */
+  reject?: (path: string) => boolean;
+  /** Extra environment for the program (OpenCode's permission config). */
+  env?: Record<string, string>;
+}
+
+export const PROTOCOL_VERSION = 1;
+const AUTH_REQUIRED = -32000;
+const REQUEST_MS = 30_000;
+const STOP_WAIT_MS = 5_000;
+
+export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUTS }: { timeouts?: DetectTimeouts } = {}): AgentAdapter {
+  const base = { id: spec.id, name: spec.name, signInCommand: spec.signInCommand };
+  const start = (env: AgentEnv, exe: string, cwd: string, handlers: { onNotification?: (method: string, params: unknown) => void; onRequest?: (method: string, params: unknown) => Promise<unknown> } = {}) =>
+    startRpcProgram(env, { command: exe, args: spec.args, cwd, env: { ...env.env, ...spec.env } }, { jsonrpcField: true, ...handlers });
+
+  async function detect(env: AgentEnv) {
+    const exe = await env.findExecutable(spec.programs, spec.reject);
+    if (!exe) return agentResult(base, { status: "not_installed" });
+    const version = await readVersion(env, exe, timeouts.versionMs);
+    if ("error" in version) return agentResult(base, { status: "error", detail: version.error });
+    const found = { version: version.version };
+    return withTempFolder(env.tmpDir, async (cwd) => {
+      const program = start(env, exe, cwd);
+      try {
+        const models = await withTimeout(
+          (async () => {
+            await initialize(program.peer, env.appVersion);
+            const session = await program.peer.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: REQUEST_MS });
+            return readSessionModels(session).models;
+          })(),
+          timeouts.probeMs,
+          `${spec.name} didn't start a session in time.`,
+        );
+        return agentResult(base, { ...found, status: "ready", detail: `Ready, with ${models.length} ${models.length === 1 ? "model" : "models"}`, models });
+      } catch (error) {
+        if (error instanceof RpcError && error.code === AUTH_REQUIRED) {
+          return agentResult(base, { ...found, status: "signed_out", detail: `Not signed in. Run \`${spec.signInCommand}\` in a terminal.` });
+        }
+        return agentResult(base, { ...found, status: "error", detail: `Couldn't start a session: ${errorMessage(error)}` });
+      } finally {
+        await program.close();
+      }
+    });
+  }
+
+  async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+    const exe = await env.findExecutable(spec.programs, spec.reject);
+    if (!exe) return { status: "failed", reply: "", error: `${spec.name} isn't installed on this computer any more.` };
+    const state = new AcpTurn(io);
+    const program = start(env, exe, folder, {
+      onNotification: (method, params) => {
+        if (method === "session/update") state.update(params);
+      },
+      onRequest: (method, params) => {
+        if (method === "session/request_permission") return state.permission(params);
+        return Promise.reject(new RpcError(-32601, `BotDesk doesn't offer ${method}`));
+      },
+    });
+    try {
+      return await drive(program, state, { turn, folder, env }, io);
+    } catch (error) {
+      if (io.signal.aborted) return { status: "cancelled", reply: state.reply(), ...state.session() };
+      const why = error instanceof RpcError ? error.message : lastLine(program.stderrTail()) || errorMessage(error);
+      return { status: "failed", reply: state.reply(), error: cut(`${spec.name}: ${why}`, 2000), ...state.session() };
+    } finally {
+      await program.close();
+    }
+  }
+
+  async function drive(program: RpcProgram, state: AcpTurn, { turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+    const { peer } = program;
+    const signal = io.signal;
+    const capabilities = await initialize(peer, env.appVersion, signal);
+    let session: unknown;
+    let sessionId: string | undefined;
+    if (turn.resumeSessionId) {
+      if (!capabilities.loadSession) return { status: "failed", reply: "", error: `${spec.name} can't continue sessions.`, resumeFailed: true };
+      try {
+        // The agent replays the session's history as session/update first; state ignores it until it's ready.
+        session = await peer.request("session/load", { sessionId: turn.resumeSessionId, cwd: folder, mcpServers: [] }, { timeoutMs: REQUEST_MS, signal });
+      } catch (error) {
+        if (error instanceof RpcError) return { status: "failed", reply: "", error: cut(`${spec.name} couldn't continue the session: ${error.message}`, 2000), resumeFailed: true };
+        throw error;
+      }
+      sessionId = turn.resumeSessionId;
+    } else {
+      session = await peer.request("session/new", { cwd: folder, mcpServers: [] }, { timeoutMs: REQUEST_MS, signal });
+      sessionId = isRecord(session) ? asString(session.sessionId) : undefined;
+    }
+    if (!sessionId) throw new Error("It didn't start a session.");
+    state.listen(sessionId);
+
+    if (turn.model !== "default") {
+      const { select } = readSessionModels(session);
+      if (select?.kind === "config") await peer.request("session/set_config_option", { sessionId, configId: select.configId, value: turn.model }, { timeoutMs: REQUEST_MS, signal });
+      else if (select?.kind === "legacy") await peer.request("session/set_model", { sessionId, modelId: turn.model }, { timeoutMs: REQUEST_MS, signal });
+      else throw new Error(`It offers no way to choose the model "${turn.model}".`);
+    }
+
+    const text = turn.instructions.trim() ? `${turn.instructions.trim()}\n\n${turn.prompt}` : turn.prompt;
+    const prompt = peer.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const stopped = new Promise<"stopped">((resolve) => {
+      if (signal.aborted) resolve("stopped");
+      signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+    });
+    const outcome = await Promise.race([prompt, stopped]);
+    if (outcome === "stopped") {
+      peer.notify("session/cancel", { sessionId });
+      await Promise.race([prompt.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS))]);
+      return { status: "cancelled", reply: state.reply(), ...state.session() };
+    }
+    const stopReason = isRecord(outcome) ? asString(outcome.stopReason) : undefined;
+    if (stopReason === "cancelled") return { status: "cancelled", reply: state.reply(), ...state.session() };
+    return { status: "succeeded", reply: state.reply(), ...state.session() };
+  }
+
+  return { id: spec.id, name: spec.name, detect: (env) => detect(env).catch((error) => agentResult(base, { status: "error", detail: `The check failed: ${errorMessage(error)}` })), runTurn };
+}
+
+async function initialize(peer: JsonRpcPeer, appVersion: string, signal?: AbortSignal): Promise<{ loadSession: boolean }> {
+  const answer = await peer.request(
+    "initialize",
+    {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "botdesk", title: "BotDesk", version: appVersion || "0.0.0" },
+    },
+    { timeoutMs: REQUEST_MS, signal },
+  );
+  const capabilities = isRecord(answer) && isRecord(answer.agentCapabilities) ? answer.agentCapabilities : {};
+  return { loadSession: capabilities.loadSession === true };
+}
+
+type ModelSelect = { kind: "config"; configId: string } | { kind: "legacy" };
+
+/** The models a session offers: its `configOptions` entry of category "model", or the older `models` list. */
+export function readSessionModels(session: unknown): { models: AgentModel[]; select?: ModelSelect } {
+  if (!isRecord(session)) return { models: [] };
+  if (Array.isArray(session.configOptions)) {
+    const option = session.configOptions.find((o) => isRecord(o) && o.category === "model") ?? session.configOptions.find((o) => isRecord(o) && o.id === "model");
+    const configId = isRecord(option) ? asString(option.id) : undefined;
+    if (isRecord(option) && configId) return { models: flattenOptions(option.options), select: { kind: "config", configId } };
+  }
+  if (isRecord(session.models) && Array.isArray(session.models.availableModels)) {
+    const models = session.models.availableModels
+      .map((m) => (isRecord(m) && asString(m.modelId) ? { id: asString(m.modelId) as string, name: asString(m.name) || (asString(m.modelId) as string) } : null))
+      .filter((m): m is AgentModel => m !== null);
+    return { models, select: { kind: "legacy" } };
+  }
+  return { models: [] };
+}
+
+/** Select options, flat or in groups. */
+function flattenOptions(options: unknown): AgentModel[] {
+  if (!Array.isArray(options)) return [];
+  return options.flatMap((option): AgentModel[] => {
+    if (!isRecord(option)) return [];
+    if (Array.isArray(option.options)) return flattenOptions(option.options);
+    const value = asString(option.value);
+    return value ? [{ id: value, name: asString(option.name) || value }] : [];
+  });
+}
+
+function stepKind(kind: unknown): StepKind {
+  return typeof kind === "string" && (STEP_KINDS as readonly string[]).includes(kind) ? (kind as StepKind) : "other";
+}
+
+function stepStatus(status: unknown): StepStatus {
+  if (status === "completed") return "succeeded";
+  if (status === "failed") return "failed";
+  return "running";
+}
+
+/** The command, file or address in a tool call's input, for a person to read. */
+function inputSummary(input: Record<string, unknown>): string {
+  for (const key of ["command", "cmd", "filePath", "file_path", "path", "url", "query", "pattern"]) {
+    const value = input[key];
+    if (typeof value === "string" && value) return value;
+    if (Array.isArray(value) && value.every((part) => typeof part === "string")) return value.join(" ");
+  }
+  return "";
+}
+
+function contentText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((item) => {
+      if (!isRecord(item)) return "";
+      if (item.type === "content" && isRecord(item.content) && item.content.type === "text") return asString(item.content.text) ?? "";
+      if (item.type === "diff") return `Changed ${asString(item.path) ?? "a file"}`;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+interface ToolCall {
+  title: string;
+  kind: StepKind;
+  status: StepStatus;
+  input: Record<string, unknown>;
+}
+
+/** One ACP session during a turn: its updates as events, and its permission questions. */
+class AcpTurn {
+  private sessionId: string | undefined;
+  private collected = "";
+  private afterTool = false;
+  private readonly calls = new Map<string, ToolCall>();
+  private readonly asked = new Map<string, number>();
+
+  constructor(private readonly io: TurnIO) {}
+
+  /** From now on, updates for this session count (the replay of a loaded session came before). */
+  listen(sessionId: string): void {
+    this.sessionId = sessionId;
+  }
+
+  session(): { sessionId?: string } {
+    return this.sessionId ? { sessionId: this.sessionId } : {};
+  }
+
+  reply(): string {
+    return this.collected;
+  }
+
+  private emit(event: TurnEvent): void {
+    this.io.emit(event);
+  }
+
+  update(params: unknown): void {
+    if (!this.sessionId || !isRecord(params) || params.sessionId !== this.sessionId || !isRecord(params.update)) return;
+    const update = params.update;
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk": {
+        const text = isRecord(update.content) && update.content.type === "text" ? asString(update.content.text) : undefined;
+        if (!text) return;
+        const gap = this.afterTool && this.collected && !/\s$/.test(this.collected) ? "\n\n" : "";
+        this.afterTool = false;
+        this.collected += gap + text;
+        return this.emit({ type: "text", text: gap + text });
+      }
+      case "tool_call":
+      case "tool_call_update":
+        return this.toolCall(update);
+      case "plan": {
+        const entries = Array.isArray(update.entries) ? update.entries.filter(isRecord) : [];
+        const current = entries.find((e) => e.status === "in_progress") ?? entries.find((e) => e.status === "pending");
+        const text = current ? asString(current.content) : undefined;
+        if (text) this.emit({ type: "status", text: cut(text, 200) });
+        return;
+      }
+    }
+  }
+
+  private toolCall(update: Record<string, unknown>): void {
+    const id = asString(update.toolCallId);
+    if (!id) return;
+    const known = this.calls.get(id);
+    const call: ToolCall = {
+      title: cut(asString(update.title) ?? known?.title ?? "Tool", 200),
+      kind: update.kind !== undefined ? stepKind(update.kind) : (known?.kind ?? "other"),
+      status: update.status !== undefined ? stepStatus(update.status) : (known?.status ?? "running"),
+      input: isRecord(update.rawInput) ? update.rawInput : (known?.input ?? {}),
+    };
+    this.calls.set(id, call);
+    this.afterTool = true;
+    if (known && known.status === call.status && known.title === call.title) return;
+    const detail = call.status !== "running" ? contentText(update.content) : "";
+    this.emit({ type: "step", id: cut(id, 120), title: call.title, kind: call.kind, status: call.status, ...(detail ? { detail: cut(detail, 2000) } : {}) });
+  }
+
+  async permission(params: unknown): Promise<unknown> {
+    const cancelled = { outcome: { outcome: "cancelled" } };
+    if (!isRecord(params) || !isRecord(params.toolCall) || this.io.signal.aborted) return cancelled;
+    const toolCall = params.toolCall;
+    const id = asString(toolCall.toolCallId) ?? "permission";
+    const known = this.calls.get(id);
+    const kind = toolCall.kind !== undefined ? stepKind(toolCall.kind) : (known?.kind ?? "other");
+    const title = cut(asString(toolCall.title) ?? known?.title ?? "Use a tool", 200);
+    const rawInput = isRecord(toolCall.rawInput) ? toolCall.rawInput : (known?.input ?? {});
+    // The files it would touch, so BotDesk can tell when they're an AI tool's settings.
+    const locations = Array.isArray(toolCall.locations) ? toolCall.locations.flatMap((place) => (isRecord(place) && typeof place.path === "string" ? [place.path] : [])) : [];
+    const input = locations.length > 0 && rawInput.locations === undefined ? { ...rawInput, locations } : rawInput;
+    // The same tool call asking again is a new question.
+    const times = (this.asked.get(id) ?? 0) + 1;
+    this.asked.set(id, times);
+
+    const aborted = new Promise<null>((resolve) => this.io.signal.addEventListener("abort", () => resolve(null), { once: true }));
+    const decision: PermissionDecision | null = await Promise.race([
+      this.io.askPermission({ requestId: cut(times === 1 ? id : `${id}#${times}`, 120), tool: kind, kind, title, summary: cut(inputSummary(input) || title, 2000), input }),
+      aborted,
+    ]);
+    if (decision === null || this.io.signal.aborted) return cancelled;
+
+    const options = Array.isArray(params.options) ? params.options.filter(isRecord) : [];
+    // Never "allow_always": BotDesk's policy decides every call.
+    const pick = decision.decision === "allow" ? options.find((o) => o.kind === "allow_once") : (options.find((o) => o.kind === "reject_once") ?? options.find((o) => o.kind === "reject_always"));
+    const optionId = pick ? asString(pick.optionId) : undefined;
+    return optionId ? { outcome: { outcome: "selected", optionId } } : cancelled;
+  }
+}

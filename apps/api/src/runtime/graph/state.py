@@ -31,8 +31,8 @@ class RunState(TypedDict, total=False):
     guest: bool  # pulled into someone's DM by an @mention (ADR 0009; missing in old checkpoints: no)
     hop: int  # 0 when a person's message started the run (missing in old checkpoints: 0)
     memory_on: bool  # the bot's memory switch when the run started (missing in old checkpoints)
-    # Oldest first, ending with the trigger: {"fromThisBot", "text", "authorType", "author"}
-    # (checkpoints saved before speaker labels have only the first two).
+    # Oldest first, ending with the trigger: {"fromThisBot", "text", "authorType", "author", "messageId"}
+    # (checkpoints saved before speaker labels have only the first two, before local agents no "messageId").
     history: list[dict[str, Any]]
     # The chat's summary of messages older than `history` (ADR 0019; missing in old checkpoints: none).
     summary: str | None

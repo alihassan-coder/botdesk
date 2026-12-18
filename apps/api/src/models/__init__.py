@@ -9,6 +9,7 @@ from src.models.bot_tool import BotTool
 from src.models.browser_profile import BrowserProfile
 from src.models.computer_provider import ComputerProvider
 from src.models.connection import AuditEntry, Connection
+from src.models.desktop import Desktop, LocalTurn
 from src.models.file import File
 from src.models.invitation import Invitation
 from src.models.mcp_server import McpServer
@@ -38,8 +39,10 @@ __all__ = [
     "BrowserProfile",
     "ComputerProvider",
     "Connection",
+    "Desktop",
     "File",
     "Invitation",
+    "LocalTurn",
     "McpServer",
     "Membership",
     "MemoryKey",

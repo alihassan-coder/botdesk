@@ -4,11 +4,12 @@ import { app, Menu, type MenuItemConstructorOptions } from "electron";
  * The app's menu. On Windows and Linux it hides until Alt is pressed; macOS always shows its menu
  * bar. Editing shortcuts (copy, paste, undo) only work in Electron when a menu has them.
  */
-export function setAppMenu({ quit }: { quit(): void }): void {
+export function setAppMenu({ quit, checkForUpdates }: { quit(): void; checkForUpdates(): void }): void {
   const mac = process.platform === "darwin";
-  const fileMenu: MenuItemConstructorOptions[] = [
-    ...(mac ? [] : [{ label: "Quit BotDesk", accelerator: "Ctrl+Q", click: quit } satisfies MenuItemConstructorOptions]),
-  ];
+  const updatesItem: MenuItemConstructorOptions = { label: "Check for updates…", click: checkForUpdates };
+  const fileMenu: MenuItemConstructorOptions[] = mac
+    ? []
+    : [updatesItem, { type: "separator" }, { label: "Quit BotDesk", accelerator: "Ctrl+Q", click: quit }];
   const template: MenuItemConstructorOptions[] = [
     ...(mac
       ? [
@@ -16,6 +17,7 @@ export function setAppMenu({ quit }: { quit(): void }): void {
             label: "BotDesk",
             submenu: [
               { role: "about" },
+              updatesItem,
               { type: "separator" },
               { role: "hide" },
               { role: "hideOthers" },

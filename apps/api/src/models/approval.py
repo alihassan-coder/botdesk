@@ -60,3 +60,8 @@ class Approval(IdMixin, CreatedAtMixin, Base):
     # The account the call would work on (ADR 0010 §9). Set once each bot's tools come with their
     # connection (bindings, roadmap slice 5.2); until then it stays empty.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
+    # A local agent's permission question (ADR 0033): the turn that asked. Deciding it doesn't resume the
+    # run (it waits for its desktop, which picks the decision up), and it can only be approved or denied.
+    local_turn_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("local_turns.id", ondelete="CASCADE"), index=True
+    )

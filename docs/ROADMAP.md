@@ -182,5 +182,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Webhook triggers: a bot's secret URL any app can post events to, each starting a task (ADR 0027)
 - [x] Desktop app (Electron, `apps/desktop`): a window onto your BotDesk server, with approval notifications, the waiting count, a tray icon, start at login and a BotDesk-branded Windows installer, built and checked on Windows; the workflow that builds the macOS and Linux installers and publishes a GitHub Release on a `desktop-v*` tag ([ADR 0031](adr/0031-desktop-app.md), [releases and signing](desktop/signing-and-releases.md))
 - [x] Downloads page at `/downloads`: the newest GitHub release for the visitor's system, stable links that always fetch the latest file (`/downloads/windows`, `/downloads/mac-arm64` …), install steps per system, and a working BotDesk window on sample data (also on `/`)
+- [ ] Local agents: bots work through a member's own Claude Code, Codex, OpenCode, Antigravity or Copilot CLI on their desktop, on their own plan; the tools' permission questions become Approvals ([ADR 0033](adr/0033-local-agents-on-the-desktop.md), [contract](architecture/local-agents-contract.md))
+- [ ] Local agents, later: BotDesk's own tools (team, files, connections) offered to local agents over MCP; a folder per bot chosen in the app; the runner on a bot's cloud computer
 - [ ] Desktop: the first tagged release (the first run of the macOS and Linux builds), code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
 - [ ] Mobile app

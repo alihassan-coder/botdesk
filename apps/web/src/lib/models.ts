@@ -1,5 +1,6 @@
 import type { Model, ModelProvider } from "@/data/types";
 import { formatCount } from "./format";
+import { LOCAL_GROUP_NAME, LOCAL_PROVIDER } from "./local-agents";
 
 /** One provider's models, in the order the provider gave them. */
 export interface ModelGroup {
@@ -17,10 +18,12 @@ export function modelMatches(model: Model, query: string, providerName = ""): bo
 /**
  * Models grouped by provider, in the order providers are listed (built-ins first, then custom
  * servers), keeping only those that match `query`. Providers with no matching models are left out.
+ * Local agents' models (ADR 0033) come last, as "On your computer".
  */
 export function groupModels(models: Model[], providers: ModelProvider[], query = ""): ModelGroup[] {
-  const names = new Map(providers.map((p) => [p.id, p.name]));
-  const order = [...providers.map((p) => p.id), ...models.map((m) => m.provider)];
+  const names = new Map([...providers.map((p) => [p.id, p.name] as const), [LOCAL_PROVIDER, LOCAL_GROUP_NAME] as const]);
+  const order = [...providers.map((p) => p.id), ...models.map((m) => m.provider)].filter((id) => id !== LOCAL_PROVIDER);
+  order.push(LOCAL_PROVIDER);
   const groups = new Map<string, ModelGroup>();
   for (const providerId of order) {
     if (!groups.has(providerId)) groups.set(providerId, { providerId, providerName: names.get(providerId) ?? providerId, models: [] });

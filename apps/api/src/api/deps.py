@@ -13,6 +13,7 @@ from src.core.database import get_session
 from src.core.errors import Forbidden, NotFound, Unauthorized
 from src.core.rate_limit import RateLimiter
 from src.core.secrets import SecretBox
+from src.core.security import is_desktop_token
 from src.models import Organization, User
 from src.runtime.memory import MemoryService
 from src.runtime.runner import RunManager
@@ -143,7 +144,8 @@ def session_token(request: Request) -> str | None:
 
 async def current_user(request: Request, db: Db) -> User:
     token = session_token(request)
-    user = await auth_service.user_for_token(db, token) if token else None
+    # A desktop's token never works as a session (ADR 0033): it reaches only the desktop app's routes.
+    user = await auth_service.user_for_token(db, token) if token and not is_desktop_token(token) else None
     if user is None:
         raise Unauthorized("Sign in to continue.")
     return user

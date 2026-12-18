@@ -39,6 +39,29 @@ export function isSameOrigin(url: string, origin: string): boolean {
   }
 }
 
+/** Who sent a bridge message, as Electron's IPC event says (only what the check reads). */
+export interface BridgeSender {
+  sender: unknown;
+  senderFrame: { url: string } | null | undefined;
+}
+
+/** The main window, as the check sees it. */
+export interface BridgeWindow {
+  isDestroyed(): boolean;
+  webContents: { mainFrame: unknown };
+}
+
+/**
+ * The server's origin when a bridge message comes from the main window's top page while that page
+ * is on the server; else null, and the message is refused. Frames inside the page, other windows
+ * and the "Can't reach BotDesk" page (a file) never count.
+ */
+export function trustedOrigin(event: BridgeSender, win: BridgeWindow | null, serverOrigin: string | null): string | null {
+  if (!win || win.isDestroyed() || !serverOrigin || !event.senderFrame) return null;
+  if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return null;
+  return isSameOrigin(event.senderFrame.url, serverOrigin) ? serverOrigin : null;
+}
+
 /** Links that may open in the person's normal browser: web pages only, never other schemes (file:, smb:, custom apps). */
 export function isWebLink(url: string): boolean {
   try {

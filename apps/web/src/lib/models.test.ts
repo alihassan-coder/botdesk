@@ -27,6 +27,16 @@ describe("groupModels", () => {
     expect(groupModels([llama, opus, grok], providers, "nothing like this")).toEqual([]);
     expect(modelMatches(opus, "OPUS 5")).toBe(true);
   });
+
+  it("puts local agents' models last, as On your computer, even when the API lists their provider first", () => {
+    const sonnet: Model = { id: "desktop:claude-code/sonnet", provider: "desktop", name: "Claude Code · Sonnet" };
+    const desktop: ModelProvider = { id: "desktop", kind: "custom", name: "desktop", hint: "", connected: true };
+    expect(groupModels([sonnet, opus], [desktop, ...providers]).map((g) => [g.providerId, g.providerName])).toEqual([
+      ["anthropic", "Anthropic"],
+      ["desktop", "On your computer"],
+    ]);
+    expect(groupModels([sonnet], providers, "computer claude").map((g) => g.models)).toEqual([[sonnet]]);
+  });
 });
 
 describe("model details", () => {

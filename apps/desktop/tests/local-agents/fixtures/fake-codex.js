@@ -1,0 +1,139 @@
+// A stand-in for Codex (`codex`): `--version`, `login status`, and `app-server` speaking JSONL
+// with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
+// `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
+// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | fail | hang | ignore-interrupt) and FAKE_RECORD.
+"use strict";
+const fs = require("node:fs");
+
+const args = process.argv.slice(2);
+const env = process.env;
+const record = (data) => env.FAKE_RECORD && fs.appendFileSync(env.FAKE_RECORD, `${JSON.stringify(data)}\n`);
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const notify = (method, params) => send({ method, params });
+
+if (args[0] === "--version") {
+  process.stdout.write("codex-cli 0.159.2\n");
+  process.exit(0);
+}
+if (args[0] === "login" && args[1] === "status") {
+  if (env.FAKE_CODEX_LOGIN === "out") {
+    process.stderr.write("Not logged in\n");
+    process.exit(1);
+  }
+  process.stderr.write("Logged in using ChatGPT\n");
+  process.exit(0);
+}
+if (args[0] !== "app-server") {
+  process.stderr.write(`fake-codex: unexpected ${args.join(" ")}\n`);
+  process.exit(64);
+}
+
+let nextId = 100;
+const waiting = new Map();
+/** A request from the "server" (codex) to the client (BotDesk). */
+function ask(method, params) {
+  const id = nextId++;
+  send({ id, method, params });
+  return new Promise((resolve) => waiting.set(id, resolve));
+}
+
+const THREAD = "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11";
+const TURN = "turn-1";
+let threadId = THREAD;
+let onInterrupt = null;
+
+const models = [
+  { id: "gpt-6.1-terra", model: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", description: "", hidden: false, isDefault: true },
+  { id: "gpt-old", model: "gpt-old", displayName: "Old", description: "", hidden: true, isDefault: false },
+  { id: "gpt-6.1-sol", model: "gpt-6.1-sol", displayName: "GPT-6.1 Sol", description: "", hidden: false, isDefault: false },
+];
+
+async function runTurn() {
+  const scenario = env.FAKE_SCENARIO || "text";
+  const item = (type, fields) => ({ type, id: fields.id, ...fields });
+  const message = (id, text) => {
+    notify("item/started", { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("agentMessage", { id, text: "" }) });
+    for (const piece of text.match(/.{1,6}/g)) notify("item/agentMessage/delta", { threadId, turnId: TURN, itemId: id, delta: piece });
+    notify("item/completed", { threadId, turnId: TURN, completedAtMs: Date.now(), item: item("agentMessage", { id, text }) });
+  };
+  const done = (status, error = null) => notify("turn/completed", { threadId, turn: { id: TURN, items: [], status, error, startedAt: null, completedAt: null, durationMs: null } });
+
+  if (scenario === "text") {
+    message("msg-1", "Hello from Codex");
+    notify("thread/tokenUsage/updated", { threadId, turnId: TURN, tokenUsage: { total: {}, last: { totalTokens: 30, inputTokens: 20, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } });
+    return done("completed");
+  }
+  if (scenario === "approve") {
+    const command = { id: "item-cmd", command: "npm test", cwd: process.cwd(), status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null };
+    notify("item/started", { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("commandExecution", command) });
+    const run = await ask("item/commandExecution/requestApproval", { kind: "command", threadId, turnId: TURN, itemId: "item-cmd", startedAtMs: Date.now(), environmentId: null, command: "npm test", cwd: process.cwd(), reason: null });
+    record({ answered: "item/commandExecution/requestApproval", result: run });
+    const ran = run.decision === "accept";
+    notify("item/completed", { threadId, turnId: TURN, completedAtMs: Date.now(), item: item("commandExecution", { ...command, status: ran ? "completed" : "declined", aggregatedOutput: ran ? "3 passed" : null, exitCode: ran ? 0 : null }) });
+
+    const patch = { id: "item-patch", changes: [{ path: "src/a.ts", kind: { type: "update", move_path: null }, diff: "" }], status: "inProgress" };
+    notify("item/started", { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("fileChange", patch) });
+    const edit = await ask("item/fileChange/requestApproval", { threadId, turnId: TURN, itemId: "item-patch", startedAtMs: Date.now(), reason: "Fix the bug" });
+    record({ answered: "item/fileChange/requestApproval", result: edit });
+    notify("item/completed", { threadId, turnId: TURN, completedAtMs: Date.now(), item: item("fileChange", { ...patch, status: edit.decision === "accept" ? "completed" : "declined" }) });
+    message("msg-2", ran ? "Tests pass." : "I couldn't run the tests.");
+    return done("completed");
+  }
+  if (scenario === "fail") {
+    notify("error", { error: { message: "The model is overloaded", codexErrorInfo: null, additionalDetails: null, misalignment: null }, willRetry: false, threadId, turnId: TURN });
+    return done("failed", { message: "The model is overloaded", codexErrorInfo: null, additionalDetails: null, misalignment: null });
+  }
+  if (scenario === "hang" || scenario === "ignore-interrupt") {
+    notify("item/started", { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("agentMessage", { id: "msg-1", text: "" }) });
+    notify("item/agentMessage/delta", { threadId, turnId: TURN, itemId: "msg-1", delta: "Thinking" });
+    if (scenario === "hang") onInterrupt = () => done("interrupted");
+  }
+}
+
+function handle(message) {
+  record({ received: message });
+  if (message.method === undefined) {
+    const resolve = waiting.get(message.id);
+    waiting.delete(message.id);
+    return resolve?.(message.result ?? { error: message.error });
+  }
+  const { id, method, params } = message;
+  const reply = (result) => send({ id, result });
+  if (id === undefined) return; // a notification ("initialized")
+  switch (method) {
+    case "initialize":
+      reply({ userAgent: "codex_cli_rs/0.159.2", codexHome: "/home/x/.codex", platformFamily: "unix", platformOs: "linux" });
+      return notify("account/updated", { authMode: "chatgpt", planType: "plus" });
+    case "account/read":
+      return reply(env.FAKE_CODEX_ACCOUNT === "apiKey" ? { account: { type: "apiKey" }, requiresOpenaiAuth: true } : { account: { type: "chatgpt", email: null, planType: "plus" }, requiresOpenaiAuth: true });
+    case "model/list":
+      return params.cursor === "page-2" ? reply({ data: models.slice(2), nextCursor: null }) : reply({ data: models.slice(0, 2), nextCursor: "page-2" });
+    case "thread/start":
+      return reply({ thread: { id: THREAD, sessionId: THREAD, turns: [] }, model: params.model || "gpt-6.1-terra", cwd: params.cwd });
+    case "thread/resume":
+      if (params.threadId === "gone") return send({ id, error: { code: -32600, message: `no rollout found for thread id ${params.threadId}` } });
+      threadId = params.threadId;
+      return reply({ thread: { id: params.threadId, sessionId: params.threadId, turns: [] }, model: "gpt-6.1-terra", cwd: params.cwd });
+    case "turn/start":
+      reply({ turn: { id: TURN, items: [], status: "inProgress", error: null } });
+      return void runTurn();
+    case "turn/interrupt":
+      if (env.FAKE_SCENARIO === "ignore-interrupt") return;
+      reply({});
+      return onInterrupt?.();
+    default:
+      return send({ id, error: { code: -32601, message: `unknown method ${method}` } });
+  }
+}
+
+let buffer = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (line) handle(JSON.parse(line));
+  }
+});
+process.stdin.on("end", () => process.exit(0));

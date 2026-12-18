@@ -4,7 +4,7 @@ How a new version of the BotDesk desktop app reaches people, what they see while
 
 ## Making a release
 
-1. Set the new version in `apps/desktop/package.json` (for example `"version": "0.2.0"`) and commit it to `main`.
+1. Set the new version in `apps/desktop/package.json` (for example `"version": "0.2.0"`), write what's new in `apps/desktop/release-notes/0.2.0.md` (a few short bullets people can read), and commit both to `main`. The notes open the release page and the app's update notice ("What's new").
 2. Tag that commit `desktop-v` + the version, and push the tag:
 
    ```bash

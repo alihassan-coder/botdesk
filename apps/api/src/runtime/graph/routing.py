@@ -2,6 +2,7 @@
 
 from typing import Any, Literal
 
+from src.models.desktop import is_local_agent_model
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.graph.state import RunState
@@ -35,6 +36,16 @@ def _route_of(
     if name == UPDATE_PLAN:
         return "update_plan"
     return "prepare_call"
+
+
+def after_recall(state: RunState) -> Literal["desktop_turn", "call_model"]:
+    """A bot that works through a local agent hands its step to the requester's desktop (ADR 0033)."""
+    return "desktop_turn" if is_local_agent_model(state.get("model_id", "")) else "call_model"
+
+
+def after_desktop_turn(state: RunState) -> Literal["save_reply", "call_model"]:
+    """The local agent answered (the run's model is still the agent), or the backup model takes the step."""
+    return "save_reply" if is_local_agent_model(state.get("model_id", "")) else "call_model"
 
 
 def after_model(

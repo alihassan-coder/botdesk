@@ -1,7 +1,8 @@
-import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, FilePart, FileStorage, HandoffPart, Invitation, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiFile, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
+import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiDesktop, ApiFile, ApiLocalTurn, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -114,6 +115,7 @@ export function toApproval(a: ApiApproval): Approval {
     ...(a.alwaysAllow
       ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}) } }
       : {}),
+    ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
   };
 }
 
@@ -262,6 +264,7 @@ const OUTCOMES: Partial<Record<NonNullable<ApiRoutine["lastResult"]>, NonNullabl
   cancelled: "failed",
   waiting_approval: "needs-approval",
   needs_attention: "needs-approval",
+  waiting_desktop: "running",
   queued: "running",
   running: "running",
   skipped: "skipped",
@@ -300,5 +303,36 @@ export function toWebhook({ id, botId, name, instructions, secretHint, enabled, 
   return {
     id, botId, name, instructions, secretHint, enabled, received, createdBy, createdAt: asUtc(createdAt),
     ...(lastReceivedAt ? { lastReceivedAt: asUtc(lastReceivedAt) } : {}),
+  };
+}
+
+/* ---------- Local agents (ADR 0033) ---------- */
+
+/** One of your desktops. Its agents are read like the desktop app's own report (lib/desktop.ts). */
+export function toDesktop(d: ApiDesktop): Desktop {
+  return {
+    id: d.id, name: d.name, platform: d.platform, appVersion: d.appVersion, online: d.online, createdAt: asUtc(d.createdAt), tokenHint: d.tokenHint,
+    ...(d.lastSeenAt ? { lastSeenAt: asUtc(d.lastSeenAt) } : {}),
+    agents: d.agents.map(toLocalAgent).filter((a) => a !== null),
+  };
+}
+
+/**
+ * A local turn from `local_turn_updated`. The contract sends no start time, so the chat's clock
+ * starts at the event that said the desktop took it (`at`), kept from `before` after that; a
+ * `startedAt` from the API wins.
+ */
+export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: string): LocalTurn {
+  const same = before?.id === t.id ? before : undefined;
+  // The server's start time; else the moment this page saw the turn go from queued to working.
+  // Joined mid-turn without one (a reload, a status update): no clock rather than a wrong one.
+  const startedAt = t.startedAt ? asUtc(t.startedAt) : (same?.startedAt ?? (t.state === "working" && same?.state === "queued" ? asUtc(at) : undefined));
+  const waitingSince = t.state === "queued" ? (same?.waitingSince ?? asUtc(at)) : undefined;
+  return {
+    id: t.id, state: t.state, desktopName: t.desktopName, agent: t.agent, agentName: t.agentName, model: t.model,
+    ...(t.desktopId ? { desktopId: t.desktopId } : {}),
+    ...(t.detail ? { detail: t.detail } : (same?.detail ? { detail: same.detail } : {})),
+    ...(startedAt ? { startedAt } : {}),
+    ...(waitingSince ? { waitingSince } : {}),
   };
 }

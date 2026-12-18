@@ -115,6 +115,12 @@ class Settings(BaseSettings):
     handoff_max_tasks_per_run: int = 5
     handoff_max_open_tasks_per_org: int = 20
     handoff_timeout_minutes: int = 60
+    # Local agents (ADR 0033): a local turn nobody's desktop takes in this time expires; a desktop
+    # that stops calling in about a turn it's working on for this long has lost it; the app stops its
+    # agent after `local_turn_max_seconds`.
+    local_turn_wait_seconds: int = 300
+    local_turn_lost_seconds: int = 120
+    local_turn_max_seconds: int = 3600
 
     # Tools. PLUGINS is the allowlist of built-in plugins to load (ADR 0006); "demo" adds fake
     # tools (notes, a fake outbox) so approvals can be tried with no outside account; "gmail"

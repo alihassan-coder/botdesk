@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import Field, field_validator
 
 from src.models.bot import AvatarColor, ComputerMode, SecurityLevel
+from src.models.desktop import is_local_agent_model
 from src.schemas.common import ApiModel
 
 # "provider:model" or empty. Model ids may hold "/" (OpenRouter), ":" (Ollama tags) and "@".
@@ -13,6 +14,14 @@ MODEL_ID_MAX = 200
 # A bot's own limits per task can't go past these: a run that loops shouldn't run for hours.
 MAX_STEPS = 200
 MAX_MINUTES = 120
+LOCAL_BACKUP = "The backup model can't be a local agent: it answers when no desktop can."
+
+
+def _not_local(model_id: str | None) -> str | None:
+    """A backup model answers when no desktop can (ADR 0033), so it is never a local agent."""
+    if model_id and is_local_agent_model(model_id):
+        raise ValueError(LOCAL_BACKUP)
+    return model_id
 
 
 class BotIn(ApiModel):
@@ -39,6 +48,11 @@ class BotIn(ApiModel):
             raise ValueError("Give the bot a name.")
         return name.strip()
 
+    @field_validator("backup_model_id")
+    @classmethod
+    def backup_not_local(cls, model_id: str) -> str:
+        return _not_local(model_id) or ""
+
 
 class BotUpdate(ApiModel):
     """Only the fields you send change."""
@@ -58,6 +72,11 @@ class BotUpdate(ApiModel):
     max_minutes: int | None = Field(default=None, ge=0, le=MAX_MINUTES)
     # browser: Files and a browser. cloud: Files and its own cloud computer (ADR 0020).
     computer: ComputerMode | None = None
+
+    @field_validator("backup_model_id")
+    @classmethod
+    def backup_not_local(cls, model_id: str | None) -> str | None:
+        return _not_local(model_id)
 
 
 class BotOut(ApiModel):

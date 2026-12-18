@@ -35,5 +35,12 @@ class BudgetReached(RunError):
     code = "budget"
 
 
+class LocalAgentUnavailable(RunError):
+    """No desktop of the run's requester could do its local turn (ADR 0033), and the bot has no backup
+    model. The run fails with `code` "local_agent_unavailable", so the web can point at the backup model."""
+
+    code = "local_agent_unavailable"
+
+
 class RunStopped(Exception):
     """Someone pressed Stop."""

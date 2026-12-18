@@ -92,3 +92,16 @@ describe("Always allow on an approval card", () => {
     expect(getStoreSnapshot().approvals.find((a) => a.id === "a1")?.status).toBe("pending");
   });
 });
+
+describe("an approval from a tool on a member's computer (ADR 0033)", () => {
+  it("says which computer and tool asks, and offers only Approve or Deny: no Edit, no Always allow", async () => {
+    await showCard({
+      tool: "local.bash", title: "Run a command", desktop: { id: "d1", name: "Ali's PC", agent: "claude-code", agentName: "Claude Code" },
+    });
+    expect(screen.getByText("On Ali's PC · Claude Code")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Always allow/i)).not.toBeInTheDocument();
+  });
+});

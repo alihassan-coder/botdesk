@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
 from src.models.bot import Bot, SecurityLevel
+from src.models.desktop import is_local_agent_model
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.runtime import tool_search, toolset
 from src.runtime.graph.deps import RunDeps
@@ -88,10 +89,14 @@ async def _level_now(state: RunState, deps: RunDeps, db: AsyncSession) -> tuple[
 
 def _models_now(state: RunState, now: run_service.BotNow) -> tuple[str, str]:
     """The step's model and backup. The bot's own, as they are now; but a run whose backup took over
-    (`backup_model_id` emptied) keeps it, unless someone has since changed the bot's models."""
+    (`backup_model_id` emptied) keeps it, unless someone has since changed the bot's models. A local agent
+    only ever takes a run's first step (ADR 0033): a run already going when its bot moves to one carries
+    on with the new backup, or with the model it has."""
     configured = [now.model_id, now.backup_model_id]
     loaded = state.get("configured_models") or [state["model_id"], state.get("backup_model_id") or ""]
     if configured != loaded:
+        if is_local_agent_model(now.model_id):
+            return now.backup_model_id or state["model_id"], ""
         return now.model_id, now.backup_model_id
     return state["model_id"], state.get("backup_model_id") or ""
 
@@ -140,6 +145,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
                 "text": line.text,
                 "authorType": line.author_type,
                 "author": line.author,
+                "messageId": str(line.message_id) if line.message_id else "",
             }
             for line in context.history
         ],

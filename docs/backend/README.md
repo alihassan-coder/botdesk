@@ -402,7 +402,7 @@ Each SSE message has `id:` (a growing number), `event:` (the kind) and `data:` J
 | `run_needs_attention` | `{status: "needs_attention", error}`: a tool may have half run (the API restarted mid-call, or a send failed after it may have gone out); a person must check, then answer (`/resolve`: the call's `tool_finished` with its real status, then `run_resumed`) or Stop |
 | `thread_updated` | `{thread}`: a group was renamed, its lead changed, or people or bots were added or removed. The chat as `GET /threads/{id}` returns it, without `unread` (the stream is shared, the count is per person). `runId` is null |
 | `run_waiting_desktop` | `{status: "waiting_desktop", localTurnId}`: the run's step is a local turn on its requester's computer ([local agents](#local-agents-adr-0033)) |
-| `local_turn_updated` | `{runId, botId, turn: {id, state, desktopId, desktopName, agent, agentName, model, detail}}`: a local turn was made, taken, got a status, or ended (`state`: queued, working, succeeded, failed, cancelled, expired) |
+| `local_turn_updated` | `{runId, botId, turn: {id, state, desktopId, desktopName, agent, agentName, model, detail, startedAt}}`: a local turn was made, taken, got a status, or ended (`state`: queued, working, succeeded, failed, cancelled, expired) |
 
 Run `status` values: `queued`, `running`, `waiting_approval`, `waiting_handoff`, `waiting_desktop`, `needs_attention`, `succeeded`, `failed`, `cancelled`. `run_resumed` has `after: "desktop"` when a run carries on after its local turn.
 
@@ -425,10 +425,12 @@ Each person in a chat has `thread_participants.last_read_at` (migration `4c1e9b7
       "id": "uuid", "botId": "uuid", "threadId": "uuid",
       "triggerMessageId": "uuid", "replyMessageId": null,
       "parentRunId": null, "hop": 0,         // the run whose reply @mentioned this bot, and how far from a person
-      "status": "waiting_approval",          // queued | running | waiting_approval | needs_attention (active=true)
+      "status": "waiting_approval",          // queued | running | waiting_approval | waiting_handoff | waiting_desktop | needs_attention (active=true)
       "stepsUsed": 1, "maxSteps": 25, "maxSeconds": 900,
       "error": null,                         // why it needs attention (or failed); ready to show
-      "createdAt": "…", "startedAt": "…", "finishedAt": null
+      "createdAt": "…", "startedAt": "…", "finishedAt": null,
+      "taskIds": [],                         // waiting_handoff: the open tasks it waits for
+      "localTurn": null                      // waiting_desktop: its local turn, as `local_turn_updated` shows it
     }
   ],
   "lastEventId": 42,                         // the chat's newest event when the runs were read; 0 for a chat with no events

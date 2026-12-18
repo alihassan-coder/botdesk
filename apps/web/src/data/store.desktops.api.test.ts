@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { actions, getStoreSnapshot as state } from "@/data/store";
 import { claudeCode, unlinkedComputer, useFakeDesktopApp } from "@/test/desktop-app";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
@@ -124,5 +124,24 @@ describe("your desktops in the demo", () => {
     expect(state().desktops.items).toEqual([]);
     expect(state().models.some((m) => m.provider === "desktop")).toBe(false);
     expect(app.localAgents.unlink).not.toHaveBeenCalled();
+  });
+});
+
+describe("a bot working through a tool on Ali's PC, in the demo", () => {
+  it("waits for the computer, works there with the tool's status, then replies", () => {
+    vi.useFakeTimers();
+    actions.updateBot("b_chief", { modelId: "desktop:claude-code/sonnet" });
+    actions.sendMessage("t_chief", "Tidy the notes");
+    const run = () => state().runs.find((r) => r.threadId === "t_chief");
+
+    expect(run()).toMatchObject({ status: "waiting_desktop", localTurn: { state: "queued", desktopName: "Ali's PC", agentName: "Claude Code" } });
+    vi.advanceTimersByTime(1_300);
+    expect(run()?.localTurn).toMatchObject({ state: "working", detail: "Reading the request" });
+    expect(state().bots.find((b) => b.id === "b_chief")?.statusText).toBe("Working in Claude Code");
+
+    vi.advanceTimersByTime(30_000);
+    expect(run()).toBeUndefined();
+    const reply = state().messages.filter((m) => m.threadId === "t_chief").at(-1)!;
+    expect(reply).toMatchObject({ author: { type: "bot", id: "b_chief" }, status: "complete" });
   });
 });

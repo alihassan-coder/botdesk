@@ -34,7 +34,7 @@ import { strictestLevel } from "@/lib/security-level";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
-import { LOCAL_PROVIDER, localAgentModels } from "@/lib/local-agents";
+import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
 import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
@@ -4104,6 +4104,7 @@ function fakeBotReply(threadId: string, reply: BotReply, userText: string) {
   if (!bot) return finishMockReply(threadId, reply, "");
   if (bot.id === chiefDemo.chiefId && chiefDemo.trigger.test(userText)) return playChiefDemo(threadId, reply);
   const full = mockReplyText(threadId, bot.id, userText);
+  if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full);
   streamMockReply(threadId, bot, full, () => finishMockReply(threadId, reply, full));
 }
 
@@ -4204,6 +4205,46 @@ function playChiefDemo(threadId: string, reply: BotReply) {
   }
 }
 
+/* ---------- MOCK ONLY: a turn on Ali's PC (local agents, ADR 0033) ----------
+ * A bot set to a tool on a linked computer waits for it, works there for a few seconds with the
+ * tool's status changing, then writes its reply: what the chat shows while a run is `waiting_desktop`.
+ */
+
+/** The turn a bot's model would start on a demo computer, if its tool is ready there. */
+function localDemoTurn(bot: Bot): LocalTurn | null {
+  const local = bot.modelId ? parseLocalModel(bot.modelId) : null;
+  if (!local) return null;
+  const desktop = state.desktops.items.find((d) => d.agents.some((a) => a.id === local.agent && a.status === "ready"));
+  const agent = desktop?.agents.find((a) => a.id === local.agent);
+  if (!desktop || !agent) return null;
+  return { id: `mock-turn-${id()}`, state: "queued", desktopId: desktop.id, desktopName: desktop.name, agent: agent.id, agentName: agent.name, model: local.model };
+}
+
+const LOCAL_DEMO_STEPS = ["Reading the request", "Looking through the folder", "Writing notes.md"];
+
+function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: string) {
+  const queued = localDemoTurn(bot)!;
+  const runId = `mock-run-${id()}`;
+  const isStopped = () => !mockDemoRuns.has(runId);
+  mockDemoRuns.set(runId, { threadId, reply, taskIds: [] });
+  const waiting = pushBotMessage(threadId, bot.id, [], "streaming");
+  const show = (turn: LocalTurn) => setMockRun({ id: runId, threadId, botId: bot.id, messageId: waiting, status: "waiting_desktop", localTurn: turn }, runId);
+  show(queued);
+
+  const working: LocalTurn = { ...queued, state: "working", startedAt: now() };
+  LOCAL_DEMO_STEPS.forEach((detail, i) => later(() => !isStopped() && show({ ...working, detail }), 1_200 + i * 1_600));
+  later(() => {
+    if (isStopped()) return;
+    set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== waiting) }));
+    setMockRun({ id: runId, threadId, botId: bot.id, status: "running" }, runId);
+    streamMockReply(threadId, bot, text, () => {
+      mockDemoRuns.delete(runId);
+      setMockRun(null, runId);
+      finishMockReply(threadId, reply, text);
+    }, isStopped);
+  }, 1_200 + LOCAL_DEMO_STEPS.length * 1_600);
+}
+
 /** MOCK ONLY: Stop on a demo run. Its open Tasks are cancelled, as the API does when a parent ends first. */
 function stopMockRun(runId: string) {
   const run = mockDemoRuns.get(runId);
@@ -4215,6 +4256,8 @@ function stopMockRun(runId: string) {
     changeMockTask({ taskId, status: "cancelled", error: `Cancelled: ${chief?.name ?? "the bot"} stopped before it finished.` });
   }
   setMockRun(null, runId);
+  // A reply still waiting for a computer goes with it (nothing was written yet).
+  set((st) => ({ ...st, messages: st.messages.filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId)) }));
   finishMockReply(run.threadId, run.reply, "");
 }
 

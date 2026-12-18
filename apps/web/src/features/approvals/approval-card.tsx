@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ShieldAlert } from "lucide-react";
+import { Check, Laptop, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,9 @@ import { RISK } from "./risk";
  * so the decision is announced whoever made it. If someone else decides while your edit is
  * open, the form closes, the card says your changes weren't used, and focus (if it was in the
  * form) moves to the decision line once.
+ *
+ * A tool on a member's computer asking (ADR 0033: `approval.desktop`) says which computer and tool,
+ * and offers only Approve or Deny: its call can't be edited or always allowed.
  */
 export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const approval = useApproval(approvalId);
@@ -63,7 +66,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   if (!approval) return null;
   const risk = RISK[approval.riskClass];
 
-  const alwaysAllow = approval.alwaysAllow;
+  const onDesktop = approval.desktop;
+  const alwaysAllow = onDesktop ? undefined : approval.alwaysAllow;
   const saving = alwaysAllow !== undefined && remember !== null;
 
   async function decide(decision: "approve" | "deny") {
@@ -95,6 +99,12 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
         {isPending && approval.expiresAt && <Expiry iso={approval.expiresAt} />}
       </div>
       <h3 className="font-medium">{approval.title}</h3>
+      {onDesktop && (
+        <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Laptop className="size-3.5 shrink-0" aria-hidden />
+          On {onDesktop.name} · {onDesktop.agentName}
+        </p>
+      )}
       <p className="mt-0.5 text-muted-foreground">{approval.summary}</p>
       {approval.reason && <p className="mt-1 text-xs text-muted-foreground">{explainReason(approval.reason)}</p>}
       {isPending && approval.tainted && <TaintWarning />}
@@ -128,9 +138,11 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
             <Button size="sm" onClick={() => decide("approve")} disabled={deciding !== null}>
               {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
             </Button>
-            <Button ref={editButton} size="sm" variant="outline" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
-              Edit
-            </Button>
+            {!onDesktop && (
+              <Button ref={editButton} size="sm" variant="outline" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
+                Edit
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => decide("deny")} disabled={deciding !== null}>
               {deciding === "deny" && <Spinner />} Deny
             </Button>

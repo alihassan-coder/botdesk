@@ -8,6 +8,7 @@ import { MessageActions } from "@/features/messages/message-actions";
 import { MessageParts } from "@/features/messages/message-parts";
 import { BudgetStopNotice } from "./budget-stop-notice";
 import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
+import { LocalTurnChip } from "./local-turn-chip";
 import { QueuedNotice } from "./queued-notice";
 import { SystemNotice } from "./system-notice";
 import { ThinkingIndicator } from "./thinking-indicator";
@@ -33,6 +34,8 @@ export function MessageItem({ message, isGroup, dmBotId }: { message: Message; i
         {showAuthor && <AuthorLine message={message} />}
         <MessageParts message={message} isOwn={isOwn} />
         {isThinking && <ThinkingIndicator botId={message.author.id} />}
+        {/* Where the work is happening, when a tool on someone's computer is doing it (ADR 0033). */}
+        {message.status === "streaming" && <LocalTurnChip messageId={message.id} />}
         {message.status === "error" &&
           (message.errorCode === "budget" ? (
             <BudgetStopNotice message={message} />

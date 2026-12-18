@@ -6,6 +6,7 @@ from pydantic import Field
 
 from src.models.run import RunStatus
 from src.schemas.common import ApiModel
+from src.schemas.desktop import LocalTurnView
 
 
 class RunOut(ApiModel):
@@ -29,6 +30,9 @@ class RunOut(ApiModel):
     # ADR 0014: for a `waiting_handoff` run in a chat's run list, the open tasks it waits for
     # (so a chat opened mid-wait can say who it's waiting for). Empty otherwise.
     task_ids: list[uuid.UUID] = Field(default_factory=list)
+    # Built (ADR 0033): for a `waiting_desktop` run in a chat's run list, its local turn as
+    # `local_turn_updated` shows it (so a chat opened mid-wait can say which computer it waits for).
+    local_turn: LocalTurnView | None = None
 
 
 class ResolveIn(ApiModel):

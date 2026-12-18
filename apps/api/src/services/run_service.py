@@ -26,6 +26,7 @@ from src.core.handles import mentioned_handles
 from src.models import (
     Approval,
     Bot,
+    LocalTurn,
     Message,
     Organization,
     Run,
@@ -37,10 +38,12 @@ from src.models import (
     User,
 )
 from src.models.bot import SecurityLevel
+from src.models.desktop import OPEN_TURN_STATES
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
 from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt
+from src.schemas.desktop import LocalTurnView
 from src.schemas.run import RunOut
 from src.services import approval_service, slash_command_service
 from src.services.mention_routing import BotAuthor, ChatBots, Reply, route
@@ -243,6 +246,7 @@ class ChatLine:
     author_type: str  # user | bot | system
     author: str  # "Sara (@sara)"; empty when the account or bot is gone
     text: str
+    message_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -322,8 +326,9 @@ def trigger_prompt(parts: list[dict[str, Any]]) -> str | None:
 def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: bool = True) -> ChatLine:
     if line.author_type == "system":  # only a run's own trigger gets here: a routine's or a trigger's
         text = routine_prompt(line.parts) or trigger_prompt(line.parts) or ""
-        return ChatLine(from_this_bot=False, author_type="user", author="", text=text)
+        return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
     return ChatLine(
+        message_id=line.id,
         from_this_bot=line.author_type == "bot" and line.author_id == bot_id,
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),
@@ -563,7 +568,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     )
     history = [
         # A child's trigger (the handoff message) is its task, as its request.
-        ChatLine(from_this_bot=False, author_type="user", author="", text=handoff_prompt(task))
+        ChatLine(from_this_bot=False, author_type="user", author="", text=handoff_prompt(task), message_id=line.id)
         if task is not None and line.id == row.trigger_id
         else _line(line, bot_id=row.bot_id, handles=handles, memory_on=row.memory_enabled)
         for line in lines
@@ -925,9 +930,9 @@ async def fail_interrupted_runs(db: AsyncSession) -> list[Run]:
 
 async def runs_to_pick_up(db: AsyncSession) -> list[tuple[uuid.UUID, uuid.UUID]]:
     """(run id, chat id) of every run that should be moving: queued, running, waiting for an
-    approval that has been decided (none of its approvals is pending any more), or waiting for
-    tasks that have all ended. The job queue gives each one without a job a new one
-    (`RunManager.pick_up_stuck_runs`)."""
+    approval that has been decided (none of its approvals is pending any more), waiting for
+    tasks that have all ended, or waiting for a desktop whose local turn has ended. The job queue
+    gives each one without a job a new one (`RunManager.pick_up_stuck_runs`)."""
     decided = and_(
         Run.status == "waiting_approval",
         ~exists().where(Approval.run_id == Run.id, Approval.status == "pending"),
@@ -936,9 +941,13 @@ async def runs_to_pick_up(db: AsyncSession) -> list[tuple[uuid.UUID, uuid.UUID]]
         Run.status == "waiting_handoff",
         ~exists().where(Task.parent_run_id == Run.id, Task.status.in_(OPEN_TASK_STATUSES)),
     )
+    turn_ended = and_(
+        Run.status == "waiting_desktop",
+        ~exists().where(LocalTurn.run_id == Run.id, LocalTurn.state.in_(OPEN_TURN_STATES)),
+    )
     rows = await db.execute(
         select(Run.id, Run.thread_id)
-        .where(or_(Run.status.in_(ACTIVE_STATUSES), decided, tasks_ended))
+        .where(or_(Run.status.in_(ACTIVE_STATUSES), decided, tasks_ended, turn_ended))
         .order_by(Run.created_at)
     )
     return [(run_id, thread_id) for run_id, thread_id in rows]
@@ -1095,10 +1104,11 @@ async def thread_runs(db: AsyncSession, thread_id: uuid.UUID, *, active: bool) -
     return ThreadRuns(runs=[run for _, _, run in rows if run is not None], last_event_id=first[0], replay_from=first[1])
 
 
-def run_out(run: Run, *, task_ids: list[uuid.UUID] | None = None) -> RunOut:
+def run_out(run: Run, *, task_ids: list[uuid.UUID] | None = None, local_turn: LocalTurnView | None = None) -> RunOut:
     out = RunOut.model_validate(run)
     if task_ids:
         out.task_ids = task_ids
+    out.local_turn = local_turn
     return out
 
 

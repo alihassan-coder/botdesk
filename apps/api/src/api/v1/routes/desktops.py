@@ -1,14 +1,27 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from src.api.deps import CurrentUser, Db
+from src.api.deps import CurrentUser, Db, Runs
 from src.controllers import desktop_controller
 from src.core.errors import TooManyRequests
 from src.core.rate_limit import Limit
 from src.models import Desktop
-from src.schemas.desktop import AgentsReportIn, DesktopCreatedOut, DesktopIn, DesktopListOut, DesktopOut, DesktopRename
+from src.schemas.desktop import (
+    AgentsReportIn,
+    DesktopCreatedOut,
+    DesktopIn,
+    DesktopListOut,
+    DesktopOut,
+    DesktopRename,
+    EventsIn,
+    EventsOut,
+    LocalTurnOut,
+    PermissionAnswer,
+    PermissionAsk,
+    TurnFinish,
+)
 from src.services import desktop_service
 
 # People's own computers (session cookie): a desktop belongs to a person, not an organization.
@@ -33,6 +46,7 @@ async def current_desktop(request: Request, db: Db) -> Desktop:
 
 
 ThisDesktop = Annotated[Desktop, Depends(current_desktop)]
+Wait = Annotated[int, Query(ge=0, le=25)]  # seconds a call may wait for something to happen
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -53,9 +67,10 @@ async def rename_desktop(desktop_id: uuid.UUID, body: DesktopRename, user: Curre
 
 
 @router.delete("/{desktop_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def unlink_desktop(desktop_id: uuid.UUID, user: CurrentUser, db: Db) -> None:
-    """Unlink it: its token stops working at once."""
-    await desktop_controller.unlink_desktop(db, user, desktop_id)
+async def unlink_desktop(desktop_id: uuid.UUID, user: CurrentUser, db: Db, runs: Runs) -> None:
+    """Unlink it: its token stops working at once, the turn it works on fails and the ones waiting for it
+    are cancelled."""
+    await desktop_controller.unlink_desktop(db, runs, user, desktop_id)
 
 
 @desktop_router.get("")
@@ -68,3 +83,31 @@ async def this_desktop(desktop: ThisDesktop) -> DesktopOut:
 async def report_agents(body: AgentsReportIn, desktop: ThisDesktop, db: Db) -> DesktopOut:
     """The local agents the app found: installed, signed in, and their models."""
     return await desktop_controller.report_agents(db, desktop, body)
+
+
+@desktop_router.get("/turns/next", response_model=LocalTurnOut, responses={204: {"description": "Nothing to do"}})
+async def next_turn(desktop: ThisDesktop, db: Db, runs: Runs, wait: Wait = 0) -> LocalTurnOut | Response:
+    """Take the oldest turn queued for this computer (it's now working on it), or wait up to `wait`
+    seconds for one: 204 when none came."""
+    turn = await desktop_controller.next_turn(db, runs, desktop, wait=wait)
+    return turn if turn is not None else Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@desktop_router.post("/turns/{turn_id}/events")
+async def add_events(turn_id: uuid.UUID, body: EventsIn, desktop: ThisDesktop, db: Db, runs: Runs) -> EventsOut:
+    """What the agent did (words, steps, status); none is a heartbeat. `stop`: cancel the agent."""
+    return await desktop_controller.add_events(db, runs, desktop, turn_id, body)
+
+
+@desktop_router.post("/turns/{turn_id}/permissions")
+async def ask_permission(
+    turn_id: uuid.UUID, body: PermissionAsk, desktop: ThisDesktop, db: Db, runs: Runs, wait: Wait = 0
+) -> PermissionAnswer:
+    """May the agent do this? BotDesk's policy answers, or a person: `pending` until they do (ask again)."""
+    return await desktop_controller.ask_permission(db, runs, desktop, turn_id, body, wait=wait)
+
+
+@desktop_router.post("/turns/{turn_id}/finish", status_code=status.HTTP_204_NO_CONTENT)
+async def finish_turn(turn_id: uuid.UUID, body: TurnFinish, desktop: ThisDesktop, db: Db, runs: Runs) -> None:
+    """The agent is done (or failed, or was cancelled). Safe to call again."""
+    await desktop_controller.finish_turn(db, runs, desktop, turn_id, body)

@@ -216,3 +216,4 @@ class LocalTurnView(ApiModel):
     agent_name: str
     model: str
     detail: str | None
+    started_at: datetime | None  # Built: when its desktop took it (null while queued)

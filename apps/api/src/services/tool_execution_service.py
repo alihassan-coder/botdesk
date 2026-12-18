@@ -64,6 +64,7 @@ class ApprovalDraft:
     summary: str
     tainted: bool
     expires_at: datetime
+    local_turn_id: uuid.UUID | None = None  # a local agent's question (ADR 0033)
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,7 @@ async def record_call(db: AsyncSession, run: RunRef, call: NewCall, approval: Ap
             created_at=now,
             expires_at=approval.expires_at,
             connection_id=call.connection_id,
+            local_turn_id=approval.local_turn_id,
         )
     try:
         async with db.begin_nested():
@@ -306,7 +308,7 @@ def _denied_by_a_person(execution: ToolExecution, approval_status: str | None) -
 
 # Tools whose saved card keeps what was run and what came back (a command and its output), so
 # the chat still shows them after a reload (ADR 0020). Their results are already cut short.
-_KEEPS_ARGS_AND_RESULT = ("computer.",)
+_KEEPS_ARGS_AND_RESULT = ("computer.", "local.")  # a local agent's step shows its title and detail
 
 
 def tool_call_part(execution: ToolExecution) -> dict[str, Any]:

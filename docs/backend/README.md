@@ -224,6 +224,7 @@ transaction of their own, because a refused duplicate job would undo the requeue
 - **Triggers.** `poll_triggers` (every minute) polls each bot trigger that is on, each on its own (see [Gmail](#gmail-tools-and-the-new-email-trigger)).
 - **Approval reminders.** `remind_approvals` (every 5 minutes) finds approvals still pending `APPROVAL_REMINDER_HOURS` after they were asked and not expired, marks each `reminded_at` in its own transaction (so two workers never send one twice), and emails the run's requester while they're in the organization, else its owners and admins: what the bot asked, how long until it counts as no, and a link to Approvals. Jobs get the process's email sender (`JobEnv.emails`, read when they send).
 - **A bot's own limits per task.** `maxSteps` (1 to 200) and `maxMinutes` (1 to 120) on a bot; empty (null, or 0 to clear) uses `RUN_MAX_STEPS` and `RUN_MAX_SECONDS`. Owners and admins change them (members sending the same values back is fine). `RunManager.start` gives new runs their bot's limits (`run_service.apply_bot_limits`, runs that haven't taken a step), and Continue gives as many steps again as the bot's own limit.
+- **Local turns.** `expire_local_turns` (every minute) ends local turns past their limits and resumes their runs ([local agents](#local-agents-adr-0033)).
 - **Approval expiry.** `expire_approvals` (every minute) expires pending approvals past `APPROVAL_EXPIRY_HOURS`: the tool call is denied, an `approval_decided` event (status `expired`) is saved, and the run resumes told "Nobody approved this action in time".
 - **Live events across processes.** The statement that takes a chat's advisory lock before saving its events also sends `pg_notify('botdesk_run_events', '<chat id>')`, delivered at commit. Each API process keeps one `LISTEN` connection (direct address, pinged every minute, reconnecting with backoff) that wakes its streams.
 - **Neon.** The queue's pool and `LISTEN` use `DATABASE_URL_DIRECT` (`LISTEN` doesn't work through the pooler); idle connections are tested before use and recycled before Neon's 5 minutes, like every other pool. A running worker polls every 10 s and sends heartbeats, so the compute doesn't suspend while a worker runs.
@@ -400,8 +401,10 @@ Each SSE message has `id:` (a growing number), `event:` (the kind) and `data:` J
 | `run_resumed` | `{botId, after?}`: a paused run carries on after a decision (`after: "approval"`), its handed-off tasks (`"tasks"`) or a person's answer to `needs_attention` (`"attention"`), or a run carries on after a restart interrupted it (no `after`) |
 | `run_needs_attention` | `{status: "needs_attention", error}`: a tool may have half run (the API restarted mid-call, or a send failed after it may have gone out); a person must check, then answer (`/resolve`: the call's `tool_finished` with its real status, then `run_resumed`) or Stop |
 | `thread_updated` | `{thread}`: a group was renamed, its lead changed, or people or bots were added or removed. The chat as `GET /threads/{id}` returns it, without `unread` (the stream is shared, the count is per person). `runId` is null |
+| `run_waiting_desktop` | `{status: "waiting_desktop", localTurnId}`: the run's step is a local turn on its requester's computer ([local agents](#local-agents-adr-0033)) |
+| `local_turn_updated` | `{runId, botId, turn: {id, state, desktopId, desktopName, agent, agentName, model, detail}}`: a local turn was made, taken, got a status, or ended (`state`: queued, working, succeeded, failed, cancelled, expired) |
 
-Run `status` values: `queued`, `running`, `waiting_approval`, `needs_attention`, `succeeded`, `failed`, `cancelled`.
+Run `status` values: `queued`, `running`, `waiting_approval`, `waiting_handoff`, `waiting_desktop`, `needs_attention`, `succeeded`, `failed`, `cancelled`. `run_resumed` has `after: "desktop"` when a run carries on after its local turn.
 
 #### Marketplace templates
 
@@ -703,6 +706,32 @@ A bot's webhooks: secret URLs any app can post events to ([ADR 0027](../adr/0027
 
 An event works like a Gmail trigger's (`trigger_service.record`): in the bot's DM with whoever added the webhook, a system message ("Stripe payments received an event") with a `trigger-event` part, and a queued run that acts for them and **starts tainted**. `trigger_prompt` puts the body inside `<untrusted-content>` and the webhook's own instructions after it. The hooks path is exempt from the origin check (no cookie is used there). Tests: `test_webhooks.py`.
 
+### Local agents (ADR 0033)
+
+A bot whose model is `desktop:<agent>/<model>` (`claude-code`, `codex`, `opencode`, `antigravity`, `copilot`) has its model step done by that AI tool on the **requester's own computer**, through the BotDesk desktop app and the member's own plan. The full contract: [local-agents-contract.md](../architecture/local-agents-contract.md).
+
+People (session cookie); a desktop belongs to a person, not an organization, and anyone else's answers 404:
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/desktops` | `{name, platform, appVersion}` → 201 `{desktop, token}`: the token (`bdd_…`) is in this answer only; at most 10 per person (409) |
+| GET | `/desktops` | `{desktops}`, newest first: `online` (seen in the last 90 s), `lastSeenAt`, `tokenHint`, `agents` (the app's last report) |
+| PATCH | `/desktops/{id}` | `{name}` |
+| DELETE | `/desktops/{id}` | 204: the token stops working; the turn it works on fails ("Ali's PC was unlinked."), turns waiting for it are cancelled |
+
+The desktop app (`Authorization: Bearer <desktop token>`; never a session, and a session cookie doesn't work here; 401 for a wrong or unlinked token; 600 calls a minute per desktop; every call moves `lastSeenAt`):
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/desktop` | The desktop (checks the link) |
+| PUT | `/desktop/agents` | `{appVersion, agents}` (≤ 10): unknown agents are dropped, names are BotDesk's, an agent that isn't ready keeps no models |
+| GET | `/desktop/turns/next?wait=0..25` | Takes the oldest queued turn (`LocalTurnOut`, now `working`), or waits for one: 204 |
+| POST | `/desktop/turns/{id}/events` | `{events}` (≤ 200; `[]` is a heartbeat) → `{stop}`. Words become `message_delta` on the run's reply message; steps become tool executions (`local.<agent>.<tool>`, the first 200 kept) with `tool_started`/`tool_finished`; a status sets the turn's `detail` |
+| POST | `/desktop/turns/{id}/permissions?wait=0..25` | `PermissionAsk` → `{decision: allow \| deny \| pending, approvalId, message}`: the policy decides from the kind (read/search/think → `read`; fetch → `read`, egress open; edit/move → `write-external`; the rest → `destructive`), or an approval only the desktop's owner decides, yes or no |
+| POST | `/desktop/turns/{id}/finish` | `TurnFinish` → 204 (safe to repeat): the reply, the agent's session id (the next turn in the chat continues it), usage (provider `desktop`, cost 0, estimated) |
+
+Another desktop's turn answers 404, a turn that isn't working 409. The run (`runtime/graph/desktop_turn.py`) makes the turn on the requester's desktop that has the agent ready and was seen last, then pauses as `waiting_desktop`; whatever ends the turn resumes it: a reply goes on to `save_reply`; a failed or expired turn goes to the bot's backup model (a `desktop:` backup is refused, 422) or fails the run; a cancelled one cancels it. No such desktop (or no requester): the backup answers, or the run fails with `code` `local_agent_unavailable`. `expire_local_turns` (every minute) expires turns not taken in `LOCAL_TURN_WAIT_SECONDS` (300) and fails working ones whose desktop was quiet for `LOCAL_TURN_LOST_SECONDS` (120) or that ran past `LOCAL_TURN_MAX_SECONDS` (3600, sent to the app) plus that. `GET /orgs/{id}/models` lists the caller's own ready local models (provider `desktop`, name `Claude Code · Sonnet`), and `/providers` adds "On your computer" for a member with a linked desktop. Tests: `tests/local_agents/`.
+
 ### Skills (ADR 0025)
 
 The organization's **Skills library** ([ADR 0025](../adr/0025-skills.md)): know-how in the [Agent Skills](https://agentskills.io) folder format, `SKILL.md` (YAML frontmatter `name` and `description`, then the instructions) plus reference files, kept as text in the `skills` table (`files` JSON, `SKILL.md` first; 512 KB and 100 files per skill). `bot_skills` says which bots have each one.
@@ -764,9 +793,12 @@ Slices 7.2-7.4 ([ADR 0012](../adr/0012-mcp-servers.md); what changed while build
   "requestedAt": "2026-11-12T12:00:00Z",
   "expiresAt": "2026-11-15T12:00:00Z",
   "decidedAt": null,
-  "decidedBy": null                        // {"id", "name"} once a person decided
+  "decidedBy": null,                       // {"id", "name"} once a person decided
+  "desktop": null                          // a local agent's question: {"id", "name", "agent", "agentName"}
 }
 ```
+
+A local agent's question (`desktop` set, `tool` like `local.claude-code.Bash`) has no `argsSchema` or `alwaysAllow`, only the desktop's owner may decide it (403 `"Only the member whose computer this runs on can decide it."`), only yes or no (400 `"Questions from a local agent can only be approved or denied."` with `editedArgs` or `remember`), and deciding it doesn't resume the run: the desktop app reads the decision.
 
 `decide` body: `{"decision": "approve"}`, `{"decision": "deny"}`, or `{"decision": "approve", "editedArgs": {…all args…}}` (checked against `argsSchema`; 400 `"Those changes don't fit this action: …"`). An edit also rebuilds `summary` from the edited arguments (the tool's own summary function, as when it asked), so the card describes what runs; `preview` follows `finalArgs` too. In `title`, `summary` and `preview`, a character that doesn't show or reorders the text around it (a zero-width space, a right-to-left override, the invisible "tag" letters; the SDK's `show_hidden`) is written as `[U+202E]`, for every tool, so a card never reads differently from what runs; emoji and scripts keep the joiners they need, `args` stay as they are. Errors: 409 `"This approval was already decided."`, 409 `"This approval expired, so the bot didn't do it."`, 404 `"This approval doesn't exist."`.
 

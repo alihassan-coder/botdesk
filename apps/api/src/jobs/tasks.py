@@ -9,6 +9,9 @@
   crashed worker) get one again.
 - `expire_tasks` (every minute): handed-off tasks past their deadline fail as timed out, their
   children are stopped, and parents whose last task that was resume (ADR 0014).
+- `expire_local_turns` (every minute): local turns nobody's desktop took in LOCAL_TURN_WAIT_SECONDS
+  expire, and those whose desktop went quiet for LOCAL_TURN_LOST_SECONDS (or ran far past
+  LOCAL_TURN_MAX_SECONDS) fail; their runs carry on with the backup model or fail (ADR 0033).
 - `fire_routines` (every minute): each routine that is due starts a run in its creator's DM
   (`routine_service`).
 - `poll_triggers` (every minute): each bot trigger that is on ("React to new email") is polled;
@@ -45,6 +48,7 @@ from src.services import (
     approval_service,
     email_service,
     history_service,
+    local_turn_service,
     routine_service,
     run_event_service,
     task_service,
@@ -130,6 +134,24 @@ async def recover_runs(env: JobEnv, timestamp: int) -> None:
     await env.runs.reconcile_tasks()
     if env.settings.uses_postgres:  # on SQLite no job is lost while the process runs
         await env.runs.pick_up_stuck_runs()
+
+
+@JOBS.task("expire_local_turns", cron="* * * * *")
+async def expire_local_turns(env: JobEnv, timestamp: int) -> None:
+    """Each overdue local turn in its own short transaction: ended (with its event), and the job that
+    resumes its run, which reads how it ended."""
+    now = datetime.fromtimestamp(timestamp, UTC)
+    async with env.sessionmaker() as db:
+        overdue = await local_turn_service.overdue(db, env.settings, now)
+    for turn_id in overdue:
+        async with env.sessionmaker() as db:
+            run = await local_turn_service.end_overdue(db, turn_id, env.settings, now)
+            thread_id = await local_turn_service.thread_of_turn(db, turn_id)
+            if run is not None:
+                await env.runs.resume(db, run)
+            await db.commit()
+        if thread_id is not None:
+            env.runs.bus.announce(thread_id)
 
 
 @JOBS.task("expire_tasks", cron="* * * * *")

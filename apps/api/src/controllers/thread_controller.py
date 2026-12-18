@@ -24,7 +24,7 @@ from src.schemas.thread import (
     SentMessageOut,
     ThreadOut,
 )
-from src.services import file_service, run_event_service, run_service, thread_service
+from src.services import file_service, local_turn_service, run_event_service, run_service, thread_service
 
 # How often an idle stream looks for new events anyway: Postgres notifications wake it at once,
 # but one sent while the listening connection reconnects is lost.
@@ -167,8 +167,12 @@ async def list_runs(db: AsyncSession, access: Access, thread_id: uuid.UUID, *, a
     thread = await thread_service.get_thread(db, org_id=access.org.id, user_id=access.user.id, thread_id=thread_id)
     found = await run_service.thread_runs(db, thread.id, active=active)
     waiting_for = await run_service.waiting_task_ids(db, found.runs)
+    turns = await local_turn_service.views_for_runs(db, found.runs)
     return ThreadRunsOut(
-        runs=[run_service.run_out(run, task_ids=waiting_for.get(run.id)) for run in found.runs],
+        runs=[
+            run_service.run_out(run, task_ids=waiting_for.get(run.id), local_turn=turns.get(run.id))
+            for run in found.runs
+        ],
         last_event_id=found.last_event_id,
         replay_from=found.replay_from,
     )

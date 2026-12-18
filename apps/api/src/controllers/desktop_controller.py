@@ -1,14 +1,35 @@
 """Handles desktops (ADR 0033): people link, list, rename and unlink their own computers (session cookie), and
 the desktop app reports its tools and works on local turns (its desktop token). The rules are in
-`desktop_service` and `local_turn_service`; this layer commits, announces and resumes runs."""
+`desktop_service` and `local_turn_service`; this layer commits, wakes whoever waits, and resumes the runs
+a turn's end lets go on."""
 
+import asyncio
+import time
 import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models import Desktop, User
-from src.schemas.desktop import AgentsReportIn, DesktopCreatedOut, DesktopIn, DesktopListOut, DesktopOut, DesktopRename
-from src.services import desktop_service
+from src.models import Desktop, Run, User
+from src.runtime.runner import RunManager
+from src.schemas.desktop import (
+    AgentsReportIn,
+    DesktopCreatedOut,
+    DesktopIn,
+    DesktopListOut,
+    DesktopOut,
+    DesktopRename,
+    EventsIn,
+    EventsOut,
+    LocalTurnOut,
+    PermissionAnswer,
+    PermissionAsk,
+    TurnFinish,
+)
+from src.services import desktop_service, local_turn_service
+
+RECHECK_SECONDS = 3.0  # a waiting call looks again this often, even when nothing woke it
 
 # People
 
@@ -33,10 +54,12 @@ async def rename_desktop(db: AsyncSession, user: User, desktop_id: uuid.UUID, bo
     return desktop_service.desktop_out(desktop)
 
 
-async def unlink_desktop(db: AsyncSession, user: User, desktop_id: uuid.UUID) -> None:
+async def unlink_desktop(db: AsyncSession, runs: RunManager, user: User, desktop_id: uuid.UUID) -> None:
+    """The desktop goes with its token; the turn it works on fails and those waiting for it are cancelled."""
     desktop = await desktop_service.get_mine(db, user.id, desktop_id)
+    resume = await local_turn_service.desktop_unlinked(db, desktop)
     await desktop_service.remove(db, desktop)
-    await db.commit()
+    await _resume_and_commit(db, runs, resume)
 
 
 # The desktop app
@@ -51,3 +74,86 @@ async def report_agents(db: AsyncSession, desktop: Desktop, body: AgentsReportIn
     await db.commit()
     await db.refresh(desktop)
     return desktop_service.desktop_out(desktop)
+
+
+async def next_turn(db: AsyncSession, runs: RunManager, desktop: Desktop, *, wait: int) -> LocalTurnOut | None:
+    """The oldest turn queued for this desktop, now taken; else wait up to `wait` seconds for one."""
+    await db.close()  # the wait can be long: borrow a connection only for each look
+
+    async def look() -> LocalTurnOut | None:
+        async with runs.sessionmaker() as session:
+            turn = await local_turn_service.take_next(session, desktop.id, runs.settings)
+            out = await local_turn_service.turn_out(session, turn, runs.settings) if turn else None
+            await session.commit()
+        if turn is not None:
+            runs.bus.announce(turn.thread_id)
+        return out
+
+    return await _wait_for(runs, desktop.id, wait, look)
+
+
+async def add_events(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: EventsIn
+) -> EventsOut:
+    thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
+    stop = await local_turn_service.add_events(db, desktop.id, turn_id, body.events)
+    await db.commit()
+    runs.bus.announce(thread_id)
+    return EventsOut(stop=stop)
+
+
+async def ask_permission(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: PermissionAsk, *, wait: int
+) -> PermissionAnswer:
+    """The policy's answer, or the requester's once they decide: `pending` after `wait` seconds without one."""
+    thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
+    answer = await local_turn_service.ask_permission(db, desktop.id, turn_id, body, runs.settings)
+    await db.commit()
+    runs.bus.announce(thread_id)  # a new question is an approval people see now
+    await db.close()  # the wait can be long: borrow a connection only for each look
+    if answer.decision != "pending" or wait == 0:
+        return answer
+
+    async def look() -> PermissionAnswer | None:
+        nonlocal answer
+        async with runs.sessionmaker() as session:
+            answer = await local_turn_service.ask_permission(session, desktop.id, turn_id, body, runs.settings)
+            await session.commit()
+        return None if answer.decision == "pending" else answer
+
+    return await _wait_for(runs, thread_id, wait, look) or answer
+
+
+async def finish_turn(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: TurnFinish
+) -> None:
+    thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
+    run = await local_turn_service.finish(db, desktop.id, turn_id, body)
+    await _resume_and_commit(db, runs, [run] if run else [])
+    runs.bus.announce(thread_id)
+
+
+async def _resume_and_commit(db: AsyncSession, runs: RunManager, resume: list[Run]) -> None:
+    for run in resume:
+        await runs.resume(db, run)
+    await db.commit()
+    for run in resume:
+        runs.bus.announce(run.thread_id)
+
+
+async def _wait_for[T](
+    runs: RunManager, key: uuid.UUID, wait: int, look: Callable[[], Awaitable[T | None]]
+) -> T | None:
+    """`look` until it finds something or `wait` seconds pass: again whenever `key` is announced on the
+    event bus (fed by Postgres notifications from other processes), and every few seconds anyway."""
+    deadline = time.monotonic() + wait
+    with runs.bus.listen(key) as wake_up:
+        while True:
+            wake_up.clear()  # before looking, so a change made during the look still wakes us
+            if (found := await look()) is not None:
+                return found
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            with suppress(TimeoutError):
+                await asyncio.wait_for(wake_up.wait(), min(RECHECK_SECONDS, left))

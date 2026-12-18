@@ -28,6 +28,15 @@ class AlwaysAllowOffer(ApiModel):
     still_asks_when_tainted: bool
 
 
+class ApprovalDesktop(ApiModel):
+    """For a local agent's question (ADR 0033): the computer it runs on (`id` null once unlinked) and the agent."""
+
+    id: uuid.UUID | None
+    name: str
+    agent: str
+    agent_name: str
+
+
 class ApprovalOut(ApiModel):
     """A paused tool call. `args` is what the bot asked for; `finalArgs` what was approved
     (different when someone edited them). `argsSchema` is the tool's JSON Schema, for an edit form.
@@ -54,6 +63,7 @@ class ApprovalOut(ApiModel):
     decided_at: datetime | None
     decided_by: Decider | None
     always_allow: AlwaysAllowOffer | None = None
+    desktop: ApprovalDesktop | None = None  # set for a local agent's question
 
 
 class RememberIn(ApiModel):

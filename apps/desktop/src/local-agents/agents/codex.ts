@@ -1,0 +1,386 @@
+/*
+ * Codex, driven through `codex app-server` (ADR 0033 §6): JSONL with no "jsonrpc" field. Method
+ * and field names are those of codex-cli 0.159.2, read from `codex app-server generate-ts`:
+ * thread/start | thread/resume → turn/start → item/* notifications → turn/completed, and the
+ * approval requests item/commandExecution/requestApproval and item/fileChange/requestApproval.
+ */
+import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
+import type { AgentModel, StepKind, StepStatus, TurnEvent, Usage } from "../types";
+import {
+  agentResult,
+  asString,
+  cut,
+  DETECT_TIMEOUTS,
+  errorMessage,
+  isRecord,
+  lastLine,
+  readVersion,
+  runProgram,
+  startRpcProgram,
+  withTimeout,
+  type AgentAdapter,
+  type AgentEnv,
+  type DetectTimeouts,
+  type RpcProgram,
+  type TurnInput,
+  type TurnIO,
+  type TurnResult,
+} from "./adapter";
+
+const BASE = { id: "codex", name: "Codex", signInCommand: "codex login" } as const;
+const PROGRAMS = ["codex"];
+const REQUEST_MS = 30_000;
+const STOP_WAIT_MS = 5_000;
+const MAX_MODEL_PAGES = 5;
+
+export function createCodexAdapter({ timeouts = DETECT_TIMEOUTS }: { timeouts?: DetectTimeouts } = {}): AgentAdapter {
+  return {
+    id: BASE.id,
+    name: BASE.name,
+    detect: (env) => detect(env, timeouts).catch((error) => agentResult(BASE, { status: "error", detail: `The check failed: ${errorMessage(error)}` })),
+    runTurn,
+  };
+}
+
+async function initialize(peer: JsonRpcPeer, appVersion: string, signal?: AbortSignal): Promise<void> {
+  await peer.request("initialize", { clientInfo: { name: "botdesk", title: "BotDesk", version: appVersion || "0.0.0" }, capabilities: null }, { timeoutMs: REQUEST_MS, signal });
+  peer.notify("initialized", undefined);
+}
+
+async function detect(env: AgentEnv, timeouts: DetectTimeouts) {
+  const exe = await env.findExecutable(PROGRAMS);
+  if (!exe) return agentResult(BASE, { status: "not_installed" });
+  const version = await readVersion(env, exe, timeouts.versionMs);
+  if ("error" in version) return agentResult(BASE, { status: "error", detail: version.error });
+  const found = { version: version.version };
+
+  const login = await runProgram(env, exe, ["login", "status"], timeouts.signInMs);
+  if (login.timedOut) return agentResult(BASE, { ...found, status: "error", detail: "`codex login status` didn't answer in time." });
+  if (login.code !== 0) return agentResult(BASE, { ...found, status: "signed_out", detail: "Not signed in. Run `codex login` in a terminal." });
+
+  const program = startRpcProgram(env, { command: exe, args: ["app-server"], env: env.env, cwd: env.tmpDir }, { jsonrpcField: false });
+  try {
+    const { account, models } = await withTimeout(probe(program.peer, env.appVersion), timeouts.probeMs, "Codex didn't list its models in time.");
+    const envKey = Boolean(env.env.OPENAI_API_KEY);
+    const usesApiKey = envKey || account.type === "apiKey";
+    const detail =
+      account.type === "chatgpt"
+        ? `Signed in with ChatGPT${account.planType ? ` (${capitalize(account.planType)})` : ""}${envKey ? "; OPENAI_API_KEY is also set for this app" : ""}`
+        : account.type === "apiKey"
+          ? "Using an API key"
+          : "Signed in";
+    return agentResult(BASE, { ...found, status: "ready", detail, usesApiKey, models });
+  } catch (error) {
+    return agentResult(BASE, { ...found, status: "error", detail: `Couldn't ask Codex for its models: ${errorMessage(error)}` });
+  } finally {
+    await program.close();
+  }
+}
+
+async function probe(peer: JsonRpcPeer, appVersion: string): Promise<{ account: { type?: string; planType?: string }; models: AgentModel[] }> {
+  await initialize(peer, appVersion);
+  const read = await peer.request<unknown>("account/read", {}, { timeoutMs: REQUEST_MS });
+  const account = isRecord(read) && isRecord(read.account) ? { type: asString(read.account.type), planType: asString(read.account.planType) } : {};
+  const models: AgentModel[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_MODEL_PAGES; page++) {
+    const list: unknown = await peer.request("model/list", { limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) }, { timeoutMs: REQUEST_MS });
+    if (!isRecord(list) || !Array.isArray(list.data)) break;
+    for (const model of list.data) {
+      if (!isRecord(model) || model.hidden === true) continue;
+      const id = asString(model.id);
+      if (id) models.push({ id, name: asString(model.displayName) || id });
+    }
+    cursor = asString(list.nextCursor) ?? null;
+    if (!cursor) break;
+  }
+  return { account, models };
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/* ---------- A turn ---------- */
+
+async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+  const exe = await env.findExecutable(PROGRAMS);
+  if (!exe) return { status: "failed", reply: "", error: "Codex isn't installed on this computer any more." };
+  const state = new CodexTurn(io);
+  const program = startRpcProgram(env, { command: exe, args: ["app-server"], env: env.env, cwd: folder }, {
+    jsonrpcField: false,
+    onNotification: (method, params) => state.notification(method, params),
+    onRequest: (method, params) => state.request(method, params),
+  });
+  try {
+    return await drive(program, state, { turn, folder, env }, io);
+  } catch (error) {
+    if (io.signal.aborted) return { status: "cancelled", reply: state.reply(), ...state.session() };
+    const why = lastLine(program.stderrTail()) || errorMessage(error);
+    return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session() };
+  } finally {
+    await program.close();
+  }
+}
+
+async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+  const { peer } = program;
+  const signal = io.signal;
+  await initialize(peer, env.appVersion, signal);
+  const settings = {
+    cwd: folder,
+    approvalPolicy: "untrusted",
+    sandbox: turn.securityLevel === "read-only" ? "read-only" : "workspace-write",
+    ...(turn.model !== "default" ? { model: turn.model } : {}),
+    ...(turn.instructions.trim() ? { developerInstructions: turn.instructions } : {}),
+  };
+  let thread: unknown;
+  if (turn.resumeSessionId) {
+    try {
+      thread = await peer.request("thread/resume", { threadId: turn.resumeSessionId, excludeTurns: true, ...settings }, { timeoutMs: REQUEST_MS, signal });
+    } catch (error) {
+      if (error instanceof RpcError) return { status: "failed", reply: "", error: cut(`Codex couldn't continue the session: ${error.message}`, 2000), resumeFailed: true };
+      throw error;
+    }
+  } else {
+    thread = await peer.request("thread/start", settings, { timeoutMs: REQUEST_MS, signal });
+  }
+  const threadId = isRecord(thread) && isRecord(thread.thread) ? asString(thread.thread.id) : undefined;
+  if (!threadId) throw new Error("It didn't start a thread.");
+  state.threadId = threadId;
+
+  const started = await peer.request("turn/start", { threadId, input: [{ type: "text", text: turn.prompt, text_elements: [] }] }, { timeoutMs: REQUEST_MS, signal });
+  const turnId = isRecord(started) && isRecord(started.turn) ? asString(started.turn.id) : undefined;
+  if (!turnId) throw new Error("It didn't start the turn.");
+  state.turnId = turnId;
+
+  const closed = program.process.exited.then(() => null);
+  const stopped = new Promise<"stopped">((resolve) => {
+    if (signal.aborted) resolve("stopped");
+    signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+  });
+  const outcome = await Promise.race([state.completed(turnId), closed, stopped]);
+
+  if (outcome === "stopped") {
+    peer.request("turn/interrupt", { threadId, turnId }, { timeoutMs: STOP_WAIT_MS }).catch(() => undefined);
+    await Promise.race([state.completed(turnId), closed, new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS))]);
+    return { status: "cancelled", reply: state.reply(), ...state.session() };
+  }
+  if (outcome === null) throw new Error(lastLine(program.stderrTail()) || "It stopped before the turn ended.");
+  if (outcome.status === "completed") return { status: "succeeded", reply: state.reply(), ...state.session(), ...(state.usage() ? { usage: state.usage() } : {}) };
+  const why = outcome.error ?? state.error ?? (outcome.status === "interrupted" ? "The turn was interrupted." : "The turn failed.");
+  return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session() };
+}
+
+interface Completion {
+  status: string;
+  error: string | null;
+}
+
+/** What codex app-server said during one turn, turned into BotDesk's events, and its approval requests relayed. */
+class CodexTurn {
+  threadId: string | undefined;
+  turnId: string | undefined;
+  error: string | undefined;
+  private collected = "";
+  private lastMessage = "";
+  private lastItemId: string | undefined;
+  private readonly deltas = new Set<string>();
+  private readonly files = new Map<string, string[]>();
+  private readonly done = new Map<string, Completion>();
+  private readonly waiters = new Map<string, (completion: Completion) => void>();
+  private tokens: { base: { input: number; output: number }; latest: { input: number; output: number } } | undefined;
+
+  constructor(private readonly io: TurnIO) {}
+
+  session(): { sessionId?: string } {
+    return this.threadId ? { sessionId: this.threadId } : {};
+  }
+
+  reply(): string {
+    return this.lastMessage || this.collected;
+  }
+
+  usage(): Usage | undefined {
+    if (!this.tokens) return undefined;
+    return { inputTokens: Math.max(0, this.tokens.latest.input - this.tokens.base.input), outputTokens: Math.max(0, this.tokens.latest.output - this.tokens.base.output) };
+  }
+
+  completed(turnId: string): Promise<Completion> {
+    const done = this.done.get(turnId);
+    if (done) return Promise.resolve(done);
+    return new Promise((resolve) => this.waiters.set(turnId, resolve));
+  }
+
+  notification(method: string, params: unknown): void {
+    if (!isRecord(params)) return;
+    switch (method) {
+      case "item/agentMessage/delta":
+        return this.delta(asString(params.itemId), asString(params.delta));
+      case "item/started":
+        return this.item(params.item, "started");
+      case "item/completed":
+        return this.item(params.item, "completed");
+      case "turn/plan/updated":
+        return this.plan(params.plan);
+      case "thread/tokenUsage/updated":
+        return this.tokenUsage(params);
+      case "error":
+        if (params.willRetry !== true && isRecord(params.error)) this.error = asString(params.error.message) ?? this.error;
+        return;
+      case "turn/completed": {
+        if (!isRecord(params.turn)) return;
+        const id = asString(params.turn.id);
+        if (!id) return;
+        const completion = { status: asString(params.turn.status) ?? "failed", error: isRecord(params.turn.error) ? (asString(params.turn.error.message) ?? null) : null };
+        this.done.set(id, completion);
+        this.waiters.get(id)?.(completion);
+        return;
+      }
+    }
+  }
+
+  private emit(event: TurnEvent): void {
+    this.io.emit(event);
+  }
+
+  private text(itemId: string | undefined, text: string): void {
+    if (!text) return;
+    const gap = itemId !== this.lastItemId && this.collected && !/\s$/.test(this.collected) ? "\n\n" : "";
+    this.lastItemId = itemId;
+    this.collected += gap + text;
+    this.emit({ type: "text", text: gap + text });
+  }
+
+  private delta(itemId: string | undefined, delta: string | undefined): void {
+    if (!delta) return;
+    if (itemId) this.deltas.add(itemId);
+    this.text(itemId, delta);
+  }
+
+  private item(item: unknown, phase: "started" | "completed"): void {
+    if (!isRecord(item)) return;
+    const id = asString(item.id);
+    if (!id) return;
+    if (item.type === "agentMessage") {
+      if (phase !== "completed") return;
+      const text = asString(item.text) ?? "";
+      if (!this.deltas.has(id)) this.text(id, text);
+      if (text) this.lastMessage = text;
+      return;
+    }
+    const step = describeItem(item);
+    if (!step) return;
+    if (item.type === "fileChange") this.files.set(id, filePaths(item));
+    const status: StepStatus = phase === "started" ? "running" : itemStatus(asString(item.status));
+    this.emit({ type: "step", id: cut(id, 120), title: step.title, kind: step.kind, status, ...(phase === "completed" && step.detail ? { detail: cut(step.detail, 2000) } : {}) });
+  }
+
+  private plan(plan: unknown): void {
+    if (!Array.isArray(plan)) return;
+    const current = plan.find((entry) => isRecord(entry) && entry.status === "inProgress") ?? plan.find((entry) => isRecord(entry) && entry.status === "pending");
+    const text = isRecord(current) ? asString(current.step) : undefined;
+    if (text) this.emit({ type: "status", text: cut(text, 200) });
+  }
+
+  private tokenUsage(params: Record<string, unknown>): void {
+    if (params.turnId !== this.turnId || !isRecord(params.tokenUsage)) return;
+    const read = (value: unknown) => (isRecord(value) ? { input: num(value.inputTokens), output: num(value.outputTokens) } : { input: 0, output: 0 });
+    const total = read(params.tokenUsage.total);
+    const last = read(params.tokenUsage.last);
+    // The first update of the turn sets the baseline: the thread's total before this turn.
+    this.tokens ??= { base: { input: total.input - last.input, output: total.output - last.output }, latest: total };
+    this.tokens.latest = total;
+  }
+
+  async request(method: string, params: unknown): Promise<unknown> {
+    const p = isRecord(params) ? params : {};
+    const itemId = asString(p.itemId) ?? asString(p.callId) ?? "request";
+    const ask = async (kind: StepKind, tool: string, title: string, summary: string, input: Record<string, unknown>, requestId = asString(p.approvalId) ?? itemId) => {
+      if (this.io.signal.aborted) return null;
+      const decision = await this.io.askPermission({ requestId: cut(requestId, 120), tool, kind, title, summary: cut(summary || title, 2000), input });
+      return this.io.signal.aborted ? null : decision;
+    };
+    switch (method) {
+      case "item/commandExecution/requestApproval": {
+        const command = asString(p.command) ?? "";
+        const decision = await ask("execute", "commandExecution", "Run a command", command || asString(p.reason) || "", { command, cwd: p.cwd ?? null, reason: p.reason ?? null });
+        return { decision: decision === null ? "cancel" : decision.decision === "allow" ? "accept" : "decline" };
+      }
+      case "item/fileChange/requestApproval": {
+        const files = this.files.get(itemId) ?? [];
+        const decision = await ask("edit", "fileChange", files.length === 1 ? "Edit a file" : "Edit files", files.join("\n") || asString(p.reason) || "", { files, reason: p.reason ?? null, grantRoot: p.grantRoot ?? null });
+        return { decision: decision === null ? "cancel" : decision.decision === "allow" ? "accept" : "decline" };
+      }
+      case "item/permissions/requestApproval": {
+        const asked = isRecord(p.permissions) ? p.permissions : {};
+        const decision = await ask("other", "permissions", "Allow more access", asString(p.reason) ?? JSON.stringify(asked), { permissions: asked, reason: p.reason ?? null }, `${itemId}:permissions`);
+        const granted = Object.fromEntries(Object.entries(asked).filter(([, value]) => value !== null));
+        return { permissions: decision?.decision === "allow" ? granted : {}, scope: "turn" };
+      }
+      case "execCommandApproval": {
+        const command = Array.isArray(p.command) ? p.command.filter((part): part is string => typeof part === "string").join(" ") : "";
+        const decision = await ask("execute", "execCommand", "Run a command", command, { command, cwd: p.cwd ?? null, reason: p.reason ?? null });
+        return { decision: legacyDecision(decision) };
+      }
+      case "applyPatchApproval": {
+        const files = isRecord(p.fileChanges) ? Object.keys(p.fileChanges) : [];
+        const decision = await ask("edit", "applyPatch", files.length === 1 ? "Edit a file" : "Edit files", files.join("\n"), { files, reason: p.reason ?? null });
+        return { decision: legacyDecision(decision) };
+      }
+      case "mcpServer/elicitation/request":
+        return { action: "decline", content: null, _meta: null };
+      default:
+        throw new RpcError(-32601, `BotDesk doesn't handle ${method}`);
+    }
+  }
+}
+
+function legacyDecision(decision: { decision: "allow" | "deny"; message?: string } | null): unknown {
+  if (decision === null) return "abort";
+  return decision.decision === "allow" ? "approved" : { denied: { rejection: decision.message ?? "Denied in BotDesk." } };
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function itemStatus(status: string | undefined): StepStatus {
+  if (status === "completed") return "succeeded";
+  if (status === "failed" || status === "declined") return "failed";
+  return "running";
+}
+
+function filePaths(item: Record<string, unknown>): string[] {
+  return Array.isArray(item.changes) ? item.changes.map((change) => (isRecord(change) ? (asString(change.path) ?? "") : "")).filter(Boolean) : [];
+}
+
+/** A step for the items that are tool calls; null for messages, reasoning and the like. */
+function describeItem(item: Record<string, unknown>): { title: string; kind: StepKind; detail?: string } | null {
+  switch (item.type) {
+    case "commandExecution": {
+      const command = asString(item.command) ?? "";
+      const actions = Array.isArray(item.commandActions) ? item.commandActions.map((a) => (isRecord(a) ? asString(a.type) : undefined)) : [];
+      const kind: StepKind = actions.length > 0 && actions.every((a) => a === "read" || a === "listFiles") ? "read" : actions.length > 0 && actions.every((a) => a === "search") ? "search" : "execute";
+      const output = asString(item.aggregatedOutput);
+      const detail = item.status === "declined" ? "Declined" : output ? output.slice(-2000) : undefined;
+      return { title: cut(`Run ${command.replace(/\s+/g, " ")}`, 200), kind, detail };
+    }
+    case "fileChange": {
+      const changes = Array.isArray(item.changes) ? item.changes.filter(isRecord) : [];
+      const deletes = changes.length > 0 && changes.every((c) => isRecord(c.kind) && c.kind.type === "delete");
+      const paths = filePaths(item);
+      return { title: cut(`${deletes ? "Delete" : "Edit"} ${paths.join(", ") || "files"}`, 200), kind: deletes ? "delete" : "edit", detail: item.status === "declined" ? "Declined" : undefined };
+    }
+    case "mcpToolCall":
+      return { title: cut(`${asString(item.server) ?? "MCP"}: ${asString(item.tool) ?? "tool"}`, 200), kind: "other" };
+    case "dynamicToolCall":
+      return { title: cut(asString(item.tool) ?? "Tool", 200), kind: "other" };
+    case "webSearch": {
+      const query = asString(item.query);
+      return { title: cut(query ? `Search the web for ${query}` : "Search the web", 200), kind: "fetch" };
+    }
+    default:
+      return null;
+  }
+}

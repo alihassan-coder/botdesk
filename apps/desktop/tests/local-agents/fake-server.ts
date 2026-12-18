@@ -1,0 +1,131 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { DetectedAgent, LocalTurn, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "../../src/local-agents/types";
+
+export const TOKEN = "bdd_" + "f".repeat(43);
+
+/**
+ * The desktop routes of the BotDesk API, in memory: queue turns, then see what the app reported,
+ * sent and finished. Scripts decide permission answers; flags make it refuse, stop or fail.
+ */
+export class FakeDesktopServer {
+  url = "";
+  readonly reports: { appVersion: string; agents: DetectedAgent[] }[] = [];
+  readonly batches = new Map<string, TurnEvent[][]>();
+  readonly asks = new Map<string, { ask: PermissionAsk; wait: number }[]>();
+  readonly finished = new Map<string, TurnFinish>();
+  readonly taken: string[] = [];
+  readonly authHeaders: string[] = [];
+  readonly urls: string[] = [];
+  /** Answers each permission call; by default "pending" twice, then allow. */
+  permission: (ask: PermissionAsk, call: number) => PermissionAnswer = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
+  /** Turns whose next events call answers {stop: true}. */
+  readonly stopping = new Set<string>();
+  /** Turns that answer 409 (no longer working). */
+  readonly gone = new Set<string>();
+  unauthorized = false;
+  /** The next n calls to `next` fail with 503. */
+  failNext = 0;
+  nextCalls = 0;
+
+  private readonly queue: LocalTurn[] = [];
+  private wakeups: (() => void)[] = [];
+  private server: Server | null = null;
+
+  async start(): Promise<this> {
+    this.server = createServer((request, response) => void this.handle(request, response));
+    await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+    return this;
+  }
+
+  stop(): Promise<void> {
+    for (const wake of this.wakeups) wake();
+    return new Promise((resolve) => {
+      this.server?.closeAllConnections();
+      this.server?.close(() => resolve());
+    });
+  }
+
+  addTurn(turn: LocalTurn): void {
+    this.queue.push(turn);
+    const wakeups = this.wakeups;
+    this.wakeups = [];
+    for (const wake of wakeups) wake();
+  }
+
+  events(turnId: string): TurnEvent[] {
+    return (this.batches.get(turnId) ?? []).flat();
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = new URL(request.url ?? "/", this.url);
+    this.urls.push(url.pathname + url.search);
+    this.authHeaders.push(String(request.headers.authorization));
+    const json = (status: number, body?: unknown) => {
+      if (body === undefined) return void response.writeHead(status).end();
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    };
+    if (this.unauthorized || request.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { detail: "This desktop isn't linked." });
+    const body = await readJson(request);
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    const wait = Number(url.searchParams.get("wait") ?? "0");
+
+    if (request.method === "GET" && path === "/desktop") return json(200, { id: "desk-1", name: "Ali's PC" });
+    if (request.method === "PUT" && path === "/desktop/agents") {
+      this.reports.push(body as { appVersion: string; agents: DetectedAgent[] });
+      return json(200, { id: "desk-1", name: "Ali's PC" });
+    }
+    if (request.method === "GET" && path === "/desktop/turns/next") {
+      this.nextCalls++;
+      if (this.failNext > 0) {
+        this.failNext--;
+        return json(503, { detail: "Busy" });
+      }
+      if (this.queue.length === 0 && wait > 0) await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, wait * 1000);
+        this.wakeups.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      const turn = this.queue.shift();
+      if (!turn) return json(204);
+      this.taken.push(turn.id);
+      return json(200, turn);
+    }
+    const match = path.match(/^\/desktop\/turns\/([^/]+)\/(events|permissions|finish)$/);
+    if (!match || request.method !== "POST") return json(404, { detail: "Not found" });
+    const [, id, what] = match;
+    if (what === "finish") {
+      if (!this.finished.has(id)) this.finished.set(id, body as TurnFinish);
+      return json(204);
+    }
+    if (this.gone.has(id)) return json(409, { detail: "This turn isn't working any more." });
+    if (what === "events") {
+      const list = this.batches.get(id) ?? [];
+      list.push((body as { events: TurnEvent[] }).events);
+      this.batches.set(id, list);
+      return json(200, { stop: this.stopping.has(id) });
+    }
+    const asks = this.asks.get(id) ?? [];
+    asks.push({ ask: body as PermissionAsk, wait });
+    this.asks.set(id, asks);
+    return json(200, this.permission(body as PermissionAsk, asks.length));
+  }
+}
+
+function readJson(request: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve) => {
+    let text = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => (text += chunk));
+    request.on("end", () => {
+      try {
+        resolve(text ? JSON.parse(text) : null);
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { isSameOrigin, isWebLink, parseNotice, parseServerAddress, parseWaitingCount, trayTooltip } from "../src/rules";
+import { isSameOrigin, isWebLink, parseNotice, parseServerAddress, parseWaitingCount, trayTooltip, trustedOrigin } from "../src/rules";
 
 const SERVER = "https://botdesk.example.com";
 
@@ -71,5 +71,33 @@ test.describe("what the page may send over the bridge", () => {
     expect(trayTooltip(0)).toBe("BotDesk");
     expect(trayTooltip(1)).toBe("BotDesk · 1 approval waiting");
     expect(trayTooltip(4)).toBe("BotDesk · 4 approvals waiting");
+  });
+});
+
+test.describe("who may use the bridge", () => {
+  const mainFrame = { url: `${SERVER}/settings/local-agents` };
+  const webContents = { mainFrame };
+  const win = { isDestroyed: () => false, webContents };
+
+  test("the main window's top page, on the server", () => {
+    expect(trustedOrigin({ sender: webContents, senderFrame: mainFrame }, win, SERVER)).toBe(SERVER);
+  });
+
+  test("not a frame inside the page, another window, another site, the offline page, or a closed window", () => {
+    const cases = [
+      { what: "a frame inside the page", event: { sender: webContents, senderFrame: { url: `${SERVER}/embed` } }, win },
+      { what: "another window", event: { sender: { mainFrame }, senderFrame: mainFrame }, win },
+      { what: "a closed window", event: { sender: webContents, senderFrame: mainFrame }, win: { ...win, isDestroyed: () => true } },
+      { what: "no frame", event: { sender: webContents, senderFrame: null }, win },
+      { what: "no window", event: { sender: webContents, senderFrame: mainFrame }, win: null },
+    ];
+    for (const c of cases) expect(trustedOrigin(c.event, c.win, SERVER), c.what).toBeNull();
+    // The main window's own top page, but not on the server: another site, or the offline page (a file).
+    for (const url of ["https://evil.example.com/", "https://botdesk.example.com.evil.com/", "file:///C:/app/dist/static/offline.html"]) {
+      const top = { url };
+      const contents = { mainFrame: top };
+      expect(trustedOrigin({ sender: contents, senderFrame: top }, { isDestroyed: () => false, webContents: contents }, SERVER), url).toBeNull();
+    }
+    expect(trustedOrigin({ sender: webContents, senderFrame: mainFrame }, win, null)).toBeNull();
   });
 });

@@ -50,6 +50,7 @@ describe("the chat's local turn chip", () => {
     const chip = screen.getByRole("status", { name: "Working in Claude Code on Ali's PC" });
     expect(chip).toHaveTextContent(/Working in Claude Code on Ali's PC · 1:1\d/);
     expect(chip).toHaveTextContent("Editing src/app.ts");
+    expect(chip.querySelector("[data-agent-logo]")).toHaveAttribute("data-agent-logo", "claude-code");
 
     localTurn({ state: "succeeded" });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

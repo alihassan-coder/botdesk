@@ -39,13 +39,13 @@ describe("Settings → Local agents in the desktop app", () => {
   const app = useFakeDesktopApp();
 
   it("shows every tool's status, with the sign-in command to copy and a warning when an API key bills", async () => {
-    app.install({ state: { ...unlinkedComputer, agents: [{ ...claudeCode, usesApiKey: true }, codex, opencode, antigravity] } });
+    app.install({ state: { ...unlinkedComputer, agents: [{ ...claudeCode, usesApiKey: true, detail: "Using an API key" }, codex, opencode, antigravity] } });
     const { user } = renderUI(<LocalAgentsSettings />);
 
     const tools = await screen.findByRole("list", { name: "Tools on this computer" });
     const [claude, codexRow, opencodeRow, antigravityRow] = within(tools).getAllByRole("listitem");
     expect(claude).toHaveTextContent("Claude Code2.1.347");
-    expect(claude).toHaveTextContent("Signed in with your Claude plan · 2 models");
+    expect(claude).toHaveTextContent("Using an API key · 2 models");
     expect(claude).toHaveTextContent("Ready");
     expect(claude).toHaveTextContent("Uses an API key, so that key is billed, not your plan.");
     expect(codexRow).toHaveTextContent("Signed out");
@@ -53,6 +53,11 @@ describe("Settings → Local agents in the desktop app", () => {
     expect(opencodeRow).toHaveTextContent("Not installed");
     expect(antigravityRow).toHaveTextContent("Couldn't check");
     expect(antigravityRow).toHaveTextContent("It didn't answer in 15 seconds.");
+    // Each row shows the tool's own logo, and the page says whose they are.
+    expect([claude, codexRow, opencodeRow, antigravityRow].map((row) => row.querySelector("[data-agent-logo]")?.getAttribute("data-agent-logo"))).toEqual([
+      "claude-code", "codex", "opencode", "antigravity",
+    ]);
+    expect(screen.getByText("Tool names and logos belong to their owners and only show which tools you have.")).toBeInTheDocument();
 
     await user.click(within(codexRow).getByRole("button", { name: "Copy codex login" }));
     await waitFor(() => expect(within(codexRow).getByText("Copied")).toBeInTheDocument());

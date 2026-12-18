@@ -1,4 +1,5 @@
 import { Laptop } from "lucide-react";
+import { LocalAgentLogo } from "@/components/local-agent-logo";
 import { useReplyLocalTurn } from "@/data/store";
 import type { LocalTurn } from "@/data/types";
 import { useSeconds } from "@/hooks/use-seconds";
@@ -18,11 +19,15 @@ export function LocalTurnChip({ messageId }: { messageId: string }) {
   return (
     <div role="status" aria-label={label} className="flex min-w-0 flex-col gap-0.5 transition-opacity duration-200 ease-out starting:opacity-0">
       <p className="flex w-fit max-w-full items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-        <Laptop className="size-3.5 shrink-0" aria-hidden />
+        {!working && <Laptop className="size-3.5 shrink-0" aria-hidden />}
         <span className="truncate">
           {working ? (
             <>
-              Working in <span className="font-medium text-foreground">{turn.agentName}</span> on {turn.desktopName}
+              Working in{" "}
+              <span className="font-medium text-foreground">
+                <LocalAgentLogo agent={turn.agent} className="inline-block size-3.5 align-[-0.2em]" /> {turn.agentName}
+              </span>{" "}
+              on {turn.desktopName}
             </>
           ) : (
             `${label}…`

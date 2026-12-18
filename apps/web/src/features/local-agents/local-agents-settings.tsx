@@ -40,8 +40,14 @@ export function LocalAgentsSettings() {
       <SettingsSection title="Desktop app">
         <AppVersionCard appVersion={bridge.appVersion} />
       </SettingsSection>
+      <Ownership />
     </div>
   );
+}
+
+/** The logos are other companies' marks: they're here only to show which tool is which. */
+function Ownership() {
+  return <p className="text-xs text-pretty text-muted-foreground">Tool names and logos belong to their owners and only show which tools you have.</p>;
 }
 
 function ThisComputer({ bridge }: { bridge: LocalAgentsBridge }) {
@@ -88,6 +94,7 @@ function InABrowser() {
       <SettingsSection title="Your computers">
         <LinkedDesktops empty="No computer is linked yet. Open the desktop app and choose Use this computer." />
       </SettingsSection>
+      <Ownership />
     </div>
   );
 }

@@ -1,16 +1,8 @@
-import { Braces, CodeXml, Orbit, Plane, SquareTerminal, TriangleAlert, type LucideIcon } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
+import { LocalAgentLogo } from "@/components/local-agent-logo";
 import { CodeBlockCopyButton } from "@/components/ui/code-block";
-import type { LocalAgent, LocalAgentId, LocalAgentStatus } from "@/data/types";
+import type { LocalAgent, LocalAgentStatus } from "@/data/types";
 import { cn } from "@/lib/utils";
-
-/** Plain shapes, not the tools' own logos: those are other companies' marks. */
-const ICONS: Record<LocalAgentId, LucideIcon> = {
-  "claude-code": SquareTerminal,
-  codex: Braces,
-  opencode: CodeXml,
-  antigravity: Orbit,
-  copilot: Plane,
-};
 
 /** A dot and a word for each status: green works, amber needs you, grey isn't there, red went wrong. */
 const STATUS: Record<LocalAgentStatus, { label: string; dot: string }> = {
@@ -27,13 +19,13 @@ const modelCount = (n: number) => (n === 1 ? "1 model" : `${n} models`);
  * and what to do when they can't. Signed out shows the command that signs in, to copy into a terminal.
  */
 export function LocalAgentRow({ agent }: { agent: LocalAgent }) {
-  const Icon = ICONS[agent.id];
   const status = STATUS[agent.status];
   const absent = agent.status === "not_installed";
   return (
     <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-      <span className={cn("grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted", absent ? "text-muted-foreground/60" : "text-foreground")}>
-        <Icon className="size-4.5" aria-hidden />
+      {/* A neutral tile, so one-colour logos (they follow the text) show in light and dark. */}
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted text-foreground", absent && "opacity-50 grayscale")}>
+        <LocalAgentLogo agent={agent.id} className="size-5" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {/* The status sits at the end of the name's line, so the details below get the full width. */}

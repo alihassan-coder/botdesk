@@ -145,3 +145,65 @@ describe("a bot working through a tool on Ali's PC, in the demo", () => {
     expect(reply).toMatchObject({ author: { type: "bot", id: "b_chief" }, status: "complete" });
   });
 });
+
+describe("the desktop app misbehaving (review fixes)", () => {
+  const api = withFakeApi();
+  const app = useFakeDesktopApp();
+  const linkedHere = { ...unlinkedComputer, linked: true, desktopId: "d1", connection: "online" as const };
+
+  it("sign-out finishes within 5 seconds even when the app never answers", async () => {
+    app.install({ state: linkedHere });
+    api.routes["POST /api/v1/auth/sign-out"] = { status: 204 };
+    await signInOnApi();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    app.localAgents.getState.mockImplementationOnce(() => new Promise(() => {}));
+
+    const out = actions.signOut();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await out;
+    expect(state().authStatus).toBe("signed-out");
+  });
+
+  it("sign-out also finishes when the app takes the DELETE but never forgets its link", async () => {
+    app.install({ state: linkedHere });
+    api.routes["DELETE /api/v1/desktops/d1"] = { status: 204 };
+    api.routes["POST /api/v1/auth/sign-out"] = { status: 204 };
+    await signInOnApi();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    app.localAgents.unlink.mockImplementationOnce(() => new Promise(() => {}));
+
+    const out = actions.signOut();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await out;
+    expect(state().authStatus).toBe("signed-out");
+  });
+
+  it("the lists don't catch up with this computer after you've signed out", async () => {
+    app.install({ state: linkedHere });
+    api.routes["DELETE /api/v1/desktops/d1"] = { status: 204 };
+    api.routes["POST /api/v1/auth/sign-out"] = { status: 204 };
+    await signInOnApi();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await actions.checkLocalAgents(); // the app's tools changed: a catch-up is due in 1.5 s
+    await actions.signOut();
+    const sentBefore = api.sent.length;
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(api.sent.slice(sentBefore).map((r) => r.key)).toEqual([]);
+  });
+
+  it("when the server unlinks this computer but the app can't forget it, says so and offers Unlink here", async () => {
+    app.install({ state: linkedHere });
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [apiDesktop("d1", "ALI-PC")] } };
+    api.routes["DELETE /api/v1/desktops/d1"] = { status: 204 };
+    await signInOnApi();
+    await actions.loadDesktops();
+    app.localAgents.unlink.mockRejectedValueOnce(new Error("Error invoking remote method 'local-agents:unlink': Error: The link store is locked."));
+
+    await expect(actions.unlinkDesktop("d1")).resolves.toEqual({ ok: false, error: "This computer couldn't forget its link: The link store is locked." });
+    expect(state().desktops.items).toEqual([]);
+
+    await expect(actions.forgetThisComputer()).resolves.toEqual({ ok: true });
+    expect(app.localAgents.unlink).toHaveBeenCalledTimes(2);
+  });
+});

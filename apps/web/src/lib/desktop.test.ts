@@ -99,6 +99,20 @@ const rawUpdate = {
 };
 
 describe("the desktop app's local agents and updates", () => {
+  it("keeps a release link only when it's https, so the page never links to anything else", async () => {
+    const bridge = installFullBridge();
+    for (const [releaseUrl, kept] of [
+      ["https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v0.3.0", "https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v0.3.0"],
+      ["javascript:alert(1)", null],
+      ["http://example.com/r", null],
+      ["file:///C:/evil.exe", null],
+      ["not a url", null],
+    ] as const) {
+      bridge.updates.getState.mockResolvedValueOnce({ ...rawUpdate, releaseUrl });
+      await expect(appUpdates.getState()).resolves.toMatchObject({ releaseUrl: kept });
+    }
+  });
+
   it("in a browser there are neither, and every call is safe and gives nothing", async () => {
     expect(localAgents.available()).toBe(false);
     expect(appUpdates.available()).toBe(false);

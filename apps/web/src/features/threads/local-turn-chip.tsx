@@ -7,8 +7,8 @@ import { formatElapsed } from "@/lib/local-agents";
 
 /**
  * Next to a bot's working indicator while its run waits for a member's desktop (ADR 0033):
- * "Waiting for Ali's PC…", then "Working in Claude Code on Ali's PC · 1:12" with the tool's last
- * status under it. Nothing when the reply isn't waiting for a computer.
+ * "Waiting for Ali's PC… · 0:08", then "Working in Claude Code on Ali's PC · 1:12" with the tool's
+ * last status under it. Nothing when the reply isn't waiting for a computer.
  */
 export function LocalTurnChip({ messageId }: { messageId: string }) {
   const turn = useReplyLocalTurn(messageId);
@@ -33,7 +33,8 @@ export function LocalTurnChip({ messageId }: { messageId: string }) {
             `${label}…`
           )}
         </span>
-        {working && turn.startedAt && <Elapsed since={turn.startedAt} />}
+        {/* Working: since the desktop took it. Queued: how long it's been waiting. No known time, no clock. */}
+        {working ? turn.startedAt && <Elapsed since={turn.startedAt} /> : turn?.waitingSince && <Elapsed since={turn.waitingSince} />}
       </p>
       {working && turn.detail && <p className="truncate pl-2.5 text-xs text-muted-foreground">{turn.detail}</p>}
     </div>

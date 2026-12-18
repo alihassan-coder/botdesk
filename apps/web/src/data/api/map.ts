@@ -323,11 +323,16 @@ export function toDesktop(d: ApiDesktop): Desktop {
  * `startedAt` from the API wins.
  */
 export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: string): LocalTurn {
-  const startedAt = t.startedAt ? asUtc(t.startedAt) : (before?.startedAt ?? (t.state === "queued" ? undefined : asUtc(at)));
+  const same = before?.id === t.id ? before : undefined;
+  // The server's start time; else the moment this page saw the turn go from queued to working.
+  // Joined mid-turn without one (a reload, a status update): no clock rather than a wrong one.
+  const startedAt = t.startedAt ? asUtc(t.startedAt) : (same?.startedAt ?? (t.state === "working" && same?.state === "queued" ? asUtc(at) : undefined));
+  const waitingSince = t.state === "queued" ? (same?.waitingSince ?? asUtc(at)) : undefined;
   return {
     id: t.id, state: t.state, desktopName: t.desktopName, agent: t.agent, agentName: t.agentName, model: t.model,
     ...(t.desktopId ? { desktopId: t.desktopId } : {}),
-    ...(t.detail ? { detail: t.detail } : (before?.id === t.id && before.detail ? { detail: before.detail } : {})),
+    ...(t.detail ? { detail: t.detail } : (same?.detail ? { detail: same.detail } : {})),
     ...(startedAt ? { startedAt } : {}),
+    ...(waitingSince ? { waitingSince } : {}),
   };
 }

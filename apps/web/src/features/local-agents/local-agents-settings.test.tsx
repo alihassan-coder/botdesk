@@ -137,3 +137,46 @@ describe("Use this computer, on an account", () => {
     expect(screen.getByRole("button", { name: "Rename ALI-PC" })).toBeInTheDocument();
   });
 });
+
+describe("Settings → Local agents when the desktop app doesn't answer", () => {
+  const app = useFakeDesktopApp();
+
+  it("says it couldn't reach the app instead of loading forever, and Try again asks again", async () => {
+    app.install();
+    app.localAgents.getState.mockRejectedValueOnce(new Error("No handler registered for 'local-agents:get-state'"));
+    app.updates.getState.mockRejectedValueOnce(new Error("No handler registered for 'updates:get-state'"));
+    const { user } = renderUI(<LocalAgentsSettings />);
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((a) => a.textContent)).toEqual([expect.stringContaining("Couldn't reach the desktop app."), expect.stringContaining("Couldn't reach the desktop app.")]);
+    await user.click(within(alerts[0]).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("list", { name: "Tools on this computer" })).toBeInTheDocument();
+    expect(screen.getByText("BotDesk 0.2.0")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Unlinking this computer when the app can't forget the link", () => {
+  const api = withFakeApi();
+  const app = useFakeDesktopApp();
+
+  it("says the link no longer works, not that it's someone else's, and Unlink here retries", async () => {
+    const d1 = { id: "d1", name: "ALI-PC", platform: "win32", appVersion: "0.2.0", online: true, lastSeenAt: null, createdAt: "2026-12-18T10:00:00Z", tokenHint: "x9Qa", agents: [] };
+    app.install({ state: { ...unlinkedComputer, linked: true, desktopId: "d1", connection: "online" } });
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [d1] } };
+    api.routes["DELETE /api/v1/desktops/d1"] = { status: 204 };
+    app.localAgents.unlink.mockRejectedValueOnce(new Error("The link store is locked."));
+    await signInOnApi();
+    const { user } = renderUI(<LocalAgentsSettings />);
+
+    expect(await screen.findByText("Connected: your bots can work here")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Unlink" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Unlink" }));
+
+    expect(await screen.findByText("This computer's link no longer works.")).toBeInTheDocument();
+    expect(screen.queryByText(/someone else's account/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Unlink here" }));
+    expect(await screen.findByText("Your bots can't work here yet.")).toBeInTheDocument();
+    expect(app.localAgents.unlink).toHaveBeenCalledTimes(2);
+  }, 15_000);
+});

@@ -8,16 +8,17 @@ import { TimeAgo } from "@/components/time-ago";
 import { actions, useAppUpdate } from "@/data/store";
 import type { AppUpdate } from "@/data/types";
 import { ReleaseNotesDialog } from "@/features/shell/release-notes-dialog";
+import { AppUnreachable } from "./app-unreachable";
 
 /**
  * The desktop app's version, with Check for updates and what came of it. An app too old to say
  * (or a copy that can't update itself) points to the downloads page instead.
  */
 export function AppVersionCard({ appVersion }: { appVersion: string | null }) {
-  const { available, update } = useAppUpdate();
+  const { available, update, failed } = useAppUpdate();
   const [checking, startChecking] = useTransition();
 
-  if (available && !update) return <Skeleton className="h-16 rounded-2xl" aria-label="Loading the app version" />;
+  if (available && !update) return failed ? <AppUnreachable /> : <Skeleton className="h-16 rounded-2xl" aria-label="Loading the app version" />;
 
   const check = () =>
     startChecking(async () => {

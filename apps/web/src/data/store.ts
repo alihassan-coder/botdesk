@@ -2077,20 +2077,35 @@ function apiOrigin(): string {
 
 const plainError = (error: unknown, fallback: string): ActionResult => ({ ok: false, error: error instanceof Error && error.message ? error.message : fallback });
 
-/** At most `ms` of waiting: signing out never hangs on a slow network. */
-const atMost = (ms: number, work: Promise<unknown>) => Promise.race([work, new Promise((done) => setTimeout(done, ms))]);
+/** Waits for `work`, but at most `ms`: whatever it does, the caller goes on. */
+function atMost(ms: number, work: Promise<unknown>): Promise<void> {
+  return new Promise((done) => {
+    const timer = setTimeout(done, ms);
+    const finish = () => {
+      clearTimeout(timer);
+      done();
+    };
+    work.then(finish, finish);
+  });
+}
 
 /**
  * Signing out in the desktop app: this computer stops working for you first. The desktop is deleted
  * on the API while the session still works (any error is ignored, the app forgets it anyway), then
- * the app forgets its token.
+ * the app forgets its token. The whole step gets 5 seconds: sign-out never waits on a stuck app
+ * or a slow network for longer.
  */
 async function unlinkThisComputerOnSignOut() {
   if (!localAgents.available()) return;
-  const here = await localAgents.getState().catch(() => null);
-  if (!here?.linked || !here.desktopId) return;
-  await atMost(5_000, desktopApi.remove(here.desktopId).catch(() => {}));
-  putBridgeState(await localAgents.unlink().catch(() => null));
+  await atMost(
+    5_000,
+    (async () => {
+      const here = await localAgents.getState().catch(() => null);
+      if (!here?.linked || !here.desktopId) return;
+      await desktopApi.remove(here.desktopId).catch(() => {});
+      putBridgeState(await localAgents.unlink().catch(() => null));
+    })(),
+  );
 }
 
 /**
@@ -2133,7 +2148,9 @@ function appValue<T>(read: () => T, follow: (put: (change: (value: T) => T) => v
 /**
  * What the desktop app says about this computer. `known` is false only while the page is rendered
  * on the server (it can't tell a browser from the app yet). `inDesktopApp` without `available`: an
- * app from before local agents. `state` is null until the app has answered (and in a browser).
+ * app from before local agents. `state` is null until the app has answered (and in a browser);
+ * `failed` says it didn't answer. `brokenLinkId`: a desktop deleted on the API that this computer
+ * couldn't forget (its link no longer works; "Unlink here" tries again).
  */
 export interface LocalAgentsBridge {
   known: boolean;
@@ -2141,16 +2158,21 @@ export interface LocalAgentsBridge {
   available: boolean;
   appVersion: string | null;
   state: LocalAgentsState | null;
+  failed: boolean;
+  brokenLinkId: string | null;
 }
 
-const NOT_KNOWN: LocalAgentsBridge = { known: false, inDesktopApp: false, available: false, appVersion: null, state: null };
+const NOT_KNOWN: LocalAgentsBridge = { known: false, inDesktopApp: false, available: false, appVersion: null, state: null, failed: false, brokenLinkId: null };
+
+const askForThisComputer = () =>
+  localAgents.getState().then(putBridgeState, () => thisComputer.put((view) => (view.state ? view : { ...view, failed: true })));
 
 const thisComputer = appValue<LocalAgentsBridge>(
-  () => ({ known: true, inDesktopApp: isDesktop(), available: localAgents.available(), appVersion: desktopAppVersion(), state: null }),
+  () => ({ ...NOT_KNOWN, known: true, inDesktopApp: isDesktop(), available: localAgents.available(), appVersion: desktopAppVersion() }),
   // Every change goes through putBridgeState, which also lets the lists catch up.
   () => {
     if (!localAgents.available()) return () => {};
-    void localAgents.getState().then(putBridgeState, () => {});
+    void askForThisComputer();
     return localAgents.onChange(putBridgeState);
   },
 );
@@ -2160,7 +2182,7 @@ let reportedTools = "";
 
 function putBridgeState(next: LocalAgentsState | null) {
   if (!next) return;
-  thisComputer.put((view) => ({ ...view, state: next }));
+  thisComputer.put((view) => ({ ...view, state: next, failed: false, brokenLinkId: next.linked ? view.brokenLinkId : null }));
   catchUpWithThisComputer(next);
 }
 
@@ -2175,22 +2197,33 @@ function catchUpWithThisComputer(next: LocalAgentsState) {
   if (!tools || isDemoMode() || state.authStatus !== "signed-in") return;
   const orgId = state.org.id;
   later(() => {
+    // Signed out (or moved org) meanwhile: nothing to catch up with.
+    if (state.authStatus !== "signed-in" || state.org.id !== orgId) return;
     void desktopActions.loadDesktops({ force: true });
-    if (state.org.id === orgId) void reloadModelCatalog(orgId);
+    void reloadModelCatalog(orgId);
   }, 1_500);
 }
 
-const appUpdate = appValue<{ available: boolean; update: AppUpdate | null }>(
-  () => ({ available: appUpdates.available(), update: null }),
-  (put) => {
+/** The desktop app's own update. `failed`: the app didn't answer when asked. */
+export interface AppUpdateView {
+  available: boolean;
+  update: AppUpdate | null;
+  failed: boolean;
+}
+
+const showUpdate = (next: AppUpdate | null) => next && appUpdate.put((view) => ({ ...view, update: next, failed: false }));
+const askForUpdate = () => appUpdates.getState().then(showUpdate, () => appUpdate.put((view) => (view.update ? view : { ...view, failed: true })));
+
+const appUpdate = appValue<AppUpdateView>(
+  () => ({ available: appUpdates.available(), update: null, failed: false }),
+  () => {
     if (!appUpdates.available()) return () => {};
-    const show = (next: AppUpdate | null) => next && put((view) => ({ ...view, update: next }));
-    void appUpdates.getState().then(show, () => {});
-    return appUpdates.onChange(show);
+    void askForUpdate();
+    return appUpdates.onChange(showUpdate);
   },
 );
 
-const NO_UPDATES = { available: false, update: null };
+const NO_UPDATES: AppUpdateView = { available: false, update: null, failed: false };
 
 const desktopActions = {
   /** Your linked desktops (Settings → Local agents). The demo has Ali's PC. */
@@ -2247,13 +2280,36 @@ const desktopActions = {
       }
     }
     setDesktops((items) => items.filter((d) => d.id !== desktopId));
-    // Asked fresh: the page may not be following the app right now.
-    const here = await localAgents.getState().catch(() => null);
-    if (here?.desktopId === desktopId) putBridgeState(await localAgents.unlink().catch(() => null));
     // Its tools' models go from the picker (the demo works them out; the API is asked again).
     if (isDemoMode()) set((st) => ({ ...st, models: [...st.models.filter((m) => m.provider !== LOCAL_PROVIDER), ...localAgentModels(st.desktops.items)] }));
     else void reloadModelCatalog(state.org.id);
-    return { ok: true };
+    // This computer forgets it too. Asked fresh: the page may not be following the app right now.
+    const here = await localAgents.getState().catch(() => null);
+    if (here?.desktopId !== desktopId) return { ok: true };
+    try {
+      putBridgeState(await localAgents.unlink());
+      return { ok: true };
+    } catch (error) {
+      // Gone on your account, still here: its link no longer works, and "Unlink here" tries again.
+      thisComputer.put((view) => ({ ...view, brokenLinkId: desktopId }));
+      return { ok: false, error: `This computer couldn't forget its link: ${error instanceof Error ? error.message : "the app didn't answer."}` };
+    }
+  },
+
+  /** "Unlink here": this computer forgets a link that no longer works on your account. */
+  async forgetThisComputer(): Promise<ActionResult> {
+    try {
+      putBridgeState(await localAgents.unlink());
+      thisComputer.put((view) => ({ ...view, brokenLinkId: null }));
+      return { ok: true };
+    } catch (error) {
+      return plainError(error, "This computer couldn't forget its link.");
+    }
+  },
+
+  /** Try again after the desktop app didn't answer: ask it for this computer and its update. */
+  async retryDesktopApp(): Promise<void> {
+    await Promise.all([askForThisComputer(), askForUpdate()]);
   },
 
   async renameDesktop(desktopId: string, name: string): Promise<ActionResult> {
@@ -4217,7 +4273,10 @@ function localDemoTurn(bot: Bot): LocalTurn | null {
   const desktop = state.desktops.items.find((d) => d.agents.some((a) => a.id === local.agent && a.status === "ready"));
   const agent = desktop?.agents.find((a) => a.id === local.agent);
   if (!desktop || !agent) return null;
-  return { id: `mock-turn-${id()}`, state: "queued", desktopId: desktop.id, desktopName: desktop.name, agent: agent.id, agentName: agent.name, model: local.model };
+  return {
+    id: `mock-turn-${id()}`, state: "queued", desktopId: desktop.id, desktopName: desktop.name, agent: agent.id, agentName: agent.name, model: local.model,
+    waitingSince: now(),
+  };
 }
 
 const LOCAL_DEMO_STEPS = ["Reading the request", "Looking through the folder", "Writing notes.md"];
@@ -4231,7 +4290,7 @@ function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: st
   const show = (turn: LocalTurn) => setMockRun({ id: runId, threadId, botId: bot.id, messageId: waiting, status: "waiting_desktop", localTurn: turn }, runId);
   show(queued);
 
-  const working: LocalTurn = { ...queued, state: "working", startedAt: now() };
+  const working: LocalTurn = { ...queued, state: "working", startedAt: now(), waitingSince: undefined };
   LOCAL_DEMO_STEPS.forEach((detail, i) => later(() => !isStopped() && show({ ...working, detail }), 1_200 + i * 1_600));
   later(() => {
     if (isStopped()) return;
@@ -4492,7 +4551,7 @@ export function useLocalAgentsBridge(): LocalAgentsBridge {
 }
 
 /** The desktop app's own update, live. `available` is false in a browser and in apps without updates. */
-export function useAppUpdate(): { available: boolean; update: AppUpdate | null } {
+export function useAppUpdate(): AppUpdateView {
   return useSyncExternalStore(appUpdate.subscribe, appUpdate.get, () => NO_UPDATES);
 }
 

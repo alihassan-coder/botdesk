@@ -78,3 +78,10 @@ export function botFolder(folder: string, handle: string): string {
   if (RESERVED.test(name)) name = `${name}-bot`;
   return join(folder, name);
 }
+
+/** A turn's time limit: at least a minute, at most a day (a longer timer would fire at once). */
+export const TURN_SECONDS = { min: 60, max: 86_400 } as const;
+
+export function clampTurnSeconds(seconds: number): number {
+  return Math.min(TURN_SECONDS.max, Math.max(TURN_SECONDS.min, Math.floor(seconds)));
+}

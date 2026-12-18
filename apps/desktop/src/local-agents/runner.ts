@@ -20,6 +20,8 @@ export interface RunnerTiming {
   backoffMaxMs: number;
   /** How long stop() waits for turns to finish cleanly. */
   stopGraceMs: number;
+  /** Failed calls for one permission question before it's denied. */
+  permissionErrorsMax: number;
 }
 
 export const RUNNER_TIMING: RunnerTiming = {
@@ -31,6 +33,7 @@ export const RUNNER_TIMING: RunnerTiming = {
   backoffMinMs: 1_000,
   backoffMaxMs: 30_000,
   stopGraceMs: 8_000,
+  permissionErrorsMax: 20,
 };
 
 export interface RunnerOptions {
@@ -235,6 +238,7 @@ export class Runner {
       result = { status: "failed", reply: "", error: `The app couldn't run this turn: ${error instanceof Error ? error.message : String(error)}` };
     } finally {
       clearTimeout(limit);
+      running.controller.abort(); // the agent is done: anything still waiting on this turn lets go
     }
     await batch.close();
     if (running.reason === "gone" || running.reason === "unlinked") return;
@@ -288,6 +292,7 @@ export class Runner {
     await batch.flush(); // the step shows in the chat before its question
     const question = sanitizeAsk(ask);
     let backoff = this.timing.backoffMinMs;
+    let errors = 0;
     while (!signal.aborted) {
       const asked = Date.now();
       try {
@@ -306,6 +311,11 @@ export class Runner {
           this.stopTurn(running, "gone");
           break;
         }
+        // The server won't take this question (asking again wouldn't change that): the step doesn't run.
+        if (error instanceof DesktopApiError && error.status < 500 && error.status !== 408 && error.status !== 429) {
+          return { decision: "deny", message: cut(`BotDesk couldn't ask for approval: ${error.message}`, 500) };
+        }
+        if (++errors >= this.timing.permissionErrorsMax) return { decision: "deny", message: "BotDesk couldn't reach the server to ask for approval." };
         await sleep(this.jitter(backoff), signal);
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
       }

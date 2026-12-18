@@ -5,6 +5,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { clampTurnSeconds } from "../checks";
 import { readLines } from "../process/lines";
 import { startPermissionServer, type PermissionResult } from "../permission-mcp";
 import type { AgentModel, StepKind, TurnEvent, Usage } from "../types";
@@ -185,7 +186,7 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
     args,
     cwd: folder,
     // A person may take a while to answer an Approval: the permission tool mustn't time out first.
-    env: { ...env.env, MCP_TOOL_TIMEOUT: String(Math.max(60, turn.maxSeconds) * 1000) },
+    env: { ...env.env, MCP_TOOL_TIMEOUT: String(clampTurnSeconds(turn.maxSeconds) * 1000) },
   });
   const stream = new ClaudeStream(io);
   let stderr = "";

@@ -92,6 +92,12 @@ test.describe("a Claude Code turn", () => {
     expect(args.slice(args.indexOf("--resume"), args.indexOf("--resume") + 2)).toEqual(["--resume", "sess-old"]);
   });
 
+  test("the permission tool's timeout stays within a day, however long the turn says it is", async () => {
+    const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file });
+    await adapter.runTurn({ turn: localTurn({ maxSeconds: 1e12 }), folder: folder.dir, env }, fakeIO().io);
+    expect((record.lines()[0] as { mcpToolTimeout: string }).mcpToolTimeout).toBe("86400000");
+  });
+
   test("a tool call asks BotDesk through the permission tool; allowed, it runs as a step", async () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "tool", FAKE_RECORD: record.file });
     const io = fakeIO(() => ({ decision: "allow" }));

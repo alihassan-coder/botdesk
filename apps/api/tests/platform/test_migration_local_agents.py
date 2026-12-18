@@ -1,0 +1,55 @@
+"""The local agents migration (ADR 0033): `desktops`, `local_turns` and `approvals.local_turn_id`, and room
+for the "local_agent_unavailable" error code. Down again, runs waiting for a desktop are cancelled and the
+approvals of local turns go. Alembic on a scratch SQLite file."""
+
+import sqlite3
+from pathlib import Path
+
+from tests.platform.test_migration_bindings import _alembic, _insert
+
+BEFORE, AFTER = "2d5a22ea81a3", "7c3e9a1f5d20"
+
+
+def test_upgrade_adds_desktops_and_local_turns_and_downgrade_cancels_runs_waiting_for_one(tmp_path: Path) -> None:
+    database = tmp_path / "botdesk.db"
+    _alembic(database, "upgrade", AFTER)
+    db = sqlite3.connect(database)
+    db.execute("PRAGMA foreign_keys=ON")
+    user = _insert(db, "users", email="ali@acme.dev")
+    org = _insert(db, "organizations")
+    bot = _insert(db, "bots", org_id=org, created_by=user, handle="coder")
+    thread = _insert(db, "threads", org_id=org, kind="dm", bot_id=bot, created_by=user)
+    desktop = _insert(db, "desktops", user_id=user, token_hash="a" * 64, token_hint="1234")
+    waiting = _insert(
+        db, "runs", org_id=org, bot_id=bot, thread_id=thread, status="waiting_desktop", error_code="x" * 23
+    )
+    done = _insert(db, "runs", org_id=org, bot_id=bot, thread_id=thread, status="succeeded")
+    turn = _insert(
+        db,
+        "local_turns",
+        org_id=org,
+        run_id=waiting,
+        thread_id=thread,
+        desktop_id=desktop,
+        agent="claude-code",
+        model="sonnet",
+        state="working",
+    )
+    call = _insert(db, "tool_executions", org_id=org, run_id=waiting, tool_call_id="a:1", tool_name="local.x.Bash")
+    common = {"org_id": org, "run_id": waiting, "thread_id": thread, "bot_id": bot, "risk": "destructive"}
+    local = _insert(db, "approvals", **common, tool_execution_id=call, local_turn_id=turn, status="pending")
+    db.commit()
+    assert db.execute("SELECT agents FROM desktops").fetchone() == ("[]",)
+    db.execute("DELETE FROM desktops WHERE id = ?", (desktop,))  # unlinking keeps the turn, without its desktop
+    assert db.execute("SELECT desktop_id FROM local_turns").fetchone() == (None,)
+    db.commit()
+    db.close()
+
+    _alembic(database, "downgrade", BEFORE)
+    db = sqlite3.connect(database)
+    names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert not {"desktops", "local_turns"} & names
+    assert dict(db.execute("SELECT id, status FROM runs")) == {waiting: "cancelled", done: "succeeded"}
+    assert db.execute("SELECT id FROM approvals WHERE id = ?", (local,)).fetchall() == []
+    assert "local_turn_id" not in [column[1] for column in db.execute("PRAGMA table_info(approvals)")]
+    db.close()

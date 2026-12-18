@@ -11,6 +11,7 @@ from src.api.v1.routes import (
     computer,
     connections,
     connectors,
+    desktops,
     files,
     health,
     invitations,
@@ -63,3 +64,5 @@ api_router.include_router(voice.router)
 api_router.include_router(tracing.router)
 api_router.include_router(webhooks.router)
 api_router.include_router(webhooks.hooks_router)
+api_router.include_router(desktops.router)
+api_router.include_router(desktops.desktop_router)

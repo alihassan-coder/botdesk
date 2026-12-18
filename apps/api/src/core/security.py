@@ -58,3 +58,15 @@ def new_session_token() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+# A desktop's token (ADR 0033): it authenticates only the desktop app's own routes, never as a session.
+DESKTOP_TOKEN_PREFIX = "bdd_"  # noqa: S105  (a prefix, not a secret)
+
+
+def new_desktop_token() -> str:
+    return DESKTOP_TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
+def is_desktop_token(token: str) -> bool:
+    return token.startswith(DESKTOP_TOKEN_PREFIX)

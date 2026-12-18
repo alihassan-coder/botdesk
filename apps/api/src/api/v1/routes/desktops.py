@@ -1,0 +1,70 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request, status
+
+from src.api.deps import CurrentUser, Db
+from src.controllers import desktop_controller
+from src.core.errors import TooManyRequests
+from src.core.rate_limit import Limit
+from src.models import Desktop
+from src.schemas.desktop import AgentsReportIn, DesktopCreatedOut, DesktopIn, DesktopListOut, DesktopOut, DesktopRename
+from src.services import desktop_service
+
+# People's own computers (session cookie): a desktop belongs to a person, not an organization.
+router = APIRouter(prefix="/desktops", tags=["desktops"])
+# The desktop app's own door (ADR 0033): its desktop token, never a session.
+desktop_router = APIRouter(prefix="/desktop", tags=["desktops"])
+
+CALLS_PER_MINUTE = 600  # per desktop
+TOO_MANY_CALLS = "This computer is calling too often. It tries again in a moment."
+
+
+async def current_desktop(request: Request, db: Db) -> Desktop:
+    """The desktop whose token is in `Authorization: Bearer`, seen just now (401 when it isn't linked: the
+    app forgets the link). A session cookie doesn't count here. At most `CALLS_PER_MINUTE` calls a minute."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    desktop = await desktop_service.authenticate(db, token if scheme.lower() == "bearer" else None)
+    await db.commit()  # `last_seen_at`, even when the call is then refused
+    limiter = request.app.state.limiter
+    if (wait := limiter.hit((f"desktop:{desktop.id}", Limit(CALLS_PER_MINUTE, 60)))) is not None:
+        raise TooManyRequests(TOO_MANY_CALLS, retry_after_seconds=wait)
+    return desktop
+
+
+ThisDesktop = Annotated[Desktop, Depends(current_desktop)]
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def link_desktop(body: DesktopIn, user: CurrentUser, db: Db) -> DesktopCreatedOut:
+    """Link this computer (from the desktop app's Settings → Local agents). Its token is in this answer only."""
+    return await desktop_controller.link_desktop(db, user, body)
+
+
+@router.get("")
+async def list_desktops(user: CurrentUser, db: Db) -> DesktopListOut:
+    """Your linked computers, newest first."""
+    return await desktop_controller.list_desktops(db, user)
+
+
+@router.patch("/{desktop_id}")
+async def rename_desktop(desktop_id: uuid.UUID, body: DesktopRename, user: CurrentUser, db: Db) -> DesktopOut:
+    return await desktop_controller.rename_desktop(db, user, desktop_id, body)
+
+
+@router.delete("/{desktop_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def unlink_desktop(desktop_id: uuid.UUID, user: CurrentUser, db: Db) -> None:
+    """Unlink it: its token stops working at once."""
+    await desktop_controller.unlink_desktop(db, user, desktop_id)
+
+
+@desktop_router.get("")
+async def this_desktop(desktop: ThisDesktop) -> DesktopOut:
+    """The desktop this token links (the app checks its link with it)."""
+    return desktop_controller.this_desktop(desktop)
+
+
+@desktop_router.put("/agents")
+async def report_agents(body: AgentsReportIn, desktop: ThisDesktop, db: Db) -> DesktopOut:
+    """The local agents the app found: installed, signed in, and their models."""
+    return await desktop_controller.report_agents(db, desktop, body)

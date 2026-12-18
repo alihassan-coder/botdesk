@@ -1,0 +1,134 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { antigravity, claudeCode, codex, opencode, unlinkedComputer, useFakeDesktopApp } from "@/test/desktop-app";
+import { signInOnApi, withFakeApi } from "@/test/fake-api";
+import { renderUI } from "@/test/render";
+import { LocalAgentsSettings } from "./local-agents-settings";
+
+const linkedHere = { ...unlinkedComputer, linked: true, desktopId: "dk_ali_pc", connection: "online" as const };
+
+describe("Settings → Local agents in a browser", () => {
+  it("says what local agents are, points to the desktop app, and lists your computers to unlink", async () => {
+    const { user } = renderUI(<LocalAgentsSettings />);
+
+    expect(screen.getByText(/use the Claude Code, Codex or OpenCode you already pay for/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Get the desktop app" })).toHaveAttribute("href", "/downloads");
+    const computers = screen.getByRole("list", { name: "Your computers" });
+    expect(within(computers).getByText("Ali's PC")).toBeInTheDocument();
+    expect(within(computers).getByText("Online")).toBeInTheDocument();
+    expect(within(computers).getByText(/Claude Code, Codex/)).toBeInTheDocument();
+
+    await user.click(within(computers).getByRole("button", { name: "Unlink" }));
+    expect(screen.getByRole("alertdialog", { name: "Unlink Ali's PC?" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Unlink" }));
+    expect(await screen.findByText(/No computer is linked yet/)).toBeInTheDocument();
+  }, 15_000);
+
+  it("renames a computer, as chats will show it", async () => {
+    const { user } = renderUI(<LocalAgentsSettings />);
+    await user.click(screen.getByRole("button", { name: "Rename Ali's PC" }));
+    const name = screen.getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Studio Mac");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Studio Mac")).toBeInTheDocument();
+  }, 15_000);
+});
+
+describe("Settings → Local agents in the desktop app", () => {
+  const app = useFakeDesktopApp();
+
+  it("shows every tool's status, with the sign-in command to copy and a warning when an API key bills", async () => {
+    app.install({ state: { ...unlinkedComputer, agents: [{ ...claudeCode, usesApiKey: true }, codex, opencode, antigravity] } });
+    const { user } = renderUI(<LocalAgentsSettings />);
+
+    const tools = await screen.findByRole("list", { name: "Tools on this computer" });
+    const [claude, codexRow, opencodeRow, antigravityRow] = within(tools).getAllByRole("listitem");
+    expect(claude).toHaveTextContent("Claude Code2.1.347");
+    expect(claude).toHaveTextContent("Signed in with your Claude plan · 2 models");
+    expect(claude).toHaveTextContent("Ready");
+    expect(claude).toHaveTextContent("Uses an API key, so that key is billed, not your plan.");
+    expect(codexRow).toHaveTextContent("Signed out");
+    expect(within(codexRow).getByText("codex login")).toBeInTheDocument();
+    expect(opencodeRow).toHaveTextContent("Not installed");
+    expect(antigravityRow).toHaveTextContent("Couldn't check");
+    expect(antigravityRow).toHaveTextContent("It didn't answer in 15 seconds.");
+
+    await user.click(within(codexRow).getByRole("button", { name: "Copy codex login" }));
+    await waitFor(() => expect(within(codexRow).getByText("Copied")).toBeInTheDocument());
+    await expect(navigator.clipboard.readText()).resolves.toBe("codex login");
+
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(app.localAgents.detect).toHaveBeenCalled();
+    expect(screen.getByText(/Tools work in this folder with your permissions\. BotDesk asks you before they edit files or run commands/)).toBeInTheDocument();
+  }, 15_000);
+
+  it("changes and opens the working folder through the app", async () => {
+    app.install();
+    const { user } = renderUI(<LocalAgentsSettings />);
+    expect(await screen.findByText("C:\\Users\\ali\\BotDesk")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(app.localAgents.chooseFolder).toHaveBeenCalled();
+    expect(app.localAgents.openFolder).toHaveBeenCalled();
+  });
+
+  it("a linked computer shows its live connection, from the app's changes, and lists only your other computers", async () => {
+    app.install({ state: { ...linkedHere, connection: "connecting" } });
+    renderUI(<LocalAgentsSettings />);
+    expect(await screen.findByText("Connecting…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlink" })).toBeInTheDocument();
+    expect(screen.getByText(/No other computers/)).toBeInTheDocument();
+
+    app.emit({ ...linkedHere, activeTurns: [{ id: "lt1", botName: "Scout", agent: "claude-code", startedAt: "2026-12-18T10:00:00Z" }] });
+    expect(await screen.findByText("Connected: your bots can work here")).toBeInTheDocument();
+    expect(screen.getByText("Scout is working in Claude Code")).toBeInTheDocument();
+  });
+
+  it("a computer linked to someone else's account offers to work for you instead", async () => {
+    app.install({ state: { ...linkedHere, desktopId: "someone-elses" } });
+    renderUI(<LocalAgentsSettings />);
+    expect(await screen.findByText("Linked to someone else's account.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use this computer for me" })).toBeInTheDocument();
+  });
+
+  it("says when the link only lasts until the app closes", async () => {
+    app.install({ state: { ...unlinkedComputer, secureStorage: false } });
+    renderUI(<LocalAgentsSettings />);
+    expect(await screen.findByText(/no safe place to keep the link, so it lasts until you close the app/)).toBeInTheDocument();
+  });
+
+  it("an app from before local agents points to the downloads page", () => {
+    app.install({ old: true });
+    renderUI(<LocalAgentsSettings />);
+    expect(screen.getByText(/This version of the desktop app \(0\.1\.0\) can't run local agents yet/)).toBeInTheDocument();
+    const updates = screen.getAllByRole("link", { name: "Update the desktop app" });
+    expect(updates.map((l) => l.getAttribute("href"))).toEqual(["/downloads", "/downloads"]);
+    expect(screen.getByText("BotDesk 0.1.0")).toBeInTheDocument();
+  });
+});
+
+describe("Use this computer, on an account", () => {
+  const api = withFakeApi();
+  const app = useFakeDesktopApp();
+
+  it("links this computer and then shows it as yours", async () => {
+    app.install();
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [] } };
+    api.routes["POST /api/v1/desktops"] = {
+      status: 201,
+      body: {
+        desktop: { id: "d1", name: "ALI-PC", platform: "win32", appVersion: "0.2.0", online: false, lastSeenAt: null, createdAt: "2026-12-18T10:00:00Z", tokenHint: "x9Qa", agents: [] },
+        token: "bdd_test-desktop-token-not-real-1234",
+      },
+    };
+    await signInOnApi();
+    const { user } = renderUI(<LocalAgentsSettings />);
+
+    expect(await screen.findByText("Your bots can't work here yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use this computer" }));
+    expect(await screen.findByText("Connecting…")).toBeInTheDocument();
+    expect(app.localAgents.link).toHaveBeenCalledWith(expect.objectContaining({ desktopId: "d1" }));
+    expect(screen.getByRole("button", { name: "Rename ALI-PC" })).toBeInTheDocument();
+  });
+});

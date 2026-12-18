@@ -2131,20 +2131,22 @@ function appValue<T>(read: () => T, follow: (put: (change: (value: T) => T) => v
 }
 
 /**
- * What the desktop app says about this computer. `inDesktopApp` without `available`: an app from
- * before local agents. `state` is null until the app has answered (and in a browser).
+ * What the desktop app says about this computer. `known` is false only while the page is rendered
+ * on the server (it can't tell a browser from the app yet). `inDesktopApp` without `available`: an
+ * app from before local agents. `state` is null until the app has answered (and in a browser).
  */
 export interface LocalAgentsBridge {
+  known: boolean;
   inDesktopApp: boolean;
   available: boolean;
   appVersion: string | null;
   state: LocalAgentsState | null;
 }
 
-const NO_APP: LocalAgentsBridge = { inDesktopApp: false, available: false, appVersion: null, state: null };
+const NOT_KNOWN: LocalAgentsBridge = { known: false, inDesktopApp: false, available: false, appVersion: null, state: null };
 
 const thisComputer = appValue<LocalAgentsBridge>(
-  () => ({ inDesktopApp: isDesktop(), available: localAgents.available(), appVersion: desktopAppVersion(), state: null }),
+  () => ({ known: true, inDesktopApp: isDesktop(), available: localAgents.available(), appVersion: desktopAppVersion(), state: null }),
   // Every change goes through putBridgeState, which also lets the lists catch up.
   () => {
     if (!localAgents.available()) return () => {};
@@ -4441,9 +4443,9 @@ export const useReplyLocalTurn = (messageId: string): LocalTurn | null | undefin
 /** Your linked desktops (Settings → Local agents); `actions.loadDesktops` fills them on the API. */
 export const useDesktops = () => useStore(useCallback((s: State) => s.desktops, []));
 
-/** This computer, as the desktop app sees it, live. In a browser: not in the app, nothing known. */
+/** This computer, as the desktop app sees it, live. In a browser: not in the app, no state. */
 export function useLocalAgentsBridge(): LocalAgentsBridge {
-  return useSyncExternalStore(thisComputer.subscribe, thisComputer.get, () => NO_APP);
+  return useSyncExternalStore(thisComputer.subscribe, thisComputer.get, () => NOT_KNOWN);
 }
 
 /** The desktop app's own update, live. `available` is false in a browser and in apps without updates. */

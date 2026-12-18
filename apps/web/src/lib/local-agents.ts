@@ -20,6 +20,9 @@ export const LOCAL_AGENT_NAMES: Record<LocalAgentId, string> = {
   copilot: "Copilot CLI",
 };
 
+/** A tool's name for people ("Claude Code"); an id this version doesn't know shows as it is. */
+export const localAgentName = (id: string): string => LOCAL_AGENT_NAMES[id as LocalAgentId] ?? id;
+
 export const isLocalModel = (modelId: string | undefined): boolean => Boolean(modelId?.startsWith(PREFIX));
 
 /** `desktop:opencode/opencode/big-pickle` → agent `opencode`, model `opencode/big-pickle`; null for anything else. */
@@ -35,8 +38,7 @@ export function parseLocalModel(modelId: string): { agent: string; model: string
 export function localModelLabel(modelId: string): string {
   const parsed = parseLocalModel(modelId);
   if (!parsed) return modelId;
-  const agent = LOCAL_AGENT_NAMES[parsed.agent as LocalAgentId] ?? parsed.agent;
-  return `${agent} · ${parsed.model === "default" ? "Default" : parsed.model}`;
+  return `${localAgentName(parsed.agent)} · ${parsed.model === "default" ? "Default" : parsed.model}`;
 }
 
 /** Every model of every ready tool on these desktops, once each: what the API adds to your model list. */

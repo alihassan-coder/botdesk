@@ -110,6 +110,48 @@ test.describe("running programs", () => {
     expect((await running.exited).code === 0).toBe(false);
     await expect.poll(() => isAlive(parentPid) || isAlive(childPid), { timeout: 10_000 }).toBe(false);
   });
+
+  /** A program that prints a line, leaves a background child holding its output, and ends with code 3. */
+  function leavesChild(name: string): string {
+    const file = join(dir, `${name}.js`);
+    writeFileSync(
+      file,
+      // On Windows a child that isn't detached dies with its parent (Node's job object), so a leftover is a
+      // detached one; on macOS and Linux a leftover we can reach is one still in the program's process group.
+      `const { spawn } = require("node:child_process");
+       const child = spawn(process.execPath, ["-e", "setInterval(()=>{}, 1000)"], { stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" });
+       child.unref();
+       process.stdout.write("child " + child.pid + "\\n", () => process.exit(3));`,
+    );
+    return file;
+  }
+
+  async function endsInTime(request: Parameters<typeof startProcess>[0]): Promise<number> {
+    const started = Date.now();
+    const running = startProcess(request);
+    let output = "";
+    running.stdout.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
+    const exit = await running.exited;
+    expect(exit.code).toBe(3);
+    expect(Date.now() - started).toBeLessThan(15_000); // not held until the child ends (it never does)
+    expect(output).toMatch(/^child \d+/); // what it wrote before ending still arrives
+    return Number(/child (\d+)/.exec(output)![1]);
+  }
+
+  test("a program that ends but leaves a background child holding its output still counts as ended", async () => {
+    // Through a .cmd launcher on Windows, as npm installs the tools: cmd.exe, then node, then the child.
+    const program = leavesChild("leaves-child");
+    const launcher = process.platform === "win32" ? join(dir, "leaves-child.cmd") : null;
+    if (launcher) writeFileSync(launcher, `@"${process.execPath}" "${program}" %*\r\n`);
+    const childPid = await endsInTime(launcher ? { command: launcher, args: [], env: process.env } : { command: process.execPath, args: [program], env: process.env });
+    // On Windows the launcher that started it has ended too, so nothing links it to us any more: the test ends it.
+    if (isAlive(childPid)) process.kill(childPid);
+  });
+
+  test("a background child left holding the output is stopped", async () => {
+    const childPid = await endsInTime({ command: process.execPath, args: [leavesChild("leaves-child-direct")], env: process.env });
+    await expect.poll(() => isAlive(childPid), { timeout: 15_000 }).toBe(false);
+  });
 });
 
 function readFileSafe(file: string): string {

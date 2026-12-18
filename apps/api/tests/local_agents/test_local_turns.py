@@ -145,6 +145,19 @@ async def test_without_a_ready_desktop_the_backup_answers_or_the_run_fails_sayin
     assert (await desk.messages(thread))[-1]["parts"][-1]["text"] == "Done."
 
 
+async def test_a_backup_without_a_key_is_answered_by_the_stand_in_model(desk: Desk) -> None:
+    """The backup is an ordinary model: with no key for its provider, the server's stand-in answers."""
+    desk.app.state.runs.model_for = desk.real_models
+    await desk.bot(backup_model_id="groq:llama-3.3-70b-versatile")
+    await report(desk.client, desk.token, agent(status="not_installed"))
+    thread = await desk.dm()
+
+    run_id = await desk.send(thread, "Hello")
+
+    assert (await desk.run(run_id)).status == "succeeded"
+    assert (await desk.messages(thread))[-1]["parts"][-1]["text"]
+
+
 async def test_a_failed_turn_hands_the_run_to_the_backup_or_fails_it(desk: Desk) -> None:
     thread = await desk.dm()
     run_id = await desk.send(thread, "Fix the failing test")

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 
-from src.models import Organization, Run
+from src.models import Approval, Organization, Run
 from tests.local_agents.conftest import Desk
 
 
@@ -167,3 +167,31 @@ async def test_a_long_wait_returns_as_soon_as_the_owner_decides(desk: Desk) -> N
     answer = await asyncio.wait_for(waiting, 5)
 
     assert answer.json()["decision"] == "allow"
+
+
+async def test_a_question_nobody_answers_expires_and_the_run_keeps_waiting_for_its_desktop(desk: Desk) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.jobs.queue import JobEnv
+    from src.jobs.tasks import expire_approvals
+
+    _, turn, _ = await _working(desk)
+    asked = (await desk.post(turn["id"], "permissions", _ask())).json()
+    await desk.send_events(turn["id"])  # still working
+    runs = desk.app.state.runs
+    async with desk.db() as db:  # an hour on: the question was asked for as long as a turn may last
+        await db.execute(update(Approval).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+        await db.commit()
+
+    await expire_approvals(
+        JobEnv(runs, runs.queue, runs.sessionmaker, runs.settings), int(datetime.now(UTC).timestamp())
+    )
+    await desk.idle()
+
+    answer = (await desk.post(turn["id"], "permissions", _ask())).json()
+    assert (answer["decision"], answer["message"]) == ("deny", "Nobody answered in time.")
+    approval = (await desk.client.get(f"{desk.org}/approvals/{asked['approvalId']}")).json()
+    assert approval["status"] == "expired"
+    async with desk.db() as db:
+        run = await db.get(Run, (await desk.turns())[0].run_id)
+        assert run is not None and run.status == "waiting_desktop"

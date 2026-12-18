@@ -35,6 +35,7 @@ class Desk:
     token: str  # Ali's desktop token
     desktop: dict[str, Any]
     backup: PlannedModel  # what any other model answers with
+    real_models: Any = None  # the server's own model lookup (a stand-in when there's no key)
 
     def db(self) -> AsyncSession:
         sessionmaker: async_sessionmaker[AsyncSession] = self.app.state.sessionmaker
@@ -132,6 +133,7 @@ async def desk(providers: FakeProviders) -> AsyncIterator[Desk]:
             return ModelPrice(model_id=model_id, provider=model_id.partition(":")[0], pricing=None)
 
         app.state.runs.enabled = True
+        real_models = app.state.runs.model_for
         app.state.runs.model_for = model_for
         app.state.runs.price_for = price_for
         org, _, _ = await _team(client)
@@ -144,4 +146,4 @@ async def desk(providers: FakeProviders) -> AsyncIterator[Desk]:
         }
         bot = (await client.post(f"{org}/bots", json=body)).json()
         desktop, token = await ready_desktop(client)
-        yield Desk(app, client, org, bot["id"], token, desktop, backup)
+        yield Desk(app, client, org, bot["id"], token, desktop, backup, real_models)

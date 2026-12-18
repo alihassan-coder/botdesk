@@ -47,8 +47,14 @@ jobs:
         run: |
           # A re-run: the draft is there already (drafts are listed, but not found by tag).
           gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -qxF "$GITHUB_REF_NAME" && exit 0
-          cat > notes.md <<'EOF'
-          The BotDesk desktop app: a window onto your BotDesk server, with approval notifications, the waiting count and a tray icon.
+          # "What's new" comes first when the version has notes; the app shows them in its update notice.
+          : > notes.md
+          whats_new="apps/desktop/release-notes/${GITHUB_REF_NAME#desktop-v}.md"
+          if [ -f "$whats_new" ]; then
+            { echo "## What's new"; echo; cat "$whats_new"; echo; } >> notes.md
+          fi
+          cat >> notes.md <<'EOF'
+          The BotDesk desktop app: your BotDesk team in a window, with approval notifications, local agents (your own Claude Code, Codex, OpenCode and more), the waiting count and a tray icon.
 
           - **Windows:** `BotDesk-Setup-<version>.exe`
           - **macOS:** `BotDesk-<version>-arm64.dmg` (Apple Silicon) or `BotDesk-<version>-x64.dmg` (Intel)

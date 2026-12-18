@@ -167,6 +167,9 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
       if (turn.model !== "default") args.push("--model", turn.model);
       args.push("--permission-mode", turn.securityLevel === "read-only" ? "plan" : "default");
       args.push("--permission-prompt-tool", "mcp__botdesk__permission", "--mcp-config", mcpConfig, "--strict-mcp-config");
+      // No user, project or local settings files: their allow rules and hooks would act without asking BotDesk,
+      // and the agent could write one into its own folder for its next turn. Sign-in isn't a setting: it still works.
+      args.push("--setting-sources", "");
       if (turn.instructions.trim()) {
         const instructions = join(temp, "instructions.md");
         await writeFile(instructions, turn.instructions, "utf8");

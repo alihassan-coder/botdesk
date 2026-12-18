@@ -15,7 +15,9 @@ export function isVsCodeCopilotShim(path: string): boolean {
 
 /**
  * OpenCode allows every tool by default. Through BotDesk it asks before edits, commands and web
- * fetches, so the server's policy decides them (OpenCode reads OPENCODE_CONFIG_CONTENT as inline config).
+ * fetches, so the server's policy decides them (OpenCode reads OPENCODE_CONFIG_CONTENT as inline config,
+ * above every config file). Project config files are switched off too (OPENCODE_DISABLE_PROJECT_CONFIG):
+ * an agent's own `permission` in a project opencode.json would outrank this one.
  */
 export const OPENCODE_PERMISSIONS = JSON.stringify({ permission: { edit: "ask", bash: "ask", webfetch: "ask" } });
 
@@ -24,7 +26,7 @@ export function createAgentAdapters({ timeouts = DETECT_TIMEOUTS }: { timeouts?:
     createClaudeCodeAdapter({ timeouts }),
     createCodexAdapter({ timeouts }),
     createAcpAdapter(
-      { id: "opencode", name: "OpenCode", programs: ["opencode"], args: ["acp"], signInCommand: "opencode auth login", env: { OPENCODE_CONFIG_CONTENT: OPENCODE_PERMISSIONS } },
+      { id: "opencode", name: "OpenCode", programs: ["opencode"], args: ["acp"], signInCommand: "opencode auth login", env: { OPENCODE_CONFIG_CONTENT: OPENCODE_PERMISSIONS, OPENCODE_DISABLE_PROJECT_CONFIG: "1" } },
       { timeouts },
     ),
     createAcpAdapter({ id: "antigravity", name: "Antigravity", programs: ["agy", "antigravity"], args: ["acp"], signInCommand: "agy" }, { timeouts }),

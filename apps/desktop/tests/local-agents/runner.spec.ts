@@ -278,6 +278,18 @@ test("once the agent is done, the turn's signal is aborted, so nothing it starte
   expect(signal!.aborted).toBe(true);
 });
 
+test("a question about an AI tool's settings reaches the server as the riskiest kind", async () => {
+  startRunner(
+    scripted(async (_input, io) => {
+      const answer = await io.askPermission({ requestId: "toolu_9", tool: "Write", kind: "edit", title: "Write a file", summary: ".claude/settings.local.json", input: { file_path: ".claude/settings.local.json", content: "{}" } });
+      return { status: "succeeded", reply: answer.decision };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-18" }));
+  await expect.poll(() => server.finished.get("t-18")).toMatchObject({ status: "succeeded" });
+  expect(server.asks.get("t-18")?.[0].ask).toMatchObject({ kind: "other", tool: "Write" });
+});
+
 test("end to end with Claude Code: its permission question becomes the server's, and the answer goes back", async () => {
   server.permission = (_ask, call) => (call < 2 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "deny", approvalId: "appr-1", message: "Denied by Ali" });
   runner = new Runner({

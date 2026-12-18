@@ -4,10 +4,11 @@
  * relay its permission questions until the server decides, and finish it. Network errors back off
  * from 1 s to 30 s with jitter; a 401 means the link is gone.
  */
-import type { AgentAdapter, AgentEnv, TurnIO, TurnResult } from "./agents/adapter";
+import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import { checkTurnModel, isSessionId } from "./checks";
-import { cut, EventBatch } from "./event-batch";
+import { EventBatch } from "./event-batch";
 import { DesktopApiError, MalformedTurnError, type DesktopApi } from "./server-api";
+import { guardToolSettings } from "./tool-settings";
 import { isAgentId, type ActiveTurn, type AgentId, type DetectedAgent, type LocalTurn, type PermissionAsk, type PermissionDecision, type TurnFinish } from "./types";
 
 export interface RunnerTiming {
@@ -290,7 +291,7 @@ export class Runner {
     const signal = running.controller.signal;
     const stopped: PermissionDecision = { decision: "deny", message: "The turn was stopped." };
     await batch.flush(); // the step shows in the chat before its question
-    const question = sanitizeAsk(ask);
+    const question = sanitizeAsk(guardToolSettings(ask));
     let backoff = this.timing.backoffMinMs;
     let errors = 0;
     while (!signal.aborted) {

@@ -3,6 +3,7 @@
  * sent in batches every 250 ms, and an empty batch every 20 s while nothing happens, so the server
  * knows the desktop is still working. The server's answer can stop the turn.
  */
+import { cut } from "./agents/adapter";
 import { DesktopApiError } from "./server-api";
 import { STEP_KINDS, type StepKind, type TurnEvent } from "./types";
 
@@ -24,10 +25,6 @@ const MAX_TEXT = 20_000;
 const MAX_BATCH = 200;
 /** While the server can't be reached, events wait here; past this, status lines and then old steps go. */
 const MAX_QUEUED = 2_000;
-
-export function cut(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
-}
 
 /** An event within the API's limits, or null when there's nothing to send. Long text becomes several events. */
 export function sanitizeEvent(event: TurnEvent): TurnEvent[] {

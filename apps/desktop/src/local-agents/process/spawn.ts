@@ -177,8 +177,12 @@ export interface RunResult {
 const MAX_OUTPUT = 1_000_000;
 
 /** Runs a program to its end: `input` on stdin, output collected (up to 1 MB each), stopped after `timeoutMs`. */
-export async function runToEnd(request: SpawnRequest, { timeoutMs, input }: { timeoutMs: number; input?: string }): Promise<RunResult> {
-  const running = startProcess(request);
+export async function runToEnd(
+  request: SpawnRequest,
+  { timeoutMs, input }: { timeoutMs: number; input?: string },
+  start: (request: SpawnRequest) => RunningProcess = startProcess,
+): Promise<RunResult> {
+  const running = start(request);
   let stdout = "";
   let stderr = "";
   running.stdout.setEncoding("utf8").on("data", (chunk: string) => {

@@ -12,13 +12,21 @@ import { UnlinkDesktopButton } from "./unlink-desktop-button";
 /**
  * "This computer" in the desktop app: whether it works for your bots, its name, and the folder its
  * tools work in. A computer linked to someone else's account (the app's desktop isn't one of yours)
- * offers to work for you instead: linking again replaces that link.
+ * offers to work for you instead: linking again replaces that link. A link deleted on your account
+ * that this computer couldn't forget (`brokenLink`) says so, with "Unlink here" to try again.
  */
-export function ThisComputerCard({ state }: { state: LocalAgentsState }) {
+export function ThisComputerCard({ state, brokenLink = false }: { state: LocalAgentsState; brokenLink?: boolean }) {
   const desktops = useDesktops();
-  const mine = state.linked ? desktops.items.find((d) => d.id === state.desktopId) : undefined;
-  const someoneElses = state.linked && !mine && desktops.status === "ready";
+  const mine = state.linked && !brokenLink ? desktops.items.find((d) => d.id === state.desktopId) : undefined;
+  const someoneElses = state.linked && !brokenLink && !mine && desktops.status === "ready";
   const [linking, startLinking] = useTransition();
+  const [forgetting, startForgetting] = useTransition();
+
+  const forget = () =>
+    startForgetting(async () => {
+      const result = await actions.forgetThisComputer();
+      if (!result.ok) toast.error(result.error);
+    });
 
   const link = () =>
     startLinking(async () => {
@@ -39,10 +47,12 @@ export function ThisComputerCard({ state }: { state: LocalAgentsState }) {
             {mine && <RenameDesktopDialog desktop={mine} />}
           </p>
           <p className="text-sm text-muted-foreground" role="status">
-            <LinkState state={state} mine={mine !== undefined} someoneElses={someoneElses} />
+            {brokenLink ? <>This computer&apos;s link no longer works.</> : <LinkState state={state} mine={mine !== undefined} someoneElses={someoneElses} />}
           </p>
         </div>
-        {mine ? (
+        {brokenLink ? (
+          <Button size="sm" variant="outline" disabled={forgetting} onClick={forget}>{forgetting ? "Unlinking…" : "Unlink here"}</Button>
+        ) : mine ? (
           <UnlinkDesktopButton desktopId={mine.id} name={mine.name} thisComputer />
         ) : (
           (!state.linked || someoneElses || state.connection === "unlinked") && (

@@ -228,6 +228,16 @@ export function toLocalAgentsState(value: unknown): LocalAgentsState {
   };
 }
 
+/** A link the page may open: https only (the release page), never javascript:, file: or plain http. */
+function httpsOrNull(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function toAppUpdate(value: unknown): AppUpdate {
   const raw = asRaw(value);
   const percent = typeof raw.percent === "number" && Number.isFinite(raw.percent) ? Math.round(Math.min(100, Math.max(0, raw.percent))) : null;
@@ -236,7 +246,7 @@ export function toAppUpdate(value: unknown): AppUpdate {
     status: oneOf(raw.status, UPDATE_STATUSES, "idle"),
     version: textOrNull(raw.version),
     releaseNotes: textOrNull(raw.releaseNotes),
-    releaseUrl: textOrNull(raw.releaseUrl),
+    releaseUrl: httpsOrNull(raw.releaseUrl),
     percent,
     checkedAt: textOrNull(raw.checkedAt),
     error: textOrNull(raw.error),

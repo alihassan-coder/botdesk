@@ -1225,8 +1225,13 @@ export interface LocalTurn {
   model: string;
   /** The tool's last status ("Reading files…"). */
   detail?: string;
-  /** When the desktop took it (the chat's clock runs from here). */
+  /**
+   * When the desktop took it, as the server says (or when this page saw it go from queued to
+   * working): the chat's clock runs from here. Unknown means no clock, rather than a wrong one.
+   */
   startedAt?: ISODate;
+  /** While queued: since when it's been waiting for the desktop (the event, or the run's start). */
+  waitingSince?: ISODate;
 }
 
 /**

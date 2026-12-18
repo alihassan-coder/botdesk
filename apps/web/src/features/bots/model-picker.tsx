@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useModelProviders, useModels } from "@/data/store";
-import { isLocalModel, localModelLabel } from "@/lib/local-agents";
+import { LocalAgentLogo } from "@/components/local-agent-logo";
+import { isLocalModel, localModelLabel, parseLocalModel } from "@/lib/local-agents";
 import { formatContextWindow, groupModels } from "@/lib/models";
 import { cn } from "@/lib/utils";
 
@@ -95,7 +96,10 @@ export function ModelPicker({
                     <CommandItem key={m.id} value={`${m.name} ${m.id} ${group.providerName}`} data-checked={m.id === value} onSelect={() => pick(m.id)}>
                       {/* One flexible box, so the context window sits at the right edge, next to the tick. */}
                       <span className="flex min-w-0 flex-1 items-baseline justify-between gap-2">
-                        <span className="truncate">{m.name}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          {isLocalModel(m.id) && <LocalAgentLogo agent={parseLocalModel(m.id)?.agent ?? ""} />}
+                          <span className="truncate">{m.name}</span>
+                        </span>
                         <span className="shrink-0 text-xs text-muted-foreground">{formatContextWindow(m)}</span>
                       </span>
                     </CommandItem>

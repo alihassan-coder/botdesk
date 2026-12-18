@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { actions, useAuthStatus, useLocalAgentsBridge, type LocalAgentsBridge } from "@/data/store";
 import { SettingsSection } from "@/features/settings/settings-shell";
+import { AppUnreachable } from "./app-unreachable";
 import { AppVersionCard } from "./app-version-card";
 import { LinkedDesktops } from "./linked-desktops";
 import { LocalAgentsTools } from "./local-agents-tools";
@@ -40,8 +41,14 @@ export function LocalAgentsSettings() {
       <SettingsSection title="Desktop app">
         <AppVersionCard appVersion={bridge.appVersion} />
       </SettingsSection>
+      <Ownership />
     </div>
   );
+}
+
+/** The logos are other companies' marks: they're here only to show which tool is which. */
+function Ownership() {
+  return <p className="text-xs text-pretty text-muted-foreground">Tool names and logos belong to their owners and only show which tools you have.</p>;
 }
 
 function ThisComputer({ bridge }: { bridge: LocalAgentsBridge }) {
@@ -57,10 +64,10 @@ function ThisComputer({ bridge }: { bridge: LocalAgentsBridge }) {
       </div>
     );
   }
-  if (!bridge.state) return <Skeleton className="h-40 rounded-2xl" aria-label="Asking the desktop app" />;
+  if (!bridge.state) return bridge.failed ? <AppUnreachable /> : <Skeleton className="h-40 rounded-2xl" aria-label="Asking the desktop app" />;
   return (
     <div className="flex flex-col gap-4">
-      <ThisComputerCard state={bridge.state} />
+      <ThisComputerCard state={bridge.state} brokenLink={bridge.state.linked && bridge.brokenLinkId === bridge.state.desktopId} />
       <LocalAgentsTools state={bridge.state} />
     </div>
   );
@@ -88,6 +95,7 @@ function InABrowser() {
       <SettingsSection title="Your computers">
         <LinkedDesktops empty="No computer is linked yet. Open the desktop app and choose Use this computer." />
       </SettingsSection>
+      <Ownership />
     </div>
   );
 }

@@ -42,17 +42,28 @@ describe("the chat's local turn chip", () => {
     );
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
-    localTurn({ state: "queued" });
-    expect(screen.getByRole("status", { name: "Waiting for Ali's PC" })).toHaveTextContent("Waiting for Ali's PC…");
+    localTurn({ state: "queued" }, new Date(Date.now() - 12_000).toISOString());
+    expect(screen.getByRole("status", { name: "Waiting for Ali's PC" })).toHaveTextContent(/Waiting for Ali's PC… · 0:1\d/);
     expect(screen.getByTestId("activity")).toHaveTextContent("working");
 
     localTurn({ state: "working", detail: "Editing src/app.ts" }, new Date(Date.now() - 72_000).toISOString());
     const chip = screen.getByRole("status", { name: "Working in Claude Code on Ali's PC" });
     expect(chip).toHaveTextContent(/Working in Claude Code on Ali's PC · 1:1\d/);
     expect(chip).toHaveTextContent("Editing src/app.ts");
+    expect(chip.querySelector("[data-agent-logo]")).toHaveAttribute("data-agent-logo", "claude-code");
 
     localTurn({ state: "succeeded" });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("joining mid-turn, the clock runs from the server's start time, and there's no clock without one", () => {
+    renderUI(<LocalTurnChip messageId="typing-r1" />);
+    localTurn({ state: "working", detail: "Reading files", startedAt: new Date(Date.now() - 125_000).toISOString() });
+    expect(screen.getByRole("status")).toHaveTextContent(/on Ali's PC · 2:0\d/);
+
+    localTurn({ id: "lt2", state: "working", detail: "Reading files" });
+    expect(screen.getByRole("status")).toHaveTextContent("Working in Claude Code on Ali's PC");
+    expect(screen.getByRole("status")).not.toHaveTextContent(/\d:\d\d/);
   });
 
   it("shows under the bot's reply while it thinks", () => {

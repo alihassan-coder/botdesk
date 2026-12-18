@@ -1,4 +1,5 @@
 import { Laptop } from "lucide-react";
+import { LocalAgentLogo } from "@/components/local-agent-logo";
 import { useReplyLocalTurn } from "@/data/store";
 import type { LocalTurn } from "@/data/types";
 import { useSeconds } from "@/hooks/use-seconds";
@@ -6,8 +7,8 @@ import { formatElapsed } from "@/lib/local-agents";
 
 /**
  * Next to a bot's working indicator while its run waits for a member's desktop (ADR 0033):
- * "Waiting for Ali's PC…", then "Working in Claude Code on Ali's PC · 1:12" with the tool's last
- * status under it. Nothing when the reply isn't waiting for a computer.
+ * "Waiting for Ali's PC… · 0:08", then "Working in Claude Code on Ali's PC · 1:12" with the tool's
+ * last status under it. Nothing when the reply isn't waiting for a computer.
  */
 export function LocalTurnChip({ messageId }: { messageId: string }) {
   const turn = useReplyLocalTurn(messageId);
@@ -18,17 +19,22 @@ export function LocalTurnChip({ messageId }: { messageId: string }) {
   return (
     <div role="status" aria-label={label} className="flex min-w-0 flex-col gap-0.5 transition-opacity duration-200 ease-out starting:opacity-0">
       <p className="flex w-fit max-w-full items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-        <Laptop className="size-3.5 shrink-0" aria-hidden />
+        {!working && <Laptop className="size-3.5 shrink-0" aria-hidden />}
         <span className="truncate">
           {working ? (
             <>
-              Working in <span className="font-medium text-foreground">{turn.agentName}</span> on {turn.desktopName}
+              Working in{" "}
+              <span className="font-medium text-foreground">
+                <LocalAgentLogo agent={turn.agent} className="inline-block size-3.5 align-[-0.2em]" /> {turn.agentName}
+              </span>{" "}
+              on {turn.desktopName}
             </>
           ) : (
             `${label}…`
           )}
         </span>
-        {working && turn.startedAt && <Elapsed since={turn.startedAt} />}
+        {/* Working: since the desktop took it. Queued: how long it's been waiting. No known time, no clock. */}
+        {working ? turn.startedAt && <Elapsed since={turn.startedAt} /> : turn?.waitingSince && <Elapsed since={turn.waitingSince} />}
       </p>
       {working && turn.detail && <p className="truncate pl-2.5 text-xs text-muted-foreground">{turn.detail}</p>}
     </div>

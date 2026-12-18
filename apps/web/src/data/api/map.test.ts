@@ -201,16 +201,23 @@ describe("local agents (ADR 0033)", () => {
     expect(toDesktop({ ...desktopOut, lastSeenAt: "2026-12-18T10:00:00Z" }).lastSeenAt).toBe("2026-12-18T10:00:00Z");
   });
 
-  it("a local turn keeps when it started: the event's time once the desktop took it, unless it says its own", () => {
+  it("a local turn's clock: the server's start time, or the moment we saw it go from queued to working, never a guess", () => {
     const queued: ApiLocalTurn = { id: "lt1", state: "queued", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet", detail: null };
-    expect(toLocalTurn(queued, undefined, "2026-12-18T10:00:00Z")).toEqual({
+    const waiting = toLocalTurn(queued, undefined, "2026-12-18T10:00:00");
+    expect(waiting).toEqual({
       id: "lt1", state: "queued", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet",
+      waitingSince: "2026-12-18T10:00:00Z",
     });
-    const working = toLocalTurn({ ...queued, state: "working", detail: "Reading files…" }, undefined, "2026-12-18T10:00:05");
+    // Seen going from queued to working: the clock starts at that event.
+    const working = toLocalTurn({ ...queued, state: "working", detail: "Reading files…" }, waiting, "2026-12-18T10:00:05");
     expect(working).toMatchObject({ state: "working", detail: "Reading files…", startedAt: "2026-12-18T10:00:05Z" });
+    expect(working.waitingSince).toBeUndefined();
     // A later status keeps the time it started.
     expect(toLocalTurn({ ...queued, state: "working", detail: "Running npm test" }, working, "2026-12-18T10:01:00Z").startedAt).toBe("2026-12-18T10:00:05Z");
-    expect(toLocalTurn({ ...queued, state: "working", startedAt: "2026-12-18T09:59:59Z" }, undefined, "2026-12-18T10:01:00Z").startedAt).toBe("2026-12-18T09:59:59Z");
+    // The server's own time wins.
+    expect(toLocalTurn({ ...queued, state: "working", startedAt: "2026-12-18T09:59:59Z" }, waiting, "2026-12-18T10:01:00Z").startedAt).toBe("2026-12-18T09:59:59Z");
+    // Joined mid-turn (a reload, a status update) with no start time from the server: no clock rather than a wrong one.
+    expect(toLocalTurn({ ...queued, state: "working" }, undefined, "2026-12-18T10:01:00Z").startedAt).toBeUndefined();
   });
 
   it("an approval from a local agent says which desktop and tool asked; others have none", () => {

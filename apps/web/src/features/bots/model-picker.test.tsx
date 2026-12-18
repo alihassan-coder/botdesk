@@ -35,6 +35,7 @@ describe("ModelPicker and local agents (ADR 0033)", () => {
     const { user } = renderUI(<ModelPicker id="m" value="" onChange={onChange} />);
     await user.click(screen.getByRole("combobox"));
     expect(screen.getAllByRole("group").at(-1)).toBe(screen.getByRole("group", { name: "On your computer" }));
+    expect(screen.getByRole("option", { name: /Codex · GPT-6\.1 Sol/ }).querySelector("[data-agent-logo]")).toHaveAttribute("data-agent-logo", "codex");
     // With a desktop, there's nothing to set up.
     expect(screen.queryByRole("link", { name: /use your own Claude Code/i })).not.toBeInTheDocument();
 

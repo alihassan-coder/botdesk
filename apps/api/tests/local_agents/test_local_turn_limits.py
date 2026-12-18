@@ -2,9 +2,12 @@
 that stops calling in about the turn it works on has lost it. Either way the run carries on with the backup
 model, or fails saying why. A run whose turn ended while nobody resumed it is picked up again."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
+import pytest
 from sqlalchemy import update
 
 from src.jobs.queue import JobEnv
@@ -96,3 +99,39 @@ async def test_a_turn_unknown_to_the_run_is_never_picked_up_while_open(desk: Des
     assert await desk.app.state.runs.take_turn(run_id) is True  # its turn is working: nothing to do
     assert (await desk.run(run_id)).status == "waiting_desktop"
     assert uuid.UUID(str(run_id))
+
+
+async def test_a_turn_that_ends_before_its_run_has_paused_still_resumes_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fast desktop can finish the turn between the run making it and the run pausing for it."""
+    from src.runtime.graph import desktop_turn as node
+
+    real_interrupt = node.interrupt
+
+    def finished_first(value: Any) -> Any:
+        async def finish() -> None:
+            async with desk.db() as db:
+                await db.execute(
+                    update(LocalTurn)
+                    .where(LocalTurn.id == uuid.UUID(value["localTurnId"]))
+                    .values(state="succeeded", reply="Done already.")
+                )
+                await db.commit()
+
+        if not finished.done():
+            finished.set_result(None)
+            pending.append(asyncio.ensure_future(finish()))
+        return real_interrupt(value)
+
+    finished: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    pending: list[asyncio.Future[None]] = []
+    monkeypatch.setattr(node, "interrupt", finished_first)
+    thread = await desk.dm()
+
+    run_id = await desk.send(thread, "Fix the failing test")
+    await asyncio.gather(*pending)
+    await desk.idle()
+
+    assert (await desk.run(run_id)).status == "succeeded"
+    assert (await desk.messages(thread))[-1]["parts"][-1]["text"] == "Done already."

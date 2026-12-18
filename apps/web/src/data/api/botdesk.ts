@@ -6,6 +6,8 @@ import {
   type ApiApprovalRule,
   type ApiApprovalStatus,
   type ApiDecision,
+  type ApiDesktop,
+  type ApiNewDesktop,
   type ApiBot,
   type ApiBotInput,
   type ApiBotTools,
@@ -494,4 +496,19 @@ export const webhookApi = {
     apiFetch<ApiWebhook & { url: string }>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks/${webhookId}/new-url`, { method: "POST" }),
   remove: (orgId: string, botId: string, webhookId: string) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/webhooks/${webhookId}`, { method: "DELETE" }),
+};
+
+/**
+ * Your desktops (ADR 0033): computers linked in the desktop app to run your local agents. A desktop
+ * is yours, not the organization's, so these routes aren't under an org. Anyone else's answers 404.
+ */
+export const desktopApi = {
+  /** Newest first. */
+  list: () => apiFetch<{ desktops: ApiDesktop[] }>("/api/v1/desktops"),
+  /** Link a computer: the token is in this answer only, and goes straight to the desktop app. */
+  create: (input: { name: string; platform: string; appVersion: string }) =>
+    apiFetch<ApiNewDesktop>("/api/v1/desktops", { method: "POST", body: input }),
+  rename: (desktopId: string, name: string) => apiFetch<ApiDesktop>(`/api/v1/desktops/${desktopId}`, { method: "PATCH", body: { name } }),
+  /** Unlink: its token stops working at once, and its open turns end. */
+  remove: (desktopId: string) => apiFetch<void>(`/api/v1/desktops/${desktopId}`, { method: "DELETE" }),
 };

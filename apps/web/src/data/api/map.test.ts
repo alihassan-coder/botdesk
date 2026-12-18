@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { asUtc, toApiBot, toApproval, toBot, toCloudComputer, toComputerProvider, toMemoryKey, toMessage, toOrg, toThread, toUsage, toUser } from "./map";
+import type { ApiApproval, ApiDesktop, ApiLocalAgent, ApiLocalTurn } from "./types";
+import { asUtc, toApiBot, toApproval, toDesktop, toLocalTurn, toBot, toCloudComputer, toComputerProvider, toMemoryKey, toMessage, toOrg, toThread, toUsage, toUser } from "./map";
 
 describe("API → web shapes", () => {
   it("a user gets the role they hold in the org and shows as online", () => {
@@ -181,3 +182,52 @@ describe("cloud computers (ADR 0020)", () => {
     });
   });
 });
+
+describe("local agents (ADR 0033)", () => {
+  const claude: ApiLocalAgent = {
+    id: "claude-code", name: "Claude Code", version: "2.1.347", status: "ready", detail: "Signed in with your Claude plan",
+    signInCommand: "claude", usesApiKey: false, models: [{ id: "sonnet", name: "Sonnet" }],
+  };
+
+  it("a desktop reads its times as UTC, leaves out a time it doesn't have, and drops tools the web app doesn't know", () => {
+    const desktop = toDesktop({
+      id: "d1", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", online: true, lastSeenAt: null, createdAt: "2026-12-18T09:58:00",
+      tokenHint: "x9Qa", agents: [claude, { ...claude, id: "a-tool-from-later", name: "Later" }],
+    });
+    expect(desktop).toEqual({
+      id: "d1", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", online: true, createdAt: "2026-12-18T09:58:00Z", tokenHint: "x9Qa",
+      agents: [{ ...claude, models: [{ id: "sonnet", name: "Sonnet" }] }],
+    });
+    expect(toDesktop({ ...desktopOut, lastSeenAt: "2026-12-18T10:00:00Z" }).lastSeenAt).toBe("2026-12-18T10:00:00Z");
+  });
+
+  it("a local turn keeps when it started: the event's time once the desktop took it, unless it says its own", () => {
+    const queued: ApiLocalTurn = { id: "lt1", state: "queued", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet", detail: null };
+    expect(toLocalTurn(queued, undefined, "2026-12-18T10:00:00Z")).toEqual({
+      id: "lt1", state: "queued", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet",
+    });
+    const working = toLocalTurn({ ...queued, state: "working", detail: "Reading files…" }, undefined, "2026-12-18T10:00:05");
+    expect(working).toMatchObject({ state: "working", detail: "Reading files…", startedAt: "2026-12-18T10:00:05Z" });
+    // A later status keeps the time it started.
+    expect(toLocalTurn({ ...queued, state: "working", detail: "Running npm test" }, working, "2026-12-18T10:01:00Z").startedAt).toBe("2026-12-18T10:00:05Z");
+    expect(toLocalTurn({ ...queued, state: "working", startedAt: "2026-12-18T09:59:59Z" }, undefined, "2026-12-18T10:01:00Z").startedAt).toBe("2026-12-18T09:59:59Z");
+  });
+
+  it("an approval from a local agent says which desktop and tool asked; others have none", () => {
+    const desktop = { id: "d1", name: "Ali's PC", agent: "claude-code", agentName: "Claude Code" };
+    expect(toApproval({ ...apiApproval, desktop }).desktop).toEqual(desktop);
+    expect(toApproval({ ...apiApproval, desktop: null })).not.toHaveProperty("desktop");
+    expect(toApproval(apiApproval)).not.toHaveProperty("desktop");
+  });
+});
+
+const desktopOut: ApiDesktop = {
+  id: "d1", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", online: false, lastSeenAt: null, createdAt: "2026-12-18T09:58:00Z",
+  tokenHint: "x9Qa", agents: [],
+};
+
+const apiApproval: ApiApproval = {
+  id: "a1", runId: "r1", threadId: "t1", botId: "b1", toolExecutionId: "x1", tool: "local.claude-code.Bash", title: "Run a command",
+  summary: "npm test", riskClass: "destructive", reason: "", tainted: false, args: {}, finalArgs: null, argsSchema: null, preview: [],
+  status: "pending", requestedAt: "2026-12-18T10:00:00Z", expiresAt: "2026-12-19T10:00:00Z", decidedAt: null, decidedBy: null,
+};

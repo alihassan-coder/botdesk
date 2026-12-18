@@ -354,6 +354,19 @@ export interface Approval {
   decidedAt?: ISODate;
   /** What "Always allow" would save while approving (ADR 0026). Absent when no rule may cover this call. */
   alwaysAllow?: AlwaysAllowOffer;
+  /**
+   * A local agent's question (ADR 0033): which desktop and tool asked. Such an approval can only be
+   * approved or denied, never edited or always allowed.
+   */
+  desktop?: ApprovalDesktop;
+}
+
+/** The desktop and local agent behind an approval: "On Ali's PC · Claude Code". */
+export interface ApprovalDesktop {
+  id: ID;
+  name: string;
+  agent: string;
+  agentName: string;
 }
 
 /** "Always allow" on a card: the whole tool, or (for a command tool) the commands that start with `commandPrefix`. */
@@ -1147,6 +1160,112 @@ export interface Webhook {
 export interface WebhookList {
   status: "loading" | "ready" | "error";
   items: Webhook[];
+}
+
+/* ---------- Local agents on the desktop (ADR 0033) ---------- */
+
+/** The AI coding tools the desktop app can drive. */
+export type LocalAgentId = "claude-code" | "codex" | "opencode" | "antigravity" | "copilot";
+
+/** `ready`: installed, signed in, with models. `error`: installed but its check failed (`detail` says why). */
+export type LocalAgentStatus = "ready" | "signed_out" | "not_installed" | "error";
+
+/** One local agent on one desktop, as the desktop app last reported it. */
+export interface LocalAgent {
+  id: LocalAgentId;
+  name: string;
+  /** Null when it isn't installed. */
+  version: string | null;
+  status: LocalAgentStatus;
+  /** "Signed in with your Claude plan", or why the check failed. */
+  detail: string | null;
+  /** What to run in a terminal to sign in ("codex login"), when it needs one. */
+  signInCommand: string | null;
+  /** An API key in the environment bills the person instead of their plan. */
+  usesApiKey: boolean;
+  /** Empty unless it's ready. */
+  models: { id: string; name: string }[];
+}
+
+export type DesktopPlatform = "win32" | "darwin" | "linux";
+
+/** A member's computer linked in the desktop app to run their local agents. Theirs only, in every org. */
+export interface Desktop {
+  id: ID;
+  /** "Ali's PC": the computer's name, which people can change. */
+  name: string;
+  platform: DesktopPlatform;
+  appVersion: string;
+  /** The app called in during the last 90 seconds. */
+  online: boolean;
+  /** Missing until the app first calls in. */
+  lastSeenAt?: ISODate;
+  createdAt: ISODate;
+  /** The link's last 4 characters, to tell links apart. */
+  tokenHint: string;
+  agents: LocalAgent[];
+}
+
+export interface DesktopList {
+  status: "loading" | "ready" | "error";
+  items: Desktop[];
+}
+
+/** `queued` and `working` are open: the run waits for the desktop (`waiting_desktop`). The rest are final. */
+export type LocalTurnState = "queued" | "working" | "succeeded" | "failed" | "cancelled" | "expired";
+
+/** A run's turn on a member's desktop, as the chat shows it: "Working in Claude Code on Ali's PC · 1:12". */
+export interface LocalTurn {
+  id: ID;
+  state: LocalTurnState;
+  desktopId?: ID;
+  desktopName: string;
+  agent: string;
+  agentName: string;
+  model: string;
+  /** The tool's last status ("Reading files…"). */
+  detail?: string;
+  /** When the desktop took it (the chat's clock runs from here). */
+  startedAt?: ISODate;
+}
+
+/**
+ * What the desktop app says about local agents on this computer (its `localAgents` bridge). The link's
+ * token never reaches the page.
+ */
+export interface LocalAgentsState {
+  /** The computer's own name: what a new desktop is called. */
+  computerName: string;
+  platform: DesktopPlatform;
+  appVersion: string;
+  linked: boolean;
+  desktopId: ID | null;
+  connection: "off" | "connecting" | "online" | "offline" | "unlinked";
+  /** Where the tools work: one subfolder per bot. */
+  folder: string;
+  /** True while the app checks which tools are installed and signed in. */
+  detecting: boolean;
+  agents: LocalAgent[];
+  activeTurns: { id: ID; botName: string; agent: string; startedAt: ISODate }[];
+  /** False: the operating system can't keep the link safe, so it lasts only until the app closes. */
+  secureStorage: boolean;
+}
+
+/** Where the desktop app's own update is. `unsupported`: this copy can't update itself (a portable or dev build). */
+export type AppUpdateStatus = "idle" | "checking" | "up-to-date" | "available" | "downloading" | "ready" | "error" | "unsupported";
+
+/** The desktop app's update, from its `updates` bridge. */
+export interface AppUpdate {
+  currentVersion: string;
+  status: AppUpdateStatus;
+  /** The new version, once one is found. */
+  version: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string | null;
+  /** 0–100 while it downloads. */
+  percent: number | null;
+  checkedAt: ISODate | null;
+  error: string | null;
 }
 
 /* ---------- Slash commands ---------- */

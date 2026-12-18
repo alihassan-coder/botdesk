@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, getStoreSnapshot as state, isDemoMode, LEFT_CHAT_CHECK_MS, queuedRunOf } from "./store";
+import { FakeEventSource } from "@/test/fake-event-source";
 
 /*
  * The store when NEXT_PUBLIC_API_URL is set: auth and the organization come from the API.
@@ -348,31 +349,6 @@ describe("your profile on the API", () => {
     await expect(actions.changePassword("wrong", "new-password")).resolves.toEqual({ ok: false, error: "Your current password isn't right." });
   });
 });
-
-/** Stands in for the browser's EventSource, so tests can play a chat's live updates. */
-class FakeEventSource {
-  static last: FakeEventSource | null = null;
-  /** Event ids grow, as on the API. A test can pass its own `id`. */
-  static nextId = 1;
-  readonly listeners = new Map<string, (event: MessageEvent<string>) => void>();
-  closed = false;
-  constructor(
-    readonly url: string,
-    readonly init?: EventSourceInit,
-  ) {
-    FakeEventSource.last = this;
-  }
-  addEventListener(kind: string, listener: (event: MessageEvent<string>) => void) {
-    this.listeners.set(kind, listener);
-  }
-  close() {
-    this.closed = true;
-  }
-  emit(kind: string, event: Record<string, unknown>) {
-    const data = JSON.stringify({ id: FakeEventSource.nextId++, threadId: "t1", createdAt: "2026-11-12T09:00:01Z", runId: null, kind, ...event });
-    this.listeners.get(kind)?.(new MessageEvent(kind, { data }));
-  }
-}
 
 describe("chats on the API", () => {
   const scout = {

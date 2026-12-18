@@ -12,6 +12,7 @@ import type {
   BotToolPlugin,
   Connection,
   Connector,
+  Desktop,
   FileStorage,
   MemoryItem,
   Message,
@@ -518,5 +519,32 @@ export const skills: SkillDetail[] = [
     updatedAt: ago(60 * 24 * 3),
     instructions:
       "# Bug triage\n\n- Reproduce it first; write the exact steps.\n- Say what you expected and what happened.\n- Label it with one of the labels in `references/labels.md`.",
+  },
+];
+
+/**
+ * Ali's linked computer (ADR 0033): Claude Code and Codex ready, OpenCode installed but signed out,
+ * the others not installed. Its ready tools' models show in the model picker's "On your computer".
+ */
+export const desktops: Desktop[] = [
+  {
+    id: "dk_ali_pc", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", online: true, lastSeenAt: ago(1), createdAt: ago(60 * 24 * 3),
+    tokenHint: "x9Qa",
+    agents: [
+      {
+        id: "claude-code", name: "Claude Code", version: "2.1.347", status: "ready", detail: "Signed in with your Claude plan", signInCommand: "claude",
+        usesApiKey: false,
+        models: [{ id: "default", name: "Default" }, { id: "sonnet", name: "Sonnet" }, { id: "opus", name: "Opus" }, { id: "haiku", name: "Haiku" }],
+      },
+      {
+        id: "codex", name: "Codex", version: "0.98.0", status: "ready", detail: "Signed in with ChatGPT Plus", signInCommand: "codex login", usesApiKey: false,
+        models: [{ id: "default", name: "Default" }, { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" }],
+      },
+      {
+        id: "opencode", name: "OpenCode", version: "1.4.2", status: "signed_out", detail: null, signInCommand: "opencode auth login", usesApiKey: false, models: [],
+      },
+      { id: "antigravity", name: "Antigravity", version: null, status: "not_installed", detail: null, signInCommand: "agy", usesApiKey: false, models: [] },
+      { id: "copilot", name: "Copilot CLI", version: null, status: "not_installed", detail: null, signInCommand: "copilot", usesApiKey: false, models: [] },
+    ],
   },
 ];

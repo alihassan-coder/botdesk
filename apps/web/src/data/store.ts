@@ -33,18 +33,20 @@ import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-level";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
+import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
+import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
-  AccountConnection, AccountConnectionList, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
-  Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
@@ -195,6 +197,8 @@ interface State {
   voice: VoiceLoad;
   /** Settings → Models & keys: LangSmith tracing of the org's runs (ADR 0023). */
   tracing: TracingLoad;
+  /** Your linked desktops (ADR 0033): yours in every org, so they load with you, not with the org. */
+  desktops: DesktopList;
 }
 
 /** No usage yet (API mode, before the report arrives). Defined here: the seeds below run at import. */
@@ -230,7 +234,8 @@ function seed(): State {
     botTools: {},
     routines: mock.routines,
     routinesLoading: false,
-    models: mock.models,
+    // MOCK: the demo's providers, and the ready tools on Ali's PC ("On your computer").
+    models: [...mock.models, ...localAgentModels(mock.desktops)],
     modelProviders: mock.modelProviders,
     // MOCK: every built-in provider of the demo, none with a key of yours yet.
     myKeys: notConnected(mock.modelProviders.filter((p) => p.kind !== "custom")),
@@ -258,6 +263,7 @@ function seed(): State {
     // MOCK: voice is written down by a speech model on the API with your own key.
     voice: { status: "ready", current: { available: false, message: VOICE_NEEDS_AN_ACCOUNT } },
     tracing: { status: "ready", current: NO_TRACING },
+    desktops: { status: "ready", items: mock.desktops },
   };
 }
 
@@ -308,6 +314,7 @@ function apiSeed(): State {
     computers: {},
     voice: { status: "loading" },
     tracing: { status: "loading" },
+    desktops: { status: "loading", items: [] },
   };
 }
 
@@ -455,7 +462,7 @@ function startApiSession(me: ApiMe) {
   const orgs = me.organizations.map(toMembership);
   const org = orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   const user = toUser(me.user, org?.role ?? "member");
-  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in" }));
+  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
   if (org) enterOrg(org);
 }
 
@@ -756,6 +763,8 @@ const authActions = {
     void messageCache.clear();
     forgetLoad();
     try {
+      // In the desktop app, this computer stops working for you before the session ends (ADR 0033).
+      await unlinkThisComputerOnSignOut();
       // Signed out here even if the API can't be reached; the cookie expires on its own.
       await authApi.signOut().catch(() => {});
     } finally {
@@ -1132,11 +1141,18 @@ function runStatus(runs: ActiveRun[]): Pick<Bot, "status" | "statusText"> | unde
   if (runs.some((r) => r.status === "needs_attention")) return { status: "error", statusText: NEEDS_ATTENTION };
   if (runs.some((r) => r.status === "waiting_approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
   const running = runs.find((r) => r.status !== "waiting_handoff");
+  if (running?.status === "waiting_desktop") return { status: "working", statusText: localTurnStatus(running.localTurn) };
   if (running) return { status: "working", statusText: running.messageId ? "Replying…" : "Thinking…" };
   return runs.length > 0 ? { status: "working", statusText: WAITING_ON_TEAMMATES } : undefined;
 }
 
 const WAITING_ON_TEAMMATES = "Waiting on teammates";
+
+/** A bot working through a local agent: "Waiting for Ali's PC", then "Working in Claude Code". */
+function localTurnStatus(turn?: LocalTurn): string {
+  if (!turn) return "Working on a computer";
+  return turn.state === "queued" ? `Waiting for ${turn.desktopName}` : `Working in ${turn.agentName}`;
+}
 
 const setThreadLoad = (threadId: string, load: ThreadLoad) =>
   set((st) => ({ ...st, threadLoads: { ...st.threadLoads, [threadId]: load } }));
@@ -1850,7 +1866,8 @@ async function fetchModelCatalog(orgId: string, refresh: boolean) {
     if (st.org.id !== orgId) return st; // switched org while loading
     return {
       ...st,
-      modelProviders: providers?.map(toModelProvider) ?? st.modelProviders,
+      // Local agents' provider (ADR 0033) has no key to manage: its models are grouped by the lists themselves.
+      modelProviders: providers?.filter((p) => p.id !== LOCAL_PROVIDER).map(toModelProvider) ?? st.modelProviders,
       models: list?.models.map(toModel) ?? st.models,
       modelProblems: list ? list.errors : [{ provider: "", message: "Couldn't load the models. Try again in a moment." }],
       modelsLoading: false,
@@ -2031,6 +2048,273 @@ const modelActions = {
 /** Providers as they look without a key: no hint, no source, no check. (Hoisted: the demo's seed uses it.) */
 function notConnected(providers: ModelProvider[]): ModelProvider[] {
   return providers.map(({ id, kind, name, hint }) => ({ id, kind, name, hint, connected: false }));
+}
+
+/* ---------- Local agents on your desktops (ADR 0033) ----------
+ * A desktop is a member's computer linked in the desktop app: it runs their local agents (Claude
+ * Code, Codex…) for their own runs. The list comes from the API (`/desktops`, yours in every org);
+ * what this computer has comes from the app itself (`lib/desktop.ts`), live. Linking makes a
+ * desktop on the API and hands its token straight to the app; unlinking deletes it, and forgets it
+ * on this computer when it's this one. Signing out in the app unlinks first (see signOut).
+ * In the demo, Ali's PC is listed and nothing reaches the app: linking needs an account.
+ */
+
+const LINKING_NEEDS_AN_ACCOUNT = "Linking a computer needs an account. Sign up, then use this computer here.";
+const UPDATE_THE_APP = "This version of the desktop app can't run local agents. Update it from the downloads page.";
+
+function setDesktops(change: (items: Desktop[]) => Desktop[]) {
+  set((st) => ({ ...st, desktops: { status: "ready", items: change(st.desktops.items) } }));
+}
+
+/** The API's origin, which the desktop app checks before it keeps a link. */
+function apiOrigin(): string {
+  try {
+    return new URL(apiBaseUrl()).origin;
+  } catch {
+    return window.location.origin;
+  }
+}
+
+const plainError = (error: unknown, fallback: string): ActionResult => ({ ok: false, error: error instanceof Error && error.message ? error.message : fallback });
+
+/** At most `ms` of waiting: signing out never hangs on a slow network. */
+const atMost = (ms: number, work: Promise<unknown>) => Promise.race([work, new Promise((done) => setTimeout(done, ms))]);
+
+/**
+ * Signing out in the desktop app: this computer stops working for you first. The desktop is deleted
+ * on the API while the session still works (any error is ignored, the app forgets it anyway), then
+ * the app forgets its token.
+ */
+async function unlinkThisComputerOnSignOut() {
+  if (!localAgents.available()) return;
+  const here = await localAgents.getState().catch(() => null);
+  if (!here?.linked || !here.desktopId) return;
+  await atMost(5_000, desktopApi.remove(here.desktopId).catch(() => {}));
+  putBridgeState(await localAgents.unlink().catch(() => null));
+}
+
+/**
+ * A value that lives outside `state`, in the desktop app (this computer's tools, the app's update),
+ * read once and followed while anything shows it. `read` is the first value in the browser;
+ * `follow` starts listening and returns how to stop.
+ */
+function appValue<T>(read: () => T, follow: (put: (change: (value: T) => T) => void) => () => void) {
+  let value: T | null = null;
+  let stop: (() => void) | null = null;
+  const listeners = new Set<() => void>();
+  const get = () => (value ??= read());
+  const put = (change: (value: T) => T) => {
+    const next = change(get());
+    if (next === value) return;
+    value = next;
+    listeners.forEach((listener) => listener());
+  };
+  return {
+    get,
+    put,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      stop ??= follow(put);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        stop?.();
+        stop = null;
+      };
+    },
+    reset() {
+      stop?.();
+      stop = null;
+      value = null;
+    },
+  };
+}
+
+/**
+ * What the desktop app says about this computer. `known` is false only while the page is rendered
+ * on the server (it can't tell a browser from the app yet). `inDesktopApp` without `available`: an
+ * app from before local agents. `state` is null until the app has answered (and in a browser).
+ */
+export interface LocalAgentsBridge {
+  known: boolean;
+  inDesktopApp: boolean;
+  available: boolean;
+  appVersion: string | null;
+  state: LocalAgentsState | null;
+}
+
+const NOT_KNOWN: LocalAgentsBridge = { known: false, inDesktopApp: false, available: false, appVersion: null, state: null };
+
+const thisComputer = appValue<LocalAgentsBridge>(
+  () => ({ known: true, inDesktopApp: isDesktop(), available: localAgents.available(), appVersion: desktopAppVersion(), state: null }),
+  // Every change goes through putBridgeState, which also lets the lists catch up.
+  () => {
+    if (!localAgents.available()) return () => {};
+    void localAgents.getState().then(putBridgeState, () => {});
+    return localAgents.onChange(putBridgeState);
+  },
+);
+
+/** What the app's tools look like to the API, the last time it was asked: when it changes, the lists catch up. */
+let reportedTools = "";
+
+function putBridgeState(next: LocalAgentsState | null) {
+  if (!next) return;
+  thisComputer.put((view) => ({ ...view, state: next }));
+  catchUpWithThisComputer(next);
+}
+
+/*
+ * When this computer's link or tools change (linked, back online, a tool signed in), the app tells
+ * the API a moment later: then your desktops and the model picker's "On your computer" are read again.
+ */
+function catchUpWithThisComputer(next: LocalAgentsState) {
+  const tools = next.linked ? `${next.desktopId} ${next.connection} ${next.agents.map((a) => `${a.id}:${a.status}:${a.models.length}`).join(",")}` : "";
+  if (tools === reportedTools) return;
+  reportedTools = tools;
+  if (!tools || isDemoMode() || state.authStatus !== "signed-in") return;
+  const orgId = state.org.id;
+  later(() => {
+    void desktopActions.loadDesktops({ force: true });
+    if (state.org.id === orgId) void reloadModelCatalog(orgId);
+  }, 1_500);
+}
+
+const appUpdate = appValue<{ available: boolean; update: AppUpdate | null }>(
+  () => ({ available: appUpdates.available(), update: null }),
+  (put) => {
+    if (!appUpdates.available()) return () => {};
+    const show = (next: AppUpdate | null) => next && put((view) => ({ ...view, update: next }));
+    void appUpdates.getState().then(show, () => {});
+    return appUpdates.onChange(show);
+  },
+);
+
+const NO_UPDATES = { available: false, update: null };
+
+const desktopActions = {
+  /** Your linked desktops (Settings → Local agents). The demo has Ali's PC. */
+  loadDesktops({ force = false }: { force?: boolean } = {}): Promise<void> {
+    if (isDemoMode() || state.authStatus !== "signed-in") return Promise.resolve();
+    const userId = state.currentUserId;
+    if (force) forgetLoad(`desktops:${userId}`);
+    return loadOnce(`desktops:${userId}`, 5_000, async () => {
+      const listed = await desktopApi.list().catch(() => null);
+      if (state.currentUserId !== userId) return;
+      set((st) => ({
+        ...st,
+        desktops: listed ? { status: "ready", items: listed.desktops.map(toDesktop) } : { ...st.desktops, status: st.desktops.items.length > 0 ? "ready" : "error" },
+      }));
+    });
+  },
+
+  /**
+   * "Use this computer": a desktop on the API named after this computer, whose token goes straight to
+   * the desktop app. On a computer linked to someone else, this one replaces it. If the app won't
+   * take it, the desktop is deleted again, so none is left that nothing can use.
+   */
+  async linkThisComputer(): Promise<ActionResult> {
+    if (!localAgents.available()) return { ok: false, error: UPDATE_THE_APP };
+    if (isDemoMode()) return { ok: false, error: LINKING_NEEDS_AN_ACCOUNT };
+    const here = thisComputer.get().state ?? (await localAgents.getState().catch(() => null));
+    if (!here) return { ok: false, error: "The desktop app didn't answer. Try again." };
+    let desktop: Desktop;
+    let token: string;
+    try {
+      const created = await desktopApi.create({ name: here.computerName.slice(0, 60), platform: here.platform, appVersion: here.appVersion });
+      desktop = toDesktop(created.desktop);
+      token = created.token;
+    } catch (error) {
+      return failure(error);
+    }
+    try {
+      putBridgeState(await localAgents.link({ desktopId: desktop.id, token, apiOrigin: apiOrigin() }));
+    } catch (error) {
+      await desktopApi.remove(desktop.id).catch(() => {});
+      return plainError(error, "The desktop app couldn't link this computer.");
+    }
+    setDesktops((items) => [desktop, ...items.filter((d) => d.id !== desktop.id)]);
+    return { ok: true };
+  },
+
+  /** Unlink a desktop: its token stops working, and this computer forgets it when it's this one. */
+  async unlinkDesktop(desktopId: string): Promise<ActionResult> {
+    if (!isDemoMode()) {
+      try {
+        await desktopApi.remove(desktopId);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) return failure(error);
+      }
+    }
+    setDesktops((items) => items.filter((d) => d.id !== desktopId));
+    // Asked fresh: the page may not be following the app right now.
+    const here = await localAgents.getState().catch(() => null);
+    if (here?.desktopId === desktopId) putBridgeState(await localAgents.unlink().catch(() => null));
+    // Its tools' models go from the picker (the demo works them out; the API is asked again).
+    if (isDemoMode()) set((st) => ({ ...st, models: [...st.models.filter((m) => m.provider !== LOCAL_PROVIDER), ...localAgentModels(st.desktops.items)] }));
+    else void reloadModelCatalog(state.org.id);
+    return { ok: true };
+  },
+
+  async renameDesktop(desktopId: string, name: string): Promise<ActionResult> {
+    const clean = name.trim();
+    if (!clean) return { ok: false, error: "Give this computer a name." };
+    if (clean.length > 60) return { ok: false, error: "Keep the name to 60 characters or fewer." };
+    if (isDemoMode()) {
+      setDesktops((items) => items.map((d) => (d.id === desktopId ? { ...d, name: clean } : d)));
+      return { ok: true };
+    }
+    try {
+      const saved = toDesktop(await desktopApi.rename(desktopId, clean));
+      setDesktops((items) => items.map((d) => (d.id === desktopId ? saved : d)));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Check which of this computer's tools are installed and signed in, again. */
+  checkLocalAgents: () => askTheApp(() => localAgents.detect(), "Couldn't check the tools."),
+  /** Pick where the tools work (a native folder picker; cancelling keeps the folder). */
+  chooseLocalAgentsFolder: () => askTheApp(() => localAgents.chooseFolder(), "Couldn't change the folder."),
+  async openLocalAgentsFolder(): Promise<ActionResult> {
+    try {
+      await localAgents.openFolder();
+      return { ok: true };
+    } catch (error) {
+      return plainError(error, "Couldn't open the folder.");
+    }
+  },
+
+  /** Ask for a new version of the desktop app now. */
+  async checkForUpdates(): Promise<ActionResult> {
+    try {
+      const next = await appUpdates.check();
+      if (next) appUpdate.put((view) => ({ ...view, update: next }));
+      return { ok: true };
+    } catch (error) {
+      return plainError(error, "Couldn't check for updates.");
+    }
+  },
+
+  /** Quit, install the downloaded version and open again. */
+  async installUpdate(): Promise<ActionResult> {
+    try {
+      await appUpdates.install();
+      return { ok: true };
+    } catch (error) {
+      return plainError(error, "Couldn't restart to update.");
+    }
+  },
+};
+
+async function askTheApp(call: () => Promise<LocalAgentsState | null>, fallback: string): Promise<ActionResult> {
+  try {
+    putBridgeState(await call());
+    return { ok: true };
+  } catch (error) {
+    return plainError(error, fallback);
+  }
 }
 
 /* ---------- Usage and budgets ----------
@@ -3129,6 +3413,7 @@ export const actions = {
   ...voiceActions,
   ...tracingActions,
   ...memoryKeyActions,
+  ...desktopActions,
   ...skillActions,
   ...webhookActions,
 
@@ -3650,6 +3935,9 @@ export const actions = {
     closeChatStreams();
     restoring = null;
     signUpMode = { mode: null, callbackUrl: null, loading: null };
+    thisComputer.reset();
+    appUpdate.reset();
+    reportedTools = "";
     set(() => seed());
   },
 };
@@ -3816,6 +4104,7 @@ function fakeBotReply(threadId: string, reply: BotReply, userText: string) {
   if (!bot) return finishMockReply(threadId, reply, "");
   if (bot.id === chiefDemo.chiefId && chiefDemo.trigger.test(userText)) return playChiefDemo(threadId, reply);
   const full = mockReplyText(threadId, bot.id, userText);
+  if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full);
   streamMockReply(threadId, bot, full, () => finishMockReply(threadId, reply, full));
 }
 
@@ -3916,6 +4205,46 @@ function playChiefDemo(threadId: string, reply: BotReply) {
   }
 }
 
+/* ---------- MOCK ONLY: a turn on Ali's PC (local agents, ADR 0033) ----------
+ * A bot set to a tool on a linked computer waits for it, works there for a few seconds with the
+ * tool's status changing, then writes its reply: what the chat shows while a run is `waiting_desktop`.
+ */
+
+/** The turn a bot's model would start on a demo computer, if its tool is ready there. */
+function localDemoTurn(bot: Bot): LocalTurn | null {
+  const local = bot.modelId ? parseLocalModel(bot.modelId) : null;
+  if (!local) return null;
+  const desktop = state.desktops.items.find((d) => d.agents.some((a) => a.id === local.agent && a.status === "ready"));
+  const agent = desktop?.agents.find((a) => a.id === local.agent);
+  if (!desktop || !agent) return null;
+  return { id: `mock-turn-${id()}`, state: "queued", desktopId: desktop.id, desktopName: desktop.name, agent: agent.id, agentName: agent.name, model: local.model };
+}
+
+const LOCAL_DEMO_STEPS = ["Reading the request", "Looking through the folder", "Writing notes.md"];
+
+function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: string) {
+  const queued = localDemoTurn(bot)!;
+  const runId = `mock-run-${id()}`;
+  const isStopped = () => !mockDemoRuns.has(runId);
+  mockDemoRuns.set(runId, { threadId, reply, taskIds: [] });
+  const waiting = pushBotMessage(threadId, bot.id, [], "streaming");
+  const show = (turn: LocalTurn) => setMockRun({ id: runId, threadId, botId: bot.id, messageId: waiting, status: "waiting_desktop", localTurn: turn }, runId);
+  show(queued);
+
+  const working: LocalTurn = { ...queued, state: "working", startedAt: now() };
+  LOCAL_DEMO_STEPS.forEach((detail, i) => later(() => !isStopped() && show({ ...working, detail }), 1_200 + i * 1_600));
+  later(() => {
+    if (isStopped()) return;
+    set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== waiting) }));
+    setMockRun({ id: runId, threadId, botId: bot.id, status: "running" }, runId);
+    streamMockReply(threadId, bot, text, () => {
+      mockDemoRuns.delete(runId);
+      setMockRun(null, runId);
+      finishMockReply(threadId, reply, text);
+    }, isStopped);
+  }, 1_200 + LOCAL_DEMO_STEPS.length * 1_600);
+}
+
 /** MOCK ONLY: Stop on a demo run. Its open Tasks are cancelled, as the API does when a parent ends first. */
 function stopMockRun(runId: string) {
   const run = mockDemoRuns.get(runId);
@@ -3927,6 +4256,8 @@ function stopMockRun(runId: string) {
     changeMockTask({ taskId, status: "cancelled", error: `Cancelled: ${chief?.name ?? "the bot"} stopped before it finished.` });
   }
   setMockRun(null, runId);
+  // A reply still waiting for a computer goes with it (nothing was written yet).
+  set((st) => ({ ...st, messages: st.messages.filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId)) }));
   finishMockReply(run.threadId, run.reply, "");
 }
 
@@ -4088,7 +4419,8 @@ export const useChatActivity = (threadId: string) =>
       (s: State): "working" | "waiting" | null => {
         const runs = s.runs.filter((r) => r.threadId === threadId);
         if (runs.length === 0) return null;
-        return runs.some((r) => !r.status || r.status === "running") ? "working" : "waiting";
+        // A run waiting for a desktop is working there (ADR 0033).
+        return runs.some((r) => !r.status || r.status === "running" || r.status === "waiting_desktop") ? "working" : "waiting";
       },
       [threadId],
     ),
@@ -4135,6 +4467,34 @@ export const useWaitedOnBots = (run: ActiveRun) => {
 };
 
 export const usePendingApprovalCount = () => useStore(useCallback((s: State) => selectPendingApprovals(s).length, []));
+
+/**
+ * The turn on a member's desktop that this reply is waiting for (ADR 0033): null while its run waits
+ * for a desktop whose turn isn't known yet, undefined when it isn't waiting for one.
+ */
+export const useReplyLocalTurn = (messageId: string): LocalTurn | null | undefined =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const run = s.runs.find((r) => r.status === "waiting_desktop" && (r.messageId === messageId || typingId(r.id) === messageId));
+        return run ? (run.localTurn ?? null) : undefined;
+      },
+      [messageId],
+    ),
+  );
+
+/** Your linked desktops (Settings → Local agents); `actions.loadDesktops` fills them on the API. */
+export const useDesktops = () => useStore(useCallback((s: State) => s.desktops, []));
+
+/** This computer, as the desktop app sees it, live. In a browser: not in the app, no state. */
+export function useLocalAgentsBridge(): LocalAgentsBridge {
+  return useSyncExternalStore(thisComputer.subscribe, thisComputer.get, () => NOT_KNOWN);
+}
+
+/** The desktop app's own update, live. `available` is false in a browser and in apps without updates. */
+export function useAppUpdate(): { available: boolean; update: AppUpdate | null } {
+  return useSyncExternalStore(appUpdate.subscribe, appUpdate.get, () => NO_UPDATES);
+}
 
 export const useBotRoutines = (botId?: string) =>
   useStore(useCallback((s: State) => s.routines.filter((r) => r.botId === botId), [botId]));

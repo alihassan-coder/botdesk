@@ -224,7 +224,7 @@ export interface ApiSentMessage extends ApiMessage {
 /* ---------- Runs ---------- */
 
 export type ApiRunStatus =
-  | "queued" | "running" | "waiting_approval" | "needs_attention" | "waiting_handoff" | "succeeded" | "failed" | "cancelled";
+  | "queued" | "running" | "waiting_approval" | "needs_attention" | "waiting_handoff" | "waiting_desktop" | "succeeded" | "failed" | "cancelled";
 
 /** A handed-off Task (TaskOut, ADR 0014): the `task_updated` event's `data.task`. */
 export interface ApiTask {
@@ -265,6 +265,8 @@ export interface ApiRun {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** A `waiting_desktop` run's turn, if the API sends it with the run (not in the contract yet; read when present). */
+  localTurn?: ApiLocalTurn | null;
 }
 
 /** A chat's runs, and its newest event id: follow the stream after it and nothing is missed. */
@@ -307,6 +309,8 @@ export interface ApiApproval {
   decidedBy: { id: string; name: string } | null;
   /** What "Always allow" would save (ADR 0026); null when no rule may cover this call. Older APIs leave it out. */
   alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
+  /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
+  desktop?: { id: string; name: string; agent: string; agentName: string } | null;
 }
 
 export type ApiDecision = {
@@ -365,12 +369,14 @@ export type ApiRunEvent = {
   | { kind: "thread_updated"; data: { thread: ApiThread } }
   /** A message sent with "send now" was taken by the run that was working (ADR 0022). */
   | { kind: "message_read"; data: { messageId: string } }
+  /** A local turn was made, taken by the desktop, got a status, or ended (ADR 0033). */
+  | { kind: "local_turn_updated"; data: { runId: string; botId: string; turn: ApiLocalTurn } }
 );
 
 export const RUN_EVENT_KINDS = [
   "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
   "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
-  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated",
+  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated",
 ] as const satisfies readonly ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */
@@ -717,4 +723,50 @@ export interface ApiWebhook {
   createdBy: string;
   createdAt: string;
   url?: string;
+}
+
+/* ---------- Local agents on the desktop (ADR 0033) ---------- */
+
+/** One local agent on a desktop, as the desktop app reported it (LocalAgentOut). */
+export interface ApiLocalAgent {
+  id: string;
+  name: string;
+  version: string | null;
+  status: "ready" | "signed_out" | "not_installed" | "error";
+  detail: string | null;
+  signInCommand: string | null;
+  usesApiKey: boolean;
+  models: { id: string; name: string }[];
+}
+
+/** One of your desktops (DesktopOut): `GET /desktops`, `PATCH /desktops/{id}`. */
+export interface ApiDesktop {
+  id: string;
+  name: string;
+  platform: "win32" | "darwin" | "linux";
+  appVersion: string;
+  online: boolean;
+  lastSeenAt: string | null;
+  createdAt: string;
+  tokenHint: string;
+  agents: ApiLocalAgent[];
+}
+
+/** `POST /desktops`: the desktop, and its token, which is in this answer only. */
+export interface ApiNewDesktop {
+  desktop: ApiDesktop;
+  token: string;
+}
+
+/** A local turn as `local_turn_updated` describes it. `startedAt` isn't in the contract: read when present. */
+export interface ApiLocalTurn {
+  id: string;
+  state: "queued" | "working" | "succeeded" | "failed" | "cancelled" | "expired";
+  desktopId: string | null;
+  desktopName: string;
+  agent: string;
+  agentName: string;
+  model: string;
+  detail: string | null;
+  startedAt?: string | null;
 }

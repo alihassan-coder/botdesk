@@ -48,7 +48,11 @@ const TOOL = {
 
 type JsonRpcId = string | number;
 
-export async function startPermissionServer(decide: (request: PermissionRequest) => Promise<PermissionResult>, { keepAliveMs = 15_000 } = {}): Promise<PermissionServer> {
+/** `decide`'s signal aborts when the caller hangs up before the answer (it stopped waiting). */
+export async function startPermissionServer(
+  decide: (request: PermissionRequest, withdrawn: AbortSignal) => Promise<PermissionResult>,
+  { keepAliveMs = 15_000 } = {},
+): Promise<PermissionServer> {
   const secret = randomBytes(24).toString("base64url");
   const path = `/mcp/${secret}`;
   const open = new Set<ServerResponse>();
@@ -115,13 +119,19 @@ export async function startPermissionServer(decide: (request: PermissionRequest)
       response.write(": waiting for BotDesk\n\n");
       keepAlive = setInterval(() => response.write(": still waiting\n\n"), keepAliveMs);
     }
+    const withdrawn = new AbortController();
+    const hungUp = () => {
+      if (!response.writableEnded) withdrawn.abort();
+    };
+    response.once("close", hungUp);
     let result: PermissionResult;
     try {
-      result = await decide(parsed);
+      result = await decide(parsed, withdrawn.signal);
     } catch {
       result = { behavior: "deny", message: "The turn was stopped." };
     } finally {
       clearInterval(keepAlive);
+      response.off("close", hungUp);
     }
     const answer = { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } };
     if (response.writableEnded || response.destroyed) return;

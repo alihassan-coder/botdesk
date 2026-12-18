@@ -226,7 +226,7 @@ export class Runner {
         const folder = await this.options.folderFor(turn.bot.handle);
         const io: TurnIO = {
           emit: (event) => batch.push(event),
-          askPermission: (ask) => this.relayPermission(turn.id, ask, running, batch),
+          askPermission: (ask, withdrawn) => this.relayPermission(turn.id, ask, running, batch, withdrawn),
           signal,
         };
         result = await adapter.runTurn({ turn, folder, env: this.options.env }, io);
@@ -287,9 +287,11 @@ export class Runner {
    * Asks the server until it decides: it answers "pending" while a person hasn't, and each call
    * waits up to 25 s. A stopped turn answers deny at once.
    */
-  private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch): Promise<PermissionDecision> {
-    const signal = running.controller.signal;
-    const stopped: PermissionDecision = { decision: "deny", message: "The turn was stopped." };
+  private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal): Promise<PermissionDecision> {
+    // The turn stopping, or the agent no longer waiting for this question, both end the asking.
+    const signal = withdrawn ? AbortSignal.any([running.controller.signal, withdrawn]) : running.controller.signal;
+    const stopped = (): PermissionDecision =>
+      withdrawn?.aborted && !running.controller.signal.aborted ? { decision: "deny", message: "The tool stopped waiting for an answer." } : { decision: "deny", message: "The turn was stopped." };
     await batch.flush(); // the step shows in the chat before its question
     const question = sanitizeAsk(guardToolSettings(ask));
     let backoff = this.timing.backoffMinMs;
@@ -321,7 +323,7 @@ export class Runner {
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
       }
     }
-    return stopped;
+    return stopped();
   }
 }
 

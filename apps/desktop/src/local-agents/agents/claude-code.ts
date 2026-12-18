@@ -148,7 +148,7 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
   if (!exe) return { status: "failed", reply: "", error: "Claude Code isn't installed on this computer any more." };
   return withTempFolder(env.tmpDir, async (temp) => {
     let asked = 0;
-    const permissions = await startPermissionServer(async (request): Promise<PermissionResult> => {
+    const permissions = await startPermissionServer(async (request, withdrawn): Promise<PermissionResult> => {
       const tool = describeClaudeTool(request.tool_name, request.input);
       const decision = await io.askPermission({
         requestId: request.tool_use_id ?? `permission-${++asked}`,
@@ -157,7 +157,7 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
         title: tool.action,
         summary: tool.subject || tool.action,
         input: request.input,
-      });
+      }, withdrawn);
       return decision.decision === "allow" ? { behavior: "allow", updatedInput: request.input } : { behavior: "deny", message: decision.message ?? "Denied in BotDesk." };
     });
     try {

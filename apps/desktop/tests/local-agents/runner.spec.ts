@@ -278,6 +278,23 @@ test("once the agent is done, the turn's signal is aborted, so nothing it starte
   expect(signal!.aborted).toBe(true);
 });
 
+test("a question the agent withdraws (it stopped waiting) isn't asked again, and the turn goes on", async () => {
+  server.permission = () => ({ decision: "pending", approvalId: "appr-1", message: null });
+  startRunner(
+    scripted(async (_input, io) => {
+      const withdraw = new AbortController();
+      setTimeout(() => withdraw.abort(), 300);
+      const answer = await io.askPermission({ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } }, withdraw.signal);
+      return { status: "succeeded", reply: `${answer.decision}: ${answer.message ?? ""}` };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-19" }));
+  await expect.poll(() => server.finished.get("t-19")).toMatchObject({ status: "succeeded", reply: "deny: The tool stopped waiting for an answer." });
+  const asked = server.asks.get("t-19")?.length ?? 0;
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(server.asks.get("t-19")?.length ?? 0).toBe(asked);
+});
+
 test("a question about an AI tool's settings reaches the server as the riskiest kind", async () => {
   startRunner(
     scripted(async (_input, io) => {

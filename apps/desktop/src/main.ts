@@ -101,7 +101,7 @@ function start(): void {
     },
   });
   listenToBridge({ window: () => mainWindow, serverOrigin: () => serverOrigin, notify: showNotice, setWaitingCount, localAgents, updates });
-  localAgents.start();
+  void localAgents.start();
   setAppMenu({ quit, checkForUpdates: () => void checkFromMenu(updates, () => mainWindow) });
   tray = createTray(assets, {
     open: () => showMainWindow(),

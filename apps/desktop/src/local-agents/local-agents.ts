@@ -56,8 +56,11 @@ export class LocalAgents {
   constructor(private readonly options: LocalAgentsOptions) {}
 
   /** Picks up a saved link: checks the tools, then starts taking turns. */
-  start(): void {
-    this.link = this.options.links.load();
+  async start(): Promise<void> {
+    const saved = await this.options.links.load();
+    if (this.link) return; // linked from the page meanwhile
+    this.link = saved;
+    this.changed();
     if (this.link) this.whileLinked();
   }
 
@@ -120,7 +123,7 @@ export class LocalAgents {
       throw new LinkError(error instanceof Error ? error.message : "Couldn't check the link.");
     }
     await this.stopRunner("unlinked");
-    this.options.links.save(parsed.link);
+    await this.options.links.save(parsed.link);
     this.link = parsed.link;
     this.refused = false;
     this.whileLinked();

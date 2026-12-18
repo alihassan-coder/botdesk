@@ -36,7 +36,7 @@ test.afterEach(async () => {
 
 function localAgents(detect: () => Promise<DetectedAgent>): LocalAgents {
   const adapter: AgentAdapter = { id: "claude-code", name: "Claude Code", detect, runTurn: async () => ({ status: "succeeded", reply: "ok" }) };
-  const noKeychain = { isAvailable: () => false, encrypt: () => Buffer.alloc(0), decrypt: () => "" };
+  const noKeychain = { isAvailable: async () => false, encrypt: async () => Buffer.alloc(0), decrypt: async () => ({ text: "", reEncrypt: false }) };
   agents = new LocalAgents({
     platform: "win32",
     appVersion: "0.2.0",

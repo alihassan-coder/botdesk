@@ -27,9 +27,12 @@ export interface CreateOptions {
 
 /** Real OS-backed encryption only: Linux without a keyring falls back to "basic_text", which isn't. */
 const secretBox: SecretBox = {
-  isAvailable: () => safeStorage.isEncryptionAvailable() && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text"),
-  encrypt: (text) => safeStorage.encryptString(text),
-  decrypt: (data) => safeStorage.decryptString(data),
+  isAvailable: async () => (await safeStorage.isAsyncEncryptionAvailable()) && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text"),
+  encrypt: (text) => safeStorage.encryptStringAsync(text),
+  decrypt: async (data) => {
+    const opened = await safeStorage.decryptStringAsync(data);
+    return { text: opened.result, reEncrypt: opened.shouldReEncrypt };
+  },
 };
 
 const chromiumFetch: Fetch = (input, init) => net.fetch(input, init);

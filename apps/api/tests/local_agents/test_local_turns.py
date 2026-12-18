@@ -240,3 +240,25 @@ async def _other_desktop(desk: Desk) -> tuple[dict[str, object], str]:
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+async def test_a_turn_keeps_its_first_200_steps_and_only_announces_the_rest(desk: Desk) -> None:
+    from sqlalchemy import func, select
+
+    from src.models import ToolExecution
+
+    thread = await desk.dm()
+    run_id = await desk.send(thread, "Refactor everything")
+    turn = await desk.take_turn()
+
+    def step(n: int) -> dict[str, str]:
+        return {"type": "step", "id": f"s{n}", "title": f"Read file {n}", "kind": "read", "status": "running"}
+
+    assert (await desk.send_events(turn["id"], *(step(n) for n in range(200)))).status_code == 200
+    assert (await desk.send_events(turn["id"], step(200), {**step(200), "status": "succeeded"})).status_code == 200
+
+    async with desk.db() as db:
+        kept = await db.scalar(select(func.count()).where(ToolExecution.run_id == run_id))
+    assert kept == 200
+    assert len(await desk.events(run_id, "tool_started")) == 201
+    assert len(await desk.events(run_id, "tool_finished")) == 1

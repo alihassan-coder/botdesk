@@ -442,7 +442,7 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
         db.add(row)
         await db.flush()
         turn.steps += 1
-    if new:
+    if new and (row is not None or event.status == "running"):  # a step past the cap: announced as it goes
         started = {"toolExecutionId": str(execution_id), "tool": tool, "risk": risk, "args": args}
         add_event(
             db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="tool_started", data=started

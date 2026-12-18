@@ -101,7 +101,7 @@ test("the server's page gets the bridge and nothing else, and can't leave the se
     const b = (window as unknown as { botdesk: Record<string, unknown> }).botdesk;
     return { keys: Object.keys(b).sort(), isDesktop: b.isDesktop, node: typeof (window as { require?: unknown }).require, process: typeof (window as { process?: unknown }).process };
   });
-  expect(bridge).toEqual({ keys: ["isDesktop", "localAgents", "notify", "setWaitingCount", "version"], isDesktop: true, node: "undefined", process: "undefined" });
+  expect(bridge).toEqual({ keys: ["isDesktop", "localAgents", "notify", "setWaitingCount", "updates", "version"], isDesktop: true, node: "undefined", process: "undefined" });
 
   // A message over the bridge reaches the main process.
   const count = electronApp.evaluate(({ ipcMain }) => new Promise((resolve) => ipcMain.once("botdesk:waiting-count", (_event, n) => resolve(n))));
@@ -123,8 +123,15 @@ type Bridge = {
   botdesk: {
     localAgents: {
       getState(): Promise<Record<string, unknown>>;
+      detect(): Promise<Record<string, unknown>>;
       link(input: Record<string, unknown>): Promise<Record<string, unknown>>;
       unlink(): Promise<Record<string, unknown>>;
+      onChange(listener: (state: Record<string, unknown>) => void): () => void;
+    };
+    updates: {
+      getState(): Promise<Record<string, unknown>>;
+      check(): Promise<Record<string, unknown>>;
+      install(): Promise<void>;
       onChange(listener: (state: Record<string, unknown>) => void): () => void;
     };
   };
@@ -175,15 +182,50 @@ test("local agents: the page checks the tools, links this computer without ever 
   expect(await page.evaluate(() => (window as unknown as Bridge).botdesk.localAgents.unlink())).toMatchObject({ linked: false, desktopId: null, connection: "off" });
 });
 
-test("pages that aren't the server's can't use local agents", async () => {
+test("pages that aren't the server's can't use local agents or updates", async () => {
   const electronApp = await launch({ BOTDESK_SERVER_URL: "http://127.0.0.1:9" }); // the offline page, a file
   const page = await electronApp.firstWindow();
   await expect(page.getByRole("heading", { name: "Can't reach BotDesk" })).toBeVisible();
-  const answer = await page.evaluate(() =>
-    (window as unknown as Bridge).botdesk.localAgents.getState().then(
-      () => "answered",
-      (error: Error) => error.message,
-    ),
+  const answers = await page.evaluate(() => {
+    const { localAgents, updates } = (window as unknown as Bridge).botdesk;
+    const refused = (call: Promise<unknown>) => call.then(() => "answered", (error: Error) => error.message);
+    return Promise.all([refused(localAgents.getState()), refused(localAgents.detect()), refused(updates.getState()), refused(updates.check()), refused(updates.install())]);
+  });
+  expect(answers).toEqual(Array(5).fill("Only BotDesk's own pages can use this."));
+});
+
+test("updates: while developing the app says it can't update itself", async () => {
+  const electronApp = await launch({ BOTDESK_SERVER_URL: serverUrl });
+  const page = await electronApp.firstWindow();
+  await expect(page.getByRole("heading", { name: "A BotDesk server" })).toBeVisible();
+  const state = await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.check());
+  expect(state).toEqual({ currentVersion: "0.2.0", status: "unsupported", version: null, releaseNotes: null, releaseUrl: null, percent: null, checkedAt: null, error: null });
+});
+
+test("updates: BOTDESK_FAKE_UPDATE=1 plays a new version that downloads and is then ready", async () => {
+  const electronApp = await launch({ BOTDESK_SERVER_URL: serverUrl, BOTDESK_FAKE_UPDATE: "1" });
+  const page = await electronApp.firstWindow();
+  await expect(page.getByRole("heading", { name: "A BotDesk server" })).toBeVisible();
+  const statuses = page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const seen: string[] = [];
+        const off = (window as unknown as Bridge).botdesk.updates.onChange((state) => {
+          seen.push(`${state.status}${state.percent === null ? "" : ` ${state.percent}`}`);
+          if (state.status === "ready") {
+            off();
+            resolve(seen);
+          }
+        });
+      }),
   );
-  expect(answer).toBe("Only BotDesk's own pages can use this.");
+  const seen = await statuses;
+  expect(seen.at(-1)).toBe("ready");
+  expect(seen.some((status) => status.startsWith("downloading"))).toBe(true);
+  const ready = await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.getState());
+  expect(ready).toMatchObject({ currentVersion: "0.2.0", status: "ready", version: "0.2.1", releaseUrl: "https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v0.2.1", percent: null });
+  expect(ready.releaseNotes).toContain("This is a pretend update");
+  // Installing in fake mode only logs: the app keeps running.
+  await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.install());
+  expect(await page.evaluate(() => document.title)).toContain("botdesk");
 });

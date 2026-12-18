@@ -1,6 +1,7 @@
 import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { LinkError, type LocalAgents } from "./local-agents";
 import { isSameOrigin, parseNotice, parseWaitingCount, trustedOrigin, type Notice } from "./rules";
+import type { Updates } from "./updates";
 
 interface BridgeOptions {
   window: () => BrowserWindow | null;
@@ -8,6 +9,7 @@ interface BridgeOptions {
   notify: (notice: Notice, origin: string) => void;
   setWaitingCount: (count: number) => void;
   localAgents: LocalAgents;
+  updates: Updates;
 }
 
 /** What an invoke from the page gets back; preload.ts turns `ok: false` into a rejected promise. */
@@ -25,12 +27,21 @@ export const LOCAL_AGENTS = {
   state: "botdesk:local-agents:state",
 } as const;
 
+/** The bridge's channels for new versions of the app. */
+export const UPDATES = {
+  getState: "botdesk:updates:get-state",
+  check: "botdesk:updates:check",
+  install: "botdesk:updates:install",
+  /** Main → page: the state changed. */
+  state: "botdesk:updates:state",
+} as const;
+
 /**
  * The main process's side of the bridge (preload.ts). A message counts only if it comes from the
  * main window's top page while that page is on the server, and holds exactly what the message
  * allows (rules.ts). Messages sent one way are dropped without an answer; invokes answer a refusal.
  */
-export function listenToBridge({ window, serverOrigin, notify, setWaitingCount, localAgents }: BridgeOptions): void {
+export function listenToBridge({ window, serverOrigin, notify, setWaitingCount, localAgents, updates }: BridgeOptions): void {
   const originOf = (event: IpcMainEvent | IpcMainInvokeEvent) => trustedOrigin(event, window(), serverOrigin());
 
   ipcMain.on("botdesk:notify", (event, payload: unknown) => {
@@ -66,6 +77,12 @@ export function listenToBridge({ window, serverOrigin, notify, setWaitingCount, 
     await localAgents.openFolder();
   });
 
+  handle(UPDATES.getState, () => updates.state());
+  handle(UPDATES.check, () => updates.check());
+  handle(UPDATES.install, async () => {
+    await updates.install();
+  });
+
   /** Changes go to the main window only while it shows the server's pages. */
   const sendToPage = (channel: string, payload: unknown) => {
     const win = window();
@@ -74,4 +91,5 @@ export function listenToBridge({ window, serverOrigin, notify, setWaitingCount, 
     win.webContents.send(channel, payload);
   };
   localAgents.onChange((state) => sendToPage(LOCAL_AGENTS.state, state));
+  updates.onChange((state) => sendToPage(UPDATES.state, state));
 }

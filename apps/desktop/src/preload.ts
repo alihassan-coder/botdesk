@@ -56,5 +56,16 @@ contextBridge.exposeInMainWorld(
       },
       onChange: (listener: unknown) => listen("botdesk:local-agents:state", listener),
     }),
+    /** New versions of this app: what's new, the download, and restarting into it. */
+    updates: Object.freeze({
+      getState: () => call("botdesk:updates:get-state"),
+      /** Checks now; also in the app menu as "Check for updates…". */
+      check: () => call("botdesk:updates:check"),
+      /** Restarts into the downloaded version; does nothing until one is ready. */
+      install: async () => {
+        await call("botdesk:updates:install");
+      },
+      onChange: (listener: unknown) => listen("botdesk:updates:state", listener),
+    }),
   }),
 );

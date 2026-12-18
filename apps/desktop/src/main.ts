@@ -6,8 +6,8 @@
  * It holds no bots and no organization data.
  */
 import { app, BrowserWindow, Notification, screen, session, type Tray } from "electron";
-import { autoUpdater } from "electron-updater";
 import { join, resolve } from "node:path";
+import { checkFromMenu, startUpdates } from "./auto-update";
 import { listenToBridge } from "./bridge";
 import { createLocalAgents, type LocalAgents } from "./local-agents";
 import { setAppMenu } from "./menu";
@@ -28,7 +28,6 @@ const PARTITION = "persist:botdesk";
 /** Where the app opens on the server: the app's home, or sign-in first when signed out. */
 const START_PATH = "/home";
 const RETRY_OFFLINE_MS = 15_000;
-const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
 /** How long quitting waits for local turns to end cleanly. */
 const STOP_AGENTS_MS = 10_000;
 
@@ -48,7 +47,9 @@ let offlineRetry: NodeJS.Timeout | null = null;
 /** Notifications on screen, kept so they aren't garbage-collected before they're clicked. */
 const notices = new Set<Notification>();
 let localAgents: LocalAgents | null = null;
+/** Local agents have been stopped for quitting: before-quit lets the app go. */
 let agentsStopped = false;
+let stoppingAgents: Promise<void> | null = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit(); // BotDesk is already running: it shows its window (second-instance below)
@@ -60,7 +61,7 @@ if (!app.requestSingleInstanceLock()) {
     // A local agent at work, or a tool being checked: end them first (Windows wouldn't end the children with the app).
     if (!localAgents?.busy() || agentsStopped) return;
     event.preventDefault();
-    stopLocalAgentsThenQuit(localAgents);
+    void stopLocalAgents().then(() => app.quit());
   });
   // The window hides to the tray instead of closing, so "all closed" means BotDesk is quitting.
   app.on("window-all-closed", () => {
@@ -83,9 +84,19 @@ function start(): void {
     // While developing (and in tests): look for the tools only in these folders.
     agentsPath: app.isPackaged ? undefined : process.env.BOTDESK_AGENTS_PATH,
   });
-  listenToBridge({ window: () => mainWindow, serverOrigin: () => serverOrigin, notify: showNotice, setWaitingCount, localAgents });
+  const updates = startUpdates({
+    window: () => mainWindow,
+    showWindow: showMainWindow,
+    icon: join(assets, "icon.png"),
+    // The installer needs the app gone: no hiding to the tray, and local turns ended first.
+    beforeInstall: async () => {
+      quitting = true;
+      await stopLocalAgents();
+    },
+  });
+  listenToBridge({ window: () => mainWindow, serverOrigin: () => serverOrigin, notify: showNotice, setWaitingCount, localAgents, updates });
   localAgents.start();
-  setAppMenu({ quit });
+  setAppMenu({ quit, checkForUpdates: () => void checkFromMenu(updates, () => mainWindow) });
   tray = createTray(assets, {
     open: () => showMainWindow(),
     quit,
@@ -94,7 +105,6 @@ function start(): void {
   });
 
   openMainWindow({ show: !openedAtLogin() });
-  checkForUpdates();
 }
 
 /**
@@ -287,25 +297,12 @@ function quit(): void {
   app.quit();
 }
 
-let stoppingAgents = false;
-
-/** Ends running local turns (they finish as "the app was closed") and every tool process, then quits. */
-function stopLocalAgentsThenQuit(agents: LocalAgents): void {
-  if (stoppingAgents) return;
-  stoppingAgents = true;
-  const limit = new Promise((resolve) => setTimeout(resolve, STOP_AGENTS_MS));
-  void Promise.race([agents.stop().catch((error) => console.warn("[botdesk] Stopping local agents failed:", error)), limit]).finally(() => {
+/** Ends running local turns (they finish as "the app was closed") and every tool process, waiting at most STOP_AGENTS_MS. */
+function stopLocalAgents(): Promise<void> {
+  stoppingAgents ??= (async () => {
+    const limit = new Promise<void>((resolve) => setTimeout(resolve, STOP_AGENTS_MS));
+    await Promise.race([localAgents?.stop().catch((error: unknown) => console.warn("[botdesk] Stopping local agents failed:", error)), limit]);
     agentsStopped = true;
-    app.quit();
-  });
-}
-
-/** Installed apps update themselves from GitHub Releases. No release yet, or no network: logged, nothing else. */
-function checkForUpdates(): void {
-  if (!app.isPackaged) return;
-  autoUpdater.on("error", (error) => console.warn("[botdesk] Update check failed:", error?.message ?? error));
-  // A failed check is also reported as an "error" event, logged just above.
-  const check = () => autoUpdater.checkForUpdatesAndNotify().catch(() => undefined);
-  void check();
-  setInterval(check, UPDATE_EVERY_MS).unref();
+  })();
+  return stoppingAgents;
 }

@@ -35,6 +35,7 @@ Exact shapes for features that are designed but not built yet:
 
 - [connections-api-contract.md](connections-api-contract.md): connections, OAuth and bot tool bindings (slices 5.2, 5.3)
 - [handoffs-contract.md](handoffs-contract.md): handoffs and tasks, the `team.handoff` tool, `waiting_handoff` ([ADR 0014](../adr/0014-handoffs-and-tasks.md))
+- [local-agents-contract.md](local-agents-contract.md): local agents on a member's desktop, desktop tokens, local turns, `waiting_desktop` ([ADR 0033](../adr/0033-local-agents-on-the-desktop.md))
 
 ## Diagrams
 

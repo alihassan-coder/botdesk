@@ -1,0 +1,67 @@
+/*
+ * Local agents in the app (ADR 0033): LocalAgents with Electron's native pieces plugged in: the
+ * folder picker, opening a folder, safeStorage for the link, and Chromium's network stack (which
+ * follows the system's proxy settings). The only file in local-agents/ that imports Electron.
+ */
+import { dialog, net, safeStorage, shell, type BrowserWindow } from "electron";
+import { homedir, hostname, tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { createAgentAdapters } from "./agents/registry";
+import { LinkStore, type SecretBox } from "./link-store";
+import { LocalAgents } from "./local-agents";
+import { createAgentEnv } from "./process/agent-env";
+import type { Fetch } from "./server-api";
+import { FolderSettings } from "./settings-store";
+
+export { LinkError, LocalAgents } from "./local-agents";
+export type { LocalAgentsState } from "./types";
+
+export interface CreateOptions {
+  userData: string;
+  appVersion: string;
+  /** The window a folder picker belongs to. */
+  window: () => BrowserWindow | null;
+  /** While developing only: search just these folders for the tools (BOTDESK_AGENTS_PATH). */
+  agentsPath?: string;
+}
+
+/** Real OS-backed encryption only: Linux without a keyring falls back to "basic_text", which isn't. */
+const secretBox: SecretBox = {
+  isAvailable: () => safeStorage.isEncryptionAvailable() && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text"),
+  encrypt: (text) => safeStorage.encryptString(text),
+  decrypt: (data) => safeStorage.decryptString(data),
+};
+
+const chromiumFetch: Fetch = (input, init) => net.fetch(input, init);
+
+export function createLocalAgents({ userData, appVersion, window, agentsPath }: CreateOptions): LocalAgents {
+  const platform = process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux";
+  const env = createAgentEnv({
+    platform: process.platform,
+    env: { ...process.env },
+    home: homedir(),
+    tmpDir: tmpdir(),
+    appVersion,
+    ...(agentsPath !== undefined ? { onlyFolders: agentsPath.split(delimiter).filter(Boolean) } : {}),
+  });
+  return new LocalAgents({
+    platform,
+    appVersion,
+    computerName: hostname(),
+    env,
+    adapters: createAgentAdapters(),
+    links: new LinkStore(join(userData, "local-agents-link.json"), secretBox),
+    folders: new FolderSettings(join(userData, "local-agents.json"), homedir()),
+    fetch: chromiumFetch,
+    async pickFolder(current) {
+      const options: Electron.OpenDialogOptions = { title: "Where local agents work", defaultPath: current, properties: ["openDirectory", "createDirectory"] };
+      const win = window();
+      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+      return picked.canceled ? null : (picked.filePaths[0] ?? null);
+    },
+    async openPath(path) {
+      const error = await shell.openPath(path);
+      if (error) console.warn("[botdesk] Couldn't open the folder:", error);
+    },
+  });
+}

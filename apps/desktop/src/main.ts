@@ -1,13 +1,15 @@
 /*
  * The BotDesk desktop app (ADR 0031): a window onto the public BotDesk server (ADR 0032). The window
  * shows the server's web app as it is; this process adds what a browser tab can't: approval
- * notifications, the waiting count on the taskbar or Dock, a tray icon, start at login, and a
- * remembered window. It holds no bots and no organization data.
+ * notifications, the waiting count on the taskbar or Dock, a tray icon, start at login, a
+ * remembered window, and local agents: the member's own AI tools, run for their bots (ADR 0033).
+ * It holds no bots and no organization data.
  */
 import { app, BrowserWindow, Notification, screen, session, type Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { join, resolve } from "node:path";
 import { listenToBridge } from "./bridge";
+import { createLocalAgents, type LocalAgents } from "./local-agents";
 import { setAppMenu } from "./menu";
 import { isSameOrigin, parseServerAddress, type Notice } from "./rules";
 import { guardPermissions, hardenAllWebContents, keepOnServer } from "./safety";
@@ -27,6 +29,8 @@ const PARTITION = "persist:botdesk";
 const START_PATH = "/home";
 const RETRY_OFFLINE_MS = 15_000;
 const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
+/** How long quitting waits for local turns to end cleanly. */
+const STOP_AGENTS_MS = 10_000;
 
 // Tests (and anyone who wants a separate profile) can choose the data folder.
 if (process.env.BOTDESK_USER_DATA) app.setPath("userData", resolve(process.env.BOTDESK_USER_DATA));
@@ -43,14 +47,20 @@ let quitting = false;
 let offlineRetry: NodeJS.Timeout | null = null;
 /** Notifications on screen, kept so they aren't garbage-collected before they're clicked. */
 const notices = new Set<Notification>();
+let localAgents: LocalAgents | null = null;
+let agentsStopped = false;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit(); // BotDesk is already running: it shows its window (second-instance below)
 } else {
   app.on("second-instance", () => showMainWindow());
   app.on("activate", () => showMainWindow()); // macOS: the Dock icon was clicked
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
     quitting = true;
+    // A local agent at work, or a tool being checked: end them first (Windows wouldn't end the children with the app).
+    if (!localAgents?.busy() || agentsStopped) return;
+    event.preventDefault();
+    stopLocalAgentsThenQuit(localAgents);
   });
   // The window hides to the tray instead of closing, so "all closed" means BotDesk is quitting.
   app.on("window-all-closed", () => {
@@ -66,7 +76,15 @@ function start(): void {
   app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath); // Windows: notifications carry BotDesk's name
   hardenAllWebContents();
   guardPermissions(session.fromPartition(PARTITION), () => serverOrigin);
-  listenToBridge({ window: () => mainWindow, serverOrigin: () => serverOrigin, notify: showNotice, setWaitingCount });
+  localAgents = createLocalAgents({
+    userData: app.getPath("userData"),
+    appVersion: app.getVersion(),
+    window: () => mainWindow,
+    // While developing (and in tests): look for the tools only in these folders.
+    agentsPath: app.isPackaged ? undefined : process.env.BOTDESK_AGENTS_PATH,
+  });
+  listenToBridge({ window: () => mainWindow, serverOrigin: () => serverOrigin, notify: showNotice, setWaitingCount, localAgents });
+  localAgents.start();
   setAppMenu({ quit });
   tray = createTray(assets, {
     open: () => showMainWindow(),
@@ -267,6 +285,19 @@ function setStartAtLogin(on: boolean): void {
 function quit(): void {
   quitting = true;
   app.quit();
+}
+
+let stoppingAgents = false;
+
+/** Ends running local turns (they finish as "the app was closed") and every tool process, then quits. */
+function stopLocalAgentsThenQuit(agents: LocalAgents): void {
+  if (stoppingAgents) return;
+  stoppingAgents = true;
+  const limit = new Promise((resolve) => setTimeout(resolve, STOP_AGENTS_MS));
+  void Promise.race([agents.stop().catch((error) => console.warn("[botdesk] Stopping local agents failed:", error)), limit]).finally(() => {
+    agentsStopped = true;
+    app.quit();
+  });
 }
 
 /** Installed apps update themselves from GitHub Releases. No release yet, or no network: logged, nothing else. */

@@ -123,10 +123,13 @@ export class Runner {
           await this.slotFree();
           continue;
         }
+        const asked = Date.now();
         const turn = await this.options.api.nextTurn(this.timing.pollWaitSeconds, this.loopController.signal);
         this.setConnection("online");
         backoff = this.timing.backoffMinMs;
         if (turn && this.running) this.startTurn(turn);
+        // A server that answers "nothing" without waiting mustn't be asked in a tight loop.
+        else if (!turn && Date.now() - asked < 500) await sleep(1_000, this.loopController.signal);
       } catch (error) {
         if (!this.running) break;
         if (error instanceof DesktopApiError && error.status === 401) return this.unauthorized();

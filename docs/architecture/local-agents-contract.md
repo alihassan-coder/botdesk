@@ -1,6 +1,6 @@
 # Local agents contract (desktops, local turns, `waiting_desktop`)
 
-Status: **designed, being built** on branch `feature/local-agents`. Reasons: [ADR 0033](../adr/0033-local-agents-on-the-desktop.md). Related: [ADR 0004](../adr/0004-agent-runtime-and-safety.md) (policy, taint, approvals), [ADR 0031](../adr/0031-desktop-app.md) (the desktop app and its bridge), [handoffs contract](handoffs-contract.md) (how a run pauses and resumes), [connections contract](connections-api-contract.md) (a member's own things serve only their own runs). Terms: [GLOSSARY.md](../../GLOSSARY.md) (**Local agent**, **Desktop**, **Local turn**).
+Status: **designed, being built** on branch `feature/local-agents`. *Built:* the server side (`apps/api`); see "Built: server notes" below. Reasons: [ADR 0033](../adr/0033-local-agents-on-the-desktop.md). Related: [ADR 0004](../adr/0004-agent-runtime-and-safety.md) (policy, taint, approvals), [ADR 0031](../adr/0031-desktop-app.md) (the desktop app and its bridge), [handoffs contract](handoffs-contract.md) (how a run pauses and resumes), [connections contract](connections-api-contract.md) (a member's own things serve only their own runs). Terms: [GLOSSARY.md](../../GLOSSARY.md) (**Local agent**, **Desktop**, **Local turn**).
 
 JSON is camelCase. Every route is under `/api/v1`. Errors are `{"detail": "<sentence people can read>"}`. When building changes something here, mark it *Built:* in this file.
 
@@ -76,7 +76,7 @@ At most 10 desktops per user (`409` beyond).
 |---|---|---|
 | `id` | uuid PK | |
 | `org_id` | FK, cascade, indexed | |
-| `run_id` | FK `runs`, cascade, indexed | |
+| `run_id` | FK `runs`, cascade, indexed | *Built:* unique (`uq_local_turns_run_id`): one turn per run, the key that makes handing over safe to repeat. |
 | `thread_id` | FK, cascade | |
 | `bot_id` | FK `bots`, SET NULL, nullable | |
 | `desktop_id` | FK `desktops`, SET NULL, nullable, indexed | The desktop it was handed to. |
@@ -88,6 +88,7 @@ At most 10 desktops per user (`409` beyond).
 | `prompt` | Text | What the agent is asked (see "The prompt"). |
 | `resume_session_id` | String(200), nullable | The agent session to continue (see "Sessions"). |
 | `reply` | Text, nullable | Collected from `text` events; replaced by `finish.reply`. |
+| `reply_message_id` | uuid (no FK) | *Built:* the id the run's reply message will have, chosen when the turn is made, so `message_delta` and the saved reply (or the backup's) share it. |
 | `error` | String(2000), nullable | |
 | `agent_session_id` | String(200), nullable | From `finish.sessionId`. |
 | `detail` | String(200), nullable | Last `status` event ("Reading files…"). |
@@ -98,6 +99,7 @@ At most 10 desktops per user (`409` beyond).
 
 - `runs.status` gains `waiting_desktop` (String(20) already fits; it joins `PAUSED_STATUSES`). Its meaning: a local turn is queued or working for this run.
 - `approvals.local_turn_id`: FK `local_turns`, cascade, nullable, indexed. Set for a local agent's permission question. Such an approval still has its `tool_execution_id` (see "Permissions").
+- *Built:* `runs.error_code` grows from String(20) to String(40), for `local_agent_unavailable`. The migration is `7c3e9a1f5d20`; going down cancels runs in `waiting_desktop` and deletes local approvals.
 
 ## API for people (session cookie)
 
@@ -242,8 +244,11 @@ Rules for the turn routes:
    - It must pick it up when the turn has ended (a resume that got lost).
    - `take_turn` resumes a `waiting_desktop` run with `Command(resume=<turn result>)`.
 8. **Live status for the web.** SSE kind `local_turn_updated`, data:
-   `{runId, botId, turn: {id, state, desktopId, desktopName, agent, agentName, model, detail}}`.
-   It is sent when the turn is made, taken, gets a status or ends.
+   `{runId, botId, turn: {id, state, desktopId, desktopName, agent, agentName, model, detail, startedAt}}`.
+   It is sent when the turn is made, taken, gets a status or ends. *Built:* `startedAt` (ISO, null while queued) is
+   added. The same turn object is on runs in `waiting_desktop` in `GET /orgs/{orgId}/threads/{threadId}/runs`
+   (`runs[].localTurn`, null for other runs), so a chat opened mid-turn can show it. Pausing also sends
+   `run_waiting_desktop {status: "waiting_desktop", localTurnId}`, and resuming sends `run_resumed {botId, after: "desktop"}`.
 
 ## Permissions (the agent asks, BotDesk's policy decides)
 
@@ -286,6 +291,24 @@ One function builds `prompt`, with a test:
 `instructions` are the bot's instructions as they are.
 
 **Sessions.** `resumeSessionId` is the `agent_session_id` of the newest `succeeded` turn with the same thread, bot, agent and desktop, so a chat continues one agent session. A turn that fails to resume because the session is gone retries once without it (desktop side).
+
+## Built: server notes
+
+What building the server changed or settled (branch `feature/local-agents-server`):
+
+- **Step events** take an optional `tool` (≤ 80, the agent's own tool name). The step's tool is `local.<agent>.<tool or kind>`. Step kinds outside the list count as `other`. Steps show in the saved reply as tool lines, with `args: {title}` and `result: {detail}`. When a turn ends, steps still `running` end with it: `succeeded` with a succeeded turn, otherwise `failed` ("The turn ended before this step did.").
+- **Text events** from one `events` call that come in a row are sent as one `message_delta`. The reply is cut at 200000 characters.
+- **Stop:** the first `events` call after the turn was cancelled answers `{stop: true}`, and later ones `409`. `finish` on an ended turn answers `204` and changes nothing; on a turn still `queued` it answers `409`.
+- **`next`** offers only queued turns younger than `local_turn_wait_seconds` (older ones are about to expire). Each look locks the run row first, so two calls never take the same turn. A new turn also sends `pg_notify` with the desktop id on the run events channel, which wakes `next` calls waiting in other processes.
+- **Errors and codes.** No desktop (or no requester), and an `expired` turn, fail the run with `error_code` `local_agent_unavailable`. A `failed` turn fails it with the turn's error and no code. The messages are: "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?" (from the setting), "Lost contact with Ali's PC.", "Ali's PC was unlinked.", and "Claude Code stopped without saying why." for a failed finish with no error. A working turn that is still going `local_turn_max_seconds + local_turn_lost_seconds` after it started fails as a safety net: "Claude Code on Ali's PC ran past its 60 minutes limit." A succeeded turn with an empty reply posts "Claude Code finished without a reply."
+- **Permissions.** A denial by the policy says "Not allowed at Read only." A denial by a person says "Denied by Ali.", and an expired one "Nobody answered in time." A local approval expires at the earlier of `approval_expiry_hours` and `local_turn_max_seconds`. Only the desktop's owner (the turn's requester) may decide it, with `403` "Only the member whose computer this runs on can decide it." for anyone else, and `400` "Questions from a local agent can only be approved or denied." for `editedArgs` or `remember`. Its `argsSchema` and `alwaysAllow` are null. The level is the run's effective level read at that moment, the organization's ceiling included.
+- **Sessions.** The previous turn's session is continued only while its trigger message is still in what the run reads. After `/new`, or once it has dropped out of the last 30 messages, the agent starts a fresh session with the whole window.
+- **Prompt labels:** a message with no author (a routine's or a trigger's request) reads `[Someone]`, and one from a removed bot reads `[a bot]`.
+- **The agents report** keeps known agents only, once each, named as BotDesk names them. An agent that isn't ready keeps no models. Model ids that don't match the pattern are dropped, then repeats, then everything past the first 100. A `sessionId` the app couldn't pass back (outside `^[A-Za-z0-9._:-]{1,200}$`) is not kept.
+- **Bots.** An unknown agent answers `400` `"cursor" isn't a local agent we know.` A `desktop:` backup answers `422`. If a bot's model is changed to a local agent while a run is going, that run carries on with the new backup, or with the model it has: a local agent only ever takes a run's first step.
+- **Providers.** `ProviderOut.kind` also takes `"desktop"`. The row is `{id: "desktop", kind: "desktop", name: "On your computer", connected: true, source: "member", keyHint: null}`. Model names come from the app's report (`Claude Code · Sonnet`), and each id is listed once, newest desktop first.
+- **Desktop routes.** A missing, wrong or unlinked token answers `401` "This computer isn't linked any more. Link it again in Settings → Local agents." The rate limit is `429` with `Retry-After`. A turn counts as one of the run's steps.
+- **Cron.** `expire_local_turns` runs every minute.
 
 ## Desktop app (apps/desktop)
 

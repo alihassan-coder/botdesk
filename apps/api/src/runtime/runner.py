@@ -12,6 +12,10 @@ succeeded, failed or cancelled, or pauses it:
   `wait_for_tasks`. Its job ends, so the chat's lock is free for the children. When the last of
   its tasks ends, `task_service` says so and `resume` defers its job, which continues the
   checkpoint with the tasks' results (`task_service.resume_answer`).
+- **waiting_desktop:** the run's model step is a local turn on its requester's computer (ADR 0033),
+  paused in `desktop_turn`. When the turn ends (the desktop finishes it, it expires, the desktop is lost
+  or unlinked), whoever ended it resumes the run, which reads how the turn ended
+  (`local_turn_service.resume_answer`).
 - **needs_attention:** a tool may have half run. A person has to look. When they answer (It was
   done / It wasn't done, `run_service.resolve_attention`), `resume` defers its job, which carries
   on from the checkpoint: the call's node runs again and reads the answer instead of the tool.
@@ -66,6 +70,7 @@ from src.runtime.tool_pipeline import NeedsAttention
 from src.services import (
     approval_service,
     history_service,
+    local_turn_service,
     run_event_service,
     run_service,
     task_service,
@@ -111,11 +116,13 @@ class RunTicket:
 class Outcome:
     """How one stretch of a run ended."""
 
-    status: str  # succeeded | failed | cancelled | waiting_approval | waiting_handoff | needs_attention
+    # succeeded | failed | cancelled | waiting_approval | waiting_handoff | waiting_desktop | needs_attention
+    status: str
     error: str | None = None
     code: str | None = None  # why it failed, for the web: "budget" when out of budget
     approval_id: str | None = None  # when waiting_approval: the approval it waits for
     task_ids: tuple[str, ...] = ()  # when waiting_handoff: the tasks it waits for
+    local_turn_id: str | None = None  # when waiting_desktop: the local turn it waits for
 
 
 class RunManager:
@@ -239,6 +246,7 @@ class RunManager:
                 aftermath = await task_service.run_ended(db, run.id, status="cancelled", error=None, code=None)
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
+                await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
             await db.commit()
             thread_id = run.thread_id
         self.bus.announce(thread_id)
@@ -419,6 +427,21 @@ class RunManager:
                 return True
             await reporter.send("run_resumed", {"botId": str(ticket.bot_id), "after": "tasks"})
             graph_input = Command(resume=tasks_answer)
+        elif status == "waiting_desktop":
+            async with self.sessionmaker() as db:
+                turn_answer = await local_turn_service.resume_answer(db, ticket.id)
+            if turn_answer is None:
+                return True  # its turn is still queued or working; whatever ends it defers this job again
+            snapshot = await self._graph.aget_state(self._config(ticket))
+            claimed = await self._claim(ticket, "waiting_desktop")
+            if claimed is not True:
+                return claimed is None
+            if not snapshot.interrupts:
+                # The checkpoint is gone (in-memory checkpoints don't survive a restart).
+                await self._finish(ticket, reporter, Outcome("failed", run_service.LOST_PAUSE_ERROR))
+                return True
+            await reporter.send("run_resumed", {"botId": str(ticket.bot_id), "after": "desktop"})
+            graph_input = Command(resume=turn_answer)
         elif status == "needs_attention":
             async with self.sessionmaker() as db:
                 if await tool_execution_service.runs_with_a_started_call(db, [ticket.id]):
@@ -537,6 +560,8 @@ class RunManager:
             paused_on = result.interrupts[0].value
             if "taskIds" in paused_on:
                 return Outcome("waiting_handoff", task_ids=tuple(str(task_id) for task_id in paused_on["taskIds"]))
+            if "localTurnId" in paused_on:
+                return Outcome("waiting_desktop", local_turn_id=str(paused_on["localTurnId"]))
             return Outcome("waiting_approval", approval_id=str(paused_on["approvalId"]))
         return Outcome("succeeded")
 
@@ -555,6 +580,15 @@ class RunManager:
                     reporter.add(db, "run_waiting_handoff", data)
                     if (ready := await task_service.resume_if_ready(db, ticket.id)) is not None:
                         await self.resume(db, ready)
+            elif outcome.status == "waiting_desktop":
+                # As for handoffs: the UPDATE takes the run's row lock, which ending a turn takes first,
+                # so a turn that ends at this moment either sees the run paused (and resumes it) or has
+                # ended already, and the run resumes here.
+                if await run_service.pause_run(db, ticket.id, status="waiting_desktop"):
+                    waiting: dict[str, Any] = {"status": "waiting_desktop", "localTurnId": outcome.local_turn_id}
+                    reporter.add(db, "run_waiting_desktop", waiting)
+                    if await local_turn_service.has_ended(db, ticket.id) and (run := await db.get(Run, ticket.id)):
+                        await self.resume(db, run)
             elif outcome.status == "waiting_approval" and outcome.approval_id:
                 if await run_service.pause_run(db, ticket.id, status="waiting_approval"):
                     view = await approval_service.view_by_id(db, uuid.UUID(outcome.approval_id))
@@ -579,6 +613,7 @@ class RunManager:
                 )
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
+                await local_turn_service.run_ended(db, ticket.id)  # a turn still open is cancelled
             await db.commit()
         reporter.announce()
         for child_id in aftermath.stop:

@@ -8,12 +8,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.core.database import Base, CreatedAtMixin, IdMixin
 
 RunStatus = Literal[
-    "queued", "running", "waiting_approval", "waiting_handoff", "needs_attention", "succeeded", "failed", "cancelled"
+    "queued",
+    "running",
+    "waiting_approval",
+    "waiting_handoff",
+    "waiting_desktop",
+    "needs_attention",
+    "succeeded",
+    "failed",
+    "cancelled",
 ]
 ACTIVE_STATUSES = ("queued", "running")
-# Paused: waiting for a person (an approval, or a decision after a tool may have half run), or
-# for the tasks it handed off to end (ADR 0014).
-PAUSED_STATUSES = ("waiting_approval", "waiting_handoff", "needs_attention")
+# Paused: waiting for a person (an approval, or a decision after a tool may have half run), for the
+# tasks it handed off to end (ADR 0014), or for its local turn on the requester's desktop (ADR 0033).
+PAUSED_STATUSES = ("waiting_approval", "waiting_handoff", "waiting_desktop", "needs_attention")
 FINISHED_STATUSES = ("succeeded", "failed", "cancelled")
 
 
@@ -73,8 +81,9 @@ class Run(IdMixin, CreatedAtMixin, Base):
     graph_version: Mapped[int] = mapped_column(Integer, default=1)
     error: Mapped[str | None] = mapped_column(Text)
     # Why it failed, when the web offers a way on: "limit" (its steps or its time: Continue picks it up
-    # where it stopped) or "budget". Empty for other failures and other runs.
-    error_code: Mapped[str | None] = mapped_column(String(20))
+    # where it stopped), "budget", or "local_agent_unavailable" (no desktop of its requester could do its
+    # local turn: a backup model would). Empty for other failures and other runs.
+    error_code: Mapped[str | None] = mapped_column(String(40))
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
 

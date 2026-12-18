@@ -1,0 +1,219 @@
+"""Desktops, local agents and local turns as JSON (camelCase), for people (session cookie) and for the
+desktop app (its desktop token). Shapes follow docs/architecture/local-agents-contract.md."""
+
+import json
+import re
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, field_validator
+
+from src.models.bot import SecurityLevel
+from src.models.desktop import LOCAL_MODEL_PATTERN, LocalAgentStatus, LocalTurnState
+from src.schemas.common import ApiModel
+
+Platform = Literal["win32", "darwin", "linux"]
+INPUT_MAX_BYTES = 20 * 1024  # a permission question's tool input, as JSON
+_MODEL_ID = re.compile(LOCAL_MODEL_PATTERN)
+_SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")  # what the app accepts as `resumeSessionId`
+
+
+class LocalModelOut(ApiModel):
+    id: str = Field(max_length=120)  # the agent's own model id ("sonnet"; "default" = the tool's own default)
+    name: str = Field(max_length=120)
+
+
+class LocalAgentOut(ApiModel):
+    """One AI tool on a desktop, as the app reports it (the server keeps and returns these)."""
+
+    id: str = Field(max_length=40)  # one of the five agent ids; unknown ids are dropped
+    name: str = Field(max_length=60)
+    version: str | None = Field(default=None, max_length=60)  # null when not installed
+    status: LocalAgentStatus
+    detail: str | None = Field(default=None, max_length=200)
+    sign_in_command: str | None = Field(default=None, max_length=200)  # what to run in a terminal to sign in
+    uses_api_key: bool = False  # an API key in the environment bills instead of the plan
+    models: list[LocalModelOut] = Field(default_factory=list)  # ≤ 100; [] unless ready
+
+    @field_validator("models", mode="before")
+    @classmethod
+    def usable_models(cls, models: Any) -> Any:
+        """Models whose id an agent can't be asked for are dropped, then repeats, then past the first 100:
+        one odd entry in a tool's list never fails the whole report."""
+        if not isinstance(models, list):
+            return models
+        kept: dict[str, Any] = {}
+        for model in models:
+            model_id = model.get("id") if isinstance(model, dict) else None
+            if isinstance(model_id, str) and _MODEL_ID.fullmatch(model_id) and model_id not in kept:
+                kept[model_id] = model
+        return list(kept.values())[:100]
+
+
+class DesktopIn(ApiModel):
+    name: str = Field(min_length=1, max_length=60)
+    platform: Platform
+    app_version: str = Field(min_length=1, max_length=40)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, name: str) -> str:
+        if not name.strip():
+            raise ValueError("Give this computer a name.")
+        return name.strip()
+
+
+class DesktopRename(ApiModel):
+    name: str = Field(min_length=1, max_length=60)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, name: str) -> str:
+        return DesktopIn.strip_name(name)
+
+
+class DesktopOut(ApiModel):
+    id: uuid.UUID
+    name: str
+    platform: str
+    app_version: str
+    online: bool  # seen in the last 90 seconds
+    last_seen_at: datetime | None  # null until the app first calls in
+    created_at: datetime
+    token_hint: str
+    agents: list[LocalAgentOut]
+
+
+class DesktopCreatedOut(ApiModel):
+    """The new desktop and its token: the token is in this answer only."""
+
+    desktop: DesktopOut
+    token: str
+
+
+class DesktopListOut(ApiModel):
+    desktops: list[DesktopOut]
+
+
+class AgentsReportIn(ApiModel):
+    app_version: str = Field(min_length=1, max_length=40)
+    agents: list[LocalAgentOut] = Field(max_length=10)
+
+
+# Local turns, for the desktop app
+
+
+class TurnBotOut(ApiModel):
+    id: uuid.UUID | None
+    name: str
+    handle: str
+
+
+class LocalTurnOut(ApiModel):
+    """A turn the desktop takes: who asks, which agent and model, and what to do."""
+
+    id: uuid.UUID
+    run_id: uuid.UUID
+    org_id: uuid.UUID
+    thread_id: uuid.UUID
+    bot: TurnBotOut
+    agent: str
+    model: str
+    instructions: str  # the bot's instructions, as they are
+    prompt: str  # the chat and the request (`runtime.local_prompt`)
+    resume_session_id: str | None  # the agent session to continue, or null
+    security_level: SecurityLevel  # the run's effective level
+    max_seconds: int  # the app stops the agent after this long
+    created_at: datetime
+
+
+class TextEvent(ApiModel):
+    type: Literal["text"]
+    text: str = Field(max_length=20_000)  # reply text to append
+
+
+class StepEvent(ApiModel):
+    type: Literal["step"]
+    id: str = Field(min_length=1, max_length=120)
+    title: str = Field(max_length=200)
+    kind: str = Field(max_length=20)  # read | edit | delete | move | search | execute | think | fetch | other
+    status: Literal["running", "succeeded", "failed"]
+    detail: str | None = Field(default=None, max_length=2000)
+    # Built: the agent's own tool name, when it has one ("Bash"); the step's tool is `local.<agent>.<tool or kind>`.
+    tool: str | None = Field(default=None, max_length=80)
+
+
+class StatusEvent(ApiModel):
+    type: Literal["status"]
+    text: str = Field(max_length=200)
+
+
+TurnEvent = Annotated[TextEvent | StepEvent | StatusEvent, Field(discriminator="type")]
+
+
+class EventsIn(ApiModel):
+    events: list[TurnEvent] = Field(default_factory=list, max_length=200)  # [] is a heartbeat
+
+
+class EventsOut(ApiModel):
+    stop: bool  # the run was stopped or the turn cancelled: cancel the agent, then finish as cancelled
+
+
+PermissionKind = Literal["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"]
+
+
+class PermissionAsk(ApiModel):
+    request_id: str = Field(min_length=1, max_length=120)  # unique per turn; repeats are the same question
+    tool: str = Field(min_length=1, max_length=80)  # the agent's own tool name
+    kind: PermissionKind
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(default="", max_length=2000)
+    input: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("input")
+    @classmethod
+    def small_input(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, ensure_ascii=False).encode()) > INPUT_MAX_BYTES:
+            raise ValueError("The tool's input can be at most 20 KB.")
+        return value
+
+
+class PermissionAnswer(ApiModel):
+    decision: Literal["allow", "deny", "pending"]
+    approval_id: uuid.UUID | None = None
+    message: str | None = None
+
+
+class TurnUsage(ApiModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
+class TurnFinish(ApiModel):
+    status: Literal["succeeded", "failed", "cancelled"]
+    reply: str = Field(default="", max_length=200_000)  # the final answer ("" allowed when failed)
+    error: str | None = Field(default=None, max_length=2000)
+    session_id: str | None = Field(default=None, max_length=200)  # the agent's session, to continue next time
+    usage: TurnUsage | None = None
+
+    @field_validator("session_id")
+    @classmethod
+    def resumable(cls, session_id: str | None) -> str | None:
+        """A session id the app couldn't pass back to the agent later isn't kept (the next turn starts fresh)."""
+        return session_id if session_id and _SESSION_ID.fullmatch(session_id) else None
+
+
+# What people see of a turn (SSE `local_turn_updated`, a waiting run in a chat's run list)
+
+
+class LocalTurnView(ApiModel):
+    id: uuid.UUID
+    state: LocalTurnState
+    desktop_id: uuid.UUID | None
+    desktop_name: str
+    agent: str
+    agent_name: str
+    model: str
+    detail: str | None
+    started_at: datetime | None  # Built: when its desktop took it (null while queued)

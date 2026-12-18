@@ -1,11 +1,13 @@
 """A run as a LangGraph graph (agents-and-plugins.md §4, handoffs ADR 0014):
 
-    load_context → recall → call_model ─┬─ no tool calls ─→ save_reply → remember
-                                        └─ tool calls ─→ prepare_call ─┬─ team.handoff ─→ hand_off ─┐
-                                                                       ├─ auto ──→ execute_tool ────┤
-                                                                       ├─ ask ───→ approval_gate ───┤
-                                                                       └─ deny ─────────────────────┤
-                                                      finish_call ←─────────────────────────────────┘
+    load_context → recall ─┬─ (a local agent) desktop_turn ─┬─ it answered ─→ save_reply
+                           │                                └─ no desktop could ─→ call_model (the backup)
+                           └─ call_model ─┬─ no tool calls ─→ save_reply → remember
+                                          └─ tool calls ─→ prepare_call ─┬─ team.handoff ─→ hand_off ─┐
+                                                                         ├─ auto ──→ execute_tool ────┤
+                                                                         ├─ ask ───→ approval_gate ───┤
+                                                                         └─ deny ─────────────────────┤
+                                                        finish_call ←─────────────────────────────────┘
                      (calls left) → prepare_call
                      (none left, tasks handed off) → save_progress → wait_for_tasks → call_model
                      (none left) → call_model
@@ -16,7 +18,9 @@ run paused in `wait_for_tasks` (an `interrupt`, like `approval_gate`) until ever
 then the model reads their results and goes on, writing a new message. The checkpointer saves the state after
 every node, keyed by the run id. Each node is safe to run twice (§4.1): when a paused run
 resumes, `approval_gate` starts again from its first line, which is why it does nothing but
-pause. Side effects happen only in `execute_tool`, after the decision is saved.
+pause. Side effects happen only in `execute_tool`, after the decision is saved. A bot that works through a
+local agent (ADR 0033) has its step done on the requester's computer: `desktop_turn` pauses the run until
+the desktop ends the turn, like `approval_gate` does for a person.
 """
 
 from typing import Any
@@ -28,10 +32,20 @@ from langgraph.graph.state import CompiledStateGraph
 from src.runtime.graph.context import load_context, recall
 from src.runtime.graph.core_tools import find_tools, read_skill, update_plan
 from src.runtime.graph.deps import RunDeps
+from src.runtime.graph.desktop_turn import desktop_turn
 from src.runtime.graph.handoffs import hand_off, save_progress, wait_for_tasks
 from src.runtime.graph.model_step import call_model
 from src.runtime.graph.reply import remember, save_reply
-from src.runtime.graph.routing import after_call, after_gate, after_model, after_prepare, after_reads, after_recheck
+from src.runtime.graph.routing import (
+    after_call,
+    after_desktop_turn,
+    after_gate,
+    after_model,
+    after_prepare,
+    after_reads,
+    after_recall,
+    after_recheck,
+)
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_calls import approval_gate, execute_tool, finish_call, prepare_call, recheck_call, run_reads
 
@@ -56,9 +70,11 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("read_skill", read_skill)  # skills (ADR 0025)
     graph.add_node("update_plan", update_plan)  # visible plans
     graph.add_node("run_reads", run_reads)  # reads asked for together run at the same time
+    graph.add_node("desktop_turn", desktop_turn)  # local agents (ADR 0033)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
-    graph.add_edge("recall", "call_model")
+    graph.add_conditional_edges("recall", after_recall)
+    graph.add_conditional_edges("desktop_turn", after_desktop_turn)
     graph.add_conditional_edges("call_model", after_model)
     graph.add_conditional_edges("prepare_call", after_prepare)
     graph.add_conditional_edges("approval_gate", after_gate)

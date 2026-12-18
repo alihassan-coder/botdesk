@@ -36,6 +36,7 @@ from src.model_providers import (
     spec_for,
 )
 from src.models import ProviderCredential
+from src.models.desktop import is_local_agent_model, parse_local_agent_model
 from src.schemas.provider import ProviderKeyIn, ProviderOut
 
 UNKNOWN_PROVIDER = "We don't support that provider."
@@ -276,6 +277,13 @@ async def require_usable_model(
     by the own key of `member_id`, whoever picks the model).
     The model itself isn't checked against the live list: lists change, and the run says so if it's gone."""
     if not model_id:
+        return
+    if is_local_agent_model(model_id):
+        # A local agent runs on the requester's own desktop (ADR 0033): any of the known ones may be chosen,
+        # whatever the desktops say today (someone may choose it before linking; other members may have it).
+        if parse_local_agent_model(model_id) is None:
+            agent = model_id.partition(":")[2].partition("/")[0]
+            raise BadRequest(f'"{agent}" isn\'t a local agent we know.')
         return
     provider_id = model_id.partition(":")[0]
     try:

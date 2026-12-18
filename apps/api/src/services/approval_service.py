@@ -2,8 +2,10 @@
 
 Who may see and decide: members of the organization who are in the approval's chat, the same
 people who can see the run (a DM stays private to its member). A call through a member's own
-connection is decided only by that member (slice 5.2): anyone else gets 403. Deciding is one conditional
-UPDATE on `status = 'pending'`; whoever doesn't win gets 409. Callers own the transaction.
+connection is decided only by that member (slice 5.2): anyone else gets 403, and so is a local agent's
+question (ADR 0033), which only the member whose computer it runs on decides, and only by approving or
+denying it. Deciding is one conditional UPDATE on `status = 'pending'`; whoever doesn't win gets 409.
+Callers own the transaction.
 """
 
 import uuid
@@ -18,12 +20,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
-from src.models import Approval, Bot, Connection, Membership, Run, ThreadParticipant, ToolExecution, User
+from src.models import (
+    Approval,
+    Bot,
+    Connection,
+    Desktop,
+    LocalTurn,
+    Membership,
+    Run,
+    ThreadParticipant,
+    ToolExecution,
+    User,
+)
 from src.models.approval import ApprovalStatus
+from src.models.desktop import LOCAL_AGENTS
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
-from src.schemas.approval import AlwaysAllowOffer, ApprovalOut, Decider, PreviewLine, RememberIn
+from src.schemas.approval import AlwaysAllowOffer, ApprovalDesktop, ApprovalOut, Decider, PreviewLine, RememberIn
 from src.services import approval_rule_service
 from src.services.tool_execution_service import args_hash
 
@@ -34,6 +48,8 @@ NOT_FOUND = "This approval doesn't exist."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
 NOT_YOUR_REQUEST = "Only the person who asked the Manager can decide what it does for them."
 TOOL_GONE = "This tool isn't available any more."
+LOCAL_ONLY_YES_OR_NO = "Questions from a local agent can only be approved or denied."
+NOT_YOUR_COMPUTER = "Only the member whose computer this runs on can decide it."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 # What the paused run is told when it carries on (the model reads these).
 DENIED_MESSAGE = "A person denied this action, so it wasn't done. Don't try it again without asking."
@@ -45,26 +61,41 @@ EXPIRE_BATCH = 100  # approvals the expiry job handles per tick
 class ApprovalView:
     approval: Approval
     decider: Decider | None
+    desktop: ApprovalDesktop | None = None  # a local agent's question: the computer it runs on
 
 
-def _visible_to(org_id: uuid.UUID, user_id: uuid.UUID) -> Select[Approval, uuid.UUID, str]:
+def _with_decider_and_desktop() -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str]:
+    """Approvals with who decided them and, for a local agent's question, its turn's desktop and agent."""
+    return (
+        select(Approval, User.id, User.name, LocalTurn.desktop_id, Desktop.name, LocalTurn.agent)
+        .outerjoin(User, User.id == Approval.decided_by)
+        .outerjoin(LocalTurn, LocalTurn.id == Approval.local_turn_id)
+        .outerjoin(Desktop, Desktop.id == LocalTurn.desktop_id)
+    )
+
+
+def _visible_to(org_id: uuid.UUID, user_id: uuid.UUID) -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str]:
     """Approvals in this organization, in chats this person is in, with who decided them (one query)."""
     in_chat = exists().where(
         ThreadParticipant.thread_id == Approval.thread_id,
         ThreadParticipant.participant_type == "user",
         ThreadParticipant.participant_id == user_id,
     )
-    return (
-        select(Approval, User.id, User.name)
-        .outerjoin(User, User.id == Approval.decided_by)
-        .where(Approval.org_id == org_id, in_chat)
-    )
+    return _with_decider_and_desktop().where(Approval.org_id == org_id, in_chat)
 
 
 def _view(row: Any) -> ApprovalView:
-    approval, decider_id, decider_name = row
+    approval, decider_id, decider_name, desktop_id, desktop_name, agent = row
     decider = Decider(id=decider_id, name=decider_name) if decider_id else None
-    return ApprovalView(approval=approval, decider=decider)
+    desktop = None
+    if approval.local_turn_id is not None:
+        desktop = ApprovalDesktop(
+            id=desktop_id,
+            name=desktop_name or "A computer that was unlinked",
+            agent=agent or "",
+            agent_name=LOCAL_AGENTS.get(agent or "", agent or "A local agent"),
+        )
+    return ApprovalView(approval=approval, decider=decider, desktop=desktop)
 
 
 async def list_approvals(
@@ -110,8 +141,7 @@ async def get_approval(
 async def view_by_id(db: AsyncSession, approval_id: uuid.UUID) -> ApprovalView:
     """For the run itself (no person asking): the approval and who decided it."""
     query = (
-        select(Approval, User.id, User.name)
-        .outerjoin(User, User.id == Approval.decided_by)
+        _with_decider_and_desktop()
         .where(Approval.id == approval_id)
         .execution_options(populate_existing=True)  # just updated: read the new values
     )
@@ -160,6 +190,8 @@ async def decide(
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     await require_may_decide(db, approval.connection_id, user.id)
     await _require_asker_for_platform(db, approval, registry, user.id)
+    if approval.local_turn_id is not None:
+        await _require_local_yes_or_no(db, approval, user.id, edited=edited_args is not None, remember=remember)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
@@ -208,6 +240,18 @@ async def _require_asker_for_platform(
     asker = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
     if asker != user_id:
         raise Forbidden(NOT_YOUR_REQUEST)
+
+
+async def _require_local_yes_or_no(
+    db: AsyncSession, approval: Approval, user_id: uuid.UUID, *, edited: bool, remember: RememberIn | None
+) -> None:
+    """A local agent's question (ADR 0033) acts on one member's computer: only they decide it, and only
+    yes or no (its arguments are the agent's own, and no rule can cover what an agent may do there)."""
+    owner = await db.scalar(select(LocalTurn.requester_id).where(LocalTurn.id == approval.local_turn_id))
+    if owner != user_id:
+        raise Forbidden(NOT_YOUR_COMPUTER)
+    if edited or remember is not None:
+        raise BadRequest(LOCAL_ONLY_YES_OR_NO)
 
 
 async def require_may_decide(db: AsyncSession, connection_id: uuid.UUID | None, user_id: uuid.UUID) -> None:
@@ -421,7 +465,8 @@ def _preview(args: dict[str, Any]) -> list[PreviewLine]:
 
 def approval_out(view: ApprovalView, registry: ToolRegistry) -> ApprovalOut:
     approval = view.approval
-    tool = registry.get(approval.tool_name)
+    # A local agent's tools are its own, never BotDesk's (a plugin can't lend them a schema or a rule).
+    tool = registry.get(approval.tool_name) if approval.local_turn_id is None else None
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,
@@ -446,6 +491,7 @@ def approval_out(view: ApprovalView, registry: ToolRegistry) -> ApprovalOut:
         decided_at=approval.decided_at,
         decided_by=view.decider,
         always_allow=_always_allow(tool, approval.final_args or approval.args),
+        desktop=view.desktop,
     )
 
 
@@ -459,3 +505,11 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
 def approval_json(view: ApprovalView, registry: ToolRegistry) -> dict[str, Any]:
     """The approval as it goes into a run event."""
     return approval_out(view, registry).model_dump(mode="json", by_alias=True)
+
+
+_NO_TOOLS = ToolRegistry()
+
+
+def local_approval_json(view: ApprovalView) -> dict[str, Any]:
+    """A local agent's question as it goes into a run event: no registry needed (none of its tools are ours)."""
+    return approval_json(view, _NO_TOOLS)

@@ -25,8 +25,11 @@ export interface AgentEnv {
 export interface TurnIO {
   /** Reply text, a step, or a status line; the runner batches them for the server. */
   emit(event: TurnEvent): void;
-  /** The server's decision (its policy, or a person). A stopped turn answers deny. */
-  askPermission(ask: PermissionAsk): Promise<PermissionDecision>;
+  /**
+   * The server's decision (its policy, or a person). A stopped turn answers deny, and so does a
+   * question withdrawn through `withdrawn` (the agent stopped waiting for it).
+   */
+  askPermission(ask: PermissionAsk, withdrawn?: AbortSignal): Promise<PermissionDecision>;
   /** Stopped by the server, unlinked, quitting or out of time. */
   signal: AbortSignal;
 }

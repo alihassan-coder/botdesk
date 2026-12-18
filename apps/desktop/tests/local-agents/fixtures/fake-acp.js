@@ -18,7 +18,7 @@ if (!(args[0] === "acp" || (args[0] === "--acp" && args[1] === "--stdio"))) {
   process.stderr.write(`fake-acp: unexpected ${args.join(" ")}\n`);
   process.exit(64);
 }
-record({ started: args, cwd: process.cwd(), opencodeConfig: env.OPENCODE_CONFIG_CONTENT ?? null });
+record({ started: args, cwd: process.cwd(), opencodeConfig: env.OPENCODE_CONFIG_CONTENT ?? null, opencodeProjectConfigOff: env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null });
 
 let nextId = 1000;
 const waiting = new Map();

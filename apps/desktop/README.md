@@ -19,6 +19,12 @@ A bot can use a **Local agent**: an AI tool installed on your computer, signed i
 - **Which tools:** the app looks for `claude`, `codex`, `opencode`, `agy` and `copilot` where a terminal would, checks each one's version and sign-in, and reports them with their models. It checks again every 10 minutes while linked, and when you ask. It never reads the tools' own credential files. VS Code's `copilot` shim is skipped.
 - **Where they work:** in a folder per bot inside `~/BotDesk` (you can choose another folder).
 - **Asking first:** the tools run in their asking mode. Each risky step (a command, an edit, a fetch) becomes an approval in the thread, and the tool waits for your answer. A bot set to Read only runs Claude Code in plan mode and Codex in its read-only sandbox.
+- **No way around the questions through config files:** a tool's own settings could allow steps without asking, and an agent could write such a file into its folder for its next turn.
+  - Claude Code runs without user, project and local settings files (`--setting-sources ""`), so their allow rules and hooks don't apply. Your organization's managed settings still do. Sign-in isn't a setting and keeps working, but `env` or `apiKeyHelper` set in your `settings.json` isn't used for BotDesk's turns.
+  - OpenCode gets BotDesk's permissions as inline config, which outranks config files, and reads no project config (`OPENCODE_DISABLE_PROJECT_CONFIG=1`): an agent's own permissions in a project `opencode.json` would outrank the inline ones. Your global OpenCode config still applies.
+  - Codex gets its approval policy and sandbox with each turn, which outrank its config files.
+  - Any question that touches an AI tool's settings or git's files is asked as the riskiest kind (`other`), whatever the agent called it: `.claude/`, `.claude.json`, `.mcp.json`, `.codex/`, `opencode.json(c)`, `.opencode/`, `~/.config/opencode/`, `.gemini/`, `.copilot/`, `.github/copilot-*`, `.vscode/`, `.git/`, `.agent(s)/`. `CLAUDE.md` and `AGENTS.md` are plain instructions and aren't on the list.
+  - Not covered: rules you've set in a tool's own home folder (such as Codex's `~/.codex/rules`, or Copilot CLI's and Antigravity's own settings) still apply. A command whose text doesn't name such a file (a script that writes one) isn't recognised, though running it is a question of its own.
 - **Limits:** two turns at a time; each turn stops at the bot's time limit. Quitting the app stops running turns (they finish as "the app was closed") and every tool process.
 
 ### Trying local agents while developing

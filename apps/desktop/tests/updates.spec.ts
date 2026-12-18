@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   FakeUpdater,
   initialUpdateState,
+  installOrUndo,
   menuCheckMessage,
   nextUpdateState,
   releaseNotesText,
@@ -169,4 +170,50 @@ test("the fake update: available, downloading with rising percent, then ready wi
   await expect.poll(() => events.filter((e) => e.type === "update-downloaded").length).toBe(2);
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(events.filter((e) => e.type === "checking-for-update")).toHaveLength(2);
+});
+
+test.describe("installing: the app gets ready to quit, and is put back if the installer doesn't take over", () => {
+  function steps(fields: { start?: () => void; quitBegins?: boolean }) {
+    const log: string[] = [];
+    return {
+      log,
+      steps: {
+        prepare: async () => void log.push("prepare"),
+        start: () => {
+          log.push("start");
+          fields.start?.();
+        },
+        quitBegins: async (waitMs: number) => {
+          log.push(`wait ${waitMs}`);
+          return fields.quitBegins ?? true;
+        },
+        undo: () => void log.push("undo"),
+      },
+    };
+  }
+
+  test("the quit begins: nothing is undone", async () => {
+    const { log, steps: s } = steps({});
+    await installOrUndo(s, 50);
+    expect(log).toEqual(["prepare", "wait 50", "start"]);
+  });
+
+  test("the quit never begins: undone, and the page hears why", async () => {
+    const { log, steps: s } = steps({ quitBegins: false });
+    await expect(installOrUndo(s, 50)).rejects.toThrow("The update couldn't be installed now. BotDesk will try again the next time it quits.");
+    expect(log).toEqual(["prepare", "wait 50", "start", "undo"]);
+  });
+
+  test("starting the installer throws: undone", async () => {
+    const { log, steps: s } = steps({ start: () => { throw new Error("EACCES C:\\x"); }, quitBegins: false });
+    await expect(installOrUndo(s, 50)).rejects.toThrow("The update couldn't be installed now.");
+    expect(log).toEqual(["prepare", "wait 50", "start", "undo"]);
+  });
+
+  test("Updates.install passes the failure on", async () => {
+    const updates = new Updates({ currentVersion: "0.2.0", supported: true, updater: { check: async () => undefined, install: () => Promise.reject(new Error("The update couldn't be installed now.")) }, now: () => NOW });
+    updates.handle({ type: "update-downloaded", info });
+    await expect(updates.install()).rejects.toThrow("The update couldn't be installed now.");
+    expect(updates.state().status).toBe("ready");
+  });
 });

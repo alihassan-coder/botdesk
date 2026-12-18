@@ -93,9 +93,15 @@ function start(): void {
       quitting = true;
       await stopLocalAgents();
     },
+    undoInstall: () => {
+      quitting = false;
+      agentsStopped = false;
+      stoppingAgents = null;
+      localAgents?.resume();
+    },
   });
   listenToBridge({ window: () => mainWindow, serverOrigin: () => serverOrigin, notify: showNotice, setWaitingCount, localAgents, updates });
-  localAgents.start();
+  void localAgents.start();
   setAppMenu({ quit, checkForUpdates: () => void checkFromMenu(updates, () => mainWindow) });
   tray = createTray(assets, {
     open: () => showMainWindow(),

@@ -6,7 +6,7 @@
  */
 import { app, dialog, Notification, type BrowserWindow, type MessageBoxOptions } from "electron";
 import { autoUpdater } from "electron-updater";
-import { FakeUpdater, menuCheckMessage, Updates, type UpdateEvent, type Updater } from "./updates";
+import { FakeUpdater, installOrUndo, menuCheckMessage, Updates, type UpdateEvent, type Updater } from "./updates";
 
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
@@ -16,9 +16,11 @@ export interface AutoUpdateOptions {
   icon: string;
   /** Lets the app quit for the installer: ends local turns first, and stops hiding to the tray. */
   beforeInstall: () => Promise<void>;
+  /** The installer didn't take over: hide to the tray again, and take local turns again. */
+  undoInstall: () => void;
 }
 
-export function startUpdates({ window, showWindow, icon, beforeInstall }: AutoUpdateOptions): Updates {
+export function startUpdates({ window, showWindow, icon, beforeInstall, undoInstall }: AutoUpdateOptions): Updates {
   const currentVersion = app.getVersion();
   const fake = !app.isPackaged && process.env.BOTDESK_FAKE_UPDATE === "1";
   let updates: Updates | null = null;
@@ -28,7 +30,7 @@ export function startUpdates({ window, showWindow, icon, beforeInstall }: AutoUp
   if (fake) {
     updater = new FakeUpdater(currentVersion, send);
   } else if (app.isPackaged) {
-    updater = electronUpdater(send, beforeInstall);
+    updater = electronUpdater(send, beforeInstall, undoInstall);
   } else {
     updater = { check: async () => undefined, install: () => undefined };
   }
@@ -80,7 +82,7 @@ export async function checkFromMenu(updates: Updates, window: () => BrowserWindo
 }
 
 /** electron-updater, its events in Updates' shape. Downloads by itself; installs on quit too. */
-function electronUpdater(send: (event: UpdateEvent) => void, beforeInstall: () => Promise<void>): Updater {
+function electronUpdater(send: (event: UpdateEvent) => void, beforeInstall: () => Promise<void>, undoInstall: () => void): Updater {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on("checking-for-update", () => send({ type: "checking-for-update" }));
@@ -95,9 +97,24 @@ function electronUpdater(send: (event: UpdateEvent) => void, beforeInstall: () =
   });
   return {
     check: () => autoUpdater.checkForUpdates(),
-    async install() {
-      await beforeInstall();
-      autoUpdater.quitAndInstall();
-    },
+    install: () =>
+      installOrUndo({
+        prepare: beforeInstall,
+        // It reports its own failures as "error" events and doesn't quit; the wait below notices.
+        start: () => autoUpdater.quitAndInstall(),
+        quitBegins: (waitMs) =>
+          new Promise<boolean>((resolve) => {
+            const began = () => {
+              clearTimeout(timer);
+              resolve(true);
+            };
+            const timer = setTimeout(() => {
+              app.removeListener("before-quit", began);
+              resolve(false);
+            }, waitMs);
+            app.once("before-quit", began);
+          }),
+        undo: undoInstall,
+      }),
   };
 }

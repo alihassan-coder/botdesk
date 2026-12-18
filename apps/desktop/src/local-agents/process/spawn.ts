@@ -78,12 +78,15 @@ export interface RunningProcess {
 
 const STOP_GRACE_MS = 2_000;
 const STOP_WAIT_MS = 5_000;
+/** After a program ends, how long its output may keep flowing before a child it left is taken to be holding the pipes. */
+const PIPE_GRACE_MS = 1_000;
 
 /** Starts a program with pipes for stdin, stdout and stderr. Throws only UnsafeArgumentError. */
 export function startProcess(request: SpawnRequest, platform: NodeJS.Platform = process.platform): RunningProcess {
   const plan = planLaunch(request, platform);
   const env = Object.fromEntries(Object.entries(request.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   let child: ChildProcess;
+  const startedAt = Date.now();
   try {
     child = spawn(plan.file, plan.args, {
       cwd: request.cwd,
@@ -100,11 +103,26 @@ export function startProcess(request: SpawnRequest, platform: NodeJS.Platform = 
     return notStarted(error instanceof Error ? error.message : String(error));
   }
   let done = false;
+  let pipesClosed = false;
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  void closed.then(() => (pipesClosed = true));
   const exited = new Promise<Exit>((resolve) => {
     child.once("error", (error) => {
       if (child.pid === undefined) resolve({ code: null, signal: null, error: error.message });
     });
-    child.once("close", (code, signal) => resolve({ code, signal }));
+    // The program has ended. Its last output may still be in the pipes, but a background child it left
+    // can hold them open for ever: after a moment, stop listening and stop what it left behind.
+    child.once("exit", (code, signal) => {
+      const endedAt = Date.now();
+      void (async () => {
+        await Promise.race([closed, delay(PIPE_GRACE_MS)]);
+        if (!pipesClosed && child.pid !== undefined) {
+          for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy();
+          await stopLeftovers(child.pid, platform, { startedAt, endedAt });
+        }
+        resolve({ code, signal });
+      })();
+    });
   }).then((exit) => {
     done = true;
     return exit;
@@ -154,6 +172,58 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
       // already gone
     }
   }
+}
+
+/**
+ * What an ended program left running. Elsewhere: its process group, which outlives the program (never
+ * its bare pid, which may belong to someone else by now). On Windows: its descendants started while it
+ * ran, found by parent id through processes still running; one whose launcher has ended too can't be
+ * linked to it any more, and is left alone.
+ */
+async function stopLeftovers(pid: number, platform: NodeJS.Platform, window: { startedAt: number; endedAt: number }): Promise<void> {
+  if (platform === "win32") return stopWindowsLeftovers(pid, window);
+  const groupAlive = () => {
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, name);
+    } catch {
+      // the group has ended
+    }
+  };
+  if (!groupAlive()) return;
+  signal("SIGTERM");
+  for (let waited = 0; waited < STOP_GRACE_MS && groupAlive(); waited += 100) await delay(100);
+  if (groupAlive()) signal("SIGKILL");
+}
+
+function stopWindowsLeftovers(pid: number, { startedAt, endedAt }: { startedAt: number; endedAt: number }): Promise<void> {
+  // Only numbers go into the script. A child of the ended program must have started before it ended; a
+  // deeper one after its (running) parent started, so a reused process id can't pull in strangers.
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$root = [uint32]${Math.trunc(pid)}`,
+    `$since = [DateTimeOffset]::FromUnixTimeMilliseconds(${Math.trunc(startedAt - 1_000)}).LocalDateTime`,
+    `$until = [DateTimeOffset]::FromUnixTimeMilliseconds(${Math.trunc(endedAt + 1_000)}).LocalDateTime`,
+    "$all = @(Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $since })",
+    "$found = @{}; $found[$root] = $until",
+    "do { $grew = $false; foreach ($p in $all) {",
+    "  if ($found.ContainsKey($p.ProcessId) -or -not $found.ContainsKey($p.ParentProcessId)) { continue }",
+    "  if ($p.ParentProcessId -eq $root) { $ok = $p.CreationDate -le $until } else { $ok = $p.CreationDate -ge $found[$p.ParentProcessId] }",
+    "  if ($ok) { $found[$p.ProcessId] = $p.CreationDate; $grew = $true }",
+    "} } while ($grew)",
+    "foreach ($id in @($found.Keys)) { if ($id -ne $root) { Stop-Process -Id $id -Force } }",
+  ].join("\n");
+  const powershell = win32.join(defaultSystemRoot(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return new Promise((resolve) => {
+    execFile(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { windowsHide: true, timeout: 15_000 }, () => resolve());
+  });
 }
 
 function killWindowsTree(pid: number): Promise<void> {

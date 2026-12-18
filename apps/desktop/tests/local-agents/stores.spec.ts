@@ -5,17 +5,22 @@ import { join } from "node:path";
 import { LinkStore, type SecretBox } from "../../src/local-agents/link-store";
 import { FolderSettings } from "../../src/local-agents/settings-store";
 
-/** A stand-in for safeStorage: reversible, and obviously not plain text. */
-function fakeBox(available = true): SecretBox {
-  return {
-    isAvailable: () => available,
-    encrypt: (text) => Buffer.from(`sealed:${Buffer.from(text).toString("hex")}`),
-    decrypt: (data) => {
+/** A stand-in for safeStorage: reversible, and obviously not plain text. `rotated`: its key changed since. */
+function fakeBox(available = true, rotated = false): SecretBox & { encrypted: number } {
+  const box = {
+    encrypted: 0,
+    isAvailable: async () => available,
+    encrypt: async (text: string) => {
+      box.encrypted++;
+      return Buffer.from(`sealed:${Buffer.from(text).toString("hex")}`);
+    },
+    decrypt: async (data: Buffer) => {
       const text = data.toString();
       if (!text.startsWith("sealed:")) throw new Error("not ours");
-      return Buffer.from(text.slice(7), "hex").toString();
+      return { text: Buffer.from(text.slice(7), "hex").toString(), reEncrypt: rotated };
     },
   };
+  return box;
 }
 
 const link = { desktopId: "8f0c1d7a-4b7e-4c55-9d62-0e3c2a1b9f10", token: "bdd_" + "T".repeat(43), apiOrigin: "https://botdesk.example.com" };
@@ -26,39 +31,47 @@ test.beforeEach(() => {
 test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test.describe("the link store", () => {
-  test("keeps the link encrypted on disk, and reads it back in a new store", () => {
+  test("keeps the link encrypted on disk, and reads it back in a new store", async () => {
     const file = join(dir, "local-agents-link.json");
-    expect(new LinkStore(file, fakeBox()).save(link)).toEqual({ persisted: true });
+    expect(await new LinkStore(file, fakeBox()).save(link)).toEqual({ persisted: true });
     expect(readFileSync(file, "utf8")).not.toContain(link.token);
     const again = new LinkStore(file, fakeBox());
+    expect(await again.load()).toEqual(link);
     expect(again.secure).toBe(true);
-    expect(again.load()).toEqual(link);
   });
 
-  test("without secure storage the link lives in memory only", () => {
+  test("a link sealed with an older key is sealed again with the new one", async () => {
+    const file = join(dir, "local-agents-link.json");
+    await new LinkStore(file, fakeBox()).save(link);
+    const box = fakeBox(true, true);
+    expect(await new LinkStore(file, box).load()).toEqual(link);
+    expect(box.encrypted).toBe(1);
+  });
+
+  test("without secure storage the link lives in memory only", async () => {
     const file = join(dir, "local-agents-link.json");
     const store = new LinkStore(file, fakeBox(false));
-    expect(store.save(link)).toEqual({ persisted: false });
+    expect(await store.save(link)).toEqual({ persisted: false });
     expect(store.secure).toBe(false);
-    expect(store.load()).toEqual(link);
+    expect(await store.load()).toEqual(link);
     expect(existsSync(file)).toBe(false);
-    expect(new LinkStore(file, fakeBox(false)).load()).toBeNull();
+    expect(await new LinkStore(file, fakeBox(false)).load()).toBeNull();
   });
 
-  test("a damaged or foreign file means no link", () => {
+  test("a damaged or foreign file means no link", async () => {
     const file = join(dir, "local-agents-link.json");
     writeFileSync(file, "{not json");
-    expect(new LinkStore(file, fakeBox()).load()).toBeNull();
+    expect(await new LinkStore(file, fakeBox()).load()).toBeNull();
     writeFileSync(file, JSON.stringify({ format: 1, data: Buffer.from("someone else's").toString("base64") }));
-    expect(new LinkStore(file, fakeBox()).load()).toBeNull();
+    expect(await new LinkStore(file, fakeBox()).load()).toBeNull();
   });
 
-  test("clear forgets it, on disk too", () => {
+  test("clear forgets it, on disk too", async () => {
     const file = join(dir, "local-agents-link.json");
     const store = new LinkStore(file, fakeBox());
-    store.save(link);
+    await store.save(link);
     store.clear();
-    expect(store.load()).toBeNull();
+    expect(await store.load()).toBeNull();
     expect(existsSync(file)).toBe(false);
   });
 });

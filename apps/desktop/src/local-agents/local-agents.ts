@@ -6,7 +6,7 @@
 import { mkdir } from "node:fs/promises";
 import type { AgentAdapter, AgentEnv } from "./agents/adapter";
 import { parseLinkInput } from "./checks";
-import { detectAgents } from "./detection";
+import { detectAgents, settleChecks } from "./detection";
 import type { LinkStore } from "./link-store";
 import { Runner, type RunnerTiming } from "./runner";
 import { createDesktopApi, DesktopApiError, NetworkError, type Fetch } from "./server-api";
@@ -44,6 +44,8 @@ export class LocalAgents {
   private link: Link | null = null;
   private runner: Runner | null = null;
   private agents: DetectedAgent[] = [];
+  /** Ready agents whose last re-check failed, kept ready this once. */
+  private excused = new Set<AgentId>();
   private detected = false;
   private detecting: Promise<DetectedAgent[]> | null = null;
   /** The server refused the token: the link was forgotten. */
@@ -54,8 +56,11 @@ export class LocalAgents {
   constructor(private readonly options: LocalAgentsOptions) {}
 
   /** Picks up a saved link: checks the tools, then starts taking turns. */
-  start(): void {
-    this.link = this.options.links.load();
+  async start(): Promise<void> {
+    const saved = await this.options.links.load();
+    if (this.link) return; // linked from the page meanwhile
+    this.link = saved;
+    this.changed();
     if (this.link) this.whileLinked();
   }
 
@@ -94,10 +99,11 @@ export class LocalAgents {
         this.detecting = null;
       });
       this.changed();
-      const agents = await this.detecting;
-      this.agents = agents;
+      const settled = settleChecks(this.agents, await this.detecting, this.excused);
+      this.agents = settled.agents;
+      this.excused = settled.excused;
       this.detected = true;
-      this.runner?.report(agents);
+      this.runner?.report(this.agents);
       this.changed();
     } else {
       await this.detecting;
@@ -117,7 +123,7 @@ export class LocalAgents {
       throw new LinkError(error instanceof Error ? error.message : "Couldn't check the link.");
     }
     await this.stopRunner("unlinked");
-    this.options.links.save(parsed.link);
+    await this.options.links.save(parsed.link);
     this.link = parsed.link;
     this.refused = false;
     this.whileLinked();
@@ -149,6 +155,11 @@ export class LocalAgents {
   /** Something runs that quitting would cut off: a turn, or a tool being checked. */
   busy(): boolean {
     return (this.runner?.activeTurns().length ?? 0) > 0 || this.detecting !== null;
+  }
+
+  /** After a stop() that didn't end in quitting (an update that couldn't install): takes turns again. */
+  resume(): void {
+    if (this.link && !this.runner) this.whileLinked();
   }
 
   /** Quitting: running turns end as failed ("the app was closed"), and every child process ends. */

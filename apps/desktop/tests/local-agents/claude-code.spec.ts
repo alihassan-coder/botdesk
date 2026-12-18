@@ -77,6 +77,8 @@ test.describe("a Claude Code turn", () => {
     expect(seen.args.slice(seen.args.indexOf("--permission-mode"), seen.args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "default"]);
     expect(seen.args.slice(seen.args.indexOf("--permission-prompt-tool"), seen.args.indexOf("--permission-prompt-tool") + 2)).toEqual(["--permission-prompt-tool", "mcp__botdesk__permission"]);
     expect(seen.args).not.toContain("bypassPermissions");
+    // No user, project or local settings: allow rules and hooks written there can't skip BotDesk's questions.
+    expect(seen.args.slice(seen.args.indexOf("--setting-sources"), seen.args.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", ""]);
     expect(seen.cwd.toLowerCase()).toBe(folder.dir.toLowerCase());
     expect(seen.mcpConfig.mcpServers.botdesk.type).toBe("http");
     expect(seen.mcpConfig.mcpServers.botdesk.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/[A-Za-z0-9_-]{20,}$/);
@@ -90,6 +92,12 @@ test.describe("a Claude Code turn", () => {
     expect(args).not.toContain("--model");
     expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "plan"]);
     expect(args.slice(args.indexOf("--resume"), args.indexOf("--resume") + 2)).toEqual(["--resume", "sess-old"]);
+  });
+
+  test("the permission tool's timeout stays within a day, however long the turn says it is", async () => {
+    const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file });
+    await adapter.runTurn({ turn: localTurn({ maxSeconds: 1e12 }), folder: folder.dir, env }, fakeIO().io);
+    expect((record.lines()[0] as { mcpToolTimeout: string }).mcpToolTimeout).toBe("86400000");
   });
 
   test("a tool call asks BotDesk through the permission tool; allowed, it runs as a step", async () => {

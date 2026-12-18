@@ -17,8 +17,8 @@ export class FakeDesktopServer {
   readonly taken: string[] = [];
   readonly authHeaders: string[] = [];
   readonly urls: string[] = [];
-  /** Answers each permission call; by default "pending" twice, then allow. */
-  permission: (ask: PermissionAsk, call: number) => PermissionAnswer = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
+  /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
+  permission: (ask: PermissionAsk, call: number) => PermissionAnswer | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
   /** Turns whose next events call answers {stop: true}. */
   readonly stopping = new Set<string>();
   /** Turns that answer 409 (no longer working). */
@@ -82,13 +82,21 @@ export class FakeDesktopServer {
         this.failNext--;
         return json(503, { detail: "Busy" });
       }
+      let clientLeft = false;
       if (this.queue.length === 0 && wait > 0) await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, wait * 1000);
-        this.wakeups.push(() => {
+        const wake = () => {
           clearTimeout(timer);
           resolve();
+        };
+        this.wakeups.push(wake);
+        // A poll whose client has gone (a stopped runner) must not take a turn.
+        response.once("close", () => {
+          clientLeft = !response.writableEnded;
+          wake();
         });
       });
+      if (clientLeft) return;
       const turn = this.queue.shift();
       if (!turn) return json(204);
       this.taken.push(turn.id);
@@ -111,7 +119,8 @@ export class FakeDesktopServer {
     const asks = this.asks.get(id) ?? [];
     asks.push({ ask: body as PermissionAsk, wait });
     this.asks.set(id, asks);
-    return json(200, this.permission(body as PermissionAsk, asks.length));
+    const answer = this.permission(body as PermissionAsk, asks.length);
+    return "status" in answer ? json(answer.status, { detail: answer.detail }) : json(200, answer);
   }
 }
 

@@ -317,7 +317,10 @@ class AcpTurn {
     const known = this.calls.get(id);
     const kind = toolCall.kind !== undefined ? stepKind(toolCall.kind) : (known?.kind ?? "other");
     const title = cut(asString(toolCall.title) ?? known?.title ?? "Use a tool", 200);
-    const input = isRecord(toolCall.rawInput) ? toolCall.rawInput : (known?.input ?? {});
+    const rawInput = isRecord(toolCall.rawInput) ? toolCall.rawInput : (known?.input ?? {});
+    // The files it would touch, so BotDesk can tell when they're an AI tool's settings.
+    const locations = Array.isArray(toolCall.locations) ? toolCall.locations.flatMap((place) => (isRecord(place) && typeof place.path === "string" ? [place.path] : [])) : [];
+    const input = locations.length > 0 && rawInput.locations === undefined ? { ...rawInput, locations } : rawInput;
     // The same tool call asking again is a new question.
     const times = (this.asked.get(id) ?? 0) + 1;
     this.asked.set(id, times);

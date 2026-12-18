@@ -7,37 +7,43 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import type { Link } from "./types";
 
-/** Electron's safeStorage, narrowed to what the store needs. */
+/** Electron's safeStorage (its asynchronous calls), narrowed to what the store needs. */
 export interface SecretBox {
   /** True only for real OS-backed encryption (not Linux's "basic_text" fallback). */
-  isAvailable(): boolean;
-  encrypt(text: string): Buffer;
-  decrypt(data: Buffer): string;
+  isAvailable(): Promise<boolean>;
+  encrypt(text: string): Promise<Buffer>;
+  /** `reEncrypt`: the key changed since this was sealed; seal it again. */
+  decrypt(data: Buffer): Promise<{ text: string; reEncrypt: boolean }>;
 }
 
 const FORMAT = 1;
 
 export class LinkStore {
   private memory: Link | null = null;
+  private available = false;
 
   constructor(
     private readonly file: string,
     private readonly box: SecretBox,
   ) {}
 
-  /** Whether a saved link outlives the app. */
+  /** Whether a saved link outlives the app (known once the store has been read or written). */
   get secure(): boolean {
-    return this.box.isAvailable();
+    return this.available;
   }
 
-  load(): Link | null {
+  async load(): Promise<Link | null> {
+    this.available = await this.box.isAvailable().catch(() => false);
     if (this.memory) return this.memory;
-    if (!this.box.isAvailable()) return null;
+    if (!this.available) return null;
     try {
       const saved = JSON.parse(readFileSync(this.file, "utf8")) as { format?: unknown; data?: unknown };
       if (saved.format !== FORMAT || typeof saved.data !== "string") return null;
-      const link = parseLink(JSON.parse(this.box.decrypt(Buffer.from(saved.data, "base64"))));
+      const opened = await this.box.decrypt(Buffer.from(saved.data, "base64"));
+      const link = parseLink(JSON.parse(opened.text));
+      if (!link) return null;
       this.memory = link;
+      if (opened.reEncrypt) await this.save(link);
       return link;
     } catch {
       return null; // none yet, or unreadable (another user's keys, a damaged file): linking again fixes it
@@ -45,13 +51,15 @@ export class LinkStore {
   }
 
   /** Keeps the link; `persisted` says whether it was written to disk, encrypted. */
-  save(link: Link): { persisted: boolean } {
+  async save(link: Link): Promise<{ persisted: boolean }> {
     this.memory = link;
-    if (!this.box.isAvailable()) return { persisted: false };
+    this.available = await this.box.isAvailable().catch(() => false);
+    if (!this.available) return { persisted: false };
     try {
+      const sealed = await this.box.encrypt(JSON.stringify(link));
       mkdirSync(dirname(this.file), { recursive: true });
       const temp = `${this.file}.tmp`;
-      writeFileSync(temp, JSON.stringify({ format: FORMAT, data: this.box.encrypt(JSON.stringify(link)).toString("base64") }), { encoding: "utf8", mode: 0o600 });
+      writeFileSync(temp, JSON.stringify({ format: FORMAT, data: sealed.toString("base64") }), { encoding: "utf8", mode: 0o600 });
       renameSync(temp, this.file);
       return { persisted: true };
     } catch {

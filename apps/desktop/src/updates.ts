@@ -197,6 +197,37 @@ export class Updates {
   }
 }
 
+/** Installing in the installed app, step by step, so a failure can be undone. */
+export interface InstallSteps {
+  /** Gets the app ready to quit for the installer: ends local turns, stops hiding to the tray. */
+  prepare(): Promise<void>;
+  /** Starts the installer; the app should begin to quit right after. */
+  start(): void;
+  /** True once the app begins to quit; false if it hasn't within `waitMs`. */
+  quitBegins(waitMs: number): Promise<boolean>;
+  /** Puts back what `prepare` changed, so the app works on. */
+  undo(): void;
+}
+
+/** How long the installer gets to take over before the install counts as failed. */
+export const INSTALL_TAKEOVER_MS = 10_000;
+
+/** Installs, or puts the app back the way it was and says why (the downloaded update still installs on the next quit). */
+export async function installOrUndo(steps: InstallSteps, waitMs = INSTALL_TAKEOVER_MS): Promise<void> {
+  await steps.prepare();
+  const begins = steps.quitBegins(waitMs); // listening before starting: the quit can begin at once
+  let started = true;
+  try {
+    steps.start();
+  } catch (error) {
+    started = false;
+    console.warn("[botdesk] The update couldn't start installing:", error instanceof Error ? error.message : error);
+  }
+  if ((await begins) && started) return;
+  steps.undo();
+  throw new Error("The update couldn't be installed now. BotDesk will try again the next time it quits.");
+}
+
 export interface FakeTiming {
   stepMs: number;
   steps: number;

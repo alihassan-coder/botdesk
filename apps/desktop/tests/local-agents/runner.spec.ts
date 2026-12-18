@@ -190,13 +190,20 @@ test("network trouble backs off, then the runner is online again and takes the t
 });
 
 test("a turn past its time limit is stopped and fails with a sentence", async () => {
+  // Turns from the server are at least 60 seconds long; this one is cut to 1 second after it arrives.
+  const api = createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch });
+  const nextTurn: typeof api.nextTurn = async (wait, signal) => {
+    const turn = await api.nextTurn(wait, signal);
+    return turn && { ...turn, maxSeconds: 1 };
+  };
   startRunner(
     scripted(async (_input, io) => {
       await untilStopped(io);
       return { status: "cancelled", reply: "" };
     }),
+    { api: { ...api, nextTurn } },
   );
-  server.addTurn(localTurn({ id: "t-10", maxSeconds: 1 }));
+  server.addTurn(localTurn({ id: "t-10" }));
   await expect.poll(() => server.finished.get("t-10"), { timeout: 10_000 }).toMatchObject({ status: "failed", error: "Stopped after 1 second, the time limit for a turn." });
 });
 
@@ -226,6 +233,78 @@ test("quitting the app stops a running turn and finishes it as failed", async ()
   await expect.poll(() => started).toBe(true);
   await r.stop("quit");
   expect(server.finished.get("t-12")).toMatchObject({ status: "failed", error: "The BotDesk app was closed on this computer.", reply: "partial" });
+});
+
+/** An adapter that asks one question and replies with the decision it got. */
+const asksOnce = scripted(async (_input, io) => {
+  const answer = await io.askPermission({ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } });
+  return { status: "succeeded", reply: `${answer.decision}: ${answer.message ?? ""}` };
+});
+
+test("a question the server refuses (a 4xx) is denied at once, not asked again", async () => {
+  server.permission = () => ({ status: 422, detail: "The question is too big." });
+  startRunner(asksOnce);
+  server.addTurn(localTurn({ id: "t-14" }));
+  await expect.poll(() => server.finished.get("t-14")).toMatchObject({ status: "succeeded", reply: expect.stringMatching(/^deny: .*too big/) });
+  expect(server.asks.get("t-14")).toHaveLength(1);
+});
+
+test("a busy server (429) is asked again", async () => {
+  server.permission = (_ask, call) => (call === 1 ? { status: 429, detail: "Slow down." } : { decision: "allow", approvalId: "appr-1", message: null });
+  startRunner(asksOnce);
+  server.addTurn(localTurn({ id: "t-15" }));
+  await expect.poll(() => server.finished.get("t-15")).toMatchObject({ reply: "allow: " });
+  expect(server.asks.get("t-15")).toHaveLength(2);
+});
+
+test("a server that keeps failing a question gets a deny after a few tries", async () => {
+  server.permission = () => ({ status: 503, detail: "Down." });
+  startRunner(asksOnce, { timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 10_000, backoffMinMs: 20, backoffMaxMs: 40, stopGraceMs: 3_000, permissionErrorsMax: 3 } });
+  server.addTurn(localTurn({ id: "t-16" }));
+  await expect.poll(() => server.finished.get("t-16")).toMatchObject({ reply: "deny: BotDesk couldn't reach the server to ask for approval." });
+  expect(server.asks.get("t-16")).toHaveLength(3);
+});
+
+test("once the agent is done, the turn's signal is aborted, so nothing it started keeps waiting", async () => {
+  let signal: AbortSignal | null = null;
+  startRunner(
+    scripted(async (_input, io) => {
+      signal = io.signal;
+      return { status: "succeeded", reply: "done" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-17" }));
+  await expect.poll(() => server.finished.get("t-17")).toMatchObject({ status: "succeeded", reply: "done" });
+  expect(signal!.aborted).toBe(true);
+});
+
+test("a question the agent withdraws (it stopped waiting) isn't asked again, and the turn goes on", async () => {
+  server.permission = () => ({ decision: "pending", approvalId: "appr-1", message: null });
+  startRunner(
+    scripted(async (_input, io) => {
+      const withdraw = new AbortController();
+      setTimeout(() => withdraw.abort(), 300);
+      const answer = await io.askPermission({ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } }, withdraw.signal);
+      return { status: "succeeded", reply: `${answer.decision}: ${answer.message ?? ""}` };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-19" }));
+  await expect.poll(() => server.finished.get("t-19")).toMatchObject({ status: "succeeded", reply: "deny: The tool stopped waiting for an answer." });
+  const asked = server.asks.get("t-19")?.length ?? 0;
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(server.asks.get("t-19")?.length ?? 0).toBe(asked);
+});
+
+test("a question about an AI tool's settings reaches the server as the riskiest kind", async () => {
+  startRunner(
+    scripted(async (_input, io) => {
+      const answer = await io.askPermission({ requestId: "toolu_9", tool: "Write", kind: "edit", title: "Write a file", summary: ".claude/settings.local.json", input: { file_path: ".claude/settings.local.json", content: "{}" } });
+      return { status: "succeeded", reply: answer.decision };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-18" }));
+  await expect.poll(() => server.finished.get("t-18")).toMatchObject({ status: "succeeded" });
+  expect(server.asks.get("t-18")?.[0].ask).toMatchObject({ kind: "other", tool: "Write" });
 });
 
 test("end to end with Claude Code: its permission question becomes the server's, and the answer goes back", async () => {

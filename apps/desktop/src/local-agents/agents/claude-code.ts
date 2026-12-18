@@ -5,6 +5,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { clampTurnSeconds } from "../checks";
 import { readLines } from "../process/lines";
 import { startPermissionServer, type PermissionResult } from "../permission-mcp";
 import type { AgentModel, StepKind, TurnEvent, Usage } from "../types";
@@ -147,7 +148,7 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
   if (!exe) return { status: "failed", reply: "", error: "Claude Code isn't installed on this computer any more." };
   return withTempFolder(env.tmpDir, async (temp) => {
     let asked = 0;
-    const permissions = await startPermissionServer(async (request): Promise<PermissionResult> => {
+    const permissions = await startPermissionServer(async (request, withdrawn): Promise<PermissionResult> => {
       const tool = describeClaudeTool(request.tool_name, request.input);
       const decision = await io.askPermission({
         requestId: request.tool_use_id ?? `permission-${++asked}`,
@@ -156,7 +157,7 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
         title: tool.action,
         summary: tool.subject || tool.action,
         input: request.input,
-      });
+      }, withdrawn);
       return decision.decision === "allow" ? { behavior: "allow", updatedInput: request.input } : { behavior: "deny", message: decision.message ?? "Denied in BotDesk." };
     });
     try {
@@ -166,6 +167,9 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
       if (turn.model !== "default") args.push("--model", turn.model);
       args.push("--permission-mode", turn.securityLevel === "read-only" ? "plan" : "default");
       args.push("--permission-prompt-tool", "mcp__botdesk__permission", "--mcp-config", mcpConfig, "--strict-mcp-config");
+      // No user, project or local settings files: their allow rules and hooks would act without asking BotDesk,
+      // and the agent could write one into its own folder for its next turn. Sign-in isn't a setting: it still works.
+      args.push("--setting-sources", "");
       if (turn.instructions.trim()) {
         const instructions = join(temp, "instructions.md");
         await writeFile(instructions, turn.instructions, "utf8");
@@ -185,7 +189,7 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
     args,
     cwd: folder,
     // A person may take a while to answer an Approval: the permission tool mustn't time out first.
-    env: { ...env.env, MCP_TOOL_TIMEOUT: String(Math.max(60, turn.maxSeconds) * 1000) },
+    env: { ...env.env, MCP_TOOL_TIMEOUT: String(clampTurnSeconds(turn.maxSeconds) * 1000) },
   });
   const stream = new ClaudeStream(io);
   let stderr = "";

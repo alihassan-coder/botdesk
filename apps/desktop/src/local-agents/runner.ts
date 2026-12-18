@@ -4,10 +4,11 @@
  * relay its permission questions until the server decides, and finish it. Network errors back off
  * from 1 s to 30 s with jitter; a 401 means the link is gone.
  */
-import type { AgentAdapter, AgentEnv, TurnIO, TurnResult } from "./agents/adapter";
+import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import { checkTurnModel, isSessionId } from "./checks";
-import { cut, EventBatch } from "./event-batch";
+import { EventBatch } from "./event-batch";
 import { DesktopApiError, MalformedTurnError, type DesktopApi } from "./server-api";
+import { guardToolSettings } from "./tool-settings";
 import { isAgentId, type ActiveTurn, type AgentId, type DetectedAgent, type LocalTurn, type PermissionAsk, type PermissionDecision, type TurnFinish } from "./types";
 
 export interface RunnerTiming {
@@ -20,6 +21,8 @@ export interface RunnerTiming {
   backoffMaxMs: number;
   /** How long stop() waits for turns to finish cleanly. */
   stopGraceMs: number;
+  /** Failed calls for one permission question before it's denied. */
+  permissionErrorsMax: number;
 }
 
 export const RUNNER_TIMING: RunnerTiming = {
@@ -31,6 +34,7 @@ export const RUNNER_TIMING: RunnerTiming = {
   backoffMinMs: 1_000,
   backoffMaxMs: 30_000,
   stopGraceMs: 8_000,
+  permissionErrorsMax: 20,
 };
 
 export interface RunnerOptions {
@@ -222,7 +226,7 @@ export class Runner {
         const folder = await this.options.folderFor(turn.bot.handle);
         const io: TurnIO = {
           emit: (event) => batch.push(event),
-          askPermission: (ask) => this.relayPermission(turn.id, ask, running, batch),
+          askPermission: (ask, withdrawn) => this.relayPermission(turn.id, ask, running, batch, withdrawn),
           signal,
         };
         result = await adapter.runTurn({ turn, folder, env: this.options.env }, io);
@@ -235,6 +239,7 @@ export class Runner {
       result = { status: "failed", reply: "", error: `The app couldn't run this turn: ${error instanceof Error ? error.message : String(error)}` };
     } finally {
       clearTimeout(limit);
+      running.controller.abort(); // the agent is done: anything still waiting on this turn lets go
     }
     await batch.close();
     if (running.reason === "gone" || running.reason === "unlinked") return;
@@ -282,12 +287,15 @@ export class Runner {
    * Asks the server until it decides: it answers "pending" while a person hasn't, and each call
    * waits up to 25 s. A stopped turn answers deny at once.
    */
-  private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch): Promise<PermissionDecision> {
-    const signal = running.controller.signal;
-    const stopped: PermissionDecision = { decision: "deny", message: "The turn was stopped." };
+  private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal): Promise<PermissionDecision> {
+    // The turn stopping, or the agent no longer waiting for this question, both end the asking.
+    const signal = withdrawn ? AbortSignal.any([running.controller.signal, withdrawn]) : running.controller.signal;
+    const stopped = (): PermissionDecision =>
+      withdrawn?.aborted && !running.controller.signal.aborted ? { decision: "deny", message: "The tool stopped waiting for an answer." } : { decision: "deny", message: "The turn was stopped." };
     await batch.flush(); // the step shows in the chat before its question
-    const question = sanitizeAsk(ask);
+    const question = sanitizeAsk(guardToolSettings(ask));
     let backoff = this.timing.backoffMinMs;
+    let errors = 0;
     while (!signal.aborted) {
       const asked = Date.now();
       try {
@@ -306,11 +314,16 @@ export class Runner {
           this.stopTurn(running, "gone");
           break;
         }
+        // The server won't take this question (asking again wouldn't change that): the step doesn't run.
+        if (error instanceof DesktopApiError && error.status < 500 && error.status !== 408 && error.status !== 429) {
+          return { decision: "deny", message: cut(`BotDesk couldn't ask for approval: ${error.message}`, 500) };
+        }
+        if (++errors >= this.timing.permissionErrorsMax) return { decision: "deny", message: "BotDesk couldn't reach the server to ask for approval." };
         await sleep(this.jitter(backoff), signal);
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
       }
     }
-    return stopped;
+    return stopped();
   }
 }
 

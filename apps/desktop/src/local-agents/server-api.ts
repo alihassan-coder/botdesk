@@ -3,6 +3,7 @@
  * in from outside (Electron's net.fetch in the app, a fake server in tests). Every call has a time
  * limit, and the token goes only in the Authorization header, never in a URL or a log.
  */
+import { clampTurnSeconds } from "./checks";
 import type { DesktopOut, DetectedAgent, LocalTurn, Link, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "./types";
 
 export type Fetch = (input: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
@@ -147,7 +148,7 @@ export function parseLocalTurn(data: unknown): LocalTurn {
     prompt: text("prompt"),
     resumeSessionId: data.resumeSessionId === null || data.resumeSessionId === undefined ? null : text("resumeSessionId"),
     securityLevel: text("securityLevel"),
-    maxSeconds: typeof data.maxSeconds === "number" && data.maxSeconds > 0 ? data.maxSeconds : null,
+    maxSeconds: typeof data.maxSeconds === "number" && Number.isFinite(data.maxSeconds) && data.maxSeconds > 0 ? clampTurnSeconds(data.maxSeconds) : null,
     createdAt: text("createdAt") ?? "",
   };
   const required = [turn.runId, turn.orgId, turn.threadId, turn.bot, turn.agent, turn.model, turn.prompt, turn.securityLevel, turn.maxSeconds];

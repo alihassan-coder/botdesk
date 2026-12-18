@@ -61,3 +61,21 @@ test("a client that only takes JSON gets JSON; a stopped turn answers deny", asy
   const body = (await response.json()) as { result: { content: { text: string }[] } };
   expect(JSON.parse(body.result.content[0].text)).toEqual({ behavior: "deny", message: "The turn was stopped." });
 });
+
+test("a question whose caller hangs up is withdrawn", async () => {
+  let withdrawn: AbortSignal | null = null;
+  server = await startPermissionServer(
+    (_request, signal) =>
+      new Promise((resolve) => {
+        withdrawn = signal;
+        signal.addEventListener("abort", () => resolve({ behavior: "deny", message: "gone" }), { once: true });
+      }),
+  );
+  const controller = new AbortController();
+  const response = await fetch(server.url, { ...call("application/json, text/event-stream"), signal: controller.signal });
+  const reader = response.body!.getReader();
+  await reader.read(); // the first keep-alive: the question is waiting
+  expect(withdrawn!.aborted).toBe(false);
+  controller.abort();
+  await expect.poll(() => withdrawn!.aborted, { timeout: 5_000 }).toBe(true);
+});

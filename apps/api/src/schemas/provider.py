@@ -13,8 +13,8 @@ from src.schemas.common import ApiModel
 
 
 class ProviderOut(ApiModel):
-    id: str  # "anthropic" … or "custom-<uuid>"
-    kind: ProviderKind
+    id: str  # "anthropic" … or "custom-<uuid>", or "desktop" (the member's own local agents, ADR 0033)
+    kind: ProviderKind | Literal["desktop"]
     name: str  # the label, for a custom server
     hint: str
     connected: bool

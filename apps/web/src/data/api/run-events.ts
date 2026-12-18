@@ -1,6 +1,6 @@
-import type { Approval, Message, MessagePart, Thread, ToolCallPart } from "../types";
+import type { Approval, LocalTurn, Message, MessagePart, Thread, ToolCallPart } from "../types";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
-import { asUtc, toApproval, toMessage, toPart, toTaskChange, toThread } from "./map";
+import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
 import type { ApiRun, ApiRunEvent } from "./types";
 
 /**
@@ -31,6 +31,13 @@ import type { ApiRun, ApiRunEvent } from "./types";
  * another, and resumes (`run_resumed` with `after: "tasks"`) to write its final answer as a new
  * message. A card never moves backwards, and the newest state of every Task is remembered
  * (`taskChanges`), so a card that arrives after its update still shows it.
+ *
+ * Local agents (ADR 0033): a run whose model is a tool on a member's computer hands that desktop a
+ * local turn and waits (`waiting_desktop`). To people the bot is working, so its reply keeps
+ * streaming: words arrive as `message_delta`s from the desktop, steps as tool lines, and each
+ * `local_turn_updated` moves the turn's chip on (queued, working with its last status, ended). The
+ * tool's questions are approvals with `desktop` set: their cards show, but the run doesn't pause on
+ * them (the desktop waits for the answer, and no `run_resumed` follows).
  */
 
 /** A bot reply in progress. Known from the moment you send, so the Stop button can show. */
@@ -45,7 +52,9 @@ export interface ActiveRun {
    * Unset means running. A paused run waits for a decision, for a person to check on it, or for
    * the Tasks it handed off to end.
    */
-  status?: "running" | "waiting_approval" | "needs_attention" | "waiting_handoff";
+  status?: "running" | "waiting_approval" | "needs_attention" | "waiting_handoff" | "waiting_desktop";
+  /** A `waiting_desktop` run's turn on a member's computer, when known. */
+  localTurn?: LocalTurn;
   /** Why it needs attention. */
   error?: string;
   /** The Tasks a `waiting_handoff` run waits for, when the stream said (the active-runs list doesn't). */
@@ -170,8 +179,9 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
         type: "approval", approvalId: approval.id,
       });
       // Already decided (a late or replayed event): show the card, but the run isn't waiting on it.
+      // A local agent's question: the desktop waits for it, the run keeps waiting for the desktop.
       const stored = withCard.approvals.find((a) => a.id === approval.id);
-      if (stored?.status !== "pending") return withCard;
+      if (stored?.status !== "pending" || approval.desktop) return withCard;
       return pauseRun(withCard, event.runId, event.threadId, approval.botId, { status: "waiting_approval" });
     }
 
@@ -225,6 +235,20 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       return { ...chat, messages: chat.messages.map((m) => (m.id === messageId ? { ...m, readWhileWorking: true } : m)) };
     }
 
+    case "local_turn_updated": {
+      const runId = event.data.runId ?? event.runId;
+      if (!runId || hasEnded(chat, runId)) return chat;
+      // Already applied (a replay): the turn may have moved on since, so don't move it back.
+      if (run?.lastEventId !== undefined && event.id <= run.lastEventId) return chat;
+      const turn = toLocalTurn(event.data.turn, run?.localTurn, event.createdAt);
+      if (turn.state !== "queued" && turn.state !== "working") {
+        // Ended: the run carries on by itself (it saves the reply, or uses its backup), or its own event ends it.
+        if (!run) return chat;
+        return { ...chat, runs: upsertRun(chat.runs, { ...run, localTurn: undefined, status: run.status === "waiting_desktop" ? "running" : run.status }) };
+      }
+      return waitForDesktop(chat, runId, event.threadId, event.data.botId, turn, event.createdAt);
+    }
+
     case "thread_updated": {
       // A group's name or members changed. The count of what you haven't read is yours, so it stays.
       const changed = toThread(event.data.thread);
@@ -262,7 +286,8 @@ export function withWaitingApprovals(chat: ChatSlice, approvals: Approval[], act
     if (shown) continue;
     const event = { runId: approval.runId, threadId: approval.threadId, createdAt: approval.requestedAt };
     next = withRunCard(next, event, approval.botId, { type: "approval", approvalId: approval.id });
-    if (!active) next = pauseRun(next, approval.runId, approval.threadId, approval.botId, { status: "waiting_approval" });
+    // A local agent's question doesn't pause its run (see the top of this file).
+    if (!active && !approval.desktop) next = pauseRun(next, approval.runId, approval.threadId, approval.botId, { status: "waiting_approval" });
   }
   return next;
 }
@@ -301,6 +326,11 @@ export function withActiveRuns(
     // The stream already has this run, and it replays all the run's events (it follows from
     // `replayFrom`), so what it shows is at least as new as the list.
     if (!unfollowed && next.runs.find((r) => r.id === apiRun.id)?.lastEventId !== undefined) continue;
+    if (apiRun.status === "waiting_desktop") {
+      const turn = apiRun.localTurn ? toLocalTurn(apiRun.localTurn, undefined, apiRun.startedAt ?? apiRun.createdAt) : undefined;
+      next = waitForDesktop(next, apiRun.id, threadId, apiRun.botId, turn, apiRun.startedAt ?? apiRun.createdAt);
+      continue;
+    }
     if (apiRun.status === "waiting_approval" || apiRun.status === "needs_attention" || apiRun.status === "waiting_handoff") {
       const error = apiRun.status === "needs_attention" ? (apiRun.error ?? undefined) : undefined;
       next = pauseRun(next, apiRun.id, threadId, apiRun.botId, { status: apiRun.status, error });
@@ -495,6 +525,24 @@ function hasEnded(chat: ChatSlice, runId: string): boolean {
 function ended(chat: ChatSlice, runId: string | null): string[] | undefined {
   if (!runId || hasEnded(chat, runId)) return chat.endedRunIds;
   return [...(chat.endedRunIds ?? []), runId].slice(-ENDED_RUNS_KEPT);
+}
+
+/**
+ * A run waiting for a member's desktop: the bot is working there, so it shows working (a stand-in
+ * reply until its first words) with the turn's chip. Not a pause: the reply keeps streaming.
+ */
+function waitForDesktop(chat: ChatSlice, runId: string, threadId: string, botId: string, turn: LocalTurn | undefined, at: string): ChatSlice {
+  const run = chat.runs.find((r) => r.id === runId);
+  const waiting: ActiveRun = {
+    ...run, id: runId, threadId, botId, status: "waiting_desktop", error: undefined, queued: undefined, sendingNow: undefined,
+    localTurn: turn ?? run?.localTurn,
+  };
+  const runs = upsertRun(chat.runs, waiting);
+  if (replyOf({ ...chat, runs }, runId)) return { ...chat, runs };
+  const typing: Message = {
+    id: typingId(runId), threadId, author: { type: "bot", id: botId }, parts: [{ type: "text", text: "" }], status: "streaming", createdAt: asUtc(at),
+  };
+  return { ...chat, runs, messages: [...chat.messages, typing] };
 }
 
 /**

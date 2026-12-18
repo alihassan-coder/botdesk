@@ -117,7 +117,7 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
         </Field>
         <Field>
           <FieldLabel htmlFor="edit-bot-backup-model">Backup model</FieldLabel>
-          <ModelPicker id="edit-bot-backup-model" value={draft.backupModelId ?? ""} onChange={(v) => update("backupModelId", v)} emptyLabel="No backup" describedBy="edit-bot-backup-model-about" />
+          <ModelPicker id="edit-bot-backup-model" value={draft.backupModelId ?? ""} onChange={(v) => update("backupModelId", v)} emptyLabel="No backup" describedBy="edit-bot-backup-model-about" allowLocalAgents={false} />
           <FieldDescription id="edit-bot-backup-model-about">
             Answers instead when the model&apos;s provider is down, busy or over its limit, for the rest of that task. Pick one from another provider.
           </FieldDescription>

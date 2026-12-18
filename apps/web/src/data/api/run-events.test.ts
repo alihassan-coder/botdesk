@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Message, Thread } from "../types";
 import { toApproval, toMessage } from "./map";
 import { applyRunEvent, continueStoppedRun, upsertApproval, withActiveRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
-import type { ApiApproval, ApiMessage, ApiRun, ApiRunEvent, ApiTask } from "./types";
+import type { ApiApproval, ApiLocalTurn, ApiMessage, ApiRun, ApiRunEvent, ApiTask } from "./types";
 
 const thread: Thread = {
   id: "t1", kind: "dm", title: "Scout", botId: "b1", participants: [], lastMessageAt: "2026-11-12T09:00:00Z", lastMessagePreview: "", unread: 0,
@@ -570,5 +570,58 @@ describe("handoffs: cards that move on, a parent that waits, then a new answer",
     const chat = withActiveRuns(empty, "t1", [apiRun({ status: "waiting_handoff" })]);
     expect(chat.runs).toEqual([{ id: "r1", threadId: "t1", botId: "b1", status: "waiting_handoff", error: undefined }]);
     expect(chat.messages).toEqual([]);
+  });
+});
+
+describe("a turn on a member's desktop (ADR 0033)", () => {
+  const turn = (patch: Partial<ApiLocalTurn> = {}): ApiLocalTurn => ({
+    id: "lt1", state: "queued", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet", detail: null, ...patch,
+  });
+  const turnUpdated = (patch: Partial<ApiLocalTurn> = {}, createdAt = "2026-11-12T09:00:05Z") =>
+    ({ ...event({ kind: "local_turn_updated", data: { runId: "r1", botId: "b1", turn: turn(patch) } }), createdAt }) as ApiRunEvent;
+
+  it("the run waits for the desktop while the bot is shown working, then its words stream in from the desktop", () => {
+    const waiting = play(started, turnUpdated());
+    expect(waiting.runs).toMatchObject([{ id: "r1", botId: "b1", status: "waiting_desktop", localTurn: { state: "queued", desktopName: "Ali's PC" } }]);
+    expect(only(waiting)).toMatchObject({ id: "typing-r1", status: "streaming" });
+
+    const working = [turnUpdated({ state: "working" }, "2026-11-12T09:00:07Z"), turnUpdated({ state: "working", detail: "Reading files…" }), delta("Found it.")]
+      .reduce(applyRunEvent, waiting);
+    expect(working.runs[0]).toMatchObject({ status: "waiting_desktop", localTurn: { state: "working", detail: "Reading files…", startedAt: "2026-11-12T09:00:07Z" } });
+    expect(only(working)).toMatchObject({ id: "m1", status: "streaming", parts: [{ type: "text", text: "Found it." }] });
+  });
+
+  it("a chat that opens on a turn already made shows the bot working with it", () => {
+    const chat = play(turnUpdated({ state: "working" }));
+    expect(chat.runs[0]).toMatchObject({ status: "waiting_desktop", botId: "b1" });
+    expect(only(chat)).toMatchObject({ id: "typing-r1", status: "streaming" });
+  });
+
+  it("when the turn ends the run carries on by itself, and a replayed older update doesn't bring the wait back", () => {
+    const queued = turnUpdated();
+    const ended = play(started, queued, turnUpdated({ state: "succeeded" }));
+    expect(ended.runs[0].status).toBe("running");
+    expect(ended.runs[0].localTurn).toBeUndefined();
+    expect(applyRunEvent(ended, queued).runs[0].status).toBe("running");
+  });
+
+  it("an update for a run that has finished changes nothing", () => {
+    const done = play(started, cancelled);
+    expect(applyRunEvent(done, turnUpdated({ state: "working" }))).toEqual(done);
+  });
+
+  it("a local agent's question shows its card but doesn't pause the run: the desktop waits for the answer, not the run", () => {
+    const desktop = { id: "d1", name: "Ali's PC", agent: "claude-code", agentName: "Claude Code" };
+    const chat = play(started, turnUpdated({ state: "working" }), requested({ desktop }));
+    expect(chat.runs[0].status).toBe("waiting_desktop");
+    expect(chat.messages[0]).toMatchObject({ status: "streaming", parts: [{ type: "approval", approvalId: "a1" }, { type: "text", text: "" }] });
+    expect(chat.approvals[0].desktop).toEqual(desktop);
+  });
+
+  it("the active-runs list shows a run waiting for a desktop as working, with its turn when the API sends one", () => {
+    const listed = withActiveRuns(start, "t1", [apiRun({ status: "waiting_desktop", localTurn: turn({ state: "working", startedAt: "2026-11-12T09:00:02Z" }) })]);
+    expect(listed.runs[0]).toMatchObject({ status: "waiting_desktop", localTurn: { state: "working", startedAt: "2026-11-12T09:00:02Z" } });
+    expect(only(listed)).toMatchObject({ id: "typing-r1", status: "streaming" });
+    expect(withActiveRuns(start, "t1", [apiRun({ status: "waiting_desktop" })]).runs[0]).toMatchObject({ status: "waiting_desktop" });
   });
 });

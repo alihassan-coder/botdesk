@@ -292,7 +292,9 @@ class CodexTurn {
   }
 
   private tokenUsage(params: Record<string, unknown>): void {
-    if (params.turnId !== this.turnId || !isRecord(params.tokenUsage)) return;
+    // Before turn/start's answer is read, an update can only be for the turn just started (a run starts
+    // one): Codex may send both at once, and the answer is read after the lines that came with it.
+    if ((this.turnId !== undefined && params.turnId !== this.turnId) || !isRecord(params.tokenUsage)) return;
     const read = (value: unknown) => (isRecord(value) ? { input: num(value.inputTokens), output: num(value.outputTokens) } : { input: 0, output: 0 });
     const total = read(params.tokenUsage.total);
     const last = read(params.tokenUsage.last);

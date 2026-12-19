@@ -8,7 +8,21 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const env = process.env;
 const record = (data) => env.FAKE_RECORD && fs.appendFileSync(env.FAKE_RECORD, `${JSON.stringify(data)}\n`);
-const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+// FAKE_BURST=1: everything sent in one moment goes out in one write, as a busy machine can deliver it
+// (a turn's start, its first words and its token usage together).
+let burst = null;
+const send = (message) => {
+  const line = `${JSON.stringify(message)}\n`;
+  if (process.env.FAKE_BURST !== "1") return void process.stdout.write(line);
+  if (burst === null) {
+    burst = "";
+    setImmediate(() => {
+      process.stdout.write(burst);
+      burst = null;
+    });
+  }
+  burst += line;
+};
 const notify = (method, params) => send({ method, params });
 
 if (args[0] === "--version") {

@@ -104,6 +104,12 @@ test.describe("a Codex turn", () => {
     expect(result).toMatchObject({ status: "succeeded", reply: "Moved on." });
   });
 
+  test("token usage sent together with the turn's start still counts", async () => {
+    const io = fakeIO();
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_BURST: "1" }) }, io.io);
+    expect(result).toMatchObject({ status: "succeeded", reply: "Hello from Codex", usage: { inputTokens: 20, outputTokens: 10 } });
+  });
+
   test("denied, Codex is told decline and the steps fail", async () => {
     const io = fakeIO(() => ({ decision: "deny", message: "No" }));
     const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "approve", FAKE_RECORD: record.file }) }, io.io);

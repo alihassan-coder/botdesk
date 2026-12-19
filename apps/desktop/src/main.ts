@@ -22,7 +22,7 @@ const APP_ID = "dev.botdesk.desktop";
  * The BotDesk server this app opens: the public one (ADR 0032). The app never asks for an address.
  * To use your own server, change this and build the app yourself (README, "Your own server").
  */
-const SERVER = "https://botdesk-app.vercel.app";
+const SERVER = "https://botdesk-team.vercel.app";
 /** The window's storage on disk, so the session cookie survives restarts (one Session per device). */
 const PARTITION = "persist:botdesk";
 /** Where the app opens on the server: the app's home, or sign-in first when signed out. */

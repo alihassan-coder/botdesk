@@ -5,7 +5,7 @@ import { TermsPage } from "@/features/site/terms-page";
 
 export const metadata: Metadata = {
   title: "Terms of service",
-  description: "The rules for using BotDesk at botdesk-app.vercel.app, in plain words.",
+  description: "The rules for using BotDesk at botdesk-team.vercel.app, in plain words.",
 };
 
 /** `/terms`: the terms of service for the hosted BotDesk. Public, like the landing page, when this server shows legal pages. */

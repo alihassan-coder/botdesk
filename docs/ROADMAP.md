@@ -135,7 +135,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 ### Self-hosting
 - [x] Job queue and a separate worker process ([ADR 0005](adr/0005-job-queue-and-scaling.md), [ADR 0013](adr/0013-the-job-queue-lands.md)); approvals expire on a timer
 - [x] `deploy/docker-compose.yml` for one-command self-hosting ([docs/self-hosting](self-hosting/README.md), checked by the CI smoke test)
-- [x] A free public server at botdesk-app.vercel.app (Vercel Services, with the worker as a Daemon), with Terms and Privacy pages ([ADR 0032](adr/0032-public-server-on-vercel.md))
+- [x] A free public server at botdesk-team.vercel.app (moved from botdesk-app.vercel.app on 2026-12-19, [ADR 0035](adr/0035-the-public-server-moves-to-botdesk-team.md)): Vercel Services with the worker as a Daemon, and Terms and Privacy pages ([ADR 0032](adr/0032-public-server-on-vercel.md))
 - [x] Sign-ups: open, invite-only or closed (`SIGNUP_MODE`); signing up from an invite link joins that organization
 - [ ] Row-level security in Postgres, before one install serves teams that don't trust each other
 - [x] Rate limits on sign-in, sign-up, forgot password and reset password (in-process; per address, and per email for sign-in and forgot password)

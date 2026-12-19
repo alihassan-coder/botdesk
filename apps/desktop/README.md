@@ -1,6 +1,6 @@
 # @botdesk/desktop
 
-The BotDesk desktop app for Windows, macOS and Linux, built with Electron. It's **a window onto BotDesk at https://botdesk-app.vercel.app**: the window shows the web app, the same screens as in a browser, and the app adds what a browser tab can't:
+The BotDesk desktop app for Windows, macOS and Linux, built with Electron. It's **a window onto BotDesk at https://botdesk-team.vercel.app**: the window shows the web app, the same screens as in a browser, and the app adds what a browser tab can't:
 
 - **Approval notifications:** when a bot asks for approval, a system notification says who and what. Clicking it opens Approvals. (Not while the BotDesk window is in front: you can see it there already.)
 - **The waiting count:** how many approvals wait for you, as a number on the Dock icon (macOS), a dot on the taskbar icon (Windows), and in the tray icon's tooltip.
@@ -43,7 +43,7 @@ OpenCode's free models cost nothing, so they're the easiest way to see a real tu
 
 ## Using it
 
-Install it and sign in: the app opens BotDesk at `https://botdesk-app.vercel.app` straight away, on sign-in if you're signed out, then on your team's home. It never asks for a server address. If the server can't be reached, it says so and tries again every 15 seconds.
+Install it and sign in: the app opens BotDesk at `https://botdesk-team.vercel.app` straight away, on sign-in if you're signed out, then on your team's home. It never asks for a server address. If the server can't be reached, it says so and tries again every 15 seconds.
 
 ### Your own server
 

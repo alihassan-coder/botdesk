@@ -9,7 +9,7 @@
 Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.</p>
 
 <p align="center">
-  <a href="https://botdesk-app.vercel.app"><strong>Try it live</strong></a> ·
+  <a href="https://botdesk-team.vercel.app"><strong>Try it live</strong></a> ·
   <a href="https://github.com/alihassan-coder/botdesk/releases/latest"><strong>Desktop app</strong></a> ·
   <a href="LICENSE">MIT license</a> ·
   <a href="docs/getting-started.md">Get started</a> ·
@@ -25,7 +25,7 @@ Open-source AI agents that learn your style, work in your apps 24/7, and ask bef
 
 ## Try it
 
-- **In your browser:** open **[botdesk-app.vercel.app](https://botdesk-app.vercel.app)** and click **Try the demo** to look around with sample data, no account needed. Or create an account and bring your own AI key.
+- **In your browser:** open **[botdesk-team.vercel.app](https://botdesk-team.vercel.app)** and click **Try the demo** to look around with sample data, no account needed. Or create an account and bring your own AI key.
 - **On your computer:** the BotDesk desktop app for Windows, macOS and Linux opens the same place, and adds approval notifications and a tray icon. **[Download it](https://github.com/alihassan-coder/botdesk/releases/latest)**.
 - **On your own server:** see [Self-host it](#self-host-it) below.
 
@@ -40,7 +40,7 @@ BotDesk gives your team a set of AI **bots**, each with a job: one manages your 
 
 ## Screenshots
 
-All screenshots are from the demo on [botdesk-app.vercel.app](https://botdesk-app.vercel.app) (**Try the demo**). Every name and number is sample data.
+All screenshots are from the demo on [botdesk-team.vercel.app](https://botdesk-team.vercel.app) (**Try the demo**). Every name and number is sample data.
 
 | | |
 |---|---|

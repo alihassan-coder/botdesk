@@ -1,4 +1,4 @@
-# Deploy the public server (botdesk-app.vercel.app, ADR 0032) by itself, only when CI passed on main:
+# Deploy the public server (botdesk-team.vercel.app, ADR 0032) by itself, only when CI passed on main:
 # run the database migrations, deploy to Vercel's production, then check the live site answers.
 # A red CI deploys nothing. Run it by hand from the Actions tab too (it deploys main as it is).
 #
@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: production
-      url: https://botdesk-app.vercel.app
+      url: https://botdesk-team.vercel.app
 
     steps:
       # Until the secrets are added, say so and stop, rather than fail after every green CI.
@@ -105,8 +105,8 @@ jobs:
         if: steps.setup.outputs.ready == 'true'
         run: |
           for attempt in $(seq 1 20); do
-            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-app.vercel.app/api/v1/health)
-            desktop=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://botdesk-app.vercel.app/api/v1/desktop/turns/00000000-0000-0000-0000-000000000000/permissions/x/withdraw)
+            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-team.vercel.app/api/v1/health)
+            desktop=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://botdesk-team.vercel.app/api/v1/desktop/turns/00000000-0000-0000-0000-000000000000/permissions/x/withdraw)
             echo "attempt $attempt: health $health, desktop route $desktop"
             if [ "$health" = 200 ] && [ "$desktop" = 401 ]; then exit 0; fi
             sleep 15

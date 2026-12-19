@@ -13,7 +13,7 @@ const SECTIONS: LegalSection[] = [
           <a href={LINKS.license} className={LEGAL_LINK}>
             MIT license
           </a>
-          . The BotDesk maintainers (&ldquo;we&rdquo;) run a copy of it at botdesk-app.vercel.app (&ldquo;the
+          . The BotDesk maintainers (&ldquo;we&rdquo;) run a copy of it at botdesk-team.vercel.app (&ldquo;the
           service&rdquo;). These terms are the rules for using the service. By creating an account or using it, you agree
           to them.
         </p>
@@ -176,7 +176,7 @@ export function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      intro="The rules for using BotDesk at botdesk-app.vercel.app, in plain words."
+      intro="The rules for using BotDesk at botdesk-team.vercel.app, in plain words."
       updated={LEGAL_UPDATED}
       summary={[
         "BotDesk is free and open source. You bring your own AI keys and pay your AI providers directly.",

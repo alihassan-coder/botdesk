@@ -5,7 +5,7 @@ import { PrivacyPage } from "@/features/site/privacy-page";
 
 export const metadata: Metadata = {
   title: "Privacy policy",
-  description: "What data BotDesk at botdesk-app.vercel.app keeps, why, and who else handles it.",
+  description: "What data BotDesk at botdesk-team.vercel.app keeps, why, and who else handles it.",
 };
 
 /** `/privacy`: the privacy policy for the hosted BotDesk. Public, like the landing page, when this server shows legal pages. */

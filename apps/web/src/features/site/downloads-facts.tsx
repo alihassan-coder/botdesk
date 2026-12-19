@@ -6,7 +6,7 @@ const FACTS: { title: string; body: ReactNode }[] = [
     title: "It opens your BotDesk",
     body: (
       <>
-        The app shows BotDesk at <span className="whitespace-nowrap">botdesk-app.vercel.app</span>: the same account and the same
+        The app shows BotDesk at <span className="whitespace-nowrap">botdesk-team.vercel.app</span>: the same account and the same
         screens as in your browser.
       </>
     ),

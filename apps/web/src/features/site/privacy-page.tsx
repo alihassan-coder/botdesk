@@ -15,7 +15,7 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          The BotDesk maintainers (&ldquo;we&rdquo;) run the BotDesk service at botdesk-app.vercel.app and are
+          The BotDesk maintainers (&ldquo;we&rdquo;) run the BotDesk service at botdesk-team.vercel.app and are
           responsible for the data in it.
         </p>
         <p>
@@ -203,7 +203,7 @@ export function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      intro="What data BotDesk at botdesk-app.vercel.app keeps, why, and who else handles it."
+      intro="What data BotDesk at botdesk-team.vercel.app keeps, why, and who else handles it."
       updated={LEGAL_UPDATED}
       summary={[
         "We keep what the service needs: your account, your organization's work, and its keys and connections.",

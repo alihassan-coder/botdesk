@@ -79,8 +79,7 @@ async function launch(env: Record<string, string>) {
   app = await electron.launch({
     executablePath: electronPath as unknown as string,
     args: [desktop],
-    // BROWSER=true: on Linux, links the app opens in the normal browser (xdg-open) start nothing.
-    env: { ...clean, BOTDESK_USER_DATA: userData, BOTDESK_AGENTS_PATH: noTools, BROWSER: "true", ...env },
+    env: { ...clean, BOTDESK_USER_DATA: userData, BOTDESK_AGENTS_PATH: noTools, ...env },
   });
   return app;
 }
@@ -121,7 +120,14 @@ test("the server's page gets the bridge and nothing else, and can't leave the se
   await page.evaluate(() => (window as unknown as { botdesk: { setWaitingCount(n: number): void } }).botdesk.setWaitingCount(3));
   expect(await electronApp.evaluate(() => (globalThis as { waitingCount?: Promise<unknown> }).waitingCount)).toBe(3);
 
-  // Pages can't open windows, and a link to a non-web scheme goes nowhere (web links would open in the normal browser).
+  // Pages can't open windows: a web link goes to the normal browser instead, and a link to a non-web
+  // scheme goes nowhere. The normal browser is recorded, not opened (with no desktop, as in CI, opening
+  // one never ends and the app can't quit).
+  await electronApp.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    (globalThis as { opened?: string[] }).opened = opened;
+    shell.openExternal = async (url: string) => void opened.push(url);
+  });
   expect(await page.evaluate(() => window.open(location.href) === null)).toBe(true);
   await page.evaluate(() => {
     location.href = "file:///C:/";
@@ -129,6 +135,8 @@ test("the server's page gets the bridge and nothing else, and can't leave the se
   await page.waitForTimeout(500);
   expect(new URL(page.url()).origin).toBe(serverUrl);
   expect(electronApp.windows()).toHaveLength(1);
+  // Only the web link went to the normal browser; the file: one went nowhere.
+  expect(await electronApp.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([page.url()]);
 });
 
 /** The page's view of `window.botdesk.localAgents`. */

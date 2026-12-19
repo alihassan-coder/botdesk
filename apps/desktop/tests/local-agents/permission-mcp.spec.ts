@@ -78,10 +78,10 @@ test("MCP's cancel notification withdraws the question it names, and only that o
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "permission", arguments: { tool_name: "Write", input: { file_path: file } } } }),
     });
-  const first = await ask(7, "a.txt");
-  const second = await ask(8, "b.txt");
-  await first.body!.getReader().read();
-  await second.body!.getReader().read();
+  const first = (await ask(7, "a.txt")).body!.getReader();
+  const second = (await ask(8, "b.txt")).body!.getReader();
+  await first.read();
+  await second.read();
   await expect.poll(() => signals.size).toBe(2);
 
   const cancelled = await fetch(started.url, {
@@ -93,6 +93,8 @@ test("MCP's cancel notification withdraws the question it names, and only that o
   expect(cancelled.status).toBe(202);
   await expect.poll(() => signals.get("a.txt")!.aborted, { timeout: 5_000 }).toBe(true);
   expect(signals.get("b.txt")!.aborted).toBe(false);
+  // Done with both streams: nothing is left open for the test process to wait on.
+  await Promise.all([first.cancel(), second.cancel()]);
 });
 
 test("a question whose caller hangs up is withdrawn", async () => {

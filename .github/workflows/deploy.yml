@@ -1,0 +1,106 @@
+# Deploy the public server (botdesk-app.vercel.app, ADR 0032) by itself, only when CI passed on main:
+# run the database migrations, deploy to Vercel's production, then check the live site answers.
+# A red CI deploys nothing. Run it by hand from the Actions tab too (it deploys main as it is).
+#
+# Secrets (repository settings → Secrets and variables → Actions):
+#   VERCEL_TOKEN        a token from vercel.com/account/tokens, for the account that owns the project
+#   VERCEL_ORG_ID       "orgId" in .vercel/project.json after `vercel link`
+#   VERCEL_PROJECT_ID   "projectId" in the same file
+#   DATABASE_URL        the public server's database (the same one Vercel uses)
+#   DATABASE_URL_DIRECT its unpooled address, for migrations (Neon's pooler refuses some settings)
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time, in order; a newer one waits rather than cancelling one halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Migrate and deploy
+    # From CI: only a green run of a push to main (not a pull request's run).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://botdesk-app.vercel.app
+
+    steps:
+      # Until the secrets are added, say so and stop, rather than fail after every green CI.
+      - name: Check the deploy is set up
+        id: setup
+        env:
+          READY: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' && secrets.DATABASE_URL != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [ "$READY" != true ]; then echo "::notice::Not deploying: add the secrets listed at the top of deploy.yml."; fi
+
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          # Exactly the commit CI checked, never a newer one pushed meanwhile.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: astral-sh/setup-uv@v5
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          enable-cache: true
+
+      - name: Install Python packages
+        if: steps.setup.outputs.ready == 'true'
+        run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # Before the new code: migrations only ever add, or come with code that no longer needs what
+      # they remove (apps/api/AGENTS.md), so the running server keeps working on the new schema.
+      - name: Migrate the database
+        if: steps.setup.outputs.ready == 'true'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+        run: |
+          alembic upgrade head
+          alembic current
+
+      - uses: actions/setup-node@v4
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          node-version-file: .nvmrc
+
+      - name: Deploy to Vercel (production)
+        if: steps.setup.outputs.ready == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: npx --yes vercel@69.5.1 deploy --prod --yes --token "$VERCEL_TOKEN"
+
+      # The new code is live: the API answers, and a route only the new code has is there (401, not 404).
+      - name: Check the live site
+        if: steps.setup.outputs.ready == 'true'
+        run: |
+          for attempt in $(seq 1 20); do
+            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-app.vercel.app/api/v1/health)
+            desktop=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://botdesk-app.vercel.app/api/v1/desktop/turns/00000000-0000-0000-0000-000000000000/permissions/x/withdraw)
+            echo "attempt $attempt: health $health, desktop route $desktop"
+            if [ "$health" = 200 ] && [ "$desktop" = 401 ]; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::The live site didn't answer as the new code does."
+          exit 1

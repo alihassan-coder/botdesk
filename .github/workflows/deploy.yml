@@ -3,11 +3,13 @@
 # A red CI deploys nothing. Run it by hand from the Actions tab too (it deploys main as it is).
 #
 # Secrets (repository settings → Secrets and variables → Actions):
-#   VERCEL_TOKEN        a token from vercel.com/account/tokens, for the account that owns the project
-#   VERCEL_ORG_ID       "orgId" in .vercel/project.json after `vercel link`
-#   VERCEL_PROJECT_ID   "projectId" in the same file
-#   DATABASE_URL        the public server's database (the same one Vercel uses)
-#   DATABASE_URL_DIRECT its unpooled address, for migrations (Neon's pooler refuses some settings)
+#   VERCEL_TOKEN        required: a token from vercel.com/account/tokens, made in the account that owns
+#                       the project. Without it nothing deploys (the job says so and stops).
+#   VERCEL_ORG_ID       optional, with VERCEL_PROJECT_ID: "orgId" and "projectId" from .vercel/project.json
+#   VERCEL_PROJECT_ID   after `vercel link`. Without them the project is found by its name, botdesk-app.
+#   DATABASE_URL        optional: the public server's database (the same one Vercel uses). Without it the
+#                       migrations are skipped, with a warning (run `pnpm db:migrate` yourself first).
+#   DATABASE_URL_DIRECT optional: its unpooled address, for migrations (Neon's pooler refuses some settings)
 
 name: Deploy
 
@@ -44,10 +46,15 @@ jobs:
       - name: Check the deploy is set up
         id: setup
         env:
-          READY: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' && secrets.DATABASE_URL != '' }}
+          READY: ${{ secrets.VERCEL_TOKEN != '' }}
+          MIGRATE: ${{ secrets.DATABASE_URL != '' }}
+          LINKED: ${{ secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
         run: |
           echo "ready=$READY" >> "$GITHUB_OUTPUT"
-          if [ "$READY" != true ]; then echo "::notice::Not deploying: add the secrets listed at the top of deploy.yml."; fi
+          echo "migrate=$MIGRATE" >> "$GITHUB_OUTPUT"
+          echo "linked=$LINKED" >> "$GITHUB_OUTPUT"
+          if [ "$READY" != true ]; then echo "::notice::Not deploying: add VERCEL_TOKEN (see the top of deploy.yml)."; fi
+          if [ "$READY" = true ] && [ "$MIGRATE" != true ]; then echo "::warning::No DATABASE_URL secret: migrations are skipped. Run them yourself before a deploy that needs one."; fi
 
       - uses: actions/checkout@v4
         if: steps.setup.outputs.ready == 'true'
@@ -56,12 +63,12 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: astral-sh/setup-uv@v5
-        if: steps.setup.outputs.ready == 'true'
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.migrate == 'true'
         with:
           enable-cache: true
 
       - name: Install Python packages
-        if: steps.setup.outputs.ready == 'true'
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.migrate == 'true'
         run: |
           uv sync --frozen --all-packages
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
@@ -69,7 +76,7 @@ jobs:
       # Before the new code: migrations only ever add, or come with code that no longer needs what
       # they remove (apps/api/AGENTS.md), so the running server keeps working on the new schema.
       - name: Migrate the database
-        if: steps.setup.outputs.ready == 'true'
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.migrate == 'true'
         working-directory: apps/api
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -82,6 +89,13 @@ jobs:
         if: steps.setup.outputs.ready == 'true'
         with:
           node-version-file: .nvmrc
+
+      # Linked by the two ids when they're set; otherwise found by its name in the token's account.
+      - name: Link the Vercel project
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.linked != 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx --yes vercel@69.5.1 link --yes --project botdesk-app --token "$VERCEL_TOKEN"
 
       - name: Deploy to Vercel (production)
         if: steps.setup.outputs.ready == 'true'

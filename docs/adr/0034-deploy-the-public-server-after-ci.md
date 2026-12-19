@@ -14,7 +14,7 @@ The public server (botdesk-app.vercel.app) was deployed by hand with `vercel dep
 2. **It deploys exactly the commit CI checked** (the run's `head_sha`), one deploy at a time and in order.
 3. **Migrations first, then the code.** `alembic upgrade head` runs against the public server's database before `vercel deploy --prod`. This is safe because migrations only add, or come with code that no longer needs what they remove (apps/api/AGENTS.md).
 4. **It checks the live site.** After the deploy, the API's health answers 200 and a route that only the new code has answers 401 (not 404), or the job fails.
-5. **Secrets stay in GitHub.** `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `DATABASE_URL` and `DATABASE_URL_DIRECT`. Until they're set, the job says so and stops without failing.
+5. **Secrets stay in GitHub.** `VERCEL_TOKEN` is required: until it is set, the job says so and stops without failing. `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are optional (without them the project is found by its name, `botdesk-app`), and so are `DATABASE_URL` and `DATABASE_URL_DIRECT` (without them the migrations are skipped with a warning).
 
 ## Considered options
 

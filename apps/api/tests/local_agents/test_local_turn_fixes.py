@@ -23,7 +23,7 @@ async def _working(desk: Desk) -> tuple[str, dict[str, Any]]:
 
 async def _approval(desk: Desk) -> Approval:
     async with desk.db() as db:
-        approval = await db.scalar(select(Approval))
+        approval: Approval | None = await db.scalar(select(Approval))
     assert approval is not None
     return approval
 

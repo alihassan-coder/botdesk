@@ -4,9 +4,12 @@
 #
 # Secrets (repository settings → Secrets and variables → Actions):
 #   VERCEL_TOKEN        required: a token from vercel.com/account/tokens, made in the account that owns
-#                       the project. Without it nothing deploys (the job says so and stops).
-#   VERCEL_ORG_ID       optional, with VERCEL_PROJECT_ID: "orgId" and "projectId" from .vercel/project.json
-#   VERCEL_PROJECT_ID   after `vercel link`. Without them the project is found by its name, botdesk-app.
+#                       the project.
+#   VERCEL_ORG_ID       required: the owning team's id ("team_…"; on a personal account its user id).
+#   VERCEL_PROJECT_ID   required: the project's id ("prj_…", Project → Settings → General).
+#                       Never looked up by name: `vercel link --project <name>` creates a project when the
+#                       token's account has none by that name, and the deploy would go there.
+#   Without all three, nothing deploys (the job says so and stops).
 #   DATABASE_URL        optional: the public server's database (the same one Vercel uses). Without it the
 #                       migrations are skipped, with a warning (run `pnpm db:migrate` yourself first).
 #   DATABASE_URL_DIRECT optional: its unpooled address, for migrations (Neon's pooler refuses some settings)
@@ -46,14 +49,12 @@ jobs:
       - name: Check the deploy is set up
         id: setup
         env:
-          READY: ${{ secrets.VERCEL_TOKEN != '' }}
+          READY: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
           MIGRATE: ${{ secrets.DATABASE_URL != '' }}
-          LINKED: ${{ secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
         run: |
           echo "ready=$READY" >> "$GITHUB_OUTPUT"
           echo "migrate=$MIGRATE" >> "$GITHUB_OUTPUT"
-          echo "linked=$LINKED" >> "$GITHUB_OUTPUT"
-          if [ "$READY" != true ]; then echo "::notice::Not deploying: add VERCEL_TOKEN (see the top of deploy.yml)."; fi
+          if [ "$READY" != true ]; then echo "::notice::Not deploying: add VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID (see the top of deploy.yml)."; fi
           if [ "$READY" = true ] && [ "$MIGRATE" != true ]; then echo "::warning::No DATABASE_URL secret: migrations are skipped. Run them yourself before a deploy that needs one."; fi
 
       - uses: actions/checkout@v4
@@ -90,13 +91,7 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # Linked by the two ids when they're set; otherwise found by its name in the token's account.
-      - name: Link the Vercel project
-        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.linked != 'true'
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: npx --yes vercel@69.5.1 link --yes --project botdesk-app --token "$VERCEL_TOKEN"
-
+      # The two ids name the project exactly; the CLI never creates one with them.
       - name: Deploy to Vercel (production)
         if: steps.setup.outputs.ready == 'true'
         env:

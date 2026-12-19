@@ -51,7 +51,11 @@ test.beforeAll(async () => {
   serverUrl = `http://127.0.0.1:${address.port}`;
 });
 
-test.afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+// A window just shut can leave a keep-alive connection open, which close() would wait on for ever.
+test.afterAll(() => new Promise<void>((resolve) => {
+  server.close(() => resolve());
+  server.closeAllConnections();
+}));
 
 test.beforeEach(() => {
   userData = mkdtempSync(join(tmpdir(), "botdesk-desktop-test-"));
@@ -109,10 +113,13 @@ test("the server's page gets the bridge and nothing else, and can't leave the se
   });
   expect(bridge).toEqual({ keys: ["isDesktop", "localAgents", "notify", "setWaitingCount", "updates", "version"], isDesktop: true, node: "undefined", process: "undefined" });
 
-  // A message over the bridge reaches the main process.
-  const count = electronApp.evaluate(({ ipcMain }) => new Promise((resolve) => ipcMain.once("botdesk:waiting-count", (_event, n) => resolve(n))));
+  // A message over the bridge reaches the main process. The listener is in place before the page
+  // sends (a slower machine could otherwise send first, and the test would wait for ever).
+  await electronApp.evaluate(({ ipcMain }) => {
+    (globalThis as { waitingCount?: Promise<unknown> }).waitingCount = new Promise((resolve) => ipcMain.once("botdesk:waiting-count", (_event, n) => resolve(n)));
+  });
   await page.evaluate(() => (window as unknown as { botdesk: { setWaitingCount(n: number): void } }).botdesk.setWaitingCount(3));
-  expect(await count).toBe(3);
+  expect(await electronApp.evaluate(() => (globalThis as { waitingCount?: Promise<unknown> }).waitingCount)).toBe(3);
 
   // Pages can't open windows, and a link to a non-web scheme goes nowhere (web links would open in the normal browser).
   expect(await page.evaluate(() => window.open(location.href) === null)).toBe(true);
@@ -205,31 +212,36 @@ test("updates: while developing the app says it can't update itself", async () =
   const page = await electronApp.firstWindow();
   await expect(page.getByRole("heading", { name: "A BotDesk server" })).toBeVisible();
   const state = await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.check());
-  expect(state).toEqual({ currentVersion: "0.2.0", status: "unsupported", version: null, releaseNotes: null, releaseUrl: null, percent: null, checkedAt: null, error: null });
+  expect(state).toEqual({ currentVersion: "0.2.1", status: "unsupported", version: null, releaseNotes: null, releaseUrl: null, percent: null, checkedAt: null, error: null });
 });
 
 test("updates: BOTDESK_FAKE_UPDATE=1 plays a new version that downloads and is then ready", async () => {
   const electronApp = await launch({ BOTDESK_SERVER_URL: serverUrl, BOTDESK_FAKE_UPDATE: "1" });
   const page = await electronApp.firstWindow();
   await expect(page.getByRole("heading", { name: "A BotDesk server" })).toBeVisible();
-  const statuses = page.evaluate(
+  // The pretend update starts with the app and takes about 6 seconds: start from where it is now,
+  // then follow it, so a slow machine that opens the page late still sees it through to "ready".
+  const seen = await page.evaluate(
     () =>
       new Promise<string[]>((resolve) => {
         const seen: string[] = [];
-        const off = (window as unknown as Bridge).botdesk.updates.onChange((state) => {
+        const updates = (window as unknown as Bridge).botdesk.updates;
+        const note = (state: Record<string, unknown>) => {
           seen.push(`${state.status}${state.percent === null ? "" : ` ${state.percent}`}`);
           if (state.status === "ready") {
             off();
             resolve(seen);
           }
-        });
+        };
+        const off = updates.onChange(note);
+        void updates.getState().then(note);
       }),
   );
-  const seen = await statuses;
   expect(seen.at(-1)).toBe("ready");
-  expect(seen.some((status) => status.startsWith("downloading"))).toBe(true);
+  // It downloaded on the way, unless the page only opened once it was done.
+  if (seen[0] !== "ready") expect(seen.some((status) => status.startsWith("downloading"))).toBe(true);
   const ready = await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.getState());
-  expect(ready).toMatchObject({ currentVersion: "0.2.0", status: "ready", version: "0.2.1", releaseUrl: "https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v0.2.1", percent: null });
+  expect(ready).toMatchObject({ currentVersion: "0.2.1", status: "ready", version: "0.2.2", releaseUrl: "https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v0.2.2", percent: null });
   expect(ready.releaseNotes).toContain("This is a pretend update");
   // Installing in fake mode only logs: the app keeps running.
   await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.install());

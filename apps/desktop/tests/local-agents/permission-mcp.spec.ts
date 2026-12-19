@@ -62,6 +62,39 @@ test("a client that only takes JSON gets JSON; a stopped turn answers deny", asy
   expect(JSON.parse(body.result.content[0].text)).toEqual({ behavior: "deny", message: "The turn was stopped." });
 });
 
+test("MCP's cancel notification withdraws the question it names, and only that one", async () => {
+  const signals = new Map<string, AbortSignal>();
+  const started = await startPermissionServer(
+    (request, signal) =>
+      new Promise((resolve) => {
+        signals.set(String(request.input.file_path), signal);
+        signal.addEventListener("abort", () => resolve({ behavior: "deny", message: "gone" }), { once: true });
+      }),
+  );
+  server = started;
+  const ask = (id: number, file: string) =>
+    fetch(started.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "permission", arguments: { tool_name: "Write", input: { file_path: file } } } }),
+    });
+  const first = await ask(7, "a.txt");
+  const second = await ask(8, "b.txt");
+  await first.body!.getReader().read();
+  await second.body!.getReader().read();
+  await expect.poll(() => signals.size).toBe(2);
+
+  const cancelled = await fetch(started.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7, reason: "user moved on" } }),
+  });
+
+  expect(cancelled.status).toBe(202);
+  await expect.poll(() => signals.get("a.txt")!.aborted, { timeout: 5_000 }).toBe(true);
+  expect(signals.get("b.txt")!.aborted).toBe(false);
+});
+
 test("a question whose caller hangs up is withdrawn", async () => {
   let withdrawn: AbortSignal | null = null;
   server = await startPermissionServer(

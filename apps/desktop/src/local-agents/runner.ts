@@ -323,6 +323,9 @@ export class Runner {
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
       }
     }
+    // The tool gave up on it while the turn goes on: the approval card ends now, so nobody approves an
+    // action that will never run. Best effort: the turn's end expires it anyway.
+    if (withdrawn?.aborted && !running.controller.signal.aborted) void this.options.api.withdrawPermission(turnId, question.requestId).catch(() => {});
     return stopped();
   }
 }

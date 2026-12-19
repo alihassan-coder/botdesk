@@ -42,6 +42,8 @@ export interface DesktopApi {
   nextTurn(waitSeconds: number, signal?: AbortSignal): Promise<LocalTurn | null>;
   sendEvents(turnId: string, events: TurnEvent[]): Promise<{ stop: boolean }>;
   askPermission(turnId: string, ask: PermissionAsk, waitSeconds: number, signal?: AbortSignal): Promise<PermissionAnswer>;
+  /** The agent stopped waiting for this question: if nobody answered it, it expires on the server. */
+  withdrawPermission(turnId: string, requestId: string): Promise<void>;
   finish(turnId: string, finish: TurnFinish): Promise<void>;
 }
 
@@ -107,6 +109,9 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
       const seconds = wait(waitSeconds);
       const { data } = await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/permissions?wait=${seconds}`, { body: ask, signal, timeoutMs: seconds * 1000 + SLACK_MS });
       return parsePermissionAnswer(data);
+    },
+    async withdrawPermission(turnId, requestId) {
+      await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/permissions/${encodeURIComponent(requestId)}/withdraw`, { body: {} });
     },
     async finish(turnId, finish) {
       await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/finish`, { body: finish });

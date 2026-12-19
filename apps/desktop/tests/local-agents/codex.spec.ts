@@ -59,7 +59,7 @@ test.describe("a Codex turn", () => {
     expect(io.text()).toBe("Hello from Codex");
     expect(received("initialize")?.params).toEqual({ clientInfo: { name: "botdesk", title: "BotDesk", version: "0.2.0" }, capabilities: null });
     expect(record.lines().some((l) => (l.received as { method?: string })?.method === "initialized")).toBe(true);
-    expect(received("thread/start")?.params).toEqual({ cwd: folder.dir, approvalPolicy: "untrusted", sandbox: "workspace-write", model: "gpt-6.1-sol", developerInstructions: "You fix bugs." });
+    expect(received("thread/start")?.params).toEqual({ cwd: folder.dir, approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: "workspace-write", model: "gpt-6.1-sol", developerInstructions: "You fix bugs." });
     expect(received("turn/start")?.params).toEqual({ threadId: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11", input: [{ type: "text", text: turn().prompt, text_elements: [] }] });
     expect(record.lines().every((l) => !(l.received as { jsonrpc?: string })?.jsonrpc)).toBe(true);
   });
@@ -67,7 +67,7 @@ test.describe("a Codex turn", () => {
   test("read-only gets the read-only sandbox; default model is left out; a session continues with thread/resume", async () => {
     await adapter.runTurn({ turn: turn({ securityLevel: "read-only", resumeSessionId: "thr-old" }), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, fakeIO().io);
     const resume = received("thread/resume")?.params;
-    expect(resume).toMatchObject({ threadId: "thr-old", sandbox: "read-only", approvalPolicy: "untrusted" });
+    expect(resume).toMatchObject({ threadId: "thr-old", sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer: "user" });
     expect(resume).not.toHaveProperty("model");
     expect(received("thread/start")).toBeUndefined();
   });
@@ -88,6 +88,20 @@ test.describe("a Codex turn", () => {
       { type: "step", id: "item-patch", title: "Edit src/a.ts", kind: "edit", status: "succeeded" },
     ]);
     expect(result).toMatchObject({ status: "succeeded", reply: "Tests pass." });
+  });
+
+  test("a question Codex settles itself (serverRequest/resolved) is withdrawn from BotDesk", async () => {
+    let withdrawn: AbortSignal | undefined;
+    const io = fakeIO(
+      (_ask, signal) =>
+        new Promise((resolve) => {
+          withdrawn = signal;
+          signal?.addEventListener("abort", () => resolve({ decision: "deny", message: "The tool stopped waiting for an answer." }), { once: true });
+        }),
+    );
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "withdraw", FAKE_RECORD: record.file }) }, io.io);
+    expect(withdrawn?.aborted).toBe(true);
+    expect(result).toMatchObject({ status: "succeeded", reply: "Moved on." });
   });
 
   test("denied, Codex is told decline and the steps fail", async () => {

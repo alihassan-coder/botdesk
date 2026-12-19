@@ -27,7 +27,8 @@ export interface PeerOptions {
   jsonrpcField: boolean;
   onNotification?: (method: string, params: unknown) => void;
   /** Answers the program's requests; throw RpcError to answer with an error. Missing: every request is refused. */
-  onRequest?: (method: string, params: unknown) => Promise<unknown>;
+  /** `id` is the request's own id, which a later notification may name (Codex's `serverRequest/resolved`). */
+  onRequest?: (method: string, params: unknown, id: string | number) => Promise<unknown>;
 }
 
 interface Pending {
@@ -119,7 +120,7 @@ export class JsonRpcPeer {
   private async answer(id: string | number, method: string, params: unknown): Promise<void> {
     try {
       if (!this.options.onRequest) throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-      const result = await this.options.onRequest(method, params);
+      const result = await this.options.onRequest(method, params, id);
       if (!this.closed) this.write({ id, result: result ?? null });
     } catch (error) {
       if (this.closed) return;

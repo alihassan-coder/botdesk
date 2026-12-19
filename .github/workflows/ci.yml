@@ -187,6 +187,37 @@ jobs:
       - name: Test
         run: pnpm --filter @botdesk/characters --filter @botdesk/web test
 
+  # The desktop app (apps/desktop): its types, and its Playwright tests, which open the real
+  # Electron app and run local agents against fake tools and a fake server (nothing on the network).
+  desktop:
+    name: Desktop app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # With Electron this time: the tests open the real app.
+      - name: Install JavaScript packages
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm --filter @botdesk/desktop typecheck
+
+      # Ubuntu 24.04 stops Chromium's sandbox from starting without this; it only changes the CI machine.
+      - name: Let Electron's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test
+        run: xvfb-run --auto-servernum pnpm --filter @botdesk/desktop test
+
   # Self-hosting (docs/self-hosting): build both images, start deploy/docker-compose.yml, and check
   # that migrations ran, the API answers and can use the database, and the web app serves pages.
   self-host-smoke:

@@ -62,15 +62,15 @@ export function recorder() {
 }
 
 /** A TurnIO that keeps what the adapter emitted and answers permission questions with `decide`. */
-export function fakeIO(decide: (ask: PermissionAsk) => Promise<PermissionDecision> | PermissionDecision = () => ({ decision: "allow" })) {
+export function fakeIO(decide: (ask: PermissionAsk, withdrawn?: AbortSignal) => Promise<PermissionDecision> | PermissionDecision = () => ({ decision: "allow" })) {
   const events: TurnEvent[] = [];
   const asks: PermissionAsk[] = [];
   const controller = new AbortController();
   const io: TurnIO = {
     emit: (event) => events.push(event),
-    askPermission: async (ask) => {
+    askPermission: async (ask, withdrawn) => {
       asks.push(ask);
-      return decide(ask);
+      return decide(ask, withdrawn);
     },
     signal: controller.signal,
   };

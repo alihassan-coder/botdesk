@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
 from src.api.deps import CurrentUser, Db, Runs
 from src.controllers import desktop_controller
@@ -105,6 +105,18 @@ async def ask_permission(
 ) -> PermissionAnswer:
     """May the agent do this? BotDesk's policy answers, or a person: `pending` until they do (ask again)."""
     return await desktop_controller.ask_permission(db, runs, desktop, turn_id, body, wait=wait)
+
+
+@desktop_router.post("/turns/{turn_id}/permissions/{request_id}/withdraw", status_code=status.HTTP_204_NO_CONTENT)
+async def withdraw_permission(
+    turn_id: uuid.UUID,
+    request_id: Annotated[str, Path(min_length=1, max_length=120)],
+    desktop: ThisDesktop,
+    db: Db,
+    runs: Runs,
+) -> None:
+    """The agent stopped waiting for this question: if nobody has answered it, it expires now. Safe to repeat."""
+    await desktop_controller.withdraw_permission(db, runs, desktop, turn_id, request_id)
 
 
 @desktop_router.post("/turns/{turn_id}/finish", status_code=status.HTTP_204_NO_CONTENT)

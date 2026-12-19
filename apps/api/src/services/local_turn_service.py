@@ -403,6 +403,9 @@ def _say(db: AsyncSession, turn: LocalTurn, words: list[str]) -> None:
     add_event(db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="message_delta", data=data)
 
 
+MAX_TOKENS = 2_147_483_647  # the largest INTEGER Postgres keeps
+
+
 def _call_id(prefix: str, agent_id: str) -> str:
     """A tool call id for one of the turn's steps or questions, unique in its run (≤ 120 characters)."""
     call_id = f"{prefix}:{agent_id}"
@@ -512,6 +515,30 @@ async def ask_permission(
     return answer
 
 
+async def withdraw_permission(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, request_id: str) -> None:
+    """The agent stopped waiting for its question (it cancelled it, or moved on): if a person still has to
+    answer it, it expires now, so nobody approves an action that will never run. A question already
+    decided, never asked, or of an ended turn is left as it is; safe to repeat."""
+    turn, run = await _desktops_turn(db, desktop_id, turn_id)
+    if turn.state not in OPEN_TURN_STATES:
+        return
+    recorded = await tool_execution_service.find(db, run.id, _call_id("a", request_id))
+    if recorded is None or recorded.approval is None:
+        return
+    await _expire_questions(db, turn, [recorded.approval.id])
+
+
+async def _expire_questions(db: AsyncSession, turn: LocalTurn, approval_ids: list[uuid.UUID]) -> None:
+    """Questions nobody answered expire, and people see them end."""
+    for approval_id in approval_ids:
+        if await approval_service.expire(db, approval_id):
+            view = await approval_service.view_by_id(db, approval_id)
+            data = {"approval": approval_service.local_approval_json(view)}
+            add_event(
+                db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="approval_decided", data=data
+            )
+
+
 async def _answer(db: AsyncSession, recorded: tool_execution_service.Recorded) -> PermissionAnswer:
     approval = recorded.approval
     if approval is None:
@@ -540,7 +567,8 @@ async def finish(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, bo
     if turn.state == "queued":
         raise Conflict(NOT_WORKING)
     if body.status == "succeeded":
-        turn.reply = body.reply
+        if body.reply.strip():  # none: the words it streamed are the reply
+            turn.reply = body.reply
         turn.agent_session_id = body.session_id
     if body.usage is not None:
         usage_service.record(
@@ -550,8 +578,10 @@ async def finish(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, bo
             run_id=turn.run_id,
             provider="desktop",
             model_id=LocalAgentModel(turn.agent, turn.model).id,
-            input_tokens=body.usage.input_tokens,
-            output_tokens=body.usage.output_tokens,
+            # Capped to what the usage table's INTEGER columns hold: a number too big to save would
+            # fail the whole finish (a 500 the app retries until the turn is lost, reply and all).
+            input_tokens=min(body.usage.input_tokens, MAX_TOKENS),
+            output_tokens=min(body.usage.output_tokens, MAX_TOKENS),
             cost_usd=0.0,
             estimated=True,
         )
@@ -661,13 +691,7 @@ async def _end(
     pending = await db.scalars(
         select(Approval.id).where(Approval.local_turn_id == turn.id, Approval.status == "pending")
     )
-    for approval_id in pending.all():
-        if await approval_service.expire(db, approval_id):
-            view = await approval_service.view_by_id(db, approval_id)
-            data = {"approval": approval_service.local_approval_json(view)}
-            add_event(
-                db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="approval_decided", data=data
-            )
+    await _expire_questions(db, turn, list(pending.all()))
     ended = {"status": "succeeded"} if state == "succeeded" else {"status": "failed", "error": ENDED_STEP}
     await db.execute(
         update(ToolExecution)

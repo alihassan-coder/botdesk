@@ -12,7 +12,7 @@ const FOLDERS = [".claude", ".codex", ".opencode", ".gemini", ".copilot", ".vsco
 /** Files, by name. */
 const FILES = [".mcp.json", ".claude.json", "opencode.json", "opencode.jsonc"];
 /** Paths that start like these. */
-const PREFIXES = [".github/copilot-", ".config/opencode/", ".config/opencode"];
+const PREFIXES = [".github/copilot-", ".github/copilot/", ".config/opencode/", ".config/opencode"];
 
 /** Input fields that name files, folders or commands; written content isn't read. */
 const PATH_KEYS = new Set(["file_path", "filePath", "notebook_path", "path", "paths", "files", "locations", "command", "cmd", "cwd", "grantRoot", "target", "destination", "source", "old_path", "new_path", "uri"]);

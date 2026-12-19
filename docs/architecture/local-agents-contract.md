@@ -1,6 +1,6 @@
 # Local agents contract (desktops, local turns, `waiting_desktop`)
 
-Status: **designed, being built** on branch `feature/local-agents`. *Built:* the server side (`apps/api`); see "Built: server notes" below. Reasons: [ADR 0033](../adr/0033-local-agents-on-the-desktop.md). Related: [ADR 0004](../adr/0004-agent-runtime-and-safety.md) (policy, taint, approvals), [ADR 0031](../adr/0031-desktop-app.md) (the desktop app and its bridge), [handoffs contract](handoffs-contract.md) (how a run pauses and resumes), [connections contract](connections-api-contract.md) (a member's own things serve only their own runs). Terms: [GLOSSARY.md](../../GLOSSARY.md) (**Local agent**, **Desktop**, **Local turn**).
+Status: **built** (server, desktop app and web), merged on 2026-12-18 (PR #11) and shipped in desktop 0.2.0; see "Built: server notes" below. Reasons: [ADR 0033](../adr/0033-local-agents-on-the-desktop.md). Related: [ADR 0004](../adr/0004-agent-runtime-and-safety.md) (policy, taint, approvals), [ADR 0031](../adr/0031-desktop-app.md) (the desktop app and its bridge), [handoffs contract](handoffs-contract.md) (how a run pauses and resumes), [connections contract](connections-api-contract.md) (a member's own things serve only their own runs). Terms: [GLOSSARY.md](../../GLOSSARY.md) (**Local agent**, **Desktop**, **Local turn**).
 
 JSON is camelCase. Every route is under `/api/v1`. Errors are `{"detail": "<sentence people can read>"}`. When building changes something here, mark it *Built:* in this file.
 
@@ -161,6 +161,7 @@ Header: `Authorization: Bearer <desktop token>`.
 | `GET /desktop/turns/next?wait=0..25` | | `200 LocalTurnOut` or `204` |
 | `POST /desktop/turns/{id}/events` | `{events: TurnEvent[]}` (≤ 200; `[]` is a heartbeat) | `{stop: boolean}` |
 | `POST /desktop/turns/{id}/permissions?wait=0..25` | `PermissionAsk` | `PermissionAnswer` |
+| `POST /desktop/turns/{id}/permissions/{requestId}/withdraw` | `{}` | `204` *Built (2026-12-19):* the agent stopped waiting for that question (Claude Code's `notifications/cancelled` or a dropped call, Codex's `serverRequest/resolved`). A question nobody answered expires at once and `approval_decided` is sent, so nobody approves an action that won't run; asking it again answers deny. Decided, unknown or ended: nothing changes. Safe to repeat. |
 | `POST /desktop/turns/{id}/finish` | `TurnFinish` | `204` |
 
 Rules for the turn routes:

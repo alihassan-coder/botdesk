@@ -110,7 +110,7 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
   const program = startRpcProgram(env, { command: exe, args: ["app-server"], env: env.env, cwd: folder }, {
     jsonrpcField: false,
     onNotification: (method, params) => state.notification(method, params),
-    onRequest: (method, params) => state.request(method, params),
+    onRequest: (method, params, id) => state.request(method, params, id),
   });
   try {
     return await drive(program, state, { turn, folder, env }, io);
@@ -130,6 +130,9 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env 
   const settings = {
     cwd: folder,
     approvalPolicy: "untrusted",
+    // Questions come to BotDesk, whatever the person's own Codex config says: `auto_review` or
+    // `guardian_subagent` there would have Codex approve its own actions and BotDesk never see them.
+    approvalsReviewer: "user",
     sandbox: turn.securityLevel === "read-only" ? "read-only" : "workspace-write",
     ...(turn.model !== "default" ? { model: turn.model } : {}),
     ...(turn.instructions.trim() ? { developerInstructions: turn.instructions } : {}),
@@ -189,6 +192,8 @@ class CodexTurn {
   private readonly files = new Map<string, string[]>();
   private readonly done = new Map<string, Completion>();
   private readonly waiters = new Map<string, (completion: Completion) => void>();
+  /** Questions waiting for BotDesk, by Codex's request id, so `serverRequest/resolved` can withdraw one. */
+  private readonly asking = new Map<string, AbortController>();
   private tokens: { base: { input: number; output: number }; latest: { input: number; output: number } } | undefined;
 
   constructor(private readonly io: TurnIO) {}
@@ -215,6 +220,9 @@ class CodexTurn {
   notification(method: string, params: unknown): void {
     if (!isRecord(params)) return;
     switch (method) {
+      // Codex settled one of its questions itself (it timed out, or the turn moved on): it's withdrawn.
+      case "serverRequest/resolved":
+        return void this.asking.get(String(params.requestId))?.abort();
       case "item/agentMessage/delta":
         return this.delta(asString(params.itemId), asString(params.delta));
       case "item/started":
@@ -293,13 +301,20 @@ class CodexTurn {
     this.tokens.latest = total;
   }
 
-  async request(method: string, params: unknown): Promise<unknown> {
+  async request(method: string, params: unknown, id: string | number = ""): Promise<unknown> {
     const p = isRecord(params) ? params : {};
     const itemId = asString(p.itemId) ?? asString(p.callId) ?? "request";
     const ask = async (kind: StepKind, tool: string, title: string, summary: string, input: Record<string, unknown>, requestId = asString(p.approvalId) ?? itemId) => {
       if (this.io.signal.aborted) return null;
-      const decision = await this.io.askPermission({ requestId: cut(requestId, 120), tool, kind, title, summary: cut(summary || title, 2000), input });
-      return this.io.signal.aborted ? null : decision;
+      const withdrawn = new AbortController();
+      const key = String(id);
+      this.asking.set(key, withdrawn);
+      try {
+        const decision = await this.io.askPermission({ requestId: cut(requestId, 120), tool, kind, title, summary: cut(summary || title, 2000), input }, withdrawn.signal);
+        return this.io.signal.aborted ? null : decision;
+      } finally {
+        if (this.asking.get(key) === withdrawn) this.asking.delete(key);
+      }
     };
     switch (method) {
       case "item/commandExecution/requestApproval": {

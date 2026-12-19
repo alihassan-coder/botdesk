@@ -14,6 +14,8 @@ export class FakeDesktopServer {
   readonly batches = new Map<string, TurnEvent[][]>();
   readonly asks = new Map<string, { ask: PermissionAsk; wait: number }[]>();
   readonly finished = new Map<string, TurnFinish>();
+  /** Questions the app withdrew, by turn: their request ids. */
+  readonly withdrawn = new Map<string, string[]>();
   readonly taken: string[] = [];
   readonly authHeaders: string[] = [];
   readonly urls: string[] = [];
@@ -101,6 +103,12 @@ export class FakeDesktopServer {
       if (!turn) return json(204);
       this.taken.push(turn.id);
       return json(200, turn);
+    }
+    const withdraw = path.match(/^\/desktop\/turns\/([^/]+)\/permissions\/([^/]+)\/withdraw$/);
+    if (withdraw && request.method === "POST") {
+      const [, turnId, requestId] = withdraw;
+      this.withdrawn.set(turnId, [...(this.withdrawn.get(turnId) ?? []), decodeURIComponent(requestId)]);
+      return json(204);
     }
     const match = path.match(/^\/desktop\/turns\/([^/]+)\/(events|permissions|finish)$/);
     if (!match || request.method !== "POST") return json(404, { detail: "Not found" });

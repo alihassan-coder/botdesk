@@ -124,6 +124,15 @@ async def ask_permission(
     return await _wait_for(runs, thread_id, wait, look) or answer
 
 
+async def withdraw_permission(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, request_id: str
+) -> None:
+    thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
+    await local_turn_service.withdraw_permission(db, desktop.id, turn_id, request_id)
+    await db.commit()
+    runs.bus.announce(thread_id)  # the approval card ends for people looking at the chat
+
+
 async def finish_turn(
     db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: TurnFinish
 ) -> None:

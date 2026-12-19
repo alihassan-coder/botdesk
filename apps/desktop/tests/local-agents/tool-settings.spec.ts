@@ -17,6 +17,8 @@ test("places where AI tools keep settings, hooks and rules are recognised, in an
     "/home/ali/.config/opencode/opencode.json",
     ".gemini/settings.json",
     ".github/copilot-instructions.md",
+    ".github/copilot/settings.json", // Copilot CLI's repo settings
+    ".github/copilot/settings.local.json",
     "C:\\Users\\ali\\.copilot\\config.json",
     ".vscode/settings.json",
     ".git/hooks/pre-commit",

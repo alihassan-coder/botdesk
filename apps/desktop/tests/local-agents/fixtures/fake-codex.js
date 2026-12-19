@@ -1,7 +1,7 @@
 // A stand-in for Codex (`codex`): `--version`, `login status`, and `app-server` speaking JSONL
 // with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
 // `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
-// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | fail | hang | ignore-interrupt) and FAKE_RECORD.
+// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | fail | hang | ignore-interrupt) and FAKE_RECORD.
 "use strict";
 const fs = require("node:fs");
 
@@ -77,6 +77,15 @@ async function runTurn() {
     record({ answered: "item/fileChange/requestApproval", result: edit });
     notify("item/completed", { threadId, turnId: TURN, completedAtMs: Date.now(), item: item("fileChange", { ...patch, status: edit.decision === "accept" ? "completed" : "declined" }) });
     message("msg-2", ran ? "Tests pass." : "I couldn't run the tests.");
+    return done("completed");
+  }
+  if (scenario === "withdraw") {
+    // Codex asks, then settles the question itself before BotDesk answers.
+    const id = nextId;
+    const pending = ask("item/commandExecution/requestApproval", { kind: "command", threadId, turnId: TURN, itemId: "item-cmd", startedAtMs: Date.now(), environmentId: null, command: "npm test", cwd: process.cwd(), reason: null });
+    setTimeout(() => notify("serverRequest/resolved", { threadId, requestId: id }), 200);
+    record({ answered: "item/commandExecution/requestApproval", result: await pending });
+    message("msg-1", "Moved on.");
     return done("completed");
   }
   if (scenario === "fail") {

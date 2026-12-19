@@ -290,6 +290,8 @@ test("a question the agent withdraws (it stopped waiting) isn't asked again, and
   );
   server.addTurn(localTurn({ id: "t-19" }));
   await expect.poll(() => server.finished.get("t-19")).toMatchObject({ status: "succeeded", reply: "deny: The tool stopped waiting for an answer." });
+  // The server is told, so the approval card ends at once.
+  await expect.poll(() => server.withdrawn.get("t-19")).toEqual(["toolu_1"]);
   const asked = server.asks.get("t-19")?.length ?? 0;
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(server.asks.get("t-19")?.length ?? 0).toBe(asked);

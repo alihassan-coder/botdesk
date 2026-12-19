@@ -48,6 +48,9 @@ const TOOL = {
 
 type JsonRpcId = string | number;
 
+/** One key for an id sent as 7 or "7": the cancel notification may not use the request's own type. */
+const idKey = (id: unknown): string => (typeof id === "string" || typeof id === "number" ? String(id) : "");
+
 /** `decide`'s signal aborts when the caller hangs up before the answer (it stopped waiting). */
 export async function startPermissionServer(
   decide: (request: PermissionRequest, withdrawn: AbortSignal) => Promise<PermissionResult>,
@@ -56,6 +59,8 @@ export async function startPermissionServer(
   const secret = randomBytes(24).toString("base64url");
   const path = `/mcp/${secret}`;
   const open = new Set<ServerResponse>();
+  /** Questions still waiting for BotDesk, by their JSON-RPC id, so a cancel can withdraw one. */
+  const asking = new Map<string, AbortController>();
   let port = 0;
 
   const server = createServer((request, response) => {
@@ -86,7 +91,12 @@ export async function startPermissionServer(
     }
     const { id, method, params } = message as { id?: JsonRpcId; method?: unknown; params?: unknown };
     if (typeof method !== "string") return void response.writeHead(202).end(); // an answer to us: we never ask
-    if (id === undefined || id === null) return void response.writeHead(202).end(); // a notification
+    if (id === undefined || id === null) {
+      // A notification. MCP's way to call off a request is `notifications/cancelled` (a dropped
+      // connection doesn't count as one): the question it names is withdrawn.
+      if (method === "notifications/cancelled") asking.get(idKey((params as { requestId?: unknown } | undefined)?.requestId))?.abort();
+      return void response.writeHead(202).end();
+    }
     const reply = (result: unknown) => json(response, 200, { jsonrpc: "2.0", id, result });
     const fail = (code: number, text: string) => json(response, 200, { jsonrpc: "2.0", id, error: { code, message: text } });
 
@@ -124,6 +134,8 @@ export async function startPermissionServer(
       if (!response.writableEnded) withdrawn.abort();
     };
     response.once("close", hungUp);
+    const key = idKey(id);
+    asking.set(key, withdrawn);
     let result: PermissionResult;
     try {
       result = await decide(parsed, withdrawn.signal);
@@ -132,6 +144,7 @@ export async function startPermissionServer(
     } finally {
       clearInterval(keepAlive);
       response.off("close", hungUp);
+      if (asking.get(key) === withdrawn) asking.delete(key);
     }
     const answer = { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } };
     if (response.writableEnded || response.destroyed) return;

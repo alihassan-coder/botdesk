@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, ChevronDown, ListEnd, Square, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -108,6 +108,18 @@ export function Composer({ thread }: { thread: Thread }) {
     }, []),
   });
   const talking = voice.phase !== "idle" || voice.transcribing;
+  // Where the caret goes once React has put new text in the box (a pick, a recalled message). Placed
+  // right after the render, before the next key press can land: a frame later, a fast typist's first
+  // letter would already be in, and the caret would jump back in front of it.
+  const caretAfterRender = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const caret = caretAfterRender.current;
+    if (caret === null) return;
+    caretAfterRender.current = null;
+    boxRef.current?.focus();
+    boxRef.current?.setSelectionRange(caret, caret);
+  }, [text]);
+
   // However talking ends (words, nothing heard, an error, Cancel), the keyboard is back in the box.
   const wasTalking = useRef(false);
   useEffect(() => {
@@ -132,11 +144,7 @@ export function Composer({ thread }: { thread: Thread }) {
     const next = insertMention(text, mention, box.selectionStart, option.handle);
     setText(next.text);
     setMention(null);
-    // Put the caret right after the inserted handle once React has rendered the new text.
-    requestAnimationFrame(() => {
-      box.focus();
-      box.setSelectionRange(next.caret, next.caret);
-    });
+    caretAfterRender.current = next.caret; // right after the inserted handle
   }
 
   /** Puts `/name ` in the box for your words; an app command that needs none (Help, Stop) is done at once instead. */
@@ -146,10 +154,7 @@ export function Composer({ thread }: { thread: Thread }) {
     const box = boxRef.current;
     const next = insertSlashCommand(text, box?.selectionStart ?? text.length, command.name);
     setText(next.text);
-    requestAnimationFrame(() => {
-      boxRef.current?.focus();
-      boxRef.current?.setSelectionRange(next.caret, next.caret);
-    });
+    caretAfterRender.current = next.caret; // ready for your words after `/name `
   }
 
   /** App commands happen here and nothing is sent; the box empties as if it had been. */
@@ -192,7 +197,7 @@ export function Composer({ thread }: { thread: Thread }) {
     const value = next === null ? draftBeforeHistory.current : sent[next];
     setHistoryAt(next);
     setText(value);
-    requestAnimationFrame(() => box.setSelectionRange(value.length, value.length));
+    caretAfterRender.current = value.length;
     return true;
   }
 

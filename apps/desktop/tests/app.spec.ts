@@ -58,8 +58,13 @@ test.beforeEach(() => {
 });
 
 test.afterEach(async () => {
-  await app?.close();
+  // An app that doesn't quit within 10 seconds is killed, so one stuck close can't fail the test.
+  const closing = app;
   app = null;
+  if (closing) {
+    const closed = await Promise.race([closing.close().then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 10_000))]);
+    if (!closed) closing.process().kill("SIGKILL");
+  }
   rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
@@ -70,7 +75,8 @@ async function launch(env: Record<string, string>) {
   app = await electron.launch({
     executablePath: electronPath as unknown as string,
     args: [desktop],
-    env: { ...clean, BOTDESK_USER_DATA: userData, BOTDESK_AGENTS_PATH: noTools, ...env },
+    // BROWSER=true: on Linux, links the app opens in the normal browser (xdg-open) start nothing.
+    env: { ...clean, BOTDESK_USER_DATA: userData, BOTDESK_AGENTS_PATH: noTools, BROWSER: "true", ...env },
   });
   return app;
 }

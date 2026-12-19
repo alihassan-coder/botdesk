@@ -45,6 +45,42 @@ describe("Slash commands in the message box", () => {
     expect(box()).toHaveValue("");
   });
 
+  it("typing straight after a pick keeps every letter in order (the caret never jumps back)", async () => {
+    // Hold animation frames back, type one letter, then let them run: the timing that once moved the
+    // caret in front of the first letter ("/summarize he datest").
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    try {
+      const { user } = renderUI(<Composer thread={chief()} />);
+      await user.type(box(), "/sum{Enter}");
+      // Typing on, without clicking: the letters go where the caret is.
+      await user.keyboard("t");
+      frames.splice(0).forEach((callback) => callback(0));
+      await user.keyboard("he dates");
+
+      expect(box()).toHaveValue("/summarize the dates");
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
+  it("picking an @mention and typing on keeps the words in order too", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    try {
+      const { user } = renderUI(<Composer thread={launch()} />);
+      const launchBox = screen.getByRole("textbox", { name: "Message Launch crew" });
+      await user.type(launchBox, "hi @chi{Enter}");
+      await user.keyboard("p");
+      frames.splice(0).forEach((callback) => callback(0));
+      await user.keyboard("lease look");
+
+      expect(launchBox).toHaveValue("hi @chief please look");
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it("a name typed in full is sent at once", async () => {
     const { user } = renderUI(<Composer thread={chief()} />);
 

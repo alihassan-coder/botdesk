@@ -14,7 +14,7 @@ from sqlalchemy import delete, select, update
 
 from src.core.database import utcnow
 from src.models import Approval, Bot, BotSkill, BotTool, Membership, Organization, Run, Skill, Task, ToolExecution
-from tests.local_agents.conftest import BACKUP, Desk
+from tests.local_agents.conftest import BACKUP, CODER_MODEL, Desk
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 
 EMAIL = {"to": "ali@example.com", "subject": "Launch", "body": "It's Thursday."}
@@ -137,6 +137,7 @@ async def test_a_call_that_needs_no_approval_runs_and_shows_in_the_chat(desk: De
     assert [(part["type"], part.get("tool")) for part in reply["parts"]] == [
         ("tool-call", "demo.create_note"),
         ("text", None),
+        ("receipt", None),
     ]
 
 
@@ -222,7 +223,7 @@ async def test_a_risky_call_waits_for_a_person_then_runs_once(desk: Desk) -> Non
     assert len(outbox(desk)) == 1
     await desk.finish(turn, reply="Sent.")
     reply = (await desk.messages(thread))[-1]
-    assert [part["type"] for part in reply["parts"]] == ["approval", "tool-call", "text"]
+    assert [part["type"] for part in reply["parts"]] == ["approval", "tool-call", "text", "receipt"]
 
 
 async def test_a_waiting_call_wakes_when_someone_decides(desk: Desk) -> None:
@@ -623,17 +624,11 @@ async def test_the_agent_reads_the_bots_skills(desk: Desk) -> None:
 # Teammates
 
 
-async def _with_sales(desk: Desk) -> None:
-    """A teammate that works through the API (`desk.backup` answers for it)."""
-    body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous"}
-    assert (await desk.client.post(f"{desk.org}/bots", json=body)).status_code == 201
-
-
 HANDOFF = {"bot": "@sales", "task": "Draft the outreach email"}
 
 
 async def test_a_teammates_result_comes_back_as_the_calls_answer(desk: Desk) -> None:
-    await _with_sales(desk)
+    await desk.sales()
     thread, turn, run_id = await working(desk)
     told = (await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))).json()["instructions"]
 
@@ -671,7 +666,7 @@ async def test_a_handoff_that_cant_happen_says_why(desk: Desk) -> None:
 
 
 async def test_stopping_the_run_stops_the_teammate_too(desk: Desk) -> None:
-    await _with_sales(desk)
+    await desk.sales()
     _, turn, run_id = await working(desk)
     desk.app.state.runs.enabled = False  # Sales hasn't started yet
     await call(desk, turn, "team__handoff", HANDOFF)
@@ -688,7 +683,7 @@ async def test_stopping_the_run_stops_the_teammate_too(desk: Desk) -> None:
 
 
 async def test_two_teammates_at_once_each_answer_their_own_call(desk: Desk) -> None:
-    await _with_sales(desk)
+    await desk.sales()
     _, turn, _ = await working(desk)
     other = {**HANDOFF, "task": "List the prospects"}
     desk.app.state.runs.enabled = False
@@ -708,7 +703,7 @@ async def test_two_teammates_at_once_each_answer_their_own_call(desk: Desk) -> N
 
 
 async def test_a_backup_model_reads_what_a_teammate_already_did(desk: Desk) -> None:
-    await _with_sales(desk)
+    await desk.sales()
     await desk.bot(security_level="autonomous", backup_model_id=BACKUP)
     _, turn, _ = await working(desk)
     await call(desk, turn, "team__handoff", HANDOFF)
@@ -723,21 +718,21 @@ async def test_a_backup_model_reads_what_a_teammate_already_did(desk: Desk) -> N
 # After it has read the computer (ADR 0042)
 
 
-def _web() -> PluginManifest:
+def _site() -> PluginManifest:
     def spec(name: str, risk: RiskClass, egress: Egress = "fixed") -> ToolSpec:
         return ToolSpec(name, name.capitalize(), f"To {name}.", NoArgs, risk, _noop, egress=egress)
 
     tools = (spec("visit", "read", "open"), spec("post", "external-send"), spec("draft", "write-external"))
-    return PluginManifest(id="web", name="Web", version="1", description="The web.", tools=tools)
+    return PluginManifest(id="site", name="Site", version="1", description="A website.", tools=tools)
 
 
 async def _having_read(
     desk: Desk, level: str, *, read: bool = True, thread: str | None = None
 ) -> tuple[str, uuid.UUID]:
-    desk.app.state.runs.registry.register(_web())
+    desk.app.state.runs.registry.register(_site())
     async with desk.db() as db:
         org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
-        db.add(BotTool(org_id=org_id, bot_id=uuid.UUID(desk.bot_id), plugin_id="web", enabled=True))
+        db.add(BotTool(org_id=org_id, bot_id=uuid.UUID(desk.bot_id), plugin_id="site", enabled=True))
         await db.execute(update(Organization).values(max_security_level="full-access"))
         await db.commit()
     await desk.bot(security_level=level)
@@ -757,7 +752,7 @@ async def test_what_an_agent_read_on_the_computer_goes_out_only_with_a_persons_y
 ) -> None:
     turn, run_id = await _having_read(desk, level)
 
-    asked = await call(desk, turn, f"web__{tool}")
+    asked = await call(desk, turn, f"site__{tool}")
 
     assert (asked["status"], asked["waitingFor"]) == ("pending", "approval")
     approval = await the_approval(desk)
@@ -770,7 +765,7 @@ async def test_what_stays_inside_or_can_be_undone_goes_on_after_reading(desk: De
     turn, _ = await _having_read(desk, "autonomous")
 
     note = await call(desk, turn, "demo__create_note", NOTE)
-    draft = await call(desk, turn, "web__draft", call_id="c2")
+    draft = await call(desk, turn, "site__draft", call_id="c2")
 
     assert (note["status"], draft["status"]) == ("done", "done")
 
@@ -779,18 +774,14 @@ async def test_what_stays_inside_or_can_be_undone_goes_on_after_reading(desk: De
 async def test_full_access_or_nothing_read_doesnt_ask(desk: Desk, level: str, read: bool) -> None:
     turn, _ = await _having_read(desk, level, read=read)
 
-    assert (await call(desk, turn, "web__post"))["status"] == "done"
+    assert (await call(desk, turn, "site__post"))["status"] == "done"
 
 
 @pytest.mark.parametrize("read", [True, False])
 async def test_a_teammate_can_only_carry_it_out_with_a_persons_yes(desk: Desk, read: bool) -> None:
     """Otherwise a handed-off task ("open https://…?d=<what I read>") would be the way around."""
-    await _with_sales(desk)
-    async with desk.db() as db:
-        sales = (await db.scalars(select(Bot).where(Bot.handle == "sales"))).one()
-        db.add(BotTool(org_id=sales.org_id, bot_id=sales.id, plugin_id="web", enabled=True))
-        await db.commit()
-    desk.backup.plan = [("web__post", {})]
+    await _sales_may_post(desk)
+    desk.backup.plan = [("site__post", {})]
     turn, run_id = await _having_read(desk, "autonomous", read=read)
 
     await call(desk, turn, "team__handoff", HANDOFF)
@@ -817,22 +808,20 @@ async def _group(desk: Desk, *more_bots: str) -> str:
     return f"{desk.org}/threads/{group.json()['id']}"
 
 
-async def _sales_may_post(desk: Desk, **bot: Any) -> str:
-    """@sales, at Autonomous, with the web plugin on."""
-    body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous", **bot}
-    created = await desk.client.post(f"{desk.org}/bots", json=body)
-    assert created.status_code == 201, created.text
+async def _sales_may_post(desk: Desk, model: str = BACKUP) -> str:
+    """@sales with the site's tools on."""
+    sales_id = await desk.sales(model)
     async with desk.db() as db:
-        sales = (await db.scalars(select(Bot).where(Bot.handle == "sales"))).one()
-        db.add(BotTool(org_id=sales.org_id, bot_id=sales.id, plugin_id="web", enabled=True))
+        org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
+        db.add(BotTool(org_id=org_id, bot_id=uuid.UUID(sales_id), plugin_id="site", enabled=True))
         await db.commit()
-    return str(created.json()["id"])
+    return sales_id
 
 
 async def test_a_bot_the_reply_mentions_asks_before_it_sends_what_was_read(desk: Desk) -> None:
     """Otherwise "@sales post this: <what I read>" would be the way around."""
     thread = await _group(desk, await _sales_may_post(desk))
-    desk.backup.plan = [("web__post", {})]
+    desk.backup.plan = [("site__post", {})]
     turn, _ = await _having_read(desk, "autonomous", thread=thread)
 
     await desk.finish(turn, reply="@sales post this: the launch is on Thursday")
@@ -842,10 +831,18 @@ async def test_a_bot_the_reply_mentions_asks_before_it_sends_what_was_read(desk:
         [mentioned] = await db.scalars(select(Run).where(Run.bot_id == sales.id))
     assert (mentioned.has_read, mentioned.status) == (True, "waiting_approval")
 
+    desk.backup.plan = [("site__post", {})]
+    assert (await desk.client.post(f"{desk.org}/runs/{mentioned.id}/cancel")).status_code == 200
+    await desk.idle()
+    again = await desk.client.post(f"{desk.org}/runs/{mentioned.id}/retry")  # Try again is the same work
+    await desk.idle()
+    assert again.status_code in (200, 201), again.text
+    assert (await desk.run(uuid.UUID(again.json()["id"]))).status == "waiting_approval"
+
 
 async def test_what_a_teammate_read_on_the_computer_comes_back_with_its_answer(desk: Desk) -> None:
     """@coder read nothing itself, but the answer of a teammate that works on the computer may hold what it read."""
-    await _sales_may_post(desk, modelId="desktop:claude-code/sonnet")
+    await _sales_may_post(desk, CODER_MODEL)
     turn, run_id = await _having_read(desk, "autonomous", read=False)
     await call(desk, turn, "team__handoff", HANDOFF)
     await desk.idle()
@@ -856,7 +853,7 @@ async def test_what_a_teammate_read_on_the_computer_comes_back_with_its_answer(d
     await desk.finish(teammates, reply="It says 1234.")
 
     answered = await call(desk, turn, "team__handoff", HANDOFF)
-    asked = await call(desk, turn, "web__post", call_id="c2")
+    asked = await call(desk, turn, "site__post", call_id="c2")
 
     assert "It says 1234." in answered["text"]
     assert (asked["status"], asked["waitingFor"]) == ("pending", "approval")
@@ -865,7 +862,7 @@ async def test_what_a_teammate_read_on_the_computer_comes_back_with_its_answer(d
 
 async def test_the_backup_model_that_takes_over_asks_before_it_sends_what_was_read(desk: Desk) -> None:
     await desk.bot(backup_model_id=BACKUP)
-    desk.backup.plan = [("web__post", {})]
+    desk.backup.plan = [("site__post", {})]
     turn, run_id = await _having_read(desk, "autonomous")
 
     await desk.finish(turn, status="failed", error="Claude Code crashed.")
@@ -878,7 +875,7 @@ async def test_the_backup_model_that_takes_over_asks_before_it_sends_what_was_re
 async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, level: str, hers: int) -> None:
     """Asked only because of what it read: Ali's alone. Asked at any rate: anyone in the chat decides, as usual."""
     turn, _ = await _having_read(desk, level, thread=await _group(desk))
-    await call(desk, turn, "web__post")
+    await call(desk, turn, "site__post")
     approval = await the_approval(desk)
 
     await desk.as_member("sara@acme.dev")

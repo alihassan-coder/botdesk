@@ -133,6 +133,7 @@ def _same_work(run: Run, settings: Settings) -> Run:
         hop=run.hop,
         requester_id=run.requester_id,
         security_level=run.security_level,
+        has_read=run.has_read,
         status="queued",
         max_steps=settings.run_max_steps,
         max_seconds=settings.run_max_seconds,

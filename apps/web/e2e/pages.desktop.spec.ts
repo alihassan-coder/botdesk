@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { conversation, expect, test } from "./fixtures";
 
 /* Desktop: the app pages (marketplace, new bot, approvals, routines, apps, settings). */
 
@@ -127,11 +127,7 @@ test.describe("Settings", () => {
   test("the theme and accent pickers work with the keyboard", async ({ page }) => {
     // Radix selects a radio when focus lands while the arrow key is still down (it moves focus
     // a tick later). A person's key press lasts that long; Playwright's press() doesn't, so hold it.
-    const arrowRight = async () => {
-      await page.keyboard.down("ArrowRight");
-      await page.waitForTimeout(50);
-      await page.keyboard.up("ArrowRight");
-    };
+    const arrowRight = () => page.keyboard.press("ArrowRight", { delay: 50 });
     await page.goto("/settings/appearance");
     await page.getByRole("radio", { name: "Light" }).click();
     await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
@@ -247,7 +243,7 @@ test("starting a group chat from the New menu; the bot you @mention replies", as
   const box = page.getByRole("textbox", { name: "Message Hiring" });
   await box.fill("@talent find two designers");
   await box.press("Enter");
-  await expect(page.getByText(/report back here/)).toBeVisible({ timeout: 10_000 });
+  await expect(conversation(page, "Hiring").getByText(/report back here/)).toBeVisible({ timeout: 10_000 });
 });
 
 test("creating a routine; its bot confirms in chat", async ({ page }) => {

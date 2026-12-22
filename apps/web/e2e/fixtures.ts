@@ -1,4 +1,4 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 
 /*
  * Most tests start signed in as the demo owner (Ali), the way you'd be after signing in once.
@@ -15,5 +15,8 @@ export const test = base.extend({
     await provide(page);
   },
 });
+
+/** A chat's messages. The chat list beside it shows the newest one too, so `page.getByText` finds both. */
+export const conversation = (page: Page, title: string) => page.getByRole("region", { name: `Conversation with ${title}` });
 
 export { expect };

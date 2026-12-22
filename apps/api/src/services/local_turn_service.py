@@ -529,10 +529,7 @@ async def _desktops_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.
 async def _heard_again(db: AsyncSession, turn: LocalTurn) -> None:
     """An interrupted turn whose agent was only out of reach: it carries on, whatever the app asks first. The
     time it was away doesn't count as working time."""
-    now = utcnow()
-    if turn.started_at is not None:
-        turn.started_at = as_utc(turn.started_at) + (now - _last_heard(turn))
-    turn.state, turn.last_event_at = "working", now
+    turn.state, turn.started_at, turn.last_event_at = "working", (now := utcnow()), now
     _stop_waiting(turn)
     await _announce(db, turn)
 
@@ -852,6 +849,7 @@ async def _wait_for_reset(db: AsyncSession, turn: LocalTurn, limit: TurnLimit) -
         turn.resume_at = now + timedelta(hours=1)
     else:
         turn.resume_at = max(resets_at, now) + timedelta(minutes=1)
+    await _stop_the_clock(db, turn, now)
     await _let_go(db, turn, step_error=CUT_OFF)
     turn.state, turn.waiting_reason, turn.waiting_since, turn.detail = "waiting_limit", "limit", now, None
     await _announce(db, turn)
@@ -921,7 +919,7 @@ async def switch(db: AsyncSession, run: Run, *, model_id: str) -> tuple[LocalTur
         prompt = f"{prompt}\n\n{taken_over_text(SWITCHED, done)}"
     turn.prompt, turn.full_prompt, turn.resume_session_id, turn.agent_session_id = prompt, None, None, None
     turn.agent, turn.model, turn.desktop_id = local.agent, local.model, desktop.id
-    turn.state, turn.attempts, turn.detail = "queued", 0, None
+    turn.state, turn.attempts, turn.worked_seconds, turn.detail = "queued", 0, 0, None
     _stop_waiting(turn)
     turn.waiting_since = utcnow()
     await _announce(db, turn, desktop.name)
@@ -938,7 +936,7 @@ async def overdue(db: AsyncSession, settings: Settings, now: datetime) -> list[u
     long they worked), interrupted for long, or waiting for a limit that has reset."""
     waited, gone = now - timedelta(seconds=settings.local_turn_wait_seconds), now - _offline(settings)
     silent = now - timedelta(seconds=settings.local_turn_lost_seconds)
-    too_long = now - _most_work(settings)
+    long_ago = or_(LocalTurn.started_at <= now - _most_work(settings), LocalTurn.worked_seconds > 0)
     since = func.coalesce(LocalTurn.waiting_since, LocalTurn.created_at)
     last_heard = func.coalesce(LocalTurn.last_event_at, LocalTurn.started_at)
     asks = exists().where(Approval.local_turn_id == LocalTurn.id, Approval.status == "pending")
@@ -954,7 +952,7 @@ async def overdue(db: AsyncSession, settings: Settings, now: datetime) -> list[u
                 ),
                 and_(
                     LocalTurn.state == "working",
-                    or_(last_heard <= silent, and_(LocalTurn.started_at <= too_long, ~asks, ~has_handed_off)),
+                    or_(last_heard <= silent, and_(long_ago, ~asks, ~has_handed_off)),
                 ),
                 and_(LocalTurn.state == "waiting_limit", LocalTurn.resume_at <= now),
                 and_(
@@ -1035,6 +1033,7 @@ async def _out_of_reach(db: AsyncSession, turn: LocalTurn, name: str, settings: 
     elif not await _can_go_on(db, turn):
         await _end(db, turn, state="failed", error=f"Lost contact with {name}. {NOT_SAFE}")
     else:
+        await _stop_the_clock(db, turn, _last_heard(turn))
         turn.state, turn.waiting_reason, turn.waiting_since = "interrupted", "lost", _last_heard(turn)
         turn.resume_at = None
         await _announce(db, turn)
@@ -1062,8 +1061,8 @@ def _most_work(settings: Settings) -> timedelta:
 
 
 async def _worked_for(db: AsyncSession, turn: LocalTurn, now: datetime) -> timedelta:
-    """How long the agent has worked on the turn: since its desktop took it, without the time it waited for a
-    person's answer or for a teammate (ADR 0040). Waits that overlap count once."""
+    """How long the agent has worked on the turn: its earlier stretches, and this one without the time it waited
+    for a person's answer or for a teammate (ADR 0040). Waits that overlap count once."""
     began = as_utc(turn.started_at or turn.created_at)
     questions = await db.execute(
         select(Approval.created_at, Approval.decided_at).where(Approval.local_turn_id == turn.id)
@@ -1075,7 +1074,12 @@ async def _worked_for(db: AsyncSession, turn: LocalTurn, now: datetime) -> timed
         if until > waited_until:
             waited += until - max(since, waited_until)
             waited_until = until
-    return now - began - waited
+    return timedelta(seconds=turn.worked_seconds) + max(now - began - waited, timedelta())
+
+
+async def _stop_the_clock(db: AsyncSession, turn: LocalTurn, at: datetime) -> None:
+    """The agent stopped working `at` this moment, for now: what it worked is kept for the next stretch."""
+    turn.worked_seconds = int((await _worked_for(db, turn, at)).total_seconds())
 
 
 def _duration(seconds: int) -> str:

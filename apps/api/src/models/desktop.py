@@ -149,6 +149,8 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
     steps: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # recorded as tool calls
     # Waiting and carrying on (ADR 0040).
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # how often it was taken
+    # What its earlier stretches of work came to, in seconds. The one going on began at `started_at`.
+    worked_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     waiting_reason: Mapped[str | None] = mapped_column(String(20))
     waiting_since: Mapped[datetime | None]  # empty for a turn that waits since it was made
     # `waiting_limit`: when it goes back in the queue. `interrupted`: when its desktop may take it again.

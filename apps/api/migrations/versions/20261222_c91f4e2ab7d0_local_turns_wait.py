@@ -20,11 +20,12 @@ down_revision: str | Sequence[str] | None = "d27b6e90c4a8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-NEW = ("attempts", "waiting_reason", "waiting_since", "resume_at", "full_prompt", "switched_to")
+NEW = ("attempts", "worked_seconds", "waiting_reason", "waiting_since", "resume_at", "full_prompt", "switched_to")
 
 
 def upgrade() -> None:
     op.add_column("local_turns", sa.Column("attempts", sa.Integer(), nullable=False, server_default=sa.text("0")))
+    op.add_column("local_turns", sa.Column("worked_seconds", sa.Integer(), nullable=False, server_default=sa.text("0")))
     op.add_column("local_turns", sa.Column("waiting_reason", sa.String(length=20), nullable=True))
     op.add_column("local_turns", sa.Column("waiting_since", sa.DateTime(timezone=True), nullable=True))
     op.add_column("local_turns", sa.Column("resume_at", sa.DateTime(timezone=True), nullable=True))

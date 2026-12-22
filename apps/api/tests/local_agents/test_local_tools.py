@@ -306,7 +306,7 @@ async def test_a_call_still_running_is_waited_for_then_nobody_knows(desk: Desk) 
     assert again == unknown
     assert (await desk.events(run_id, "tool_finished"))[-1][1]["status"] == "unknown"
     await desk.finish(turn, reply="I couldn't check.")
-    assert [c.status for c in await calls(desk, run_id)] == ["failed"]  # nobody has to answer for it
+    assert [c.status for c in await calls(desk, run_id)] == ["unknown"]  # nobody has to answer for it
     assert (await desk.run(run_id)).status == "succeeded"
 
 
@@ -736,6 +736,7 @@ async def _having_read(desk: Desk, level: str, *, read: bool = True) -> tuple[st
     async with desk.db() as db:
         org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
         db.add(BotTool(org_id=org_id, bot_id=uuid.UUID(desk.bot_id), plugin_id="web", enabled=True))
+        await db.execute(update(Organization).values(max_security_level="full-access"))
         await db.commit()
     await desk.bot(security_level=level)
     _, turn, run_id = await working(desk)

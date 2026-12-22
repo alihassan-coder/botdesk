@@ -66,7 +66,9 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - Events: `tool_started`, `tool_finished`, `approval_requested`, `approval_decided`, as for any bot. The reply keeps its tool lines.
 - These approvals are for BotDesk's own tools, so they behave like any bot's: the usual people may decide them, **Edit** and **Always allow** work, and `ApprovalOut.desktop` is still set. Only the agent's own questions (tool `local.*`) stay approve or deny. Deciding one never resumes the run: it wakes the waiting call.
 - When the turn ends, its open approvals expire, as before. A run that was stopped gets `409`.
-- *Built:* a requester who has left the organization gets `409` too: the turn may finish, but uses no more tools.
+- *Built:* a requester who has left the organization gets `409` too: the turn may finish, but uses no more tools. Nor does `turns/next` hand them a turn of that organization.
+- *Built (ADR 0042):* once the agent has read something on the computer, a call that sends something out (risk `external-send`) or can reach any address (egress `open`) is decided as after outside text: it asks in Ask before acting and Autonomous. A teammate it hands a task to asks the same way (`runs.has_read`), since the task could carry what was read. Neither marks a run as tainted.
+- *Built:* a call that started and whose end nobody knows is told to the agent as such, and is kept as `unknown` when the turn ends: never `failed`, never run again.
 - *Built:* when a turn fails and the backup model takes over, that model is told what the agent already did with these tools, so nothing is done twice.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
@@ -127,7 +129,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 ### App → server
 
-- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`.
+- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`. *Built:* until the server hands a cut-off turn out again, it refuses this event (`422`), so the app still ends its turn when it closes.
 - `TurnFinish` gains `limit: {"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | …} | null`, only with `status: "failed"`.
   - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence.
   - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).

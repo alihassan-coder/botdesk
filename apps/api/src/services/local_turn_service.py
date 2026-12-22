@@ -23,13 +23,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from botdesk_plugin_sdk import Egress, RiskClass
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound
-from src.models import Approval, Bot, Desktop, LocalTurn, Run, Task, ToolExecution, User
+from src.models import Approval, Bot, Desktop, LocalTurn, Membership, Run, Task, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime import policy
@@ -68,6 +68,10 @@ ENDED_STEP = "The turn ended before this step did."
 ENDED_CALL = "The turn ended before this was done, so it wasn't done."
 STEP_TRACE = "A local agent's own step: anything risky it asked about first."
 
+REQUESTER_IS_A_MEMBER = exists().where(
+    Membership.org_id == LocalTurn.org_id, Membership.user_id == LocalTurn.requester_id
+)
+
 # A permission question's kind → (risk class, egress) for the policy.
 KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "read": ("read", "fixed"),
@@ -83,7 +87,6 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
 # What puts something of this computer into the agent's hands: a file, a command's output, another tool's
 # answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
 READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
-READ_TRACE = "it has read this computer"  # the web explains it (`lib/approval-text.ts`)
 
 
 # What people see of a turn
@@ -197,7 +200,7 @@ async def hand_over(
         resume_session_id=session_id,
         reply_message_id=reply_message_id,
         steps=0,
-        has_read=has_read,
+        has_read=has_read or run.has_read,
         created_at=utcnow(),
     )
     db.add(turn)
@@ -339,11 +342,17 @@ async def run_ended(db: AsyncSession, run_id: uuid.UUID) -> None:
 
 async def take_next(db: AsyncSession, desktop_id: uuid.UUID, settings: Settings) -> LocalTurn | None:
     """The oldest turn queued for this desktop, now `working`. Turns older than the wait are left to
-    expire. Two calls never take the same turn."""
+    expire, and so are those of an organization its owner has left: a turn carries the bot's instructions,
+    memories and chat. Two calls never take the same turn."""
     fresh_after = utcnow() - timedelta(seconds=settings.local_turn_wait_seconds)
     queued = await db.execute(
         select(LocalTurn.id, LocalTurn.run_id)
-        .where(LocalTurn.desktop_id == desktop_id, LocalTurn.state == "queued", LocalTurn.created_at > fresh_after)
+        .where(
+            LocalTurn.desktop_id == desktop_id,
+            LocalTurn.state == "queued",
+            LocalTurn.created_at > fresh_after,
+            REQUESTER_IS_A_MEMBER,
+        )
         .order_by(LocalTurn.created_at, LocalTurn.id)
         .limit(5)
     )
@@ -582,7 +591,7 @@ async def ask_permission(
         # Local reads only make addresses ask, never the agent's edits: those stay on the computer.
         tainted = run.tainted or (egress == "open" and turn.has_read)
         decided = policy.decide(level, risk, tainted=tainted, egress=egress)
-        trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {READ_TRACE}"
+        trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {policy.READ_TRACE}"
         call = tool_execution_service.NewCall(
             tool_call_id=tool_call_id,
             tool_name=_tool_name(turn.agent, ask.tool),
@@ -821,8 +830,8 @@ async def _end(
 
 async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
     """The turn's calls to BotDesk's tools (ADR 0036) that nobody will ask about again: one approved but not
-    started wasn't done; one that may have been done keeps saying so, as failed (the turn told its agent,
-    and no person has to answer for it). One running now saves its own end."""
+    started wasn't done; one that may have been done stays `unknown` (the turn told its agent, and no person
+    has to answer for it). One running now saves its own end."""
     calls = await db.scalars(
         select(ToolExecution).where(
             ToolExecution.run_id == turn.run_id,
@@ -840,7 +849,7 @@ async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
             add_event(
                 db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="tool_finished", data=data
             )
-        call.status, call.finished_at = "failed", utcnow()
+        call.status, call.finished_at = "failed" if call.status == "ready" else "unknown", utcnow()
 
 
 async def _lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:

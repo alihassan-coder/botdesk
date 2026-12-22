@@ -324,3 +324,14 @@ async def test_a_plan_with_no_steps_clears_it(desk: Desk) -> None:
     await desk.finish(turn["id"], reply="Fixed.")
 
     assert [part["type"] for part in (await desk.messages(thread))[-1]["parts"]] == ["text"]
+
+
+async def test_an_agents_session_is_refused_until_a_cut_off_turn_can_go_on(desk: Desk) -> None:
+    """An app whose `session` event was accepted closes without ending its turn, counting on getting it back
+    (ADR 0040). This server doesn't give one back yet, so it must not accept it: the app then ends the turn."""
+    await desk.send(await desk.dm(), "Fix the failing test")
+    turn = await desk.take_turn()
+
+    said = await desk.send_events(turn["id"], {"type": "session", "id": "sess-1"})
+
+    assert said.status_code == 422

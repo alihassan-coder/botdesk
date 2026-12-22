@@ -168,6 +168,7 @@ class _Asked:
             tainted=self.run.tainted,
             connections=tools.connections,
             capped_by_ceiling=capped,
+            has_read=self.turn.has_read,
         )
         recorded = await tool_pipeline.record(
             self.db,
@@ -216,7 +217,9 @@ class _Asked:
     async def _hand_off(self, call: ToolExecution) -> ToolCallAnswer:
         """`team.handoff` (ADR 0014): the task, its child run with its job, and the message with its card, in
         this transaction. The run goes on waiting for the desktop, so the child may run in the same chat.
-        Every call gets a message of its own: the turn's reply is still being written, and is saved after."""
+        Every call gets a message of its own: the turn's reply is still being written, and is saved after.
+        A teammate handed work by an agent that has read its member's computer asks before it sends anything
+        out, as that agent does: the task could carry what was read (ADR 0042)."""
         level, _ = await self._level()
         outcome = await task_service.hand_off(
             self.db,
@@ -229,6 +232,7 @@ class _Asked:
             level=level,
             tainted=self.run.tainted,
             settings=self.deps.settings,
+            has_read=self.turn.has_read,
         )
         if isinstance(outcome, task_service.Refused):
             await tool_execution_service.settle(self.db, call.id, error=outcome.message)

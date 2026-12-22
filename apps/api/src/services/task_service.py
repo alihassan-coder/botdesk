@@ -89,13 +89,15 @@ async def hand_off(
     level: str,
     tainted: bool,
     settings: Settings,
+    has_read: bool = False,
 ) -> HandoffResult:
     """Check the handoff and make its task, the child run and the handoff message (or rewrite
     it with the new card), with `message_saved` and `task_updated`. The caller defers the child's
     job (when `created`) and commits. Calling it again for the same call returns the same task.
 
     `level` is the parent's effective security level: the child is never looser (it's kept as the
-    child run's `security_level`). `tainted`: the parent's state says it read outside text."""
+    child run's `security_level`). `tainted`: the parent's state says it read outside text. `has_read`:
+    the parent's local agent has read its member's computer, which the task could carry (ADR 0042)."""
     parent = await _lock_run(db, parent_run_id)
     if parent is None:
         return Refused("This run is gone.")
@@ -134,6 +136,7 @@ async def hand_off(
     )
     child.id = uuid.uuid4()
     child.tainted = parent.tainted or tainted  # taint goes down the chain
+    child.has_read = parent.has_read or has_read
     child.security_level = level  # and the level never loosens
     db.add(child)
     await db.flush()

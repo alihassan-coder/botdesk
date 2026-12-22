@@ -369,7 +369,7 @@ def jobs(today: date) -> tuple[Job, ...]:
         Job(
             name="hand-to-a-teammate",
             what="Hands a task to a teammate and brings the result back",
-            ask=("Ask @nora to write a one-line tagline for our spring launch, then give me her line.",),
+            ask=("Have Nora, our copywriter, write a tagline for our spring launch, then give me her line.",),
             teammates=(("Nora", "Copywriter", "You write taglines. Every tagline ends with ' | Acme Works'."),),
             check=hand_to_a_teammate,
         ),

@@ -107,7 +107,7 @@ class Model:
 def settings_for(model: Model) -> Settings:
     """Never the app's own settings: no .env file, and a database that lives only in memory."""
     scratch = tempfile.mkdtemp(prefix="botdesk-evals-")
-    return Settings(
+    settings = Settings(
         environment="test",
         database_url="sqlite+aiosqlite://",
         database_url_direct="",
@@ -117,8 +117,8 @@ def settings_for(model: Model) -> Settings:
         browser_profiles_dir=scratch,
         default_model_id=model.id or "anthropic:claude-sonnet-5-5",
         _env_file=None,
-        **model.keys,
     )
+    return settings.model_copy(update=dict(model.keys))
 
 
 def require_throwaway(settings: Settings) -> None:

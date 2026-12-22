@@ -44,7 +44,7 @@ async function turn() {
   let prompt = "";
   for await (const chunk of process.stdin) prompt += chunk;
   const mcpConfig = JSON.parse(fs.readFileSync(flag("--mcp-config"), "utf8"));
-  record({ args, cwd: process.cwd(), prompt, system: fs.readFileSync(flag("--append-system-prompt-file"), "utf8"), mcpConfig, mcpToolTimeout: env.MCP_TOOL_TIMEOUT, mcpIdleTimeout: env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, todoTools: env.CLAUDE_CODE_ENABLE_TODO_TOOLS, tasks: env.CLAUDE_CODE_ENABLE_TASKS });
+  record({ args, cwd: process.cwd(), prompt, system: fs.readFileSync(flag("--append-system-prompt-file"), "utf8"), mcpConfig, mcpToolTimeout: env.MCP_TOOL_TIMEOUT, mcpIdleTimeout: env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, todoTools: env.CLAUDE_CODE_ENABLE_TODO_TOOLS, tasks: env.CLAUDE_CODE_ENABLE_TASKS, resumesByItself: env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN ?? null, fileMentions: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS === "1" ? "off" : "on" });
 
   if (flag("--resume") && env.FAKE_RESUME === "missing") {
     process.stderr.write(`No conversation found with session ID: ${flag("--resume")}\n`);

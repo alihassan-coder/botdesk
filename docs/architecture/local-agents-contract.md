@@ -400,7 +400,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 
 - The prompt is written to **stdin** as text, then stdin is closed.
 - The child gets `MCP_TOOL_TIMEOUT=<maxSeconds*1000>` and `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`, so a long approval doesn't time out.
-- The MCP config is `{"mcpServers":{"botdesk":{"type":"http","url":"http://127.0.0.1:<port>/mcp/<random secret>","timeout":<maxSeconds*1000>}}}`. The bot's own tools are a second server in it, `botdesk_tools`: see the [tools contract](local-agents-tools-contract.md).
+- The MCP config is `{"mcpServers":{"botdesk":{"type":"http","url":"http://127.0.0.1:<port>/mcp/<random secret>","timeout":86400000}}}` (a day: a person's time doesn't count for the turn's limit). The bot's own tools are a second server in it, `botdesk_tools`: see the [tools contract](local-agents-tools-contract.md).
 - The permission tool takes `{tool_name, input, tool_use_id?}`. It returns one text content holding JSON: `{"behavior":"allow","updatedInput":<input>}` or `{"behavior":"deny","message":"…"}`.
 - Map `tool_name` to a kind:
   - `Bash`: execute

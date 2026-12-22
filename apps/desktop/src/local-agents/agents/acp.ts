@@ -7,7 +7,7 @@
  * MCP server of the session, for the agents that take one over HTTP.
  */
 import { isBotToolName, TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
-import { clampTurnSeconds } from "../checks";
+import { WAIT_MS } from "../checks";
 import { startMcpServer } from "../mcp-server";
 import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
 import { STEP_KINDS, type AgentId, type AgentModel, type PermissionDecision, type PlanStep, type StepKind, type StepStatus, type TurnEvent } from "../types";
@@ -102,7 +102,7 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
     const state = new AcpTurn(io, spec.asksForBotTools === true);
     const mcp = io.tools ? await startMcpServer({ [TOOLS_SERVER]: toolsEndpoint(io.tools, { holdMs: spec.toolHoldMs }) }) : null;
     const toolsUrl = mcp?.urls[TOOLS_SERVER] ?? null;
-    const toolsEnv = (toolsUrl && spec.toolsEnv?.(version, { url: toolsUrl, timeoutMs: clampTurnSeconds(turn.maxSeconds) * 1000 })) || null;
+    const toolsEnv = (toolsUrl && spec.toolsEnv?.(version, { url: toolsUrl, timeoutMs: WAIT_MS })) || null;
     const program = start(env, exe, folder, {
       extraEnv: toolsEnv,
       onNotification: (method, params) => {

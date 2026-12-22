@@ -7,7 +7,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
-import { clampTurnSeconds } from "../checks";
+import { WAIT_MS } from "../checks";
 import { startMcpServer, type McpEndpoint } from "../mcp-server";
 import { PERMISSION_SERVER, PERMISSION_TOOL, permissionEndpoint, type PermissionResult } from "../permission-mcp";
 import { readLines } from "../process/lines";
@@ -163,9 +163,16 @@ function readTodos(input: unknown): PlanStep[] {
 /** From here on, a resumed session keeps its first system prompt unless `--system-prompt-snapshot off` says no. */
 const PROMPT_SNAPSHOT_SINCE = [2, 1, 257];
 
+/** From here on, Claude Code can be told not to open the files a prompt names with @ by itself. */
+const FILE_MENTIONS_SINCE = [2, 1, 299];
+
 async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): Promise<TurnResult> {
   const exe = await env.findExecutable(PROGRAMS);
   if (!exe) return { status: "failed", reply: "", error: "Claude Code isn't installed on this computer any more." };
+  if (!isAtLeast(version, FILE_MENTIONS_SINCE) && turn.prompt.includes("@")) {
+    // It may do that before its first tool call, so the server counts files as read from the start (ADR 0042).
+    io.emit({ type: "step", id: "file-mentions", title: "Open files named with @", kind: "read", status: "succeeded", detail: "This version of Claude Code opens them by itself. Update it to ask less often before it uses the web." });
+  }
   return withTempFolder(env.tmpDir, async (temp) => {
     let asked = 0;
     const permission = permissionEndpoint(async (request, withdrawn): Promise<PermissionResult> => {
@@ -184,7 +191,7 @@ async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): P
     try {
       const mcpConfig = join(temp, "mcp.json");
       // `timeout` covers a whole call and how long it may stay quiet: a person may take a while to answer.
-      const server = (name: string) => ({ type: "http", url: mcp.urls[name], timeout: clampTurnSeconds(turn.maxSeconds) * 1000 });
+      const server = (name: string) => ({ type: "http", url: mcp.urls[name], timeout: WAIT_MS });
       const mcpServers = {
         [PERMISSION_SERVER]: server(PERMISSION_SERVER),
         // alwaysLoad: the bot's tools are in front of the model, not behind a tool search. The server sends about 40 at most.
@@ -224,12 +231,18 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
     env: {
       ...env.env,
       // A person may take a while to answer an Approval: neither the call nor the quiet while it waits may end it first.
-      MCP_TOOL_TIMEOUT: String(clampTurnSeconds(turn.maxSeconds) * 1000),
+      MCP_TOOL_TIMEOUT: String(WAIT_MS),
       CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",
       // The to-do list shows in the chat as the bot's plan. Newer models only get it when asked for, and as
       // TodoWrite (the whole list each time) rather than one Task tool call per line.
       CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
       CLAUDE_CODE_ENABLE_TASKS: "0",
+      // A continued session waits for our prompt. With this on, it would first go on with what it was cut off
+      // in, before it reads what BotDesk already did for it.
+      CLAUDE_CODE_RESUME_INTERRUPTED_TURN: undefined,
+      // Chat text like "@.env" would put that file in front of the model without a tool call, so without
+      // BotDesk knowing. This way Claude Code has to open it with a tool like any other file.
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
     },
   });
   const stream = new ClaudeStream(io);

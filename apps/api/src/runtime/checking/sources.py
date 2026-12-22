@@ -166,6 +166,16 @@ def _own_addresses(values: dict[str, Any]) -> set[str]:
     return {_address(text) for text in values.values() if isinstance(text, str) and _ONE_LINK.fullmatch(text.strip())}
 
 
+# What a tool says about its own answer, not what the page says.
+_ABOUT_THE_ANSWER = frozenset({"next_start", "more_text_from", "start", "status", "note", "query"})
+
+
+def _on_the_page(answer: dict[str, Any]) -> list[str]:
+    """What the page itself says. Its address isn't: a year in a link confirms nothing."""
+    said = {key: value for key, value in answer.items() if key not in _ABOUT_THE_ANSWER}
+    return [text for text in _strings(said) if not _ONE_LINK.fullmatch(text.strip())]
+
+
 # Tools that change something and answer with the page they landed on. (Not typing into one: the page then
 # shows the bot's own words.)
 _SHOWS_A_PAGE = frozenset({"browser.click"})
@@ -198,10 +208,10 @@ class _Read:
             went_to = _own_addresses(record.args) | _own_addresses(record.result)
             read.opened |= went_to
             for address in went_to:
-                read.pages.setdefault(address, []).extend(answer)
+                read.pages.setdefault(address, []).extend(_on_the_page(record.result))
             for item in _dicts([value for value in record.result.values() if isinstance(value, dict | list)]):
                 for address in _own_addresses(item):  # a search result: what it says about that page
-                    read.pages.setdefault(address, []).extend(_strings(item))
+                    read.pages.setdefault(address, []).extend(_on_the_page(item))
         return read
 
 

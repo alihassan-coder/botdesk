@@ -248,6 +248,15 @@ def test_a_number_from_another_page_isnt_on_this_one() -> None:
     assert [c.found for c in check_sources(both, records).claims] == [True]
 
 
+def test_a_number_in_the_address_or_about_the_answer_isnt_on_the_page() -> None:
+    url = "https://acme.dev/reports/7300"
+    result = {"url": url, "text": "Acme makes anvils.", "next_start": 8450, "note": "Cut at 9120."}
+    read = ToolRecord("web.read", "read", {"url": url}, result, outside=True)
+    for number in ("7,300", "8,450", "9,120"):
+        check = check_sources(f"They sold {number} anvils ({url}).", [read])
+        assert [claim.found for claim in check.claims] == [False], number
+
+
 def test_numbers_in_a_tools_data_count_as_much_as_in_its_text() -> None:
     result = {"url": PAGE, "deal": {"amount": 1420.5, "seats": [250]}}
     record = ToolRecord("crm.deal", "read", {"id": 7}, result, outside=True)

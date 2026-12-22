@@ -515,7 +515,8 @@ def describe_model_error(error: Exception, *secrets: str) -> str:
     the key the request carried (and any in `secrets`) is removed exactly, whatever its format,
     and anything else that looks like a key is removed by pattern."""
     status = getattr(error, "status_code", None)
-    lowered = str(error).lower()
+    # The OpenAI SDK's text is the provider's sentence alone: "insufficient_quota" is only in its code.
+    lowered = f"{error} {getattr(error, 'code', None) or ''}".lower()
     if status in (401, 403) or "invalid api key" in lowered or "incorrect api key" in lowered:
         return "The model provider refused the API key. An owner or admin can replace it in Settings → Models & keys."
     # Before rate limits: Groq's "too large" names its per-minute token limit.

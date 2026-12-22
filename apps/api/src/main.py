@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from src.api.middleware import BodySizeLimit, OriginCheck, origin_of
+from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
 from src.api.v1.router import api_router
 from src.core.access_log import redact_access_log
 from src.core.config import Settings, get_settings
@@ -111,6 +111,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     app.state.limiter = RateLimiter()
 
     # Middleware added first runs last. These sit inside CORS, so the web app can read their answers.
+    app.add_middleware(ServerTrouble)
     app.add_middleware(BodySizeLimit, max_bytes=settings.max_request_bytes)
     # Changes a browser sends only from the web app or the API's own pages (its docs): CSRF.
     app.add_middleware(OriginCheck, allowed=[*settings.allowed_origins, origin_of(settings.api_public_url)])

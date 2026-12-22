@@ -57,6 +57,7 @@ Every setting is in [`apps/api/.env.example`](../../apps/api/.env.example). The 
 | `TOOL_TIMEOUT_SECONDS` | 30 | A tool call that takes longer fails |
 | `APPROVAL_EXPIRY_HOURS` | 72 | An approval nobody answers in time expires and counts as "no" (a job checks every minute) |
 | `APPROVAL_REMINDER_HOURS` | 4 | An approval still waiting this long is emailed once to the person the run acts for (else the owners and admins); 0 turns reminders off |
+| `PROMOTION_APPROVALS`, `PROMOTION_DAYS` | 10, 3 | Approvals in a row without a change, on this many different days, before a bot asks to do that kind of action by itself. Reversible changes in an app (a label, a draft) take half, rounded up. 0 approvals: bots never ask. See [Earned trust](#earned-trust-adr-0041) |
 | `MEMORY_ENABLED` | false | mem0 memory on pgvector, in the same database. Also needs Postgres and `OPENAI_API_KEY` |
 | `BREVO_API_KEY` | empty | Sends real email through Brevo. Empty = emails are only written to the log (see [Email](#email)) |
 | `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | empty, BotDesk | The sender. The address must be verified in Brevo |
@@ -380,9 +381,11 @@ A **routine** (`routines`, migration `e1c4d7a92b30`) is a saved task a bot repea
 | `GET /api/v1/orgs/{id}/models` | Live models of every connected provider, merged, as your runs reach them (your own key first); `?provider=` for one, `?refresh=true` skips the 10 minute cache. A provider that's down is listed in `errors`, the rest still come back. Any member |
 | `GET /api/v1/orgs/{id}/usage` | Daily spend for `?days=` (default 14, max 90), this month's total, the org's budget and each bot's spend against its budget. Any member. See [Usage and budgets](#usage-and-budgets) |
 | `GET /api/v1/orgs/{id}/bots/{botId}/usage` | One bot's spend this month, its budget and daily totals. Any member |
-| `POST /api/v1/orgs/{id}/approvals/{approvalId}/decide` | `{decision: "approve" or "deny", editedArgs?, remember?}`. Decides once and resumes the run. 409 if already decided or expired, 400 if `editedArgs` don't fit the tool or the `remember` rule can't be saved. See [Always allow](#always-allow-adr-0026) |
+| `POST /api/v1/orgs/{id}/approvals/{approvalId}/decide` | `{decision: "approve" or "deny", editedArgs?, remember?, note?}`. Decides once and resumes the run. `note` (with deny): what was wrong, which the bot reads. 409 if already decided or expired, 400 if `editedArgs` don't fit the tool or the `remember` rule can't be saved. See [Always allow](#always-allow-adr-0026) |
 | `GET /api/v1/orgs/{id}/bots/{botId}/approval-rules` | The bot's approval rules ("Always allow"), oldest first. Any member |
 | `DELETE /api/v1/orgs/{id}/bots/{botId}/approval-rules/{ruleId}` | Remove one: the bot asks again from its next step. Owners, admins and whoever saved it (403 otherwise), 204 |
+| `GET /api/v1/orgs/{id}/bots/{botId}/trust` | The bot's record: what it does by itself, what it's earning, what it always asks for, the question it asks you, the latest decisions in your chats. Any member. See [Earned trust](#earned-trust-adr-0041) |
+| `POST /api/v1/orgs/{id}/bots/{botId}/trust/{promotionId}` | `{answer: "yes" \| "not-yet" \| "never"}`: answer what the bot asks, give back what it lost (`yes`), or let go of a "never" (`not-yet`). Returns the record. 403 unless you may decide the approval it came from; 409 when someone answered first, or one of these was denied or changed meanwhile |
 
 #### Live events
 
@@ -399,6 +402,7 @@ Each SSE message has `id:` (a growing number), `event:` (the kind) and `data:` J
 | `tool_finished` | `{toolExecutionId, tool, status, result, error}`: `status` is `succeeded` (with `result`), `failed` (with `error`), `denied` (refused by the policy; it never ran, `error` says why) or `unknown` (it failed after it may have been done; the run stops as `needs_attention`, `error` says why). Bad arguments or an unknown tool also come as `failed` without a `tool_started` |
 | `approval_requested` | `{approval}`: the run paused on a risky call and is now `waiting_approval`. `approval` is the [Approval JSON](#approval-json) |
 | `approval_decided` | `{approval}`: someone decided (`approved` / `edited` / `denied`), or it `expired` (run stopped, or decided too late) |
+| `trust_updated` | `{botId, approvalId}`: the bot asks for a promotion, got an answer, or lost something. Only where to look (that approval, the bot's record): who sees a question depends on who asks. `runId` is null |
 | `run_resumed` | `{botId, after?}`: a paused run carries on after a decision (`after: "approval"`), its handed-off tasks (`"tasks"`) or a person's answer to `needs_attention` (`"attention"`), or a run carries on after a restart interrupted it (no `after`) |
 | `run_needs_attention` | `{status: "needs_attention", error}`: a tool may have half run (the API restarted mid-call, or a send failed after it may have gone out); a person must check, then answer (`/resolve`: the call's `tool_finished` with its real status, then `run_resumed`) or Stop |
 | `thread_updated` | `{thread}`: a group was renamed, its lead changed, or people or bots were added or removed. The chat as `GET /threads/{id}` returns it, without `unread` (the stream is shared, the count is per person). `runId` is null |
@@ -797,6 +801,9 @@ Slices 7.2-7.4 ([ADR 0012](../adr/0012-mcp-servers.md); what changed while build
   "expiresAt": "2026-11-15T12:00:00Z",
   "decidedAt": null,
   "decidedBy": null,                       // {"id", "name"} once a person decided
+  "note": null,                            // what they said was wrong, when they denied it
+  "record": null,                          // while it waits: {"approvedInARow", "approvedByYou", "last"}. Yours to see: never in events
+  "promotion": null,                       // once decided: what the bot asks you, the answer, or what was taken back. Never in events
   "desktop": null                          // a local agent's question: {"id", "name", "agent", "agentName"}
 }
 ```
@@ -810,6 +817,16 @@ A local agent's question (`desktop` set, `tool` like `local.claude-code.Bash`) h
 `ApprovalOut.alwaysAllow` says what approving with "Always allow" would save: `{"commandPrefix": "npm test" | null, "stillAsksWhenTainted": bool}`, or null when no rule may cover the call. `decide` with `"remember": {}` (a whole tool) or `"remember": {"commandPrefix": "npm test"}` (a command tool: `computer.run`, `computer.start_app`) saves an approval rule for the bot, the tool and the approval's account, in the same transaction as the decision; it is checked first, and a 400 leaves the approval waiting (`"Actions that need a login can't be always allowed. Approve each one."`, `"This command doesn't start with “npm run”."`, ``"Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."``, `"Always allow goes with Approve."`…). `tool_pipeline.prepare` turns *ask* into *auto* when a rule covers the call (`runtime/approval_rules.py`): command words split as the shell does, whole words only, never a command with a shell control character; never `credential`, `destructive` or `spend`; a tainted call that counts as `external-send` still asks (so `open` tools like `computer.run` and MCP tools only until the run reads outside content). The trace ends `→ auto · rule=<id>`. Rules ride on the run's toolset (`Toolset.approval_rules`, one more query per step).
 
 The bot's final reply starts with its cards, in the order the calls were made, then the text part, so a reloaded chat shows what showed live. Per call: its `{"type": "approval", "approvalId"}` card if it asked, then `{"type": "tool-call", "toolExecutionId", "tool", "status", "error"?}` (the same fields as `tool_finished`; `status` is `succeeded`, `failed` or `denied`, `error` only when it didn't succeed). A call a person denied (or that expired) has only its card, which already says so. They are built from `tool_executions` (one query) when the reply is saved. There is no org-wide approvals stream yet: the inbox polls the list, chats get the events.
+
+### Earned trust (ADR 0041)
+
+A bot asks to do one **kind of action** by itself once people approved enough of them in a row without a change; a person's yes saves an ordinary approval rule. The approvals are the record: `trust_service.histories` reads them and works everything out each time. `promotions` holds only what they don't say (the question, its answer, why something was taken back), one row per chapter.
+
+- **Kind:** exactly what one approval rule can say (`approval_rules.Kind`): the tool, the account, and for commands their first words. So nothing can be earned that a rule couldn't allow, and approvals through one person's account never count for another's.
+- **What counts** (`runtime/trust.py`, pure): an unchanged approval that a rule could have covered, checked with `approval_rules.may_allow` on that approval's own risk and taint. Sending after outside text never counts, so a bot that always reads the email first shows "Always asks", not progress. An edit or a denial starts the streak over, tainted or not; an expired one says nothing.
+- **The question** (`trust_service.decided`, in the decision's transaction): right after the approval that reached the goal, at most one open per bot (a partial unique index). Only people who could have ticked Always allow there see it or may answer.
+- **Losing it:** a denial or an edit removes every rule that covers the call, hand-ticked ones too, unless the same decision ticked Always allow. Anything else that finds a call wrong calls `trust_service.lost_trust(db, bot_id, tool_execution_id=…, reason="found-wrong" | "undone", detail=…)` in its own transaction, then announces the chat: it does the same and the bot says so in one line. `detail` shows on the bot's page only, since it may quote outside text and the bot reads its chat. Removing a rule by hand also starts the streak over.
+- **At the same moment:** an answer is one conditional UPDATE. A yes locks the question's row and looks for a denial or edit since it was asked; a denial locks the bot's questions about that tool before it reads its rules. Whichever is first, nothing is allowed after a denial (`tests/tools/test_promotions_postgres.py`).
 
 ### Try it without an API key
 

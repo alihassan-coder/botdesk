@@ -72,5 +72,6 @@ describe("the bot's page in a sentence", () => {
     expect(limitsLine(["spend", "destructive", "credential", "outside"])).toBe(
       "Spending money, deleting for good, sign-ins and access, and sending after it has read outside text",
     );
+    expect(limitsLine(["websites"])).toBe("Clicking and typing on websites");
   });
 });

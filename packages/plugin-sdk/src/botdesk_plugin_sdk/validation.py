@@ -77,6 +77,8 @@ def manifest_problems(manifest: object) -> list[str]:
             problems.append(f"{label}: risk {tool.risk!r} is not one of {', '.join(RISK_CLASSES)}")
         if tool.egress not in EGRESS_KINDS:
             problems.append(f"{label}: egress {tool.egress!r} is not one of {', '.join(EGRESS_KINDS)}")
+        if tool.earnable and tool.risk != "write-external":
+            problems.append(f"{label}: only a write-external tool can be earnable, not {tool.risk}")
         if not (isinstance(tool.args_model, type) and issubclass(tool.args_model, BaseModel)):
             problems.append(f"{label}: args_model must be a Pydantic BaseModel class")
         else:

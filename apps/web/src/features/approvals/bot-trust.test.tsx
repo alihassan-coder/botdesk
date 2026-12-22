@@ -24,7 +24,7 @@ describe("the demo's Inbox Manager", () => {
     expect(archive).toHaveTextContent("3 of 5 approved");
     expect(send).toHaveTextContent("It has read outside text first each time");
     expect(send).toHaveTextContent("Always asks");
-    expect(limits).toHaveTextContent("Always asks: spending money, deleting for good, sign-ins and access, and sending after it has read outside text.");
+    expect(limits).toHaveTextContent("Always asks: spending money, deleting for good, sign-ins and access, clicking and typing on websites, and sending after it has read outside text.");
   });
 
   it("Yes: one sentence takes the question's place, and it's listed", async () => {
@@ -105,6 +105,19 @@ describe("on the API", () => {
   it("with enough approvals but too few days, says the days", async () => {
     await show(record({ kinds: [kind({ state: "on-its-way", ruleId: null, since: null, savedBy: null, canRemove: false, approvedInARow: 12, approvalsNeeded: 10, days: 1, daysNeeded: 3 })] }));
     expect(await screen.findByText("10 of 10 approved, on 1 of 3 days")).toBeInTheDocument();
+  });
+
+  it("a kind it can't earn shows no progress, says why, and waits behind Show more with the rest", async () => {
+    const cant = Array.from({ length: 7 }, (_, i) => kind({ key: `k${i}`, commandPrefix: `git push ${i}`, state: "always-asks", ruleId: null, savedBy: null, why: "not-earned" }));
+    const never = kind({ key: "never", title: "Send an email", commandPrefix: null, state: "always-asks", ruleId: null, savedBy: null, why: "never" });
+    await show(record({ kinds: [...cant, never] }));
+
+    const shown = await rows();
+    expect(shown).toHaveLength(6); // your own "never" doesn't wait
+    expect(shown[0]).toHaveTextContent("It can't earn this. You can choose Always allow when it asks");
+    expect(shown[0]).not.toHaveTextContent("approved");
+    expect(screen.getByRole("button", { name: "Show 2 more" })).toBeInTheDocument();
+    expect(screen.queryByText(/Once enough in a row are approved/)).not.toBeInTheDocument();
   });
 
   it("shows five on their way, then the rest when asked", async () => {

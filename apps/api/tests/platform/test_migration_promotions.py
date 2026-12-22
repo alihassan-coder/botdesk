@@ -9,7 +9,7 @@ import pytest
 
 from tests.platform.test_migration_bindings import _alembic, _insert
 
-BEFORE, AFTER = "7c3e9a1f5d20", "9b4e7d2c6a18"
+BEFORE, AFTER = "e6b0c4d92f17", "9b4e7d2c6a18"
 
 
 def test_upgrade_adds_promotions_and_notes_and_downgrade_keeps_the_approvals(tmp_path: Path) -> None:

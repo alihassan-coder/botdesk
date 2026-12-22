@@ -2,14 +2,17 @@ import { useEffect, useId, useState } from "react";
 import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { actions, useBotTrust } from "@/data/store";
-import type { Bot, BotTrust as TrustRecord, Promotion } from "@/data/types";
+import type { ActionKind, Bot, BotTrust as TrustRecord, Promotion } from "@/data/types";
 import { limitsLine, trustHeadline } from "@/lib/trust-text";
 import { KindRow } from "./kind-row";
 import { LatestDecisions } from "./latest-decisions";
 import { PromotionNote } from "./promotion-note";
 
-/** Kinds still being earned that show at once; the rest wait behind "Show all". */
+/** Kinds it still asks about that show at once; the rest wait behind "Show more". */
 const FIRST = 5;
+
+/** A person's own answer always shows: what it does alone, what it lost, a "never". */
+const canWait = ({ state, why }: ActionKind) => state === "on-its-way" || (state === "always-asks" && why !== "never");
 
 /**
  * A bot's record as an employee (ADR 0041), in its details: what it does by itself and since when, what
@@ -47,8 +50,7 @@ function Kinds({ record, botId, headingId }: { record: TrustRecord; botId: strin
   // At a level that never asks, only what a person saved is worth a line: it counts again at a stricter one.
   const kinds = asks ? record.kinds : record.kinds.filter((kind) => kind.state === "by-itself");
   const note = record.question ?? answered;
-  const earning = kinds.filter((kind) => kind.state === "on-its-way");
-  const hidden = showAll ? [] : earning.slice(FIRST);
+  const hidden = showAll ? [] : kinds.filter(canWait).slice(FIRST);
   const shown = kinds.filter((kind) => !hidden.includes(kind));
   if (!note && shown.length === 0 && record.limits.length === 0) return null;
 
@@ -76,7 +78,7 @@ function Kinds({ record, botId, headingId }: { record: TrustRecord; botId: strin
           Show {hidden.length} more
         </Button>
       )}
-      {earning.length > 0 && (
+      {kinds.some((kind) => kind.state === "on-its-way") && (
         <p className="text-xs text-pretty text-muted-foreground">Once enough in a row are approved without a change, it asks to do that by itself.</p>
       )}
     </>

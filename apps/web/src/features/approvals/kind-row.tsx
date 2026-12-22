@@ -56,13 +56,14 @@ function KindDetail({ kind }: { kind: ActionKind }) {
   const me = useCurrentUser();
   const { state, commandPrefix, accountLabel, savedBy, why, promotion } = kind;
   const saved = state === "by-itself" && (savedBy?.id === me.id ? "you said yes" : `${savedBy?.name ?? "a teammate"} said yes`);
-  const parts = [accountLabel, saved, state === "always-asks" && whyItAsks(why, promotion, me.id)].filter(Boolean);
+  const parts = [accountLabel, saved].filter(Boolean);
   return (
     <div className="text-xs break-words text-muted-foreground">
       {commandPrefix && (
         <p>Commands starting with <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">{commandPrefix}</code></p>
       )}
       {parts.length > 0 && <p>{parts.join(", ")}</p>}
+      {state === "always-asks" && <p className="text-pretty">{whyItAsks(why, promotion, me.id)}</p>}
       {state === "by-itself" && kind.stillAsksWhenTainted && <p>Still asks after reading outside text</p>}
       {state === "asks-again" && promotion?.detail && <p>“{promotion.detail}”</p>}
     </div>

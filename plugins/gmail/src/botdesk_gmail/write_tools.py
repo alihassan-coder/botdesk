@@ -305,6 +305,7 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Add", "to"),
+        earnable=True,
     ),
     ToolSpec(
         name="remove_labels",
@@ -316,6 +317,7 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Remove", "from"),
+        earnable=True,
     ),
     ToolSpec(
         name="archive",
@@ -327,6 +329,7 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Archive email thread {args.thread_id}",
+        earnable=True,
     ),
     ToolSpec(
         name="create_draft",
@@ -340,6 +343,7 @@ WRITE_TOOLS = (
         handler=create_draft,
         scopes=(MODIFY_SCOPE,),
         summarize=_mail_summary(draft=True),
+        earnable=True,
     ),
     ToolSpec(
         name="send",

@@ -155,7 +155,7 @@ describe("what a chat's events say about trust", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   async function openChat() {
-    api.routes["GET /api/v1/orgs/o1/threads/t1/messages"] = { status: 200, body: [] };
+    api.routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = { status: 200, body: [] };
     api.routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs: [], lastEventId: 0, replayFrom: 0 } };
     api.routes["GET /api/v1/orgs/o1/approvals?status=all&threadId=t1"] = { status: 200, body: [approval()] };
     api.routes["GET /api/v1/orgs/o1/approvals?status=pending"] = { status: 200, body: [] };

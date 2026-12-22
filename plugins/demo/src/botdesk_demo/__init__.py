@@ -169,6 +169,7 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 risk="write-external",
                 handler=draft_email,
                 summarize=email_summary("Draft"),
+                earnable=True,
             ),
             ToolSpec(
                 name="send_email",

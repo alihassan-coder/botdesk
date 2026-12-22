@@ -73,17 +73,23 @@ export function lostBecause({ reason, settledBy }: Promotion, meId: string, { he
   }
 }
 
-const LIMIT: Record<Exclude<AlwaysAsks, "never">, string> = {
+/** Limits that hold whatever the bot's record is; the others say why one kind of action asks. */
+type Limit = Exclude<AlwaysAsks, "never" | "not-earned">;
+
+const LIMIT: Record<Limit, string> = {
   spend: "spending money",
   destructive: "deleting for good",
   credential: "sign-ins and access",
   "acts-for-you": "changing your bots",
+  websites: "clicking and typing on websites",
   outside: "sending after it has read outside text",
 };
 
+const isLimit = (why: AlwaysAsks): why is Limit => why in LIMIT;
+
 /** What always asks at this level, as one phrase: "Spending money, deleting for good, …". */
 export function limitsLine(limits: AlwaysAsks[]): string {
-  const said = new Intl.ListFormat("en-US").format(limits.flatMap((limit) => (limit === "never" ? [] : [LIMIT[limit]])));
+  const said = new Intl.ListFormat("en-US").format(limits.flatMap((limit) => (isLimit(limit) ? [LIMIT[limit]] : [])));
   return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
@@ -91,6 +97,7 @@ export function limitsLine(limits: AlwaysAsks[]): string {
 export function whyItAsks(why: AlwaysAsks | undefined, promotion: Promotion | undefined, meId: string): string {
   if (why === "never") return isMe(promotion?.settledBy, meId) ? "You said never" : `${promotion?.settledBy?.name ?? "Someone"} said never`;
   if (why === "outside") return "It has read outside text first each time, like an email or a web page";
+  if (why === "not-earned") return "It can't earn this. You can choose Always allow when it asks";
   return why ? limitsLine([why]) : "";
 }
 

@@ -2,16 +2,21 @@
 decided about it. Pure, no database: decisions in, a streak out, so a table of cases can test it.
 
 A kind of action is exactly what one approval rule can say (`approval_rules.Kind`), so a promotion
-never means more than the rule it saves. Only an approval that a rule could have covered counts:
-one given in a run that had read outside text says nothing about a kind that asks there anyway
-(ADR 0026 §8), so a bot never makes progress towards something it can't be given.
+never means more than the rule it saves. Only tools that say so can be earned (`ToolSpec.earnable`), and
+only the commands in `SAFE_COMMANDS`: the action must be narrow, visible and easy to put right, or a few
+harmless approvals would buy a dangerous one. Five clicks say nothing about "Place order". Anything else a
+person may still always allow by hand.
 
-The bar is lower for changes that are easy to put right. A label or a draft in a person's own app
-is undone with a click, so half the approvals and days are enough; a command or a message that
-leaves takes the full number. Different days matter because ten clicks in one minute aren't ten
+Only an approval that a rule could have covered counts: one given in a run that had read outside text says
+nothing about a kind that asks there anyway (ADR 0026 §8), so a bot never makes progress towards something
+it can't be given.
+
+A label or a draft in a person's own app is undone with a click, so half the approvals and days are
+enough; a command takes the full number. Different days matter because ten clicks in one minute aren't ten
 decisions.
 """
 
+import shlex
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,14 +26,32 @@ from typing import Any, Literal, cast
 from botdesk_plugin_sdk import RiskClass
 
 from src.models.approval import ApprovalStatus
+from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime import approval_rules
 from src.runtime.approval_rules import Kind
 
-# Why a kind of action always asks, whatever its record: a fixed limit (ADR 0004, 0026), or "never"
-# when a person said so.
-AlwaysAsks = Literal["spend", "destructive", "credential", "acts-for-you", "outside", "never"]
+# Why a kind of action always asks, whatever its record: a fixed limit (ADR 0004, 0026), "not-earned" for one
+# that only a person can allow, by hand, or "never" when a person said so.
+AlwaysAsks = Literal["spend", "destructive", "credential", "acts-for-you", "websites", "outside", "not-earned", "never"]
+
+_SCRIPTS = ("test", "lint", "typecheck", "format", "build")
+# Commands a bot can earn, with anything after these words: they test, check or build the project, or only
+# look, and stay on the bot's own computer. None installs, deletes, publishes, pushes or deploys. `make`
+# isn't here because `make test deploy` does both.
+SAFE_COMMANDS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        *((manager, script) for manager in ("npm", "pnpm", "yarn") for script in _SCRIPTS),
+        *((manager, "run", script) for manager in ("npm", "pnpm", "yarn") for script in _SCRIPTS),
+        *((checker,) for checker in ("eslint", "tsc", "vitest", "jest", "pytest", "mypy", "ruff")),
+        *(("uv", "run", checker) for checker in ("pytest", "mypy", "ruff")),
+        *(("go", what) for what in ("test", "vet", "build")),
+        *(("cargo", what) for what in ("test", "check", "clippy", "fmt", "build")),
+        *(("git", what) for what in ("status", "log", "diff", "show")),
+        *((looks,) for looks in ("ls", "pwd", "cat", "head", "tail", "wc", "grep", "du", "df")),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -82,17 +105,30 @@ class Goal:
         return self
 
 
+def earnable(tool: RegisteredTool, kind: Kind) -> bool:
+    """Whether a bot may ever ask to do this by itself."""
+    if not tool.spec.earnable or tool.spec.risk != "write-external":
+        return False
+    if tool.name not in approval_rules.COMMAND_TOOLS:
+        return True
+    words = tuple(shlex.split(kind.command_prefix or ""))
+    return any(words[: len(safe)] == safe for safe in SAFE_COMMANDS)
+
+
 def counts(tool: RegisteredTool, risk: str, *, tainted: bool) -> bool:
     """Whether a rule could have let this call through without asking: only then does its approval
     count towards one."""
-    if tool.plugin_id == PLATFORM_PLUGIN_ID:  # the Manager acts with someone's rights (ADR 0029)
+    if tool.plugin_id in approval_rules.NO_RULES:
         return False
     return approval_rules.may_allow(tool.spec.risk, cast("RiskClass", risk), tainted=tainted)
 
 
 def streak(tool: RegisteredTool, kind: Kind, decisions: Iterable[Decision], *, since: datetime | None) -> Streak:
-    """The kind's current streak. `decisions`: newest first. An edit or a denial ends it, in whatever
-    run it happened; an expired one says nothing, since nobody decided. `since`: it started over then."""
+    """The kind's current streak, always empty for one that can't be earned. `decisions`: newest first. An
+    edit or a denial ends it, in whatever run it happened; an expired one says nothing, since nobody
+    decided. `since`: it started over then."""
+    if not earnable(tool, kind):
+        return Streak()
     given: list[Decision] = []
     for decision in decisions:
         if since is not None and decision.decided_at <= since:
@@ -115,6 +151,8 @@ def always_asks(tool: RegisteredTool, kind: Kind, decisions: Sequence[Decision])
     after outside text, where a rule wouldn't have helped."""
     if tool.plugin_id == PLATFORM_PLUGIN_ID:
         return "acts-for-you"
+    if tool.plugin_id == BROWSER_PLUGIN_ID:
+        return "websites"
     if tool.spec.risk in ("spend", "destructive", "credential"):
         return tool.spec.risk
     asked = [decision for decision in decisions if decision.is_a(kind)]
@@ -122,4 +160,4 @@ def always_asks(tool: RegisteredTool, kind: Kind, decisions: Sequence[Decision])
         asked and not any(counts(tool, decision.risk, tainted=decision.tainted) for decision in asked)
     ):
         return "outside"
-    return None
+    return None if earnable(tool, kind) else "not-earned"

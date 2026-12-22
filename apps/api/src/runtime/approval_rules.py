@@ -9,6 +9,8 @@ The fixed limits (ADR 0004) hold whatever rules say:
 
 - a rule only ever turns "ask" into "auto", never "deny";
 - never for `credential`, `destructive` or `spend` tools;
+- never for clicking, typing or choosing on websites: a rule names a tool, not a page or a button, so it
+  would cover "Place order" too (ADR 0041 §3);
 - a call that counts as `external-send` in a tainted run still asks (an `open` tool counts as
   `external-send` once its run read outside text, so `computer.run` does too);
 - a command with a shell control character (`;`, `&&`, `|`, `$(…)`, a line break…) may run more
@@ -27,6 +29,7 @@ from typing import Any
 
 from botdesk_plugin_sdk import RiskClass
 
+from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime.policy import effective_risk
@@ -37,6 +40,9 @@ COMMAND_TOOLS: Mapping[str, str] = {"computer.run": "command", "computer.start_a
 # The declared risks a rule may cover. read and write-internal never ask unless taint makes them
 # external-send, which a rule can't allow; spend, destructive and credential always ask.
 RULE_RISKS: frozenset[RiskClass] = frozenset({"write-external", "external-send"})
+# Plugins no rule covers: the Manager's tools act with someone's rights (ADR 0029), and a click on a website
+# can be anything (ADR 0041 §3). Checked again whenever a rule is used, so an older one covers nothing.
+NO_RULES: frozenset[str] = frozenset({PLATFORM_PLUGIN_ID, BROWSER_PLUGIN_ID})
 # Characters that let a command do more than its words say: chain (; & |), redirect (< >), run
 # another command ($ ` ( )), or start a new line. Any control character counts too.
 SHELL_CONTROL = frozenset(";&|<>()$`")
@@ -65,6 +71,7 @@ NEVER: Mapping[RiskClass, str] = {
 }
 ONLY_WHEN_TAINTED = "This asks only because the bot read outside content, and that can't be always allowed."
 ACTS_FOR_SOMEONE = "The Manager acts with your rights, so what it does can't be always allowed. Approve each one."
+ON_WEBSITES = "Clicking and typing on websites can't be always allowed. Approve each one."
 CHAINED = "Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."
 NEEDS_WORDS = "Say which commands to always allow: the words they start with, like npm test."
 NOT_A_COMMAND = "Only commands are always allowed by the words they start with."
@@ -159,7 +166,7 @@ def still_asks_when_tainted(tool: RegisteredTool) -> bool:
 
 def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
     """What a card for this call may offer to always allow, or None when no rule could cover it."""
-    if tool.spec.risk not in RULE_RISKS or tool.plugin_id == PLATFORM_PLUGIN_ID:
+    if tool.spec.risk not in RULE_RISKS or tool.plugin_id in NO_RULES:
         return None
     if tool.name not in COMMAND_TOOLS:
         return Offer(command_prefix=None, still_asks_when_tainted=still_asks_when_tainted(tool))
@@ -193,6 +200,8 @@ def saved_prefix(tool: RegisteredTool, args: Mapping[str, Any], command_prefix: 
     Raises `RuleRefused` past the fixed limits."""
     if tool.plugin_id == PLATFORM_PLUGIN_ID:  # the Manager acts with someone's rights (ADR 0029)
         raise RuleRefused(ACTS_FOR_SOMEONE)
+    if tool.plugin_id == BROWSER_PLUGIN_ID:
+        raise RuleRefused(ON_WEBSITES)
     if tool.spec.risk in NEVER:
         raise RuleRefused(NEVER[tool.spec.risk])
     if tool.spec.risk not in RULE_RISKS:
@@ -268,6 +277,6 @@ def matching(
     connection_id: uuid.UUID | None,
 ) -> RuleRow | None:
     """The rule that lets this call run without asking, if one does and the limits allow it."""
-    if not may_allow(tool.spec.risk, risk, tainted=tainted):
+    if tool.plugin_id in NO_RULES or not may_allow(tool.spec.risk, risk, tainted=tainted):
         return None
     return next((rule for rule in rules if covers(rule, tool.name, args, connection_id)), None)

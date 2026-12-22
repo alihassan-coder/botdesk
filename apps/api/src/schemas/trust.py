@@ -26,7 +26,8 @@ class ActionKindOut(ApiModel):
     - `by-itself`: a rule (`ruleId`, saved by `savedBy`) lets it, since `since`.
     - `asks-again`: it lost that (`promotion` says why, and may be given back).
     - `on-its-way`: `approvedInARow` of `approvalsNeeded`, on `days` of `daysNeeded` different days.
-    - `always-asks`: `why` says what stops it. "never" is a person's answer (`promotion`, to let it go)."""
+    - `always-asks`: `why` says what stops it. "not-earned": only a person can allow it, by hand. "never": a
+      person's answer (`promotion`, to let it go)."""
 
     key: str
     state: KindState

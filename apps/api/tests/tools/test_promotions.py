@@ -2,7 +2,8 @@
 people approved enough of them without a change, a person's yes saves an ordinary approval rule, and one
 that was wrong takes it back at once.
 
-The demo's draft is a reversible change (5 approvals on 2 days); its email is a send (10 on 3 days).
+The demo's draft is a reversible change (5 approvals on 2 days); a command takes 10 on 3 days; its email
+can't be earned, only always allowed by hand.
 """
 
 import uuid
@@ -14,7 +15,8 @@ import httpx
 from sqlalchemy import select, update
 
 from src.core.database import utcnow
-from src.models import Approval, ApprovalRule, Connection, Promotion, RunEvent
+from src.models import Approval, ApprovalRule, Connection, LocalTurn, Promotion, RunEvent
+from src.runtime.approval_rules import ON_WEBSITES
 from src.runtime.tool_pipeline import ToolCallRequest, prepare
 from src.services import approval_rule_service, approval_service, trust_service
 from src.services.tool_execution_service import Recorded, RunRef
@@ -24,6 +26,8 @@ from tests.tools.test_approval_rules import RUN, Desk, desk  # noqa: F401  (desk
 
 DRAFT, SEND = "demo.draft_email", "demo.send_email"
 EMAIL = {"to": "sara@acme.dev", "subject": "Launch"}
+NPM_TEST = {"command": "npm test"}
+CLICK = {"ref": 1, "what": "Next"}
 
 
 async def approve(
@@ -139,9 +143,9 @@ async def test_ten_clicks_in_one_day_arent_enough(desk: Desk) -> None:  # noqa: 
     assert (drafts["days"], drafts["daysNeeded"]) == (1, 2)
 
 
-async def test_sending_takes_twice_as_many(desk: Desk) -> None:  # noqa: F811
-    card = await earn(desk, SEND)
-    assert (card["promotion"]["title"], card["promotion"]["approvals"]) == ("Send an email", 10)
+async def test_a_command_takes_twice_as_many(desk: Desk) -> None:  # noqa: F811
+    card = await earn(desk, RUN, args=NPM_TEST)
+    assert (card["promotion"]["title"], card["promotion"]["approvals"]) == ("Run a command", 10)
 
 
 async def test_yes_saves_an_ordinary_rule_the_next_call_uses(desk: Desk) -> None:  # noqa: F811
@@ -209,11 +213,11 @@ async def test_one_question_at_a_time(desk: Desk) -> None:  # noqa: F811
     drafts = (await earn(desk))["promotion"]
     for day in (2, 1, 0):
         for _ in range(4):
-            assert (await approve(desk, SEND, days_ago=day))["promotion"] is None
+            assert (await approve(desk, RUN, args=NPM_TEST, days_ago=day))["promotion"] is None
 
     await answer(desk, drafts, "not-yet")
 
-    assert (await approve(desk, SEND))["promotion"]["title"] == "Send an email"
+    assert (await approve(desk, RUN, args=NPM_TEST))["promotion"]["title"] == "Run a command"
 
 
 async def test_a_question_nobody_answers_makes_room_after_two_weeks(desk: Desk) -> None:  # noqa: F811
@@ -267,19 +271,67 @@ async def test_a_kind_that_always_asks_shows_no_progress_and_never_asks_to_stop_
 
 async def test_in_a_mix_only_the_ones_a_rule_could_have_covered_count(desk: Desk) -> None:  # noqa: F811
     for left in range(9, 0, -1):
-        await approve(desk, SEND, days_ago=min(left, 2))
-        assert (await approve(desk, SEND, days_ago=min(left, 2), tainted=True))["promotion"] is None
-    (sends,) = (await page(desk))["kinds"]
-    assert (sends["state"], sends["approvedInARow"], sends["counts"]["approved"]) == ("on-its-way", 9, 18)
+        await approve(desk, RUN, args=NPM_TEST, days_ago=min(left, 2))
+        after = await approve(desk, RUN, args=NPM_TEST, days_ago=min(left, 2), tainted=True)
+        assert after["promotion"] is None
+    (tests,) = (await page(desk))["kinds"]
+    assert (tests["state"], tests["approvedInARow"], tests["counts"]["approved"]) == ("on-its-way", 9, 18)
 
     # After outside text a yes wouldn't have spared this one, so it isn't the moment to ask.
-    assert (await approve(desk, SEND, tainted=True))["promotion"] is None
-    asked = (await approve(desk, SEND))["promotion"]
+    assert (await approve(desk, RUN, args=NPM_TEST, tainted=True))["promotion"] is None
+    asked = (await approve(desk, RUN, args=NPM_TEST))["promotion"]
 
     assert (asked["status"], asked["approvals"], asked["stillAsksWhenTainted"]) == ("offered", 10, True)
     await answer(desk, asked, "yes")
-    tainted = await ask(desk, SEND, tainted=True)  # the rule doesn't reach it: it still asks
+    tainted = await ask(desk, RUN, NPM_TEST, tainted=True)  # the rule doesn't reach it: it still asks
     assert tainted.approval is not None
+
+
+async def test_sending_is_never_earned_and_the_page_says_so(desk: Desk) -> None:  # noqa: F811
+    for day in (3, 2, 1, 0):
+        for _ in range(3):
+            assert (await approve(desk, SEND, days_ago=day))["promotion"] is None
+
+    (sends,) = (await page(desk))["kinds"]
+    assert (sends["state"], sends["why"], sends["approvalsNeeded"]) == ("always-asks", "not-earned", 0)
+
+    # A person may still always allow it by hand, and give it back after a denial.
+    await desk.decide(await ask(desk, SEND), {"decision": "approve", "remember": {}})
+    lost = (await desk.decide(await ask(desk, SEND), {"decision": "deny"})).json()["promotion"]
+    (sends,) = (await page(desk))["kinds"]
+    assert (sends["state"], sends["approvalsNeeded"]) == ("asks-again", 0)
+    assert (await answer(desk, lost, "yes")).status_code == 200
+
+
+async def test_clicks_on_websites_always_ask(desk: Desk) -> None:  # noqa: F811
+    """A few harmless clicks must never buy "Place order", earned or ticked by hand (ADR 0041 §3)."""
+    for day in (4, 3, 2, 1, 0):
+        for _ in range(3):
+            assert (await approve(desk, "browser.click", args=CLICK, days_ago=day))["promotion"] is None
+    waiting = await ask(desk, "browser.click", CLICK)
+    assert waiting.approval is not None
+    card = await card_of(desk, waiting.approval.id)
+    assert (card["alwaysAllow"], card["record"]["approvedInARow"]) == (None, 0)
+
+    refused = await desk.decide(waiting, {"decision": "approve", "remember": {}})
+
+    assert (refused.status_code, refused.json()) == (400, {"detail": ON_WEBSITES})
+    record = await page(desk)
+    assert record["kinds"] == [] and "websites" in record["limits"]
+
+
+async def test_a_rule_for_clicks_saved_before_that_allows_nothing_and_isnt_shown_as_if_it_did(
+    desk: Desk,  # noqa: F811
+) -> None:
+    async with desk.runs.sessionmaker() as db:
+        db.add(ApprovalRule(org_id=desk.run.org_id, bot_id=desk.run.bot_id, tool_name="browser.click"))
+        await db.commit()
+
+    assert (await desk.next_call("browser.click", CLICK)).decision == "ask"
+    assert await rules(desk) == [] and (await page(desk))["kinds"] == []
+    # Nothing was taken back, so there's nothing to give back.
+    denied = await desk.decide(await ask(desk, "browser.click", CLICK), {"decision": "deny"})
+    assert denied.json()["promotion"] is None
 
 
 async def test_spending_deleting_and_logins_are_never_earned(desk: Desk) -> None:  # noqa: F811
@@ -288,7 +340,7 @@ async def test_spending_deleting_and_logins_are_never_earned(desk: Desk) -> None
             assert (await approve(desk, tool, days_ago=day, args={}))["promotion"] is None
     record = await page(desk)
     assert record["kinds"] == []
-    assert record["limits"] == ["spend", "destructive", "credential", "outside"]
+    assert record["limits"] == ["spend", "destructive", "credential", "websites", "outside"]
 
 
 # Losing it
@@ -344,6 +396,51 @@ async def test_changing_one_while_ticking_always_allow_is_a_yes(desk: Desk) -> N
     edited = {"decision": "approve", "editedArgs": {**EMAIL, "subject": "Launch party"}, "remember": {}}
     assert (await desk.decide(asked, edited)).status_code == 200
     assert len(await rules(desk)) == 1
+
+
+async def test_a_denial_counts_when_a_local_agent_asked_too(desk: Desk) -> None:  # noqa: F811
+    """A local agent may use BotDesk's own tools (ADR 0036): what people say about those counts wherever it
+    was asked. The agent's own steps (`local.*`) say nothing about BotDesk's tools."""
+    await answer(desk, (await earn(desk))["promotion"], "yes")
+    asked = await ask(desk)
+    assert asked.approval is not None
+    ali = uuid.UUID((await desk.client.get("/api/v1/auth/me")).json()["user"]["id"])
+    async with desk.runs.sessionmaker() as db:
+        turn = LocalTurn(
+            org_id=desk.run.org_id,
+            run_id=desk.run.run_id,
+            thread_id=desk.run.thread_id,
+            bot_id=desk.run.bot_id,
+            requester_id=ali,
+            agent="claude-code",
+            model="test",
+            instructions="",
+            prompt="Hi",
+            reply_message_id=uuid.uuid4(),
+        )
+        db.add(turn)
+        await db.commit()
+    await change(desk, Approval, asked.approval.id, local_turn_id=turn.id)
+
+    async with desk.runs.sessionmaker() as db:
+        approval = await db.get_one(Approval, asked.approval.id)
+        approval.status, approval.decided_at = "denied", utcnow()
+        changed = await trust_service.decided(
+            db,
+            approval,
+            registry=desk.registry,
+            goal=trust_service.goal(desk.runs.settings),
+            user_id=ali,
+            remembered=False,
+        )
+        await db.commit()
+
+    assert changed and await rules(desk) == []
+    record = await page(desk)
+    assert (record["kinds"][0]["state"], record["counts"]["denied"]) == ("asks-again", 1)
+
+    await change(desk, Approval, asked.approval.id, tool_name="local.claude-code.Bash")
+    assert (await page(desk))["counts"]["denied"] == 0
 
 
 async def test_a_denial_closes_an_open_question(desk: Desk) -> None:  # noqa: F811
@@ -486,9 +583,9 @@ async def test_a_waiting_card_says_what_was_wrong_last_time_and_the_bot_was_told
 
 
 async def test_after_outside_text_a_card_doesnt_say_you_always_approve_these(desk: Desk) -> None:  # noqa: F811
-    await approve(desk, SEND)
-    await approve(desk, SEND)
-    asked = await ask(desk, SEND, tainted=True)
+    await approve(desk, RUN, args=NPM_TEST)
+    await approve(desk, RUN, args=NPM_TEST)
+    asked = await ask(desk, RUN, NPM_TEST, tainted=True)
     assert asked.approval is not None
     assert (await card_of(desk, asked.approval.id))["record"]["approvedInARow"] == 0
 

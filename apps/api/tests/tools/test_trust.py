@@ -6,20 +6,23 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from botdesk_plugin_sdk import RISK_CLASSES
 
 from src.models.approval import ApprovalStatus
+from src.plugins.loader import installed_plugins
 from src.plugins.registry import RegisteredTool, build_registry
 from src.runtime import trust
 from src.runtime.approval_rules import Kind, includes, kind_of
-from src.runtime.policy import RISK_CLASSES, effective_risk
+from src.runtime.policy import effective_risk
 from src.runtime.trust import Decision, Goal
 
-REGISTRY = build_registry(["demo"])
+REGISTRY = build_registry(["demo", "gmail"])
 RUN, DRAFT, SEND = "computer.run", "demo.draft_email", "demo.send_email"
 ALI, SARA = uuid.uuid4(), uuid.uuid4()
 MONDAY = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
 DRAFTS = Kind(DRAFT, None, None)
 SENDS = Kind(SEND, None, None)
+NPM_TEST = Kind(RUN, "npm test", None)
 
 
 def tool(name: str) -> RegisteredTool:
@@ -93,12 +96,16 @@ def test_it_counts_only_after_it_last_started_over() -> None:
 
 
 def test_only_approvals_a_rule_could_have_covered_count() -> None:
-    """Sending after reading outside text always asks (ADR 0026 §8): those approvals earn nothing, even
+    """A command after reading outside text always asks (ADR 0026 §8): those approvals earn nothing, even
     mixed with ones that count, and a denial among them still starts the streak over."""
-    mixed = [decision(SEND, tainted=tainted) for tainted in (False, True, True, False, True)]
-    assert streak(SENDS, mixed).approvals == 2
-    assert streak(SENDS, [*mixed, decision(SEND, "denied", tainted=True), decision(SEND)]).approvals == 1
-    assert streak(SENDS, [decision(SEND, tainted=True)] * 12).approvals == 0
+
+    def run(status: ApprovalStatus = "approved", *, tainted: bool = False) -> Decision:
+        return decision(RUN, status, tainted=tainted, command="npm test")
+
+    mixed = [run(tainted=tainted) for tainted in (False, True, True, False, True)]
+    assert streak(NPM_TEST, mixed).approvals == 2
+    assert streak(NPM_TEST, [*mixed, run("denied", tainted=True), run()]).approvals == 1
+    assert streak(NPM_TEST, [run(tainted=True)] * 12).approvals == 0
 
 
 def test_a_draft_after_reading_outside_text_counts() -> None:
@@ -107,7 +114,6 @@ def test_a_draft_after_reading_outside_text_counts() -> None:
 
 
 def test_commands_are_kinds_by_their_first_words() -> None:
-    npm_test = Kind(RUN, "npm test", None)
     given = [
         decision(RUN, command="npm test"),
         decision(RUN, command="npm test -- --watch=false"),
@@ -115,17 +121,17 @@ def test_commands_are_kinds_by_their_first_words() -> None:
         decision(RUN, command="npm testx"),
         decision(RUN, command="npm test && rm -rf ~"),
     ]
-    assert streak(npm_test, given).approvals == 2
+    assert streak(NPM_TEST, given).approvals == 2
     # What asks for a chained command isn't a kind any rule could name.
     assert kind_of(RUN, {"command": "npm test && rm -rf ~"}, None) is None
-    assert kind_of(RUN, {"command": "npm test -- --watch=false"}, None) == npm_test
+    assert kind_of(RUN, {"command": "npm test -- --watch=false"}, None) == NPM_TEST
 
 
 def test_a_kind_includes_the_narrower_ones() -> None:
-    npm, npm_test = Kind(RUN, "npm", None), Kind(RUN, "npm test", None)
-    assert includes(npm, npm_test)
-    assert not includes(npm_test, npm)
-    assert not includes(Kind(RUN, "npm", uuid.uuid4()), npm_test)
+    npm = Kind(RUN, "npm", None)
+    assert includes(npm, NPM_TEST)
+    assert not includes(NPM_TEST, npm)
+    assert not includes(Kind(RUN, "npm", uuid.uuid4()), NPM_TEST)
     assert includes(DRAFTS, DRAFTS)
     assert not includes(DRAFTS, SENDS)
 
@@ -145,18 +151,73 @@ def test_no_goal_is_ever_reached_when_promotions_are_off() -> None:
 def test_a_change_thats_easy_to_put_right_is_earned_sooner() -> None:
     full = Goal(approvals=10, days=3)
     assert full.for_tool(tool(DRAFT)) == Goal(approvals=5, days=2)
-    assert full.for_tool(tool(SEND)) == full
     # A reversible change in name only: a command can reach anything.
     assert tool(RUN).spec.risk == "write-external"
     assert full.for_tool(tool(RUN)) == full
 
 
+def test_only_these_tools_can_be_earned() -> None:
+    """Every shipped tool a bot may ask to use by itself. Adding one is a decision, not a default: a few
+    harmless approvals must say something about the next call. Nothing in the browser, ever."""
+    shipped = build_registry(sorted(installed_plugins()))
+    assert {each.name for each in shipped.tools() if each.spec.earnable} == {
+        "computer.run",  # only SAFE_COMMANDS
+        "demo.draft_email",
+        "gmail.add_labels",
+        "gmail.archive",
+        "gmail.create_draft",
+        "gmail.remove_labels",  # marking as read is removing UNREAD
+    }
+
+
+@pytest.mark.parametrize("command", ["npm test", "npm run build -- --mode=dev", "pytest -q", "git status", "ls -la"])
+def test_commands_that_check_or_only_look_can_be_earned(command: str) -> None:
+    kind = kind_of(RUN, {"command": command}, None)
+    assert kind is not None and trust.earnable(tool(RUN), kind)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -f tmp.txt",  # its kind is every `rm`
+        "curl -s https://acme.dev",
+        "git push origin main",
+        "git branch -D old",
+        "npm publish",
+        "npm install left-pad",
+        "npm run deploy",
+        "npm testx",
+        "make test deploy",
+        "./npm test",  # someone else's npm
+        "docker ps",
+    ],
+)
+def test_ten_harmless_ones_say_nothing_about_the_next_of_these(command: str) -> None:
+    kind = kind_of(RUN, {"command": command}, None)
+    assert kind is not None
+    given = [decision(RUN, day=day, command=command) for day in range(12)]
+    assert not trust.earnable(tool(RUN), kind)
+    assert streak(kind, given) == trust.Streak()
+    assert trust.always_asks(tool(RUN), kind, given) == "not-earned"
+
+
+@pytest.mark.parametrize("name", ["browser.click", "browser.type", "browser.choose"])
+def test_clicks_on_websites_are_never_earned(name: str) -> None:
+    """Five clicks on "Next" say nothing about "Place order"."""
+    clicks = Kind(name, None, None)
+    given = [decision(name, day=day) for day in range(12)]
+    assert streak(clicks, given) == trust.Streak()
+    assert trust.always_asks(tool(name), clicks, given) == "websites"
+
+
 def test_what_always_asks_and_why() -> None:
     outside = [decision(SEND, tainted=True), decision(SEND, tainted=True)]
     assert trust.always_asks(tool(SEND), SENDS, outside) == "outside"
-    assert trust.always_asks(tool(SEND), SENDS, [*outside, decision(SEND)]) is None  # a mix can be earned
-    assert trust.always_asks(tool(SEND), SENDS, []) is None
+    assert trust.always_asks(tool(SEND), SENDS, [*outside, decision(SEND)]) == "not-earned"
     assert trust.always_asks(tool(DRAFT), DRAFTS, [decision(tainted=True)]) is None
+    in_a_mix = [decision(RUN, tainted=tainted, command="npm test") for tainted in (True, False)]
+    assert trust.always_asks(tool(RUN), NPM_TEST, in_a_mix) is None
+    assert trust.always_asks(tool(RUN), NPM_TEST, in_a_mix[:1]) == "outside"
     assert trust.always_asks(tool("files.delete"), Kind("files.delete", None, None), []) == "destructive"
     assert trust.always_asks(tool("platform.create_bot"), Kind("platform.create_bot", None, None), []) == "acts-for-you"
 
@@ -169,5 +230,5 @@ def test_nothing_past_the_fixed_limits_ever_counts() -> None:
             if trust.counts(each, risk, tainted=tainted):
                 assert each.spec.risk in ("write-external", "external-send"), each.name
                 assert not (tainted and risk == "external-send"), each.name
-                assert each.plugin_id != "platform"
+                assert each.plugin_id not in ("platform", "browser")
     assert "spend" in RISK_CLASSES

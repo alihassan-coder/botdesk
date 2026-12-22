@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import BadRequest, Forbidden, NotFound
 from src.models import ApprovalRule, Connection, User
+from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
 from src.runtime.approval_rules import Kind, RuleRefused, RuleRow
@@ -22,6 +23,8 @@ from src.schemas.approval import ApprovalRuleOut, Decider
 
 NOT_FOUND = "This rule doesn't exist any more."
 MAY_NOT_REMOVE = "Only owners, admins and whoever saved this rule can remove it."
+# Rules saved before clicks on websites always asked (ADR 0041 §3) allow nothing, so nobody is shown one.
+_STILL_ALLOWS = ApprovalRule.tool_name.not_like(f"{BROWSER_PLUGIN_ID}.%")
 
 
 @dataclass(frozen=True)
@@ -81,7 +84,7 @@ async def list_rules(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID) 
         select(ApprovalRule, User.id, User.name, Connection.account_label)
         .outerjoin(User, User.id == ApprovalRule.created_by)
         .outerjoin(Connection, Connection.id == ApprovalRule.connection_id)
-        .where(ApprovalRule.org_id == org_id, ApprovalRule.bot_id == bot_id)
+        .where(ApprovalRule.org_id == org_id, ApprovalRule.bot_id == bot_id, _STILL_ALLOWS)
         .order_by(ApprovalRule.created_at, ApprovalRule.id)
     )
     return [
@@ -116,7 +119,7 @@ async def for_bot(db: AsyncSession, bot_id: uuid.UUID) -> tuple[RuleRow, ...]:
     """A bot's rules as a run's toolset carries them (one query)."""
     rows = await db.execute(
         select(ApprovalRule.id, ApprovalRule.tool_name, ApprovalRule.command_prefix, ApprovalRule.connection_id).where(
-            ApprovalRule.bot_id == bot_id
+            ApprovalRule.bot_id == bot_id, _STILL_ALLOWS
         )
     )
     return tuple(

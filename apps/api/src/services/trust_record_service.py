@@ -76,7 +76,8 @@ class _Viewer:
         return account.label if account else None
 
     def decider(self, user_id: uuid.UUID | None) -> Decider | None:
-        return Decider(id=user_id, name=self.names[user_id]) if user_id in self.names else None
+        name = self.names.get(user_id) if user_id else None
+        return Decider(id=user_id, name=name) if user_id and name is not None else None
 
     def promotion(self, chapter: Promotion) -> PromotionOut:
         tool = self.registry.get(chapter.tool_name)
@@ -186,8 +187,8 @@ async def _said_under(db: AsyncSession, approval_ids: Collection[uuid.UUID]) -> 
 
 def _record(approval: Approval, history: History, viewer: _Viewer) -> ApprovalRecordOut | None:
     """The one line of record on a waiting card. The count is only approvals that count towards a
-    promotion, and only when this one would too: once a run has read outside text, "you always say yes to
-    these" is the wrong thing to read."""
+    promotion, and only when this one would too: "you always say yes to these" is the wrong thing to read
+    once a run has read outside text, or before a click on a website."""
     tool = viewer.registry.get(approval.tool_name)
     kind = approval_rules.kind_of(approval.tool_name, approval.args, approval.connection_id)
     if tool is None or kind is None:
@@ -253,7 +254,7 @@ async def record(
         level=level,
         question=viewer.promotion(question) if question else None,
         kinds=sorted(kinds, key=_order),
-        limits=_limits(level),
+        limits=_limits(level, bot),
         counts=_counts(yours),
         latest=await _latest(db, org_id=org.id, bot_id=bot.id, user_id=user_id),
     )
@@ -268,10 +269,13 @@ def _order(kind: ActionKindOut) -> tuple[int, float, str, str]:
     return _STATES.index(kind.state), -progress, kind.title, kind.key
 
 
-def _limits(level: SecurityLevel) -> list[AlwaysAsks]:
-    """What asks at this level whatever the bot's record is (ADR 0004, 0026)."""
+def _limits(level: SecurityLevel, bot: Bot) -> list[AlwaysAsks]:
+    """What asks at this level whatever the bot's record is (ADR 0004, 0026). A bot with its own cloud
+    computer has no browser of ours to click in."""
     risks: tuple[Literal["spend", "destructive", "credential"], ...] = ("spend", "destructive", "credential")
     asks: list[AlwaysAsks] = [risk for risk in risks if POLICY[level][risk] == "ask"]
+    if POLICY[level]["write-external"] == "ask" and bot.computer != "cloud":
+        asks.append("websites")
     return [*asks, "outside"] if asks else []
 
 
@@ -338,7 +342,7 @@ def _without_a_rule(kind: Kind, history: History, viewer: _Viewer) -> ActionKind
         counts=_counts(history, kind),
         promotion=viewer.promotion(chapter) if chapter else None,
     )
-    if state == "always-asks":  # no progress towards something it can't be given
+    if state == "always-asks" or not trust.earnable(tool, kind):  # no progress towards what it can't be given
         return standing
     streak, needed = history.streak(tool, kind), viewer.goal.for_tool(tool)
     return standing.model_copy(

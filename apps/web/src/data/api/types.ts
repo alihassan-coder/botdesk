@@ -347,7 +347,7 @@ export interface ApiPromotion {
   canAnswer: boolean;
 }
 
-export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "outside" | "never";
+export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
 
 export interface ApiActionKind {
   key: string;

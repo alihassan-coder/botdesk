@@ -1837,7 +1837,10 @@ function demoTrust(botId: string): BotTrust {
   const decided = state.approvals.filter((a) => a.botId === botId && a.status !== "pending");
   return {
     ...(question ? { question } : {}), kinds, level,
-    limits: level === "read-only" || level === "full-access" ? [] : ["spend", "destructive", "credential", "outside"],
+    limits:
+      level === "ask-before-acting" ? ["spend", "destructive", "credential", "websites", "outside"]
+      : level === "autonomous" ? ["spend", "destructive", "credential", "outside"]
+      : [],
     counts: decided.reduce((counts, a) => (a.status === "pending" ? counts : { ...counts, [a.status]: counts[a.status] + 1 }), start.counts),
     latest: [...decided.flatMap(toLatest), ...start.latest].slice(0, 3),
   };

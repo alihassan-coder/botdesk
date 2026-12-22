@@ -14,7 +14,7 @@ const ANSWERS: { answer: PromotionAnswer; label: string; variant: "default" | "o
 ];
 
 /** 44 px to touch, the usual small button from `sm` up. */
-export const TOUCH = "min-h-11 px-4 sm:min-h-0 sm:px-2.5";
+const TOUCH = "min-h-11 px-4 sm:min-h-0 sm:px-2.5";
 
 interface PromotionNoteProps {
   promotion: Promotion;

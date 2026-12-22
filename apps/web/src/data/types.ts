@@ -412,7 +412,7 @@ export interface Promotion {
 export type PromotionAnswer = "yes" | "not-yet" | "never";
 
 /** Why a kind of action always asks: a fixed limit, or a person's "never". */
-export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "outside" | "never";
+export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
 
 /** Where a bot stands with one kind of action: a tool on one account, or commands that start the same way. */
 export interface ActionKind {

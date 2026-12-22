@@ -238,9 +238,9 @@ async def _ask_if_earned(db: AsyncSession, approval: Approval, *, registry: Tool
     only when saying yes would have spared the person this very approval."""
     tool = registry.get(approval.tool_name)
     kind = approval_rules.kind_of(approval.tool_name, approval.args, approval.connection_id)
-    if tool is None or kind is None or not trust.counts(tool, approval.risk, tainted=approval.tainted):
+    if tool is None or kind is None or not trust.earnable(tool, kind) or not may_be_saved(tool, kind):
         return False
-    if not may_be_saved(tool, kind):
+    if not trust.counts(tool, approval.risk, tainted=approval.tainted):
         return False
     rules = await approval_rule_service.for_bot(db, approval.bot_id)
     if any(approval_rules.includes(rule, kind) for rule in rules):

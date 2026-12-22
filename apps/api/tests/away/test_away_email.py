@@ -73,6 +73,21 @@ async def test_no_email_when_nothing_happened_or_it_is_off_or_the_server_has_non
     assert outbox.sent == []
 
 
+async def test_a_new_question_is_worth_an_email_but_one_that_already_waited_is_not(
+    team: Team, outbox: FakeEmailSender
+) -> None:
+    waiting = await team.run("Write to Sara", status="waiting_approval")
+    await _due_now(team)
+    await team.approval(waiting, team.alis_chat)
+    await _worker(team, outbox)
+    assert [sent.subject for sent in outbox.sent] == ["While you were away: 1 needs you"]
+
+    await _due_now(team)
+    await team.member(team.ali, last_seen_at=utcnow())
+    await _worker(team, outbox)
+    assert len(outbox.sent) == 1
+
+
 async def test_what_the_member_already_saw_is_not_emailed(team: Team, outbox: FakeEmailSender) -> None:
     await team.run("Send the invoices", tools=[SENT], ago=2 * HOUR)
     await _due_now(team)

@@ -584,9 +584,7 @@ async def take_email(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID,
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if member is None or member.daily_email_minute is None:
-        return None
-    if not _is_due(member.daily_email_minute, member.daily_email_handled_at, now):
+    if member is None or not _is_due(member.daily_email_minute, member.daily_email_handled_at, now):
         return None
     member.daily_email_handled_at = now
     return member

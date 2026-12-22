@@ -29,7 +29,7 @@ export function AwayCard({ report, counts, folded, compact }: { report: AwayRepo
               While you were away: {awayHeadline(counts)}
             </h2>
             <p className="text-sm text-muted-foreground">
-              In {awayFor(report)}, from what your bots&apos; tools recorded.
+              The last {awayFor(report)}, from what your bots&apos; tools recorded.
               {report.more && " There was too much to list it all: this is the newest part."}
             </p>
           </div>

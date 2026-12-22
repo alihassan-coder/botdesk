@@ -5,6 +5,7 @@ from typing import Any, Literal
 from src.models.desktop import is_local_agent_model
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
+from src.runtime.graph.check_step import SENT_BACK
 from src.runtime.graph.state import RunState
 from src.runtime.plans import UPDATE_PLAN
 from src.runtime.skills import READ_SKILL
@@ -43,15 +44,20 @@ def after_recall(state: RunState) -> Literal["desktop_turn", "call_model"]:
     return "desktop_turn" if is_local_agent_model(state.get("model_id", "")) else "call_model"
 
 
-def after_desktop_turn(state: RunState) -> Literal["save_reply", "call_model"]:
+def after_desktop_turn(state: RunState) -> Literal["check_answer", "call_model"]:
     """The local agent answered (the run's model is still the agent), or the backup model takes the step."""
-    return "save_reply" if is_local_agent_model(state.get("model_id", "")) else "call_model"
+    return "check_answer" if is_local_agent_model(state.get("model_id", "")) else "call_model"
 
 
 def after_model(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "save_reply"]:
-    return _next_call(state) or ("call_model" if state.get("answer_again") else "save_reply")
+) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "check_answer"]:
+    return _next_call(state) or ("call_model" if state.get("answer_again") else "check_answer")
+
+
+def after_check(state: RunState) -> Literal["call_model", "save_reply"]:
+    """The checker found something and the bot gets one chance to fix it (ADR 0041), or it's saved."""
+    return "call_model" if (state.get("check") or {}).get("state") == SENT_BACK else "save_reply"
 
 
 def after_remember(state: RunState) -> Literal["stopped_at_limit", "__end__"]:

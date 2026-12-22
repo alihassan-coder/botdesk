@@ -727,11 +727,15 @@ async def save_reply(
     extra_parts: list[dict[str, Any]] | None = None,
     work: dict[str, Any] | None = None,
     limit_stop: str | None = None,
+    receipt: dict[str, Any] | None = None,
+    start_mentioned: bool = True,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
     tool lines, go before the text; `work`: the digest of what its tools did), with its
     `message_saved` event. Bots the reply @mentions get queued runs one hop on (ADR 0009); past the
     hop limit, a system message says the chain stopped instead. The caller commits, then starts `runs`.
+    `receipt` (ADR 0041) goes below the text and is kept on the run too. `start_mentioned` False (someone
+    pressed Stop): no bot is started.
 
     `limit_stop`: the run stopped at its limit and this is what it had; the message says so (a `limit-stop`
     part), which is what the chat offers Continue on. A continued run's reply is written into that same
@@ -746,7 +750,7 @@ async def save_reply(
         return SavedReply(message=saved, runs=[], notice=None)
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
-    parts = [*(extra_parts or []), text_part(text)]
+    parts = [*(extra_parts or []), text_part(text), *([receipt] if receipt else [])]
     if limit_stop:
         parts.append({"type": LIMIT_STOP_PART, "runId": str(run.id), "text": limit_stop})
     new_text = text  # what the bots it mentions haven't seen yet
@@ -763,7 +767,10 @@ async def save_reply(
     if saved is None:
         thread.last_message_at = message.created_at
         run.reply_message_id = message_id
+    run.receipt = receipt
     _message_saved(db, run, message)
+    if not start_mentioned:
+        return SavedReply(message=message, runs=[], notice=None)
 
     routing = route(
         await _chat_bots(db, thread, with_guests=True),

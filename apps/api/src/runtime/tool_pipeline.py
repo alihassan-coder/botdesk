@@ -51,6 +51,7 @@ from src.plugins.web import WEB_PLUGIN_ID
 from src.runtime import approval_rules
 from src.runtime.addresses import GivenAddresses, opening
 from src.runtime.approval_rules import RuleRow
+from src.runtime.confirming import confirm_call
 from src.runtime.limits import GIVEN_ADDRESS_LIMIT
 from src.runtime.policy import LEVEL_NAMES, READ_TRACE, STAYS_INSIDE, PolicyDecision, carries_out, decide
 from src.runtime.reporter import RunReporter
@@ -366,6 +367,9 @@ async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
     deps.reporter.announce()
     if error:
         return failure(error)
+    if tool and tool.spec.confirm:  # looked up for the receipt (ADR 0041): this call has already ended
+        access = partial(_access, deps, tool, call.tool_call_id)
+        await confirm_call(deps, tool, call.execution_id, call.tool_call_id, call.args, result or {}, access)
     return success(call.tool_name, result or {}, untrusted=untrusted)
 
 

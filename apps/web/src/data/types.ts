@@ -105,6 +105,8 @@ export interface Bot {
   spentThisMonthUsd: number;
   /** Off: the bot neither recalls nor saves memories. What it already remembers stays until forgotten. */
   memoryEnabled: boolean;
+  /** Another AI checks its work before the reply is saved (ADR 0041). Missing: on. */
+  checksEnabled?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
 }
@@ -263,7 +265,33 @@ export type MessagePart =
   | RoutineCreatedPart
   | FilePart
   | HandoffPart
-  | SlashCommandPart;
+  | SlashCommandPart
+  | ReceiptPart;
+
+/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up. */
+export type ReceiptState = "not_confirmed" | "fixed" | "confirmed" | "unchecked";
+
+export interface ReceiptRow {
+  state: ReceiptState;
+  title: string;
+  detail: string;
+  link: string | null;
+  by: "botdesk" | "checker";
+  /** How many alike actions this row stands for. */
+  count: number;
+  /** For a local agent's work: the message that asks the bot to put this right. */
+  ask: string | null;
+}
+
+/** Under a reply: what was done, how BotDesk knows, and what another AI found when it looked (null: none did). */
+export interface ReceiptPart {
+  type: "receipt";
+  checker: { name: string; model: string; company: string; sameCompany: boolean } | null;
+  note: string | null;
+  /** The checker still finds something wrong after the bot had its chance to fix it. */
+  disagreement: boolean;
+  rows: ReceiptRow[];
+}
 
 /**
  * Why a reply didn't finish, when the chat knows the right way on ("budget": raise it; "limit": carry on;
@@ -288,6 +316,8 @@ export interface Message {
   error?: string;
   /** Also "limit" on a complete reply: the bot used its steps or its time and answered with what it had. */
   errorCode?: ReplyErrorCode;
+  /** While streaming: another AI is looking at the finished answer, or the bot is putting right what it found. */
+  checking?: "checking" | "fixing";
   /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
   reactions?: { emoji: string; count: number }[];

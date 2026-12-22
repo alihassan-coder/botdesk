@@ -80,6 +80,7 @@ class RunState(TypedDict, total=False):
     # Why the run stopped at its limit, once it has answered with what it had (`limit_stop.py`); None again
     # after Continue (missing in older checkpoints: it didn't).
     limit_stop: str | None
+    continued: bool  # someone pressed Continue: what it writes joins a message people have read
     # Its conversation was sent to memory (so a run that is continued doesn't send it twice).
     remembered: bool
     # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
@@ -92,3 +93,10 @@ class RunState(TypedDict, total=False):
     configured_models: list[str]
     # Whether `run_reads` ran the step's next calls together (else they go one at a time). Transient.
     read_together: bool
+    # The check of the answer (ADR 0041; missing in older checkpoints: not checked yet): {"state": sent_back |
+    # done, and while it's sent back "firstAnswer", "findings", "checker", "receipt"}, and the reply's
+    # `receipt` part, if there's anything to say.
+    check: dict[str, Any]
+    receipt: dict[str, Any] | None
+    # Someone pressed Stop after the answer was written: it's saved, but starts no other bot.
+    stopped: bool

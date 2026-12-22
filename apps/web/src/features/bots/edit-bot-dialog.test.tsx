@@ -33,6 +33,16 @@ describe("EditBotDialog", () => {
     expect(chief().backupModelId).toBe(backup.id);
   });
 
+  it("having another AI check its work is on until someone switches it off", async () => {
+    const { user } = renderUI(<EditBotDialog bot={chief()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const checks = screen.getByRole("switch", { name: "Have another AI check its work" });
+    expect(checks).toBeChecked();
+    await user.click(checks);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(chief().checksEnabled).toBe(false);
+  });
+
   it("owners and admins give a bot its own limits per task; empty is the server's", async () => {
     const { user } = renderUI(<EditBotDialog bot={chief()} />);
     await user.click(screen.getByRole("button", { name: "Edit" }));

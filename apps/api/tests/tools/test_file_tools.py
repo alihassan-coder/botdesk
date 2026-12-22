@@ -79,3 +79,22 @@ async def test_a_damaged_pdf_says_so(inbox_manager: BotAtWork) -> None:
     read = await inbox_manager.call("files.read", path="broken.pdf")
     assert read["text"] == ""
     assert "couldn't be read" in read["note"] or "no text" in read["note"]
+
+
+async def test_saving_and_deleting_are_confirmed_by_reading_storage_back(inbox_manager: BotAtWork) -> None:
+    async def confirmed(tool: str, **args: Any) -> tuple[bool, str]:
+        registered = inbox_manager.app.state.runs.registry.get(f"files.{tool}")
+        assert registered is not None and registered.spec.confirm is not None
+        found = await registered.spec.confirm(registered.spec.args_model(**args), {}, inbox_manager.ctx)
+        return found.confirmed, found.detail
+
+    await inbox_manager.call("save", path="report.md", text="Total: 42")
+    assert await confirmed("save", path="report.md", text="Total: 42") == (
+        True,
+        "BotDesk read it back and it holds what was saved.",
+    )
+    assert (await confirmed("save", path="report.md", text="Total: 43"))[0] is False
+    assert await confirmed("save", path="other.md", text="x") == (False, "There's no such file.")
+    assert await confirmed("delete", path="report.md") == (False, "The file is still there.")
+    await inbox_manager.call("delete", path="report.md")
+    assert await confirmed("delete", path="report.md") == (True, "The file isn't there any more.")

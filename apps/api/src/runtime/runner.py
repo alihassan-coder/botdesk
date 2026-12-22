@@ -59,8 +59,10 @@ from src.mcp.client import McpNetwork
 from src.models import Run
 from src.plugins.registry import ToolRegistry, build_registry
 from src.runtime.chat_model import ModelPrice, ModelResolver
+from src.runtime.checking.connected import CheckersFor, ConnectedCheckers
 from src.runtime.event_bus import EventBus
-from src.runtime.graph import RunDeps, RunError, RunStopped, build_graph
+from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
+from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
 from src.runtime.limits import RunLimits, time_limit_message
 from src.runtime.memory import MemoryService, NoMemory
 from src.runtime.reporter import RunReporter
@@ -92,6 +94,7 @@ logger = logging.getLogger(__name__)
 
 RUN_BOT = "run_bot"  # the job that moves one run forward (src/jobs/tasks.py)
 RECONCILE_BATCH = 100  # parents `reconcile_tasks` looks at per pass
+KEEP_ANSWER_SECONDS = 20.0  # to save an answer that was already written when its run ended
 SOMETHING_WENT_WRONG = "Something went wrong while replying. Try again."
 
 
@@ -206,6 +209,10 @@ class RunManager:
         self.price_for: Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[ModelPrice]] = resolver.price
         # (org id, requester id, on their computer) → the default model's id for them, or None.
         self.default_model = resolver.default
+        # (org id, the model that did the work, requester id) → who may check that work (ADR 0041).
+        # Tests swap in their own.
+        self.connected_checkers = ConnectedCheckers(settings, sessionmaker, secrets, catalog)
+        self.checkers_for: CheckersFor = self.connected_checkers
         # Tests about chats (not replies) switch this off: runs are created but never start.
         self.enabled = True
         self._graph = build_graph(checkpointer)
@@ -242,7 +249,9 @@ class RunManager:
             run = await db.get(Run, run_id)
             if run is None:
                 return
-            if await run_service.request_stop(db, run):  # it wasn't running: cancelled right here
+            ticket = RunTicket.of(run)
+            cancelled_here = await run_service.request_stop(db, run)
+            if cancelled_here:  # it wasn't running
                 for approval_id in await approval_service.expire_for_run(db, run.id):
                     view = await approval_service.view_by_id(db, approval_id)
                     run_event_service.add_event(
@@ -269,6 +278,8 @@ class RunManager:
             thread_id = run.thread_id
         self.bus.announce(thread_id)
         await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
+        if cancelled_here:  # it may have paused while fixing an answer, say for an approval
+            await self._keep_answer(ticket, self._deps(ticket, self._reporter(ticket)), Outcome("cancelled"))
         for child_id in aftermath.stop:
             await self.stop(child_id)
 
@@ -515,9 +526,8 @@ class RunManager:
         # real guard; LangGraph's recursion limit only stops a graph that loops by mistake.
         return {"configurable": {"thread_id": str(ticket.id)}, "recursion_limit": recursion_limit(ticket.max_steps)}
 
-    async def _execute(self, ticket: RunTicket, reporter: RunReporter, graph_input: Any) -> Outcome:
-        """Run the graph (from the start, or on from a pause) until it ends or pauses."""
-        deps = RunDeps(
+    def _deps(self, ticket: RunTicket, reporter: RunReporter) -> RunDeps:
+        return RunDeps(
             run_id=ticket.id,
             org_id=ticket.org_id,
             bot_id=ticket.bot_id,
@@ -543,7 +553,39 @@ class RunManager:
             mcp=self.mcp,
             has_read=ticket.has_read,
             pictures=self.pictures,
+            checkers=lambda worker_model: self.checkers_for(ticket.org_id, worker_model, ticket.requester_id),
         )
+
+    async def _execute(self, ticket: RunTicket, reporter: RunReporter, graph_input: Any) -> Outcome:
+        """Run the graph until it ends or pauses. An answer that was already written and only being checked
+        or fixed (ADR 0041) is saved whatever happened since: the run did its work."""
+        deps = self._deps(ticket, reporter)
+        outcome = await self._run_graph(ticket, deps, graph_input)
+        if outcome.status in ("failed", "cancelled") and await self._keep_answer(ticket, deps, outcome):
+            return Outcome("cancelled") if outcome.status == "cancelled" else Outcome("succeeded")
+        return outcome
+
+    async def _keep_answer(self, ticket: RunTicket, deps: RunDeps, outcome: Outcome) -> bool:
+        """Save the answer a run had when it failed or was stopped after writing it. False: it had none."""
+        config = self._config(ticket)
+        try:
+            async with asyncio.timeout(KEEP_ANSWER_SECONDS):
+                snapshot = await self._graph.aget_state(config)
+                kept = answer_to_keep(cast(RunState, snapshot.values), snapshot.next)
+                if kept is None:
+                    return False
+                if outcome.status == "failed":
+                    logger.warning("Run %s: %s Saving the answer it had.", ticket.id, outcome.error)
+                kept["stopped"] = outcome.status == "cancelled"  # Stop: it mentions bots, but starts none
+                await self._graph.aupdate_state(config, kept, as_node=CHECK_NODE)
+                await self._graph.ainvoke(None, config, context=deps, durability="sync")
+        except Exception:
+            logger.exception("Couldn't save the answer run %s had written", ticket.id)
+            return False
+        return True
+
+    async def _run_graph(self, ticket: RunTicket, deps: RunDeps, graph_input: Any) -> Outcome:
+        """Run the graph (from the start, or on from a pause) until it ends or pauses."""
         try:
             # The time limit counts working time only: waiting for a person doesn't use it up.
             async with asyncio.timeout(ticket.max_seconds):

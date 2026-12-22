@@ -33,5 +33,6 @@ def stopped_at_limit(state: RunState) -> RunState:
     return {
         "turns": [*state.get("turns", []), message_to_dict(HumanMessage(content=CONTINUE_NOTE))],
         "limit_stop": None,
+        "continued": True,
         "reminded": False,
     }

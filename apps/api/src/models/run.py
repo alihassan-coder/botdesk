@@ -90,6 +90,8 @@ class Run(IdMixin, CreatedAtMixin, Base):
     # "local_agent_unavailable" (no desktop of its requester could do its local turn: a backup model
     # would). Empty for other failures and other runs.
     error_code: Mapped[str | None] = mapped_column(String(40))
+    # The receipt of its work (ADR 0041), as its reply's `receipt` part shows it. Empty: nothing to say.
+    receipt: Mapped[dict[str, Any] | None]
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
 
@@ -141,6 +143,9 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     args: Mapped[dict[str, Any]] = mapped_column(default=dict)
     args_hash: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None]
+    # What looking it up right after it worked found (ADR 0041): {"state": confirmed | not_confirmed |
+    # unknown, "detail", "link"}. Empty: its tool has no way to check it (or it never ran).
+    confirmation: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]

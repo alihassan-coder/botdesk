@@ -32,6 +32,9 @@ import type { ApiRun, ApiRunEvent } from "./types";
  * message. A card never moves backwards, and the newest state of every Task is remembered
  * (`taskChanges`), so a card that arrives after its update still shows it.
  *
+ * A finished answer may be checked before it's saved (ADR 0041): `reply_check` says so, and with
+ * "fixing" the bot writes its answer again, so the words so far go.
+ *
  * Local agents (ADR 0033): a run whose model is a tool on a member's computer hands that desktop a
  * local turn and waits (`waiting_desktop`). To people the bot is working, so its reply keeps
  * streaming: words arrive as `message_delta`s from the desktop, steps as tool lines, and each
@@ -117,6 +120,17 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       return { ...chat, runs: upsertRun(chat.runs, started), messages: hasReply ? chat.messages : [...chat.messages, typing] };
     }
 
+    case "reply_check": {
+      const { messageId, state } = event.data;
+      if (run?.lastEventId !== undefined && event.id <= run.lastEventId) return chat; // a replay: words may have come since
+      const messages = chat.messages.map((m): Message => {
+        if (m.id !== messageId || m.status !== "streaming") return m;
+        const parts = state === "fixing" ? m.parts.map((p) => (p.type === "text" ? { ...p, text: "" } : p)) : m.parts;
+        return { ...m, checking: state, parts };
+      });
+      return { ...chat, messages };
+    }
+
     case "message_delta": {
       const { messageId, botId, text } = event.data;
       // Words already added (a replay), or words for a reply that isn't being written: one that's
@@ -127,7 +141,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const placeholder = event.runId ? typingId(event.runId) : undefined;
       const existing = chat.messages.find((m) => m.id === messageId || m.id === placeholder);
       const reply: Message = existing
-        ? { ...existing, id: messageId, status: "streaming", parts: appendText(existing.parts, text) }
+        ? { ...existing, id: messageId, status: "streaming", checking: undefined, parts: appendText(existing.parts, text) }
         : { id: messageId, threadId: event.threadId, author: { type: "bot", id: botId }, parts: [{ type: "text", text }], status: "streaming", createdAt: asUtc(event.createdAt) };
       const messages = existing ? chat.messages.map((m) => (m === existing ? reply : m)) : [...chat.messages, reply];
       const runs = event.runId ? upsertRun(chat.runs, { ...run, id: event.runId, threadId: event.threadId, botId, messageId }) : chat.runs;

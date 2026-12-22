@@ -52,6 +52,16 @@ describe("a chat's live updates", () => {
     expect(applyRunEvent(chat, event({ kind: "message_read", data: { messageId: "gone" } })).messages).toBe(chat.messages);
   });
 
+  it("an answer being checked keeps its words; when the bot fixes it, the new words take their place", () => {
+    const check = (state: "checking" | "fixing") => event({ kind: "reply_check", data: { messageId: "m1", botId: "b1", state } });
+    const checking = play(started, delta("It's Friday."), check("checking"));
+    expect(checking.messages[0]).toMatchObject({ checking: "checking", parts: [{ type: "text", text: "It's Friday." }] });
+    const fixing = check("fixing");
+    const fixed = [fixing, delta("It's "), delta("Thursday."), fixing].reduce(applyRunEvent, checking); // the last one is a replay
+    expect(fixed.messages[0]).toMatchObject({ status: "streaming", parts: [{ type: "text", text: "It's Thursday." }] });
+    expect(fixed.messages[0].checking).toBeUndefined();
+  });
+
   it("run_started shows the bot thinking, with no words yet", () => {
     const chat = play(started);
     expect(only(chat)).toMatchObject({ id: "typing-r1", status: "streaming", error: undefined, parts: [{ type: "text", text: "" }] });

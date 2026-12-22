@@ -172,6 +172,15 @@ async def finish(
     )
 
 
+async def save_confirmation(db: AsyncSession, execution_id: uuid.UUID, found: dict[str, Any]) -> None:
+    """What looking up a finished call found (`runtime.confirming`). Its status and result stay as they are."""
+    await db.execute(
+        update(ToolExecution)
+        .where(ToolExecution.id == execution_id, ToolExecution.status == "succeeded")
+        .values(confirmation=found)
+    )
+
+
 async def note_unknown_outcome(db: AsyncSession, execution_id: uuid.UUID, *, error: str) -> None:
     """The call failed after it may have done its thing: it stays `started` (never run again
     without a person), with why saved next to it."""

@@ -91,6 +91,8 @@ def manifest_problems(manifest: object) -> list[str]:
         # A blocking handler would stall every other run on the server while it waits.
         if not inspect.iscoroutinefunction(tool.handler):
             problems.append(f"{label}: handler must be an async function")
+        if tool.confirm is not None and not inspect.iscoroutinefunction(tool.confirm):
+            problems.append(f"{label}: confirm must be an async function")
         problems += _scope_problems(manifest, tool, label)
     return problems
 

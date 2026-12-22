@@ -101,6 +101,7 @@ export interface ApiBot {
   securityLevel: ApiSecurityLevel;
   monthlyBudgetUsd: number;
   memoryEnabled: boolean;
+  checksEnabled?: boolean;
   /** ADR 0020. Left out by an older API: "browser". */
   computer?: "browser" | "cloud";
   status: "idle" | "working" | "waiting-approval" | "sleeping" | "error";
@@ -110,7 +111,7 @@ export interface ApiBot {
 /** What you send to hire or edit a bot; the API fills in id, handle, status and createdAt. */
 export type ApiBotInput = Pick<
   ApiBot,
-  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "computer" | "maxSteps" | "maxMinutes"
+  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "checksEnabled" | "computer" | "maxSteps" | "maxMinutes"
 >;
 
 /* ---------- Usage and budgets ---------- */
@@ -363,6 +364,8 @@ export type ApiRunEvent = {
   | { kind: "message_saved"; data: { message: ApiMessage } }
   | { kind: "run_started"; data: { botId: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
+  /** The answer is written and being checked (ADR 0041); "fixing": the bot writes it again, and its next words replace it. */
+  | { kind: "reply_check"; data: { messageId: string; botId: string; state: "checking" | "fixing" } }
   /** `code` "limit": the run used its steps or its time and answered with what it had (its reply holds a `limit-stop` part). */
   | { kind: "run_finished"; data: { status: "succeeded" | "cancelled"; code?: "limit" } }
   /** `code`: why, when the web offers a way on (see `ReplyErrorCode`). */

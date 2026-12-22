@@ -98,6 +98,16 @@ class FileTools:
             await db.commit()
         return {"deleted": file.path}
 
+    async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
+        async with self._sessionmaker() as db:
+            bot = await self._bot(db, ctx)
+            clean = file_service.clean_path(path)
+            file = await file_service.find_by_path(db, ctx.org_id, None if shared else bot.id, clean)
+            if file is None:
+                return None
+            storage = await self._storage(db, ctx.org_id)
+        return await _call(file_service.read(storage, file))
+
     async def _bot(self, db: AsyncSession, ctx: ToolContext) -> Bot:
         bot = await db.get(Bot, ctx.bot_id)
         if bot is None or bot.org_id != ctx.org_id:

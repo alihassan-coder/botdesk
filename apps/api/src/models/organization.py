@@ -32,6 +32,9 @@ class Organization(IdMixin, CreatedAtMixin, Base):
     # messages older than `history_retention_days` are deleted every night (None = kept forever).
     history_summaries: Mapped[bool] = mapped_column(default=True, server_default=sql.true())
     history_retention_days: Mapped[int | None] = mapped_column(default=None)
+    # The model its bots use when they have none of their own (ADR 0046). None = BotDesk picks one
+    # from the connected providers (`services/default_model.py`).
+    default_model_id: Mapped[str | None] = mapped_column(String(200), default=None)
 
 
 class Membership(CreatedAtMixin, Base):

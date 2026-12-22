@@ -72,8 +72,8 @@ function RemoveKeyButton({ provider }: { provider: ModelProvider }) {
         <AlertDialogHeader>
           <AlertDialogTitle>Remove the {provider.name} key?</AlertDialogTitle>
           <AlertDialogDescription>
-            Bots using {provider.name} models stop replying for real until a key is added again
-            (or they use the server&apos;s key, if it has one).
+            Bots on {provider.name} models can&apos;t answer until a key is added again, unless they have a
+            backup model or the server lends its key. Bots without a model of their own move to another provider.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

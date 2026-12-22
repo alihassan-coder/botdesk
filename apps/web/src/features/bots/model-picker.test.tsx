@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { actions } from "@/data/store";
 import { renderUI } from "@/test/render";
@@ -19,6 +19,13 @@ describe("ModelPicker", () => {
     await user.click(screen.getByRole("option", { name: /Grok 4.5/ }));
     expect(onChange).toHaveBeenCalledWith("openrouter:x-ai/grok-4.5");
   }, 15_000); // a big Radix popover + cmdk list; 5s isn't enough when the machine is busy
+
+  it("says what the organization's default is today", async () => {
+    renderUI(<ModelPicker id="m" value="" onChange={() => {}} />);
+    expect(screen.getByRole("combobox")).toHaveTextContent(/^Organization default · Claude/);
+    await act(() => actions.setDefaultModel("openrouter:x-ai/grok-4.5"));
+    expect(screen.getByRole("combobox")).toHaveTextContent(/^Organization default · .*Grok 4\.5/);
+  });
 
   it("points to Models & keys when no provider is connected and no computer is linked", async () => {
     for (const id of ["anthropic", "openai", "gemini", "openrouter", "custom-gpu-box"]) await actions.removeProviderKey(id);

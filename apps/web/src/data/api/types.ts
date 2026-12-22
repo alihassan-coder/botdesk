@@ -24,6 +24,8 @@ export interface ApiOrg {
   historySummaries?: boolean;
   /** null = keep messages forever. */
   historyRetentionDays?: ApiRetentionDays | null;
+  /** null (or left out by an older API) = BotDesk picks. */
+  defaultModelId?: string | null;
 }
 
 export type ApiRetentionDays = 30 | 90 | 180 | 365;
@@ -155,6 +157,8 @@ export interface ApiModelProvider {
   status: "ok" | "invalid" | null;
   lastVerifiedAt: string | null;
   baseUrl: string | null;
+  /** "platform.openai.com/api-keys"; null for custom servers. Left out by an older API. */
+  keysPage?: string | null;
 }
 
 /**
@@ -181,11 +185,15 @@ export interface ApiModel {
   name: string;
   contextWindow: number | null;
   pricing: { inputPerMtok: number; outputPerMtok: number } | null;
+  /** null = nobody says. Left out by an older API. */
+  vision?: boolean | null;
 }
 
 export interface ApiModelList {
   models: ApiModel[];
   errors: { provider: string; message: string }[];
+  /** What a bot without a model of its own uses today, for you; null = nothing to use yet. */
+  default?: { id: string; name: string; source: "organization" | "picked" | "your_plan" } | null;
 }
 
 /* ---------- Chats ---------- */

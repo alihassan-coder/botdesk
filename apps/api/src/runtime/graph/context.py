@@ -13,7 +13,9 @@ from src.models.bot import Bot, SecurityLevel
 from src.models.desktop import is_local_agent_model
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.runtime import tool_search, toolset
+from src.runtime.chat_model import NO_MODEL
 from src.runtime.graph.deps import RunDeps
+from src.runtime.graph.errors import NoModel
 from src.runtime.graph.state import RunState
 from src.runtime.memory import MemoryScope
 from src.runtime.policy import LEVELS, looser_than
@@ -92,13 +94,25 @@ def _models_now(state: RunState, now: run_service.BotNow) -> tuple[str, str]:
     (`backup_model_id` emptied) keeps it, unless someone has since changed the bot's models. A local agent
     only ever takes a run's first step (ADR 0033): a run already going when its bot moves to one carries
     on with the new backup, or with the model it has."""
-    configured = [now.model_id, now.backup_model_id]
+    configured = [now.model_id, now.backup_model_id]  # an empty model: the caller fills in the default
     loaded = state.get("configured_models") or [state["model_id"], state.get("backup_model_id") or ""]
     if configured != loaded:
         if is_local_agent_model(now.model_id):
             return now.backup_model_id or state["model_id"], ""
         return now.model_id, now.backup_model_id
     return state["model_id"], state.get("backup_model_id") or ""
+
+
+async def _or_default(deps: RunDeps, model_id: str, backup: str, *, first_step: bool) -> tuple[str, str]:
+    """The model to use and its backup: the bot's own, else the default for whoever asked (their own
+    local agent only on the first step), else the backup alone. Fails the run when there's nothing."""
+    if model_id:
+        return model_id, backup
+    if default := await deps.default_model(first_step):
+        return default, backup
+    if backup:
+        return backup, ""
+    raise NoModel(NO_MODEL)
 
 
 def _security_level(state: RunState) -> SecurityLevel:
@@ -121,11 +135,14 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             exclude_plugins=CORE_PLUGIN_IDS,
         )
         skills = await skill_service.cards_of_bot(db, runtime.context.bot_id)
+    model_id, backup = await _or_default(
+        runtime.context, context.model_id, context.backup_model_id or "", first_step=True
+    )
     return {
         "bot_name": context.bot_name,
         "instructions": context.instructions,
-        "model_id": context.model_id,
-        "backup_model_id": context.backup_model_id,
+        "model_id": model_id,
+        "backup_model_id": backup,
         "configured_models": [context.model_id, context.backup_model_id or ""],
         "security_level": context.security_level,
         "own_security_level": context.own_security_level,

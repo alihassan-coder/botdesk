@@ -25,6 +25,8 @@ class ProviderOut(ApiModel):
     status: Literal["ok", "invalid"] | None = None
     last_verified_at: datetime | None = None
     base_url: str | None = None
+    # Where to make a key, without "https://" ("platform.openai.com/api-keys"); null for a custom server.
+    keys_page: str | None = None
 
 
 class ProviderKeyIn(ApiModel):
@@ -58,6 +60,8 @@ class ModelOut(ApiModel):
     name: str
     context_window: int | None = None
     pricing: PricingOut | None = None
+    # Whether it reads images; null when nobody says (custom servers, local agents).
+    vision: bool | None = None
 
 
 class ProviderProblem(ApiModel):
@@ -65,8 +69,20 @@ class ProviderProblem(ApiModel):
     message: str
 
 
+class DefaultModelOut(ApiModel):
+    """What a bot without a model of its own uses today, when you ask it (ADR 0046)."""
+
+    id: str
+    name: str
+    # Chosen for the organization, picked by BotDesk from what's connected, or your own AI tool
+    # because the organization has no key.
+    source: Literal["organization", "picked", "your_plan"]
+
+
 class ModelListOut(ApiModel):
     """Models of every connected provider that answered; the ones that didn't are in `errors`."""
 
     models: list[ModelOut]
     errors: list[ProviderProblem]
+    # null: nothing to use yet, so such a bot can't answer you.
+    default: DefaultModelOut | None = None

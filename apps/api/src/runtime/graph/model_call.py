@@ -27,7 +27,9 @@ from src.runtime.chat_model import (
     cache_tokens,
     cap_output,
     describe_model_error,
+    model_error_code,
     output_cap,
+    provider_name,
     provider_unavailable,
     refused_tool_call,
     request_too_big,
@@ -112,7 +114,7 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
     try:
         chat_model = await deps.model_for(model_id)
     except ModelUnavailable as error:
-        raise ModelCallFailed(str(error), backup_may_answer=True) from error
+        raise ModelCallFailed(str(error), backup_may_answer=True, code=error.code) from error
     # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
     cap = output_cap(call.remaining_usd, price.pricing, call.prompt_chars)
     with_tools = _with_tools(
@@ -121,7 +123,15 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
     model = cap_output(with_tools, chat_model, cap)
     streamed = Streamed()
     try:
-        return await _stream_reply(deps, model, call.messages, call.message_id, streamed, separator=call.separator)
+        return await _stream_reply(
+            deps,
+            model,
+            call.messages,
+            call.message_id,
+            streamed,
+            separator=call.separator,
+            who=provider_name(price.provider),
+        )
     finally:
         tokens = usage_of(streamed, call.prompt_chars)
         if tokens and not isinstance(chat_model, StandInModel):  # the stand-in costs nothing
@@ -266,9 +276,11 @@ async def _stream_reply(
     streamed: Streamed,
     *,
     separator: str,
+    who: str,
 ) -> AIMessage:
     """Send the reply's text to the chat in small batches as it arrives, and return the whole
-    answer (text and tool calls). `separator` goes before the first piece, when there is one.
+    answer (text and tool calls). `separator` goes before the first piece, when there is one. `who`:
+    the provider, named in the error when it can't answer.
     The answer builds up in `streamed`, which the caller reads even when this fails."""
 
     async def save_delta(text: str) -> None:
@@ -290,10 +302,11 @@ async def _stream_reply(
             unavailable = provider_unavailable(error) and streamed.output_chars == 0
             nothing_said = streamed.answer is None or not streamed.answer.text
             raise ModelCallFailed(
-                describe_model_error(error),
+                describe_model_error(error, who=who),
                 backup_may_answer=unavailable,
                 refusal=refused_tool_call(error) if nothing_said else None,
                 too_big=nothing_said and request_too_big(error),
+                code=model_error_code(error),
             ) from error
         streamed.complete = True
         if rest := batcher.flush():

@@ -39,7 +39,7 @@ const ago = (minutes: number) => new Date(MOCK_NOW - minutes * 60_000).toISOStri
 
 export const org: Org = {
   id: "org_1", name: "Acme Labs", slug: "acme", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous",
-  historySummaries: true, historyRetentionDays: null,
+  historySummaries: true, historyRetentionDays: null, defaultModelId: null,
 };
 
 export const users: User[] = [
@@ -336,11 +336,11 @@ export const routines: Routine[] = [
 
 /** The demo org's model providers: four with keys, Groq not yet, and a GPU box in the office. */
 export const modelProviders: ModelProvider[] = [
-  { id: "anthropic", kind: "anthropic", name: "Anthropic", hint: "Claude models. Get a key at console.anthropic.com.", connected: true, source: "org", keyHint: "4f2a", status: "ok", lastVerifiedAt: ago(4) },
-  { id: "openai", kind: "openai", name: "OpenAI", hint: "GPT and o-series models. Get a key at platform.openai.com.", connected: true, source: "org", keyHint: "9c1d", status: "ok", lastVerifiedAt: ago(20) },
-  { id: "gemini", kind: "gemini", name: "Google Gemini", hint: "Gemini models. Get a key at aistudio.google.com.", connected: true, source: "env" },
-  { id: "openrouter", kind: "openrouter", name: "OpenRouter", hint: "Hundreds of models behind one key, with prices.", connected: true, source: "org", keyHint: "77b0", status: "ok", lastVerifiedAt: ago(120) },
-  { id: "groq", kind: "groq", name: "Groq", hint: "Fast open models, and it has a free tier. Get a key at console.groq.com.", connected: false },
+  { id: "anthropic", kind: "anthropic", name: "Anthropic", hint: "Claude models. Get a key at console.anthropic.com.", keysPage: "console.anthropic.com/settings/keys", connected: true, source: "org", keyHint: "4f2a", status: "ok", lastVerifiedAt: ago(4) },
+  { id: "openai", kind: "openai", name: "OpenAI", hint: "GPT models. Get a key at platform.openai.com.", keysPage: "platform.openai.com/api-keys", connected: true, source: "org", keyHint: "9c1d", status: "ok", lastVerifiedAt: ago(20) },
+  { id: "gemini", kind: "gemini", name: "Google Gemini", hint: "Gemini models, and it has a free tier. Get a key at aistudio.google.com.", keysPage: "aistudio.google.com/api-keys", connected: true, source: "env" },
+  { id: "openrouter", kind: "openrouter", name: "OpenRouter", hint: "Hundreds of models behind one key, some of them free. Get a key at openrouter.ai.", keysPage: "openrouter.ai/settings/keys", connected: true, source: "org", keyHint: "77b0", status: "ok", lastVerifiedAt: ago(120) },
+  { id: "groq", kind: "groq", name: "Groq", hint: "Fast open models, and it has a free tier. Get a key at console.groq.com.", keysPage: "console.groq.com/keys", connected: false },
   { id: "custom-gpu-box", kind: "custom", name: "GPU box (vLLM)", hint: "Any OpenAI-compatible server: Ollama, LM Studio, vLLM.", connected: true, source: "org", status: "ok", baseUrl: "http://gpu-box:8000/v1", lastVerifiedAt: ago(60) },
 ];
 

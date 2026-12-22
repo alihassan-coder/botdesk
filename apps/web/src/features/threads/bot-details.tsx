@@ -8,6 +8,7 @@ import { describeBotComputer } from "@/lib/computer";
 import { formatUsd } from "@/lib/format";
 import { looserThan } from "@/lib/security-level";
 import { actions, useBotRoutines, useCurrentUser, useModel, useOrg } from "@/data/store";
+import { useOrgDefaultLabel } from "@/features/bots/org-default";
 import type { Bot, SecurityLevel } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { BotTools } from "@/features/bots/bot-tools";
@@ -51,6 +52,7 @@ export function BotDetails({ bot }: { bot: Bot }) {
 
 function Profile({ bot }: { bot: Bot }) {
   const model = useModel(bot.modelId);
+  const orgDefault = useOrgDefaultLabel();
   // Any member can edit a bot; removing one takes an owner or admin.
   const canRemove = useCurrentUser().role !== "member";
 
@@ -70,7 +72,7 @@ function Profile({ bot }: { bot: Bot }) {
       </div>
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2.5 text-sm">
         <dt className="text-muted-foreground">Model</dt>
-        <dd>{model?.name ?? (bot.modelId || "Organization default")}</dd>
+        <dd>{model?.name ?? (bot.modelId || orgDefault)}</dd>
         <dt className="text-muted-foreground">Security level</dt>
         <dd><BotLevel level={bot.securityLevel} /></dd>
         <dt className="text-muted-foreground">Computer</dt>

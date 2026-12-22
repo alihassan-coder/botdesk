@@ -6,8 +6,8 @@ Rules:
   are listed, found and removed only for that member. No `member_id` means the organization's keys.
 - Keys are encrypted with the app's SecretBox and decrypted only into a `ProviderAccess`, right
   before a call to the provider. A `ProviderAccess` never prints its key.
-- A run's key: its requester's own, then the organization's, then the server's environment key
-  (self-hosting). One member's key never serves another member's run.
+- A run's key: its requester's own, then the organization's, then the server's environment key when
+  the server lends it (LEND_SERVER_KEYS). One member's key never serves another member's run.
 
 Nothing here calls a provider: that's `model_catalog`, so no transaction waits on the network.
 """
@@ -33,6 +33,7 @@ from src.model_providers import (
     ProviderKind,
     custom_id_of,
     env_key,
+    keys_not_lent,
     spec_for,
 )
 from src.models import ProviderCredential
@@ -63,6 +64,7 @@ class ProviderAccess:
     base_url: str | None = None
     source: Literal["org", "member", "env"] = "org"
     credential_id: uuid.UUID | None = None
+    working: bool = True  # False: its last test failed
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,19 @@ def provider_id_of(credential: ProviderCredential) -> str:
 def key_hint(api_key: str) -> str:
     """The last 4 characters, only for keys long enough that 4 characters give nothing away."""
     return api_key[-4:] if len(api_key) >= 12 else ""
+
+
+def server_keys_notice(settings: Settings) -> str | None:
+    """What a server that has provider keys but doesn't lend them says at startup: until 2026-12-22 every
+    organization without a key used them, so its bots may have just stopped answering."""
+    keys = keys_not_lent(settings)
+    if not keys:
+        return None
+    return (
+        f"{', '.join(keys)} set on this server, but its organizations can't use {'it' if len(keys) == 1 else 'them'}: "
+        "bots only use keys added in Settings → Models & keys. To lend the server's keys to every organization "
+        "without its own (anyone who can sign up spends them), set LEND_SERVER_KEYS=true."
+    )
 
 
 # Reading
@@ -140,6 +155,7 @@ def view_of(credential: ProviderCredential) -> ProviderOut:
         status="invalid" if credential.status == "invalid" else "ok",
         last_verified_at=credential.last_verified_at,
         base_url=credential.base_url,
+        keys_page=spec.keys_page or None,
     )
 
 
@@ -160,6 +176,7 @@ def provider_views(credentials: Sequence[ProviderCredential], settings: Settings
                     hint=spec.hint,
                     connected=from_env,
                     source="env" if from_env else None,
+                    keys_page=spec.keys_page or None,
                 )
             )
     views.extend(view_of(credential) for credential in credentials if credential.provider == "custom")
@@ -172,7 +189,9 @@ def member_views(credentials: Sequence[ProviderCredential]) -> list[ProviderOut]
     return [
         view_of(saved[kind])
         if kind in saved
-        else ProviderOut(id=kind, kind=spec.kind, name=spec.name, hint=spec.hint, connected=False)
+        else ProviderOut(
+            id=kind, kind=spec.kind, name=spec.name, hint=spec.hint, connected=False, keys_page=spec.keys_page or None
+        )
         for kind, spec in BUILT_IN.items()
     ]
 
@@ -195,7 +214,16 @@ def connection_of(credential: ProviderCredential, secrets: SecretBox) -> Provide
             "its saved key can't be read (did SECRET_KEY change?). Add the key again in Settings → Models & keys."
         ) from error
     source: Literal["org", "member"] = "org" if credential.user_id is None else "member"
-    return ProviderAccess(provider_id_of(credential), kind, name, api_key, credential.base_url, source, credential.id)
+    return ProviderAccess(
+        provider_id_of(credential),
+        kind,
+        name,
+        api_key,
+        credential.base_url,
+        source,
+        credential.id,
+        working=credential.status != "invalid",
+    )
 
 
 def env_connection(settings: Settings, kind: str) -> ProviderAccess | None:

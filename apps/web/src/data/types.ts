@@ -55,6 +55,8 @@ export interface Org {
   historySummaries: boolean;
   /** Messages older than this many days are deleted every night (ADR 0019); null keeps them forever. */
   historyRetentionDays: HistoryRetentionDays | null;
+  /** The model of bots that have none of their own (ADR 0046); null lets BotDesk pick from what's connected. */
+  defaultModelId: ID | null;
 }
 
 /** How long an organization keeps chat messages, in days (Settings → Memory & history). */
@@ -687,6 +689,18 @@ export interface Model {
   contextWindow?: number;
   /** US dollars per million tokens, when the provider says (OpenRouter does). */
   pricing?: { inputPerMTok: number; outputPerMTok: number };
+  /** Whether it reads images; left out when nobody says (custom servers, local agents). */
+  vision?: boolean;
+}
+
+/**
+ * What a bot without a model of its own uses today, when you ask it (ADR 0046). `source`: chosen for
+ * the organization, picked by BotDesk from what's connected, or your own AI tool because there's no key.
+ */
+export interface DefaultModel {
+  id: ID;
+  name: string;
+  source: "organization" | "picked" | "your_plan";
 }
 
 export type ModelProviderKind = "anthropic" | "openai" | "gemini" | "openrouter" | "groq" | "custom";
@@ -708,6 +722,8 @@ export interface ModelProvider {
   status?: "ok" | "invalid";
   lastVerifiedAt?: ISODate;
   baseUrl?: string;
+  /** Where to make a key, without "https://"; left out for a custom server. */
+  keysPage?: string;
 }
 
 /** A connected provider whose model list couldn't be fetched just now. */

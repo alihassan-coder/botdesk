@@ -118,7 +118,7 @@ def settings_for(model: Model) -> Settings:
         default_model_id=model.id or "anthropic:claude-sonnet-5-5",
         _env_file=None,
     )
-    return settings.model_copy(update=dict(model.keys))
+    return settings.model_copy(update={**model.keys, "lend_server_keys": True})
 
 
 def require_throwaway(settings: Settings) -> None:

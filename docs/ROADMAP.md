@@ -143,6 +143,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 ### Onboarding
 - [x] First-time setup at `/welcome` for the owner of a new organization (no bots yet): name it, add an AI key, hire Chief (or another bot), connect Gmail; every step skippable, Finish opens the first bot's DM with its welcome; never shown to invited members, the demo, or again after finishing or skipping
+- [x] Setup's AI step offers a plan you already have (desktop app) or an API key, tested at once, and only continues when bots have a model to answer with; Settings → Models & keys has the organization's default model ([ADR 0046](adr/0046-the-default-model.md))
 
 ### Slash commands (from 2026-12-04)
 - [x] Typing `/` in a chat lists the slash commands from the API (`GET /orgs/{id}/slash-commands`), like the @ list: `/help`, `/summarize`, `/research`, `/remember`, `/forget`, `/routine`, `/approvals`, `/new`, `/stop`
@@ -152,7 +153,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 ### Later
 - [x] Usage and budgets on the API
-- [x] Model prices (`apps/api/src/services/pricing.py`) are effective-dated, so they switch by themselves: on **2026-12-01** Gemini 4 Carbon and Argon double, and gemini-2.5-pro / 2.5-flash switch models (no price from then); on **2027-01-01** gemini-3.8-flash doubles
+- [x] Model prices (`apps/api/src/services/pricing.py`, last checked 2026-12-22) are effective-dated, so they switch by themselves: on **2027-01-01** gemini-3.8-flash and gemini-3.6-flash double
 - [x] Unread counts in the chat list (per person, marked read when you look at the chat)
 - [x] Manage a group: rename it, add and remove people and bots (its creator, owners and admins)
 - [x] Marketplace templates from the API: one catalogue (`apps/api/src/templates/catalogue.json`, Chief included), hired by the API with the template's instructions, plugins and the stricter of its level and the org's default

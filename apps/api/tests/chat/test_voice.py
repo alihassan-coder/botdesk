@@ -67,6 +67,8 @@ class SpeechProvider:
             return httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json=_models(self.models))
+        if request.url.path.endswith("/chat/completions"):  # saving a key asks for a few words
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Hi"}}]})
         assert request.url.path.endswith("/audio/transcriptions")
         self.sent.append(request.read())
         if self.status != 200:

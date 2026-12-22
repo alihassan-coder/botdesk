@@ -48,7 +48,7 @@ import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, AwayReport, DailyEmail, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
-  Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
@@ -169,6 +169,8 @@ interface State {
   myKeys: ModelProvider[] | null;
   /** Connected providers whose model list couldn't be fetched last time. */
   modelProblems: ModelListProblem[];
+  /** What a bot without a model of its own uses today, for you; null = nothing. The demo works it out (`demoDefaultModel`). */
+  defaultModel: DefaultModel | null;
   /** API only: true while providers and models are on their way. */
   modelsLoading: boolean;
   /** MOCK: every memory of every bot. On the API, memories are loaded per bot into `memoryLists`. */
@@ -255,6 +257,7 @@ function seed(): State {
     // MOCK: every built-in provider of the demo, none with a key of yours yet.
     myKeys: notConnected(mock.modelProviders.filter((p) => p.kind !== "custom")),
     modelProblems: [],
+    defaultModel: null,
     modelsLoading: false,
     memories: mock.memories,
     memoryLists: {},
@@ -290,7 +293,7 @@ function apiSeed(): State {
   const blankUser: User = { id: "", name: "", email: "", handle: "", role: "member", presence: "online" };
   return {
     ...seed(),
-    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null },
+    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null },
     orgs: [],
     users: [blankUser],
     currentUserId: "",
@@ -512,6 +515,7 @@ function enterOrg(org: Membership) {
     away: { status: "loading" },
     dailyEmail: null,
     modelProblems: [],
+    defaultModel: null,
     modelsLoading: true,
     routines: [],
     routinesLoading: true,
@@ -909,6 +913,25 @@ const orgActions = {
       }
     }
     set((st) => withOrgChange(st, orgId, saved));
+    return { ok: true };
+  },
+
+  /**
+   * The model of bots without one of their own (ADR 0046); null lets BotDesk pick. Owners and admins;
+   * the API refuses members. What it means today is read again.
+   */
+  async setDefaultModel(modelId: string | null): Promise<ActionResult> {
+    const orgId = state.org.id;
+    let saved = modelId;
+    if (!isDemoMode()) {
+      try {
+        saved = toOrg(await orgApi.update(orgId, { defaultModelId: modelId })).defaultModelId;
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => withOrgChange(st, orgId, { defaultModelId: saved }));
+    if (!isDemoMode()) await reloadModelCatalog(orgId);
     return { ok: true };
   },
 
@@ -2022,6 +2045,7 @@ async function fetchModelCatalog(orgId: string, refresh: boolean) {
       // Local agents' provider (ADR 0033) has no key to manage: its models are grouped by the lists themselves.
       modelProviders: providers?.filter((p) => p.id !== LOCAL_PROVIDER).map(toModelProvider) ?? st.modelProviders,
       models: list?.models.map(toModel) ?? st.models,
+      defaultModel: list ? (list.default ?? null) : st.defaultModel,
       modelProblems: list ? list.errors : [{ provider: "", message: "Couldn't load the models. Try again in a moment." }],
       modelsLoading: false,
     };
@@ -2032,6 +2056,8 @@ function withProvider(providers: ModelProvider[], saved: ModelProvider) {
   return providers.some((p) => p.id === saved.id) ? providers.map((p) => (p.id === saved.id ? saved : p)) : [...providers, saved];
 }
 
+/** MOCK: why a key that starts with "bad" is refused, as the API says it. */
+const BAD_KEY = "That key didn't work: the provider doesn't accept it. Copy the whole key again, or make a new one.";
 const keyHintOf = (key: string) => (key.length >= 12 ? key.slice(-4) : undefined);
 const CUSTOM_HINT = "Any OpenAI-compatible server: Ollama, LM Studio, vLLM.";
 /** MOCK: what a newly connected provider offers in the demo. */
@@ -2042,7 +2068,7 @@ const MOCK_NEW_MODELS: Record<string, Model[]> = {
 /** MOCK: "checks" the key, then connects the provider (or adds a custom server). */
 function saveMockKey(providerId: string, { apiKey, baseUrl, label, noKey }: ProviderKeyInput): ActionResult {
   const key = apiKey.trim();
-  if (key.startsWith("bad")) return { ok: false, error: "That key didn't work: 401: Incorrect API key provided." };
+  if (key.startsWith("bad")) return { ok: false, error: BAD_KEY };
   const existing = state.modelProviders.find((p) => p.id === providerId);
   const isNewCustom = providerId === "custom";
   if (!existing && !isNewCustom) return { ok: false, error: "We don't support that provider." };
@@ -2146,7 +2172,7 @@ const modelActions = {
     let saved: ModelProvider;
     if (isDemoMode()) {
       const key = apiKey.trim();
-      if (key.startsWith("bad")) return { ok: false, error: "That key didn't work: 401: Incorrect API key provided." };
+      if (key.startsWith("bad")) return { ok: false, error: BAD_KEY };
       const provider = state.myKeys?.find((p) => p.id === providerId);
       if (!provider) return { ok: false, error: "We don't support that provider." };
       const hint = keyHintOf(key);
@@ -2197,6 +2223,22 @@ const modelActions = {
     return { ok: true };
   },
 };
+
+/** MOCK: the chosen default, else the first model of the first connected provider, as the API would pick. */
+function demoDefaultModel(st: State): DefaultModel | null {
+  const chosen = st.models.find((m) => m.id === st.org.defaultModelId);
+  if (chosen) return demoDefault(chosen, "organization");
+  const picked = st.modelProviders.filter((p) => p.connected).flatMap((p) => st.models.filter((m) => m.provider === p.id))[0];
+  return picked ? demoDefault(picked, "picked") : null;
+}
+
+/** One object per answer: a store hook has to get the same one back while nothing changed. */
+const demoDefaults = new Map<string, DefaultModel>();
+function demoDefault({ id, name }: Model, source: DefaultModel["source"]): DefaultModel {
+  const key = `${source} ${id}`;
+  if (!demoDefaults.has(key)) demoDefaults.set(key, { id, name, source });
+  return demoDefaults.get(key)!;
+}
 
 /** Providers as they look without a key: no hint, no source, no check. (Hoisted: the demo's seed uses it.) */
 function notConnected(providers: ModelProvider[]): ModelProvider[] {
@@ -4823,6 +4865,8 @@ export const useModels = () => useStore(useCallback((s: State) => s.models, []))
 export const useModelProviders = () => useStore(useCallback((s: State) => s.modelProviders, []));
 /** My keys in the current org; null until loaded (`actions.loadMyKeys`). */
 export const useMyKeys = () => useStore(useCallback((s: State) => s.myKeys, []));
+/** What a bot without a model of its own uses today, when you ask it; null when there's nothing to use. */
+export const useDefaultModel = () => useStore(useCallback((s: State) => (isDemoMode() ? demoDefaultModel(s) : s.defaultModel), []));
 /** Connected providers whose models couldn't be listed just now. */
 export const useModelProblems = () => useStore(useCallback((s: State) => s.modelProblems, []));
 /** API only: true while providers and models are on their way. */

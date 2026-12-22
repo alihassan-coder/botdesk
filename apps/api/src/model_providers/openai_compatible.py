@@ -8,7 +8,7 @@ LangChain's `ChatOpenAI` pointed at the same base URL, so no extra packages are 
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -17,16 +17,21 @@ from pydantic import SecretStr
 
 from src.model_providers.base import (
     CHAT_TIMEOUT,
+    HELLO,
+    HELLO_MAX_TOKENS,
     ModelInfo,
     Pricing,
     ProviderError,
     chat_http_client,
     get_json,
+    post_json,
     sync_chat_http_client,
 )
+from src.model_providers.vision import takes_images
 
 # Local servers like Ollama take no key, but the OpenAI client insists on one.
 NO_KEY = "not-needed"
+FREE = Pricing(0.0, 0.0)
 
 ModelReader = Callable[[dict[str, Any]], ModelInfo | None]
 
@@ -45,7 +50,9 @@ def _openai(raw: dict[str, Any]) -> ModelInfo | None:
     info = _plain(raw)
     if info is None or any(word in info.model for word in _NOT_CHAT):
         return None
-    return info if re.match(r"^(gpt-|chatgpt-|o\d)", info.model) else None
+    if not re.match(r"^(gpt-|chatgpt-|o\d)", info.model):
+        return None
+    return replace(info, vision=takes_images("openai", info.model))
 
 
 _GEMINI_NOT_CHAT = ("embedding", "tts", "audio", "live", "image", "imagen", "veo", "aqa")
@@ -56,7 +63,7 @@ def _gemini(raw: dict[str, Any]) -> ModelInfo | None:
     model = str(raw.get("id") or "").removeprefix("models/")
     if not model.startswith(("gemini", "gemma")) or any(word in model for word in _GEMINI_NOT_CHAT):
         return None
-    return ModelInfo(model=model, name=str(raw.get("display_name") or model))
+    return ModelInfo(model=model, name=str(raw.get("display_name") or model), vision=takes_images("gemini", model))
 
 
 def _per_million(price: Any) -> float | None:
@@ -69,10 +76,15 @@ def _per_million(price: Any) -> float | None:
 
 
 def _openrouter(raw: dict[str, Any]) -> ModelInfo | None:
-    """OpenRouter gives a name, context length and prices; keep them."""
+    """OpenRouter gives a name, context length, prices and what the model reads; keep them. Left out:
+    batch prices (`:batch`, not for chat) and models that can't call tools, when it says so."""
     info = _plain(raw)
-    if info is None:
+    if info is None or info.model.endswith(":batch"):
         return None
+    parameters = raw.get("supported_parameters")
+    if isinstance(parameters, list) and "tools" not in parameters:
+        return None
+    reads = (raw.get("architecture") or {}).get("input_modalities")
     pricing = raw.get("pricing") or {}
     prompt, completion = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
     context = raw.get("context_length")
@@ -81,6 +93,7 @@ def _openrouter(raw: dict[str, Any]) -> ModelInfo | None:
         name=str(raw.get("name") or info.model),
         context_window=context if isinstance(context, int) and context > 0 else None,
         pricing=Pricing(prompt, completion) if prompt is not None and completion is not None else None,
+        vision="image" in reads if isinstance(reads, list) else None,
     )
 
 
@@ -93,7 +106,12 @@ def _groq(raw: dict[str, Any]) -> ModelInfo | None:
     if info is None or raw.get("active") is False or any(word in info.model for word in _GROQ_NOT_CHAT):
         return None
     context = raw.get("context_window")
-    return ModelInfo(info.model, info.name, context if isinstance(context, int) and context > 0 else None)
+    window = context if isinstance(context, int) and context > 0 else None
+    return ModelInfo(info.model, info.name, window, vision=takes_images("groq", info.model))
+
+
+def _bearer(api_key: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
 
 @dataclass(frozen=True)
@@ -106,6 +124,9 @@ class OpenAICompatibleAdapter:
     # Ask for token counts at the end of a streamed reply (`stream_options.include_usage`), which
     # usage records need. The built-in providers support it; custom servers may refuse the field.
     stream_usage: bool = True
+    # False: always Chat Completions. LangChain moves models with some names ("gpt-6…", "…codex") to
+    # OpenAI's Responses API by itself, which only OpenAI is sure to have.
+    responses_api: bool | None = False
 
     def _base(self, base_url: str | None) -> str:
         base = (self.base_url or base_url or "").rstrip("/")
@@ -114,11 +135,15 @@ class OpenAICompatibleAdapter:
         return base
 
     async def list_models(self, http: httpx.AsyncClient, api_key: str, base_url: str | None) -> list[ModelInfo]:
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        body = await get_json(http, f"{self._base(base_url)}/models", api_key=api_key, headers=headers)
+        body = await get_json(http, f"{self._base(base_url)}/models", api_key=api_key, headers=_bearer(api_key))
         rows = body.get("data", []) if isinstance(body, dict) else body if isinstance(body, list) else []
         models = [info for raw in rows if isinstance(raw, dict) and (info := self.read_model(raw))]
         return sorted(models, key=lambda m: m.name.lower()) if self.sort_by_name else models
+
+    async def say_hello(self, http: httpx.AsyncClient, api_key: str, base_url: str | None, model: str) -> None:
+        url = f"{self._base(base_url)}/chat/completions"
+        body = {"model": model, "max_completion_tokens": HELLO_MAX_TOKENS, "messages": HELLO}
+        await post_json(http, url, body, api_key=api_key, headers=_bearer(api_key))
 
     def chat_model(
         self, model: str, api_key: str, base_url: str | None, *, transport: httpx.AsyncBaseTransport | None = None
@@ -134,13 +159,30 @@ class OpenAICompatibleAdapter:
             max_retries=2,
             timeout=CHAT_TIMEOUT,
             stream_usage=self.stream_usage,
+            use_responses_api=self.responses_api,
             http_client=sync_chat_http_client(transport),
             http_async_client=chat_http_client(transport),
         )
 
 
-OPENAI = OpenAICompatibleAdapter("https://api.openai.com/v1", _openai)
+class OpenRouterAdapter(OpenAICompatibleAdapter):
+    async def list_models(self, http: httpx.AsyncClient, api_key: str, base_url: str | None) -> list[ModelInfo]:
+        """OpenRouter shows its list to anyone, so its key page is asked too: whether it knows the key,
+        and whether the account ever bought credit. One that didn't can use only the free models."""
+        free_only = False
+        try:
+            answer = await get_json(http, f"{self._base(base_url)}/key", api_key=api_key, headers=_bearer(api_key))
+            account = answer.get("data") if isinstance(answer, dict) else None
+            free_only = isinstance(account, dict) and account.get("is_free_tier") is True
+        except ProviderError as error:
+            if error.code == "provider_key_invalid":
+                raise
+        models = await super().list_models(http, api_key, base_url)
+        return [info for info in models if info.pricing == FREE] if free_only else models
+
+
+OPENAI = OpenAICompatibleAdapter("https://api.openai.com/v1", _openai, responses_api=None)
 GEMINI = OpenAICompatibleAdapter("https://generativelanguage.googleapis.com/v1beta/openai", _gemini)
-OPENROUTER = OpenAICompatibleAdapter("https://openrouter.ai/api/v1", _openrouter)
+OPENROUTER = OpenRouterAdapter("https://openrouter.ai/api/v1", _openrouter)
 GROQ = OpenAICompatibleAdapter("https://api.groq.com/openai/v1", _groq)
 CUSTOM = OpenAICompatibleAdapter(None, stream_usage=False)

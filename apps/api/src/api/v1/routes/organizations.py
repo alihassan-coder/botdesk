@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, status
 
-from src.api.deps import Catalog, CurrentUser, Db, Limiter, OrgAccess, Runs
+from src.api.deps import AppSettings, Catalog, CurrentUser, Db, Limiter, OrgAccess, Runs
 from src.controllers import organization_controller
 from src.schemas.organization import MemberOut, MemberRoleUpdate, OrgCreate, OrgOut, OrgUpdate
 
@@ -28,9 +28,9 @@ async def get_org(access: OrgAccess) -> OrgOut:
 
 
 @router.patch("/{org_id}")
-async def update_org(body: OrgUpdate, access: OrgAccess, db: Db) -> OrgOut:
-    """Rename the organization or change its address. Owners and admins only."""
-    return await organization_controller.update(db, access, body)
+async def update_org(body: OrgUpdate, access: OrgAccess, db: Db, settings: AppSettings) -> OrgOut:
+    """Rename the organization or change its address and settings. Owners and admins only."""
+    return await organization_controller.update(db, access, body, settings)
 
 
 @router.get("/{org_id}/members")

@@ -97,7 +97,7 @@ export const orgApi = {
   /**
    * `monthlyBudgetUsd`: null removes the limit. `maxSecurityLevel`: the ceiling for every bot;
    * lowering it below the default lowers the default too. `historyRetentionDays`: null keeps messages
-   * forever (left out, it stays as it is). Owners and admins only.
+   * forever (left out, it stays as it is). `defaultModelId`: null lets BotDesk pick. Owners and admins only.
    */
   update: (
     orgId: string,
@@ -109,6 +109,7 @@ export const orgApi = {
       maxSecurityLevel?: ApiSecurityLevel;
       historySummaries?: boolean;
       historyRetentionDays?: ApiRetentionDays | null;
+      defaultModelId?: string | null;
     },
   ) =>
     apiFetch<ApiOrg>(`/api/v1/orgs/${orgId}`, { method: "PATCH", body: patch }),

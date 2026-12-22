@@ -52,7 +52,7 @@ Before a release, also run [the 20 real jobs](real-jobs.md) with a real model: t
 
 - [ ] Create a bot from scratch (`/bots/new`) and from the Marketplace (Hire). Hiring Chief gives it chief-of-staff instructions.
 - [ ] Message a bot in its DM: typing dots, words stream in, the reply is saved (reload shows it). Stop ends a reply mid-way.
-- [ ] Without any AI key, the bot answers with the stand-in reply (no crash).
+- [ ] Without any AI key, the bot says it has no model to use and where to add one (with `STAND_IN_MODEL=true`, it answers with the stand-in reply).
 - [ ] New group with two bots and Member: the lead answers messages with no @mention; @mention another bot and it answers; bots handing over to each other stop after 3 hops with a notice.
 - [ ] In a DM, @mention another bot: it joins as a guest and replies with its own name.
 - [ ] Group details pane: rename the group, add people or bots, remove one (it asks first; Cancel keeps them). Member (second browser) sees the change live; a removed person loses the group.

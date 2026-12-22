@@ -1,15 +1,20 @@
-"""What a run's successful tool calls amount to, in plain words, for the away report: "Sent 3 emails",
-"Saved report.pdf", "Read web pages".
+"""What a run's tool calls amount to, in plain words, for the away report: "Sent 3 emails", "Saved
+report.pdf", "Read web pages" (`describe`), and what didn't happen: "1 email wasn't sent", "Nobody
+approved: Send an email" (`describe_problems`).
 
 Pure functions over what `tool_executions` recorded, never over what a model wrote. A call that only
-looked something up (`looked`) isn't work done: the report shows it as what an answer rests on.
+looked something up (`looked`) isn't work done: the report shows it as what an answer rests on. Neither is
+an MCP tool still on the risk every new one gets, because nobody has said yet what it does.
 """
 
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
+from src.services.mcp_server_service import is_mcp_plugin
 
 SAVED_FILE = "files.save"
 MAX_TITLE = 80
@@ -24,11 +29,36 @@ class ToolCount:
     count: int
 
 
+type Ended = Literal["done", "failed", "unfit", "not_allowed", "turned_down", "expired"]
+
+
+@dataclass(frozen=True)
+class Call:
+    """One recorded call and how it ended. "unfit": its arguments didn't fit, so it was never tried;
+    "not_allowed": by the bot's rules; "turned_down" and "expired": by people, or because nobody answered."""
+
+    tool: str
+    risk: str
+    ended: Ended
+    args_hash: str = ""
+    asked: str = ""  # what people were asked to approve: "Send an email"
+    by_the_reader: bool = False  # the member reading the report turned it down
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Something that was tried or asked for and didn't happen. `known`: it leaves nothing undone that the
+    member doesn't know of (a page that didn't open, something they turned down themselves)."""
+
+    text: str
+    known: bool = False
+
+
 @dataclass(frozen=True)
 class Did:
     text: str
     count: int
-    looked: bool = False  # it only read or searched
+    looked: bool = False  # it only read or searched, or nobody has said what the tool does
     saved_files: bool = False  # its files are listed next to it
 
 
@@ -99,6 +129,20 @@ _PHRASES: dict[str, Phrase] = {
     "demo.create_note": ("Created a note", "Created {n} notes"),
 }
 
+# What to say when they fail. Any other tool: “Create issue” in Linear didn't work.
+_FAILED: dict[Phrase, Phrase] = {
+    _SENT: ("1 email wasn't sent", "{n} emails weren't sent"),
+    _PHRASES["gmail.create_draft"]: ("1 email wasn't drafted", "{n} emails weren't drafted"),
+    _PHRASES["gmail.archive"]: ("1 email wasn't archived", "{n} emails weren't archived"),
+    _PHRASES["gmail.trash"]: ("1 email wasn't moved to Trash", "{n} emails weren't moved to Trash"),
+    _PAGES: ("A web page didn't open", "{n} web pages didn't open"),
+    _PAGE_STEPS: ("A step on a web page didn't work", "{n} steps on web pages didn't work"),
+    _PHRASES["brave-search.search"]: ("A web search didn't work", "{n} web searches didn't work"),
+    _PHRASES["computer.run"]: ("1 command on its computer failed", "{n} commands on its computer failed"),
+    _DOWNLOADED: ("1 file wasn't downloaded", "{n} files weren't downloaded"),
+}
+_SAVE_FAILED: Phrase = ("1 file wasn't saved", "{n} files weren't saved")
+
 _LOOKING = frozenset({_PAGES, _EMAILS_READ, _ON_COMPUTER, _READ_FILES, _PHRASES["brave-search.search"]})
 
 # A local agent's steps (`local.<agent>.<tool>`): its tools have the agent's own names, so what they did
@@ -121,7 +165,7 @@ def describe(counts: Iterable[ToolCount], files: list[str], registry: ToolRegist
             saves += used.count
             continue
         phrase = _phrase(used, registry)
-        key = (phrase, _only_looked(used, phrase, registry))
+        key = (phrase, _only_looked(used, phrase, registry) or _nobody_said_what_it_does(used, registry))
         totals[key] = totals.get(key, 0) + used.count
     lines = [
         Did(text=(once if count == 1 else more).format(n=count), count=count, looked=looked)
@@ -130,6 +174,57 @@ def describe(counts: Iterable[ToolCount], files: list[str], registry: ToolRegist
     if saves:
         lines.insert(0, Did(text=_saved(saves, files), count=saves, saved_files=True))
     return [line for line in lines if not line.looked] + [line for line in lines if line.looked]
+
+
+def succeeded(calls: Iterable[Call]) -> list[ToolCount]:
+    """The calls that did what they were asked, counted by tool, in the order each first happened."""
+    counts = Counter((call.tool, call.risk) for call in calls if call.ended == "done")
+    return [ToolCount(tool, risk, count) for (tool, risk), count in counts.items()]
+
+
+def describe_problems(calls: Sequence[Call], registry: ToolRegistry) -> list[Problem]:
+    """What was tried or asked for and didn't happen, a line for each kind. Not what went through after all:
+    the same call done on another try, or a tool that worked once its arguments were right."""
+    done = {(call.tool, call.args_hash) for call in calls if call.ended == "done"}
+    tools_that_worked = {tool for tool, _ in done}
+    lines: Counter[tuple[Phrase, bool]] = Counter()
+    for call in calls:
+        if call.ended == "done" or is_team_tool(call.tool) or (call.tool, call.args_hash) in done:
+            continue
+        if call.ended == "unfit" and call.tool in tools_that_worked:
+            continue
+        lines[_what_went_wrong(call, registry)] += 1
+    return [
+        Problem((once if count == 1 else more).format(n=count), known) for ((once, more), known), count in lines.items()
+    ]
+
+
+def _what_went_wrong(call: Call, registry: ToolRegistry) -> tuple[Phrase, bool]:
+    if call.ended in ("expired", "turned_down"):
+        said = "Nobody approved" if call.ended == "expired" else "Turned down"
+        once = f"{said}: {_plain(call.asked) or _named(call.tool, registry)}"
+        return (once, f"{once} ({{n}} times)"), call.by_the_reader
+    if call.ended == "not_allowed":
+        once = f"Not allowed to use {_named(call.tool, registry)}"
+        return (once, f"{once} ({{n}} times)"), False
+    used = ToolCount(call.tool, call.risk, 1)
+    if call.tool == SAVED_FILE:
+        return _SAVE_FAILED, False
+    phrase = _phrase(used, registry)
+    looked = _only_looked(used, phrase, registry)
+    if known := _FAILED.get(phrase):
+        return known, looked
+    if call.tool.startswith("local."):
+        return ("A step on your computer failed", "{n} steps on your computer failed"), looked
+    once = f"{_named(call.tool, registry)} didn't work"
+    return (once, f"{once}, {{n}} times"), looked
+
+
+def _nobody_said_what_it_does(used: ToolCount, registry: ToolRegistry) -> bool:
+    """An MCP tool counts as "external-send" until an admin says otherwise (ADR 0012 §5): it may only have
+    looked something up."""
+    tool = registry.get(used.tool)
+    return is_mcp_plugin(used.tool) and (tool.spec.risk if tool else used.risk) == "external-send"
 
 
 def _only_looked(used: ToolCount, phrase: Phrase, registry: ToolRegistry) -> bool:
@@ -161,11 +256,18 @@ def _phrase(used: ToolCount, registry: ToolRegistry) -> Phrase:
 
 def _by_title(name: str, registry: ToolRegistry) -> Phrase:
     """Any other app's tool, by the name people see: Used “Create issue” in Linear."""
+    once = f"Used {_named(name, registry)}"
+    return once, f"{once}, {{n}} times"
+
+
+def _named(name: str, registry: ToolRegistry) -> str:
+    """“Create issue” in Linear."""
     tool = registry.get(name)
     title = tool.spec.title if tool else name.rsplit(".", 1)[-1].replace("_", " ").capitalize()
     plugin = registry.plugin(tool.plugin_id) if tool else None
-    # Braces out: the title goes through `format`, and an MCP server wrote it.
-    title = " ".join(title.replace("{", "").replace("}", "").split())[:MAX_TITLE]
-    where = f" in {plugin.name.replace('{', '').replace('}', '')}" if plugin else ""
-    once = f"Used “{title}”{where}"
-    return once, f"{once}, {{n}} times"
+    return f"“{_plain(title)}”" + (f" in {_plain(plugin.name)}" if plugin else "")
+
+
+def _plain(name: str) -> str:
+    """Without braces: it goes through `format`, and an MCP server may have written it."""
+    return " ".join(name.replace("{", "").replace("}", "").split())[:MAX_TITLE]

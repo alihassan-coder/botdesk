@@ -13,7 +13,7 @@ class AwayAction(ApiModel):
 
     text: str
     count: int
-    looked: bool  # it only read or searched
+    looked: bool  # no proof of work: it only read or searched, or nobody has said what the tool does
     saved_files: bool  # the item's `files` are what it saved
 
 
@@ -43,7 +43,8 @@ class AwayRepeat(ApiModel):
 
 class AwayItem(ApiModel):
     """One finished run. `outcome`: "done" when its tools did something, "answered" when it only replied
-    (or only looked things up), "failed" with `reason`, or "skipped" for a routine that didn't start."""
+    (or only looked things up), "failed" with a `reason` or with `problems` and nothing done, or "skipped"
+    for a routine that didn't start. A failed one says what it did before that in `actions`."""
 
     id: uuid.UUID  # the run's, or a skipped routine slot's
     outcome: Literal["done", "answered", "failed", "skipped"]
@@ -54,6 +55,7 @@ class AwayItem(ApiModel):
     thread_id: uuid.UUID | None
     at: datetime
     actions: list[AwayAction] = Field(default_factory=list)
+    problems: list[str] = Field(default_factory=list)  # what didn't happen: "1 email wasn't sent"
     files: list[AwayFile] = Field(default_factory=list)
     tasks: list[AwayTask] = Field(default_factory=list)
     reason: str | None = None
@@ -68,7 +70,7 @@ class AwayCheck(ApiModel):
     bot_id: uuid.UUID
     thread_id: uuid.UUID
     reason: str
-    asked_at: datetime = Field(exclude=True)  # when the run started; for the daily email, not sent
+    asked_at: datetime = Field(exclude=True)  # when it started going wrong; for the daily email, not sent
 
 
 class AwayNext(ApiModel):
@@ -90,10 +92,12 @@ class AwayCounts(ApiModel):
 
 class DailyEmailOut(ApiModel):
     """The report as a daily email. `available`: this server can send email. `minute`: the minute of the
-    day (UTC) it goes out; null while it's off."""
+    day (UTC) it goes out; null while it's off. `confirmed`: the member opened the link we sent to their
+    address; until then nothing goes out."""
 
     available: bool
     minute: int | None
+    confirmed: bool
 
 
 class DailyEmailIn(ApiModel):

@@ -109,7 +109,21 @@ class AwayLine:
 type AwaySection = tuple[str, list[AwayLine], int]  # heading, its lines, how many more there are
 
 
-def away_email(*, headline: str, sections: list[AwaySection], url: str, unsubscribe_url: str) -> Email:
+def confirm_daily_email(*, url: str) -> Email:
+    """Goes to an address nobody has proved is theirs, so it repeats nothing anyone typed."""
+    paragraph = (
+        "Somebody switched on a daily email from BotDesk to this address: what their bots did, once a day. "
+        "If that was you, confirm it and it starts. If it wasn't, do nothing and you won't get it."
+    )
+    button = "Yes, send it to me"
+    return (
+        "Confirm your daily email from BotDesk",
+        _layout(paragraph_html=escape(paragraph), button=button, url=url),
+        _text(paragraph=paragraph, button=button, url=url),
+    )
+
+
+def away_email(*, org_name: str, headline: str, sections: list[AwaySection], url: str, unsubscribe_url: str) -> Email:
     """The away report as an email: the same groups, a few lines each, and a link to the rest. Everything
     in it was typed by people or came from outside, so it's escaped; hidden characters were shown before."""
     link, stop = escape(url, quote=True), escape(unsubscribe_url, quote=True)
@@ -122,12 +136,13 @@ def away_email(*, headline: str, sections: list[AwaySection], url: str, unsubscr
     <tr><td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#FFFFFF;border-radius:12px;padding:32px;font-family:{FONT};color:{INK};">
         <tr><td style="font-size:22px;font-weight:800;letter-spacing:-0.5px;color:{INK};padding-bottom:24px;">botdesk</td></tr>
-        <tr><td style="font-size:18px;line-height:26px;font-weight:600;color:{INK};padding-bottom:20px;">{escape(headline)}</td></tr>
+        <tr><td style="font-size:18px;line-height:26px;font-weight:600;color:{INK};padding-bottom:4px;">{escape(headline)}</td></tr>
+        <tr><td style="font-size:13px;line-height:20px;color:{MUTED};padding-bottom:20px;">In {escape(org_name)}</td></tr>
         {blocks}
         <tr><td style="padding:4px 0 24px;">
           <a href="{link}" style="display:inline-block;background:{ACCENT};color:#FFFFFF;font-size:15px;font-weight:600;text-decoration:none;padding:12px 20px;border-radius:8px;">Open BotDesk</a>
         </td></tr>
-        <tr><td style="font-size:13px;line-height:20px;color:{MUTED};">You get this because you switched on the daily email. <a href="{stop}" style="color:{MUTED};">Stop these emails</a></td></tr>
+        <tr><td style="font-size:13px;line-height:20px;color:{MUTED};">You get this because you switched on the daily email for {escape(org_name)}. <a href="{stop}" style="color:{MUTED};">Stop these emails</a></td></tr>
       </table>
     </td></tr>
   </table>
@@ -137,7 +152,7 @@ def away_email(*, headline: str, sections: list[AwaySection], url: str, unsubscr
     text = "\n\n".join(
         [
             "botdesk",
-            headline,
+            f"{headline}\nIn {org_name}",
             *(
                 "\n".join([title, *(f"- {_plain(line)}" for line in lines), *_more(more)])
                 for title, lines, more in sections

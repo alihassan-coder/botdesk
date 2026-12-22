@@ -28,17 +28,28 @@ async def test_a_finished_run_is_done_by_what_its_tools_really_did(team: Team) -
     assert (item["botId"], item["threadId"]) == (str(team.bot), str(team.alis_chat))
 
 
-async def test_a_run_with_no_successful_action_only_answered(team: Team) -> None:
-    """Even when a tool was tried: a model that says "I sent it" isn't believed."""
-    await team.run(
-        "Send it", tools=[("gmail.send", "external-send", "failed"), ("gmail.send", "external-send", "denied")]
-    )
+async def test_a_run_with_nothing_but_a_reply_only_answered(team: Team) -> None:
+    await team.run("How do I send it?")
 
     report = await team.report()
 
     assert report["counts"] == QUIET | {"answered": 1}
     (item,) = report["done"]
-    assert (item["outcome"], item["actions"]) == ("answered", [])
+    assert (item["outcome"], item["actions"], item["problems"]) == ("answered", [], [])
+
+
+async def test_a_run_that_could_not_do_it_did_not_work_whatever_it_replied(team: Team) -> None:
+    """A model that says "I sent it" isn't believed."""
+    await team.run(
+        "Send it", tools=[("gmail.send", "external-send", "failed"), ("demo.send_email", "external-send", "denied")]
+    )
+
+    report = await team.report()
+
+    assert report["counts"] == QUIET | {"failed": 1}
+    (item,) = report["failed"]
+    assert (item["outcome"], item["actions"]) == ("failed", [])
+    assert item["problems"] == ["1 email wasn't sent", "Not allowed to use “Send an email” in Demo"]
 
 
 async def test_an_answer_already_read_in_the_chat_is_not_news_but_work_done_is(team: Team) -> None:

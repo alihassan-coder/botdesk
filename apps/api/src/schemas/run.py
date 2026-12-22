@@ -33,6 +33,8 @@ class RunOut(ApiModel):
     # Built (ADR 0033): for a `waiting_desktop` run in a chat's run list, its local turn as
     # `local_turn_updated` shows it (so a chat opened mid-wait can say which computer it waits for).
     local_turn: LocalTurnView | None = None
+    # The receipt of its work (ADR 0041), as its reply's `receipt` part shows it. Null: nothing to say.
+    receipt: dict[str, Any] | None = None
 
 
 class ResolveIn(ApiModel):

@@ -14,6 +14,7 @@ from src.services import run_service
 from tests.conftest import Postgres, sign_up
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 from tests.runs.test_runs_postgres import _send, _wait_for_status
+from tests.support.messages import text_of
 
 
 async def _setup(pg: Postgres) -> tuple[str, str, str]:
@@ -64,7 +65,7 @@ async def test_a_local_turn_end_to_end(pg: Postgres) -> None:
     await pg.runs.wait_until_idle()
     await _wait_for_status(pg.client, org, run_id, "succeeded")
     reply = (await pg.client.get(f"{thread}/messages")).json()[-1]
-    assert reply["parts"][-1]["text"] == "Fixed."
+    assert text_of(reply) == "Fixed."
 
 
 async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:

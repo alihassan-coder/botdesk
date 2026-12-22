@@ -85,8 +85,8 @@ def receipt(
         *_action_rows(actions),
         *_source_rows(sources),
     ]
-    if not rows and verdict.checker is None and verdict.note is None:
-        return None  # an offer alone isn't worth a line
+    if verdict.checker is None and verdict.note is None and all(row.detail == ON_THEIR_COMPUTER for row in rows):
+        return None  # nothing to say: an offer alone isn't worth a line, nor are steps the reply lists itself
     offer = verdict.offer
     rows.sort(key=lambda row: _ORDER.index(row.state))
     checker = verdict.checker
@@ -166,7 +166,9 @@ def _source_rows(sources: SourceCheck) -> Iterable[Row]:
     numbers, quotes = (sum(claim.kind == kind for claim in there) for kind in ("number", "quote"))
     if there:
         counts = [f"{n} {what}{'' if n == 1 else 's'}" for n, what in ((numbers, "number"), (quotes, "quote")) if n]
-        yield Row("confirmed", " and ".join(counts), "BotDesk found it on the page behind its link.")
+        one = "BotDesk found it on the page behind its link."
+        several = "BotDesk found each one on the page behind its link."
+        yield Row("confirmed", " and ".join(counts), one if len(there) == 1 else several)
 
 
 SEEN_ALL = "The bot really had each one open or in a tool's answer."

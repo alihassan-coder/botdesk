@@ -52,6 +52,7 @@ EARLIER_LINES = 6  # of the chat, for the checker to understand the request
 SENT_BACK = "sent_back"
 DONE = "done"
 
+OWN_NOTE = "[BotDesk]"  # how every message BotDesk itself writes into a run starts
 FIX_REQUEST = """\
 [BotDesk] The person hasn't got your answer yet: {who} checked it first, against what was asked and what you \
 did. This is what it found:
@@ -126,9 +127,8 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
         return {"check": {"state": DONE}, "receipt": seal(Verdict(open=mine, ask_by_message=by_message))}
 
     earlier = [Finding.from_json(finding) for finding in before.get("findings", [])]
-    await _tell(state, deps, "checking")
     work = _work(state, reply, actions, sources, bot_name, tuple(f for f in earlier if f.by == "checker"))
-    looked = await _look(deps, state.get("model_id", ""), work)
+    looked = await _look(state, deps, work)
     if sent_back:
         verdict = _second_verdict(before, earlier, mine, looked, changed=reply.strip() != before["firstAnswer"].strip())
         return {"check": {"state": DONE}, "receipt": seal(verdict)}
@@ -144,10 +144,12 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
 # Looking
 
 
-async def _look(deps: RunDeps, worker_model_id: str, work: Work) -> _Looked:
+async def _look(state: RunState, deps: RunDeps, work: Work) -> _Looked:
     """Ask the best checker who may read this work, and the next best if its provider turns the call away."""
-    chosen = await deps.checkers(worker_model_id) if deps.checkers else Chosen()
+    chosen = await deps.checkers(state.get("model_id", "")) if deps.checkers else Chosen()
     note: str | None = None
+    if chosen.ready:
+        await _tell(state, deps, "checking")
     for choice in chosen.ready[:CHECKERS_ASKED]:
         try:
             checked = await _ask(deps, choice, work)
@@ -191,7 +193,7 @@ def _work(
     sent_since = [
         str(message.content)
         for message in messages_from_dict(state.get("turns", []))
-        if isinstance(message, HumanMessage) and not str(message.content).startswith("[BotDesk]")
+        if isinstance(message, HumanMessage) and not str(message.content).startswith(OWN_NOTE)
     ]
     return Work(
         bot_name=bot_name,
@@ -227,11 +229,14 @@ def _sources(state: RunState, reply: str, actions: Sequence[Action]) -> SourceCh
 
 def _told(state: RunState) -> list[str]:
     """What reached the bot while it worked without a tool record: messages sent meanwhile, teammates'
-    answers and its skills. (Not other tools' answers: those are weighed by where they came from.)"""
+    answers and its skills. (Not other tools' answers: those are weighed by where they came from. And not
+    BotDesk's own notes: the one that says a link was invented holds that link.)"""
     return [
-        str(message.content)
+        text
         for message in messages_from_dict(state.get("turns", []))
-        if isinstance(message, HumanMessage) or (isinstance(message, ToolMessage) and message.name == READ_SKILL)
+        if (text := str(message.content))
+        and not text.startswith(OWN_NOTE)
+        and (isinstance(message, HumanMessage) or (isinstance(message, ToolMessage) and message.name == READ_SKILL))
     ]
 
 

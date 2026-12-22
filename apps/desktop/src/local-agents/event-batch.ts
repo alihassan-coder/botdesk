@@ -24,7 +24,7 @@ export interface BatchCallbacks {
 
 /** Events that came after the first ones, newest first. A server from before one refuses its whole batch (422). */
 const NEWER_EVENTS = ["session", "plan"] as const;
-export type NewerEvent = (typeof NEWER_EVENTS)[number];
+type NewerEvent = (typeof NEWER_EVENTS)[number];
 
 const MAX_TEXT = 20_000;
 const MAX_BATCH = 200;
@@ -72,6 +72,8 @@ export class EventBatch {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   /** Sends happen one after another: the last one queued. */
   private tail: Promise<void> = Promise.resolve();
+  /** What this server has refused. Each turn finds out by itself: the server may be a newer one by then. */
+  private readonly refused = new Set<NewerEvent>();
   /** close() has begun: no new timers. */
   private closing = false;
   private closed = false;
@@ -80,8 +82,6 @@ export class EventBatch {
     private readonly send: (events: TurnEvent[]) => Promise<{ stop: boolean }>,
     private readonly timing: BatchTiming,
     private readonly callbacks: BatchCallbacks,
-    /** What this server has refused; its turns share it, so only one of them finds out. */
-    private readonly refused: Set<NewerEvent> = new Set(),
   ) {
     this.armHeartbeat();
   }
@@ -102,14 +102,14 @@ export class EventBatch {
     if (!this.closing) this.armBatchTimer(this.timing.batchMs);
   }
 
-  /** Sends everything queued now (up to 200 a batch), after any send on its way; resolves when it's been tried. */
-  flush(): Promise<void> {
+  /** Sends everything queued now (up to 200 a batch), after any send on its way. False when the server didn't get all of it. */
+  flush(): Promise<boolean> {
     this.clearBatchTimer();
     return this.exclusive(() => this.sendPending(false));
   }
 
   /** Tells the server now that the turn goes on, with whatever is queued. Its answer decides whether the turn still does. */
-  heartbeat(): Promise<void> {
+  heartbeat(): Promise<boolean> {
     this.clearBatchTimer();
     return this.exclusive(() => this.sendPending(true));
   }
@@ -127,16 +127,20 @@ export class EventBatch {
 
   /* ---------- inside ---------- */
 
-  private exclusive(task: () => Promise<void>): Promise<void> {
+  private exclusive<T>(task: () => Promise<T>): Promise<T> {
     const run = this.tail.then(task);
-    this.tail = run.catch(() => undefined);
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   }
 
-  private async sendPending(heartbeat: boolean): Promise<void> {
-    if (this.closed) return;
+  /** Whether the server has everything. */
+  private async sendPending(heartbeat: boolean): Promise<boolean> {
+    if (this.closed) return true;
     do {
-      if (this.pending.length === 0 && !heartbeat) return;
+      if (this.pending.length === 0 && !heartbeat) return true;
       heartbeat = false;
       const batch = this.pending.splice(0, MAX_BATCH);
       try {
@@ -146,11 +150,13 @@ export class EventBatch {
       } catch (error) {
         if (error instanceof DesktopApiError && (error.status === 409 || error.status === 404)) {
           this.pending = [];
-          return this.callbacks.onGone();
+          this.callbacks.onGone();
+          return false;
         }
         if (error instanceof DesktopApiError && error.status === 401) {
           this.pending = [];
-          return this.callbacks.onUnauthorized();
+          this.callbacks.onUnauthorized();
+          return false;
         }
         const newest = error instanceof DesktopApiError && error.status === 422 ? NEWER_EVENTS.find((type) => batch.some((event) => event.type === type)) : undefined;
         if (newest) {
@@ -162,9 +168,10 @@ export class EventBatch {
         this.pending = [...batch, ...this.pending];
         this.trim();
         if (!this.closing) this.armBatchTimer(Math.max(this.timing.batchMs * 8, 2_000));
-        return;
+        return false;
       }
     } while (this.pending.length > 0);
+    return true;
   }
 
   private armBatchTimer(ms: number): void {
@@ -195,12 +202,15 @@ export class EventBatch {
     this.heartbeatTimer = null;
   }
 
-  /** Past MAX_QUEUED waiting events: status lines go first, then the oldest steps. */
+  /**
+   * Past MAX_QUEUED waiting events: status lines go first, then the oldest steps. The last step of each kind
+   * stays: the server judges the agent's questions by what it has read (ADR 0042).
+   */
   private trim(): void {
     if (this.pending.length <= MAX_QUEUED) return;
     this.pending = this.pending.filter((event) => event.type !== "status");
     while (this.pending.length > MAX_QUEUED) {
-      const index = this.pending.findIndex((event) => event.type === "step");
+      const index = this.pending.findIndex((event, at) => event.type === "step" && this.pending.some((later, i) => i > at && later.type === "step" && later.kind === event.kind));
       if (index < 0) break;
       this.pending.splice(index, 1);
     }

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { EventBatch, type NewerEvent } from "../../src/local-agents/event-batch";
+import { EventBatch } from "../../src/local-agents/event-batch";
 import { DesktopApiError } from "../../src/local-agents/server-api";
 import type { PlanStep, TurnEvent } from "../../src/local-agents/types";
 
@@ -100,7 +100,6 @@ test("only the newest plan goes out, cut to what the API takes", async () => {
 test("a server from before sessions and plans gets the other events again, and the current step as a status line from then on", async () => {
   const accepted: TurnEvent[][] = [];
   let calls = 0;
-  const refused = new Set<NewerEvent>();
   const batch = new EventBatch(
     async (events) => {
       calls++;
@@ -110,7 +109,6 @@ test("a server from before sessions and plans gets the other events again, and t
     },
     { batchMs: 60_000, heartbeatMs: 60_000 },
     callbacks,
-    refused,
   );
   batch.push({ type: "session", id: "sess-1" });
   batch.push({ type: "text", text: "Looking." });
@@ -121,7 +119,6 @@ test("a server from before sessions and plans gets the other events again, and t
   await batch.close();
   expect(accepted).toEqual([[{ type: "text", text: "Looking." }, { type: "status", text: "Read the test" }], [{ type: "status", text: "Fix the bug" }]]);
   expect(calls).toBe(4); // without the session, then without the plan, and never tried again
-  expect([...refused]).toEqual(["session", "plan"]);
 });
 
 test("a server that takes plans but no sessions keeps its plans", async () => {
@@ -141,24 +138,42 @@ test("a server that takes plans but no sessions keeps its plans", async () => {
   expect(accepted).toEqual([{ type: "plan", steps: [{ text: "Read the test", status: "in_progress" }] }]);
 });
 
-test("a batch on its way while another turn finds out what the server refuses is sent again without it", async () => {
-  const refused = new Set<NewerEvent>();
+test("flush says whether the server has everything", async () => {
+  let up = false;
+  const batch = new EventBatch(
+    async () => {
+      if (!up) throw new Error("offline");
+      return { stop: false };
+    },
+    { batchMs: 60_000, heartbeatMs: 60_000 },
+    callbacks,
+  );
+  expect(await batch.flush()).toBe(true); // nothing to send
+  batch.push({ type: "text", text: "Looking." });
+  expect(await batch.flush()).toBe(false);
+  up = true;
+  expect(await batch.flush()).toBe(true);
+  await batch.close();
+});
+
+test("however many steps pile up while the server is away, it still hears that files were read", async () => {
   const accepted: TurnEvent[] = [];
+  let up = false;
   const batch = new EventBatch(
     async (events) => {
-      refused.add("session"); // the other turn's answer came first
-      if (events.some((event) => event.type === "session")) throw new DesktopApiError(422, "Unknown event type");
+      if (!up) throw new Error("offline");
       accepted.push(...events);
       return { stop: false };
     },
     { batchMs: 60_000, heartbeatMs: 60_000 },
     callbacks,
-    refused,
   );
-  batch.push({ type: "session", id: "sess-1" });
-  batch.push({ type: "plan", steps: [step("Read the test", "in_progress")] });
+  batch.push({ type: "step", id: "read-1", title: "Read .env", kind: "read", status: "succeeded" });
+  for (let i = 0; i < 2_100; i++) batch.push({ type: "step", id: `edit-${i}`, title: "Edit a.ts", kind: "edit", status: "succeeded" });
+  up = true;
   await batch.close();
-  expect(accepted).toEqual([{ type: "plan", steps: [{ text: "Read the test", status: "in_progress" }] }]);
+  expect(accepted).toHaveLength(2_000);
+  expect(accepted[0]).toMatchObject({ id: "read-1", kind: "read" });
 });
 
 test("closing leaves no timer behind", async () => {

@@ -331,6 +331,7 @@ src/local-agents/
   mcp-server.ts       the turn's local MCP server on 127.0.0.1: one secret address per endpoint
   permission-mcp.ts   its endpoint for Claude Code's permission prompt tool
   bot-tools.ts        its endpoint for the bot's own tools (local-agents-tools-contract.md)
+  turn-waits.ts       whether a turn's agent only waits for a person or a teammate
   runner.ts           the loop: report agents, take turns, stream events, relay permissions and tool calls, finish
   server-api.ts       typed client for the desktop routes (fetch injected)
   link-store.ts       {desktopId, token, apiOrigin}, encrypted with safeStorage in userData
@@ -451,7 +452,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 - `.cmd` and `.bat` launchers run through `cmd.exe /d /s /c` with every argument quoted. Only checked values and paths reach it.
 - Stop kills the whole process tree (`taskkill /T /F` on Windows, the process group elsewhere).
 - Temp files go in a folder per turn under the OS temp folder and are deleted afterwards.
-- At most 2 turns run at once. The app doesn't call `next` while 2 are running.
+- At most 2 turns work at once. The app doesn't call `next` while 2 are working. A turn that only waits for a person or a teammate doesn't count, but there are at most 6 with a process.
 - Events are batched every 250 ms, and adjacent `text` is merged.
 - An empty `events` call goes out every 20 s while working.
 - Network errors back off from 1 s to 30 s with jitter. `401` forgets the link and the state becomes `unlinked`.

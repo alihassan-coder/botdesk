@@ -12,9 +12,9 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
-from sqlalchemy import update
+from sqlalchemy import select, update
 
-from src.models import Run
+from src.models import Run, ToolExecution
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.models import PlannedModel
 
@@ -307,3 +307,29 @@ async def test_editing_a_bot_and_making_routines_always_ask_and_never_for_itself
     assert await _approve_all(team) == ["Edit @writer", "Create the routine Me again for @manager"]
     _, scheduled = [str(m.content) for m in team.model.prompts[-1] if isinstance(m, ToolMessage)]
     assert "You can't change yourself" in scheduled
+
+
+async def test_changes_to_the_team_are_confirmed_by_reading_the_team_back(team: Team) -> None:
+
+    await team.client.post(f"{team.org}/bots", json={"name": "Writer"})
+    manager = await _manager(team)
+    await team.client.patch(f"{team.org}/bots/{manager}", json={"securityLevel": "full-access"})
+    routine = {"handle": "writer", "name": "Daily news", "instructions": "Sum it up.", "cron": "0 9 * * *"}
+    team.model.plan = [
+        ("platform__create_bot", {"name": "Scout", "role": "Finds things", "instructions": "Look around."}),
+        ("platform__set_budget", {"handle": "scout", "monthly_usd": 5}),
+        ("platform__switch_tool_off", {"handle": "scout", "tool": "Files"}),
+        ("platform__create_routine", {**routine, "timezone": "UTC"}),
+        ("platform__delete_bot", {"handle": "scout"}),
+    ]
+    await team.ask(manager, "Set up the team.")
+    async with team.app.state.runs.sessionmaker() as db:
+        calls = list(await db.scalars(select(ToolExecution).order_by(ToolExecution.created_at)))
+    found = {call.tool_name: (call.confirmation or {}).get("state") for call in calls}
+    assert found == {
+        "platform.create_bot": "confirmed",
+        "platform.set_budget": "confirmed",
+        "platform.switch_tool_off": "confirmed",
+        "platform.create_routine": "confirmed",
+        "platform.delete_bot": "confirmed",
+    }, [call.error for call in calls]

@@ -133,8 +133,34 @@ Also set:
 - `untrusted_output=True` when it returns text written by someone outside (an email body, a web page). Reading it "taints" the run, and risky tools ask from then on.
 - `idempotent=True` only when running it twice does no harm. Other tools stop and ask a person after a crash instead of running again. For services that accept an idempotency key, pass on `ctx.idempotency_key`; it stays the same across retries of one call.
 - When a tool that isn't idempotent fails, BotDesk must know whether it may still have done its thing (an email out before the answer was lost), because the model would otherwise try again. With `egress`, BotDesk sees every `ctx.http` request and works it out itself: a request that can change something (not GET, HEAD or OPTIONS) counts unless it got a 4xx answer or never connected. So reach other apps only through `ctx.http`. Without `egress`, raise `NotDone("…")` when you stopped before changing anything; any other exception stops the run for a person to check.
-- `summarize=lambda args: f"Send an email to {args.to}"` for a clearer approval card.
+- `summarize=lambda args: f"Send an email to {args.to}"` for a clearer approval card, and `done=lambda args: f"Email sent to {args.to}"` for the record people read afterwards.
+- `confirm=…` when what the tool did can be read back cheaply (one or two requests). See below.
 - Text that goes out as written (a subject, a message): refuse characters that don't show on the card or reorder the text around it with `hidden_characters(text, layout=True)` (indexes; `describe_character` names one for the error). BotDesk also writes any that reach a card as `[U+202E]` (`show_hidden`).
+
+## Confirming what a tool did
+
+People see a receipt under a bot's reply: what it did, and whether BotDesk could confirm it. A tool confirms itself by reading back what it changed:
+
+```python
+from botdesk_plugin_sdk import Confirmation
+
+
+async def confirm_sent(args: SendArgs, result: ToolResult, ctx: ToolContext) -> Confirmation:
+    response = await ctx.http.request("GET", f"https://api.example.com/v1/messages/{result['id']}")
+    if response.status_code == 404:
+        return Confirmation(False, "Example has no such message.")
+    if not response.ok:
+        raise RuntimeError("Example didn't answer.")  # couldn't look: "Couldn't check", not "Not confirmed"
+    return Confirmation(True, "BotDesk found it in Example's sent messages.", link=response.json()["url"])
+```
+
+- BotDesk calls it right after a call that worked, with a limit of a few seconds. It never changes how the call ended, and never makes it run again.
+- It only reads: during a confirmation `ctx.http` refuses anything but GET, HEAD and OPTIONS.
+- `detail` is one plain sentence in your own words. Never put text from the other app in it.
+- Return `confirmed=False` only when you looked and it isn't there. Raise when you couldn't look.
+- A tool without `confirm` is fine: its row says that this app has no way to check it.
+
+`botdesk_plugin_sdk.testing.confirm_call(my_plugin(), "send", args, result, ctx)` runs it in a test.
 
 ## Calling another app: auth, egress and `ctx.http` (manifest version 2)
 

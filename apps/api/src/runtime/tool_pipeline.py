@@ -45,6 +45,7 @@ from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime import approval_rules
 from src.runtime.approval_rules import RuleRow
+from src.runtime.confirming import confirm_call
 from src.runtime.policy import LEVEL_NAMES, STAYS_INSIDE, PolicyDecision, decide
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import NO_ACCESS, ToolAccess, ToolAccessProvider
@@ -280,6 +281,9 @@ async def execute(deps: ExecuteDeps, execution_id: uuid.UUID) -> ToolOutcome:
     deps.reporter.announce()
     if error:
         return ToolOutcome(text=f"The tool failed: {fit(error)}", tainted=False, failed=True)
+    if tool and tool.spec.confirm:  # looked up for the receipt (ADR 0041): this call has already ended
+        access = partial(_access, deps, tool, tool_call_id)
+        await confirm_call(deps, tool, execution_id, tool_call_id, args, result or {}, access)
     return _success(row.tool_name, result or {}, untrusted=untrusted)
 
 

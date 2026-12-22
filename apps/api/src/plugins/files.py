@@ -9,7 +9,7 @@ database or storage of its own (see `ToolContext`).
 
 from typing import Any, Protocol
 
-from botdesk_plugin_sdk import PluginManifest, ToolContext, ToolResult, ToolSpec
+from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec
 from pydantic import BaseModel, Field
 
 FILES_PLUGIN_ID = "files"
@@ -28,6 +28,9 @@ class FileAccess(Protocol):
     async def read(self, ctx: ToolContext, *, path: str, shared: bool, start: int) -> ToolResult: ...
     async def save(self, ctx: ToolContext, *, path: str, text: str, shared: bool) -> ToolResult: ...
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult: ...
+    async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
+        """The file as storage has it now, or None when there's no such file."""
+        ...
 
 
 class ListArgs(BaseModel):
@@ -64,6 +67,9 @@ class _Unavailable:
 
     list = read = save = delete = _refuse
 
+    async def stored(self, *_: Any, **__: Any) -> bytes | None:
+        raise RuntimeError("Files aren't available here.")
+
 
 def manifest(access: FileAccess | None = None) -> PluginManifest:
     files: FileAccess = access or _Unavailable()
@@ -79,6 +85,19 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
 
     async def delete_file(args: DeleteArgs, ctx: ToolContext) -> ToolResult:
         return await files.delete(ctx, path=args.path, shared=args.shared)
+
+    async def confirm_saved(args: SaveArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        stored = await files.stored(ctx, path=args.path, shared=args.shared)
+        if stored is None:
+            return Confirmation(False, "There's no such file.")
+        if stored != args.text.encode("utf-8"):
+            return Confirmation(False, "The file is there, but it doesn't hold what was saved.")
+        return Confirmation(True, "BotDesk read it back and it holds what was saved.")
+
+    async def confirm_deleted(args: DeleteArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        if await files.stored(ctx, path=args.path, shared=args.shared) is not None:
+            return Confirmation(False, "The file is still there.")
+        return Confirmation(True, "The file isn't there any more.")
 
     return PluginManifest(
         id=FILES_PLUGIN_ID,
@@ -124,6 +143,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 handler=save_file,
                 idempotent=True,
                 summarize=lambda args: f"Save {args.path}",
+                confirm=confirm_saved,
+                done=lambda args: f"{args.path} saved",
             ),
             ToolSpec(
                 name="delete",
@@ -134,6 +155,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 handler=delete_file,
                 idempotent=True,
                 summarize=lambda args: f"Delete {args.path}",
+                confirm=confirm_deleted,
+                done=lambda args: f"{args.path} deleted",
             ),
         ),
         auth=None,

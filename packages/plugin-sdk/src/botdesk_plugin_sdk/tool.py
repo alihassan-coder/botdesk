@@ -52,6 +52,23 @@ ToolHandler = Callable[[Any, ToolContext], Awaitable[ToolResult]]
 typed `Any` here so each handler can name its own args model."""
 
 
+@dataclass(frozen=True)
+class Confirmation:
+    """What BotDesk found when it looked up something a tool had just done (ADR 0041 §1).
+
+    `detail` is one plain sentence people read after "Confirmed:" or "Not confirmed:", such as
+    "BotDesk found it in Gmail's Sent folder." Write it yourself: never copy text from the other app
+    into it. `link` opens the thing itself (https), when there is an address for it."""
+
+    confirmed: bool
+    detail: str
+    link: str | None = None
+
+
+ToolConfirm = Callable[[Any, ToolResult, ToolContext], Awaitable[Confirmation]]
+"""`async def confirm(args: YourArgs, result: ToolResult, ctx: ToolContext) -> Confirmation`."""
+
+
 class NoArgs(BaseModel):
     """The args model for a tool that takes no arguments."""
 
@@ -85,6 +102,17 @@ class ToolSpec:
     # A one-line summary of a call for the approval card ("Send an email to sara@acme.dev").
     # Default: the title.
     summarize: Callable[[Any], str] | None = None
+    # Looks up what a successful call did, so people know it really happened. BotDesk runs it right
+    # after the call, for a few seconds at most. It only reads (`ctx.http` refuses anything else), and
+    # it never changes how the call ended or makes it run again. Raise when you couldn't look: people
+    # then see "Couldn't check", which isn't "Not confirmed". Leave it out when there's nothing to read.
+    confirm: ToolConfirm | None = None
+    # The same call in the past tense, for the record people read afterwards ("Email sent to
+    # sara@acme.dev"). Default: the summary.
+    done: Callable[[Any], str] | None = None
 
     def summary(self, args: BaseModel) -> str:
         return self.summarize(args) if self.summarize else self.title
+
+    def done_summary(self, args: BaseModel) -> str:
+        return self.done(args) if self.done else self.summary(args)

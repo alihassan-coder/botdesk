@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from botdesk_plugin_sdk.http import HostNotAllowed, HttpResponse, Params
 from botdesk_plugin_sdk.manifest import PluginManifest
-from botdesk_plugin_sdk.tool import ToolContext, ToolResult
+from botdesk_plugin_sdk.tool import Confirmation, ToolContext, ToolResult
 from botdesk_plugin_sdk.validation import validate_manifest
 
 
@@ -50,6 +50,20 @@ async def call_tool(
         raise KeyError(f"Plugin {manifest.id!r} has no tool called {tool_name!r}.")
     parsed = tool.args_model.model_validate(args)
     return await tool.handler(parsed, ctx or make_context())
+
+
+async def confirm_call(
+    manifest: PluginManifest,
+    tool_name: str,
+    args: dict[str, Any],
+    result: ToolResult,
+    ctx: ToolContext | None = None,
+) -> Confirmation:
+    """What the tool's `confirm` says about a call that returned `result`. KeyError if it has none."""
+    tool = next((t for t in validate_manifest(manifest).tools if t.name == tool_name), None)
+    if tool is None or tool.confirm is None:
+        raise KeyError(f"Plugin {manifest.id!r} has no tool called {tool_name!r} that confirms what it did.")
+    return await tool.confirm(tool.args_model.model_validate(args), result, ctx or make_context())
 
 
 @dataclass(frozen=True)

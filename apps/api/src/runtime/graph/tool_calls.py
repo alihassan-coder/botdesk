@@ -35,7 +35,13 @@ async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     async with deps.sessionmaker() as db:
         level, capped = await _level_now(state, deps, db)
         prepared = tool_pipeline.prepare(
-            tools, request, level=level, tainted=tainted, connections=tools.connections, capped_by_ceiling=capped
+            tools,
+            request,
+            level=level,
+            tainted=tainted,
+            connections=tools.connections,
+            capped_by_ceiling=capped,
+            has_read=deps.has_read,
         )
         recorded = await tool_pipeline.record(
             db, deps.run_ref, prepared, tainted=tainted, approval_expiry=deps.approval_expiry
@@ -76,7 +82,13 @@ async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
                 break
             request = ToolCallRequest(id=pending["id"], name=pending["name"], args=dict(pending.get("args") or {}))
             prepared = tool_pipeline.prepare(
-                tools, request, level=level, tainted=tainted, connections=tools.connections, capped_by_ceiling=capped
+                tools,
+                request,
+                level=level,
+                tainted=tainted,
+                connections=tools.connections,
+                capped_by_ceiling=capped,
+                has_read=deps.has_read,
             )
             if prepared.decision != "auto" or prepared.risk != "read" or prepared.tool_name == HANDOFF_TOOL:
                 break

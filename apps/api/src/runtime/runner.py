@@ -106,10 +106,20 @@ class RunTicket:
     # The member the run acts for (its requester): their own model key comes before the
     # organization's, and serves nobody else's runs. None: no member's key at all.
     requester_id: uuid.UUID | None = None
+    has_read: bool = False  # `Run.has_read`
 
     @classmethod
     def of(cls, run: Run) -> "RunTicket":
-        return cls(run.id, run.org_id, run.thread_id, run.bot_id, run.max_steps, run.max_seconds, run.requester_id)
+        return cls(
+            run.id,
+            run.org_id,
+            run.thread_id,
+            run.bot_id,
+            run.max_steps,
+            run.max_seconds,
+            run.requester_id,
+            run.has_read,
+        )
 
 
 @dataclass(frozen=True)
@@ -517,6 +527,7 @@ class RunManager:
             start_runs=self.start,
             tool_access=self.tool_access,
             mcp=self.mcp,
+            has_read=ticket.has_read,
         )
         try:
             # The time limit counts working time only: waiting for a person doesn't use it up.

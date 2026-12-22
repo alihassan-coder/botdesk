@@ -228,7 +228,7 @@ async def mark_run_tainted(db: AsyncSession, run_id: uuid.UUID) -> None:
 
 
 # How a finished call shows in the reply. Calls in any other state never reach a saved reply.
-_SHOWN_STATUSES = ("succeeded", "failed", "denied")
+_SHOWN_STATUSES = ("succeeded", "failed", "denied", "unknown")
 
 
 async def reply_cards(

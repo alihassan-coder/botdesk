@@ -743,11 +743,25 @@ The desktop app (`Authorization: Bearer <desktop token>`; never a session, and a
 | GET | `/desktop` | The desktop (checks the link) |
 | PUT | `/desktop/agents` | `{appVersion, agents}` (≤ 10): unknown agents are dropped, names are BotDesk's, an agent that isn't ready keeps no models |
 | GET | `/desktop/turns/next?wait=0..25` | Takes the oldest queued turn (`LocalTurnOut`, now `working`), or waits for one: 204 |
-| POST | `/desktop/turns/{id}/events` | `{events}` (≤ 200; `[]` is a heartbeat) → `{stop}`. Words become `message_delta` on the run's reply message; steps become tool executions (`local.<agent>.<tool>`, the first 200 kept) with `tool_started`/`tool_finished`; a status sets the turn's `detail` |
+| POST | `/desktop/turns/{id}/events` | `{events}` (≤ 200; `[]` is a heartbeat) → `{stop}`. Words become `message_delta` on the run's reply message; steps become tool executions (`local.<agent>.<tool>`, the first 200 kept) with `tool_started`/`tool_finished`; a status sets the turn's `detail`; a `plan` is kept on the turn, sent as `plan_updated` and saved with the reply |
 | POST | `/desktop/turns/{id}/permissions?wait=0..25` | `PermissionAsk` → `{decision: allow \| deny \| pending, approvalId, message}`: the policy decides from the kind (read/search/think → `read`; fetch → `read`, egress open; edit/move → `write-external`; the rest → `destructive`), or an approval only the desktop's owner decides, yes or no |
+| GET | `/desktop/turns/{id}/tools` | `{tools, instructions}`: BotDesk's tools for this turn ([below](#botdesks-tools-in-a-local-turn-adr-0036)) |
+| POST | `/desktop/turns/{id}/tool-calls?wait=0..25` | `{callId, name, arguments}` (≤ 200 KB) → `{status: done \| pending, text, isError, waitingFor}`: makes the call, or says how it's going; the same `callId` is the same call |
+| POST | `/desktop/turns/{id}/tool-calls/{callId}/withdraw` | 204: the agent stopped waiting, so an unanswered approval expires |
 | POST | `/desktop/turns/{id}/finish` | `TurnFinish` → 204 (safe to repeat): the reply, the agent's session id (the next turn in the chat continues it), usage (provider `desktop`, cost 0, estimated) |
 
 Another desktop's turn answers 404, a turn that isn't working 409. The run (`runtime/graph/desktop_turn.py`) makes the turn on the requester's desktop that has the agent ready and was seen last, then pauses as `waiting_desktop`; whatever ends the turn resumes it: a reply goes on to `save_reply`; a failed or expired turn goes to the bot's backup model (a `desktop:` backup is refused, 422) or fails the run; a cancelled one cancels it. No such desktop (or no requester): the backup answers, or the run fails with `code` `local_agent_unavailable`. `expire_local_turns` (every minute) expires turns not taken in `LOCAL_TURN_WAIT_SECONDS` (300) and fails working ones whose desktop was quiet for `LOCAL_TURN_LOST_SECONDS` (120) or that ran past `LOCAL_TURN_MAX_SECONDS` (3600, sent to the app) plus that. `GET /orgs/{id}/models` lists the caller's own ready local models (provider `desktop`, name `Claude Code · Sonnet`), and `/providers` adds "On your computer" for a member with a linked desktop. Tests: `tests/local_agents/`.
+
+#### BotDesk's tools in a local turn (ADR 0036)
+
+The agent gets the bot's own tools (`services/local_tool_service.py`, the [tools contract](../architecture/local-agents-tools-contract.md)): connected apps, files, skills and teammates. The desktop app shows them to it as an MCP server.
+
+- A call goes through the same `tool_pipeline` as any bot's, with the run's level and taint now. It runs in the API process, in the request that asks first after it may run, at most once however often the app asks.
+- Each ask first checks, under the run's and the turn's row locks, that this desktop's turn is still `working`, isn't stopped, and that its requester is still a member. So nothing starts after the turn ended.
+- A risky call makes an ordinary Approval: the usual people decide it, **Edit** and **Always allow** work, and deciding wakes the waiting request instead of resuming the run.
+- Once the agent has read something on the computer, a call that could take it out (`external-send`, or egress `open`) asks, here and in the runs of teammates it hands tasks to (`local_turns.has_read`, `runs.has_read`, ADR 0042).
+- A bot with more than 40 tools gets the core and most used ones plus `find_tools` and `use_tool`. `team__handoff` answers with the teammate's result, `pending` until then.
+- The turn's instructions hold what any bot is told: its name, the memories recalled, the chat's summary, the task it was handed and the date (`runtime/local_prompt.py`).
 
 ### Skills (ADR 0025)
 
@@ -815,7 +829,7 @@ Slices 7.2-7.4 ([ADR 0012](../adr/0012-mcp-servers.md); what changed while build
 }
 ```
 
-A local agent's question (`desktop` set, `tool` like `local.claude-code.Bash`) has no `argsSchema` or `alwaysAllow`, only the desktop's owner may decide it (403 `"Only the member whose computer this runs on can decide it."`), only yes or no (400 `"Questions from a local agent can only be approved or denied."` with `editedArgs` or `remember`), and deciding it doesn't resume the run: the desktop app reads the decision.
+A local agent's own question (`tool` like `local.claude-code.Bash`; its calls to BotDesk's tools are ordinary approvals, though `desktop` is set on them too) has no `argsSchema` or `alwaysAllow`, only the desktop's owner may decide it (403 `"Only the member whose computer this runs on can decide it."`), only yes or no (400 `"Questions from a local agent can only be approved or denied."` with `editedArgs` or `remember`), and deciding it doesn't resume the run: the desktop app reads the decision.
 
 `decide` body: `{"decision": "approve"}`, `{"decision": "deny"}`, or `{"decision": "approve", "editedArgs": {…all args…}}` (checked against `argsSchema`; 400 `"Those changes don't fit this action: …"`). An edit also rebuilds `summary` from the edited arguments (the tool's own summary function, as when it asked), so the card describes what runs; `preview` follows `finalArgs` too. In `title`, `summary` and `preview`, a character that doesn't show or reorders the text around it (a zero-width space, a right-to-left override, the invisible "tag" letters; the SDK's `show_hidden`) is written as `[U+202E]`, for every tool, so a card never reads differently from what runs; emoji and scripts keep the joiners they need, `args` stay as they are. Errors: 409 `"This approval was already decided."`, 409 `"This approval expired, so the bot didn't do it."`, 404 `"This approval doesn't exist."`.
 

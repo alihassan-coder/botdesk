@@ -1,11 +1,11 @@
 """Approvals: seeing them, and deciding them exactly once (ADR 0004 §3).
 
-Who may see and decide: members of the organization who are in the approval's chat, the same
-people who can see the run (a DM stays private to its member). A call through a member's own
-connection is decided only by that member (slice 5.2): anyone else gets 403, and so is a local agent's
-question (ADR 0033), which only the member whose computer it runs on decides, and only by approving or
-denying it. Deciding is one conditional UPDATE on `status = 'pending'`; whoever doesn't win gets 409.
-Callers own the transaction.
+Who may see and decide: members of the organization who are in the approval's chat, the same people who can
+see the run (a DM stays private to its member). A call through a member's own connection is decided only by
+that member (slice 5.2): anyone else gets 403, and so is a local agent's own question (ADR 0033), which only
+the member whose computer it runs on decides, and only by approving or denying it. A local agent's call to
+one of BotDesk's tools (ADR 0036) is decided like any bot's. Deciding is one conditional UPDATE on
+`status = 'pending'`; whoever doesn't win gets 409. Callers own the transaction.
 """
 
 import uuid
@@ -33,7 +33,7 @@ from src.models import (
     User,
 )
 from src.models.approval import ApprovalStatus
-from src.models.desktop import LOCAL_AGENTS
+from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
@@ -61,11 +61,11 @@ EXPIRE_BATCH = 100  # approvals the expiry job handles per tick
 class ApprovalView:
     approval: Approval
     decider: Decider | None
-    desktop: ApprovalDesktop | None = None  # a local agent's question: the computer it runs on
+    desktop: ApprovalDesktop | None = None  # asked by a local agent: the computer it runs on
 
 
 def _with_decider_and_desktop() -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str]:
-    """Approvals with who decided them and, for a local agent's question, its turn's desktop and agent."""
+    """Approvals with who decided them and, for one a local agent asked for, its turn's desktop and agent."""
     return (
         select(Approval, User.id, User.name, LocalTurn.desktop_id, Desktop.name, LocalTurn.agent)
         .outerjoin(User, User.id == Approval.decided_by)
@@ -190,7 +190,7 @@ async def decide(
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     await require_may_decide(db, approval.connection_id, user.id)
     await _require_asker_for_platform(db, approval, registry, user.id)
-    if approval.local_turn_id is not None:
+    if _is_agents_own(approval):
         await _require_local_yes_or_no(db, approval, user.id, edited=edited_args is not None, remember=remember)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
@@ -240,6 +240,12 @@ async def _require_asker_for_platform(
     asker = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
     if asker != user_id:
         raise Forbidden(NOT_YOUR_REQUEST)
+
+
+def _is_agents_own(approval: Approval) -> bool:
+    """A local agent's question about its own tool, on its member's computer, and not a call to one of
+    BotDesk's tools from a local turn (ADR 0036)."""
+    return approval.local_turn_id is not None and approval.tool_name.startswith(LOCAL_TOOL_PREFIX)
 
 
 async def _require_local_yes_or_no(
@@ -465,8 +471,8 @@ def _preview(args: dict[str, Any]) -> list[PreviewLine]:
 
 def approval_out(view: ApprovalView, registry: ToolRegistry) -> ApprovalOut:
     approval = view.approval
-    # A local agent's tools are its own, never BotDesk's (a plugin can't lend them a schema or a rule).
-    tool = registry.get(approval.tool_name) if approval.local_turn_id is None else None
+    # A local agent's own tools are never BotDesk's (a plugin can't lend them a schema or a rule).
+    tool = None if _is_agents_own(approval) else registry.get(approval.tool_name)
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,

@@ -239,6 +239,11 @@ class RunManager:
         task, for a handoff (the job reads the tasks' results)."""
         await self.start(db, [run])
 
+    async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
+        """Messages written to the bot while its local turn was open: their runs take their turn now, after
+        this one. The caller commits."""
+        await self.start(db, await run_service.queued_behind(db, run))
+
     async def stop(self, run_id: uuid.UUID) -> None:
         """Stop button (and the cascade, and the task timeout). A queued or paused run is cancelled
         on the spot: its pending approvals expire, and its open tasks are cancelled (their children
@@ -250,6 +255,7 @@ class RunManager:
             if run is None:
                 return
             ticket = RunTicket.of(run)
+            waited_for_desktop = run.status == "waiting_desktop"
             cancelled_here = await run_service.request_stop(db, run)
             if cancelled_here:  # it wasn't running
                 for approval_id in await approval_service.expire_for_run(db, run.id):
@@ -274,6 +280,8 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
+                if waited_for_desktop:
+                    await self._start_queued_behind(db, run)
             await db.commit()
             thread_id = run.thread_id
         self.bus.announce(thread_id)
@@ -394,7 +402,8 @@ class RunManager:
         a person; safe to call again.
 
         False when the run can't go yet (an older run in its chat is still queued, or its bot
-        already has `BOT_MAX_RUNNING_RUNS` going): defer the job again a little later."""
+        already has `BOT_MAX_RUNNING_RUNS` going): defer the job again a little later. A run whose bot
+        waits for a local agent in the same chat is left alone: that run starts it (`_start_queued_behind`)."""
         async with self.sessionmaker() as db:
             run = await db.get(Run, run_id)
             if run is None:
@@ -403,8 +412,11 @@ class RunManager:
             # Continue or Try again (a run that failed, queued again): it has used steps already.
             continuing = status == "queued" and run.steps_used > 0
             left = status == "queued" and await run_service.left_its_group(db, run)
+            behind = status == "queued" and await run_service.waits_behind_a_local_turn(db, run.id)
         if left:  # its bot was taken out of the group after this run was queued: it never starts
             await self.stop(run_id)
+            return True
+        if behind:
             return True
         reporter = self._reporter(ticket)
         graph_input: Any
@@ -468,6 +480,9 @@ class RunManager:
             claimed = await self._claim(ticket, "waiting_desktop")
             if claimed is not True:
                 return claimed is None
+            async with self.sessionmaker() as db:
+                await self._start_queued_behind(db, run)
+                await db.commit()
             if not snapshot.interrupts:
                 # The checkpoint is gone (in-memory checkpoints don't survive a restart).
                 await self._finish(ticket, reporter, Outcome("failed", run_service.LOST_PAUSE_ERROR))

@@ -601,12 +601,11 @@ async def ask_permission(
             trace=trace,
             error=f"Not allowed at {policy.LEVEL_NAMES[level]}." if decided.decision == "deny" else None,
         )
-        lasts = min(timedelta(hours=settings.approval_expiry_hours), timedelta(seconds=settings.local_turn_max_seconds))
         draft = tool_execution_service.ApprovalDraft(
             title=ask.title,
             summary=ask.summary,
             tainted=run.tainted,
-            expires_at=utcnow() + lasts,
+            expires_at=utcnow() + timedelta(hours=settings.approval_expiry_hours),
             local_turn_id=turn.id,
         )
         ref = tool_execution_service.RunRef(
@@ -717,11 +716,14 @@ async def finish(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, bo
 
 
 async def overdue(db: AsyncSession, settings: Settings, now: datetime) -> list[uuid.UUID]:
-    """Turns past a limit: queued and not taken in time, working with no call from their desktop for a
-    while, or working past the longest a turn may take."""
+    """Turns that may be past a limit: queued and not taken in time, working with no call from their desktop
+    for a while, or taken longer ago than a turn may work and not waiting for anyone now (`end_overdue` looks
+    at how long they worked)."""
     waited = now - timedelta(seconds=settings.local_turn_wait_seconds)
     silent = now - timedelta(seconds=settings.local_turn_lost_seconds)
-    too_long = now - timedelta(seconds=settings.local_turn_max_seconds + settings.local_turn_lost_seconds)
+    too_long = now - _most_work(settings)
+    asks = exists().where(Approval.local_turn_id == LocalTurn.id, Approval.status == "pending")
+    has_handed_off = exists().where(Task.parent_run_id == LocalTurn.run_id, Task.status.in_(OPEN_TASK_STATUSES))
     query = (
         select(LocalTurn.id)
         .where(
@@ -731,7 +733,7 @@ async def overdue(db: AsyncSession, settings: Settings, now: datetime) -> list[u
                     LocalTurn.state == "working",
                     or_(
                         func.coalesce(LocalTurn.last_event_at, LocalTurn.started_at) <= silent,
-                        LocalTurn.started_at <= too_long,
+                        and_(LocalTurn.started_at <= too_long, ~asks, ~has_handed_off),
                     ),
                 ),
             )
@@ -758,9 +760,8 @@ async def end_overdue(db: AsyncSession, turn_id: uuid.UUID, settings: Settings, 
         await _end(db, turn, state="expired", error=f"{name} didn't pick this up in {wait}. Is the BotDesk app open?")
     else:
         heard = as_utc(turn.last_event_at or turn.started_at or turn.created_at)
-        started = as_utc(turn.started_at or turn.created_at)
         if heard > now - timedelta(seconds=settings.local_turn_lost_seconds):
-            if started > now - timedelta(seconds=settings.local_turn_max_seconds + settings.local_turn_lost_seconds):
+            if await _worked_for(db, turn, now) < _most_work(settings):
                 return None
             agent = LOCAL_AGENTS.get(turn.agent, turn.agent)
             limit = _duration(settings.local_turn_max_seconds)
@@ -768,6 +769,28 @@ async def end_overdue(db: AsyncSession, turn_id: uuid.UUID, settings: Settings, 
         else:
             await _end(db, turn, state="failed", error=f"Lost contact with {name}.")
     return run if run.status == "waiting_desktop" else None
+
+
+def _most_work(settings: Settings) -> timedelta:
+    """The longest a turn may work, with a margin for the app to stop it itself first."""
+    return timedelta(seconds=settings.local_turn_max_seconds + settings.local_turn_lost_seconds)
+
+
+async def _worked_for(db: AsyncSession, turn: LocalTurn, now: datetime) -> timedelta:
+    """How long the agent has worked on the turn: since its desktop took it, without the time it waited for a
+    person's answer or for a teammate (ADR 0040). Waits that overlap count once."""
+    began = as_utc(turn.started_at or turn.created_at)
+    questions = await db.execute(
+        select(Approval.created_at, Approval.decided_at).where(Approval.local_turn_id == turn.id)
+    )
+    tasks = await db.execute(select(Task.created_at, Task.finished_at).where(Task.parent_run_id == turn.run_id))
+    waits = [(as_utc(since), as_utc(until) if until else now) for since, until in (*questions.all(), *tasks.all())]
+    waited, waited_until = timedelta(), began
+    for since, until in sorted(waits):
+        if until > waited_until:
+            waited += until - max(since, waited_until)
+            waited_until = until
+    return now - began - waited
 
 
 def _duration(seconds: int) -> str:

@@ -348,7 +348,7 @@ export function withActiveRuns(
       // Queued: it has been since the run began. Any other wait began at a time the list doesn't say.
       const since = apiRun.localTurn?.state === "queued" ? startedAt : undefined;
       const turn = apiRun.localTurn ? toLocalTurn(apiRun.localTurn, before, since) : undefined;
-      next = waitForDesktop(next, apiRun.id, threadId, apiRun.botId, turn, startedAt, turn?.startedAt, apiRun.triggerMessageId ?? undefined);
+      next = waitForDesktop(next, apiRun.id, threadId, apiRun.botId, turn, startedAt, undefined, apiRun.triggerMessageId ?? undefined);
       continue;
     }
     if (apiRun.status === "waiting_approval" || apiRun.status === "needs_attention" || apiRun.status === "waiting_handoff") {
@@ -586,12 +586,15 @@ const planCard = (plan: NonNullable<LocalTurn["plan"]>): MessagePart => ({
 
 /**
  * A run's turn moves on. When that ends a wait (its limit reset, its computer came back, another
- * model took over), the wait is added to what the run has waited for. Exported for the demo.
+ * model took over), the wait is added to what the run has waited for. Without the moment it ended
+ * (`at`; you had left the chat), a limit's own agent going on again means it lasted until its reset.
+ * Exported for the demo.
  */
 export function withTurn(run: ActiveRun | undefined, turn: LocalTurn | undefined, at?: string): Pick<ActiveRun, "localTurn" | "waited"> {
   const before = run?.localTurn;
   if (!before || notedWait(before) === notedWait(turn)) return { localTurn: turn, waited: run?.waited };
-  const ms = before.waitingSince && at ? Date.parse(asUtc(at)) - Date.parse(before.waitingSince) : undefined;
+  const endedAt = at ? asUtc(at) : turn?.id === before.id && turn.agent === before.agent ? before.resumeAt : undefined;
+  const ms = before.waitingSince && endedAt ? Date.parse(endedAt) - Date.parse(before.waitingSince) : undefined;
   return { localTurn: turn, waited: addWait(run?.waited, before, ms !== undefined && ms >= 0 ? ms : undefined) };
 }
 
@@ -605,6 +608,36 @@ function waitedBy(chat: ChatSlice, run: ActiveRun | undefined): ReplyWait | unde
   if (!run?.waited || run.waited.requesterId) return run?.waited;
   const asked = chat.messages.find((m) => m.id === run.triggerMessageId)?.author;
   return asked?.type === "user" ? { ...run.waited, requesterId: asked.id } : run.waited;
+}
+
+/** What a bot's reply waited for, when its run ended while nobody followed the chat. */
+export interface UnheardWait {
+  botId: string;
+  /** The reply, when some of it was written here before. */
+  messageId?: string;
+  waited: ReplyWait;
+}
+
+/**
+ * The waits of a chat's runs that ended unheard: known here, and no longer in the API's list. A wait can
+ * last hours, so most people have left the chat by then. When it ended isn't known, so neither is how long it took.
+ */
+export function unheardWaits(chat: ChatSlice, threadId: string, listed: ApiRun[]): UnheardWait[] {
+  return chat.runs.flatMap((run) => {
+    if (run.threadId !== threadId || !run.botId || listed.some((r) => r.id === run.id)) return [];
+    const { waited } = withTurn(run, undefined);
+    return waited ? [{ botId: run.botId, messageId: run.messageId, waited: waitedBy(chat, { ...run, waited })! }] : [];
+  });
+}
+
+/** A page of messages with those waits on their replies: the one begun here, else the bot's first that's new here. */
+export function withUnheardWaits(page: Message[], known: Message[], waits: UnheardWait[]): Message[] {
+  return waits.reduce((messages, { botId, messageId, waited }) => {
+    const reply =
+      messages.find((m) => m.id === messageId) ??
+      messages.find((m) => m.author.id === botId && m.status === "complete" && !known.some((k) => k.id === m.id));
+    return messages.map((m) => (m === reply ? withKnownWait(m, waited) : m));
+  }, page);
 }
 
 /** A reply with what it waited for, unless the API already said. */

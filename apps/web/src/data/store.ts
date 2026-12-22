@@ -41,7 +41,7 @@ import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, d
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
-import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withWaitingApprovals, type ActiveRun } from "./api/run-events";
+import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, unheardWaits, withActiveRuns, withKnownWait, withPreview, withTurn, withUnheardWaits, withWaitingApprovals, type ActiveRun, type UnheardWait } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
@@ -988,6 +988,7 @@ function closeChatStreams() {
   chatStreams.forEach((close) => close());
   chatStreams.clear();
   leftChats.clear();
+  leftChatWaits.clear();
   stopCheckingLeftChats();
   // Another org's chats, or a fresh start.
   readAt.clear();
@@ -1028,6 +1029,13 @@ const leftChats = new Set<string>();
 /** When each of them was last checked. */
 const leftChatCheckedAt = new Map<string, number>();
 let leftChatsTimer: ReturnType<typeof setInterval> | undefined;
+/** What replies there waited for (ADR 0040), when their runs ended unheard: until the chat's messages load again. */
+const leftChatWaits = new Map<string, UnheardWait[]>();
+
+function rememberWaits(threadId: string, listed: ApiThreadRuns["runs"]) {
+  const waits = unheardWaits(state, threadId, listed);
+  if (waits.length > 0) leftChatWaits.set(threadId, [...(leftChatWaits.get(threadId) ?? []), ...waits]);
+}
 
 /** A run that moves on by itself (not one waiting for a person's decision or check). */
 const movesOnItsOwn = (run: ActiveRun) => run.status !== "waiting_approval" && run.status !== "needs_attention";
@@ -1068,6 +1076,7 @@ async function checkLeftChats() {
       const active = await threadApi.activeRuns(orgId, threadId).catch(() => null);
       // Failed (try again next time), another org by now, or opened again meanwhile (its stream has it).
       if (!active || state.org.id !== orgId || !leftChats.has(threadId)) return;
+      rememberWaits(threadId, active.runs);
       set((st) => withRunStatus({ ...st, ...withActiveRuns(st, threadId, active.runs, active.lastEventId, { unfollowed: true }) }));
       if (!state.runs.some((r) => r.threadId === threadId && movesOnItsOwn(r))) {
         stopCheckingWhileAway(threadId);
@@ -1218,26 +1227,29 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
       threadApi.messages(orgId, threadId, { limit: PAGE_SIZE }),
       approvalApi.list(orgId, { status: "all", threadId }).catch(() => []),
     ]);
+    if (active && state.org.id === orgId) rememberWaits(threadId, active.runs);
     set((st) => {
       // An update heard on the stream may be newer than the page's cards.
       const updated = Object.values(st.taskChanges).reduce(withTaskChangeIn, apiPage.map(toMessage));
       if (st.org.id !== orgId) return st;
       // What a reply waited for was heard on the stream: kept when the API's page doesn't say it.
-      const page = updated.map((m) => withKnownWait(m, st.messages.find((known) => known.id === m.id)?.waited));
+      const kept = updated.map((m) => withKnownWait(m, st.messages.find((known) => known.id === m.id)?.waited));
+      const page = withUnheardWaits(kept, st.messages, leftChatWaits.get(threadId) ?? []);
       const others = st.messages.filter((m) => m.threadId !== threadId);
-      const kept = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
+      const besidePage = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
       const loaded = {
         ...st,
         // What only this page knows goes where it happened among the API's page (a failed reply's
         // notice), except a reply still being written: that one is now, so it stays last (the API
         // dates it when it's saved).
-        messages: [...others, ...inTimeOrder([...page, ...kept.filter((m) => m.status !== "streaming")]), ...kept.filter((m) => m.status === "streaming")],
+        messages: [...others, ...inTimeOrder([...page, ...besidePage.filter((m) => m.status !== "streaming")]), ...besidePage.filter((m) => m.status === "streaming")],
         threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
       return withRunStatus({ ...loaded, ...(active ? withActiveRuns(withCards, threadId, active.runs, active.lastEventId) : withCards) });
     });
     shownFromCache.delete(threadId);
+    leftChatWaits.delete(threadId);
     cacheMessages(orgId, threadId);
   } catch {
     if (state.org.id === orgId) setThreadLoad(threadId, { status: "error", hasOlder: false });

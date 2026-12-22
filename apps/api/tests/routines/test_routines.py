@@ -259,6 +259,15 @@ async def test_the_creator_edits_and_runs_their_own_routine(team: Team) -> None:
     assert (await team.client.post(f"{url}/run-now")).status_code == 202
 
 
+async def test_a_routines_run_reads_the_date_in_the_routines_own_time_zone(team: Team) -> None:
+    await team.client.patch("/api/v1/auth/me", json={"timezone": "Europe/Lisbon"})  # its creator is travelling
+    routine = await team.create()
+    await team.client.post(f"{team.url}/{routine['id']}/run-now")
+    (run,) = await team.routine_runs()
+    async with team.runs.sessionmaker() as db:
+        assert (await run_service.run_context(db, run.id)).timezone == "Asia/Karachi"
+
+
 # Who reads what
 
 

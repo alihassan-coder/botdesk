@@ -36,6 +36,8 @@ class RunState(TypedDict, total=False):
     history: list[dict[str, Any]]
     # The chat's summary of messages older than `history` (ADR 0019; missing in old checkpoints: none).
     summary: str | None
+    # Where "today" is for this run, an IANA zone (missing in old checkpoints, or None: UTC).
+    timezone: str | None
     memories: list[str]
     reply_message_id: str
     reply: str  # the text of every model step so far, joined

@@ -39,6 +39,7 @@ from src.models import (
 )
 from src.models.bot import SecurityLevel
 from src.models.desktop import OPEN_TURN_STATES
+from src.models.routine import Routine, RoutineRun
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
@@ -278,6 +279,8 @@ class RunContext:
     own_security_level: str = ""
     # The chat's summary of messages older than `history` (ADR 0019), when summaries are on.
     summary: str | None = None
+    # Where "today" is for this run (IANA): a routine's own zone for its runs, else the requester's.
+    timezone: str | None = None
 
 
 # A routine's trigger is a system message (people see "Routine: {name}") whose `routine-run` part
@@ -464,7 +467,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     Taint comes only from what the run reads: messages before /new no longer taint it. When the
     history carries taint into a clean run, the run is marked tainted here (one UPDATE);
     the caller commits."""
-    trigger, from_bot, requester = aliased(Message), aliased(Bot), aliased(User)
+    trigger, from_bot, requester, acts_for = aliased(Message), aliased(Bot), aliased(User), aliased(User)
     row = (
         await db.execute(
             select(
@@ -497,6 +500,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 Thread.summary_through,
                 Thread.summary_through_id,
                 Thread.summary_tainted,
+                func.coalesce(Routine.timezone, acts_for.timezone).label("timezone"),
             )
             .join(Bot, Bot.id == Run.bot_id)
             .join(Organization, Organization.id == Run.org_id)
@@ -505,6 +509,9 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
             .outerjoin(Task, Task.child_run_id == Run.id)
             .outerjoin(from_bot, from_bot.id == Task.from_bot_id)
             .outerjoin(requester, requester.id == Task.requester_id)
+            .outerjoin(acts_for, acts_for.id == Run.requester_id)
+            .outerjoin(RoutineRun, RoutineRun.run_id == Run.id)
+            .outerjoin(Routine, Routine.id == RoutineRun.routine_id)
             .where(Run.id == run_id)
         )
     ).one()
@@ -602,6 +609,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         teammates=teammates,
         more_teammates=more,
         summary=summary,
+        timezone=row.timezone,
     )
 
 

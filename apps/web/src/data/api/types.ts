@@ -7,6 +7,8 @@ export interface ApiUser {
   name: string;
   email: string;
   handle: string;
+  /** Your time zone as your browser last said it (null: not yet). Missing for other members and on an older API. */
+  timezone?: string | null;
 }
 
 /** An organization, with the signed-in user's role in it. */

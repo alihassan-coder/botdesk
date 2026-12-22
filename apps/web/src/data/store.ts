@@ -464,6 +464,17 @@ function startApiSession(me: ApiMe) {
   const user = toUser(me.user, org?.role ?? "member");
   set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
   if (org) enterOrg(org);
+  keepTimeZone(me);
+}
+
+/**
+ * Tells the API your browser's time zone when it changed (a new account, a trip), so your bots know what
+ * "today" and "tomorrow" mean where you are. Quietly: if it can't be saved, the next visit tries again.
+ */
+function keepTimeZone({ user }: ApiMe) {
+  const timezone = browserTimeZone();
+  if (user.timezone === undefined || user.timezone === timezone) return; // undefined: an older API
+  authApi.updateProfile({ timezone }).catch(() => {});
 }
 
 /**

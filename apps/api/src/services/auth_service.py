@@ -11,6 +11,7 @@ from src.core.config import SignUpMode
 from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict, Forbidden, Unauthorized
 from src.core.handles import handle_prefix, make_handle
+from src.core.time_zones import time_zone
 from src.models import PasswordResetToken, Session, User
 from src.services import invitation_service, organization_service
 
@@ -100,7 +101,13 @@ async def end_session(db: AsyncSession, token: str) -> None:
     await db.execute(delete(Session).where(Session.token_hash == security.hash_token(token)))
 
 
-async def update_profile(db: AsyncSession, user: User, *, name: str | None, handle: str | None) -> User:
+async def update_profile(
+    db: AsyncSession, user: User, *, name: str | None, handle: str | None, timezone: str | None = None
+) -> User:
+    if timezone is not None:
+        if time_zone(timezone) is None:
+            raise BadRequest(f"Unknown time zone: {timezone}.")
+        user.timezone = timezone
     if handle and handle != user.handle:
         if await db.scalar(select(User.id).where(User.handle == handle)):
             raise Conflict(f"@{handle} is taken. Try another.")

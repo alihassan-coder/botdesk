@@ -13,6 +13,7 @@ from langchain_core.messages import (
 )
 from langgraph.runtime import Runtime
 
+from src.core.database import utcnow
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.compaction import compact
@@ -36,6 +37,8 @@ from src.runtime.prompt import (
     COMPUTER_RUN_TOOL,
     build_prompt,
     new_message_text,
+    now_text,
+    prompt_clock,
 )
 from src.runtime.skills import READ_SKILL
 from src.services import (
@@ -101,6 +104,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         summary=state.get("summary"),
         more_tools=_more_tools(tools_of_run) if offered.on_demand else None,
         skills=_skill_cards(state),
+        today=now_text(prompt_clock(utcnow()), state.get("timezone")),
     )
     turns = state.get("turns", [])
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])

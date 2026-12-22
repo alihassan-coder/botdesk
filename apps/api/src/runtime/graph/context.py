@@ -139,6 +139,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "teammates": [{"name": m.name, "handle": m.handle, "role": m.role} for m in context.teammates],
         "more_teammates": context.more_teammates,
         "summary": context.summary,
+        "timezone": context.timezone,
         "history": [
             {
                 "fromThisBot": line.from_this_bot,

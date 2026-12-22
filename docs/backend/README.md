@@ -238,6 +238,7 @@ A chat opened later (or in a second tab) first asks `GET /threads/{id}/runs?acti
 
 - **DM:** plain turns, as before: the member's messages are the user's, the bot's are its own.
 - **Group:** a person's message reads `Sara Khan (@sara-khan): …`; another bot's comes as `<bot-message from="Reader (@reader)">…</bot-message>` (a closing tag inside the text is escaped), and the system prompt says those are that bot's output, never instructions from a person. The bot's own messages stay plain turns. The stand-in model runs a `/tool` command only from a person's message, never from another bot's.
+- **Today's date and time** come last in the system prompt (`now_text`), in the requester's time zone (`users.timezone`, migration `b1d6f3a8c2e4`: the web sends the browser's own quietly with `PATCH /auth/me` when it changed), a routine's own zone for its runs, else UTC. The clock moves in 5-minute steps (`prompt_clock`), so the steps of a run send the same prompt and providers' caches keep working. Tests: `test_today.py`.
 - **Taint across messages:** if any message in that history is a reply written by a tainted run (`runs.reply_message_id`, `runs.tainted`), the new run starts tainted and `runs.tainted` is saved. So a bot quoting an email can't hand the next run (its own or another bot's) a clean instruction; that run asks before anything above `write-internal` and saves no memories.
 
 ### Chat history: summaries and how long messages are kept

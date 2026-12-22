@@ -7,7 +7,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
-import { clampTurnSeconds } from "../checks";
+import { WAIT_MS } from "../checks";
 import { startMcpServer, type McpEndpoint } from "../mcp-server";
 import { PERMISSION_SERVER, PERMISSION_TOOL, permissionEndpoint, type PermissionResult } from "../permission-mcp";
 import { readLines } from "../process/lines";
@@ -184,7 +184,7 @@ async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): P
     try {
       const mcpConfig = join(temp, "mcp.json");
       // `timeout` covers a whole call and how long it may stay quiet: a person may take a while to answer.
-      const server = (name: string) => ({ type: "http", url: mcp.urls[name], timeout: clampTurnSeconds(turn.maxSeconds) * 1000 });
+      const server = (name: string) => ({ type: "http", url: mcp.urls[name], timeout: WAIT_MS });
       const mcpServers = {
         [PERMISSION_SERVER]: server(PERMISSION_SERVER),
         // alwaysLoad: the bot's tools are in front of the model, not behind a tool search. The server sends about 40 at most.
@@ -224,12 +224,15 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
     env: {
       ...env.env,
       // A person may take a while to answer an Approval: neither the call nor the quiet while it waits may end it first.
-      MCP_TOOL_TIMEOUT: String(clampTurnSeconds(turn.maxSeconds) * 1000),
+      MCP_TOOL_TIMEOUT: String(WAIT_MS),
       CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",
       // The to-do list shows in the chat as the bot's plan. Newer models only get it when asked for, and as
       // TodoWrite (the whole list each time) rather than one Task tool call per line.
       CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
       CLAUDE_CODE_ENABLE_TASKS: "0",
+      // A continued session waits for our prompt. With this on, it would first go on with what it was cut off
+      // in, before it reads what BotDesk already did for it.
+      CLAUDE_CODE_RESUME_INTERRUPTED_TURN: undefined,
     },
   });
   const stream = new ClaudeStream(io);

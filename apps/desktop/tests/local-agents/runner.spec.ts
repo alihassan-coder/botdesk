@@ -222,6 +222,73 @@ test("while the server can't be told what the agent has read, its question is de
   expect(server.asks.has("t-31")).toBe(false);
 });
 
+/** A turn's session, then a question the server would rather park for. */
+const parks = (before?: (io: TurnIO) => void) =>
+  asksFor((io) => {
+    io.emit({ type: "session", id: "sess-1" });
+    before?.(io);
+  });
+
+test("parked: the agent ends, the server hears it last, and the turn isn't finished; decided at once, it goes on", async () => {
+  let decided = false;
+  server.permission = () => (decided ? { decision: "allow", approvalId: "appr-1", message: null } : { ...PENDING, park: true });
+  const r = startRunner(parks());
+  server.addTurn(localTurn({ id: "p-1" }));
+  await expect.poll(() => server.events("p-1").at(-1), { timeout: 10_000 }).toEqual({ type: "parked" });
+  expect(server.withdrawn.size).toBe(0); // the question stays open for the person
+  decided = true;
+  // The same turn comes back, maybe while its first round is still ending.
+  server.addTurn(localTurn({ id: "p-1", continues: true, resumeSessionId: "sess-1" }));
+  await expect.poll(() => server.finished.get("p-1"), { timeout: 10_000 }).toMatchObject({ status: "succeeded", reply: "allow" });
+  await expect.poll(() => r.activeTurns()).toEqual([]);
+  expect(server.events("p-1").filter((event) => event.type === "parked")).toHaveLength(1);
+});
+
+for (const [why, prepare] of [
+  ["the server doesn't keep sessions", () => server.unknownEvents.add("session")],
+  ["a command is still running", (io: TurnIO) => io.emit({ type: "step", id: "toolu_0", title: "Run npm run build", kind: "execute", status: "running" })],
+] as const) {
+  test(`not parked while ${why}: it keeps asking`, async () => {
+    server.permission = (_ask, call) => (call < 4 ? { ...PENDING, park: true } : { decision: "allow", approvalId: "appr-1", message: null });
+    startRunner(parks(prepare));
+    server.addTurn(localTurn({ id: "p-2" }));
+    await expect.poll(() => server.finished.get("p-2"), { timeout: 15_000 }).toMatchObject({ status: "succeeded", reply: "allow" });
+    expect(server.events("p-2").some((event) => event.type === "parked")).toBe(false);
+  });
+}
+
+test("a turn that's still running and handed out again isn't started twice: the server hears that it goes on", async () => {
+  let starts = 0;
+  let end = () => undefined as void;
+  startRunner(
+    scripted(() => {
+      starts++;
+      return new Promise((resolve) => (end = () => resolve({ status: "succeeded", reply: "ok" })));
+    }),
+  );
+  server.addTurn(localTurn({ id: "d-1" }));
+  await expect.poll(() => starts).toBe(1);
+  expect(server.batches.has("d-1")).toBe(false);
+  server.addTurn(localTurn({ id: "d-1", continues: true }));
+  await expect.poll(() => server.batches.get("d-1"), { timeout: 10_000 }).toEqual([[]]);
+  end();
+  await expect.poll(() => server.finished.get("d-1")).toMatchObject({ status: "succeeded" });
+  expect(starts).toBe(1);
+});
+
+test("a turn that had begun isn't started over when its session is gone", async () => {
+  const resumes: (string | null)[] = [];
+  startRunner(
+    scripted(async ({ turn }) => {
+      resumes.push(turn.resumeSessionId);
+      return { status: "failed", reply: "", error: "gone", resumeFailed: true };
+    }),
+  );
+  server.addTurn(localTurn({ id: "c-1", continues: true, resumeSessionId: "sess-old" }));
+  await expect.poll(() => server.finished.get("c-1")).toMatchObject({ status: "failed", error: expect.stringContaining("It wasn't started over") });
+  expect(resumes).toEqual(["sess-old"]);
+});
+
 test("a quiet turn still sends an empty batch now and then", async () => {
   startRunner(
     scripted(async () => {
@@ -324,7 +391,38 @@ test("time asleep doesn't count for a turn's limit", async () => {
   cancel();
 });
 
-test("quitting the app stops a running turn and finishes it as failed", async () => {
+test("the time a person takes doesn't count for a turn's limit", async () => {
+  let waits = true;
+  let done = 0;
+  const cancel = awakeTimeout(300, () => done++, { tickMs: 50, paused: () => waits });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(done).toBe(0);
+  waits = false;
+  await expect.poll(() => done).toBe(1);
+  cancel();
+});
+
+test("quitting the app leaves a turn the server can give back: no finish, no answer to its question", async () => {
+  server.permission = () => PENDING;
+  let answered = false;
+  const r = startRunner(
+    scripted(async (_input, io) => {
+      io.emit({ type: "session", id: "sess-1" });
+      void io.askPermission(BASH).then(() => (answered = true));
+      await untilStopped(io);
+      return { status: "cancelled", reply: "partial" };
+    }),
+  );
+  server.addTurn(localTurn({ id: "q-1" }));
+  await expect.poll(() => server.asks.get("q-1")?.length ?? 0).toBeGreaterThan(0);
+  await r.stop("quit");
+  expect(server.finished.has("q-1")).toBe(false);
+  expect(server.withdrawn.size).toBe(0);
+  expect(answered).toBe(false);
+  expect(server.events("q-1")).toEqual([{ type: "session", id: "sess-1" }]);
+});
+
+test("quitting the app with a server that doesn't keep sessions finishes a running turn as failed", async () => {
   let started = false;
   const r = startRunner(
     scripted(async (_input, io) => {

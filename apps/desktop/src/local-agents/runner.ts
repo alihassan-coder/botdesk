@@ -3,6 +3,9 @@
  * local turns by long poll (at most 2 at work), run each through its agent, stream its events,
  * relay its permission questions and its calls of the bot's own tools until the server answers, and
  * finish it. Network errors back off from 1 s to 30 s with jitter; a 401 means the link is gone.
+ *
+ * A turn can also end without being finished, because the server gives it back later to go on with the
+ * agent's own session (contract, "Waiting and resuming"): it was parked, or the app was closed.
  */
 import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import type { TurnTools } from "./bot-tools";
@@ -75,7 +78,7 @@ export interface RunnerOptions {
 
 export type RunnerConnection = "connecting" | "online" | "offline";
 /** Why a turn's agent was stopped before it ended by itself. */
-type StopReason = "server" | "gone" | "time" | "quit" | "unlinked";
+type StopReason = "server" | "gone" | "time" | "parked" | "quit" | "unlinked";
 
 interface Running {
   info: ActiveTurn;
@@ -83,6 +86,8 @@ interface Running {
   /** Its events' way to the server, once it runs. */
   batch: EventBatch | null;
   waits: TurnWaits;
+  /** The server knows the agent's session, so it can give the turn back to go on with it. */
+  sessionKept: boolean;
   reason: StopReason | null;
   done: Promise<void>;
 }
@@ -150,8 +155,9 @@ export class Runner {
   }
 
   /**
-   * Stops taking turns and stops the agents. "quit" finishes running turns as failed (the app was
-   * closed); "unlinked" doesn't call the server again. Waits up to stopGraceMs.
+   * Stops taking turns and stops the agents. "quit" leaves the turns the server can give back once the app
+   * is open again, and finishes the others as failed; "unlinked" doesn't call the server again. Waits up
+   * to stopGraceMs.
    */
   async stop(reason: "quit" | "unlinked"): Promise<void> {
     this.stopped = true;
@@ -240,6 +246,14 @@ export class Runner {
   /* ---------- One turn ---------- */
 
   private startTurn(turn: LocalTurn): void {
+    const before = this.turns.get(turn.id);
+    if (before) {
+      // The server lost contact and gives the turn out again. Its agent never stopped, so it only has to hear
+      // that; one that's just ending (parked, and decided at once) ends first.
+      if (!before.controller.signal.aborted) void before.batch?.heartbeat();
+      else void before.done.then(() => this.running && this.startTurn(turn));
+      return;
+    }
     const running: Running = {
       info: { id: turn.id, botName: turn.bot.name, agent: turn.agent, startedAt: new Date().toISOString() },
       controller: new AbortController(),
@@ -248,6 +262,7 @@ export class Runner {
         this.wakeSlotWaiters();
         this.options.onChange();
       }),
+      sessionKept: false,
       reason: null,
       done: Promise.resolve(),
     };
@@ -270,7 +285,11 @@ export class Runner {
     const { api } = this.options;
     const signal = running.controller.signal;
     const batch = new EventBatch(
-      (events) => api.sendEvents(turn.id, events),
+      async (events) => {
+        const answer = await api.sendEvents(turn.id, events);
+        if (events.some((event) => event.type === "session")) running.sessionKept = true;
+        return answer;
+      },
       this.timing,
       {
         onStop: () => this.stopTurn(running, "server"),
@@ -279,7 +298,7 @@ export class Runner {
       },
     );
     running.batch = batch;
-    const cancelLimit = awakeTimeout(Math.max(1, turn.maxSeconds) * 1000, () => this.stopTurn(running, "time"));
+    const cancelLimit = awakeTimeout(Math.max(1, turn.maxSeconds) * 1000, () => this.stopTurn(running, "time"), { paused: () => running.waits.only });
     let result: TurnResult;
     try {
       const agent = this.check(turn);
@@ -299,8 +318,10 @@ export class Runner {
         };
         const run = (resumeSessionId: string | null) => adapter.runTurn({ turn: { ...turn, resumeSessionId }, folder, env: this.options.env, version }, io);
         result = signal.aborted ? { status: "cancelled", reply: "" } : await run(turn.resumeSessionId);
-        // The session to continue is gone: start a fresh one, once.
-        if (result.resumeFailed && turn.resumeSessionId && !signal.aborted) result = await run(null);
+        if (result.resumeFailed && turn.resumeSessionId && !signal.aborted) {
+          // The session to continue is gone. A chat's next message starts a fresh one; a turn that had already begun doesn't.
+          result = turn.continues ? { status: "failed", reply: "", error: `${adapter.name}'s session is gone from this computer, so this couldn't carry on. It wasn't started over, because it might do the same things twice.` } : await run(null);
+        }
       }
     } catch (error) {
       result = { status: "failed", reply: "", error: `The app couldn't run this turn: ${error instanceof Error ? error.message : String(error)}` };
@@ -308,9 +329,23 @@ export class Runner {
       cancelLimit();
       running.controller.abort(); // the agent is done: anything still waiting on this turn lets go
     }
+    const { reason } = running;
+    if (reason === "parked" && result.status === "cancelled") return this.reportParked(batch);
     await batch.close();
-    if (running.reason === "gone" || running.reason === "unlinked") return;
-    await this.finish(turn.id, this.toFinish(turn, result, running.reason));
+    if (reason === "gone" || reason === "unlinked") return;
+    if (reason === "quit" && running.sessionKept) return; // the server gives it back once the app is open again
+    await this.finish(turn.id, this.toFinish(turn, result, reason));
+  }
+
+  /** Says the agent has ended because it only waited. If that can't be said, the server finds out by losing contact. */
+  private async reportParked(batch: EventBatch): Promise<void> {
+    batch.push({ type: "parked" });
+    let wait = this.timing.backoffMinMs;
+    for (let attempt = 1; !(await batch.flush()) && attempt < FINISH_ATTEMPTS; attempt++) {
+      await sleep(this.jitter(wait));
+      wait = Math.min(wait * 2, this.timing.backoffMaxMs);
+    }
+    await batch.close();
   }
 
   /** The agent that runs this turn, or why it may not run here, in a sentence. */
@@ -360,9 +395,10 @@ export class Runner {
   private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal): Promise<PermissionDecision> {
     const question = sanitizeAsk(guardToolSettings(ask));
     const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
-      const { decision, message } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
+      const { decision, message, park } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
       if (decision !== "pending") return { decision, ...(message ? { message } : {}) };
       running.waits.question(question.requestId, true);
+      if (park) this.park(running);
       return null;
     });
     running.waits.question(question.requestId, false);
@@ -378,7 +414,7 @@ export class Runner {
         void this.options.api.withdrawPermission(turnId, question.requestId).catch(() => {});
         return { decision: "deny", message: "The tool stopped waiting for an answer." };
       case "stopped":
-        return { decision: "deny", message: TURN_STOPPED };
+        return goesOnLater(running) ? noAnswer() : { decision: "deny", message: TURN_STOPPED };
     }
   }
 
@@ -424,6 +460,7 @@ export class Runner {
       if (answer.status === "done") return { text: answer.text, isError: answer.isError };
       waiting(answer.waitingFor);
       running.waits.call(call.callId, answer.waitingFor);
+      if (answer.park) this.park(running);
       return null;
     });
     running.waits.call(call.callId, null);
@@ -438,8 +475,13 @@ export class Runner {
         void this.options.api.withdrawTool(turnId, call.callId).catch(() => {});
         return failed("The call was cancelled.");
       case "stopped":
-        return failed(TURN_STOPPED);
+        return goesOnLater(running) ? noAnswer() : failed(TURN_STOPPED);
     }
+  }
+
+  /** The server would rather go on later than keep a process waiting. Only when nothing is cut off by it, and the session can go on. */
+  private park(running: Running): void {
+    if (running.waits.only && running.sessionKept) this.stopTurn(running, "parked");
   }
 
   /**
@@ -490,18 +532,27 @@ export class Runner {
   }
 }
 
+/** For a question or a call of an agent that's being ended and goes on later: an answer now would stand in its session as the real one. */
+const noAnswer = () => new Promise<never>(() => undefined);
+
+/** The turn's agent ends now, but its session may go on. */
+function goesOnLater({ reason }: Running): boolean {
+  return reason === "parked" || reason === "quit";
+}
+
 /**
- * Calls `done` after `ms` of the computer being awake, and returns how to cancel it. Time asleep doesn't
- * count: an agent cut off by it goes on with the rest of its time.
+ * Calls `done` after `ms` of work, and returns how to cancel it. Time asleep doesn't count, nor does time
+ * when `paused` says so: an agent cut off by it goes on with the rest of its time.
  */
-export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now = Date.now } = {}): () => void {
+export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now = Date.now, paused = () => false } = {}): () => void {
   let left = ms;
   let timer: NodeJS.Timeout;
   const wait = () => {
     const tick = Math.min(tickMs, left);
     const started = now();
     timer = setTimeout(() => {
-      left -= Math.min(Math.max(now() - started, tick), tick * 2); // much later than asked: it slept
+      const passed = Math.min(Math.max(now() - started, tick), tick * 2); // much later than asked: it slept
+      if (!paused()) left -= passed;
       if (left > 0) wait();
       else done();
     }, tick);

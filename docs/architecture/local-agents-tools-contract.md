@@ -174,10 +174,14 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 - **Only waiting** means: the agent stands still for a question or a call that waits for a person or a teammate, and none of its own steps is running. A turn that goes on after a wait may briefly be a third one at work: its answer isn't held back for a place.
 - **`409` on a question or a tool call** no longer ends the turn by itself: the app first sends a heartbeat. An `interrupted` turn is `working` again after it, and the app asks again with the same id; a turn that's over answers the heartbeat with `409`, and the agent stops.
-- **The turn's time limit counts only time awake.** The server's own limit has to allow for that: a turn that slept must not be expired by `started_at` alone.
+- **The turn's time limit counts only working time:** neither time asleep nor time that only waits. The server's own limit has to allow for that: a turn that slept must not be expired by `started_at` alone. An agent may let one question or call wait up to a day.
+- **An agent that's being parked, or ended because the app closes, gets no answer** to a question or call it waits for. A made-up "stopped" would stand in its session as the real answer.
+- **A session is only sent when the agent can continue it:** an ACP agent without `loadSession` sends none, so it's never parked.
+- **Claude Code waits for the prompt of a continued session.** The app switches `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` off for its process: with it, Claude Code goes on with what it was cut off in before it reads the record.
+- **A Claude Code sub-agent's question** counts as work, because the step that started the sub-agent is still running: such a turn keeps its place and isn't parked.
 - **`limit.name`** is `session`, `weekly` or `plan` (the agent didn't say which). Codex's comes from the full window's length: up to a day is `session`. ACP agents have no way to say it, so their limits stay failures.
 - **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions in that turn (the next one tries again: the server may have been updated). A finish refused with `422` because of its `limit` is sent again without it.
-- **Quitting the app** still finishes its turns as failed ("The BotDesk app was closed on this computer."), as in ADR 0033. Only sleep, a lost connection and a crash leave a turn to be taken up again.
+- **Quitting the app** with a server that hasn't accepted this turn's `session` event finishes the turn as failed ("The BotDesk app was closed on this computer."), as in ADR 0033.
 
 ### Web
 

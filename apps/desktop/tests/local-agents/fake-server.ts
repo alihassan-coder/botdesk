@@ -4,6 +4,9 @@ import type { BotToolAnswer, BotToolCall, BotTools, DetectedAgent, LocalTurn, Pe
 
 export const TOKEN = "bdd_" + "f".repeat(43);
 
+/** An answer as the server sends it: `park` only when it asks for that. */
+type Answer<T> = T extends { park: boolean } ? Omit<T, "park"> & { park?: boolean } : T;
+
 /**
  * The desktop routes of the BotDesk API, in memory: queue turns, then see what the app reported,
  * sent and finished. Scripts decide permission answers; flags make it refuse, stop or fail.
@@ -20,11 +23,11 @@ export class FakeDesktopServer {
   readonly authHeaders: string[] = [];
   readonly urls: string[] = [];
   /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
-  permission: (ask: PermissionAsk, call: number) => PermissionAnswer | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
+  permission: (ask: PermissionAsk, call: number) => Answer<PermissionAnswer> | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
   /** The bot's tools for every turn; null is a server from before them (404). */
   tools: BotTools | null = null;
   /** Answers each ask about a tool call (or fails it with a status); `times` counts the asks with the same callId. */
-  toolCall: (call: BotToolCall, times: number, turnId: string) => BotToolAnswer | { status: number; detail: string } = () => ({ status: "done", text: "Done.", isError: false });
+  toolCall: (call: BotToolCall, times: number, turnId: string) => Answer<BotToolAnswer> | { status: number; detail: string } = () => ({ status: "done", text: "Done.", isError: false });
   readonly toolCalls = new Map<string, { call: BotToolCall; wait: number }[]>();
   /** Tool calls the app withdrew, by turn: their call ids. */
   readonly withdrawnCalls = new Map<string, string[]>();

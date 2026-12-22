@@ -152,7 +152,7 @@ function parsePermissionAnswer(data: unknown): PermissionAnswer {
   const decision = isRecord(data) ? data.decision : undefined;
   if (decision !== "allow" && decision !== "deny" && decision !== "pending") throw new DesktopApiError(502, "The server's answer to a permission question didn't make sense.");
   const record = data as Record<string, unknown>;
-  return { decision, approvalId: typeof record.approvalId === "string" ? record.approvalId : null, message: typeof record.message === "string" ? record.message : null };
+  return { decision, approvalId: typeof record.approvalId === "string" ? record.approvalId : null, message: typeof record.message === "string" ? record.message : null, park: record.park === true };
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -179,7 +179,7 @@ const WAITING_FOR: readonly WaitingFor[] = ["approval", "teammate", "running"];
 
 function parseToolAnswer(data: unknown): BotToolAnswer {
   if (isRecord(data) && data.status === "done") return { status: "done", text: typeof data.text === "string" ? data.text : "", isError: data.isError === true };
-  if (isRecord(data) && data.status === "pending") return { status: "pending", waitingFor: WAITING_FOR.find((what) => what === data.waitingFor) ?? "running" };
+  if (isRecord(data) && data.status === "pending") return { status: "pending", waitingFor: WAITING_FOR.find((what) => what === data.waitingFor) ?? "running", park: data.park === true };
   throw new DesktopApiError(502, "The server's answer to a tool call didn't make sense.");
 }
 
@@ -200,6 +200,7 @@ export function parseLocalTurn(data: unknown): LocalTurn {
     instructions: text("instructions") ?? "",
     prompt: text("prompt"),
     resumeSessionId: data.resumeSessionId === null || data.resumeSessionId === undefined ? null : text("resumeSessionId"),
+    continues: data.continues === true,
     securityLevel: text("securityLevel"),
     maxSeconds: typeof data.maxSeconds === "number" && Number.isFinite(data.maxSeconds) && data.maxSeconds > 0 ? clampTurnSeconds(data.maxSeconds) : null,
     createdAt: text("createdAt") ?? "",

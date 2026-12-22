@@ -7,7 +7,7 @@
  * ~/.codex/config.toml stays as it is, and over stdin, so its secret address is on no command line.
  */
 import { TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
-import { clampTurnSeconds } from "../checks";
+import { WAIT_MS } from "../checks";
 import { startMcpServer } from "../mcp-server";
 import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
 import type { AgentModel, PlanLimit, PlanStep, StepKind, StepStatus, TurnEvent, Usage } from "../types";
@@ -157,7 +157,7 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
               url: toolsUrl,
               // BotDesk's server decides these calls: no second question from Codex.
               default_tools_approval_mode: "approve",
-              tool_timeout_sec: clampTurnSeconds(turn.maxSeconds),
+              tool_timeout_sec: WAIT_MS / 1000,
             },
           },
         }

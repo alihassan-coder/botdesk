@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { conversation, expect, test } from "./fixtures";
 
 /* Desktop, 1440×900: sidebar + chat + details pane. Each test starts from fresh mock data (a page load resets it). */
 
@@ -15,7 +15,7 @@ test("home shows your team at a glance, and asking a bot opens its chat", async 
   await ask.getByRole("textbox").press("Enter");
   await expect(page).toHaveURL(/\/chat\/t_chief$/);
   // Exact: the demo reply quotes it too ("I'll take care of “Plan my week”…").
-  await expect(page.getByText("Plan my week", { exact: true }).last()).toBeVisible();
+  await expect(conversation(page, "Chief").getByText("Plan my week", { exact: true })).toBeVisible();
 });
 
 test("sidebar lists pinned bots, bots and groups with approvals waiting", async ({ page }) => {
@@ -41,8 +41,9 @@ test("sending a message gets a streamed reply from the bot", async ({ page }) =>
   await box.fill("Pause tonight's run, please.");
   await box.press("Enter");
 
-  await expect(page.getByText("Pause tonight's run, please.")).toBeVisible();
-  await expect(page.getByText(/report back here/)).toBeVisible({ timeout: 10_000 });
+  const chat = conversation(page, "Sales Outbound");
+  await expect(chat.getByText("Pause tonight's run, please.", { exact: true })).toBeVisible();
+  await expect(chat.getByText(/report back here/)).toBeVisible({ timeout: 10_000 });
   await expect(box).toHaveValue("");
 });
 

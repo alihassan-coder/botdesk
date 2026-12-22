@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from src.main import create_app
+from src.models import File
 from src.storage import DatabaseStorage, Limits, StorageError
 from src.storage.database import used_bytes
 from tests.conftest import Postgres, pg_settings, sign_up
@@ -121,3 +122,36 @@ async def test_attach_a_photo_and_a_pdf_the_bot_reads_it_and_saves_a_report(disk
 
     await sign_up(client, email="eve@globex.dev")  # now signed in as Eve
     assert (await client.get(f"{org}/files/{report['id']}/content")).status_code == 404
+
+
+async def test_an_upload_during_a_bots_removal_leaves_no_bytes(diskless: httpx.AsyncClient) -> None:
+    me = await sign_up(diskless, email="sara@acme.dev")
+    org_id = uuid.UUID(me["organizations"][0]["id"])
+    org = f"/api/v1/orgs/{org_id}"
+    bot_id = (await diskless.post(f"{org}/bots", json={"name": "Scout"})).json()["id"]
+    engine = create_async_engine(pg_settings().sqlalchemy_url)
+    try:
+        async with AsyncSession(engine) as db:
+            # An upload as far as its commit: the bytes and the row are written, nobody sees them yet.
+            await DatabaseStorage(db, org_id, LIMITS).put("botdesk/scout/late.txt", b"late", content_type="text/plain")
+            db.add(
+                File(
+                    org_id=org_id,
+                    bot_id=uuid.UUID(bot_id),
+                    path="late.txt",
+                    storage_key="botdesk/scout/late.txt",
+                    storage="database",
+                    content_type="text/plain",
+                    size_bytes=4,
+                    sha256="0" * 64,
+                )
+            )
+            await db.flush()
+            removing = asyncio.create_task(diskless.delete(f"{org}/bots/{bot_id}"))
+            await asyncio.sleep(1)
+            await db.commit()
+            assert (await removing).status_code == 204
+        async with AsyncSession(engine) as db:
+            assert await used_bytes(db, org_id) == 0
+    finally:
+        await engine.dispose()

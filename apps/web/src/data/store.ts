@@ -38,6 +38,7 @@ import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-a
 import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
+import { formatBytes } from "@/lib/format";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
@@ -2554,6 +2555,16 @@ function saveMockStorage(input: StorageInput): ActionResult {
   return { ok: true };
 }
 
+/** Why the built-in storage would refuse this file, said before it's sent: a host in front of the API can drop a big upload without a reason. */
+async function tooBigForBuiltIn(file: File): Promise<string> {
+  if (file.size <= 1024 * 1024) return "";
+  if (!state.storage.current) await fileActions.loadStorage();
+  const { current } = state.storage;
+  const max = current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
+  if (!max || file.size <= max) return "";
+  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one, or an owner or admin can add your own storage in Settings → Computers.`;
+}
+
 const fileActions = {
   /** Where the org keeps files. The demo's is in its seed. */
   async loadStorage(): Promise<void> {
@@ -2638,6 +2649,8 @@ const fileActions = {
       // The demo's lists are all there is, so one never opened yet starts here.
       if (!state.fileLists[folder]) setFileList(folder, { status: "ready", items: [] });
     } else {
+      const tooBig = await tooBigForBuiltIn(file);
+      if (tooBig) return { ok: false, error: tooBig };
       const orgId = state.org.id;
       try {
         const uploaded = await fileApi.upload(orgId, file, botId, path, keepBoth);

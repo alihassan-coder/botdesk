@@ -11,7 +11,7 @@ from src.models import File
 from src.schemas.file import FileOut, StorageIn, StorageOut
 from src.services import bot_service, file_service, storage_service
 from src.services.credential_vault import CredentialVault
-from src.services.storage_service import OrgStorage
+from src.services.storage_service import DATABASE, OrgStorage
 from src.storage import database
 
 
@@ -70,6 +70,15 @@ async def upload(
     """Any member may give a bot (or the shared folder) a file. Same path: replaced."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id) if bot_id else None
     storage = await _open(db, access, settings, vault)
+    await file_service.check_room(
+        db,
+        storage,
+        org_id=access.org.id,
+        bot_id=bot_id,
+        path=None if keep_both else path or upload.filename,
+        size=upload.size or 0,
+        settings=settings,
+    )
     # One byte over the limit is enough to refuse it; never read more than that.
     data = await upload.read(settings.file_max_mb * 1024 * 1024 + 1)
     file = await file_service.save(
@@ -92,15 +101,14 @@ async def content(
     db: AsyncSession, access: Access, file_id: uuid.UUID, *, settings: Settings, vault: CredentialVault
 ) -> tuple[File, bytes]:
     file = await file_service.get_file(db, access.org.id, file_id)
-    storage = await _storage_if_open(db, access, settings, vault)
-    return file, await file_service.read(db, storage, file, settings)
+    return file, await file_service.load(db, file, settings=settings, vault=vault)
 
 
 async def delete(
     db: AsyncSession, access: Access, file_id: uuid.UUID, *, settings: Settings, vault: CredentialVault
 ) -> None:
     file = await file_service.get_file(db, access.org.id, file_id)
-    storage = await _storage_if_open(db, access, settings, vault)
+    storage = None if file.storage == DATABASE else await _storage_if_open(db, access, settings, vault)
     await file_service.delete(db, storage, file, settings)
     await db.commit()
 

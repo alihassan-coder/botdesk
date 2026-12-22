@@ -5,17 +5,25 @@ Unlike the other storages it works inside the caller's transaction, so a file's 
 `files` are saved or removed together: the caller commits. The bytes are only loaded by `get`.
 """
 
+import math
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, select
+from sqlalchemy import ColumnElement, and_, delete, func, not_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.rate_limit import Limit, RateLimiter
 from src.models import FileBlob
 from src.storage.base import StorageError, check_key, round_trip
 
 MB = 1024 * 1024
-_OWN_STORAGE = "add your own storage in Settings \u2192 Computers."
+_HOUR = 60 * 60
+# Writes are counted in quarter megabytes (at least one a file): replacing a file over and over
+# leaves dead copies in Postgres that no quota sees.
+_WRITE_UNIT = MB // 4
+# Per process, like the API's other limits (`core/rate_limit.py`).
+_writes = RateLimiter()
+_OWN_STORAGE = "an owner or admin can add your own storage in Settings \u2192 Computers."
 
 
 @dataclass(frozen=True)
@@ -23,6 +31,7 @@ class Limits:
     file_mb: int
     org_mb: int
     total_mb: int  # every organization on this server together
+    hourly_mb: int = 200  # written by one organization, replacements included
 
 
 class DatabaseStorage:
@@ -36,27 +45,51 @@ class DatabaseStorage:
 
     async def put(self, key: str, data: bytes, *, content_type: str) -> None:
         check_key(key)
-        limits = self._limits
-        if len(data) > limits.file_mb * MB:
-            raise StorageError(
-                f"That file is too big for the built-in storage: files can be up to {limits.file_mb} MB. "
-                f"For bigger ones, {_OWN_STORAGE}"
-            )
+        self._check_file_size(len(data))
         await self._take_turns()
-        others = not_(self._this(key))
-        if await self._sum(FileBlob.org_id == self._org_id, others) + len(data) > limits.org_mb * MB:
-            raise StorageError(
-                f"This organization has used its {limits.org_mb} MB of built-in file storage. "
-                f"Delete some files, or {_OWN_STORAGE}"
-            )
-        if await self._sum(others) + len(data) > limits.total_mb * MB:
-            raise StorageError(f"This server's built-in file storage is full. Delete some files, or {_OWN_STORAGE}")
+        await self.check_room(len(data), replacing=key)
+        self._count_write(len(data))
         blob = await self._db.get(FileBlob, (self._org_id, key))
         if blob is None:
             blob = FileBlob(org_id=self._org_id, storage_key=key)
             self._db.add(blob)
         blob.data, blob.size_bytes = data, len(data)
         await self._db.flush()
+
+    async def check_room(self, size: int, *, replacing: str | None = None) -> None:
+        """`StorageError` when a file this big has no place, not counting the one it replaces.
+        Callers ask before reading a file into memory; `put` asks again, holding the lock."""
+        self._check_file_size(size)
+        limits = self._limits
+        others = not_(self._this(replacing)) if replacing else true()
+        if await self._sum(FileBlob.org_id == self._org_id, others) + size > limits.org_mb * MB:
+            raise StorageError(
+                f"This organization has used its {limits.org_mb} MB of built-in file storage. "
+                f"Delete some files, or {_OWN_STORAGE}"
+            )
+        if await self._sum(others) + size > limits.total_mb * MB:
+            raise StorageError(
+                "This server's built-in file storage is full, so this can't be saved here. "
+                f"To keep saving files, {_OWN_STORAGE}"
+            )
+
+    def _check_file_size(self, size: int) -> None:
+        if size > self._limits.file_mb * MB:
+            raise StorageError(
+                f"That file is too big for the built-in storage: files can be up to {self._limits.file_mb} MB. "
+                f"For bigger ones, {_OWN_STORAGE}"
+            )
+
+    def _count_write(self, size: int) -> None:
+        hourly = self._limits.hourly_mb
+        limit = Limit(hits=hourly * MB // _WRITE_UNIT, seconds=_HOUR)
+        cost = max(1, math.ceil(size / _WRITE_UNIT))
+        if wait := _writes.hit((f"file-writes:{self._org_id}", limit), cost=cost):
+            raise StorageError(
+                f"This organization has saved a lot of files in the last hour (the built-in storage takes "
+                f"{hourly} MB an hour, replaced files included). Try again in {math.ceil(wait / 60)} minutes, "
+                f"or {_OWN_STORAGE}"
+            )
 
     async def get(self, key: str) -> bytes:
         data = await self._db.scalar(select(FileBlob.data).where(self._this(check_key(key))))

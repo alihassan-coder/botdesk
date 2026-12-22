@@ -65,11 +65,16 @@ async def find(db: AsyncSession, org_id: uuid.UUID) -> ComputerProvider | None:
 def database_storage(db: AsyncSession, org_id: uuid.UUID, settings: Settings) -> DatabaseStorage:
     """The built-in storage in `db`'s transaction: the caller commits what it writes and deletes."""
     limits = Limits(
-        file_mb=settings.database_file_max_mb,
+        file_mb=_database_file_mb(settings),
         org_mb=settings.database_files_quota_mb,
         total_mb=settings.database_files_total_mb,
+        hourly_mb=settings.database_writes_mb_per_hour,
     )
     return DatabaseStorage(db, org_id, limits)
+
+
+def _database_file_mb(settings: Settings) -> int:
+    return min(settings.database_file_max_mb, settings.file_max_mb)
 
 
 def view_of(row: ComputerProvider | None, settings: Settings, built_in_bytes: int) -> StorageOut:
@@ -82,7 +87,7 @@ def view_of(row: ComputerProvider | None, settings: Settings, built_in_bytes: in
         built_in = BuiltInOut(
             used_bytes=built_in_bytes,
             quota_bytes=settings.database_files_quota_mb * MB,
-            file_max_bytes=settings.database_file_max_mb * MB,
+            file_max_bytes=_database_file_mb(settings) * MB,
         )
     view = StorageOut(
         provider=provider, s3=None, built_in=built_in, local_available=settings.local_files, checked_at=None

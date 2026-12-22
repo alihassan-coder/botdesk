@@ -1,17 +1,24 @@
 """The built-in storage (ADR 0039): on a server without a lasting disk (`LOCAL_FILES=false`), files
 work with nothing to set up, within small limits."""
 
+import logging
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 import pytest
+from botdesk_plugin_sdk import ToolContext
 from fastapi import FastAPI
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.v1.routes import files as files_routes
+from src.core.errors import BadRequest
 from src.models import FileBlob
-from src.services import storage_service
+from src.services import file_service, storage_service
+from src.services.file_tools import FileTools
 from src.storage.cloudinary import CloudinaryStorage
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.files.test_storage_cloudinary import SECRET, FakeCloudinary
@@ -107,7 +114,7 @@ async def test_a_file_over_the_built_in_limit_says_what_to_do(diskless: Diskless
     assert refused.status_code == 400
     assert refused.json()["detail"] == (
         "That file is too big for the built-in storage: files can be up to 1 MB. "
-        "For bigger ones, add your own storage in Settings → Computers."
+        "For bigger ones, an owner or admin can add your own storage in Settings → Computers."
     )
 
 
@@ -119,7 +126,7 @@ async def test_a_full_organization_says_what_to_do_and_deleting_helps(diskless: 
     assert refused.status_code == 400
     assert refused.json()["detail"] == (
         "This organization has used its 2 MB of built-in file storage. "
-        "Delete some files, or add your own storage in Settings → Computers."
+        "Delete some files, or an owner or admin can add your own storage in Settings → Computers."
     )
     assert [
         f["path"]
@@ -176,3 +183,64 @@ async def test_after_moving_to_your_own_storage_earlier_files_still_open_and_fre
 
         back = await client.put(f"{org}/storage", json={"provider": "database"})
         assert (back.status_code, back.json()["provider"]) == (200, "database")
+
+
+async def test_replacing_over_and_over_runs_into_the_hourly_limit(diskless: Diskless) -> None:
+    diskless.app.state.settings.database_writes_mb_per_hour = 2
+    try:
+        for _ in range(2):
+            assert (await diskless.upload("a.bin", b"a" * KB * KB)).status_code == 201
+        refused = await diskless.upload("a.bin", b"a")
+    finally:
+        diskless.app.state.settings.database_writes_mb_per_hour = 200
+    assert refused.status_code == 400
+    assert "a lot of files in the last hour" in refused.json()["detail"]
+
+
+async def test_the_connection_is_given_back_before_the_bytes_are_sent(
+    diskless: Diskless, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = (await diskless.upload("a.txt", b"hello")).json()
+    used: list[AsyncSession] = []
+    load, pieces = file_service.load, files_routes._pieces
+    in_a_transaction: list[bool] = []
+
+    async def remember(db: AsyncSession, *args: Any, **kwargs: Any) -> bytes:
+        used.append(db)
+        return await load(db, *args, **kwargs)
+
+    async def look(data: bytes) -> AsyncIterator[bytes]:
+        in_a_transaction.append(used[0].in_transaction())
+        async for piece in pieces(data):
+            yield piece
+
+    monkeypatch.setattr(file_service, "load", remember)
+    monkeypatch.setattr(files_routes, "_pieces", look)
+    opened = await diskless.client.get(f"{diskless.org}/files/{file['id']}/content")
+    assert (opened.content, in_a_transaction) == (b"hello", [False])
+
+
+async def test_a_broken_bucket_doesnt_hide_built_in_files_from_bots(
+    diskless: Diskless, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await diskless.upload("notes.txt", b"still here")
+    state = diskless.app.state
+    tools = FileTools(state.sessionmaker, state.settings, state.vault)
+    org_id = uuid.UUID(diskless.org.rsplit("/", 1)[1])
+    ctx = ToolContext(
+        org_id=org_id,
+        bot_id=uuid.UUID(diskless.bot["id"]),
+        run_id=uuid.uuid4(),
+        tool_call_id="call-1",
+        idempotency_key="call-1",
+        logger=logging.getLogger("test"),
+    )
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise BadRequest("The bucket is gone.")
+
+    monkeypatch.setattr(storage_service, "open_storage", broken)
+    read = await tools.read(ctx, path="notes.txt", shared=False, start=0)
+    assert read["text"] == "still here"
+    await tools.delete(ctx, path="notes.txt", shared=False)
+    assert await diskless.kept() == 0

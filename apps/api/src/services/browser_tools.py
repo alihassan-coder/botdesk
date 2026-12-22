@@ -95,10 +95,24 @@ class BrowserTools:
         return await self._save(ctx, path, picture, "image/png")
 
     async def download(self, ctx: ToolContext, *, ref: int, path: str) -> ToolResult:
-        max_bytes = self._settings.file_max_mb * 1024 * 1024
+        max_bytes = await self._largest_download(ctx)
         got = await self._local().download(_key(ctx), ref, max_bytes)
         saved = await self._save(ctx, path.strip() or f"downloads/{got.name}", got.data, got.type or None)
         return {**saved, "note": "Read it with files.read."}
+
+    async def _largest_download(self, ctx: ToolContext) -> int:
+        """The biggest file worth fetching: none at all when the built-in storage is full."""
+        async with self._sessionmaker() as db:
+            try:
+                row = await storage_service.find(db, ctx.org_id)
+                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault, db=db)
+                await file_service.check_room(db, storage, org_id=ctx.org_id, settings=self._settings)
+            except AppError as error:
+                raise NotDone(error.message) from None
+        limit = self._settings.file_max_mb
+        if storage.name == storage_service.DATABASE:
+            limit = min(limit, self._settings.database_file_max_mb)
+        return limit * 1024 * 1024
 
     async def _save(self, ctx: ToolContext, path: str, data: bytes, content_type: str | None) -> ToolResult:
         """Into the bot's own files, by the same rules as everything saved there."""

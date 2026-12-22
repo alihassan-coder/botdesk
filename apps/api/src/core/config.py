@@ -79,9 +79,10 @@ class Settings(BaseSettings):
     local_files: bool = True
     local_files_quota_mb: int = 5120
     file_max_mb: int = 25
-    database_file_max_mb: int = 10
+    database_file_max_mb: int = 4  # Vercel takes 4.5 MB a request
     database_files_quota_mb: int = 100  # each organization
     database_files_total_mb: int = 300  # the whole server: the database holds everything else too
+    database_writes_mb_per_hour: int = 200  # each organization, replaced files included
     # The largest request body the API reads, in MB; bigger ones get 413 before they're read. Empty =
     # the largest upload (FILE_MAX_MB, or a voice note) plus room for the form around it.
     request_max_mb: int | None = None

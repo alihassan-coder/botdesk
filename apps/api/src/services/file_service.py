@@ -13,13 +13,14 @@ import re
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import delete as delete_rows
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.errors import AppError, BadRequest, NotFound
-from src.models import Bot, File, Thread
+from src.models import Bot, File, FileBlob, Thread
 from src.schemas.file import FileOut
 from src.services import storage_service
 from src.services.credential_vault import CredentialVault
@@ -214,19 +215,19 @@ def _holder(db: AsyncSession, storage: OrgStorage | None, file: File, settings: 
     return None
 
 
-async def remove_built_in_bytes(db: AsyncSession, files: Sequence[File], settings: Settings) -> None:
-    """Free the database space of files whose rows are going (a bot removed), in the same
-    transaction. The caller commits."""
-    for file in files:
-        if file.storage == DATABASE:
-            await storage_service.database_storage(db, file.org_id, settings).delete(file.storage_key)
+async def remove_orphaned_bytes(db: AsyncSession, org_id: uuid.UUID) -> None:
+    """Delete the organization's built-in bytes that no file points to any more: a removed bot's
+    (in the same transaction as its rows, also one uploaded while it was being removed), and any
+    left by a server of an older version. The caller flushes its deletes first, and commits."""
+    listed = exists().where(File.org_id == org_id, File.storage == DATABASE, File.storage_key == FileBlob.storage_key)
+    await db.execute(delete_rows(FileBlob).where(FileBlob.org_id == org_id, ~listed))
 
 
 async def remove_bytes(
     db: AsyncSession, files: Sequence[File], org_id: uuid.UUID, *, settings: Settings, vault: CredentialVault
 ) -> None:
     """After their rows are gone (a bot removed): delete the files from the organization's storage
-    where it still holds them (the built-in storage's went with the rows, `remove_built_in_bytes`).
+    where it still holds them (the built-in storage's went with the rows, `remove_orphaned_bytes`).
     Best effort: a failure is logged, never raised."""
     outside = [file for file in files if file.storage != DATABASE]
     if not outside:
@@ -251,6 +252,41 @@ async def read(db: AsyncSession, storage: OrgStorage | None, file: File, setting
         raise BadRequest(ELSEWHERE)
     try:
         return await holder.get(file.storage_key)
+    except StorageError as error:
+        raise BadRequest(str(error)) from None
+
+
+async def load(db: AsyncSession, file: File, *, settings: Settings, vault: CredentialVault) -> bytes:
+    """The file's bytes. Closes `db`: the connection goes back before a slow read from the network,
+    and before the bytes are sent or worked on."""
+    storage = None
+    if file.storage != DATABASE:  # only then: a broken bucket mustn't hide built-in files
+        row = await storage_service.find(db, file.org_id)
+        storage = await storage_service.open_storage(row, file.org_id, settings, vault, db=db)
+        await db.close()
+    data = await read(db, storage, file, settings)
+    await db.close()
+    return data
+
+
+async def check_room(
+    db: AsyncSession,
+    storage: OrgStorage,
+    *,
+    org_id: uuid.UUID,
+    bot_id: uuid.UUID | None = None,
+    path: str | None = None,
+    size: int = 1,
+    settings: Settings,
+) -> None:
+    """Refuse, before its bytes are read, a file the built-in storage has no place for. `path`: the
+    file it would replace. Other storages say so when they're written to."""
+    if storage.name != DATABASE:
+        return
+    old = await find_by_path(db, org_id, bot_id, path.strip()) if path else None
+    replacing = old.storage_key if old and old.storage == DATABASE else None
+    try:
+        await storage_service.database_storage(db, org_id, settings).check_room(size, replacing=replacing)
     except StorageError as error:
         raise BadRequest(str(error)) from None
 

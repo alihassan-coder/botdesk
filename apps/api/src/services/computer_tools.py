@@ -265,9 +265,7 @@ class ComputerTools:
                     raise NotDone(f"There's no file called {clean} in {where}. List them with files.list.")
                 if file.size_bytes > MAX_TRANSFER:
                     raise NotDone(TOO_BIG.format(what=clean, size=file.size_bytes / 1024 / 1024))
-                row = await storage_service.find(db, ctx.org_id)
-                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault, db=db)
-                return await file_service.read(db, storage, file, self._settings), clean
+                return await file_service.load(db, file, settings=self._settings, vault=self._vault), clean
             except AppError as error:
                 raise NotDone(error.message) from None
 

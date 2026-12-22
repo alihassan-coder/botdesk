@@ -37,6 +37,7 @@ from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
+from src.runtime.policy import READ_TRACE
 from src.schemas.approval import (
     AlwaysAllowOffer,
     ApprovalDesktop,
@@ -204,6 +205,8 @@ async def decide(
     await _require_asker_for_platform(db, approval, registry, user.id)
     if _is_agents_own(approval):
         await _require_local_yes_or_no(db, approval, user.id, edited=edited_args is not None, remember=remember)
+    elif _asks_for_what_was_read(approval):
+        await _require_computers_owner(db, approval, user.id)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
@@ -271,14 +274,24 @@ def _is_agents_own(approval: Approval) -> bool:
     return approval.local_turn_id is not None and approval.tool_name.startswith(LOCAL_TOOL_PREFIX)
 
 
+def _asks_for_what_was_read(approval: Approval) -> bool:
+    """A local agent's call to one of BotDesk's tools that asks only because the agent has read its member's
+    computer (ADR 0042): what may go out is that member's, so only they say yes."""
+    return approval.local_turn_id is not None and READ_TRACE in approval.reason
+
+
+async def _require_computers_owner(db: AsyncSession, approval: Approval, user_id: uuid.UUID) -> None:
+    owner = await db.scalar(select(LocalTurn.requester_id).where(LocalTurn.id == approval.local_turn_id))
+    if owner != user_id:
+        raise Forbidden(NOT_YOUR_COMPUTER)
+
+
 async def _require_local_yes_or_no(
     db: AsyncSession, approval: Approval, user_id: uuid.UUID, *, edited: bool, remember: RememberIn | None
 ) -> None:
     """A local agent's question (ADR 0033) acts on one member's computer: only they decide it, and only
     yes or no (its arguments are the agent's own, and no rule can cover what an agent may do there)."""
-    owner = await db.scalar(select(LocalTurn.requester_id).where(LocalTurn.id == approval.local_turn_id))
-    if owner != user_id:
-        raise Forbidden(NOT_YOUR_COMPUTER)
+    await _require_computers_owner(db, approval, user_id)
     if edited or remember is not None:
         raise BadRequest(LOCAL_ONLY_YES_OR_NO)
 

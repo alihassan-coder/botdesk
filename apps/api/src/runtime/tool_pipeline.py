@@ -163,7 +163,7 @@ def prepare(
             request, tool, tool.name, request.args, tool.spec.risk, "invalid", "invalid args", wrong, connection
         )
     could_leak = has_read and carries_out(tool.spec.risk, tool.spec.egress)
-    after_reading = could_leak and not tainted
+    tainted_before = tainted
     tainted = tainted or could_leak
     opens_any = tainted and tool.spec.egress == "open" and tool.spec.risk == "read"
     given = (
@@ -201,7 +201,18 @@ def prepare(
         if rule is not None:
             decision, trace = "auto", f"{trace.rsplit(' → ', 1)[0]} → auto · rule={rule.id}"
     trace += _via(tool.plugin_id, connection) if connection else ""
-    trace += f" · {READ_TRACE}" if after_reading else ""
+    if could_leak and not tainted_before:
+        unread = prepare(
+            tools,
+            request,
+            level=level,
+            tainted=False,
+            connections=connections,
+            capped_by_ceiling=capped_by_ceiling,
+            rules=rules,
+        )
+        if unread.decision != decision:  # only what it read made the difference: its owner decides (ADR 0042)
+            trace += f" · {READ_TRACE}"
     opened = given.counted if given and decision == "auto" else 0
     return PreparedCall(request, tool, tool.name, args, policy.risk, decision, trace, refusal, connection, opened)
 

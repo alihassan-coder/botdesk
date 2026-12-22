@@ -96,7 +96,9 @@ def check_sources(
     links = _link_checks(prose, read)
     if not records:  # nothing was read, so there's nothing to hold a passage against
         return SourceCheck(links=links)
-    return SourceCheck(links=links, claims=tuple(_claims(prose, read, this_year))[:MAX_CLAIMS])
+    # Links it was given, or used in a command: BotDesk never saw what's behind them, so it can't say.
+    unseen = {_address(link.url) for link in links if link.state == "known"}
+    return SourceCheck(links=links, claims=tuple(_claims(prose, read, unseen, this_year))[:MAX_CLAIMS])
 
 
 # Links
@@ -200,6 +202,8 @@ class _Read:
             read.everything += [*answer, *(_strings(record.args) if record.risk != "read" else ())]
             addresses = {_address(url) for text in answer for url in _urls(text)} - wrote
             if record.risk != "read":
+                in_a_command = {_address(url) for text in _strings(record.args) for url in _urls(text)}
+                read.known |= in_a_command if record.tool.startswith("computer.") else _own_addresses(record.args)
                 wrote |= {_address(url) for text in _strings(record.args) for url in _urls(text)}
             if record.risk != "read" and record.tool not in _SHOWS_A_PAGE:
                 continue
@@ -251,7 +255,7 @@ _SAID = re.compile(
 )
 
 
-def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimCheck]:
+def _claims(prose: str, read: _Read, unseen: set[str], this_year: int | None) -> Iterator[ClaimCheck]:
     seen: set[tuple[str, str, str | None]] = set()
     pages = {address: plain_words(" ".join(texts)) for address, texts in read.pages.items()}
     everything = plain_words(" ".join(read.everything))
@@ -260,7 +264,7 @@ def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimChe
         if ("quote", passage.text, url) in seen:
             continue
         seen.add(("quote", passage.text, url))
-        if passage.urls:
+        if any(_address(link) not in unseen for link in passage.urls):
             on_page = any(has_passage(pages.get(_address(link), ""), passage.text) for link in passage.urls)
             yield ClaimCheck("quote", passage.text, on_page, url)
         elif not has_passage(everything, passage.text):
@@ -269,6 +273,8 @@ def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimChe
     facts = {address: _Numbers.of(texts) for address, texts in read.pages.items()}
     for number, urls in _numbers_by_links(prose):
         if ("number", number.text, urls[0]) in seen or this_year in number.values:
+            continue
+        if all(_address(url) in unseen for url in urls):
             continue
         seen.add(("number", number.text, urls[0]))
         there = [facts[address] for url in urls if (address := _address(url)) in facts]

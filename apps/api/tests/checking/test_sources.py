@@ -249,6 +249,13 @@ def test_an_invented_number_saved_in_a_file_stays_invented() -> None:
     assert [(claim.text, claim.found) for claim in check.claims] == [("$9 million", False)]
 
 
+def test_a_page_botdesk_never_saw_is_neither_a_source_nor_an_invention() -> None:
+    curl = ToolRecord("computer.run", "write-internal", {"command": f"curl {PAGE}"}, {"output": "$1,420"})
+    for records, given in (([curl], ""), ([opened("https://b.dev/x", "Hi")], f"It's all on {PAGE}")):
+        check = check_sources(f"It costs $1,420 ({PAGE}).", records, given=given)
+        assert (states(check), check.claims) == (["known"], ())
+
+
 def test_a_number_from_another_page_isnt_on_this_one() -> None:
     records = [opened(text="Acme makes anvils."), opened("https://b.dev/x", "Revenue: $9 million")]
     assert [c.found for c in check_sources(f"Revenue was $9 million ({PAGE}).", records).claims] == [False]

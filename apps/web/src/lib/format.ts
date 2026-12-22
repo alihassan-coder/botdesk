@@ -21,6 +21,14 @@ export function formatShortAgo(iso: string, now: number): string {
   return new Date(then).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/** Which day, inside a sentence: "today", "yesterday", "Nov 28" (with `on`: "on Nov 28"). */
+export function formatDay(iso: string, now: number, on = ""): string {
+  const day = new Date(iso);
+  if (day.toDateString() === new Date(now).toDateString()) return "today";
+  if (day.toDateString() === new Date(now - DAY).toDateString()) return "yesterday";
+  return `${on && `${on} `}${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+}
+
 /** Clock time for a message, e.g. "9:41 AM". */
 export function formatClockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });

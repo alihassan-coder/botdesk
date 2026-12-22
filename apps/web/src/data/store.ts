@@ -38,14 +38,15 @@ import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-a
 import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
+import { toAccountConnection, toApiBot, toApproval, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
+import * as mockTrust from "./mock/trust";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, LatestDecision, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org, PromotionAnswer,
   Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
@@ -133,8 +134,8 @@ interface State {
   approvals: Approval[];
   /** API only: how far back the Approvals page has paged, by bot filter ("all" or a bot's id). */
   approvalHistory: Record<string, ApprovalHistory>;
-  /** Each bot's approval rules ("Always allow", ADR 0026), by bot id, once asked for. */
-  approvalRules: Record<string, ApprovalRuleList>;
+  /** Each bot's record: what it does by itself and what it asks for (ADR 0041), by bot id, once asked for. */
+  botTrust: Record<string, BotTrustLoad>;
   connectors: typeof mock.connectors;
   /** API only: the plugins the server loaded (Connect apps). The demo has none. */
   plugins: PluginList;
@@ -224,7 +225,7 @@ function seed(): State {
     taskChanges: {},
     approvals: mock.approvals,
     approvalHistory: {},
-    approvalRules: {},
+    botTrust: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
     connections: mock.connections,
@@ -286,7 +287,7 @@ function apiSeed(): State {
     messages: [],
     approvals: [],
     approvalHistory: {},
-    approvalRules: {},
+    botTrust: {},
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -488,7 +489,7 @@ function enterOrg(org: Membership) {
     taskChanges: {},
     approvals: [],
     approvalHistory: {},
-    approvalRules: {},
+    botTrust: {},
     models: [],
     modelProviders: [],
     myKeys: null,
@@ -1084,6 +1085,8 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
   if (event.kind === "run_finished" || event.kind === "run_failed") scheduleUsageRefresh(orgId);
   // Someone asked or decided: the sidebar count may be behind on other chats too.
   if (event.kind === "approval_requested" || event.kind === "approval_decided") void approvalActions.refreshPendingApprovals({ force: true });
+  // Heard live only: opening the chat brought its approvals as they are now.
+  if (event.kind === "trust_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void trustChanged(orgId, event.data);
 }
 
 /* ---------- Unread counts ----------
@@ -1637,20 +1640,22 @@ const approvalActions = {
   /**
    * Approve or deny. Approving with `editedArgs` runs the action with your changes ("edited").
    * If someone else decided first (409), the card is refreshed to show what happened.
+   * `note`, with a denial: what was wrong, which the bot reads and the next card remembers.
    */
   async decideApproval(
-    approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, remember?: RememberRule,
+    approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, remember?: RememberRule, note?: string,
   ): Promise<DecideResult> {
     if (isDemoMode()) {
-      decideMockApproval(approvalId, decision, editedArgs);
+      decideMockApproval(approvalId, decision, editedArgs, note);
       return { ok: true };
     }
     const orgId = state.org.id;
     try {
-      const decided = await approvalApi.decide(orgId, approvalId, { decision, ...(editedArgs ? { editedArgs } : {}), ...(remember ? { remember } : {}) });
+      const decided = await approvalApi.decide(orgId, approvalId, {
+        decision, ...(editedArgs ? { editedArgs } : {}), ...(remember ? { remember } : {}), ...(note ? { note } : {}),
+      });
       putApprovals(orgId, [toApproval(decided)]);
-      // Saved with an Always allow: a bot's list that's showing picks the new rule up.
-      if (remember && state.approvalRules[decided.botId]) void approvalActions.loadApprovalRules(decided.botId);
+      if (state.botTrust[decided.botId]) void approvalActions.loadBotTrust(decided.botId); // its record just changed
       return { ok: true };
     } catch (error) {
       const { error: message } = failure(error);
@@ -1703,38 +1708,55 @@ const approvalActions = {
     return loadOnce(`approvals:${orgId}`, 2_000, () => fetchPendingApprovals(orgId));
   },
 
-  /** A bot's approval rules ("Always allow", ADR 0026), for its details. The demo has none. */
-  async loadApprovalRules(botId: string): Promise<ActionResult> {
+  /** A bot's record (ADR 0041), for its details: what it does by itself, what it's earning, what it asks you. */
+  async loadBotTrust(botId: string): Promise<ActionResult> {
     const orgId = state.org.id;
-    const before = state.approvalRules[botId];
-    setApprovalRules(orgId, botId, { loading: !before, items: before?.items ?? [] });
     if (isDemoMode()) {
-      setApprovalRules(orgId, botId, { loading: false, items: before?.items ?? [] });
+      setBotTrust(orgId, botId, { loading: false, record: demoTrust(botId) });
       return { ok: true };
     }
+    setBotTrust(orgId, botId, { loading: true, record: state.botTrust[botId]?.record });
     try {
-      const rules = await approvalApi.rules(orgId, botId);
-      setApprovalRules(orgId, botId, { loading: false, items: rules.map(toApprovalRule) });
+      setBotTrust(orgId, botId, { loading: false, record: toBotTrust(await approvalApi.trust(orgId, botId)) });
       return { ok: true };
     } catch (error) {
       const result = failure(error);
-      setApprovalRules(orgId, botId, { loading: false, items: before?.items ?? [], error: result.error });
+      setBotTrust(orgId, botId, { loading: false, record: state.botTrust[botId]?.record, error: result.error });
       return result;
     }
   },
 
   /**
-   * Remove a rule: the bot asks again from its next step. Owners, admins and whoever saved it may;
-   * one someone else removed first is gone here too.
+   * Answer what a bot asks ("yes" saves an approval rule), give back what it lost ("yes"), or let go of
+   * a "never" ("not-yet"). Someone may have answered first, or one of these was denied meanwhile: then it
+   * says so, and the card and the bot's record show what's true now.
+   */
+  async answerPromotion(botId: string, promotionId: string, answer: PromotionAnswer): Promise<ActionResult> {
+    const orgId = state.org.id;
+    if (isDemoMode()) {
+      answerMockPromotion(botId, promotionId, answer);
+      return { ok: true };
+    }
+    const card = state.approvals.find((a) => a.promotion?.id === promotionId);
+    try {
+      setBotTrust(orgId, botId, { loading: false, record: toBotTrust(await approvalApi.answerPromotion(orgId, botId, promotionId, answer)) });
+    } catch (error) {
+      void trustChanged(orgId, { botId, approvalId: card?.id ?? null });
+      return failure(error);
+    }
+    if (card) await refetchApproval(orgId, card.id);
+    return { ok: true };
+  },
+
+  /**
+   * Have the bot ask again: its approval rule goes, from its next step. Owners, admins and whoever saved
+   * it may; one someone else removed first is gone here too.
    */
   async removeApprovalRule(botId: string, ruleId: string): Promise<ActionResult> {
     const orgId = state.org.id;
-    const drop = () => {
-      const list = state.approvalRules[botId];
-      if (list) setApprovalRules(orgId, botId, { ...list, items: list.items.filter((r) => r.id !== ruleId) });
-    };
     if (isDemoMode()) {
-      drop();
+      const record = demoTrust(botId);
+      setBotTrust(orgId, botId, { loading: false, record: { ...record, ...mockTrust.afterAskAgain(record, botId, ruleId, demoMe(), now()) } });
       return { ok: true };
     }
     try {
@@ -1742,14 +1764,25 @@ const approvalActions = {
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) return failure(error);
     }
-    drop();
+    await approvalActions.loadBotTrust(botId);
     return { ok: true };
   },
 };
 
-/** Puts a bot's approval rules in place, unless you switched org meanwhile. */
-function setApprovalRules(orgId: string, botId: string, list: ApprovalRuleList) {
-  set((st) => (st.org.id === orgId ? { ...st, approvalRules: { ...st.approvalRules, [botId]: list } } : st));
+/** Puts a bot's record in place, unless you switched org meanwhile. */
+function setBotTrust(orgId: string, botId: string, load: BotTrustLoad) {
+  set((st) => (st.org.id === orgId ? { ...st, botTrust: { ...st.botTrust, [botId]: load } } : st));
+}
+
+/** `trust_updated`: the card it's about may ask you something now, and a record that's showing changed. */
+async function trustChanged(orgId: string, { botId, approvalId }: { botId: string; approvalId: string | null }) {
+  if (state.botTrust[botId]) void approvalActions.loadBotTrust(botId);
+  if (approvalId) await refetchApproval(orgId, approvalId);
+}
+
+async function refetchApproval(orgId: string, approvalId: string) {
+  const latest = await approvalApi.get(orgId, approvalId).catch(() => null);
+  if (latest) putApprovals(orgId, [toApproval(latest)]);
 }
 
 /** The Approvals page's history comes this many at a time. */
@@ -1795,8 +1828,40 @@ function putApprovals(orgId: string, approvals: Approval[]) {
   set((st) => (st.org.id === orgId ? { ...st, approvals: approvals.reduce(upsertApproval, st.approvals) } : st));
 }
 
+/** MOCK: a demo bot's record: where it stands (what you answered since, or how it starts), and what was decided. */
+function demoTrust(botId: string): BotTrust {
+  const bot = state.bots.find((b) => b.id === botId);
+  const level = strictestLevel(bot?.securityLevel ?? "ask-before-acting", state.org.maxSecurityLevel);
+  const start = mockTrust.trust[botId] ?? mockTrust.NEW;
+  const { question, kinds } = state.botTrust[botId]?.record ?? start;
+  const decided = state.approvals.filter((a) => a.botId === botId && a.status !== "pending");
+  return {
+    ...(question ? { question } : {}), kinds, level,
+    limits: level === "read-only" || level === "full-access" ? [] : ["spend", "destructive", "credential", "outside"],
+    counts: decided.reduce((counts, a) => (a.status === "pending" ? counts : { ...counts, [a.status]: counts[a.status] + 1 }), start.counts),
+    latest: [...decided.flatMap(toLatest), ...start.latest].slice(0, 3),
+  };
+}
+
+function toLatest({ id, threadId, title, summary, status, note, decidedBy, decidedAt }: Approval): LatestDecision[] {
+  if (status === "pending") return [];
+  const who = state.users.find((u) => u.id === decidedBy);
+  return [{ approvalId: id, threadId, title, summary, status, ...(note ? { note } : {}), ...(who ? { by: { id: who.id, name: who.name } } : {}), ...(decidedAt ? { decidedAt } : {}) }];
+}
+
+const demoMe = () => ({ id: state.currentUserId, name: state.users.find((u) => u.id === state.currentUserId)?.name ?? "You" });
+
+/** MOCK: your answer, on the bot's record and on the card it was asked under. */
+function answerMockPromotion(botId: string, promotionId: string, answer: PromotionAnswer) {
+  const before = demoTrust(botId);
+  const { record, promotion } = mockTrust.afterAnswer(before, promotionId, answer, demoMe(), now());
+  if (!promotion) return;
+  setBotTrust(state.org.id, botId, { loading: false, record: { ...before, ...record } });
+  set((st) => ({ ...st, approvals: st.approvals.map((a) => (a.promotion?.id === promotionId ? { ...a, promotion } : a)) }));
+}
+
 /** MOCK: decide at once; the bot's status follows, and it confirms in the chat. */
-function decideMockApproval(approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>) {
+function decideMockApproval(approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, note?: string) {
   const before = state.approvals.find((a) => a.id === approvalId);
   if (!before || before.status !== "pending") return;
   const edited = decision === "approve" && editedArgs !== undefined && JSON.stringify(editedArgs) !== JSON.stringify(before.args);
@@ -1810,6 +1875,7 @@ function decideMockApproval(approvalId: string, decision: "approve" | "deny", ed
             ...a, status, decidedBy: st.currentUserId, decidedAt,
             ...(decision === "approve" ? { finalArgs: editedArgs ?? a.args ?? null } : {}),
             ...(edited ? { preview: previewFromArgs(editedArgs) } : {}),
+            ...(note ? { note } : {}),
           }
         : a,
     ),
@@ -4499,8 +4565,8 @@ export const useThreadMessages = (threadId: string) =>
   useStore(useCallback((s: State) => s.messages.filter((m) => m.threadId === threadId), [threadId]));
 
 export const useApproval = (id: string) => useStore(useCallback((s: State) => s.approvals.find((a) => a.id === id), [id]));
-/** A bot's approval rules ("Always allow"); undefined until `loadApprovalRules` asks for them. */
-export const useApprovalRules = (botId: string) => useStore(useCallback((s: State) => s.approvalRules[botId], [botId]));
+/** A bot's record (ADR 0041); undefined until `loadBotTrust` asks for it. */
+export const useBotTrust = (botId: string) => useStore(useCallback((s: State) => s.botTrust[botId], [botId]));
 
 export type { ActiveRun };
 

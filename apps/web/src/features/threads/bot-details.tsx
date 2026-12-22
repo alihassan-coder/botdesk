@@ -18,7 +18,7 @@ import { BotCloudComputer } from "@/features/computer/bot-cloud-computer";
 import { BotFiles } from "@/features/files/bot-files";
 import { BotMemories } from "@/features/memory/bot-memories";
 import { RemoveBotButton } from "@/features/bots/remove-bot-button";
-import { AlwaysAllowed } from "@/features/approvals/always-allowed";
+import { BotTrust } from "@/features/approvals/bot-trust";
 import { canChangeRoutine, toggle } from "@/features/routines/routine-card";
 import { barColor } from "@/features/settings/budget-list";
 import { securityLabel } from "@/features/bots/security-levels";
@@ -77,7 +77,7 @@ function Profile({ bot }: { bot: Bot }) {
         <dd>{describeBotComputer(bot.computer)}</dd>
       </dl>
       <BudgetThisMonth bot={bot} />
-      <AlwaysAllowed bot={bot} />
+      <BotTrust bot={bot} />
     </div>
   );
 }

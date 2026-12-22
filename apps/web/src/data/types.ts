@@ -359,6 +359,115 @@ export interface Approval {
    * approved or denied, never edited or always allowed.
    */
   desktop?: ApprovalDesktop;
+  /** What the person who denied it said was wrong. The bot reads it too. */
+  note?: string;
+  /** While it waits: what people decided about this kind of action before (ADR 0041). */
+  record?: ApprovalRecord;
+  /** Once decided: what the bot asks you now, your answer, or what the decision took back (ADR 0041). */
+  promotion?: Promotion;
+}
+
+export interface Person {
+  id: ID;
+  name: string;
+}
+
+/** The record behind a waiting card's quiet line: "You've approved 7 of these in a row". */
+export interface ApprovalRecord {
+  approvedInARow: number;
+  /** You approved every one of them. */
+  approvedByYou: boolean;
+  /** The latest decision about this kind of action. `note` and `by` only when it was in this chat. */
+  last?: { status: Exclude<ApprovalStatus, "pending" | "expired">; note?: string; by?: Person };
+}
+
+/**
+ * A Promotion (GLOSSARY.md): a bot asking to do one kind of action by itself, or losing that.
+ * "offered" is a question, "lost" can be given back, "never" can be let go of, each with an answer
+ * from someone who may (`canAnswer`). "accepted" means an approval rule lets it.
+ */
+export interface Promotion {
+  id: ID;
+  botId: ID;
+  status: "offered" | "accepted" | "not-yet" | "never" | "withdrawn" | "lost" | "setback";
+  /** The tool's title, like "Draft an email". */
+  title: string;
+  /** Only commands that start with these words. */
+  commandPrefix?: string;
+  accountLabel?: string;
+  /** How many approvals in a row it asked with. */
+  approvals: number;
+  approvedByYou: boolean;
+  /** Approvals in a row before it brings this up again after "not yet". */
+  asksAgainAfter: number;
+  stillAsksWhenTainted: boolean;
+  /** Why it was taken back ("asked": a person had it ask again), and in someone's words what was wrong. */
+  reason?: "denied" | "edited" | "undone" | "found-wrong" | "asked";
+  detail?: string;
+  settledBy?: Person;
+  settledAt?: ISODate;
+  canAnswer: boolean;
+}
+
+export type PromotionAnswer = "yes" | "not-yet" | "never";
+
+/** Why a kind of action always asks: a fixed limit, or a person's "never". */
+export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "outside" | "never";
+
+/** Where a bot stands with one kind of action: a tool on one account, or commands that start the same way. */
+export interface ActionKind {
+  key: string;
+  state: "by-itself" | "asks-again" | "on-its-way" | "always-asks";
+  title: string;
+  commandPrefix?: string;
+  accountLabel?: string;
+  /** "by-itself": the approval rule (GLOSSARY.md) that lets it, since when, and who saved it. */
+  since?: ISODate;
+  ruleId?: ID;
+  savedBy?: Person;
+  /** You may have it ask again: owners, admins and whoever saved the rule. */
+  canRemove: boolean;
+  stillAsksWhenTainted: boolean;
+  /** "on-its-way": approvals in a row of those it needs, on how many different days. */
+  approvedInARow: number;
+  approvalsNeeded: number;
+  days: number;
+  daysNeeded: number;
+  why?: AlwaysAsks;
+  /** "asks-again" and a person's "never": what was said, to give back or let go of. */
+  promotion?: Promotion;
+}
+
+export interface LatestDecision {
+  approvalId: ID;
+  threadId: ID;
+  title: string;
+  summary: string;
+  status: Exclude<ApprovalStatus, "pending">;
+  note?: string;
+  by?: Person;
+  decidedAt?: ISODate;
+}
+
+/** A bot's record as an employee (ADR 0041), worked out from its approvals and approval rules. */
+export interface BotTrust {
+  /** The security level that applies now: at "read-only" and "full-access" it never asks. */
+  level: SecurityLevel;
+  /** The one thing it asks you now. */
+  question?: Promotion;
+  kinds: ActionKind[];
+  /** What always asks at this level, whatever its record. */
+  limits: AlwaysAsks[];
+  counts: { approved: number; edited: number; denied: number; expired: number };
+  /** In chats you're in. */
+  latest: LatestDecision[];
+}
+
+/** A bot's record as loaded: the last one stays while a newer one is on its way. */
+export interface BotTrustLoad {
+  loading: boolean;
+  record?: BotTrust;
+  error?: string;
 }
 
 /** The desktop and local agent behind an approval: "On Ali's PC · Claude Code". */
@@ -380,30 +489,6 @@ export interface AlwaysAllowOffer {
 /** Approve and always allow: for a command tool, the words its commands start with. */
 export interface RememberRule {
   commandPrefix?: string;
-}
-
-/** An approval rule (GLOSSARY.md → Approval rule), "Always allow" in the app: what a bot may do without asking. */
-export interface ApprovalRule {
-  id: ID;
-  botId: ID;
-  /** Plugin id + tool name, like "computer.run". */
-  tool: string;
-  /** The tool's title, like "Run a command". */
-  title: string;
-  /** Only commands that start with these words. Absent: the whole tool, with any details. */
-  commandPrefix?: string;
-  /** The account it covers, when the tool works through one. */
-  accountLabel?: string;
-  createdBy?: ID;
-  createdByName?: string;
-  createdAt: ISODate;
-}
-
-/** A bot's approval rules as loaded (API only): `loading` while they're on their way. */
-export interface ApprovalRuleList {
-  loading: boolean;
-  items: ApprovalRule[];
-  error?: string;
 }
 
 /* ---------- Integrations (plugins) ---------- */

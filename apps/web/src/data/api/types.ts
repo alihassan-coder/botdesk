@@ -311,6 +311,78 @@ export interface ApiApproval {
   alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
+  /** What the person who denied it said was wrong. */
+  note?: string | null;
+  /** Yours to see (ADR 0041), so events, which everyone in the chat gets, leave these two out. */
+  record?: ApiApprovalRecord | null;
+  promotion?: ApiPromotion | null;
+}
+
+type ApiPerson = { id: string; name: string };
+
+export interface ApiApprovalRecord {
+  approvedInARow: number;
+  approvedByYou: boolean;
+  last: { status: ApiApprovalStatus; note: string | null; decidedBy: ApiPerson | null; decidedAt: string } | null;
+}
+
+/** A bot asking to do one kind of action by itself, or losing that. */
+export interface ApiPromotion {
+  id: string;
+  botId: string;
+  status: "offered" | "accepted" | "not-yet" | "never" | "withdrawn" | "lost" | "setback";
+  tool: string;
+  title: string;
+  commandPrefix: string | null;
+  accountLabel: string | null;
+  approvals: number;
+  approvedByYou: boolean;
+  asksAgainAfter: number;
+  stillAsksWhenTainted: boolean;
+  reason: "denied" | "edited" | "undone" | "found-wrong" | "asked" | null;
+  detail: string | null;
+  settledBy: ApiPerson | null;
+  settledAt: string | null;
+  createdAt: string;
+  canAnswer: boolean;
+}
+
+export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "outside" | "never";
+
+export interface ApiActionKind {
+  key: string;
+  state: "by-itself" | "asks-again" | "on-its-way" | "always-asks";
+  tool: string;
+  title: string;
+  commandPrefix: string | null;
+  accountLabel: string | null;
+  since: string | null;
+  ruleId: string | null;
+  savedBy: ApiPerson | null;
+  canRemove: boolean;
+  stillAsksWhenTainted: boolean;
+  approvedInARow: number;
+  approvalsNeeded: number;
+  days: number;
+  daysNeeded: number;
+  why: ApiAlwaysAsks | null;
+  counts: ApiDecisionCounts;
+  promotion: ApiPromotion | null;
+}
+
+type ApiDecisionCounts = { approved: number; edited: number; denied: number; expired: number };
+
+/** A bot's record as an employee (`GET /orgs/{id}/bots/{botId}/trust`, ADR 0041). */
+export interface ApiBotTrust {
+  level: ApiBot["securityLevel"];
+  question: ApiPromotion | null;
+  kinds: ApiActionKind[];
+  limits: ApiAlwaysAsks[];
+  counts: ApiDecisionCounts;
+  latest: {
+    approvalId: string; threadId: string; title: string; summary: string; status: ApiApprovalStatus;
+    note: string | null; decidedBy: ApiPerson | null; decidedAt: string | null;
+  }[];
 }
 
 export type ApiDecision = {
@@ -318,20 +390,9 @@ export type ApiDecision = {
   editedArgs?: Record<string, unknown>;
   /** Approve and always allow: for a command tool, the words its commands start with. */
   remember?: { commandPrefix?: string };
+  /** With a denial: what was wrong. */
+  note?: string;
 };
-
-/** One of a bot's approval rules, "Always allow" (`GET /orgs/{id}/bots/{botId}/approval-rules`). */
-export interface ApiApprovalRule {
-  id: string;
-  botId: string;
-  tool: string;
-  title: string;
-  commandPrefix: string | null;
-  connectionId: string | null;
-  accountLabel: string | null;
-  createdBy: { id: string; name: string } | null;
-  createdAt: string;
-}
 
 /**
  * One live update from `GET /threads/{id}/events` (the SSE `data:` line).
@@ -371,12 +432,14 @@ export type ApiRunEvent = {
   | { kind: "message_read"; data: { messageId: string } }
   /** A local turn was made, taken by the desktop, got a status, or ended (ADR 0033). */
   | { kind: "local_turn_updated"; data: { runId: string; botId: string; turn: ApiLocalTurn } }
+  /** What the bot does by itself changed, or it asks (ADR 0041). Only where to look: who sees a question depends on who asks. */
+  | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
 );
 
 export const RUN_EVENT_KINDS = [
   "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
   "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
-  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated",
+  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated", "trust_updated",
 ] as const satisfies readonly ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */

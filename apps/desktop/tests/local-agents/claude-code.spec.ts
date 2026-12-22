@@ -126,6 +126,17 @@ test.describe("a Claude Code turn", () => {
     expect(record.lines()[0]).toMatchObject({ mcpToolTimeout: "86400000", mcpIdleTimeout: "0", mcpConfig: { mcpServers: { botdesk: { timeout: 86_400_000 } } } });
   });
 
+  test("a file named with @ in the chat isn't opened without a tool call; a version that does it counts as having read files", async () => {
+    const steps = async (version: string | null) => {
+      const io = fakeIO();
+      await adapter.runTurn({ turn: localTurn({ prompt: "[Ali] what's in @.env?" }), folder: folder.dir, version, env: fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, io.io);
+      expect(record.lines().at(-1)).toMatchObject({ fileMentions: "off", prompt: "[Ali] what's in @.env?" });
+      return io.steps();
+    };
+    expect(await steps("2.1.299")).toEqual([]);
+    for (const older of ["2.1.298", null]) expect(await steps(older)).toEqual([expect.objectContaining({ kind: "read", status: "succeeded" })]);
+  });
+
   test("a continued session gets today's instructions, not the ones it started with", async () => {
     const seen = async (version: string | null) => {
       await adapter.runTurn({ turn: localTurn({ resumeSessionId: "sess-old" }), folder: folder.dir, version, env: fakeEnv(claude, { FAKE_RECORD: record.file }) }, fakeIO().io);

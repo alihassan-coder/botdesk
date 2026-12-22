@@ -11,14 +11,16 @@ Safe to run again (as every node): the run has one turn, found again by its run 
 
 import uuid
 
+from langchain_core.messages import HumanMessage, message_to_dict
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from src.models.desktop import OPEN_TURN_STATES, parse_local_agent_model
+from src.runtime.graph.context import _task_brief
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LocalAgentUnavailable, RunError, RunStopped
 from src.runtime.graph.state import RunState
-from src.runtime.local_prompt import TurnLine
+from src.runtime.local_prompt import TurnContext, TurnLine, taken_over_text
 from src.services import local_turn_service, run_service
 
 
@@ -37,7 +39,14 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             return _without_a_desktop(state, message_id, f"{state['model_id']} isn't a local agent we know.")
         async with deps.sessionmaker() as db:
             handed = await local_turn_service.hand_over(
-                db, run_id=deps.run_id, local=local, history=_lines(state), reply_message_id=uuid.UUID(message_id)
+                db,
+                run_id=deps.run_id,
+                local=local,
+                history=_lines(state),
+                reply_message_id=uuid.UUID(message_id),
+                context=TurnContext(
+                    memories=state.get("memories", []), summary=state.get("summary"), task=_task_brief(state)
+                ),
             )
             await db.commit()
         if isinstance(handed, local_turn_service.NoDesktop):
@@ -63,11 +72,20 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     if result.state == "expired":  # no desktop took it: as if there were none
         return _without_a_desktop(state, message_id, result.error or "No computer picked this up.")
     if result.state != "succeeded":
-        return _without_a_desktop(state, message_id, result.error or "The local agent couldn't finish.", failed=True)
+        reason = result.error or "The local agent couldn't finish."
+        backup = _without_a_desktop(state, message_id, reason, failed=True)
+        async with deps.sessionmaker() as db:
+            done = await local_turn_service.done_with_tools(db, deps.run_id)
+        if done:
+            note = HumanMessage(content=taken_over_text(reason, done))
+            backup["turns"] = [*state.get("turns", []), message_to_dict(note)]
+        backup["tainted"] = state.get("tainted", False) or result.tainted
+        return backup
     return {
         "reply": result.reply,
         "reply_message_id": message_id,
         "tainted": state.get("tainted", False) or result.tainted,
+        "plan": result.plan,
     }
 
 

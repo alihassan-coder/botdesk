@@ -23,7 +23,7 @@ from typing import Any
 from botdesk_plugin_sdk import ToolContext, ToolResult, ToolSpec, describe_character, hidden_characters
 from pydantic import BaseModel, Field, field_validator
 
-from botdesk_gmail import api
+from botdesk_gmail import api, confirm
 from botdesk_gmail.text import (
     MESSAGE_CAP,
     RESULT_CAP,
@@ -286,5 +286,7 @@ DRAFT_TOOLS = (
         handler=send_draft,
         scopes=(MODIFY_SCOPE,),
         summarize=_summary,
+        confirm=confirm.sent,
+        done=lambda args: f"Draft sent to {recipients_line(args)}",
     ),
 )

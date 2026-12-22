@@ -315,22 +315,46 @@ test("network trouble backs off, then the runner is online again and takes the t
   expect(r.connection).toBe("online");
 });
 
-test("a turn past its time limit is stopped and fails with a sentence", async () => {
-  // Turns from the server are at least 60 seconds long; this one is cut to 1 second after it arrives.
+/** Turns from the server are at least 60 seconds long; these are cut to 1 second after they arrive. */
+function oneSecondTurns(): RunnerOptions["api"] {
   const api = createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch });
   const nextTurn: typeof api.nextTurn = async (wait, signal) => {
     const turn = await api.nextTurn(wait, signal);
     return turn && { ...turn, maxSeconds: 1 };
   };
+  return { ...api, nextTurn };
+}
+
+test("a turn past its time limit is stopped and fails with a sentence", async () => {
   startRunner(
     scripted(async (_input, io) => {
       await untilStopped(io);
       return { status: "cancelled", reply: "" };
     }),
-    { api: { ...api, nextTurn } },
+    { api: oneSecondTurns() },
   );
   server.addTurn(localTurn({ id: "t-10" }));
   await expect.poll(() => server.finished.get("t-10"), { timeout: 10_000 }).toMatchObject({ status: "failed", error: "Stopped after 1 second, the time limit for a turn." });
+});
+
+test("the time a person takes to answer doesn't count for a turn's limit, and work after it does", async () => {
+  let decided = false;
+  server.permission = () => (decided ? { decision: "allow", approvalId: "appr-1", message: null } : PENDING);
+  let allowed = false;
+  startRunner(
+    scripted(async (_input, io) => {
+      allowed = (await io.askPermission(BASH)).decision === "allow";
+      await untilStopped(io);
+      return { status: "cancelled", reply: "" };
+    }),
+    { api: oneSecondTurns() },
+  );
+  server.addTurn(localTurn({ id: "t-32" }));
+  await expect.poll(() => server.asks.get("t-32")?.length ?? 0, { timeout: 15_000 }).toBeGreaterThan(3); // several seconds of a 1 second turn
+  expect(server.finished.has("t-32")).toBe(false);
+  decided = true;
+  await expect.poll(() => server.finished.get("t-32"), { timeout: 10_000 }).toMatchObject({ error: "Stopped after 1 second, the time limit for a turn." });
+  expect(allowed).toBe(true);
 });
 
 test("a session that's gone is tried once more without it", async () => {
@@ -465,6 +489,31 @@ test("a server that keeps failing a question gets a deny after a few tries", asy
   server.addTurn(localTurn({ id: "t-16" }));
   await expect.poll(() => server.finished.get("t-16")).toMatchObject({ reply: "deny: BotDesk couldn't reach the server to ask for approval." });
   expect(server.asks.get("t-16")).toHaveLength(3);
+});
+
+test("a question the server couldn't be reached about is withdrawn once it can, so its card closes", async () => {
+  server.permission = () => ({ status: 503, detail: "Down." });
+  server.failWithdraws = 2;
+  startRunner(
+    scripted(async (_input, io) => {
+      await io.askPermission(BASH);
+      await new Promise((resolve) => setTimeout(resolve, 1_000)); // it goes on with something else
+      return { status: "succeeded", reply: "ok" };
+    }),
+    { timing: { backoffMinMs: 20, backoffMaxMs: 40, permissionErrorsMax: 3 } },
+  );
+  server.addTurn(localTurn({ id: "t-33" }));
+  await expect.poll(() => server.finished.get("t-33"), { timeout: 10_000 }).toBeTruthy();
+  expect(server.withdrawn.get("t-33")).toEqual(["toolu_1"]);
+});
+
+test("someone who left the organization gets the server's own sentence at once, and the turn is finished", async () => {
+  const LEFT = "You aren't in this bot's organization any more, so it can't use its tools for you.";
+  server.permission = () => ({ status: 409, detail: LEFT });
+  startRunner(asksOnce);
+  server.addTurn(localTurn({ id: "t-34" }));
+  await expect.poll(() => server.finished.get("t-34"), { timeout: 10_000 }).toMatchObject({ status: "succeeded", reply: `deny: BotDesk couldn't ask for approval: ${LEFT}` });
+  expect(server.asks.get("t-34")).toHaveLength(2); // the second after a heartbeat said the turn goes on
 });
 
 test("once the agent is done, the turn's signal is aborted, so nothing it started keeps waiting", async () => {

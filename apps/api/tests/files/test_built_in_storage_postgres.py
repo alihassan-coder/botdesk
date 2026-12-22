@@ -1,0 +1,189 @@
+"""The built-in storage on real Postgres (ADR 0039): the storage itself, two servers writing at
+once, and a chat with attachments on a server with no disk and nothing set up."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+
+from src.main import create_app
+from src.models import File
+from src.storage import DatabaseStorage, Limits, StorageError
+from src.storage.database import used_bytes
+from tests.conftest import Postgres, _empty_database, pg_settings, postgres_url, sign_up
+from tests.support.pdf import a_pdf
+
+LIMITS = Limits(file_mb=1, org_mb=1, total_mb=2)
+
+
+@pytest.fixture
+async def database(pg: Postgres) -> AsyncIterator[tuple[AsyncEngine, uuid.UUID]]:
+    """An engine of its own, as another server has, and an organization."""
+    me = await sign_up(pg.client)
+    engine = create_async_engine(pg_settings().sqlalchemy_url)
+    yield engine, uuid.UUID(me["organizations"][0]["id"])
+    await engine.dispose()
+
+
+async def test_the_storage_keeps_replaces_and_deletes(database: tuple[AsyncEngine, uuid.UUID]) -> None:
+    engine, org_id = database
+    data = bytes(range(256)) * 100
+    async with AsyncSession(engine) as db:
+        storage = DatabaseStorage(db, org_id, LIMITS)
+        await storage.check()
+        await storage.put("botdesk/a.bin", b"first", content_type="application/octet-stream")
+        await storage.put("botdesk/a.bin", data, content_type="application/octet-stream")
+        await db.commit()
+    async with AsyncSession(engine) as db:
+        storage = DatabaseStorage(db, org_id, LIMITS)
+        assert await storage.get("botdesk/a.bin") == data
+        assert await used_bytes(db, org_id) == len(data)
+        with pytest.raises(StorageError, match="isn't there"):
+            await DatabaseStorage(db, uuid.uuid4(), LIMITS).get("botdesk/a.bin")
+        await storage.delete("botdesk/a.bin")
+        await storage.delete("botdesk/a.bin")  # already gone: fine
+        await db.commit()
+        assert await used_bytes(db, org_id) == 0
+
+
+async def test_two_servers_cant_both_take_the_last_space(database: tuple[AsyncEngine, uuid.UUID]) -> None:
+    engine, org_id = database
+    data = b"x" * (700 * 1024)
+
+    async def save(key: str) -> None:
+        async with AsyncSession(engine) as db:
+            await DatabaseStorage(db, org_id, LIMITS).put(key, data, content_type="text/plain")
+            await asyncio.sleep(0.2)  # the other one is writing meanwhile
+            await db.commit()
+
+    done = await asyncio.gather(save("botdesk/one"), save("botdesk/two"), return_exceptions=True)
+
+    assert sorted(type(result).__name__ for result in done) == ["NoneType", "StorageError"]
+    async with AsyncSession(engine) as db:
+        assert await used_bytes(db, org_id) == len(data)
+
+
+@pytest.fixture
+async def diskless() -> AsyncIterator[httpx.AsyncClient]:
+    """The app as on Vercel: no disk, nothing set up, bots replying. Not beside `pg`'s app, whose
+    worker (with a disk) would take some of its runs."""
+    await _empty_database(postgres_url())
+    app = create_app(pg_settings(local_files=False))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        yield client
+
+
+async def _run(client: httpx.AsyncClient, org: str, thread: str, body: dict[str, Any]) -> None:
+    sent = await client.post(f"{thread}/messages", json=body)
+    assert sent.status_code == 201, sent.text
+    run_id = sent.json()["runIds"][0]
+    for _ in range(200):
+        status = (await client.get(f"{org}/runs/{run_id}")).json()["status"]
+        if status in ("succeeded", "failed"):
+            assert status == "succeeded"
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("the run never finished")
+
+
+async def test_attach_a_photo_and_a_pdf_the_bot_reads_it_and_saves_a_report(diskless: httpx.AsyncClient) -> None:
+    client = diskless
+    me = await sign_up(client, email="sara@acme.dev")
+    org = f"/api/v1/orgs/{me['organizations'][0]['id']}"
+    bot = (await client.post(f"{org}/bots", json={"name": "Scout"})).json()
+    thread = f"{org}/threads/{(await client.post(f'{org}/threads/dm', json={'botId': bot['id']})).json()['id']}"
+
+    attached = []
+    for name, data, kind in (
+        ("photo.png", b"\x89PNG\r\n\x1a\n", "image/png"),
+        ("q3.pdf", a_pdf("Revenue rose"), "application/pdf"),
+    ):
+        response = await client.post(
+            f"{org}/files", data={"botId": bot["id"], "keepBoth": "true"}, files={"file": (name, data, kind)}
+        )
+        assert response.status_code == 201, response.text
+        attached.append(response.json()["id"])
+
+    await _run(client, org, thread, {"text": "/tool files.read path=q3.pdf", "attachments": attached})
+    events = (await client.get(f"{thread}/events", params={"follow": False}, headers={"Last-Event-ID": "0"})).text
+    assert "Revenue rose" in events
+
+    await _run(client, org, thread, {"text": '/tool files.save path=report.md text="All good."'})
+    files = (await client.get(f"{org}/files", params={"botId": bot["id"]})).json()
+    report = next(file for file in files if file["path"] == "report.md")
+    opened = await client.get(f"{org}/files/{report['id']}/content")
+    assert (opened.text, opened.headers["content-type"]) == ("All good.", "text/markdown; charset=utf-8")
+    assert opened.headers["content-disposition"] == "inline; filename*=UTF-8''report.md"
+
+    await sign_up(client, email="eve@globex.dev")  # now signed in as Eve
+    assert (await client.get(f"{org}/files/{report['id']}/content")).status_code == 404
+
+
+async def test_an_upload_during_a_bots_removal_leaves_no_bytes(diskless: httpx.AsyncClient) -> None:
+    me = await sign_up(diskless, email="sara@acme.dev")
+    org_id = uuid.UUID(me["organizations"][0]["id"])
+    org = f"/api/v1/orgs/{org_id}"
+    bot_id = (await diskless.post(f"{org}/bots", json={"name": "Scout"})).json()["id"]
+    engine = create_async_engine(pg_settings().sqlalchemy_url)
+    try:
+        async with AsyncSession(engine) as db:
+            # An upload as far as its commit: the bytes and the row are written, nobody sees them yet.
+            await DatabaseStorage(db, org_id, LIMITS).put("botdesk/scout/late.txt", b"late", content_type="text/plain")
+            db.add(
+                File(
+                    org_id=org_id,
+                    bot_id=uuid.UUID(bot_id),
+                    path="late.txt",
+                    storage_key="botdesk/scout/late.txt",
+                    storage="database",
+                    content_type="text/plain",
+                    size_bytes=4,
+                    sha256="0" * 64,
+                )
+            )
+            await db.flush()
+            removing = asyncio.create_task(diskless.delete(f"{org}/bots/{bot_id}"))
+            await asyncio.sleep(1)
+            await db.commit()
+            assert (await removing).status_code == 204
+        async with AsyncSession(engine) as db:
+            assert await used_bytes(db, org_id) == 0
+    finally:
+        await engine.dispose()
+
+
+async def test_the_table_on_disk_has_a_ceiling_every_process_sees(database: tuple[AsyncEngine, uuid.UUID]) -> None:
+    engine, org_id = database
+    async with AsyncSession(engine) as db:
+        limits = Limits(file_mb=1, org_mb=1, total_mb=2, table_mb=0)
+        with pytest.raises(StorageError, match="storage is full"):
+            await DatabaseStorage(db, org_id, limits).put("botdesk/a", b"a", content_type="text/plain")
+
+
+async def test_replacing_a_file_while_its_bot_is_removed_doesnt_deadlock(diskless: httpx.AsyncClient) -> None:
+    me = await sign_up(diskless, email="sara@acme.dev")
+    org_id = uuid.UUID(me["organizations"][0]["id"])
+    org = f"/api/v1/orgs/{org_id}"
+    bot_id = (await diskless.post(f"{org}/bots", json={"name": "Scout"})).json()["id"]
+    saved = await diskless.post(f"{org}/files", data={"botId": bot_id}, files={"file": ("a.txt", b"old", "text/plain")})
+    engine = create_async_engine(pg_settings().sqlalchemy_url)
+    try:
+        async with AsyncSession(engine) as db:
+            file = await db.get_one(File, uuid.UUID(saved.json()["id"]))
+            await DatabaseStorage(db, org_id, LIMITS).put(file.storage_key, b"newer", content_type="text/plain")
+            removing = asyncio.create_task(diskless.delete(f"{org}/bots/{bot_id}"))
+            await asyncio.sleep(1)
+            file.size_bytes = 5
+            await db.commit()
+            assert (await removing).status_code == 204
+        async with AsyncSession(engine) as db:
+            assert await used_bytes(db, org_id) == 0
+    finally:
+        await engine.dispose()

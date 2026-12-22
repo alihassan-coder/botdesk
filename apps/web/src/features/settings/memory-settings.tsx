@@ -4,11 +4,13 @@ import { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBots, useBotsLoading } from "@/data/store";
 import { BotMemories } from "@/features/memory/bot-memories";
+import { ChatHistory } from "./chat-history";
 import { MemoryKeyCard } from "./memory-key-card";
 import { SettingsSection } from "./settings-shell";
 
 /**
- * Settings → Memory: pick a bot to see what it remembers, correct it, or make it forget; and the org's memory key.
+ * Settings → Memory & history: pick a bot to see what it remembers, correct it, or make it forget; how much of
+ * a chat bots read and how long it's kept; and the org's memory key.
  * `/forget` in a chat opens it on that chat's bot (`botId`) with its words searched (`query`).
  */
 export function MemorySettings({ botId, query }: { botId?: string; query?: string } = {}) {
@@ -40,6 +42,10 @@ export function MemorySettings({ botId, query }: { botId?: string; query?: strin
             {loading ? "Loading your bots…" : "Hire a bot first. What it learns will show up here."}
           </p>
         )}
+      </SettingsSection>
+
+      <SettingsSection title="Chat history" description="How much of a chat bots read, and how long messages are kept.">
+        <ChatHistory />
       </SettingsSection>
 
       <SettingsSection

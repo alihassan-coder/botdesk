@@ -40,5 +40,8 @@ class Bot(IdMixin, CreatedAtMixin, Base):
     monthly_budget_usd: Mapped[int] = mapped_column(default=50)
     # Off: the bot neither recalls nor saves memories (what it already knows stays until forgotten).
     memory_enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # "Have another AI check its work" (ADR 0041 §2). Off: no checker and no second opinions; what
+    # BotDesk looks up by itself still shows on its receipts.
+    checks_enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
     computer: Mapped[str] = mapped_column(String(20), default="browser", server_default=text("'browser'"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

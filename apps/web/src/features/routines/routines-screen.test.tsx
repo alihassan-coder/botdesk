@@ -6,6 +6,7 @@ import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { CreateRoutineScreen } from "./create-routine-screen";
 import { RoutineForm } from "./routine-form";
 import { RoutinesScreen } from "./routines-screen";
+import { RUNNING_CHECK_MS } from "./use-fresh-routines";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, back: vi.fn() }) }));
@@ -74,6 +75,21 @@ describe("Routines on the API", () => {
     await user.click(screen.getByRole("button", { name: "Run now" }));
     await waitFor(() => expect(screen.getByRole("article", { name: "Morning digest" })).toHaveTextContent("Running now"));
     expect(api.sent.some((r) => r.key === "POST /api/v1/orgs/o1/routines/r1/run-now")).toBe(true);
+  });
+
+  it("says how a run went once it ends, without reloading", async () => {
+    await signIn([{ ...apiRoutine, lastResult: "running" }]);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      renderUI(<RoutinesScreen />);
+      expect(screen.getByRole("article", { name: "Morning digest" })).toHaveTextContent("Running now");
+      await vi.waitFor(() => expect(getStoreSnapshot().routines[0].lastOutcome).toBe("running"));
+      api.routes["GET /api/v1/orgs/o1/routines"] = { status: 200, body: [apiRoutine] };
+      vi.advanceTimersByTime(RUNNING_CHECK_MS);
+      await waitFor(() => expect(screen.getByRole("article", { name: "Morning digest" })).toHaveTextContent("Last run worked"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a member sees a teammate's routine but can't change it", async () => {

@@ -121,7 +121,7 @@ async def reset_password(db: AsyncSession, body: ResetPasswordIn, *, limiter: Ra
 
 
 async def update_profile(db: AsyncSession, user: User, body: ProfileUpdate) -> MeOut:
-    await auth_service.update_profile(db, user, name=body.name, handle=body.handle)
+    await auth_service.update_profile(db, user, name=body.name, handle=body.handle, timezone=body.timezone)
     await db.commit()
     return await me(db, user)
 

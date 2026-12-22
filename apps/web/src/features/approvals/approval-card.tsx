@@ -12,13 +12,17 @@ import { PartCard } from "@/features/messages/part-card";
 import { AlwaysAllow } from "./always-allow";
 import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
 import { ApprovalEditor } from "./approval-editor";
+import { ApprovalRecord } from "./approval-record";
+import { DenyForm } from "./deny-form";
+import { PromotionNote } from "./promotion-note";
 import { RISK } from "./risk";
 
 /**
  * A bot paused on a risky action. You see exactly what it wants to do and why it asked, then
- * choose: Approve, Deny, or Edit (change the details, then approve). Nothing happens until you decide.
+ * choose: Approve, Deny (and say what was wrong, if you like), or Edit (change the details, then
+ * approve). Nothing happens until you decide. Afterwards the bot may ask to do this by itself (ADR 0041).
  *
- * Focus follows the flow: Edit focuses the form's first field, Cancel returns to Edit, and your
+ * Focus follows the flow: Edit focuses the form's first field, Cancel returns to Edit (and Back to Deny), and your
  * decision moves focus to the decision line, which sits in a live region that stays mounted,
  * so the decision is announced whoever made it. If someone else decides while your edit is
  * open, the form closes, the card says your changes weren't used, and focus (if it was in the
@@ -30,6 +34,7 @@ import { RISK } from "./risk";
 export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const approval = useApproval(approvalId);
   const [isEditing, setIsEditing] = useState(false);
+  const [isDenying, setIsDenying] = useState(false);
   /** Someone else decided while your edit was open: the form is gone, and the card says so. */
   const [editOverruled, setEditOverruled] = useState(false);
   const [deciding, setDeciding] = useState<"approve" | "deny" | null>(null);
@@ -38,9 +43,10 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const [rememberError, setRememberError] = useState<string>();
   const botName = useBot(approval?.botId)?.name ?? "this bot";
   const editButton = useRef<HTMLButtonElement>(null);
+  const denyButton = useRef<HTMLButtonElement>(null);
   const decisionLine = useRef<HTMLParagraphElement>(null);
-  /** Where focus goes after the next render: back to Edit, or to the decision line. */
-  const focusNext = useRef<"edit" | "decision" | null>(null);
+  /** Where focus goes after the next render: back to Edit or Deny, or to the decision line. */
+  const focusNext = useRef<"edit" | "deny" | "decision" | null>(null);
   const isPending = approval?.status === "pending";
 
   // Decided elsewhere while you were editing: close the edit (adjusting state while rendering,
@@ -57,7 +63,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   }, [editOverruled]);
 
   useEffect(() => {
-    const target = focusNext.current === "edit" ? editButton.current : focusNext.current === "decision" ? decisionLine.current : null;
+    const targets = { edit: editButton, deny: denyButton, decision: decisionLine };
+    const target = focusNext.current && targets[focusNext.current].current;
     if (!target) return;
     focusNext.current = null;
     target.focus();
@@ -70,11 +77,11 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const alwaysAllow = onDesktop ? undefined : approval.alwaysAllow;
   const saving = alwaysAllow !== undefined && remember !== null;
 
-  async function decide(decision: "approve" | "deny") {
+  async function decide(decision: "approve" | "deny", note?: string) {
     setDeciding(decision);
     setRememberError(undefined);
     const rule = decision === "approve" && saving ? remember : undefined;
-    const result = await actions.decideApproval(approvalId, decision, undefined, rule);
+    const result = await actions.decideApproval(approvalId, decision, undefined, rule, note);
     setDeciding(null);
     if (result.ok) focusNext.current = "decision";
     // A rule the API won't save: say why next to it; nothing was decided.
@@ -90,6 +97,11 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   function closeEditor(decided: boolean) {
     focusNext.current = decided ? "decision" : "edit";
     setIsEditing(false);
+  }
+
+  function closeDeny() {
+    focusNext.current = "deny";
+    setIsDenying(false);
   }
 
   return (
@@ -123,7 +135,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
-          {alwaysAllow && (
+          <ApprovalRecord approval={approval} />
+          {alwaysAllow && !isDenying && (
             <AlwaysAllow
               offer={alwaysAllow}
               botName={botName}
@@ -134,21 +147,28 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
               disabled={deciding !== null}
             />
           )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => decide("approve")} disabled={deciding !== null}>
-              {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
-            </Button>
-            {!onDesktop && (
-              <Button ref={editButton} size="sm" variant="outline" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
-                Edit
+          {isDenying ? (
+            <DenyForm botName={botName} denying={deciding === "deny"} onDeny={(note) => void decide("deny", note)} onBack={closeDeny} />
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => decide("approve")} disabled={deciding !== null}>
+                {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
               </Button>
-            )}
-            <Button size="sm" variant="ghost" onClick={() => decide("deny")} disabled={deciding !== null}>
-              {deciding === "deny" && <Spinner />} Deny
-            </Button>
-          </div>
+              {!onDesktop && (
+                <Button ref={editButton} size="sm" variant="outline" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
+                  Edit
+                </Button>
+              )}
+              {/* A local agent's own question can't carry a reason back, so there Deny is one click. */}
+              <Button ref={denyButton} size="sm" variant="ghost" onClick={() => (onDesktop ? void decide("deny") : setIsDenying(true))} disabled={deciding !== null}>
+                {deciding === "deny" && <Spinner />} Deny
+              </Button>
+            </div>
+          )}
         </>
       ) : null}
+      {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">Said: {approval.note}</p>}
+      {!isPending && approval.promotion && <PromotionNote promotion={approval.promotion} className="mt-3 border-t pt-3" />}
     </PartCard>
   );
 }

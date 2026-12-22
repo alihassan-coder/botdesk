@@ -48,9 +48,15 @@ BotDesk is in a rare place to do this. It holds the record of every action and e
 - **Several checkers voting.** It costs people's plans more than it helps. One check, one fix.
 - **Blocking the reply until everything is confirmed.** The person sees the answer as it's written; the receipt follows in the same message.
 
+## A local agent as the checker (not built)
+
+The checker is chosen as a model id, so the requester's own Codex could check Claude Code's work as `desktop:codex/…`. That needs: more than one local turn per run (turns are one per run now), the check node waiting for a turn as `desktop_turn` does, a turn that may only read and that ends in the checker's form, and a limit on how long the reply waits for it. The same second turn would let a local agent fix what was found.
+
 ## Consequences
 
 - A checked run costs at most 5 more model calls: the check, one more after a fix, and 3 second opinions. They're recorded as their own line in usage.
 - Tools that can't be confirmed say so. Plugin makers have a reason to add `confirm`.
 - A clean check isn't a guarantee, and the receipt never claims it is.
+- **Clicks on websites always ask, also by hand.** "Always allow" (ADR 0026) could be ticked for a browser click, and then covered every click on every site, "Place order" included, even after a hostile page. It's no longer offered for clicking, typing or choosing on websites, and rules saved before allow nothing. A bot's details say so under what always asks. This narrows ADR 0026; its other rules stand.
+- Commands can be earned only from a short list that tests, checks, builds or looks (`runtime.trust.SAFE_COMMANDS`). Others, like `git push`, can still be always allowed by hand.
 - New terms for the glossary: **Receipt**, **Checker**, **Promotion**.

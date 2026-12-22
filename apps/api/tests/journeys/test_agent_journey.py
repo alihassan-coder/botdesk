@@ -140,13 +140,17 @@ async def test_continue_picks_up_a_task_that_hit_its_limit(team: Team) -> None:
     patched = await team.client.patch(f"{team.org}/bots/{team.bot['id']}", json={"maxSteps": 1})
     assert patched.status_code == 200, patched.text
     sent = await team.client.post(f"{team.chat}/messages", json={"text": "/tool demo.current_time"})
-    (run_id,) = sent.json()["runIds"]  # one step calls the tool; the answer would need a second
+    (run_id,) = sent.json()["runIds"]  # one step calls the tool; its answer comes at the limit, and says so
     await team.app.state.runs.wait_until_idle()
     run = (await team.client.get(f"{team.org}/runs/{run_id}")).json()
-    assert run["status"] == "failed"
+    assert run["status"] == "succeeded"
+    stopped = await team.last_from_bot()
+    assert [part["type"] for part in stopped["parts"]] == ["tool-call", "text", "limit-stop"]
 
     continued = await team.client.post(f"{team.org}/runs/{run['id']}/continue")
     assert continued.status_code == 200, continued.text
     await team.app.state.runs.wait_until_idle()
     assert (await team.client.get(f"{team.org}/runs/{run['id']}")).json()["status"] == "succeeded"
-    assert "Finished demo.current_time" in text_of(await team.last_from_bot())
+    whole = await team.last_from_bot()
+    assert whole["id"] == stopped["id"] and text_of(whole).startswith(text_of(stopped))
+    assert [part["type"] for part in whole["parts"]] == ["tool-call", "text"]

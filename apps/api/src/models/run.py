@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 
@@ -34,6 +35,8 @@ class Run(IdMixin, CreatedAtMixin, Base):
         # "Is anything still going on in this chat?" and "how many runs does this bot have going?"
         Index("ix_runs_thread_id_status", "thread_id", "status"),
         Index("ix_runs_bot_id_status", "bot_id", "status"),
+        # "While you were away": what finished for this member since they were last here.
+        Index("ix_runs_requester_id_finished_at", "requester_id", "finished_at"),
         # The database's own guard for "one run at a time per chat": at most one running run
         # per thread, even with several API copies. A second one fails to start, and waits.
         Index(
@@ -71,6 +74,9 @@ class Run(IdMixin, CreatedAtMixin, Base):
     steps_used: Mapped[int] = mapped_column(Integer, default=0)
     # Set once a tool returned outside text (an email, a web page): from then on risky calls ask.
     tainted: Mapped[bool] = mapped_column(default=False)
+    # Its task was handed over by a local agent that had read its member's computer, directly or through
+    # another teammate: like that agent, it asks before it sends anything out (ADR 0042).
+    has_read: Mapped[bool] = mapped_column(default=False, server_default=false())
     stop_requested: Mapped[bool] = mapped_column(default=False)
     # Its message was sent with "send now" while a run of the same bot was working (ADR 0022): that
     # run may take the message at its next step, which cancels this one.
@@ -80,10 +86,13 @@ class Run(IdMixin, CreatedAtMixin, Base):
     taken_by_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
     graph_version: Mapped[int] = mapped_column(Integer, default=1)
     error: Mapped[str | None] = mapped_column(Text)
-    # Why it failed, when the web offers a way on: "limit" (its steps or its time: Continue picks it up
-    # where it stopped), "budget", or "local_agent_unavailable" (no desktop of its requester could do its
-    # local turn: a backup model would). Empty for other failures and other runs.
+    # Why it stopped, when the web offers a way on: "limit" (its steps or its time: Continue picks it up
+    # where it stopped; one that answered with what it had has succeeded), "budget", or
+    # "local_agent_unavailable" (no desktop of its requester could do its local turn: a backup model
+    # would). Empty for other failures and other runs.
     error_code: Mapped[str | None] = mapped_column(String(40))
+    # The receipt of its work (ADR 0041), as its reply's `receipt` part shows it. Empty: nothing to say.
+    receipt: Mapped[dict[str, Any] | None]
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
 
@@ -115,7 +124,8 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
         waiting_approval → ready (approved) | denied
         denied / failed       (decided without running: policy said no, or bad arguments)
 
-    A row left `started` means we can't tell whether the tool finished (§4.1).
+    A row left `started` means we can't tell whether the tool finished (§4.1). For a call of a local turn
+    (ADR 0036) no run stops for that: once the turn ends the row is `unknown`, for good.
     """
 
     __tablename__ = "tool_executions"
@@ -134,8 +144,19 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     args: Mapped[dict[str, Any]] = mapped_column(default=dict)
     args_hash: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None]
+    # What looking it up right after it worked found (ADR 0041): {"state": confirmed | not_confirmed |
+    # unknown, "detail", "link"}. Empty: its tool has no way to check it (or it never ran).
+    confirmation: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     # The account the call worked on (ADR 0010 §9), when its plugin has one.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
+
+
+def really_succeeded(status: str, result: Mapping[str, Any] | None) -> bool:
+    """Whether a recorded call did what it was asked. `succeeded` alone says that the tool answered: an MCP
+    tool answers a failure too (`isError`), and so does a command on the bot's computer (`exitCode`).
+    Anything that counts, proves or learns from what a bot did asks this."""
+    answer = result or {}
+    return status == "succeeded" and not answer.get("isError") and answer.get("exitCode") in (None, 0)

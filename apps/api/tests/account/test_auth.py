@@ -179,3 +179,16 @@ async def test_a_new_handle_reads_only_the_handles_like_it(providers: FakeProvid
     reads = [s for s in seen if s.startswith(("SELECT users.handle", "SELECT organizations.slug"))]
     assert len(reads) == 2
     assert all(" LIKE " in s for s in reads), reads
+
+
+async def test_your_browsers_time_zone_is_saved_and_a_made_up_one_refused(client: httpx.AsyncClient) -> None:
+    me = await sign_up(client)
+    assert me["user"]["timezone"] is None
+
+    saved = await client.patch(f"{AUTH}/me", json={"timezone": "Asia/Karachi"})
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["user"]["timezone"], saved.json()["user"]["name"]) == ("Asia/Karachi", me["user"]["name"])
+
+    refused = await client.patch(f"{AUTH}/me", json={"timezone": "Mars/Olympus"})
+    assert (refused.status_code, refused.json()["detail"]) == (400, "Unknown time zone: Mars/Olympus.")
+    assert (await client.get(f"{AUTH}/me")).json()["user"]["timezone"] == "Asia/Karachi"

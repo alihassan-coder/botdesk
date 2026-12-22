@@ -76,12 +76,12 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 - [x] Cap every tool result where it comes back (head and tail kept, a note on how to read the rest), so one big result can't overflow a model's limit
 - [x] A smarter step budget: plan, find-tools and read-skill steps don't count (up to 10 a run); LangGraph's recursion limit follows the run's step limit (a bot limit above about 45 steps used to hit it first)
-- [ ] A run near its step limit wraps up with what it did and what's left, instead of stopping mid-task
+- [x] A run at its step or time limit answers with what it did and what's left, instead of stopping mid-task; Continue goes on in the same message
 - [x] An empty answer gets one reminder to answer the person
 - [x] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; a misspelt tool name gets the closest real names
 - [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
 - [x] A real-model evaluation suite (`apps/api/evals`): 14 real tasks judged by what the bot did, with a pass rate to compare; run before releases with a key
-- [ ] Later runs see a digest of the tool work earlier runs did in the chat
+- [x] Later runs see a digest of the tool work earlier runs did in the chat; bots know today's date and time where the person is; memory learns from the person's words after outside text too ([ADR 0045](adr/0045-learning-after-outside-text.md)); a bot opens the web addresses it was given ([ADR 0037](adr/0037-opening-addresses-a-bot-was-given.md))
 - [x] Read-only lookups in one step run at the same time (`run_reads`)
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count
 - [ ] Files: edit part of a file and search across files
@@ -143,6 +143,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 ### Onboarding
 - [x] First-time setup at `/welcome` for the owner of a new organization (no bots yet): name it, add an AI key, hire Chief (or another bot), connect Gmail; every step skippable, Finish opens the first bot's DM with its welcome; never shown to invited members, the demo, or again after finishing or skipping
+- [x] Setup's AI step offers a plan you already have (desktop app) or an API key, tested at once, and only continues when bots have a model to answer with; Settings → Models & keys has the organization's default model ([ADR 0046](adr/0046-the-default-model.md))
 
 ### Slash commands (from 2026-12-04)
 - [x] Typing `/` in a chat lists the slash commands from the API (`GET /orgs/{id}/slash-commands`), like the @ list: `/help`, `/summarize`, `/research`, `/remember`, `/forget`, `/routine`, `/approvals`, `/new`, `/stop`
@@ -152,7 +153,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 ### Later
 - [x] Usage and budgets on the API
-- [x] Model prices (`apps/api/src/services/pricing.py`) are effective-dated, so they switch by themselves: on **2026-12-01** Gemini 4 Carbon and Argon double, and gemini-2.5-pro / 2.5-flash switch models (no price from then); on **2027-01-01** gemini-3.8-flash doubles
+- [x] Model prices (`apps/api/src/services/pricing.py`, last checked 2026-12-22) are effective-dated, so they switch by themselves: on **2027-01-01** gemini-3.8-flash and gemini-3.6-flash double
 - [x] Unread counts in the chat list (per person, marked read when you look at the chat)
 - [x] Manage a group: rename it, add and remove people and bots (its creator, owners and admins)
 - [x] Marketplace templates from the API: one catalogue (`apps/api/src/templates/catalogue.json`, Chief included), hired by the API with the template's instructions, plugins and the stricter of its level and the org's default
@@ -168,13 +169,15 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] A memory key per organization, OpenAI or Gemini, used only for bots' memory (API; Settings → Memory card)
 - [x] Chat history: bots read a running summary of older messages; delete messages older than 30–365 days (API, [ADR 0019](adr/0019-chat-history-summaries-and-retention.md); Settings → Organization)
 - [x] Cloud computers for bots on Orgo, with the organization's own key: Browser or Cloud per bot, `computer.*` tools (read-only `inspect`; `run` with approval), apps and preview links, watch and take over, idle stop and usage (API; [ADR 0020](adr/0020-cloud-computers-for-bots.md); by hand: [testing/computers.md](testing/computers.md))
-- [ ] Bots see images ([ADR 0018](adr/0018-bots-see-images.md), proposed)
+- [x] Every bot searches the web with the AI key it already has, and reads pages and PDFs without a browser ([ADR 0038](adr/0038-bots-search-and-read-the-web.md))
+- [x] Bots see images: pictures attached in chat, in their files, and their screenshots ([ADR 0018](adr/0018-bots-see-images.md))
 - [ ] A browser in the Docker image (or Docker users pick a cloud browser)
 - [ ] The full bot computer (a whole desktop) and routine recording
 - [x] LangSmith: trace bots' runs (model calls, tools, approvals) in LangSmith ([ADR 0023](adr/0023-langsmith-tracing.md))
 - [x] On-demand tools: a bot with many tools gets the ones a message needs and looks up the rest ([ADR 0024](adr/0024-on-demand-tools.md))
 - [x] Skills: one library per organization (write one, or find and import one from skills.sh), switched on for any bot, read by the bot when a task matches ([ADR 0025](adr/0025-skills.md))
 - [x] Always allow: approve a tool, or the commands that start with given words, once for a bot; never for logins, deletes or spending, and a run that read outside content still asks before sending ([ADR 0026](adr/0026-always-allow-approval-rules.md))
+- [x] Earned trust: after enough approvals in a row without a change, a bot asks to do that kind of action by itself; one correction takes it back; its details show its record ([ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md) part 3)
 - [x] A backup model per bot, used when its model's provider is down or over its limit; Continue picks a run that stopped at its limit up where it stopped
 - [x] A bot's own limits per task (steps and minutes), and approval reminders by email before an approval expires
 - [x] Visible plans, a self-check before the final answer, and long runs compacted as they go
@@ -185,4 +188,5 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [ ] Local agents: bots work through a member's own Claude Code, Codex, OpenCode, Antigravity or Copilot CLI on their desktop, on their own plan; the tools' permission questions become Approvals ([ADR 0033](adr/0033-local-agents-on-the-desktop.md), [contract](architecture/local-agents-contract.md))
 - [ ] Local agents, later: BotDesk's own tools (team, files, connections) offered to local agents over MCP; a folder per bot chosen in the app; the runner on a bot's cloud computer
 - [ ] Desktop: the first tagged release (the first run of the macOS and Linux builds), code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
+- [x] "While you were away": Home opens with what your bots really did (from their tools' records), what needs you and what didn't work; a finished job becomes a routine in one click; the same as a daily email, off by default
 - [ ] Mobile app

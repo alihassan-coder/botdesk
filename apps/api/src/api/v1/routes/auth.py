@@ -73,7 +73,7 @@ async def reset_password(body: ResetPasswordIn, db: Db, limiter: Limiter, ip: Cl
 
 @router.patch("/me")
 async def update_profile(body: ProfileUpdate, user: CurrentUser, db: Db) -> MeOut:
-    """Change your name or @handle (handles are unique)."""
+    """Change your name or @handle (handles are unique), or your time zone (the web keeps it up to date)."""
     return await auth_controller.update_profile(db, user, body)
 
 

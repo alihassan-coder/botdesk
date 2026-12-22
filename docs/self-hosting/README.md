@@ -24,7 +24,7 @@ Bot runs, approval expiry and other background jobs run inside the `api` service
 - **2 GB RAM, 2 CPUs, 10 GB disk** is comfortable for a small team. Building the images the first time needs more memory (about 3 GB for the web build) and takes several minutes.
 - **The BotDesk repository** (`git clone https://github.com/alihassan-coder/botdesk.git`). The images are built from it on your machine; there are no published images yet.
 - **A domain and HTTPS** for anything beyond trying it on your own machine (see [HTTPS with a reverse proxy](#https-with-a-reverse-proxy)).
-- Optional: a model provider key (Anthropic, OpenAI, …). People can also add their own in **Settings → Models & keys**. Without any key, bots answer with a stand-in reply.
+- Optional: a model provider key (Anthropic, OpenAI, …). People can also add their own in **Settings → Models & keys**. Without any key, bots can't answer, unless whoever asks has an AI tool such as Claude Code linked through the desktop app.
 
 ## Quick start (on your own machine)
 
@@ -83,7 +83,8 @@ Everything lives in `deploy/.env`; [`deploy/.env.example`](../../deploy/.env.exa
 | `WEB_ORIGINS`, `WEB_APP_URL` | The web app's address as browsers reach it, exactly (scheme, host, port, no trailing slash). The API only accepts signed-in calls from `WEB_ORIGINS`; invite links point to `WEB_APP_URL`. |
 | `ENVIRONMENT` | `production` (default): Secure cookies, no `/api/docs`. See [Testing over plain http](#testing-over-plain-http-on-your-lan). |
 | `BIND_ADDRESS` | `127.0.0.1` (default): ports are only reachable from this machine. `0.0.0.0`: from your network too. |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … | Instance-wide model keys, used when an organization hasn't added its own. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … | The server's own model keys. Bots use them only with `LEND_SERVER_KEYS=true`. |
+| `LEND_SERVER_KEYS` | `false` (default): organizations use only the keys they add. `true`: every organization without its own key uses the server's, so everyone who can sign up spends them. Turn it on for one team, with `SIGNUP_MODE=invite-only`. **Before December 2026 this was always on**: if your bots stopped answering after an update, add it. |
 | `MEMORY_ENABLED` | `true` lets bots remember facts (needs `OPENAI_API_KEY`). |
 | `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` | Send invite and password-reset emails through Brevo (verify the sender in Brevo first). |
 | `SIGNUP_MODE` | `open` (default), `invite-only` (only from an invite link; recommended once the first owner has signed up) or `closed` (no new accounts). |
@@ -202,7 +203,7 @@ Any Postgres 15+ works if the `vector` extension (pgvector) is available; [Neon]
 | "Can't reach botdesk right now" in the web app | The browser can't reach `NEXT_PUBLIC_API_URL`. Open `<that URL>/api/v1/health` in the same browser: it should say `{"status":"ok"}`. |
 | Sign-in seems to work, then you're back at sign-in | The cookie was dropped: plain http on a non-localhost address with `ENVIRONMENT=production`. Use HTTPS, or see [Testing over plain http](#testing-over-plain-http-on-your-lan). |
 | Sign-in fails with a network or CORS error in the browser console | `WEB_ORIGINS` doesn't match the web app's address exactly (scheme, host, port). Fix it and `up -d`. |
-| Bots answer with a stand-in reply | No model key: add one in **Settings → Models & keys**, or set `ANTHROPIC_API_KEY` (etc.) in `deploy/.env`. |
+| Bots say "This bot has no AI model to use yet" | No model key: add one in **Settings → Models & keys**. If the key is in `deploy/.env` (`ANTHROPIC_API_KEY` etc.), set `LEND_SERVER_KEYS=true` too; the API's log says so at start. |
 | Messages send, but no bot replies, or the chat says "Bots are paused right now" | No worker is running. Open `<API address>/api/v1/health/worker`: `worker_stopped` confirms it. With `WORKER_MODE=separate`, start the worker (`python -m src.worker`) again; otherwise restart the `api` container. |
 | Invite or reset emails never arrive | Without `BREVO_API_KEY` and a verified `EMAIL_FROM_ADDRESS` nothing is sent (`docker compose -f deploy/docker-compose.yml logs api` shows "Email not sent"). Copy the invite link from the invite dialog instead, or set up Brevo. |
 | A reply stopped half way after a restart | It carries on once the API (or worker) is back, usually within seconds; after a crash, within two minutes. If the run shows *needs attention*, a tool call may have half run: check, then Stop. |

@@ -97,6 +97,8 @@ const FINISH_ATTEMPTS = 5;
 const LIST_TOOLS_ATTEMPTS = 3;
 /** Between two asks when the server answers "pending" without waiting. */
 const PENDING_PAUSE_MS = 1_000;
+/** A server that won't take an ask says so before it waits for anyone. */
+const REFUSED_AT_ONCE_MS = 5_000;
 
 const TURN_STOPPED = "The turn was stopped.";
 
@@ -408,10 +410,10 @@ export class Runner {
       case "refused":
         return { decision: "deny", message: cut(`BotDesk couldn't ask for approval: ${outcome.message}`, 500) };
       case "unreachable":
+        void this.withdraw(running, () => this.options.api.withdrawPermission(turnId, question.requestId));
         return { decision: "deny", message: "BotDesk couldn't reach the server to ask for approval." };
       case "withdrawn":
-        // The approval card ends now, so nobody approves an action that will never run. Best effort: the turn's end expires it anyway.
-        void this.options.api.withdrawPermission(turnId, question.requestId).catch(() => {});
+        void this.withdraw(running, () => this.options.api.withdrawPermission(turnId, question.requestId));
         return { decision: "deny", message: "The tool stopped waiting for an answer." };
       case "stopped":
         return goesOnLater(running) ? noAnswer() : { decision: "deny", message: TURN_STOPPED };
@@ -421,6 +423,7 @@ export class Runner {
   /** The bot's tools for this turn; null when it has none, or when the server is from before them. */
   private async loadTools(turnId: string, running: Running, batch: EventBatch): Promise<TurnTools | null> {
     const { signal } = running.controller;
+    let takenUp = false;
     for (let attempt = 1; !signal.aborted; attempt++) {
       try {
         const { tools, instructions } = await this.options.api.listTools(turnId, signal);
@@ -434,8 +437,15 @@ export class Runner {
       } catch (error) {
         if (signal.aborted) return null;
         if (error instanceof DesktopApiError && error.status === 401) this.unauthorized();
-        else if (error instanceof DesktopApiError && error.status === 409) this.stopTurn(running, "gone");
         else if (error instanceof DesktopApiError && error.status === 404) return null;
+        else if (error instanceof DesktopApiError && error.status === 409) {
+          // Over (the heartbeat stops it), given up (the heartbeat takes it up again), or no tools for this person any more.
+          if (takenUp || attempt >= LIST_TOOLS_ATTEMPTS) {
+            batch.push({ type: "status", text: cut(error.message, 300) });
+            return null;
+          }
+          takenUp = await batch.heartbeat();
+        }
         else if (attempt < LIST_TOOLS_ATTEMPTS) await sleep(this.jitter(this.timing.backoffMinMs * attempt), signal);
         else {
           batch.push({ type: "status", text: "BotDesk's tools couldn't be loaded, so this turn runs without them." });
@@ -470,9 +480,10 @@ export class Runner {
       case "refused":
         return failed(outcome.message);
       case "unreachable":
+        void this.withdraw(running, () => this.options.api.withdrawTool(turnId, call.callId));
         return failed("The BotDesk server can't be reached. It isn't known whether this was done. Check before you try again.");
       case "withdrawn":
-        void this.options.api.withdrawTool(turnId, call.callId).catch(() => {});
+        void this.withdraw(running, () => this.options.api.withdrawTool(turnId, call.callId));
         return failed("The call was cancelled.");
       case "stopped":
         return goesOnLater(running) ? noAnswer() : failed(TURN_STOPPED);
@@ -485,6 +496,22 @@ export class Runner {
   }
 
   /**
+   * Closes the approval card of something the agent no longer waits for, so nobody approves an action that
+   * will never run. Tries while the turn works, since the server may only just be back; the turn's end closes it anyway.
+   */
+  private async withdraw(running: Running, send: () => Promise<void>): Promise<void> {
+    const { signal } = running.controller;
+    for (let backoff = this.timing.backoffMinMs; !signal.aborted; backoff = Math.min(backoff * 2, this.timing.backoffMaxMs)) {
+      try {
+        return await send();
+      } catch (error) {
+        if (error instanceof DesktopApiError && isRefusal(error)) return;
+        await sleep(this.jitter(backoff), signal);
+      }
+    }
+  }
+
+  /**
    * Repeats `ask` until it gives an answer (null: not yet; each ask waits on the server by itself).
    * Ends early when the turn stops, the agent stops waiting (`withdrawn`), the server refuses the
    * question for good, or it can't be reached for long.
@@ -494,6 +521,7 @@ export class Runner {
     const signal = withdrawn ? AbortSignal.any([turnSignal, withdrawn]) : turnSignal;
     let backoff = this.timing.backoffMinMs;
     let errors = 0;
+    let takenUp = false; // a heartbeat after a 409 said the turn goes on, and nothing was answered since
     while (!signal.aborted) {
       const asked = Date.now();
       try {
@@ -504,6 +532,7 @@ export class Runner {
         if (answer !== null) return { end: "answered", answer };
         backoff = this.timing.backoffMinMs;
         errors = 0;
+        takenUp = false;
         // A server that answers "pending" without waiting mustn't be asked in a tight loop.
         if (Date.now() - asked < 500) await sleep(PENDING_PAUSE_MS, signal);
       } catch (error) {
@@ -518,11 +547,12 @@ export class Runner {
         }
         if (error instanceof DesktopApiError && error.status === 409) {
           // Not working any more, or only given up while this computer was away: a heartbeat takes that turn up again.
-          await batch.heartbeat();
+          // Refused again at once although the turn goes on: it's this person who may not (they left the
+          // organization). The server says so in a sentence. After a long ask, it was given up once more.
+          if (takenUp && Date.now() - asked < REFUSED_AT_ONCE_MS) return { end: "refused", message: error.message };
+          takenUp = await batch.heartbeat();
           if (signal.aborted) break;
-        }
-        // The server won't take this (asking again wouldn't change that).
-        else if (error instanceof DesktopApiError && error.status < 500 && error.status !== 408 && error.status !== 429) return { end: "refused", message: error.message };
+        } else if (error instanceof DesktopApiError && isRefusal(error)) return { end: "refused", message: error.message };
         if (++errors >= this.timing.permissionErrorsMax) return { end: "unreachable" };
         await sleep(this.jitter(backoff), signal);
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
@@ -542,7 +572,7 @@ function goesOnLater({ reason }: Running): boolean {
 
 /**
  * Calls `done` after `ms` of work, and returns how to cancel it. Time asleep doesn't count, nor does time
- * when `paused` says so: an agent cut off by it goes on with the rest of its time.
+ * when `paused` says so: the server leaves both out too, so a card may stay open for days.
  */
 export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now = Date.now, paused = () => false }: { tickMs?: number; now?: () => number; paused?: () => boolean } = {}): () => void {
   let left = ms;
@@ -559,6 +589,11 @@ export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now
   };
   wait();
   return () => clearTimeout(timer);
+}
+
+/** The server won't take this, and asking again wouldn't change that. A 409 is about the turn, not the question. */
+function isRefusal({ status }: DesktopApiError): boolean {
+  return status < 500 && status !== 408 && status !== 429;
 }
 
 /** How asking the server ended. */

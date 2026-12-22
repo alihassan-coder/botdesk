@@ -155,8 +155,8 @@ async def test_a_bot_that_only_plans_still_stops_at_its_limit(desk: Desk) -> Non
     assert (await desk.client.patch(f"{desk.org}/bots/{desk.bot_id}", json={"maxSteps": 3})).status_code == 200
     desk.model.plan = [PLAN] * 40
     run = await desk.run("Plan forever")
-    assert (run.status, run.error_code) == ("failed", "limit")
-    assert len(desk.model.prompts) == 3 + FREE_STEPS
+    assert (run.status, run.error_code) == ("succeeded", "limit")
+    assert len(desk.model.prompts) == 3 + FREE_STEPS + 1  # and its answer with what it has
 
 
 class Forgetful(PlannedModel):
@@ -234,14 +234,14 @@ async def test_a_misspelt_tool_gets_the_closest_names(desk: Desk) -> None:
 
 
 async def test_continue_gives_as_many_working_steps_again_not_the_free_ones_twice(desk: Desk) -> None:
-    """3 steps, 2 of them free: 5 model calls, then the limit. Continue gives 3 more calls, not 5."""
+    """3 steps, 2 more free: 5 model calls, then the answer at its limit. Continue gives 3 more, not 5."""
     assert (await desk.client.patch(f"{desk.org}/bots/{desk.bot_id}", json={"maxSteps": 3})).status_code == 200
     desk.model.plan = [PLAN, PLAN, *[(CLOCK, {})] * 20]
     run = await desk.run("Plan, then check the clock many times")
-    assert (run.status, run.error_code, len(desk.model.prompts)) == ("failed", "limit", 5)
+    assert (run.status, run.error_code, len(desk.model.prompts)) == ("succeeded", "limit", 5 + 1)
     assert (await desk.client.post(f"{desk.org}/runs/{run.id}/continue")).status_code < 300
     await desk.app.state.runs.wait_until_idle()
-    assert len(desk.model.prompts) == 5 + 3
+    assert len(desk.model.prompts) == 5 + 1 + 3 + 1
 
 
 SEND = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Hi"})

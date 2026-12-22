@@ -30,7 +30,7 @@ from typing import Any, Literal
 from botdesk_plugin_sdk import ToolContext, ToolResult, ToolSpec, describe_character, hidden_characters
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from botdesk_gmail import api
+from botdesk_gmail import api, confirm
 from botdesk_gmail.markdown import markdown_to_html
 from botdesk_gmail.tools import ID_PATTERN
 
@@ -294,6 +294,18 @@ def _mail_summary(draft: bool) -> Any:
     return summarize
 
 
+def _labels_done(verb: str) -> Any:
+    def done(args: LabelArgs) -> str:
+        noun = "Label" if len(args.label_ids) == 1 else "Labels"
+        return f"{noun} {', '.join(args.label_ids)} {verb} an email thread"
+
+    return done
+
+
+def _mail_done(args: MailArgs) -> str:
+    return f"{'Reply' if args.reply_to_thread_id else 'Email'} sent to {recipients_line(args)}"
+
+
 WRITE_TOOLS = (
     ToolSpec(
         name="add_labels",
@@ -305,6 +317,9 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Add", "to"),
+        confirm=confirm.labels_added,
+        done=_labels_done("added to"),
+        earnable=True,
     ),
     ToolSpec(
         name="remove_labels",
@@ -316,6 +331,9 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Remove", "from"),
+        confirm=confirm.labels_removed,
+        done=_labels_done("removed from"),
+        earnable=True,
     ),
     ToolSpec(
         name="archive",
@@ -327,6 +345,9 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Archive email thread {args.thread_id}",
+        confirm=confirm.archived,
+        done=lambda _args: "Email thread archived",
+        earnable=True,
     ),
     ToolSpec(
         name="create_draft",
@@ -340,6 +361,9 @@ WRITE_TOOLS = (
         handler=create_draft,
         scopes=(MODIFY_SCOPE,),
         summarize=_mail_summary(draft=True),
+        confirm=confirm.drafted,
+        done=lambda args: f"Draft saved for {recipients_line(args)}",
+        earnable=True,
     ),
     ToolSpec(
         name="send",
@@ -353,6 +377,8 @@ WRITE_TOOLS = (
         handler=send,
         scopes=(MODIFY_SCOPE,),
         summarize=_mail_summary(draft=False),
+        confirm=confirm.sent,
+        done=_mail_done,
     ),
     ToolSpec(
         name="trash",
@@ -364,5 +390,7 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Move email thread {args.thread_id} to Trash",
+        confirm=confirm.trashed,
+        done=lambda _args: "Email thread moved to Trash",
     ),
 )

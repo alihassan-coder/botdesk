@@ -31,9 +31,14 @@ HIRED_BUDGET_USD = 20
 
 
 def listed(registry: ToolRegistry) -> list[TemplateOut]:
-    """Every template, with only the plugins this server loaded (core ones aren't apps)."""
-    loaded = {plugin.id for plugin in registry.plugins()} - CORE_PLUGIN_IDS
-    return [t.model_copy(update={"plugins": [p for p in t.plugins if p in loaded]}) for t in TEMPLATES]
+    """The templates that can do their job on this server: one whose app isn't loaded here is left
+    out. Core plugins (BotDesk's own tools) aren't apps, so they aren't named."""
+    loaded = {plugin.id for plugin in registry.plugins()} | CORE_PLUGIN_IDS
+    return [
+        template.model_copy(update={"plugins": [p for p in template.plugins if p not in CORE_PLUGIN_IDS]})
+        for template in TEMPLATES
+        if loaded.issuperset(template.plugins)
+    ]
 
 
 def find(template_id: str) -> TemplateOut:

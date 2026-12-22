@@ -14,7 +14,7 @@ import { SettingsSection } from "./settings-shell";
 /** The API's rule for handles: a–z and 0–9, words joined by single dashes, 2 or more characters. */
 const HANDLE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** Settings → Profile: your name and @handle (how bots and teammates mention you), and your password. */
+/** Settings → You: your name and @handle (how bots and teammates mention you), and your password. */
 export function ProfileSettings() {
   return (
     <div className="flex flex-col gap-8">

@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { actions, useAuthStatus, useCurrentUser, useModelProviders } from "@/data/store";
 import { AddKeyDialog } from "./add-key-dialog";
+import { DefaultModelSetting } from "./default-model";
 import { ModelList } from "./model-list";
 import { MyKeys } from "./my-keys";
 import { ProviderCard } from "./provider-card";
@@ -12,7 +13,7 @@ import { TracingCard } from "./tracing-card";
 import { SettingsSection } from "./settings-shell";
 
 /**
- * Settings → Models & keys. Owners and admins connect model providers with the org's API keys;
+ * Settings → Models & keys. Owners and admins choose the default model and connect providers with the org's API keys;
  * every member can add their own (My keys), which only their own requests use. Everyone sees which
  * are connected and the models they can use. Keys are checked live when saved.
  */
@@ -29,6 +30,10 @@ export function ModelsSettings() {
 
   return (
     <div className="flex flex-col gap-8">
+      <SettingsSection title="Default model" description="What every bot without a model of its own thinks with.">
+        <DefaultModelSetting canManage={canManage} />
+      </SettingsSection>
+
       <SettingsSection
         title="Providers"
         description={canManage

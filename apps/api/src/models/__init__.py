@@ -11,11 +11,13 @@ from src.models.computer_provider import ComputerProvider
 from src.models.connection import AuditEntry, Connection
 from src.models.desktop import Desktop, LocalTurn
 from src.models.file import File
+from src.models.file_blob import FileBlob
 from src.models.invitation import Invitation
 from src.models.mcp_server import McpServer
 from src.models.memory_key import MemoryKey
 from src.models.oauth_flow import OAuthFlow
 from src.models.organization import Membership, Organization
+from src.models.promotion import Promotion
 from src.models.provider_credential import ProviderCredential
 from src.models.routine import Routine, RoutineRun
 from src.models.run import Run, RunEvent, ToolExecution
@@ -41,6 +43,7 @@ __all__ = [
     "Connection",
     "Desktop",
     "File",
+    "FileBlob",
     "Invitation",
     "LocalTurn",
     "McpServer",
@@ -50,6 +53,7 @@ __all__ = [
     "OAuthFlow",
     "Organization",
     "PasswordResetToken",
+    "Promotion",
     "ProviderCredential",
     "Routine",
     "RoutineRun",

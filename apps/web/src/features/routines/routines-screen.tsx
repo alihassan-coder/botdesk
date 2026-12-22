@@ -7,9 +7,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useIsDemo, useRoutines, useRoutinesLoading } from "@/data/store";
 import { PageHeader } from "@/features/shell/page-header";
 import { RoutineCard } from "./routine-card";
+import { useFreshRoutines } from "./use-fresh-routines";
 
 /** /routines — jobs your bots repeat on a schedule. Switch them on and off, run them now, see how they went. */
 export function RoutinesScreen() {
+  useFreshRoutines();
   const routines = useRoutines();
   const loading = useRoutinesLoading();
   const isDemo = useIsDemo();

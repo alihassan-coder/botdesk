@@ -9,7 +9,7 @@ import { actions, useAuthStatus, useCurrentUser, useOrg, useSignUpMode } from "@
 import { FormError } from "./form-error";
 
 /**
- * /invite/[token] — the link from Settings → Members. Signed in, you accept it here;
+ * /invite/[token] — the link from Settings → Your team. Signed in, you accept it here;
  * signed out, you sign in (or create an account) with the invited email and come back.
  */
 export function InviteScreen({ token }: { token: string }) {

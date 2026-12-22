@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -39,6 +39,7 @@ from src.models import (
 )
 from src.models.bot import SecurityLevel
 from src.models.desktop import OPEN_TURN_STATES
+from src.models.routine import Routine, RoutineRun
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
@@ -169,12 +170,37 @@ async def create_runs(
     return runs
 
 
+def _behind_a_local_turn(run: type[Run]) -> ColumnElement[bool]:
+    """Its bot works on this chat's earlier request on someone's own computer (ADR 0033): the run waits until
+    that one is done, so the bot never works on two at once here (ADR 0040)."""
+    earlier = aliased(Run)
+    return exists().where(
+        earlier.thread_id == run.thread_id, earlier.bot_id == run.bot_id, earlier.status == "waiting_desktop"
+    )
+
+
+async def waits_behind_a_local_turn(db: AsyncSession, run_id: uuid.UUID) -> bool:
+    return bool(await db.scalar(select(_behind_a_local_turn(Run)).where(Run.id == run_id)))
+
+
+async def queued_behind(db: AsyncSession, run: Run) -> list[Run]:
+    """The queued runs of this run's bot in its chat, which may have waited for its local turn."""
+    return list(
+        await db.scalars(
+            select(Run)
+            .where(Run.thread_id == run.thread_id, Run.bot_id == run.bot_id, Run.status == "queued")
+            .order_by(Run.created_at)
+        )
+    )
+
+
 async def claim_run(db: AsyncSession, run_id: uuid.UUID, *, bot_cap: int, from_status: str = "queued") -> bool:
     """Try to move a queued run (or, to resume it, a paused one) to running. True if this caller
     got it. A run that needed attention drops the reason now that a person has answered.
 
-    It only starts when it's this chat's turn: no older run in the chat is still queued, and
-    the bot has fewer than `bot_cap` runs going. A partial unique index allows one running
+    It only starts when it's this chat's turn: no older run in the chat is still queued, the bot has
+    fewer than `bot_cap` runs going, and none of its runs here waits for a local agent. (Runs queued
+    behind one of those don't hold up the chat's other bots.) A partial unique index allows one running
     run per chat, so if another API copy started one a moment ago, this one fails and waits.
     (The bot cap is a plain count, so two copies starting at the same instant could pass it.)
     """
@@ -183,14 +209,16 @@ async def claim_run(db: AsyncSession, run_id: uuid.UUID, *, bot_cap: int, from_s
         other.thread_id == this.thread_id,
         other.status == "queued",
         other.created_at < this.created_at,
+        ~_behind_a_local_turn(other),
     )
+    bot_free = ~_behind_a_local_turn(this) if from_status == "queued" else true()
     bot_running = (
         select(func.count()).select_from(other).where(other.bot_id == this.bot_id, other.status == "running")
     ).scalar_subquery()
     try:
         result = await db.execute(
             update(this)
-            .where(this.id == run_id, this.status == from_status, ~older_queued, bot_running < bot_cap)
+            .where(this.id == run_id, this.status == from_status, ~older_queued, bot_running < bot_cap, bot_free)
             .values(status="running", error=None, started_at=func.coalesce(this.started_at, utcnow()))
             .returning(this.id)
         )
@@ -247,6 +275,9 @@ class ChatLine:
     author: str  # "Sara (@sara)"; empty when the account or bot is gone
     text: str
     message_id: uuid.UUID | None = None
+    # A person wrote it, in this chat: not a routine's or trigger's words, or a task from another bot.
+    from_person: bool = False
+    work: dict[str, Any] | None = None  # a bot's reply: the digest of what its tools did (`work_digest`)
 
 
 @dataclass(frozen=True)
@@ -278,6 +309,8 @@ class RunContext:
     own_security_level: str = ""
     # The chat's summary of messages older than `history` (ADR 0019), when summaries are on.
     summary: str | None = None
+    # Where "today" is for this run (IANA): a routine's own zone for its runs, else the requester's.
+    timezone: str | None = None
 
 
 # A routine's trigger is a system message (people see "Routine: {name}") whose `routine-run` part
@@ -329,6 +362,8 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: b
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
     return ChatLine(
         message_id=line.id,
+        from_person=line.author_type == "user",
+        work=line.work,
         from_this_bot=line.author_type == "bot" and line.author_id == bot_id,
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),
@@ -431,6 +466,18 @@ class BotNow:
     own_security_level: SecurityLevel
 
 
+async def time_zone_of(db: AsyncSession, run_id: uuid.UUID) -> str | None:
+    """The time zone a run's "today" is in, as `run_context` works it out: its routine's, else its requester's."""
+    return await db.scalar(
+        select(func.coalesce(Routine.timezone, User.timezone))
+        .select_from(Run)
+        .outerjoin(User, User.id == Run.requester_id)
+        .outerjoin(RoutineRun, RoutineRun.run_id == Run.id)
+        .outerjoin(Routine, Routine.id == RoutineRun.routine_id)
+        .where(Run.id == run_id)
+    )
+
+
 async def bot_now(db: AsyncSession, run_id: uuid.UUID) -> BotNow | None:
     """In one query. None when the run or its bot is gone (the run is being deleted with it)."""
     row = (
@@ -464,7 +511,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     Taint comes only from what the run reads: messages before /new no longer taint it. When the
     history carries taint into a clean run, the run is marked tainted here (one UPDATE);
     the caller commits."""
-    trigger, from_bot, requester = aliased(Message), aliased(Bot), aliased(User)
+    trigger, from_bot, requester, acts_for = aliased(Message), aliased(Bot), aliased(User), aliased(User)
     row = (
         await db.execute(
             select(
@@ -497,6 +544,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 Thread.summary_through,
                 Thread.summary_through_id,
                 Thread.summary_tainted,
+                func.coalesce(Routine.timezone, acts_for.timezone).label("timezone"),
             )
             .join(Bot, Bot.id == Run.bot_id)
             .join(Organization, Organization.id == Run.org_id)
@@ -505,6 +553,9 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
             .outerjoin(Task, Task.child_run_id == Run.id)
             .outerjoin(from_bot, from_bot.id == Task.from_bot_id)
             .outerjoin(requester, requester.id == Task.requester_id)
+            .outerjoin(acts_for, acts_for.id == Run.requester_id)
+            .outerjoin(RoutineRun, RoutineRun.run_id == Run.id)
+            .outerjoin(Routine, Routine.id == RoutineRun.routine_id)
             .where(Run.id == run_id)
         )
     ).one()
@@ -573,7 +624,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         else _line(line, bot_id=row.bot_id, handles=handles, memory_on=row.memory_enabled)
         for line in lines
     ]
-    teammates, more = await _teammates(db, org_id=row.org_id, bot_id=row.bot_id)
+    teammates, more = await teammates_of(db, org_id=row.org_id, bot_id=row.bot_id)
     tainted = row.tainted
     # A tainted summary taints the run that reads it, as its messages would have (ADR 0019).
     if not tainted and (any(line.tainted for line in lines) or (summary and row.summary_tainted)):
@@ -602,6 +653,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         teammates=teammates,
         more_teammates=more,
         summary=summary,
+        timezone=row.timezone,
     )
 
 
@@ -656,6 +708,7 @@ def chat_lines(thread_id: uuid.UUID) -> Select[Any]:
             Message.author_type,
             Message.author_id,
             Message.parts,
+            Message.work,
             User.name.label("user_name"),
             User.handle.label("user_handle"),
             author_bot.name.label("bot_name"),
@@ -674,7 +727,7 @@ async def as_chat_lines(db: AsyncSession, rows: Sequence[Any], *, bot_id: uuid.U
     return [_line(row, bot_id=bot_id, handles=handles) for row in rows]
 
 
-async def _teammates(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID) -> tuple[list[Teammate], int]:
+async def teammates_of(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID) -> tuple[list[Teammate], int]:
     """The organization's other bots by name (at most `ROSTER_LIMIT`), and how many more there are.
     One query: the count comes with every row."""
     rows = (
@@ -700,6 +753,9 @@ class SavedReply:
     notice: Message | None  # "Stopped a chain…", when a mention passed the hop limit
 
 
+LIMIT_STOP_PART = "limit-stop"  # {"runId", "text"}: this reply is what its run had when it reached its limit
+
+
 async def save_reply(
     db: AsyncSession,
     *,
@@ -708,32 +764,57 @@ async def save_reply(
     text: str,
     settings: Settings,
     extra_parts: list[dict[str, Any]] | None = None,
+    work: dict[str, Any] | None = None,
+    limit_stop: str | None = None,
+    receipt: dict[str, Any] | None = None,
+    start_mentioned: bool = True,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
-    tool lines, go before the text), with its `message_saved` event. Bots the reply @mentions
-    get queued runs one hop on (ADR 0009); past the hop limit, a system message says the chain
-    stopped instead. The caller commits, then starts `runs`.
+    tool lines, go before the text; `work`: the digest of what its tools did), with its
+    `message_saved` event. Bots the reply @mentions get queued runs one hop on (ADR 0009); past the
+    hop limit, a system message says the chain stopped instead. The caller commits, then starts `runs`.
+    `receipt` (ADR 0041) goes below the text and is kept on the run too. `start_mentioned` False (someone
+    pressed Stop): no bot is started.
+
+    `limit_stop`: the run stopped at its limit and this is what it had; the message says so (a `limit-stop`
+    part), which is what the chat offers Continue on. A continued run's reply is written into that same
+    message: one run, one reply, so its taint stays with all of it.
 
     Safe to call twice: a saved reply is returned as it is, and starts nothing again."""
     run = await db.get(Run, run_id)
     if run is None:
         raise NotFound("This run doesn't exist.")
-    if run.reply_message_id and (saved := await db.get(Message, run.reply_message_id)):
+    saved = await db.get(Message, run.reply_message_id) if run.reply_message_id else None
+    if saved is not None and not _stopped_there(saved):
         return SavedReply(message=saved, runs=[], notice=None)
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
-    message = _message(thread, author_type="bot", author_id=run.bot_id, parts=[*(extra_parts or []), text_part(text)])
-    message.id = message_id
-    db.add(message)
+    parts = [*(extra_parts or []), text_part(text), *([receipt] if receipt else [])]
+    if limit_stop:
+        parts.append({"type": LIMIT_STOP_PART, "runId": str(run.id), "text": limit_stop})
+    new_text = text  # what the bots it mentions haven't seen yet
+    if saved is not None:
+        message, new_text = saved, text.removeprefix(saved.text)
+        message.parts = parts
+    else:
+        message = _message(thread, author_type="bot", author_id=run.bot_id, parts=parts)
+        message.id = message_id
+        db.add(message)
+    if work:
+        message.work = work
     await db.flush()  # before the run points at it (no ORM relationships to order the writes)
-    thread.last_message_at = message.created_at
-    run.reply_message_id = message_id
+    if saved is None:
+        thread.last_message_at = message.created_at
+        run.reply_message_id = message_id
+    run.receipt = receipt
     _message_saved(db, run, message)
+    if not start_mentioned:
+        return SavedReply(message=message, runs=[], notice=None)
 
     routing = route(
         await _chat_bots(db, thread, with_guests=True),
-        text,
-        org_bots=await _org_bots_by_handle(db, org_id=thread.org_id, text=text),
+        new_text,
+        org_bots=await _org_bots_by_handle(db, org_id=thread.org_id, text=new_text),
         hop_limit=settings.bot_hop_limit,
         by_bot=BotAuthor(bot_id=run.bot_id, hop=run.hop, skip=await _handed_by(db, run.id)),
     )
@@ -753,6 +834,10 @@ async def save_reply(
     if notice is not None:
         _message_saved(db, run, notice)
     return SavedReply(message=message, runs=runs, notice=notice)
+
+
+def _stopped_there(message: Message) -> bool:
+    return any(part.get("type") == LIMIT_STOP_PART for part in message.parts)
 
 
 async def _handed_by(db: AsyncSession, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
@@ -784,7 +869,7 @@ async def finish_run(
     db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None, code: str | None = None
 ) -> bool:
     """End a run that is still going. False if it had already ended (say, it was cancelled). `code`: why
-    it failed, when the web offers a way on ("limit", "budget"). The caller commits."""
+    it stopped, when the web offers a way on ("limit", "budget"). The caller commits."""
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(ACTIVE_STATUSES))
@@ -847,22 +932,25 @@ async def send_now(db: AsyncSession, run: Run, *, user_id: uuid.UUID) -> None:
     await db.refresh(run)
 
 
+# With `error_code` "limit": it answered with what it had, or (no answer came, or a call ran out of time) failed.
+STOPPED_AT_LIMIT = ("succeeded", "failed")
+
 CANT_CONTINUE = "Only a run that stopped at its limit can carry on."
 CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to carry on instead."
 TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
 
 
-async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> None:
+async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> bool:
     """Continue: a run that stopped at its limit goes on from where it stopped, with as many steps
     again (the time limit counts each stretch anyway). Queued again, so it waits its turn like any
     run; the runner sees it has used steps and resumes its checkpoint instead of starting over.
     Only the newest run of its chat (a reply after it would come before the rest of this one), and
     not a handoff's task, whose parent already went on without it (409 with code "send_instead": the web
-    sends a message to carry on). Pressed twice, it's going already: nothing changes. The caller
-    resumes it and commits."""
+    sends a message to carry on). Pressed twice, it's going already: nothing changes, and this returns
+    False. True: the caller starts it and commits."""
     if run.status in ACTIVE_STATUSES and run.steps_used > 0:
-        return  # Continue was pressed already (another tab, another person): it's going again
-    if run.status != "failed" or run.error_code != "limit":
+        return False  # Continue was pressed already (another tab, another person): it's going again
+    if run.status not in STOPPED_AT_LIMIT or run.error_code != "limit":
         raise Conflict(CANT_CONTINUE)
     newer = await db.scalar(
         select(exists().where(Run.thread_id == run.thread_id, Run.created_at > run.created_at, Run.id != run.id))
@@ -871,10 +959,20 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
         raise Conflict(CHAT_MOVED_ON, code="send_instead")
     if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
         raise Conflict(TASK_ENDED, code="send_instead")
-    bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()  # its own limit, if any
+    return await queue_again(db, run, settings=settings)
+
+
+async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> bool:
+    """A run that failed, or answered at its limit, waits its turn again, with as many steps again (its bot's
+    own limit, or the server's): the runner goes on from its last saved step. True: the caller starts it and
+    commits. False: someone pressed a moment before, so it's going already and nothing changes."""
+    bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()
     result = await db.execute(
         update(Run)
-        .where(Run.id == run.id, Run.status == "failed", Run.error_code == "limit")
+        .where(
+            Run.id == run.id,
+            or_(Run.status == "failed", and_(Run.status == "succeeded", Run.error_code == "limit")),
+        )
         .values(
             status="queued",
             error=None,
@@ -885,10 +983,11 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
         )
         .returning(Run.id)
     )
-    if result.first() is None:  # someone pressed Continue a moment before: it's going again
+    if result.first() is None:  # someone pressed a moment before: it's going again
         await db.refresh(run)
-        return
+        return False
     await db.refresh(run)
+    return True
 
 
 async def pause_run(db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None) -> bool:
@@ -941,13 +1040,14 @@ async def runs_to_pick_up(db: AsyncSession) -> list[tuple[uuid.UUID, uuid.UUID]]
         Run.status == "waiting_handoff",
         ~exists().where(Task.parent_run_id == Run.id, Task.status.in_(OPEN_TASK_STATUSES)),
     )
+    behind = and_(Run.status == "queued", _behind_a_local_turn(Run))  # moves once that turn's run does
     turn_ended = and_(
         Run.status == "waiting_desktop",
         ~exists().where(LocalTurn.run_id == Run.id, LocalTurn.state.in_(OPEN_TURN_STATES)),
     )
     rows = await db.execute(
         select(Run.id, Run.thread_id)
-        .where(or_(Run.status.in_(ACTIVE_STATUSES), decided, tasks_ended, turn_ended))
+        .where(or_(and_(Run.status.in_(ACTIVE_STATUSES), ~behind), decided, tasks_ended, turn_ended))
         .order_by(Run.created_at)
     )
     return [(run_id, thread_id) for run_id, thread_id in rows]

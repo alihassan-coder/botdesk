@@ -26,6 +26,8 @@ export class ApiError extends Error {
 
 const UNREACHABLE = "Can't reach botdesk right now. Check your connection and try again.";
 const SERVER_TROUBLE = "Something went wrong on our side. Try again in a moment.";
+// A host in front of the API (Vercel takes 4.5 MB) can refuse a big upload without saying why.
+const TOO_BIG = "That's too big for this server to take. Try a smaller file.";
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -49,7 +51,10 @@ export async function apiFetch<T>(path: string, { method = "GET", body }: Reques
 
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) throw new ApiError(response.status, errorMessage(data), errorCode(data));
+  if (!response.ok) {
+    const tooBig = response.status === 413 && data === undefined;
+    throw new ApiError(response.status, tooBig ? TOO_BIG : errorMessage(data), errorCode(data));
+  }
   return data as T;
 }
 

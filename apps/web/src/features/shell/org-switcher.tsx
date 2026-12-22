@@ -57,10 +57,10 @@ export function OrgSwitcher({ onNavigate }: { onNavigate?: () => void }) {
           ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
-            <Link href="/settings/organization" onClick={onNavigate}><Building2 /> Manage organization</Link>
+            <Link href="/settings/team" onClick={onNavigate}><Building2 /> Manage organization</Link>
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
-            <Link href="/settings/members" onClick={onNavigate}><UserPlus /> Invite people</Link>
+            <Link href="/settings/team" onClick={onNavigate}><UserPlus /> Invite people</Link>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           {/* Not onNavigate: on a phone that closes the sidebar, and the dialog with it. */}

@@ -15,7 +15,7 @@ libraries listed in pyproject.toml: CI checks it.
 
 from dataclasses import dataclass, field
 
-from botdesk_plugin_sdk import PluginManifest, ToolContext, ToolResult, ToolSpec
+from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec
 from pydantic import BaseModel, Field
 
 FAKE_ORDERS = {
@@ -59,6 +59,12 @@ def template_plugin(outbox: Outbox | None = None) -> PluginManifest:
         outbox.sent.append({"to": args.to, "text": args.text, "idempotencyKey": ctx.idempotency_key})
         return {"sent": True, "to": args.to}
 
+    async def confirm_sent(_args: SendMessageArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        # Read back what the call did, for the receipt people see. A real plugin asks its service.
+        if any(message["idempotencyKey"] == ctx.idempotency_key for message in outbox.sent):
+            return Confirmation(True, "BotDesk found it in the outbox.")
+        return Confirmation(False, "It isn't in the outbox.")
+
     def summarize_send(args: SendMessageArgs) -> str:
         return f"Send a message to {args.to}"
 
@@ -85,6 +91,8 @@ def template_plugin(outbox: Outbox | None = None) -> PluginManifest:
                 risk="external-send",  # it leaves: a person approves it unless the bot is Autonomous
                 handler=send_message,
                 summarize=summarize_send,  # the line on the approval card
+                confirm=confirm_sent,  # looked up right after the call worked
+                done=lambda args: f"Message sent to {args.to}",  # the line on the receipt
             ),
         ),
         # Calling a real service on someone's account (manifest version 2): declare how it's

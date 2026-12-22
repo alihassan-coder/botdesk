@@ -62,6 +62,9 @@ class Message(IdMixin, CreatedAtMixin, Base):
     author_id: Mapped[uuid.UUID | None]
     parts: Mapped[list[dict[str, Any]]]
     status: Mapped[str] = mapped_column(String(12), default="complete")
+    # A bot's reply: a short digest of what its tools did and found (`runtime/work_digest.py`), which its
+    # later runs read with it. Loaded only for them: people see the reply's cards instead.
+    work: Mapped[dict[str, Any] | None] = mapped_column(deferred=True)
 
     @property
     def text(self) -> str:

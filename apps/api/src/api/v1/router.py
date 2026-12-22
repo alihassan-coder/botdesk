@@ -6,6 +6,7 @@ from src.api.v1.routes import (
     approval_rules,
     approvals,
     auth,
+    away,
     bots,
     browser,
     computer,
@@ -28,6 +29,7 @@ from src.api.v1.routes import (
     templates,
     threads,
     tracing,
+    trust,
     usage,
     voice,
     webhooks,
@@ -47,6 +49,7 @@ api_router.include_router(threads.router)
 api_router.include_router(runs.router)
 api_router.include_router(approvals.router)
 api_router.include_router(approval_rules.router)
+api_router.include_router(trust.router)
 api_router.include_router(providers.router)
 api_router.include_router(plugins.router)
 api_router.include_router(connections.router)
@@ -66,3 +69,5 @@ api_router.include_router(webhooks.router)
 api_router.include_router(webhooks.hooks_router)
 api_router.include_router(desktops.router)
 api_router.include_router(desktops.desktop_router)
+api_router.include_router(away.router)
+api_router.include_router(away.links_router)

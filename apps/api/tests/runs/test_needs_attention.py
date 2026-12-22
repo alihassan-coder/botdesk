@@ -22,6 +22,7 @@ from src.models import Connection, Run, RunEvent, ToolExecution
 from src.runtime.chat_model import StandInModel
 from src.runtime.runner import RunManager
 from tests.conftest import PASSWORD, TEST_SETTINGS, FakeProviders, api_client, sign_up
+from tests.support.messages import text_of
 
 
 @dataclass
@@ -95,7 +96,7 @@ class Chat:
             return list(await db.scalars(query))
 
     async def reply(self) -> str:
-        text: str = (await self.client.get(f"{self.thread}/messages")).json()[-1]["parts"][-1]["text"]
+        text: str = text_of((await self.client.get(f"{self.thread}/messages")).json()[-1])
         return text
 
     async def approve_the_pending_one(self) -> str:

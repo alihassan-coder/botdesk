@@ -5,6 +5,12 @@ import { renderUI } from "@/test/render";
 import { apiMe, apiOrg, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { AppsScreen } from "./apps-screen";
 
+/** They're under More apps, closed until asked for. */
+async function openOfficial({ user }: Pick<ReturnType<typeof renderUI>, "user">) {
+  await user.click(await screen.findByRole("button", { name: /^More apps/ }));
+  return screen.getByRole("region", { name: "Official MCP servers" });
+}
+
 const server = (id: string, name: string, url: string, iconUrl?: string | null) => ({
   id, pluginId: `mcp-${id}`, name, url, authKind: "oauth", authHeader: null, status: "active", statusReason: null, lastCheckedAt: "2026-11-27T08:00:00Z",
   createdAt: "2026-11-27T08:00:00Z", createdBy: "u1", tools: [], toolsHash: "h", toolsChanged: 0, ...(iconUrl === undefined ? {} : { iconUrl }),
@@ -12,12 +18,11 @@ const server = (id: string, name: string, url: string, iconUrl?: string | null) 
 const ICON = "data:image/png;base64,iVBORw0KGgo=";
 
 describe("Official MCP servers in the demo", () => {
-  it("are shown with Connect off, and say how to connect them", () => {
-    renderUI(<AppsScreen />);
-    const official = screen.getByRole("region", { name: "Official MCP servers" });
+  it("are shown with Connect off, and say how to connect them", async () => {
+    const official = await openOfficial(renderUI(<AppsScreen />));
     expect(within(official).getByText("Sign up to connect MCP servers.")).toBeInTheDocument();
     expect(within(official).getByRole("button", { name: "Connect Linear MCP server" })).toBeDisabled();
-    // The demo's own custom server card is under Available; there's no second one here.
+    // The demo has its own custom server card above; there's no second one here.
     expect(within(official).queryByRole("article", { name: "Custom MCP server" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect Custom MCP server" })).toBeEnabled();
   });
@@ -34,14 +39,11 @@ describe("Official MCP servers on the API", () => {
   });
   afterEach(() => leave.mockRestore());
 
-  const official = () => screen.findByRole("region", { name: "Official MCP servers" });
   const added = (name: string, url: string) => ({ ...server("m9", name, url), tools: [], toolsChanged: 0, authorizeUrl: null });
 
   it("lists each official server with how it signs in, then a custom one", async () => {
     await signInOnApi();
-    renderUI(<AppsScreen />);
-
-    const section = await official();
+    const section = await openOfficial(renderUI(<AppsScreen />));
     expect(within(section).getByRole("article", { name: "Linear MCP server" })).toHaveTextContent("Sign in with Linear");
     expect(within(section).getByRole("article", { name: "GitHub MCP server" })).toHaveTextContent("Needs a personal access token");
     const gmail = within(section).getByRole("article", { name: "Gmail MCP server" });
@@ -50,6 +52,10 @@ describe("Official MCP servers on the API", () => {
     expect(within(gmail).getByText("Needs an app you create in Google Cloud")).toBeInTheDocument();
     expect(within(section).getByRole("article", { name: "Custom MCP server" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Coming soon" })).not.toBeInTheDocument();
+    // The easiest to connect come first.
+    const names = within(section).getAllByRole("article").map((card) => card.getAttribute("aria-label"));
+    expect(names.indexOf("Linear MCP server")).toBeLessThan(names.indexOf("GitHub MCP server"));
+    expect(names.indexOf("GitHub MCP server")).toBeLessThan(names.indexOf("Gmail MCP server"));
   });
 
   it("Connect on a one-click server fills in the dialog with sign-in on, and goes to sign in", async () => {
@@ -57,7 +63,7 @@ describe("Official MCP servers on the API", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(within(await official()).getByRole("button", { name: "Connect Linear MCP server" }));
+    await user.click(within(await openOfficial({ user })).getByRole("button", { name: "Connect Linear MCP server" }));
     const dialog = screen.getByRole("dialog", { name: "Connect Linear" });
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Linear");
     expect(within(dialog).getByLabelText("Server URL")).toHaveValue("https://mcp.linear.app/mcp");
@@ -74,7 +80,7 @@ describe("Official MCP servers on the API", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(within(await official()).getByRole("button", { name: "Connect GitHub MCP server" }));
+    await user.click(within(await openOfficial({ user })).getByRole("button", { name: "Connect GitHub MCP server" }));
     const dialog = screen.getByRole("dialog", { name: "Connect GitHub" });
     const signIn = within(dialog).getByRole("checkbox", { name: "Uses sign-in (OAuth)" });
     expect(signIn).not.toBeChecked();
@@ -100,7 +106,7 @@ describe("Official MCP servers on the API", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(within(await official()).getByRole("button", { name: "Connect Gmail MCP server" }));
+    await user.click(within(await openOfficial({ user })).getByRole("button", { name: "Connect Gmail MCP server" }));
     const dialog = screen.getByRole("dialog", { name: "Connect Gmail" });
     expect(within(dialog).getByRole("checkbox", { name: "Uses sign-in (OAuth)" })).toBeChecked();
     expect(within(dialog).getByRole("checkbox", { name: "Uses sign-in (OAuth)" })).toBeDisabled();
@@ -130,7 +136,7 @@ describe("Official MCP servers on the API", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(within(await official()).getByRole("button", { name: "Connect Custom MCP server" }));
+    await user.click(within(await openOfficial({ user })).getByRole("button", { name: "Connect Custom MCP server" }));
     const dialog = screen.getByRole("dialog", { name: "Add MCP server" });
     expect(within(dialog).getByLabelText("Name")).toHaveValue("");
     expect(within(dialog).getByLabelText("Server URL")).toHaveValue("");
@@ -141,21 +147,18 @@ describe("Official MCP servers on the API", () => {
   it("an official server that's already added says so instead of Connect, at whatever address it was written", async () => {
     api.routes["GET /api/v1/orgs/o1/mcp-servers"] = { status: 200, body: [server("m1", "Our Linear", "https://MCP.linear.app/mcp/")] };
     await signInOnApi();
-    renderUI(<AppsScreen />);
-
-    const linear = within(await official()).getByRole("article", { name: "Linear MCP server" });
+    const section = await openOfficial(renderUI(<AppsScreen />));
+    const linear = within(section).getByRole("article", { name: "Linear MCP server" });
     expect(await within(linear).findByText("Added")).toBeInTheDocument();
     expect(within(linear).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(await official()).getByRole("button", { name: "Connect Notion MCP server" })).toBeEnabled();
+    expect(within(section).getByRole("button", { name: "Connect Notion MCP server" })).toBeEnabled();
   });
 
   it("members see the official servers without Connect", async () => {
     api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, organizations: [{ ...apiOrg, role: "member" }] } };
     api.routes["GET /api/v1/orgs/o1/members"] = { status: 200, body: [{ ...apiMe.user, role: "member" }] };
     await signInOnApi();
-    renderUI(<AppsScreen />);
-
-    const section = await official();
+    const section = await openOfficial(renderUI(<AppsScreen />));
     expect(within(section).getByRole("article", { name: "Notion MCP server" })).toHaveTextContent("Sign in with Notion");
     expect(within(section).queryByRole("button")).not.toBeInTheDocument();
     expect(within(section).getByText(/Owners and admins connect these/)).toBeInTheDocument();

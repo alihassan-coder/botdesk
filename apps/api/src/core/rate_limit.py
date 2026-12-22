@@ -45,8 +45,8 @@ class RateLimiter:
     def __len__(self) -> int:
         return len(self._buckets)
 
-    def hit(self, *checks: tuple[str, Limit]) -> int | None:
-        """Count one attempt against every key, if all of them allow it, and return None.
+    def hit(self, *checks: tuple[str, Limit], cost: int = 1) -> int | None:
+        """Count one attempt (or `cost` of them) against every key, if all of them allow it, and return None.
         Otherwise count nothing and return how many seconds until all of them would allow it.
 
         No `await` inside, so on the event loop a check and its count can't interleave."""
@@ -55,8 +55,9 @@ class RateLimiter:
         wait = 0.0
         for key, limit in checks:
             times = self._recent(key, now)
-            if len(times) >= limit.hits:
-                wait = max(wait, times[-limit.hits] + limit.seconds - now)
+            over = len(times) + min(cost, limit.hits) - limit.hits
+            if over > 0:  # free again once that many of the oldest leave the window
+                wait = max(wait, times[over - 1] + limit.seconds - now)
         if wait > 0:
             return max(1, math.ceil(wait))
         for key, limit in checks:
@@ -64,7 +65,7 @@ class RateLimiter:
             if bucket is None:
                 bucket = self._buckets[key] = _Bucket(limit.seconds, deque(maxlen=limit.hits))
             bucket.seconds = max(bucket.seconds, limit.seconds)
-            bucket.times.append(now)
+            bucket.times.extend([now] * min(cost, limit.hits))
             self._buckets.move_to_end(key)
         while len(self._buckets) > self._max_keys:
             self._buckets.popitem(last=False)

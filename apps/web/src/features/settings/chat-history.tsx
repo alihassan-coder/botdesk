@@ -12,7 +12,7 @@ import type { HistoryRetentionDays } from "@/data/types";
 import { RETENTION_CHOICES, deletesMore, retentionFromValue, retentionLabel, retentionValue, type Retention } from "@/lib/chat-history";
 
 /**
- * Settings → Organization's Chat history (ADR 0019): whether bots read a summary of older messages,
+ * Settings → Memory & history's Chat history (ADR 0019): whether bots read a summary of older messages,
  * and after how long messages are deleted. A limit that deletes more than before asks first, since
  * it can't be undone. Owners and admins change them; members see them read-only.
  */

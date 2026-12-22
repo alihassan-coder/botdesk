@@ -43,6 +43,36 @@ class BodySizeLimit:
         await self.app(scope, counted, send)
 
 
+SERVER_TROUBLE = "Something went wrong on our side. Try again in a moment."
+
+
+class ServerTrouble:
+    """Answers an unexpected error with a 500 the web app can read. Starlette's own answer leaves
+    outside CORS, where a browser hides it, so people would read "Can't reach botdesk. Check your
+    connection" about our own mistake. The error goes on, to be logged as before."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        answering = False
+
+        async def watched(message: Message) -> None:
+            nonlocal answering
+            answering = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, watched)
+        except Exception:
+            if not answering:
+                await JSONResponse({"detail": SERVER_TROUBLE}, status_code=500)(scope, receive, send)
+            raise
+
+
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 FROM_ANOTHER_SITE = "This request came from another site, so it was refused."
 
@@ -57,8 +87,8 @@ class OriginCheck:
         self.allowed = frozenset(allowed)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # Webhook events (ADR 0027) carry no cookie: the secret in their URL is the credential.
-        if scope["type"] == "http" and scope["method"] in UNSAFE_METHODS and not _is_hook(scope):
+        # Webhook events (ADR 0027) and unsubscribe links use no cookie: the secret in their URL is the credential.
+        if scope["type"] == "http" and scope["method"] in UNSAFE_METHODS and not _has_its_own_secret(scope):
             origin = Headers(scope=scope).get("origin")
             if origin is not None and origin not in self.allowed:
                 await JSONResponse({"detail": FROM_ANOTHER_SITE}, status_code=403)(scope, receive, send)
@@ -66,8 +96,8 @@ class OriginCheck:
         await self.app(scope, receive, send)
 
 
-def _is_hook(scope: Scope) -> bool:
-    return str(scope.get("path", "")).startswith("/api/v1/hooks/")
+def _has_its_own_secret(scope: Scope) -> bool:
+    return str(scope.get("path", "")).startswith(("/api/v1/hooks/", "/api/v1/away/unsubscribe/"))
 
 
 DEFAULT_PORTS = {"http": 80, "https": 443}

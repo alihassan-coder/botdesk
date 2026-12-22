@@ -26,7 +26,7 @@ const FOOTER_LINKS = [
   { href: "/files", label: "Files", icon: FolderOpen },
   { href: "/apps", label: "Connect apps", icon: Plug },
   { href: "/marketplace", label: "Marketplace", icon: Store },
-  { href: "/settings/profile", label: "Settings", icon: Settings },
+  { href: "/settings/you", label: "Settings", icon: Settings },
 ];
 
 /**

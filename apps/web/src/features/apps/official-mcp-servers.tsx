@@ -2,9 +2,12 @@ import { useState, type ReactNode } from "react";
 import { ConnectorLogo } from "@/components/connector-logo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useCurrentUser, useIsDemo, useMcpServers } from "@/data/store";
+import { useCurrentUser, useIsDemo, useMcpServers, useServerConnectors } from "@/data/store";
 import { catalogueEntryFor, MCP_CATALOGUE, signInLine, type McpCatalogueEntry } from "@/lib/mcp-catalogue";
 import { AddMcpServerDialog } from "./add-mcp-server-dialog";
+
+/** The easiest to connect first: a sign-in, then a key to paste, then an app an admin makes first. */
+const EFFORT: Record<McpCatalogueEntry["signIn"]["kind"], number> = { oauth: 0, key: 1, "oauth-client": 2 };
 
 /**
  * Connect apps: the official remote MCP servers (lib/mcp-catalogue.ts), each hosted by its company,
@@ -17,6 +20,9 @@ export function OfficialMcpServers() {
   const servers = useMcpServers().items;
   // `preset: null` is the custom server: the dialog opens empty.
   const [adding, setAdding] = useState<{ preset: McpCatalogueEntry | null } | null>(null);
+  // Gmail also comes built in where the server has it: one Gmail to connect, not two.
+  const builtIn = new Set(useServerConnectors().items.filter((c) => c.setup === "ready").map((c) => c.id));
+  const entries = MCP_CATALOGUE.filter((e) => !builtIn.has(e.id)).toSorted((a, b) => EFFORT[a.signIn.kind] - EFFORT[b.signIn.kind]);
   const added = new Set(servers.map((s) => catalogueEntryFor(s.url)?.id));
 
   const connectButton = (name: string, open: () => void) =>
@@ -27,12 +33,14 @@ export function OfficialMcpServers() {
   return (
     <section aria-label="Official MCP servers">
       <h3 className="text-sm font-semibold">Official MCP servers</h3>
-      <p className="mt-1 text-sm text-muted-foreground">Hosted by each company. Connect one and review its tools before bots use them.</p>
+      <p className="mt-1 text-sm text-pretty text-muted-foreground">
+        Hosted by each company, so they work the way that company decides. The easiest come first. After connecting one, check its tools before bots use them.
+      </p>
       {(isDemo || !isAdmin) && (
         <p className="mt-1 text-sm text-muted-foreground">{isDemo ? "Sign up to connect MCP servers." : "Owners and admins connect these. Ask one for what your bots need."}</p>
       )}
       <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {MCP_CATALOGUE.map((entry) => (
+        {entries.map((entry) => (
           <ServerCard
             key={entry.id}
             logoId={entry.id}

@@ -1,8 +1,8 @@
-import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiDesktop, ApiFile, ApiLocalTurn, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -25,8 +25,8 @@ export function toUser({ id, name, email, handle }: ApiUser, role: ApiRole): Use
  * An org from an older API may lack newer settings. No ceiling sent means no ceiling (the API is what
  * enforces it); no chat history settings mean their defaults (summaries on, messages kept forever).
  */
-export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null }: ApiOrg): Org {
-  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays };
+export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null, defaultModelId = null }: ApiOrg): Org {
+  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays, defaultModelId };
 }
 
 /** An org you belong to, with your role in it (the org switcher's list). */
@@ -40,9 +40,9 @@ export function toInvitation({ id, email, role, createdAt, expiresAt }: ApiInvit
 }
 
 /** Bots on the API don't have computers or connections yet. Spend comes from the usage report (toUsage). */
-/** A marketplace template. The API counts no hires, so `installs` stays out. */
-export function toTemplate({ id, name, role, category, description, instructions, avatarColor, securityLevel, plugins }: ApiTemplate): Template {
-  return { id, name, role, category, description, instructions, avatarColor, securityLevel, plugins };
+/** A marketplace template; an API from before first messages sends none. */
+export function toTemplate({ id, name, role, category, description, instructions, avatarColor, securityLevel, plugins, firstMessage = "", needsLocalAgent = false }: ApiTemplate): Template {
+  return { id, name, role, category, description, instructions, avatarColor, securityLevel, plugins, firstMessage, needsLocalAgent };
 }
 
 /** An older API sends no `computer`: its bots have Files and a browser. */
@@ -53,7 +53,7 @@ export function toBot({ createdAt, computer = "browser", ...bot }: ApiBot): Bot 
 /** The fields of a bot the API stores, ready to send. Anything else (computer, status…) stays behind. */
 export function toApiBot(bot: Partial<Bot>): Partial<ApiBotInput> {
   const fields: Partial<ApiBotInput> = {};
-  for (const key of ["name", "role", "description", "instructions", "avatarColor", "modelId", "backupModelId", "securityLevel", "memoryEnabled", "computer", "maxSteps", "maxMinutes"] as const) {
+  for (const key of ["name", "role", "description", "instructions", "avatarColor", "modelId", "backupModelId", "securityLevel", "memoryEnabled", "checksEnabled", "computer", "maxSteps", "maxMinutes"] as const) {
     if (bot[key] !== undefined) Object.assign(fields, { [key]: bot[key] });
   }
   if (bot.monthlyBudgetUsd !== undefined) fields.monthlyBudgetUsd = Math.round(bot.monthlyBudgetUsd);
@@ -72,7 +72,7 @@ export function toThread({ id, kind, title, botId, leadBotId, createdBy, partici
 
 /* The part types the web app can show. Bots may send others later; those are left out until it can. */
 const KNOWN_PARTS = new Set<MessagePart["type"]>([
-  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "file", "handoff", "slash-command",
+  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "file", "handoff", "slash-command", "receipt",
 ]);
 
 export function toMessage({ id, threadId, author, parts, status, createdAt }: ApiMessage): Message {
@@ -80,7 +80,14 @@ export function toMessage({ id, threadId, author, parts, status, createdAt }: Ap
     id, threadId, status, createdAt: asUtc(createdAt),
     author: author.type === "system" || !author.id ? { type: "system", id: "system" } : { type: author.type, id: author.id },
     parts: parts.filter((part) => KNOWN_PARTS.has(part.type as MessagePart["type"])).map(toPart),
+    ...limitStop(parts),
   };
+}
+
+/** A reply its run wrote when it reached its limit says so in a part of its own: Continue goes on from there. */
+function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId"> {
+  const stop = parts.find((part) => part.type === "limit-stop");
+  return stop ? { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId) } : {};
 }
 
 /**
@@ -116,16 +123,58 @@ export function toApproval(a: ApiApproval): Approval {
       ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}) } }
       : {}),
     ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
+    ...(a.note ? { note: a.note } : {}),
+    ...(a.record ? { record: toApprovalRecord(a.record) } : {}),
+    ...(a.promotion ? { promotion: toPromotion(a.promotion) } : {}),
   };
 }
 
-/** A bot's approval rule ("Always allow"); the API's nulls are left out. */
-export function toApprovalRule(r: ApiApprovalRule): ApprovalRule {
+function toApprovalRecord({ last, ...record }: ApiApprovalRecord): ApprovalRecord {
   return {
-    id: r.id, botId: r.botId, tool: r.tool, title: r.title, createdAt: asUtc(r.createdAt),
-    ...(r.commandPrefix ? { commandPrefix: r.commandPrefix } : {}),
-    ...(r.accountLabel ? { accountLabel: r.accountLabel } : {}),
-    ...(r.createdBy ? { createdBy: r.createdBy.id, createdByName: r.createdBy.name } : {}),
+    ...record,
+    ...(last && last.status !== "pending" && last.status !== "expired"
+      ? { last: { status: last.status, ...(last.note ? { note: last.note } : {}), ...(last.decidedBy ? { by: last.decidedBy } : {}) } }
+      : {}),
+  };
+}
+
+export function toPromotion(p: ApiPromotion): Promotion {
+  return {
+    id: p.id, botId: p.botId, status: p.status, title: p.title, approvals: p.approvals, approvedByYou: p.approvedByYou,
+    asksAgainAfter: p.asksAgainAfter, stillAsksWhenTainted: p.stillAsksWhenTainted, canAnswer: p.canAnswer,
+    ...(p.commandPrefix ? { commandPrefix: p.commandPrefix } : {}),
+    ...(p.accountLabel ? { accountLabel: p.accountLabel } : {}),
+    ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.detail ? { detail: p.detail } : {}),
+    ...(p.settledBy ? { settledBy: p.settledBy } : {}),
+    ...(p.settledAt ? { settledAt: asUtc(p.settledAt) } : {}),
+  };
+}
+
+function toActionKind(k: ApiActionKind): ActionKind {
+  return {
+    key: k.key, state: k.state, title: k.title, canRemove: k.canRemove, stillAsksWhenTainted: k.stillAsksWhenTainted,
+    approvedInARow: k.approvedInARow, approvalsNeeded: k.approvalsNeeded, days: k.days, daysNeeded: k.daysNeeded,
+    ...(k.commandPrefix ? { commandPrefix: k.commandPrefix } : {}),
+    ...(k.accountLabel ? { accountLabel: k.accountLabel } : {}),
+    ...(k.since ? { since: asUtc(k.since) } : {}),
+    ...(k.ruleId ? { ruleId: k.ruleId } : {}),
+    ...(k.savedBy ? { savedBy: k.savedBy } : {}),
+    ...(k.why ? { why: k.why } : {}),
+    ...(k.promotion ? { promotion: toPromotion(k.promotion) } : {}),
+  };
+}
+
+/** A bot's record as an employee (ADR 0041); the API's nulls are left out. */
+export function toBotTrust(t: ApiBotTrust): BotTrust {
+  return {
+    level: t.level, limits: t.limits, counts: t.counts, kinds: t.kinds.map(toActionKind),
+    ...(t.question ? { question: toPromotion(t.question) } : {}),
+    latest: t.latest.flatMap(({ status, note, decidedBy, decidedAt, ...decision }) =>
+      status === "pending"
+        ? []
+        : [{ ...decision, status, ...(note ? { note } : {}), ...(decidedBy ? { by: decidedBy } : {}), ...(decidedAt ? { decidedAt: asUtc(decidedAt) } : {}) }],
+    ),
   };
 }
 
@@ -150,7 +199,7 @@ export function toUsage(usage: ApiUsage): { summary: UsageSummary; spentByBot: R
 /* ---------- Models & keys ---------- */
 
 /** The API sends null for "not known"; the web app leaves those fields out. */
-export function toModelProvider({ source, keyHint, status, lastVerifiedAt, baseUrl, ...provider }: ApiModelProvider): ModelProvider {
+export function toModelProvider({ source, keyHint, status, lastVerifiedAt, baseUrl, keysPage, ...provider }: ApiModelProvider): ModelProvider {
   return {
     ...provider,
     ...(source ? { source } : {}),
@@ -158,23 +207,25 @@ export function toModelProvider({ source, keyHint, status, lastVerifiedAt, baseU
     ...(status ? { status } : {}),
     ...(lastVerifiedAt ? { lastVerifiedAt: asUtc(lastVerifiedAt) } : {}),
     ...(baseUrl ? { baseUrl } : {}),
+    ...(keysPage ? { keysPage } : {}),
   };
 }
 
-export function toModel({ id, provider, name, contextWindow, pricing }: ApiModel): Model {
+export function toModel({ id, provider, name, contextWindow, pricing, vision }: ApiModel): Model {
   return {
     id, provider, name,
     ...(contextWindow ? { contextWindow } : {}),
     ...(pricing ? { pricing: { inputPerMTok: pricing.inputPerMtok, outputPerMTok: pricing.outputPerMtok } } : {}),
+    ...(typeof vision === "boolean" ? { vision } : {}),
   };
 }
 
 /* ---------- Files and storage ---------- */
 
-export function toFileStorage({ provider, s3, cloudinary, localAvailable, checkedAt }: ApiStorage): FileStorage {
+export function toFileStorage({ provider, s3, cloudinary, builtIn, localAvailable, checkedAt }: ApiStorage): FileStorage {
   return {
     provider, localAvailable,
-    ...(s3 ? { s3 } : {}), ...(cloudinary ? { cloudinary } : {}), ...(checkedAt ? { checkedAt: asUtc(checkedAt) } : {}),
+    ...(s3 ? { s3 } : {}), ...(cloudinary ? { cloudinary } : {}), ...(builtIn ? { builtIn } : {}), ...(checkedAt ? { checkedAt: asUtc(checkedAt) } : {}),
   };
 }
 
@@ -334,5 +385,33 @@ export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: 
     ...(t.detail ? { detail: t.detail } : (same?.detail ? { detail: same.detail } : {})),
     ...(startedAt ? { startedAt } : {}),
     ...(waitingSince ? { waitingSince } : {}),
+  };
+}
+
+/* ---------- While you were away ---------- */
+
+function toAwayItem(item: ApiAwayItem): AwayItem {
+  return {
+    id: item.id, outcome: item.outcome, source: item.source, title: item.title, helperBotIds: item.helperBotIds,
+    at: asUtc(item.at), times: item.times,
+    actions: item.actions.map(({ text, looked, savedFiles }) => ({ text, looked, savedFiles })),
+    files: item.files.map((f) => ({ id: f.id, path: f.path, ...(f.botId ? { botId: f.botId } : {}) })),
+    tasks: item.tasks.map(({ id, botName, task, status }) => ({ id, botName, task, status })),
+    ...(item.botId ? { botId: item.botId } : {}),
+    ...(item.threadId ? { threadId: item.threadId } : {}),
+    ...(item.reason ? { reason: item.reason } : {}),
+    ...(item.repeat ? { repeat: item.repeat } : {}),
+  };
+}
+
+/** The away report; its approvals go into the store by themselves, so here are only their ids. */
+export function toAwayReport(report: ApiAwayReport): AwayReport {
+  return {
+    since: asUtc(report.since), until: asUtc(report.until), firstVisit: report.firstVisit, more: report.more,
+    counts: { done: report.counts.done, answered: report.counts.answered, failed: report.counts.failed },
+    done: report.done.map(toAwayItem), failed: report.failed.map(toAwayItem),
+    approvalIds: report.approvals.map((a) => a.id),
+    checks: report.checks,
+    nextUp: report.nextUp.map((next) => ({ ...next, at: asUtc(next.at) })),
   };
 }

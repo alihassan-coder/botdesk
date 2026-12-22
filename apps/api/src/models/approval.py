@@ -53,10 +53,15 @@ class Approval(IdMixin, CreatedAtMixin, Base):
     status: Mapped[str] = mapped_column(String(10), default="pending")
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None]
+    # What the person who denied it said was wrong, if they did. The bot is told, and the next card says it.
+    note: Mapped[str | None] = mapped_column(Text)
     # Nobody answered in time = no (approvals fail closed). Checked when someone decides.
     expires_at: Mapped[datetime]
     # When the reminder email went (`approval_reminder_hours` after it was asked): one per approval.
     reminded_at: Mapped[datetime | None]
+    # What another AI made of this action before a person decides (ADR 0041 §2): {"state": looking |
+    # nothing_found | looks_wrong | unavailable, "sentence", "checker", "askedAt"}. Empty: nobody was asked.
+    second_opinion: Mapped[dict[str, Any] | None]
     # The account the call would work on (ADR 0010 §9). Set once each bot's tools come with their
     # connection (bindings, roadmap slice 5.2); until then it stays empty.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))

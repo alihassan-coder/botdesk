@@ -9,7 +9,7 @@ import { SettingsSection } from "./settings-shell";
 
 const MIN_LENGTH = 8;
 
-/** Settings → Profile → Password. Needs your current one; other devices are signed out. */
+/** Settings → You → Password. Needs your current one; other devices are signed out. */
 export function PasswordSettings() {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");

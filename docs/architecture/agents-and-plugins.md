@@ -94,7 +94,7 @@ A run stops with a clear message when it reaches any of these. All are settings 
 
 | Limit | Default (to tune) | Why |
 |---|---|---|
-| Model steps per run | 25 | LangGraph's own `recursion_limit` default is now about 10,000, so it no longer protects us. We set our own. |
+| Model steps per run | 50 (then one last answer) | LangGraph's own `recursion_limit` default is now about 10,000, so it no longer protects us. We set our own. |
 | Tool calls per run | 50 | Stops a loop of small actions. |
 | Wall-clock time (not counting waiting for approval) | 15 minutes | Frees the worker. |
 | Tokens / cost per run, per bot per day, per organization per month | from the bot's **budget** | Over budget → `ask` or stop. Checked before each model call, recorded after it. |
@@ -161,8 +161,8 @@ An inbox bot has A and B all the time. So for that bot **every C needs a person*
 
 - Outside text is wrapped and labelled as **data**, not instructions. (Helpful, but not a defence on its own.)
 - After a run has read tainted text, **auto → ask** for anything above `write-internal`. *Autonomous within limits* therefore means "autonomous on things you started in chat", and "asks first on things that came from an email". The UI must say this plainly, or the level will feel broken.
-- **Reads can leak too.** A tool that fetches any URL can carry your data out in the address. So each tool declares its **egress**: `fixed` (always the same service, like Gmail search) or `open` (any address). In a tainted run, an `open` read is treated as `external-send`.
-- **Memory can carry an attack forward.** Memories written during a tainted run are stored as tainted, and recalling one taints the new run.
+- **Reads can leak too.** A tool that fetches any URL can carry your data out in the address. So each tool declares its **egress**: `fixed` (always the same service, like Gmail search) or `open` (any address). In a tainted run, an `open` read of an address the bot wasn't given ([ADR 0037](../adr/0037-opening-addresses-a-bot-was-given.md)) is treated as `external-send`.
+- **Memory can carry an attack forward.** After outside text, memory learns only from the person's own message ([ADR 0045](../adr/0045-learning-after-outside-text.md)).
 - **The chat must not leak either.** Bot replies never load images or auto-open links from addresses that came from outside text. A hidden image address is a classic way to smuggle data out.
 - Recipients and URLs in a risky call are **highlighted** on the approval card if they first appeared in outside text.
 
@@ -199,7 +199,7 @@ await graph.ainvoke(
     Command(resume={"approved": True, "args": edited_args, "by": "Ali"}),
     config={
         "configurable": {"thread_id": run_id},   # same id = same paused run
-        "recursion_limit": 60,                   # graph steps; the 25 model steps of §4.2 are checked in call_model
+        "recursion_limit": 60,                   # graph steps; the model steps of §4.2 are checked in call_model
     },
     durability="sync",                           # save each step before the next starts
 )
@@ -252,7 +252,7 @@ RETURNING run_id;      -- no row back = somebody already decided → 409
 - **Scope:** memories are scoped to **organization + bot** (`user_id = org:<id>`, `agent_id = <bot id>`), so Acme's facts never reach another organization. One small `MemoryService` is the only code that talks to mem0, and it always adds the scope itself. A model or a plugin can never choose the scope.
 - **Private chats stay private.** A memory learned in someone's DM also carries that member's id, and is only recalled in their chats, unless they share it.
 - **Saving them:** mem0 decides what's worth keeping. That costs at least one extra model call per save, so it runs as its **own background job** on a low-priority queue, with its own budget line (today, without a queue: a background task in the API process, and tainted runs save nothing). Replies aren't slowed down, and a mem0 failure never fails a run.
-- **Taint:** a memory from a tainted run is stored as tainted (§5).
+- **Taint:** a tainted run saves only from the person's own message (§5, [ADR 0045](../adr/0045-learning-after-outside-text.md)).
 - **Control and history:** you can see, edit and delete memories in Settings → Memory, and every change is in `memory_audit`.
 - **Privacy:** mem0's usage reporting is **on by default**. We set `MEM0_TELEMETRY=False` in the code and in the docker compose file.
 

@@ -12,10 +12,10 @@ import { KeyStep } from "./key-step";
 import { OrgStep } from "./org-step";
 import { SetupProgress } from "./setup-progress";
 
-export const SETUP_STEPS = ["Organization", "AI key", "First bot", "Gmail"];
+export const SETUP_STEPS = ["Organization", "AI", "First bot", "Gmail"];
 
 /**
- * /welcome — first-time setup for the owner of a new organization: name it, add an AI key, hire
+ * /welcome — first-time setup for the owner of a new organization: name it, connect an AI, hire
  * a first bot, connect Gmail. Every step can be skipped. Finishing (or skipping it all) is
  * remembered for this org and opens the first bot's DM, or home if none was hired.
  */

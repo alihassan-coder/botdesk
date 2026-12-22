@@ -111,7 +111,7 @@ async def test_posting_a_message_queues_exactly_one_run(pg: Postgres) -> None:
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
     assert run["status"] == "queued"
     assert run["stepsUsed"] == 0
-    assert run["maxSteps"] == 25
+    assert run["maxSteps"] == 50
 
 
 async def test_the_bot_replies_with_the_stand_in_model_when_there_is_no_api_key(pg: Postgres) -> None:
@@ -248,7 +248,7 @@ async def test_a_failing_model_fails_the_run_with_a_readable_error(pg: Postgres)
     assert len((await pg.client.get(f"{thread}/messages")).json()) == 1  # no half reply saved
 
 
-async def test_a_run_stops_at_its_step_limit(pg: Postgres) -> None:
+async def test_a_run_answers_at_its_step_limit_and_says_so(pg: Postgres) -> None:
     pg.runs.settings = pg.runs.settings.model_copy(update={"run_max_steps": 0})
     org, thread = await _bot_chat(pg.client)
 
@@ -256,11 +256,24 @@ async def test_a_run_stops_at_its_step_limit(pg: Postgres) -> None:
     await pg.runs.wait_until_idle()
 
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
-    assert run["status"] == "failed"
-    assert run["error"] == "This run reached its limit of 0 model steps."
-    # Coded "limit", so the chat can offer to carry on with a fresh run.
-    failed = [e for e in await _events(pg.client, thread) if e["event"] == "run_failed"]
-    assert failed[-1]["data"]["data"]["code"] == "limit"
+    assert (run["status"], run["error"]) == ("succeeded", None)
+    # The reply says it stopped at its limit, so the chat can offer Continue on it.
+    reply = (await pg.client.get(f"{thread}/messages")).json()[-1]
+    stop = {"type": "limit-stop", "runId": run_id, "text": "This run reached its limit of 0 model steps."}
+    assert reply["parts"][-1] == stop
+    assert (await _events(pg.client, thread))[-1]["data"]["data"] == {"status": "succeeded", "code": "limit"}
+
+    # Continue resumes the checkpoint Postgres kept, and the rest joins the same message.
+    continued = await pg.client.post(f"{org}/runs/{run_id}/continue")
+    assert continued.status_code == 200, continued.text
+    await pg.runs.wait_until_idle()
+    assert (await pg.client.get(f"{org}/runs/{run_id}")).json()["status"] == "succeeded"
+    whole = (await pg.client.get(f"{thread}/messages")).json()[-1]
+    assert whole["id"] == reply["id"]
+    (before,), (after,) = reply["parts"][:-1], whole["parts"]  # one text part each: the notice is gone
+    assert after["text"].startswith(before["text"]) and len(after["text"]) > len(before["text"])
+    events = [event["event"] for event in await _events(pg.client, thread)]
+    assert events.count("run_started") == 1 and events.count("run_resumed") == 1
 
 
 async def test_a_run_that_lost_its_job_is_picked_up_again(pg: Postgres) -> None:

@@ -1,11 +1,11 @@
 """Approvals: seeing them, and deciding them exactly once (ADR 0004 §3).
 
-Who may see and decide: members of the organization who are in the approval's chat, the same
-people who can see the run (a DM stays private to its member). A call through a member's own
-connection is decided only by that member (slice 5.2): anyone else gets 403, and so is a local agent's
-question (ADR 0033), which only the member whose computer it runs on decides, and only by approving or
-denying it. Deciding is one conditional UPDATE on `status = 'pending'`; whoever doesn't win gets 409.
-Callers own the transaction.
+Who may see and decide: members of the organization who are in the approval's chat, the same people who can
+see the run (a DM stays private to its member). A call through a member's own connection is decided only by
+that member (slice 5.2): anyone else gets 403, and so is a local agent's own question (ADR 0033), which only
+the member whose computer it runs on decides, and only by approving or denying it. A local agent's call to
+one of BotDesk's tools (ADR 0036) is decided like any bot's. Deciding is one conditional UPDATE on
+`status = 'pending'`; whoever doesn't win gets 409. Callers own the transaction.
 """
 
 import uuid
@@ -33,11 +33,20 @@ from src.models import (
     User,
 )
 from src.models.approval import ApprovalStatus
-from src.models.desktop import LOCAL_AGENTS
+from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
-from src.schemas.approval import AlwaysAllowOffer, ApprovalDesktop, ApprovalOut, Decider, PreviewLine, RememberIn
+from src.schemas.approval import (
+    AlwaysAllowOffer,
+    ApprovalDesktop,
+    ApprovalOut,
+    ApprovalRecordOut,
+    Decider,
+    PreviewLine,
+    PromotionOut,
+    RememberIn,
+)
 from src.services import approval_rule_service
 from src.services.tool_execution_service import args_hash
 
@@ -46,11 +55,12 @@ ALREADY_DECIDED = "This approval was already decided."
 EXPIRED = "This approval expired, so the bot didn't do it."
 NOT_FOUND = "This approval doesn't exist."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
-NOT_YOUR_REQUEST = "Only the person who asked the Manager can decide what it does for them."
+NOT_YOUR_REQUEST = "Only the person who asked can decide this: here the bot acts with their rights."
 TOOL_GONE = "This tool isn't available any more."
 LOCAL_ONLY_YES_OR_NO = "Questions from a local agent can only be approved or denied."
 NOT_YOUR_COMPUTER = "Only the member whose computer this runs on can decide it."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
+NOTE_NEEDS_DENY = "Say what was wrong with Deny."
 # What the paused run is told when it carries on (the model reads these).
 DENIED_MESSAGE = "A person denied this action, so it wasn't done. Don't try it again without asking."
 EXPIRED_MESSAGE = "Nobody approved this action in time, so it wasn't done."
@@ -61,11 +71,11 @@ EXPIRE_BATCH = 100  # approvals the expiry job handles per tick
 class ApprovalView:
     approval: Approval
     decider: Decider | None
-    desktop: ApprovalDesktop | None = None  # a local agent's question: the computer it runs on
+    desktop: ApprovalDesktop | None = None  # asked by a local agent: the computer it runs on
 
 
 def _with_decider_and_desktop() -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str]:
-    """Approvals with who decided them and, for a local agent's question, its turn's desktop and agent."""
+    """Approvals with who decided them and, for one a local agent asked for, its turn's desktop and agent."""
     return (
         select(Approval, User.id, User.name, LocalTurn.desktop_id, Desktop.name, LocalTurn.agent)
         .outerjoin(User, User.id == Approval.decided_by)
@@ -183,19 +193,24 @@ async def decide(
     edited_args: dict[str, Any] | None,
     registry: ToolRegistry,
     remember: RememberIn | None = None,
+    note: str | None = None,
 ) -> Decided:
     """Approve (maybe with edited arguments) or deny. Only a pending approval can be decided,
     and only once, even when two people click at the same moment. `remember`: approve and always
-    allow (ADR 0026); the rule is checked before anything is decided and saved with the decision."""
+    allow (ADR 0026); the rule is checked before anything is decided and saved with the decision.
+    `note`: with a denial, what was wrong."""
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     await require_may_decide(db, approval.connection_id, user.id)
     await _require_asker_for_platform(db, approval, registry, user.id)
-    if approval.local_turn_id is not None:
+    if _is_agents_own(approval):
         await _require_local_yes_or_no(db, approval, user.id, edited=edited_args is not None, remember=remember)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
         raise BadRequest(ALWAYS_ALLOW_NEEDS_APPROVE)
+    note = (note or "").strip() or None
+    if note is not None and approve:
+        raise BadRequest(NOTE_NEEDS_DENY)
 
     if as_utc(approval.expires_at) <= utcnow():
         if not await _settle(db, approval, status="expired", user_id=None, final_args=None):
@@ -221,11 +236,19 @@ async def decide(
         user_id=user.id,
         final_args=final_args if approve else None,
         summary=summary if status == "edited" else None,
+        note=note,
     )
     if not settled:
         raise Conflict(ALREADY_DECIDED)
     if remember is not None:
-        await approval_rule_service.save(db, approval, command_prefix=command_prefix, user_id=user.id)
+        await approval_rule_service.save(
+            db,
+            approval_rules.Kind(approval.tool_name, command_prefix, approval.connection_id),
+            org_id=approval.org_id,
+            bot_id=approval.bot_id,
+            approval_id=approval.id,
+            user_id=user.id,
+        )
     return Decided(view=await view_by_id(db, approval.id), expired=False)
 
 
@@ -240,6 +263,12 @@ async def _require_asker_for_platform(
     asker = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
     if asker != user_id:
         raise Forbidden(NOT_YOUR_REQUEST)
+
+
+def _is_agents_own(approval: Approval) -> bool:
+    """A local agent's question about its own tool, on its member's computer, and not a call to one of
+    BotDesk's tools from a local turn (ADR 0036)."""
+    return approval.local_turn_id is not None and approval.tool_name.startswith(LOCAL_TOOL_PREFIX)
 
 
 async def _require_local_yes_or_no(
@@ -276,6 +305,7 @@ async def _settle(
     user_id: uuid.UUID | None,
     final_args: dict[str, Any] | None,
     summary: str | None = None,
+    note: str | None = None,
 ) -> bool:
     """The atomic part: pending → `status`, and the tool call becomes ready to run (with the
     approved arguments) or denied. An edit also replaces the summary, so the card describes
@@ -283,6 +313,8 @@ async def _settle(
     values: dict[str, Any] = {"status": status, "decided_by": user_id, "decided_at": utcnow(), "final_args": final_args}
     if summary is not None:
         values["summary"] = summary
+    if note is not None:
+        values["note"] = note
     won = await db.execute(
         update(Approval)
         .where(Approval.id == approval.id, Approval.status == "pending")
@@ -309,18 +341,23 @@ async def _settle_tool_call(db: AsyncSession, execution_id: uuid.UUID, approved_
     )
 
 
-async def status_of(db: AsyncSession, approval_id: uuid.UUID) -> str | None:
-    return await db.scalar(select(Approval.status).where(Approval.id == approval_id))
+async def answer_to(db: AsyncSession, approval_id: uuid.UUID) -> dict[str, Any] | None:
+    """What a run paused on this approval continues with (`resume_answer`)."""
+    row = (await db.execute(select(Approval.status, Approval.note).where(Approval.id == approval_id))).first()
+    return resume_answer(row.status, row.note) if row else resume_answer(None)
 
 
-def resume_answer(status: str | None) -> dict[str, Any] | None:
+def resume_answer(status: str | None, note: str | None = None) -> dict[str, Any] | None:
     """What a paused run continues with, from its approval's status: `{"approved", "message"}`.
-    None while nobody has decided. Expired counts as no; so does an approval that's gone."""
+    None while nobody has decided. Expired counts as no; so does an approval that's gone. `note`: what
+    the person who denied it said was wrong, so the bot can put it right."""
     if status == "pending":
         return None
     if status in ("approved", "edited"):
         return {"approved": True, "message": None}
-    return {"approved": False, "message": DENIED_MESSAGE if status == "denied" else EXPIRED_MESSAGE}
+    if status != "denied":
+        return {"approved": False, "message": EXPIRED_MESSAGE}
+    return {"approved": False, "message": f"{DENIED_MESSAGE} They said: {note}" if note else DENIED_MESSAGE}
 
 
 async def overdue(db: AsyncSession, *, limit: int = EXPIRE_BATCH) -> list[uuid.UUID]:
@@ -463,10 +500,17 @@ def _preview(args: dict[str, Any]) -> list[PreviewLine]:
     ]
 
 
-def approval_out(view: ApprovalView, registry: ToolRegistry) -> ApprovalOut:
+def approval_out(
+    view: ApprovalView,
+    registry: ToolRegistry,
+    *,
+    record: ApprovalRecordOut | None = None,
+    promotion: PromotionOut | None = None,
+) -> ApprovalOut:
+    """`record` and `promotion`: what `trust_service.for_approvals` says to the person asking."""
     approval = view.approval
-    # A local agent's tools are its own, never BotDesk's (a plugin can't lend them a schema or a rule).
-    tool = registry.get(approval.tool_name) if approval.local_turn_id is None else None
+    # A local agent's own tools are never BotDesk's (a plugin can't lend them a schema or a rule).
+    tool = None if _is_agents_own(approval) else registry.get(approval.tool_name)
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,
@@ -490,8 +534,11 @@ def approval_out(view: ApprovalView, registry: ToolRegistry) -> ApprovalOut:
         expires_at=approval.expires_at,
         decided_at=approval.decided_at,
         decided_by=view.decider,
+        note=approval.note,
         always_allow=_always_allow(tool, approval.final_args or approval.args),
         desktop=view.desktop,
+        record=record,
+        promotion=promotion,
     )
 
 
@@ -503,8 +550,9 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
 
 
 def approval_json(view: ApprovalView, registry: ToolRegistry) -> dict[str, Any]:
-    """The approval as it goes into a run event."""
-    return approval_out(view, registry).model_dump(mode="json", by_alias=True)
+    """The approval as it goes into a run event: everyone in the chat reads it, so without what's only
+    for the person asking."""
+    return approval_out(view, registry).model_dump(mode="json", by_alias=True, exclude={"record", "promotion"})
 
 
 _NO_TOOLS = ToolRegistry()

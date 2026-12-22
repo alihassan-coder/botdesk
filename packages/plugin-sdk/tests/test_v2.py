@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from botdesk_plugin_sdk import (
     MANIFEST_VERSION,
     ApiKeyAuth,
+    Confirmation,
     ConnectionInfo,
     HostNotAllowed,
     HttpError,
@@ -30,7 +31,7 @@ from botdesk_plugin_sdk import (
     manifest_problems,
     validate_manifest,
 )
-from botdesk_plugin_sdk.testing import FakeHttp, call_tool, make_context
+from botdesk_plugin_sdk.testing import FakeHttp, call_tool, confirm_call, make_context
 
 
 async def whoami(_args: NoArgs, ctx: ToolContext) -> ToolResult:
@@ -260,3 +261,35 @@ def test_a_context_carries_the_connection_without_any_secret() -> None:
     assert ctx.connection == info
     assert ctx.settings is None
     assert not any("secret" in name or "token" in name for name in vars(info))
+
+
+# Confirming what a tool did (ADR 0041)
+
+
+async def look_up(_args: NoArgs, result: ToolResult, ctx: ToolContext) -> Confirmation:
+    response = await ctx.http.request("GET", "https://api.example.com/v1/me")
+    return Confirmation(response.json()["name"] == result["name"], "BotDesk looked it up.")
+
+
+async def test_a_tool_can_confirm_what_it_did() -> None:
+    manifest = api_key_plugin(tools=(whoami_tool(confirm=look_up),))
+    http = FakeHttp(manifest)
+    http.route("GET", "https://api.example.com/v1/me", json={"name": "Acme"})
+    found = await confirm_call(manifest, "whoami", {}, {"name": "Acme"}, make_context(http=http))
+    assert (found.confirmed, found.detail, found.link) == (True, "BotDesk looked it up.", None)
+    with pytest.raises(KeyError, match="confirms"):
+        await confirm_call(api_key_plugin(), "whoami", {}, {})
+
+
+def test_a_confirm_that_would_block_the_server_is_refused() -> None:
+    def blocking(_args: NoArgs, _result: ToolResult, _ctx: ToolContext) -> Confirmation:
+        return Confirmation(True, "Fine.")
+
+    problems = manifest_problems(api_key_plugin(tools=(whoami_tool(confirm=blocking),)))
+    assert problems == ["tool 'whoami': confirm must be an async function"]
+
+
+def test_the_past_tense_of_a_call_falls_back_to_its_summary() -> None:
+    assert whoami_tool().done_summary(NoArgs()) == "Who am I"
+    assert whoami_tool(summarize=lambda _: "Look up Acme").done_summary(NoArgs()) == "Look up Acme"
+    assert whoami_tool(done=lambda _: "Acme looked up").done_summary(NoArgs()) == "Acme looked up"

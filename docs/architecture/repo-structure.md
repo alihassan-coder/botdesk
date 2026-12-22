@@ -213,12 +213,11 @@ GitHub looks for these by name. Locations are the ones GitHub recognises.
 
 ### CI (GitHub Actions)
 
-Workflows in `.github/workflows/`. Today only `ci.yml` exists: parallel jobs for the API's lint, types and plugins, its SQLite tests, its Postgres tests, the web app's type check and lint, its tests, and the compose smoke test (it doesn't yet pick jobs by what changed); the rest is the plan:
+Workflows in `.github/workflows/`. Today only `ci.yml` exists: parallel jobs for the API's lint, types and plugins, its SQLite tests, its Postgres tests, the web app's type check and lint, its tests, its browser tests on demo data, the whole app in a browser (web, API, worker and Postgres), and the compose smoke test (it doesn't yet pick jobs by what changed); the rest is the plan:
 
 | Workflow | Runs on | Does |
 |---|---|---|
 | `ci.yml` | every push and pull request | Works out which parts changed, then runs only those jobs: **web** (typecheck, lint, vitest), **api** (ruff, mypy, pytest on SQLite, then pytest on a `pgvector/pgvector:pg17` service container), **plugins + sdk** (their tests, manifest-matches-code check, import rules), **licences**, and **compose smoke** (build the images, `docker compose up`, hit `/api/v1/health`). |
-| `e2e.yml` | pull requests that touch `apps/web`, and nightly | Playwright on a production build |
 | `release.yml` | pushes to `main` | Opens or updates the release pull request; on merge, tags, builds and publishes (below) |
 | `codeql.yml` | weekly + pull requests | Static security scan for Python and TypeScript |
 

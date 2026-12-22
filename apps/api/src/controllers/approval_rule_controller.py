@@ -1,5 +1,5 @@
 """Handles a bot's approval rules, "Always allow" (ADR 0026): list them, remove one. Rules are
-saved while approving (`approval_controller.decide`)."""
+saved while approving (`approval_controller.decide`) and by a promotion (`trust_controller.answer`)."""
 
 import uuid
 
@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import Access
 from src.runtime.runner import RunManager
 from src.schemas.approval import ApprovalRuleOut
-from src.services import approval_rule_service, bot_service, mcp_server_service
+from src.services import approval_rule_service, bot_service, mcp_server_service, trust_service
 
 
 async def list_rules(db: AsyncSession, access: Access, runs: RunManager, bot_id: uuid.UUID) -> list[ApprovalRuleOut]:
@@ -21,7 +21,7 @@ async def list_rules(db: AsyncSession, access: Access, runs: RunManager, bot_id:
 
 async def remove_rule(db: AsyncSession, access: Access, bot_id: uuid.UUID, rule_id: uuid.UUID) -> None:
     await bot_service.get_bot(db, access.org.id, bot_id)
-    await approval_rule_service.remove(
+    rule = await approval_rule_service.remove(
         db,
         org_id=access.org.id,
         bot_id=bot_id,
@@ -29,4 +29,5 @@ async def remove_rule(db: AsyncSession, access: Access, bot_id: uuid.UUID, rule_
         user_id=access.user.id,
         admin=access.role in ("owner", "admin"),
     )
+    await trust_service.rule_removed(db, rule, user_id=access.user.id)
     await db.commit()

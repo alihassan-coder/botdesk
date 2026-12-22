@@ -55,6 +55,7 @@ class UserOut(ApiModel):
     name: str
     email: str
     handle: str
+    timezone: str | None = None  # IANA; null until their browser has said it
 
 
 class MeOut(ApiModel):
@@ -73,6 +74,7 @@ class ProfileUpdate(ApiModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
     handle: str | None = Field(default=None, min_length=2, max_length=64, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)  # IANA, the browser's own
 
 
 class ChangePasswordIn(ApiModel):

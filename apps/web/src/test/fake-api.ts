@@ -27,10 +27,12 @@ export const apiTemplates = [
   {
     id: "chief", name: "Chief", role: "Chief of staff", category: "Productivity", description: "Plans the work and hands tasks to teammates.",
     instructions: "You are the team's chief of staff.", avatarColor: "indigo", securityLevel: "ask-before-acting", plugins: [],
+    firstMessage: "What could you take off my hands?", needsLocalAgent: false,
   },
   {
     id: "inbox-zero", name: "Inbox Zero", role: "Email triage", category: "Productivity", description: "Triage and draft.",
     instructions: "You keep the inbox at zero.", avatarColor: "violet", securityLevel: "ask-before-acting", plugins: ["gmail"],
+    firstMessage: "Go through my email.", needsLocalAgent: false,
   },
 ];
 

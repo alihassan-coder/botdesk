@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { isHexColor, readableTextOn } from "@/lib/color";
 import { useStoredState } from "@/hooks/use-stored-state";
 
-/** Brand accents a member can pick (Settings → Appearance). Ultramarine is BotDesk's own. */
+/** Brand accents a member can pick (Settings → You). Ultramarine is BotDesk's own. */
 export const ACCENTS = [
   { id: "ultramarine", label: "Ultramarine", light: "#3b30ff", dark: "#7b73ff" },
   { id: "teal", label: "Teal", light: "#0f8f7a", dark: "#2fc4a8" },

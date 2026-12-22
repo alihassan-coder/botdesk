@@ -8,7 +8,8 @@ waits on the provider, and a failed send is logged, never shown to the user.
 """
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
@@ -30,13 +31,28 @@ class EmailMessage:
     text: str
     to_name: str | None = None
     link: str | None = None  # the email's one action link, for logs in dev
+    headers: Mapping[str, str] = field(default_factory=dict)  # extra ones, like List-Unsubscribe
 
     @classmethod
     def build(
-        cls, email: Email, *, to_email: str, to_name: str | None = None, link: str | None = None
+        cls,
+        email: Email,
+        *,
+        to_email: str,
+        to_name: str | None = None,
+        link: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> "EmailMessage":
         subject, html, text = email
-        return cls(to_email=to_email, to_name=to_name, subject=subject, html=html, text=text, link=link)
+        return cls(
+            to_email=to_email,
+            to_name=to_name,
+            subject=subject,
+            html=html,
+            text=text,
+            link=link,
+            headers=headers or {},
+        )
 
 
 class EmailError(Exception):
@@ -79,6 +95,7 @@ class BrevoEmailSender:
             "subject": message.subject,
             "htmlContent": message.html,
             "textContent": message.text,
+            **({"headers": dict(message.headers)} if message.headers else {}),
         }
 
     async def send(self, message: EmailMessage) -> None:

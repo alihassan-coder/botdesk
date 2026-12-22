@@ -5,7 +5,7 @@ Pure functions over what `tool_executions` recorded, never over what a model wro
 looked something up (`looked`) isn't work done: the report shows it as what an answer rests on.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from src.plugins.registry import ToolRegistry
@@ -105,6 +105,7 @@ _LOOKING = frozenset({_PAGES, _EMAILS_READ, _ON_COMPUTER, _READ_FILES, _PHRASES[
 # is read from their risk class (`local_turn_service.KIND_RISK`).
 _LOCAL_LOOKED: Phrase = ("Read files on your computer", "Read files on your computer")
 _LOCAL_EDITED: Phrase = ("Changed a file on your computer", "Made {n} file changes on your computer")
+_LOCAL: dict[str, Phrase] = {"read": _LOCAL_LOOKED, "write-external": _LOCAL_EDITED}
 _LOCAL_STEPS: Phrase = ("Took a step on your computer", "Took {n} steps on your computer")
 
 
@@ -154,8 +155,7 @@ def _phrase(used: ToolCount, registry: ToolRegistry) -> Phrase:
     if known := _PHRASES.get(used.tool):
         return known
     if used.tool.startswith("local."):
-        by_risk: Callable[[str], Phrase] = {"read": _LOCAL_LOOKED, "write-external": _LOCAL_EDITED}.get
-        return by_risk(used.risk) or _LOCAL_STEPS
+        return _LOCAL.get(used.risk, _LOCAL_STEPS)
     return _by_title(used.tool, registry)
 
 

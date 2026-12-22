@@ -387,6 +387,8 @@ async def _files(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, 
     )
     files: dict[uuid.UUID, list[AwayFile]] = {}
     for run_id, file_id, bot_id, path in rows:
+        if run_id is None:
+            continue  # never: the query asked for these runs' files
         files.setdefault(run_id, []).append(AwayFile(id=file_id, bot_id=bot_id, path=path))
     return files
 
@@ -566,7 +568,9 @@ async def emails_due(db: AsyncSession, now: datetime) -> list[tuple[uuid.UUID, u
     return [(org_id, user_id) for org_id, user_id, minute, handled in rows if _is_due(minute, handled, now)]
 
 
-def _is_due(minute: int, handled_at: datetime | None, now: datetime) -> bool:
+def _is_due(minute: int | None, handled_at: datetime | None, now: datetime) -> bool:
+    if minute is None:
+        return False
     slot = last_slot(minute, now)
     return now - slot <= EMAIL_LATE and (handled_at is None or handled_at < slot)
 

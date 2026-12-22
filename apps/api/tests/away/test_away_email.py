@@ -126,9 +126,9 @@ async def test_the_link_in_the_email_stops_it_without_signing_in(team: Team, out
     team.client.cookies.clear()
     path = httpx.URL(link).path
     # As a mail app's own button does it (RFC 8058), from its own site.
-    one_click = {"data": {"List-Unsubscribe": "One-Click"}, "headers": {"Origin": "https://mail.example.com"}}
+    form, origin = {"List-Unsubscribe": "One-Click"}, {"Origin": "https://mail.example.com"}
     for _ in range(2):  # a second click is fine
-        assert (await team.client.post(path, **one_click)).status_code == 204
+        assert (await team.client.post(path, data=form, headers=origin)).status_code == 204
 
     await team.sign_in("ali@acme.dev")
     assert (await team.client.get(f"{team.url}/email")).json()["minute"] is None

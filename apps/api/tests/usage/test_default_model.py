@@ -124,7 +124,7 @@ class World:
         assert sent.status_code == 201, sent.text
         await self.app.state.runs.wait_until_idle()
         async with self.app.state.sessionmaker() as db:
-            run = await db.get(Run, uuid.UUID(sent.json()["runIds"][0]))
+            run: Run | None = await db.get(Run, uuid.UUID(sent.json()["runIds"][0]))
         assert run is not None
         return run
 

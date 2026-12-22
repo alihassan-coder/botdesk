@@ -122,10 +122,11 @@ async def test_openrouter_is_asked_about_the_key_since_it_lists_its_models_to_an
 async def test_an_openrouter_account_that_never_paid_gets_the_free_models(
     client: httpx.AsyncClient, providers: FakeProviders
 ) -> None:
+    asked: list[str] = []
     free, paid = {"prompt": "0", "completion": "0"}, {"prompt": "0.000002", "completion": "0.00001"}
     listing = provider(
         [{"id": "anthropic/claude-sonnet-5.6", "pricing": paid}, {"id": "openrouter/free", "pricing": free}],
-        asked=(asked := []),
+        asked=asked,
     )
 
     def answer(request: httpx.Request) -> httpx.Response:

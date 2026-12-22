@@ -416,7 +416,9 @@ def keys_in(error: BaseException) -> list[str]:
     found: list[str] = []
     for cause in causes(error):
         headers = getattr(getattr(cause, "request", None), "headers", None)
-        for name in _KEY_HEADERS if headers is not None else ():
+        if headers is None:
+            continue
+        for name in _KEY_HEADERS:
             value = str(headers.get(name) or "")
             value = value.removeprefix("Bearer ").removeprefix("bearer ").strip()
             if value:

@@ -42,7 +42,7 @@ describe("on the demo's cards", () => {
 
   it("the bot asks under the approval that earned it, and your answer takes the question's place", async () => {
     const { user } = renderUI(<ApprovalCard approvalId="a_5" />);
-    const question = screen.getByText("“You've approved my last 5 without changing one. May I draft an email on ali@acme.dev without asking?”");
+    const question = screen.getByText("“You've approved my last 5 without changing one. May I draft an email on ali@acme.dev without asking, also after I've read an email or a web page?”");
     expect(question.closest("[aria-live=polite]")).toBeInTheDocument();
     const answers = screen.getByRole("group", { name: "Answer Inbox Manager" });
     expect(within(answers).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Yes", "Not yet", "Never"]);

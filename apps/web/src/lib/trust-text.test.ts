@@ -26,11 +26,11 @@ describe("recordLine", () => {
 
 describe("what a bot asks", () => {
   it("is about one kind of action, in its own words", () => {
-    expect(promotionQuestion(drafts)).toBe("You've approved my last 5 without changing one. May I draft an email without asking?");
+    expect(promotionQuestion(drafts)).toBe("You've approved my last 5 without changing one. May I draft an email without asking, also after I've read an email or a web page?");
     expect(promotionQuestion({ ...drafts, approvedByYou: false, accountLabel: "team@acme.dev" })).toBe(
-      "My last 5 were approved without a change. May I draft an email on team@acme.dev without asking?",
+      "My last 5 were approved without a change. May I draft an email on team@acme.dev without asking, also after I've read an email or a web page?",
     );
-    expect(promotionQuestion({ ...drafts, title: "Run a command", commandPrefix: "npm test", approvals: 10 })).toBe(
+    expect(promotionQuestion({ ...drafts, title: "Run a command", commandPrefix: "npm test", approvals: 10, stillAsksWhenTainted: true })).toBe(
       "You've approved my last 10 without changing one. May I run commands starting with “npm test” without asking?",
     );
     expect(promotionQuestion({ ...drafts, title: "PDF export" })).toContain("May I PDF export"); // an acronym keeps its capitals

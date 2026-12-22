@@ -47,6 +47,10 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _LABEL = re.compile(r"[A-Za-z0-9_-]{1,100}")
 # Trash and spam have their own tool (or none); drafts and sent mail aren't labels Gmail lets anyone set.
 _NOT_LABELS = {"TRASH", "SPAM", "DRAFT", "SENT"}
+# The only system labels a bot may add: none takes mail out of sight. INBOX, or a tab like
+# CATEGORY_PROMOTIONS, moves it. The rest are the user's own (Label_12). So a bot may earn adding labels.
+_ADDABLE = {"STARRED", "IMPORTANT", "UNREAD"}
+_OWN_LABEL = "Label_"
 _MESSAGE_ID = re.compile(r"<[^<>\s]{1,250}>")
 
 
@@ -93,6 +97,25 @@ class LabelArgs(BaseModel):
                 raise ValueError(f"{value!r} isn't a label id. Get ids from gmail.list_labels.")
             if value.upper() in _NOT_LABELS:
                 raise ValueError(f"{value} can't be changed as a label. To move mail to Trash use gmail.trash.")
+        return values
+
+
+class AddLabelArgs(LabelArgs):
+    label_ids: list[str] = Field(
+        min_length=1,
+        max_length=10,
+        description=(
+            "Label ids from gmail.list_labels: the user's own (Label_12), STARRED, IMPORTANT or UNREAD. "
+            "Not INBOX, TRASH, SPAM or a CATEGORY_ tab: adding a label never moves mail."
+        ),
+    )
+
+    @field_validator("label_ids")
+    @classmethod
+    def _never_moves_mail(cls, values: list[str]) -> list[str]:
+        for value in values:
+            if value not in _ADDABLE and not value.startswith(_OWN_LABEL):
+                raise ValueError(f"{value} can't be added: only the user's own labels, STARRED, IMPORTANT and UNREAD.")
         return values
 
 
@@ -167,7 +190,7 @@ async def _modify(ctx: ToolContext, thread_id: str, change: dict[str, list[str]]
     )
 
 
-async def add_labels(args: LabelArgs, ctx: ToolContext) -> ToolResult:
+async def add_labels(args: AddLabelArgs, ctx: ToolContext) -> ToolResult:
     await _modify(ctx, args.thread_id, {"addLabelIds": args.label_ids})
     return {"account": _account(ctx), "threadId": args.thread_id, "added": args.label_ids}
 
@@ -311,7 +334,7 @@ WRITE_TOOLS = (
         name="add_labels",
         title="Add email labels",
         description="Add labels to every message of a Gmail thread (STARRED to star it, IMPORTANT, or the user's own).",
-        args_model=LabelArgs,
+        args_model=AddLabelArgs,
         risk="write-external",
         handler=add_labels,
         idempotent=True,
@@ -333,7 +356,6 @@ WRITE_TOOLS = (
         summarize=_labels_summary("Remove", "from"),
         confirm=confirm.labels_removed,
         done=_labels_done("removed from"),
-        earnable=True,
     ),
     ToolSpec(
         name="archive",
@@ -347,7 +369,6 @@ WRITE_TOOLS = (
         summarize=lambda args: f"Archive email thread {args.thread_id}",
         confirm=confirm.archived,
         done=lambda _args: "Email thread archived",
-        earnable=True,
     ),
     ToolSpec(
         name="create_draft",

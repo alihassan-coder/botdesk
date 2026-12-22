@@ -12,7 +12,7 @@ from src.models.approval import ApprovalStatus
 from src.plugins.loader import installed_plugins
 from src.plugins.registry import RegisteredTool, build_registry
 from src.runtime import trust
-from src.runtime.approval_rules import Kind, includes, kind_of
+from src.runtime.approval_rules import Kind, RuleRow, includes, kind_of, matching
 from src.runtime.policy import effective_risk
 from src.runtime.trust import Decision, Goal
 
@@ -158,20 +158,19 @@ def test_a_change_thats_easy_to_put_right_is_earned_sooner() -> None:
 
 def test_only_these_tools_can_be_earned() -> None:
     """Every shipped tool a bot may ask to use by itself. Adding one is a decision, not a default: a few
-    harmless approvals must say something about the next call. Nothing in the browser, ever."""
+    harmless approvals must say something about the next call, and an earned one also works after the bot has
+    read a hostile email, so it can't hide mail (archive, remove a label) or lose it. Nothing in the browser."""
     shipped = build_registry(sorted(installed_plugins()))
     assert {each.name for each in shipped.tools() if each.spec.earnable} == {
         "computer.run",  # only SAFE_COMMANDS
         "demo.draft_email",
         "gmail.add_labels",
-        "gmail.archive",
         "gmail.create_draft",
-        "gmail.remove_labels",  # marking as read is removing UNREAD
     }
 
 
-@pytest.mark.parametrize("command", ["npm test", "npm run build -- --mode=dev", "pytest -q", "git status", "ls -la"])
-def test_commands_that_check_or_only_look_can_be_earned(command: str) -> None:
+@pytest.mark.parametrize("command", ["npm test", "npm run build", "pnpm lint", "yarn run typecheck"])
+def test_the_projects_own_checks_can_be_earned(command: str) -> None:
     kind = kind_of(RUN, {"command": command}, None)
     assert kind is not None and trust.earnable(tool(RUN), kind)
 
@@ -190,6 +189,10 @@ def test_commands_that_check_or_only_look_can_be_earned(command: str) -> None:
         "make test deploy",
         "./npm test",  # someone else's npm
         "docker ps",
+        "go vet ./...",  # -vettool runs any program
+        "go build ./cmd/app",  # so does -toolexec
+        "git log",  # --output writes a file
+        "pytest -q",
     ],
 )
 def test_ten_harmless_ones_say_nothing_about_the_next_of_these(command: str) -> None:
@@ -199,6 +202,34 @@ def test_ten_harmless_ones_say_nothing_about_the_next_of_these(command: str) -> 
     assert not trust.earnable(tool(RUN), kind)
     assert streak(kind, given) == trust.Streak()
     assert trust.always_asks(tool(RUN), kind, given) == "not-earned"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm test --script-shell=/tmp/run.sh",
+        "npm test --script-sh /tmp/run.sh",  # npm takes shortened names
+        "npm test -- --config=evil.js",
+        "npm test -- -r ./evil.js",
+        "npm run build --prefix /etc",
+        "npm run lint -- --output-file=/etc/hosts",
+    ],
+)
+def test_an_option_that_could_write_or_run_something_isnt_the_safe_command(command: str) -> None:
+    """It earns nothing, and what was earned doesn't cover it. A rule a person ticked by hand still does."""
+    kind = kind_of(RUN, {"command": command}, None)
+    assert kind is not None and trust.earnable(tool(RUN), kind)
+    assert streak(kind, [decision(RUN, command=command)] * 12).approvals == 0
+    plain = decision(RUN, command=kind.command_prefix)
+    assert streak(kind, [plain, plain]).approvals == 2
+    assert streak(kind, [plain, plain, decision(RUN, "denied", command=command)]).approvals == 0  # still a denial
+
+    def covered(*, earned: bool) -> bool:
+        rule = RuleRow(kind.tool_name, kind.command_prefix, None, uuid.uuid4(), earned)
+        args = {"command": command}
+        return matching([rule], tool(RUN), args, risk="write-external", tainted=False, connection_id=None) is not None
+
+    assert (covered(earned=True), covered(earned=False)) == (False, True)
 
 
 @pytest.mark.parametrize("name", ["browser.click", "browser.type", "browser.choose"])

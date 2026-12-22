@@ -3,7 +3,7 @@ import { ago, draftsQuestion } from "./fixtures";
 
 /**
  * MOCK: the demo bots' records (ADR 0041). Inbox Manager has worked for a few weeks: it labels by
- * itself, asks about drafts, is getting there with archiving, and always asks before it sends, because it
+ * itself, asks about drafts, is getting there with the team's drafts, and always asks before it archives, or before it sends, because it
  * reads the email first.
  */
 type Standing = Pick<BotTrust, "question" | "kinds">;
@@ -25,7 +25,8 @@ export const trust: Record<string, Start> = {
     question: draftsQuestion,
     kinds: [
       kind({ state: "by-itself", title: "Add email labels", since: ago(60 * 24 * 9), ruleId: "rule_labels", savedBy: ALI, canRemove: true }),
-      kind({ state: "on-its-way", title: "Archive an email thread", approvedInARow: 3, approvalsNeeded: 5, days: 2, daysNeeded: 2 }),
+      kind({ state: "on-its-way", key: "drafts-team", title: "Draft an email", accountLabel: "team@acme.dev", approvedInARow: 3, approvalsNeeded: 5, days: 2, daysNeeded: 2 }),
+      kind({ state: "always-asks", title: "Archive an email thread", why: "not-earned" }),
       kind({ state: "always-asks", title: "Send an email", why: "outside", stillAsksWhenTainted: true }),
     ],
     counts: { approved: 38, edited: 4, denied: 2, expired: 0 },

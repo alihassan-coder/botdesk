@@ -34,7 +34,7 @@ BotDesk is in a rare place to do this. It holds the record of every action and e
 ### 3. Earned trust: probation, then promotion
 
 - Trust is kept per bot **and kind of action** ("labelling emails", "writing drafts", "running `npm test`"), from what people really decided: approved unchanged, approved after an edit, denied, undone, or found wrong by the checker.
-- Only tools that say so can be earned (`ToolSpec.earnable`, off by default): the action must be narrow, visible and easy to put right, like a label or a draft. Clicking and typing on websites never can: five harmless clicks say nothing about "Place order".
+- Only tools that say so can be earned (`ToolSpec.earnable`, off by default): the action must be narrow, visible and easy to put right, and unable to hide, lose or send anything. An earned action also works after the bot has read outside text (ADR 0026 §8), so an email could say "archive everything from the bank". In Gmail that leaves adding labels (never one that moves mail) and drafts; archiving and removing labels keep asking. The question says how far a yes reaches: "also after I've read an email or a web page". Clicking and typing on websites never can be earned: five harmless clicks say nothing about "Place order".
 - A denial counts wherever it was given, also when a local agent asked through BotDesk's tools.
 - After enough approvals in a row without a change, the bot asks for a promotion, with its record: "You've approved my last 10 drafts without changing one. May I write these without asking?" The person says yes, not yet, or never. Yes saves an approval rule (ADR 0026) with all its fixed limits.
 - A denial, a correction or a failed check on that kind of action takes the promotion back at once, and says why.
@@ -58,5 +58,6 @@ The checker is chosen as a model id, so the requester's own Codex could check Cl
 - Tools that can't be confirmed say so. Plugin makers have a reason to add `confirm`.
 - A clean check isn't a guarantee, and the receipt never claims it is.
 - **Clicks on websites always ask, also by hand.** "Always allow" (ADR 0026) could be ticked for a browser click, and then covered every click on every site, "Place order" included, even after a hostile page. It's no longer offered for clicking, typing or choosing on websites, and rules saved before allow nothing. A bot's details say so under what always asks. This narrows ADR 0026; its other rules stand.
-- Commands can be earned only from a short list that tests, checks, builds or looks (`runtime.trust.SAFE_COMMANDS`). Others, like `git push`, can still be always allowed by hand.
+- Commands can be earned only from a short list: the project's own test, lint, typecheck, format and build scripts through npm, pnpm or yarn (`runtime.trust.SAFE_COMMANDS`). Checkers run directly aren't on it, since their options can write files or run any program (`git log --output`, `go vet -vettool`). An earned rule covers a command only when every option in it is known to be harmless (`approval_rules.HARMLESS_OPTIONS`); others ask. Anything else can still be always allowed by hand.
+- An earned label rule covers every label, not only the ones people approved. A label can't hide mail, and making the label part of the kind needs a new sort of approval rule.
 - New terms for the glossary: **Receipt**, **Checker**, **Promotion**.

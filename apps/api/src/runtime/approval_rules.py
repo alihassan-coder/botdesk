@@ -49,6 +49,13 @@ SHELL_CONTROL = frozenset(";&|<>()$`")
 # Characters bash expands in an unquoted word (globs, braces, ~, history, comments): shlex reads `'*'`
 # and `*` as the same word, bash doesn't, so a rule's words may hold none of them.
 EXPANDS = frozenset("*?[]{}~!#")
+# Options that only change what a test or a build prints, or stop it from waiting (`plain`).
+HARMLESS_OPTIONS = frozenset(
+    {
+        *("--", "-s", "--silent", "-q", "--quiet", "--verbose", "--color", "--no-color"),
+        *("--watch=false", "--no-watch", "--run", "--ci", "--bail"),
+    }
+)
 # Commands that run whatever code they're given: as a rule's first word, a rule would cover anything.
 RUNS_ANYTHING = frozenset(
     {
@@ -100,9 +107,11 @@ class Kind:
 
 @dataclass(frozen=True)
 class RuleRow(Kind):
-    """A saved rule, as the pipeline needs it."""
+    """A saved rule, as the pipeline needs it. `earned`: it came from a promotion (ADR 0041), so it covers
+    only `plain` commands; one a person ticked by hand covers what its card said, any options included."""
 
     id: uuid.UUID
+    earned: bool = False
 
 
 @dataclass(frozen=True)
@@ -237,6 +246,18 @@ def starts_with(command: Any, prefix: str) -> bool:
     return words[: len(wanted)] == wanted
 
 
+def plain(tool_name: str, args: Mapping[str, Any]) -> bool:
+    """Whether a command has no option but the ones known to be harmless: others may write a file
+    (`--output=…`) or run any program (`--script-shell=…`), shortened spellings included, so they're never
+    earned. True for every tool that isn't a command tool."""
+    command_arg = COMMAND_TOOLS.get(tool_name)
+    if command_arg is None:
+        return True
+    command = args.get(command_arg)
+    words = command_words(command) if isinstance(command, str) else None
+    return words is not None and all(word in HARMLESS_OPTIONS for word in words if word.startswith("-"))
+
+
 def example_args(kind: Kind) -> dict[str, Any]:
     """Arguments the kind covers and no narrower than it: a command that is just its words."""
     command_arg = COMMAND_TOOLS.get(kind.tool_name)
@@ -279,4 +300,8 @@ def matching(
     """The rule that lets this call run without asking, if one does and the limits allow it."""
     if tool.plugin_id in NO_RULES or not may_allow(tool.spec.risk, risk, tainted=tainted):
         return None
-    return next((rule for rule in rules if covers(rule, tool.name, args, connection_id)), None)
+    is_plain = plain(tool.name, args)
+    return next(
+        (rule for rule in rules if covers(rule, tool.name, args, connection_id) and (is_plain or not rule.earned)),
+        None,
+    )

@@ -197,7 +197,8 @@ def _record(approval: Approval, history: History, viewer: _Viewer) -> ApprovalRe
     if last is None:
         return None
     streak = Streak()
-    if trust.counts(tool, approval.risk, tainted=approval.tainted):
+    plain = approval_rules.plain(approval.tool_name, approval.args)
+    if plain and trust.counts(tool, approval.risk, tainted=approval.tainted):
         streak = history.streak(tool, kind)
     here = last.thread_id == approval.thread_id
     return ApprovalRecordOut(

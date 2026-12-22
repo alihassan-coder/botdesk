@@ -1,6 +1,7 @@
 """Pasting a key tests it the way a bot will use it, and says in plain words what's wrong with it."""
 
 import json
+import uuid
 from collections.abc import Callable
 
 import httpx
@@ -8,7 +9,7 @@ import pytest
 
 from src.model_providers.base import ModelInfo, Pricing
 from src.model_providers.preferred import PREFERRED, preferred_model
-from tests.conftest import FakeProviders, sign_up
+from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -119,9 +120,7 @@ async def test_openrouter_is_asked_about_the_key_since_it_lists_its_models_to_an
     assert "OpenRouter doesn't accept it." in refused.json()["detail"]
 
 
-async def test_an_openrouter_account_that_never_paid_gets_the_free_models(
-    client: httpx.AsyncClient, providers: FakeProviders
-) -> None:
+async def test_an_openrouter_account_that_never_paid_gets_the_free_models(providers: FakeProviders) -> None:
     asked: list[str] = []
     free, paid = {"prompt": "0", "completion": "0"}, {"prompt": "0.000002", "completion": "0.00001"}
     listing = provider(
@@ -135,8 +134,53 @@ async def test_an_openrouter_account_that_never_paid_gets_the_free_models(
         return listing(request)
 
     providers.answer("openrouter.ai", handler=answer)
-    assert (await _paste(client, "openrouter", "sk-or-test-not-real-1234")).status_code == 200
-    assert asked == ["openrouter/free"]
+    async with api_client(TEST_SETTINGS, providers) as (app, client):
+        assert (await _paste(client, "openrouter", "sk-or-test-not-real-1234")).status_code == 200
+        assert asked == ["openrouter/free"]
+
+        org_id = uuid.UUID((await client.get("/api/v1/auth/me")).json()["organizations"][0]["id"])
+        listed = (await client.get(f"/api/v1/orgs/{org_id}/models")).json()
+        assert [model["id"] for model in listed["models"]] == ["openrouter:openrouter/free"]
+        assert listed["default"]["id"] == "openrouter:openrouter/free"
+        # A member whose own account did pay runs the others: budgets still need their price.
+        price = await app.state.runs.price_for(org_id, "openrouter:anthropic/claude-sonnet-5.6", None)
+        assert price.pricing == Pricing(2.0, 10.0)
+
+
+@pytest.mark.parametrize("when", ["listing", "asking"])
+async def test_a_403_is_said_in_the_providers_words(
+    client: httpx.AsyncClient, providers: FakeProviders, when: str
+) -> None:
+    """A country, an API that's switched off, a restricted key: not a wrong key."""
+    disabled = httpx.Response(403, json={"error": {"message": "Generative Language API is disabled in project 123."}})
+    if when == "listing":
+        providers.answer("generativelanguage.googleapis.com", handler=lambda _: disabled)
+        refused = await _paste(client, "gemini", "test-gemini-key-not-real-1234")
+        assert refused.json()["detail"] == (
+            "That key didn't work: Google Gemini refused it (403: Generative Language API is disabled in project 123)."
+        )
+    else:  # the list loaded, so the key is known: one model that says no doesn't refuse it
+        answer = provider([{"id": "models/gemini-helium"}], hello=disabled, asked=[])
+        providers.answer("generativelanguage.googleapis.com", handler=answer)
+        assert (await _paste(client, "gemini", "test-gemini-key-not-real-1234")).status_code == 200
+
+
+async def test_testing_a_key_during_an_outage_leaves_it_as_it_was(
+    client: httpx.AsyncClient, providers: FakeProviders
+) -> None:
+    providers.answer("api.groq.com", handler=provider([{"id": "openai/gpt-oss-120b"}], asked=[]))
+    assert (await _paste(client, "groq", "gsk_test-not-real-1234")).status_code == 200
+    org_id = (await client.get("/api/v1/auth/me")).json()["organizations"][0]["id"]
+    test = f"/api/v1/orgs/{org_id}/providers/groq/test"
+
+    providers.answer("api.groq.com", {"error": {"message": "Overloaded"}}, status=503)
+    outage = (await client.post(test)).json()
+    assert (outage["ok"], outage["provider"]["status"]) == (False, "ok")
+    assert "503: Overloaded" in outage["error"]
+
+    providers.answer("api.groq.com", {"error": {"message": "Invalid API Key"}}, status=401)
+    revoked = (await client.post(test)).json()
+    assert (revoked["ok"], revoked["provider"]["status"]) == (False, "invalid")
 
 
 def test_the_preferred_model_is_the_first_one_on_offer() -> None:
@@ -152,3 +196,15 @@ def test_the_preferred_model_is_the_first_one_on_offer() -> None:
     unread = preferred_model("gemini", None)
     assert unread is not None and unread.model == PREFERRED["gemini"][0]
     assert preferred_model("custom", None) is None
+
+
+def test_a_custom_server_never_gets_a_model_that_cant_chat() -> None:
+    def info(model: str) -> ModelInfo:
+        return ModelInfo(model, model)
+
+    others = [
+        info(model)
+        for model in ("nomic-embed-text", "all-minilm:l6-v2", "BAAI/bge-m3", "bge-reranker-v2", "intfloat/e5-large")
+    ]
+    assert preferred_model("custom", [*others, info("gemma4"), info("llama3.2")]) == info("gemma4")
+    assert preferred_model("custom", others) is None

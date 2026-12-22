@@ -19,6 +19,7 @@ from src.runtime.limits import RunLimits
 from src.runtime.memory import MemoryService
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import ToolAccessProvider
+from src.services.default_model import LocalAgents
 from src.services.mcp_server_service import McpRuntime
 from src.services.tool_execution_service import RunRef
 
@@ -39,8 +40,8 @@ class RunDeps:
     model_for: Callable[[str], Awaitable[BaseChatModel]]  # model id → chat model (requester's key, else org's)
     price_for: Callable[[str], Awaitable[ModelPrice]]  # model id → its price, for budgets and usage
     # The model of a bot without one of its own, for the run's requester; None: there's nothing to use.
-    # Whether their own local agent may be it: only at the run's start (ADR 0033).
-    default_model: Callable[[bool], Awaitable[str | None]]
+    # Which of their own local agents may be it: none after the run's first step (ADR 0033).
+    default_model: Callable[[LocalAgents], Awaitable[str | None]]
     in_background: Callable[[Coroutine[Any, Any, None]], None]
     # Work that must finish even if the run is stopped or the API shuts down (usage records):
     # it runs as its own tracked task, and the run waits for it without being able to cancel it.

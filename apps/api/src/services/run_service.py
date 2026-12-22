@@ -278,6 +278,8 @@ class RunContext:
     own_security_level: str = ""
     # The chat's summary of messages older than `history` (ADR 0019), when summaries are on.
     summary: str | None = None
+    # A person's message started the run: not a webhook, an event, a routine or another bot.
+    asked_by_person: bool = False
 
 
 # A routine's trigger is a system message (people see "Routine: {name}") whose `routine-run` part
@@ -492,6 +494,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 Thread.created_by,
                 trigger.created_at.label("trigger_at"),
                 trigger.id.label("trigger_id"),
+                trigger.author_type.label("trigger_author"),
                 Organization.history_summaries,
                 Thread.summary,
                 Thread.summary_through,
@@ -602,6 +605,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         teammates=teammates,
         more_teammates=more,
         summary=summary,
+        asked_by_person=row.trigger_author == "user" and task is None,
     )
 
 

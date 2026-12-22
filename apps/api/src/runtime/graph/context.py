@@ -13,7 +13,7 @@ from src.models.bot import Bot, SecurityLevel
 from src.models.desktop import is_local_agent_model
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.runtime import tool_search, toolset
-from src.runtime.chat_model import NO_MODEL
+from src.runtime.chat_model import NO_MODEL, PLAN_NOT_STARTED, ModelUnavailable
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import NoModel
 from src.runtime.graph.state import RunState
@@ -30,6 +30,7 @@ from src.services import (
     skill_service,
     tool_execution_service,
 )
+from src.services.default_model import LocalAgents
 
 logger = logging.getLogger(__name__)
 
@@ -103,16 +104,21 @@ def _models_now(state: RunState, now: run_service.BotNow) -> tuple[str, str]:
     return state["model_id"], state.get("backup_model_id") or ""
 
 
-async def _or_default(deps: RunDeps, model_id: str, backup: str, *, first_step: bool) -> tuple[str, str]:
-    """The model to use and its backup: the bot's own, else the default for whoever asked (their own
-    local agent only on the first step), else the backup alone. Fails the run when there's nothing."""
+async def _or_default(deps: RunDeps, model_id: str, backup: str, *, local_agents: LocalAgents) -> tuple[str, str]:
+    """The model to use and its backup: the bot's own, else the default for whoever asked (with
+    `local_agents` of theirs), else the backup alone. Fails the run when there's nothing."""
     if model_id:
         return model_id, backup
-    if default := await deps.default_model(first_step):
-        return default, backup
+    try:
+        if default := await deps.default_model(local_agents):
+            return default, backup
+    except ModelUnavailable as error:
+        if not backup:
+            raise NoModel(str(error), error.code) from error
     if backup:
         return backup, ""
-    raise NoModel(NO_MODEL)
+    plan_not_started = local_agents == "chosen" and await deps.default_model("any")
+    raise NoModel(PLAN_NOT_STARTED if plan_not_started else NO_MODEL)
 
 
 def _security_level(state: RunState) -> SecurityLevel:
@@ -135,8 +141,14 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             exclude_plugins=CORE_PLUGIN_IDS,
         )
         skills = await skill_service.cards_of_bot(db, runtime.context.bot_id)
+    # Nobody chose their plan, so it never starts for a webhook, an event, a routine or another bot,
+    # nor on the word of text from outside.
+    their_plan_too = context.asked_by_person and not context.tainted
     model_id, backup = await _or_default(
-        runtime.context, context.model_id, context.backup_model_id or "", first_step=True
+        runtime.context,
+        context.model_id,
+        context.backup_model_id or "",
+        local_agents="any" if their_plan_too else "chosen",
     )
     return {
         "bot_name": context.bot_name,

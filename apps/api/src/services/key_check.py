@@ -29,4 +29,6 @@ def _reason(connection: ProviderAccess, error: ProviderError) -> str:
             f"{name} knows it, but the account has no credit left. Add some at {spec.billing_page}, "
             "then check the key again."
         )
+    if error.status == 403:  # a country, an API that's switched off, a restricted key: only they know
+        return f"{name} refused it ({str(error).rstrip('.')})."
     return f"{str(error).rstrip('.')}. Try again in a minute."

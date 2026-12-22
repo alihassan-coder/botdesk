@@ -3,6 +3,7 @@ price for everyday use rather than the provider's largest. Read from the provide
 on 2026-12-22; newest first, so an account that doesn't have the newest yet gets the one before.
 """
 
+import re
 from collections.abc import Sequence
 
 from src.model_providers.base import ModelInfo
@@ -23,12 +24,20 @@ PREFERRED: dict[str, tuple[str, ...]] = {
 }
 
 
+# A custom server lists everything it serves: models that embed, rank, listen or speak can't chat.
+_NOT_CHAT = re.compile(
+    r"embed|minilm|rerank|colbert|whisper|\btts\b|\bstt\b|moderation|guard|(?:^|[/_-])(?:bge|gte|e5|clip)(?:[_-]|$)",
+    re.IGNORECASE,
+)
+
+
 def preferred_model(kind: str, models: Sequence[ModelInfo] | None) -> ModelInfo | None:
-    """The best of the models this provider offers right now, or None when it offers none. `models` is
-    None when its list can't be read just now: then our first choice, unless it's a custom server."""
+    """The best of the models this provider offers this account right now, or None when it offers none that
+    chat. `models` is None when its list can't be read just now: then our first choice, unless it's a
+    custom server."""
     choices = PREFERRED.get(kind, ())
     if models is None:
         return ModelInfo(choices[0], choices[0]) if choices else None
-    offered = {info.model: info for info in models}
+    offered = {info.model: info for info in models if not info.needs_credit}
     found = next((offered[model] for model in choices if model in offered), None)
-    return found or (models[0] if models else None)
+    return found or next((info for model, info in offered.items() if not _NOT_CHAT.search(model)), None)

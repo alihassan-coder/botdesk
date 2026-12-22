@@ -6,14 +6,15 @@ Decided each time a run starts, so a key added or removed today counts today:
 2. the server's DEFAULT_MODEL_ID, the same way;
 3. the best model of a provider the organization has a key for, then of one the person has their own
    key for;
-4. the person's own AI tool, ready on their computer (ADR 0033): only when no key is there at all, so
-   nobody's plan is spent while the organization pays for a model.
+4. the person's own AI tool on a plan, ready on their computer (ADR 0033): only when no key is there at
+   all, so nobody's plan is spent while the organization pays for a model, and only for a message they
+   wrote themselves, in a run that hasn't read outside text.
 
 Never a provider without a key. Nothing left: no default, and the run says what to do.
 """
 
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.errors import AppError
 from src.core.secrets import SecretBox
-from src.model_providers import ModelInfo, ProviderError
+from src.model_providers import BUILT_IN, ModelInfo, ProviderError
 from src.model_providers.preferred import preferred_model
 from src.models import Organization
 from src.models.desktop import LocalAgentModel, is_local_agent_model, parse_local_agent_model
@@ -35,6 +36,10 @@ PROVIDER_ORDER = ("anthropic", "openai", "gemini", "openrouter", "groq", "custom
 
 ModelsOf = Callable[[ProviderAccess], Awaitable[Sequence[ModelInfo] | None]]
 KnownModels = Callable[[ProviderAccess], Sequence[ModelInfo] | None]
+
+# Which of a person's own local agents may be the default. "any": one somebody chose, or their plan by
+# itself. "chosen": only one somebody chose. "none": keys only.
+LocalAgents = Literal["any", "chosen", "none"]
 
 
 @dataclass(frozen=True)
@@ -53,7 +58,9 @@ class Choices:
     chosen: Sequence[str] = ()  # models someone chose, first wins
     keys: Sequence[ProviderAccess] = ()  # the organization's
     own_keys: Sequence[ProviderAccess] = ()  # the person's, for providers the organization has none for
-    agents: Sequence[LocalAgentModel] = ()  # their ready local agents, best first
+    agents: Sequence[LocalAgentModel] = ()  # their ready local agents, for when one was chosen
+    plans: Sequence[LocalAgentModel] = ()  # those of them BotDesk may start by itself, best first
+    unreadable: str | None = None  # why a saved key can't be used, ready to show
 
 
 async def decide(choices: Choices, models_of: ModelsOf, known_models: KnownModels) -> DefaultModel | None:
@@ -73,8 +80,9 @@ async def decide(choices: Choices, models_of: ModelsOf, known_models: KnownModel
     for key in (*_best_first(choices.keys), *_best_first(choices.own_keys)):
         if best := preferred_model(key.kind, await models_of(key)):
             return DefaultModel(f"{key.provider_id}:{best.model}", best.name, "picked")
-    if choices.agents:
-        return DefaultModel(choices.agents[0].id, choices.agents[0].agent_name, "your_plan")
+    # A key that can't be read is still a key: whoever added it finds out, instead of a plan starting.
+    if choices.plans and not choices.unreadable:
+        return DefaultModel(choices.plans[0].id, choices.plans[0].agent_name, "your_plan")
     return None
 
 
@@ -98,19 +106,34 @@ async def choices_for(
     org_id: uuid.UUID,
     member_id: uuid.UUID | None,
     *,
-    on_their_computer: bool = True,
+    local_agents: LocalAgents = "any",
 ) -> Choices:
     """What a run `member_id` asks for can use (None: nobody in particular, so only the organization's
-    keys). `on_their_computer=False` leaves out local agents, which only ever take a run's first step."""
+    keys). Local agents only ever take a run's first step, and a plan nobody chose starts only for a
+    message its owner wrote (`LocalAgents`)."""
     org = await db.get(Organization, org_id)
     chosen = [org.default_model_id or "" if org else "", settings.default_model_id]
-    keys, _ = await provider_service.connections(db, org_id, settings, secrets)
+    keys, unreadable = await provider_service.connections(db, org_id, settings, secrets)
     if member_id is None:
-        return Choices(chosen, keys)
-    own, _ = await provider_service.connections(db, org_id, settings, secrets, member_id=member_id)
+        return Choices(chosen, keys, unreadable=_first_problem(unreadable))
+    own, own_unreadable = await provider_service.connections(db, org_id, settings, secrets, member_id=member_id)
     shared = {key.provider_id for key in keys}
-    agents = await desktop_service.default_agents(db, member_id) if on_their_computer else []
-    return Choices(chosen, keys, [key for key in own if key.provider_id not in shared], agents)
+    ready = await desktop_service.ready_agents(db, member_id) if local_agents != "none" else []
+    return Choices(
+        chosen,
+        keys,
+        [key for key in own if key.provider_id not in shared],
+        agents=[agent.model for agent in ready],
+        plans=[agent.model for agent in ready if agent.on_a_plan] if local_agents == "any" else [],
+        unreadable=_first_problem(unreadable | own_unreadable),
+    )
+
+
+def _first_problem(unreadable: Mapping[str, str]) -> str | None:
+    for provider_id, why in unreadable.items():
+        spec = BUILT_IN.get(provider_id)
+        return f"{spec.name if spec else 'A custom server'}: {why}"
+    return None
 
 
 async def pick(org_id: uuid.UUID, choices: Choices, catalog: ModelCatalog | None) -> DefaultModel | None:

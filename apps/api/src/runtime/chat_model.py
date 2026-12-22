@@ -57,6 +57,7 @@ from src.model_providers.problems import (
 )
 from src.runtime.prompt import from_another_bot
 from src.services import default_model, pricing, provider_service
+from src.services.default_model import LocalAgents
 from src.services.model_catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,11 @@ logger = logging.getLogger(__name__)
 NO_MODEL = (
     "This bot has no AI model to use yet. Add an API key in Settings → Models & keys, or use a plan you already "
     "have, like Claude Code or Codex, with the BotDesk desktop app."
+)
+PLAN_NOT_STARTED = (
+    "This bot has no model of its own, and BotDesk starts your AI plan by itself only for a message you write, in "
+    "a chat that hasn't read anything from outside. To use your plan here too, choose it as the bot's model or as "
+    "the default in Settings → Models & keys."
 )
 NO_KEY_FOR_ITS_MODEL = (
     "This bot's model needs a key for {provider}, and there's none for you to use. Add one in Settings → "
@@ -304,7 +310,7 @@ class ModelResolver:
         fails: an unknown price is None. Prices are the same for every key, so OpenRouter's list
         comes from the organization's key (or the server's); only when neither exists does the
         requester's own key fetch it."""
-        full_id = model_id or await self.default(org_id, requester_id, on_their_computer=False) or ""
+        full_id = model_id or await self._default_for_price(org_id, requester_id)
         provider_id, _, model = full_id.partition(":")
         spec = BUILT_IN.get(provider_id)
         if spec is None:  # a custom server
@@ -312,6 +318,12 @@ class ModelResolver:
         if spec.kind != "openrouter":
             return ModelPrice(full_id, provider_id, pricing.table_price(spec.kind, model, at=self.now()))
         return ModelPrice(full_id, provider_id, await self._openrouter_price(org_id, model, requester_id))
+
+    async def _default_for_price(self, org_id: uuid.UUID, requester_id: uuid.UUID | None) -> str:
+        try:
+            return await self.default(org_id, requester_id, local_agents="none") or ""
+        except ModelUnavailable:
+            return ""
 
     async def _openrouter_price(self, org_id: uuid.UUID, model: str, requester_id: uuid.UUID | None) -> Pricing | None:
         if self.catalog is None:
@@ -357,21 +369,25 @@ class ModelResolver:
             return models, True
 
     async def default(
-        self, org_id: uuid.UUID, requester_id: uuid.UUID | None = None, *, on_their_computer: bool = True
+        self, org_id: uuid.UUID, requester_id: uuid.UUID | None = None, *, local_agents: LocalAgents = "any"
     ) -> str | None:
         """The id of the model a bot without one uses for this requester, or None when there's nothing.
-        `on_their_computer`: whether their own local agent may be it."""
+        `local_agents`: which of their own may be it. Raises `ModelUnavailable` when all there is is a
+        saved key that can't be read: whoever added it must hear that, not "there's no key"."""
         async with self.sessionmaker() as db:
             choices = await default_model.choices_for(
-                db, self.settings, self.secrets, org_id, requester_id, on_their_computer=on_their_computer
+                db, self.settings, self.secrets, org_id, requester_id, local_agents=local_agents
             )
-        found = await default_model.pick(org_id, choices, self.catalog)
-        return found.id if found else STAND_IN_MODEL_ID if self.settings.stand_in_model else None
+        if found := await default_model.pick(org_id, choices, self.catalog):
+            return found.id
+        if choices.unreadable:
+            raise ModelUnavailable(choices.unreadable, "provider_key_invalid")
+        return STAND_IN_MODEL_ID if self.settings.stand_in_model else None
 
     async def __call__(self, org_id: uuid.UUID, model_id: str, requester_id: uuid.UUID | None = None) -> BaseChatModel:
         """`model_id` is "provider:model" (e.g. "groq:llama-3.3-70b-versatile"). Empty = the default model.
         The key: `requester_id`'s own (whoever the run works for), else the org's, else the server's."""
-        model_id = model_id or await self.default(org_id, requester_id, on_their_computer=False) or ""
+        model_id = model_id or await self.default(org_id, requester_id, local_agents="none") or ""
         if not model_id:
             raise ModelUnavailable(NO_MODEL, "no_model")
         provider_id, _, model = model_id.partition(":")
@@ -426,8 +442,9 @@ def keys_in(error: BaseException) -> list[str]:
     return found
 
 
-# Its own trouble (500 to 504, Anthropic's 529 "overloaded") or a timeout (408), whatever we send.
-_TROUBLE_STATUSES = frozenset({408, 500, 502, 503, 504, 529})
+# Its own trouble (500 to 504, Anthropic's 529 "overloaded"), a timeout (408) or a door it keeps shut for
+# this account (403: a country, an API that's switched off), whatever we send.
+_TROUBLE_STATUSES = frozenset({403, 408, 500, 502, 503, 504, 529})
 # The same, said by an exception's type: SDKs name connection trouble and timeouts this way.
 _UNREACHABLE_NAMES = (
     "ConnectError",

@@ -168,7 +168,8 @@ class OpenAICompatibleAdapter:
 class OpenRouterAdapter(OpenAICompatibleAdapter):
     async def list_models(self, http: httpx.AsyncClient, api_key: str, base_url: str | None) -> list[ModelInfo]:
         """OpenRouter shows its list to anyone, so its key page is asked too: whether it knows the key,
-        and whether the account ever bought credit. One that didn't can use only the free models."""
+        and whether the account ever bought credit. One that didn't can use only the free models; the
+        others stay in the list, since that's also where prices are read."""
         free_only = False
         try:
             answer = await get_json(http, f"{self._base(base_url)}/key", api_key=api_key, headers=_bearer(api_key))
@@ -178,7 +179,7 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
             if error.code == "provider_key_invalid":
                 raise
         models = await super().list_models(http, api_key, base_url)
-        return [info for info in models if info.pricing == FREE] if free_only else models
+        return [replace(info, needs_credit=info.pricing != FREE) for info in models] if free_only else models
 
 
 OPENAI = OpenAICompatibleAdapter("https://api.openai.com/v1", _openai, responses_api=None)

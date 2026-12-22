@@ -13,13 +13,16 @@ from collections.abc import Iterator
 from typing import Any, Literal
 
 ProblemCode = Literal[
-    "provider_key_invalid",  # wrong, revoked or without access: replace the key
+    "provider_key_invalid",  # wrong or revoked: replace the key
     "provider_no_credit",  # the account or the key has nothing left to spend: waiting won't help
     "provider_rate_limited",  # too much at once: wait, then try again
     "model_unavailable",  # gone, never there, not on this plan, or can't do what bots need
     "context_too_long",  # the chat and the tools are more than the model takes
     "no_model",  # nothing to ask at all: no key, no local agent
 ]
+
+# The key itself, or the account behind it, can't be used. Anything else says nothing about the key.
+BAD_KEY: frozenset[ProblemCode] = frozenset({"provider_key_invalid", "provider_no_credit"})
 
 _WRONG_KEY = (
     "invalid api key",
@@ -139,7 +142,9 @@ def problem_code(status: int | None, said: str) -> ProblemCode | None:
     no_such_model = any(phrase in lowered for phrase in _NO_SUCH_MODEL)
     if no_such_model or too_many_tools(said) or cant_use_tools(said) or not_on_the_free_tier(said):
         return "model_unavailable"  # before the key: OpenAI's "does not have access to model" is a 403
-    if status in (401, 403) or any(phrase in lowered for phrase in _WRONG_KEY):
+    # A 403 alone isn't the key: a country, an API that's switched off or a restricted key is one too,
+    # and only the provider's own words say which.
+    if status == 401 or any(phrase in lowered for phrase in _WRONG_KEY):
         return "provider_key_invalid"
     if status == 404:
         return "model_unavailable"

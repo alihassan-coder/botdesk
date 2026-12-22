@@ -1,11 +1,11 @@
-from fastapi import APIRouter, status
+from fastapi import APIRouter, BackgroundTasks, status
 
-from src.api.deps import AppSettings, Db, OrgAccess, Runs
+from src.api.deps import AppSettings, Db, Emails, Limiter, OrgAccess, Runs
 from src.controllers import away_controller
 from src.schemas.away import AwayReportOut, DailyEmailIn, DailyEmailOut, SeenIn
 
 router = APIRouter(prefix="/orgs/{org_id}/away", tags=["away"])
-unsubscribe_router = APIRouter(prefix="/away", tags=["away"])
+links_router = APIRouter(prefix="/away", tags=["away"])
 
 
 @router.get("")
@@ -28,13 +28,31 @@ async def daily_email(access: OrgAccess, db: Db, settings: AppSettings) -> Daily
 
 
 @router.put("/email")
-async def set_daily_email(body: DailyEmailIn, access: OrgAccess, db: Db, settings: AppSettings) -> DailyEmailOut:
-    """Switch your daily email on (`minute` of the day, UTC) or off (null). 409 when the server sends no email."""
-    return await away_controller.set_daily_email(db, access, body.minute, settings)
+async def set_daily_email(
+    body: DailyEmailIn,
+    access: OrgAccess,
+    db: Db,
+    settings: AppSettings,
+    emails: Emails,
+    background: BackgroundTasks,
+    limiter: Limiter,
+) -> DailyEmailOut:
+    """Switch your daily email on (`minute` of the day, UTC) or off (null). The first time, a link goes to your
+    address: the email starts once you open it. 409 when the server sends no email; 429 after a few links."""
+    return await away_controller.set_daily_email(
+        db, access, body.minute, settings, emails=emails, background=background, limiter=limiter
+    )
 
 
-@unsubscribe_router.post("/unsubscribe/{token}", status_code=status.HTTP_204_NO_CONTENT)
+@links_router.post("/unsubscribe/{token}", status_code=status.HTTP_204_NO_CONTENT)
 async def unsubscribe(token: str, db: Db, settings: AppSettings) -> None:
     """Public: switches off the daily email the link came in. Used by the web app's page and by mail apps'
     own unsubscribe button. Works any number of times."""
     await away_controller.unsubscribe(db, token, settings)
+
+
+@links_router.post("/confirm/{token}", status_code=status.HTTP_204_NO_CONTENT)
+async def confirm_email(token: str, db: Db, settings: AppSettings) -> None:
+    """Public: the address the link was sent to is the member's, so their daily email may go there. Works any
+    number of times, for a week."""
+    await away_controller.confirm_email(db, token, settings)

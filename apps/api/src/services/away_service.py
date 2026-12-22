@@ -1,8 +1,9 @@
 """The away report, "While you were away": what a member's bots did since they were last here.
 
 Everything comes from records (runs, `tool_executions`, files, tasks, approvals), never from what a
-model says it did, and no model is called. A run counts as **done** only when a tool of it succeeded
-at something; one that only replied is **answered**.
+model says it did, and no model is called. A run counts as **done** only when a tool of it really succeeded
+at something; one that only replied is **answered**. What it tried and couldn't do, or nobody approved, is
+said on it (`problems`), and with nothing done to set against that it **failed**, whatever it replied.
 
 Whose: finished runs whose requester is this member (they asked, or their routine or trigger did), in
 chats they are still in; approvals and runs needing attention that they may decide; their own routines.
@@ -11,6 +12,7 @@ So another member's direct chat never shows, not even to an owner.
 **Since when.** `Membership.last_seen_at` moves only once the member has seen a report (the web says so
 after it was on screen). The report they saw then stays for `VISIT`, so a reload doesn't empty it; the
 next one starts where it was made. "Got it" puts it away at once. Before the first report: `FIRST_LOOK`.
+What failed or didn't start stays longer (`FAILED_STAYS`), unless it was put away: a glance isn't enough.
 
 Callers own the transaction.
 """
@@ -19,11 +21,11 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from botdesk_plugin_sdk import show_hidden
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc
@@ -40,8 +42,10 @@ from src.models import (
     Task,
     ThreadParticipant,
     ToolExecution,
+    User,
 )
 from src.models.routine import RoutineRun
+from src.models.run import really_succeeded
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import ToolRegistry
 from src.schemas.away import (
@@ -56,12 +60,13 @@ from src.schemas.away import (
 )
 from src.services import approval_service, slash_command_service
 from src.services.approval_service import ApprovalView
-from src.services.away_actions import Did, ToolCount, describe
+from src.services.away_actions import Call, Did, Ended, Problem, describe, describe_problems, succeeded
 from src.services.run_service import ROUTINE_RUN_PART, TRIGGER_EVENT_PART
 from src.services.thread_service import FILE_PART, text_of
 
 FIRST_LOOK = timedelta(hours=24)
 VISIT = timedelta(hours=1)
+FAILED_STAYS = timedelta(hours=24)
 RUNS_READ = 200  # finished runs one report reads, the newest
 SHOWN = 30  # of each list; the counts stay true
 CHECKS_SHOWN = 20
@@ -80,16 +85,24 @@ MAYBE_HALF_DONE = "Something may have only half happened."
 @dataclass(frozen=True)
 class Window:
     since: datetime
+    failed_since: datetime  # `since`, or longer ago: what failed stays until it's put away, or a day
     first_visit: bool = False
 
 
 def window(member: Membership, now: datetime) -> Window:
     """What the member's report covers now (see the module's "Since when")."""
+    since = _since(member, now)
+    put_away = member.put_away_at or as_utc(member.created_at)
+    failed_since = min(since, max(put_away, now - FAILED_STAYS))
+    return Window(since=since, failed_since=failed_since, first_visit=member.last_seen_at is None)
+
+
+def _since(member: Membership, now: datetime) -> datetime:
     if member.last_seen_at is None:
-        return Window(since=max(as_utc(member.created_at), now - FIRST_LOOK), first_visit=True)
+        return max(as_utc(member.created_at), now - FIRST_LOOK)
     if member.previously_seen_at is not None and now - member.last_seen_at < VISIT:
-        return Window(since=member.previously_seen_at)
-    return Window(since=member.last_seen_at)
+        return member.previously_seen_at
+    return member.last_seen_at
 
 
 async def membership(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, lock: bool = False) -> Membership:
@@ -108,11 +121,11 @@ def mark_seen(member: Membership, *, until: datetime, done: bool, now: datetime)
         return
     if done:
         member.last_seen_at = max(until, member.last_seen_at or until)
-        member.previously_seen_at = member.last_seen_at
+        member.previously_seen_at = member.put_away_at = member.last_seen_at
         return
     if member.last_seen_at is not None and member.previously_seen_at is not None and now - member.last_seen_at < VISIT:
         return
-    member.previously_seen_at = window(member, now).since
+    member.previously_seen_at = _since(member, now)
     member.last_seen_at = until
 
 
@@ -146,14 +159,16 @@ async def report(
     org_id: uuid.UUID,
     user_id: uuid.UUID,
     since: datetime,
+    failed_since: datetime | None = None,
     first_visit: bool = False,
     now: datetime,
     registry: ToolRegistry,
 ) -> Report:
-    runs = await _finished_runs(db, org_id=org_id, user_id=user_id, since=since, now=now)
-    items = await _items(db, runs, registry)
-    skipped = await _skipped_routines(db, org_id=org_id, user_id=user_id, since=since, now=now)
-    done = [item for item in items if item.outcome in ("done", "answered")]
+    earliest = min(since, failed_since or since)
+    runs = await _finished_runs(db, org_id=org_id, user_id=user_id, since=earliest, now=now)
+    items = await _items(db, runs, registry, org_id=org_id, user_id=user_id)
+    skipped = await _skipped_routines(db, org_id=org_id, user_id=user_id, since=earliest, now=now)
+    done = [item for item in items if item.outcome in ("done", "answered") and item.at > since]
     failed = sorted([*(i for i in items if i.outcome == "failed"), *skipped], key=lambda i: i.at, reverse=True)
     approvals = await _approvals(db, org_id=org_id, user_id=user_id, registry=registry)
     checks = await _checks(db, org_id=org_id, user_id=user_id)
@@ -262,13 +277,16 @@ async def _finished_runs(
     ]
 
 
-async def _items(db: AsyncSession, runs: list[Finished], registry: ToolRegistry) -> list[AwayItem]:
+async def _items(
+    db: AsyncSession, runs: list[Finished], registry: ToolRegistry, *, org_id: uuid.UUID, user_id: uuid.UUID
+) -> list[AwayItem]:
     """One item per piece of work: a teammate's part (a handoff, or a mention) is folded into the run that
     asked for it when both succeeded; a part that failed stays an item of its own."""
     if not runs:
         return []
     ids = [run.id for run in runs]
-    counts, files, tasks = await _tool_counts(db, ids), await _files(db, ids), await _tasks(db, ids)
+    calls, files = await _calls(db, ids, user_id=user_id), await _files(db, ids, org_id=org_id)
+    tasks = await _tasks(db, ids)
     by_id = {run.id: run for run in runs}
     groups: dict[uuid.UUID, list[Finished]] = {}
     for run in runs:
@@ -277,11 +295,13 @@ async def _items(db: AsyncSession, runs: list[Finished], registry: ToolRegistry)
     for root_id, group in groups.items():
         root = by_id[root_id]
         saved = [file for run in group for file in files.get(run.id, [])]
-        did = describe((c for run in group for c in counts.get(run.id, [])), [f.path for f in saved], registry)
-        if _already_known(root, did, runs):
+        made = [call for run in group for call in calls.get(run.id, [])]
+        did = describe(succeeded(made), [f.path for f in saved], registry)
+        problems = describe_problems(made, registry)
+        if _already_known(root, did, problems, runs):
             continue
         handed = [task for run in group for task in tasks.get(run.id, [])]
-        items.append(_item(root, group, did, saved, handed))
+        items.append(_item(root, group, did, problems, saved, handed))
     return items
 
 
@@ -291,33 +311,45 @@ def _root(run: Finished, by_id: dict[uuid.UUID, Finished]) -> Finished:
     return run
 
 
-def _already_known(run: Finished, did: Sequence[Did], runs: list[Finished]) -> bool:
+def _already_known(run: Finished, did: Sequence[Did], problems: Sequence[Problem], runs: list[Finished]) -> bool:
     """What the member got in person isn't news: an answer to their own message that they read in its chat,
-    or a failure they saw there and carried on after. Work with something to show for it always stays (a
-    chat left open on a screen counts as read)."""
+    or a failure they saw there and carried on after. Work with something to show for it, or something that
+    didn't happen, always stays (a chat left open on a screen counts as read)."""
     if run.source != "you":
         return False
     if run.ok:
-        return not did and run.last_read_at >= run.finished_at
+        news = bool(did) or any(not problem.known for problem in problems)
+        return not news and run.last_read_at >= run.finished_at
     return any(
         other.thread_id == run.thread_id and other.source == "you" and other.created_at > run.finished_at
         for other in runs
     )
 
 
+def _outcome(root: Finished, did: list[Did], problems: list[Problem]) -> Literal["done", "answered", "failed"]:
+    if not root.ok:
+        return "failed"
+    if any(not line.looked for line in did):
+        return "done"
+    return "failed" if any(not problem.known for problem in problems) else "answered"
+
+
 def _item(
-    root: Finished, group: list[Finished], did: list[Did], files: list[AwayFile], tasks: list[AwayTask]
+    root: Finished,
+    group: list[Finished],
+    did: list[Did],
+    problems: list[Problem],
+    files: list[AwayFile],
+    tasks: list[AwayTask],
 ) -> AwayItem:
-    worked = any(not line.looked for line in did)
     title = _title(root, tasks)
     helpers = dict.fromkeys(run.bot_id for run in group if run.bot_id != root.bot_id)
-    outcome = ("done" if worked else "answered") if root.ok else "failed"
     asked = text_of(root.parts).strip()
     # Worth repeating: the member's own words, and it used its tools (not small talk).
     repeatable = root.ok and root.source == "you" and bool(did) and _fits_a_routine(asked)
     return AwayItem(
         id=root.id,
-        outcome=outcome,
+        outcome=_outcome(root, did, problems),
         source=root.source,
         title=title,
         bot_id=root.bot_id,
@@ -328,6 +360,7 @@ def _item(
             AwayAction(text=line.text, count=line.count, looked=line.looked, saved_files=line.saved_files)
             for line in did
         ],
+        problems=[problem.text for problem in problems],
         files=files,
         tasks=tasks,
         reason=None if root.ok else _one_line(root.error or "It stopped without saying why.", REASON_LENGTH),
@@ -366,24 +399,57 @@ def _for(part: dict[str, Any], run: Finished) -> bool:
     return str(part.get("toBotId")) == str(run.bot_id)
 
 
-async def _tool_counts(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[ToolCount]]:
-    """Each run's successful calls, by tool, in the order each first happened."""
+async def _calls(db: AsyncSession, run_ids: list[uuid.UUID], *, user_id: uuid.UUID) -> dict[uuid.UUID, list[Call]]:
+    """Each run's finished tool calls and how they really ended, in the order they happened. Of their results
+    only the two fields that say so are read: a result can be long."""
     rows = await db.execute(
-        select(ToolExecution.run_id, ToolExecution.tool_name, ToolExecution.risk, func.count())
-        .where(ToolExecution.run_id.in_(run_ids), ToolExecution.status == "succeeded")
-        .group_by(ToolExecution.run_id, ToolExecution.tool_name, ToolExecution.risk)
-        .order_by(func.min(ToolExecution.created_at), ToolExecution.tool_name)
+        select(
+            ToolExecution.run_id,
+            ToolExecution.tool_name,
+            ToolExecution.risk,
+            ToolExecution.status,
+            ToolExecution.decision,
+            ToolExecution.args_hash,
+            ToolExecution.result["isError"].label("is_error"),
+            ToolExecution.result["exitCode"].label("exit_code"),
+            Approval.status.label("answer"),
+            Approval.title.label("asked"),
+            Approval.decided_by,
+        )
+        .outerjoin(Approval, Approval.tool_execution_id == ToolExecution.id)
+        .where(ToolExecution.run_id.in_(run_ids), ToolExecution.status.in_(("succeeded", "failed", "denied")))
+        .order_by(ToolExecution.created_at, ToolExecution.tool_name)
     )
-    counts: dict[uuid.UUID, list[ToolCount]] = {}
-    for run_id, tool, risk, count in rows:
-        counts.setdefault(run_id, []).append(ToolCount(tool, risk, count))
-    return counts
+    calls: dict[uuid.UUID, list[Call]] = {}
+    for row in rows:
+        call = Call(
+            tool=row.tool_name,
+            risk=row.risk,
+            ended=_ended(row),
+            args_hash=row.args_hash,
+            asked=row.asked or "",
+            by_the_reader=row.decided_by == user_id,
+        )
+        calls.setdefault(row.run_id, []).append(call)
+    return calls
 
 
-async def _files(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[AwayFile]]:
+def _ended(row: Any) -> Ended:
+    if row.status == "denied":
+        if row.answer is None:
+            return "not_allowed"
+        return "expired" if row.answer == "expired" else "turned_down"
+    if really_succeeded(row.status, {"isError": row.is_error, "exitCode": row.exit_code}):
+        return "done"
+    return "unfit" if row.decision == "invalid" else "failed"
+
+
+async def _files(db: AsyncSession, run_ids: list[uuid.UUID], *, org_id: uuid.UUID) -> dict[uuid.UUID, list[AwayFile]]:
     """The files each run saved last (one a later run saved over is that run's)."""
     rows = await db.execute(
-        select(File.run_id, File.id, File.bot_id, File.path).where(File.run_id.in_(run_ids)).order_by(File.path)
+        select(File.run_id, File.id, File.bot_id, File.path)
+        .where(File.org_id == org_id, File.run_id.in_(run_ids))
+        .order_by(File.path)
     )
     files: dict[uuid.UUID, list[AwayFile]] = {}
     for run_id, file_id, bot_id, path in rows:
@@ -481,7 +547,7 @@ async def _checks(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID) ->
     """Runs waiting for a person to say whether a half-run tool call was done, that this member may answer
     (`run_service.resolve_attention`)."""
     rows = await db.execute(
-        select(Run.id, Run.bot_id, Run.thread_id, Run.error, Run.created_at)
+        select(Run.id, Run.bot_id, Run.thread_id, Run.error, Run.created_at, ToolExecution.started_at)
         .join(ThreadParticipant, _in_chat(user_id, Run.thread_id))
         .outerjoin(ToolExecution, and_(ToolExecution.run_id == Run.id, ToolExecution.status == "started"))
         .outerjoin(Connection, Connection.id == ToolExecution.connection_id)
@@ -496,7 +562,8 @@ async def _checks(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID) ->
                 bot_id=row.bot_id,
                 thread_id=row.thread_id,
                 reason=_one_line(row.error or MAYBE_HALF_DONE, REASON_LENGTH),
-                asked_at=row.created_at,
+                # When the action started: a run can have worked for hours before that.
+                asked_at=row.started_at or row.created_at,
             )
             for row in rows
         }.values()
@@ -542,14 +609,31 @@ def _is_today(moment: datetime, now: datetime, timezone: str) -> bool:
 # The daily email
 
 EMAIL_LATE = timedelta(hours=3)  # a worker that was down sends it this late at most
+EMAIL_REACH = timedelta(days=7)  # how far back one goes when none could be sent for a while
 
 
 def set_daily_email(member: Membership, minute: int | None, now: datetime) -> None:
     """Switched on, off, or moved to another time. The first one goes out the next time that minute comes."""
     if minute == member.daily_email_minute:
         return
+    if member.daily_email_minute is None:
+        member.daily_email_covered_until = None  # it was off for a while: start with the last day
     member.daily_email_minute = minute
     member.daily_email_handled_at = now if minute is not None else None
+
+
+async def confirm_email(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, address: str) -> bool:
+    """The member opened the link we sent to `address`. False when that isn't their address any more, or they
+    left. It switches nothing on: only what they switched on themselves goes out."""
+    member = await db.scalar(
+        select(Membership)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.org_id == org_id, Membership.user_id == user_id, User.email == address)
+    )
+    if member is None:
+        return False
+    member.daily_email_address = address
+    return True
 
 
 def last_slot(minute: int, now: datetime) -> datetime:
@@ -559,11 +643,12 @@ def last_slot(minute: int, now: datetime) -> datetime:
 
 
 async def emails_due(db: AsyncSession, now: datetime) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    """(organization, member) of each daily email whose time has come and that nobody has taken care of."""
+    """(organization, member) of each daily email whose time has come and that nobody has taken care of.
+    Only to an address its member confirmed."""
     rows = await db.execute(
-        select(
-            Membership.org_id, Membership.user_id, Membership.daily_email_minute, Membership.daily_email_handled_at
-        ).where(Membership.daily_email_minute.is_not(None))
+        select(Membership.org_id, Membership.user_id, Membership.daily_email_minute, Membership.daily_email_handled_at)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.daily_email_minute.is_not(None), Membership.daily_email_address == User.email)
     )
     return [(org_id, user_id) for org_id, user_id, minute, handled in rows if _is_due(minute, handled, now)]
 
@@ -591,9 +676,19 @@ async def take_email(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID,
 
 
 def email_window(member: Membership, now: datetime) -> datetime:
-    """An email covers the last day, or since the member last saw the report if that's later."""
-    day_ago = now - timedelta(days=1)
-    return max(member.last_seen_at, day_ago) if member.last_seen_at else day_ago
+    """An email starts where the last one ended (the first: a day ago), so nothing falls between two, or where
+    the member last saw the report if that's later."""
+    covered = member.daily_email_covered_until or now - timedelta(days=1)
+    return max(covered, now - EMAIL_REACH, member.last_seen_at or covered)
+
+
+async def email_covered(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, until: datetime) -> None:
+    """The member's email up to `until` went out, or there was nothing to say."""
+    await db.execute(
+        update(Membership)
+        .where(Membership.org_id == org_id, Membership.user_id == user_id)
+        .values(daily_email_covered_until=until)
+    )
 
 
 async def stop_email(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID) -> None:

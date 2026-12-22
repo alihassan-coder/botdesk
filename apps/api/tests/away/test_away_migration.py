@@ -6,8 +6,16 @@ from pathlib import Path
 
 from tests.platform.test_migration_bindings import _alembic, _insert
 
-BEFORE, AFTER = "7c3e9a1f5d20", "a4e8c2f6d1b9"
-COLUMNS = {"last_seen_at", "previously_seen_at", "daily_email_minute", "daily_email_handled_at"}
+BEFORE, AFTER, WITH_INDEX = "7c3e9a1f5d20", "a4e8c2f6d1b9", "c8b1f4a7e2d5"
+COLUMNS = {
+    "last_seen_at",
+    "previously_seen_at",
+    "put_away_at",
+    "daily_email_minute",
+    "daily_email_handled_at",
+    "daily_email_covered_until",
+    "daily_email_address",
+}
 
 
 def _columns(db: sqlite3.Connection) -> set[str]:
@@ -38,3 +46,14 @@ def test_members_start_with_nothing_seen_and_no_email_and_it_can_be_undone(tmp_p
     db = sqlite3.connect(database)
     assert not _columns(db) & COLUMNS
     db.close()
+
+
+def test_the_index_comes_on_its_own_after_the_columns_and_can_be_undone(tmp_path: Path) -> None:
+    database = tmp_path / "botdesk.db"
+    found = []
+    for step in (("upgrade", AFTER), ("upgrade", WITH_INDEX), ("downgrade", AFTER)):
+        _alembic(database, *step)
+        db = sqlite3.connect(database)
+        found.append("ix_runs_requester_id_finished_at" in {row[1] for row in db.execute("PRAGMA index_list(runs)")})
+        db.close()
+    assert found == [False, True, False]

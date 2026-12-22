@@ -123,7 +123,7 @@ class Team:
             status=status,
             risk=risk,
             args={},
-            args_hash=hashlib.sha256(b"{}").hexdigest(),
+            args_hash=extra.pop("args_hash", hashlib.sha256(b"{}").hexdigest()),
             created_at=at,
             **extra,
         )

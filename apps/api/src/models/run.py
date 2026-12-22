@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 
@@ -141,3 +142,11 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     finished_at: Mapped[datetime | None]
     # The account the call worked on (ADR 0010 §9), when its plugin has one.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
+
+
+def really_succeeded(status: str, result: Mapping[str, Any] | None) -> bool:
+    """Whether a recorded call did what it was asked. `succeeded` alone says that the tool answered: an MCP
+    tool answers a failure too (`isError`), and so does a command on the bot's computer (`exitCode`).
+    Anything that counts, proves or learns from what a bot did asks this."""
+    answer = result or {}
+    return status == "succeeded" and not answer.get("isError") and answer.get("exitCode") in (None, 0)

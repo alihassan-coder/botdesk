@@ -40,11 +40,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc, utcnow
 from src.emails.templates import approval_reminder_email
 from src.jobs.queue import JobEnv, JobRegistry
-from src.models import Bot, Run, Task, User
+from src.models import Bot, Membership, Organization, Run, Task, User
 from src.runtime import summarizer
 from src.runtime.chat_model import describe_model_error
 from src.runtime.runner import RUN_BOT, run_job
@@ -140,7 +141,8 @@ async def remind_approvals(env: JobEnv, timestamp: int) -> None:
 @JOBS.task("send_away_emails", cron="*/10 * * * *")
 async def send_away_emails(env: JobEnv, timestamp: int) -> None:
     """Each member's daily email on its own: one that fails is logged and the others still go. Marked as
-    taken care of before it's sent, so two workers never send the same one."""
+    taken care of before it's sent, so two workers never send the same one; a failed one isn't sent again,
+    the next day's covers it."""
     if env.emails is None or not env.settings.sends_real_email:
         return
     now = utcnow()
@@ -148,36 +150,38 @@ async def send_away_emails(env: JobEnv, timestamp: int) -> None:
         due = await away_service.emails_due(db, now)
     for org_id, user_id in due:
         try:
-            message = await _away_message(env, org_id, user_id, now)
+            await _send_away_email(env, org_id, user_id, now)
         except Exception:
-            log.exception("Member %s: the daily email couldn't be written; the others carry on.", user_id)
-            continue
-        if message is not None:
-            await email_service.send_quietly(env.emails(), message)
+            log.exception("Member %s: the daily email couldn't be sent; the next one covers it.", user_id)
 
 
-async def _away_message(env: JobEnv, org_id: uuid.UUID, user_id: uuid.UUID, now: datetime) -> EmailMessage | None:
-    """Today's email, marked as sent; None when nothing happened (marked too) or someone else took it."""
+async def _send_away_email(env: JobEnv, org_id: uuid.UUID, user_id: uuid.UUID, now: datetime) -> None:
     async with env.sessionmaker() as db:
         member = await away_service.take_email(db, org_id=org_id, user_id=user_id, now=now)
         await db.commit()
-        if member is None or (user := await db.get(User, user_id)) is None:
-            return None
-        registry = await mcp_server_service.org_registry(db, env.runs.registry, org_id, env.runs.mcp)
-        report = await away_service.report(
-            db,
-            org_id=org_id,
-            user_id=user_id,
-            since=away_service.email_window(member, now),
-            now=now,
-            registry=registry,
-        )
-        if not report.anything_new:
-            return None
-        names = {
-            bot_id: name for bot_id, name in await db.execute(select(Bot.id, Bot.name).where(Bot.org_id == org_id))
-        }
-    mail = AwayMail(org_id=org_id, user_id=user_id, address=user.email, name=user.name, bot_names=names)
+        if member is None:
+            return  # someone else took it, or it was switched off meanwhile
+        message = await _away_message(env, db, member, now)
+    if message is not None and env.emails is not None:
+        await env.emails().send(message)
+    async with env.sessionmaker() as db:
+        await away_service.email_covered(db, org_id=org_id, user_id=user_id, until=now)
+        await db.commit()
+
+
+async def _away_message(env: JobEnv, db: AsyncSession, member: Membership, now: datetime) -> EmailMessage | None:
+    """Today's email; None when nothing happened."""
+    org_id, user_id = member.org_id, member.user_id
+    user, org = await db.get_one(User, user_id), await db.get_one(Organization, org_id)
+    registry = await mcp_server_service.org_registry(db, env.runs.registry, org_id, env.runs.mcp)
+    since = away_service.email_window(member, now)
+    report = await away_service.report(db, org_id=org_id, user_id=user_id, since=since, now=now, registry=registry)
+    if not report.anything_new:
+        return None
+    names = {bot_id: name for bot_id, name in await db.execute(select(Bot.id, Bot.name).where(Bot.org_id == org_id))}
+    mail = AwayMail(
+        org_id=org_id, org_name=org.name, user_id=user_id, address=user.email, name=user.name, bot_names=names
+    )
     return away_email.message(report, mail, env.settings)
 
 

@@ -21,6 +21,8 @@ SIGN_UP_PER_IP = Limit(hits=20, seconds=HOUR)
 FORGOT_PASSWORD_PER_IP = Limit(hits=20, seconds=HOUR)
 FORGOT_PASSWORD_PER_EMAIL = Limit(hits=5, seconds=HOUR)
 RESET_PASSWORD_PER_IP = Limit(hits=20, seconds=HOUR)
+# The link that confirms a daily email goes to an address nobody has proved is theirs.
+CONFIRM_EMAIL_PER_ADDRESS = Limit(hits=3, seconds=24 * HOUR)
 # Signed in, so per person: plenty for setting up a few teams, not for filling the database.
 CREATE_ORG_PER_USER = Limit(hits=5, seconds=HOUR)
 
@@ -62,3 +64,8 @@ def reset_password(limiter: RateLimiter, *, ip: str) -> None:
 def create_org(limiter: RateLimiter, *, user_id: uuid.UUID) -> None:
     what = "You've created a lot of organizations just now."
     _check(limiter, (f"create-org:user:{user_id}", CREATE_ORG_PER_USER), what=what)
+
+
+def confirm_daily_email(limiter: RateLimiter, *, email: str) -> None:
+    what = "We already sent you a few links to confirm your address: look in your inbox, and in spam."
+    _check(limiter, (f"confirm-daily:email:{email.lower()}", CONFIRM_EMAIL_PER_ADDRESS), what=what)

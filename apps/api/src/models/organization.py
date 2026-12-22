@@ -46,7 +46,14 @@ class Membership(CreatedAtMixin, Base):
     # here. `previously_seen_at`: where the report they are looking at started, so a reload shows it again.
     last_seen_at: Mapped[datetime | None]
     previously_seen_at: Mapped[datetime | None]
+    # When they put a report away ("Got it"): what failed stays in sight until then, or for a day.
+    put_away_at: Mapped[datetime | None]
     # The same report as a daily email, off unless the member switched it on: the minute of the day (UTC) it
     # goes out, and when it was last taken care of (sent, or nothing had happened).
     daily_email_minute: Mapped[int | None]
     daily_email_handled_at: Mapped[datetime | None]
+    # What the last one covered: the next starts there, also when one couldn't be sent.
+    daily_email_covered_until: Mapped[datetime | None]
+    # The address the member proved is theirs, from the link we sent to it. Without it (or once theirs is
+    # another one) no daily email goes out: anyone can sign up with somebody else's address.
+    daily_email_address: Mapped[str | None] = mapped_column(String(320))

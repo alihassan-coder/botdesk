@@ -1,14 +1,18 @@
-"""Which AI checks a run's work (ADR 0041 §2): one from another company than the AI that did it, else
-another model of the same company, else none.
+"""Which AI checks a run's work (ADR 0041 §2): another company's, once an owner or admin has said yes to
+that company, else a different model of the company that did the work, else none.
 
-`choose_checkers` is the rule, a pure function: the model that did the work and what the connected
-providers offer → the checkers to ask, best first. A choice is a model id, so who may check can grow
-without touching the rest: a local agent of the requester would be offered as `desktop:codex/…`, and the
-graph would hand it a second local turn instead of a call (ADR 0041, "A local agent as the checker").
+A rival's model finds more, but it also gets to read the work. So what counts is who would **read** it: a
+checker needs no yes when its provider reads this work already, and every other reader is asked for by name.
+
+`choose_checkers` is the rule, a pure function: the model that did the work, what the connected providers
+offer and who was said yes to → the checkers to ask, best first, and the one to offer. A choice is a model
+id, so who may check can grow without touching the rest: a local agent of the requester would be offered as
+`desktop:codex/…`, and the graph would hand it a second local turn instead of a call (ADR 0041, "A local
+agent as the checker").
 """
 
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -82,6 +86,8 @@ class CheckerChoice:
     model: str  # the model itself: "GPT-6.2 Sol"
     company: str
     same_company: bool  # as the AI that did the work (as far as we know)
+    reader: str  # who gets to read the work: what an owner or admin says yes to
+    reader_name: str  # in words: "OpenAI", "OpenAI through OpenRouter"
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -90,59 +96,123 @@ class CheckerChoice:
             "company": self.company,
             "sameCompany": self.same_company,
             "modelId": self.model_id,
+            "reader": self.reader,
+            "readerName": self.reader_name,
         }
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> "CheckerChoice":
-        return cls(data["modelId"], data["name"], data["model"], data["company"], data["sameCompany"])
+        return cls(
+            model_id=data["modelId"],
+            name=data["name"],
+            model=data["model"],
+            company=data["company"],
+            same_company=data["sameCompany"],
+            reader=data["reader"],
+            reader_name=data["readerName"],
+        )
 
 
-# (the model that did the work) → who may check it, best first. The run's own organization and requester
-# are already in it.
-Checkers = Callable[[str], Awaitable[Sequence[CheckerChoice]]]
+@dataclass(frozen=True)
+class Chosen:
+    ready: Sequence[CheckerChoice] = ()  # who may check now, best first
+    offer: CheckerChoice | None = None  # who could, if an owner or admin said yes; None once anyone answered
+
+
+# (the model that did the work) → who may check it. The run's own organization and requester are in it.
+Checkers = Callable[[str], Awaitable[Chosen]]
 
 
 def company_of(model_id: str) -> Company | None:
     """Who made the model behind "provider:model" (or a local agent's). None: we can't tell."""
+    key = _made_by(model_id)
+    return COMPANIES[key] if key else None
+
+
+def _made_by(model_id: str) -> str | None:
     model = model_id.partition(":")[2].lower()
     found = next((company for pattern, company in _MADE_BY if pattern.search(model)), None)
     if found is None and (local := parse_local_agent_model(model_id)):
         found = _AGENTS_MADE_BY.get(local.agent)
-    return COMPANIES[found] if found else None
+    return found
 
 
-def choose_checkers(worker_model_id: str, offers: Sequence[Offer]) -> list[CheckerChoice]:
-    """Another company's models first (one per provider, in `_PROVIDERS_FIRST`'s order), then the same
+# Providers that run the models themselves: whoever made a model, only they read what it's sent.
+_RUN_THEIR_OWN = {"anthropic": "anthropic", "openai": "openai", "gemini": "google", "groq": "groq"}
+_READER_NAMES = {"groq": "Groq", **{key: company.name for key, company in COMPANIES.items()}}
+
+
+def reader_of(kind: str, made_by: str | None) -> str | None:
+    """Who reads what a model of this provider is sent. OpenRouter passes it on, so there it's both."""
+    if kind == "openrouter":
+        return f"openrouter/{made_by}" if made_by else None
+    return _RUN_THEIR_OWN.get(kind)
+
+
+def reader_name(reader: str) -> str:
+    through, _, company = reader.rpartition("/")
+    return f"{_READER_NAMES[company]} through OpenRouter" if through else _READER_NAMES[company]
+
+
+def _reads_already(worker_model_id: str) -> str | None:
+    """Who has read this work already, by doing it. None: we can't tell, so everyone needs a yes."""
+    if local := parse_local_agent_model(worker_model_id):
+        return _AGENTS_MADE_BY.get(local.agent)
+    return reader_of(worker_model_id.partition(":")[0], _made_by(worker_model_id))
+
+
+def choose_checkers(worker_model_id: str, offers: Sequence[Offer], allowed: Collection[str] | None = None) -> Chosen:
+    """`allowed`: the readers an owner or admin said yes to; None: nobody has answered yet.
+
+    Another company's models first (one per provider, in `_PROVIDERS_FIRST`'s order), then the same
     company's, another line of models before another version of the same one. Never the worker itself.
     Custom servers aren't asked: BotDesk can't tell how good or how fast what they serve is."""
-    worker = company_of(worker_model_id)
-    worker_model = _bare(worker_model_id)
+    already = _reads_already(worker_model_id)
     others: list[CheckerChoice] = []
-    same: list[tuple[bool, CheckerChoice]] = []
+    same: list[CheckerChoice] = []
+    offered: list[CheckerChoice] = []
     for offer in sorted(offers, key=lambda offer: _rank(offer.kind)):
-        choices = [_choice(offer, model, worker) for model in CHECKERS.get(offer.kind, ()) if _offers(offer, model)]
-        usable = [choice for choice in choices if choice is not None and _bare(choice.model_id) != worker_model]
-        if other := next((choice for choice in usable if not choice.same_company), None):
-            others.append(other)
-        same += [(_line(choice.model_id) == _line(worker_model_id), choice) for choice in usable if choice.same_company]
-    return others + [choice for _, choice in sorted(same, key=lambda pair: pair[0])]
+        choices = list(_choices(offer, worker_model_id))
+        ready = [choice for choice in choices if choice.reader == already or choice.reader in (allowed or ())]
+        others += [choice for choice in ready if not choice.same_company][:1]
+        same += [choice for choice in ready if choice.same_company]
+        offered += [choice for choice in choices if choice not in ready and not choice.same_company][:1]
+    same.sort(key=lambda choice: _line(choice.model_id) == _line(worker_model_id))
+    return Chosen([*others, *same], offered[0] if offered and allowed is None else None)
+
+
+def readers_offered(offers: Sequence[Offer]) -> list[CheckerChoice]:
+    """Everyone the connected providers could have check, one choice per reader, for the settings."""
+    readers: dict[str, CheckerChoice] = {}
+    for offer in sorted(offers, key=lambda offer: _rank(offer.kind)):
+        for choice in _choices(offer, ""):
+            readers.setdefault(choice.reader, choice)
+    return list(readers.values())
+
+
+def _choices(offer: Offer, worker_model_id: str) -> Iterator[CheckerChoice]:
+    """The provider's models that could check, best first, without the one that did the work."""
+    worker = _made_by(worker_model_id)
+    for model in CHECKERS.get(offer.kind, ()):
+        model_id = f"{offer.provider_id}:{model}"
+        made_by = _made_by(model_id)
+        reader = reader_of(offer.kind, made_by)
+        offers_it = offer.models is None or model in offer.models
+        if not offers_it or made_by is None or reader is None or _bare(model_id) == _bare(worker_model_id):
+            continue
+        yield CheckerChoice(
+            model_id=model_id,
+            name=COMPANIES[made_by].family,
+            model=(offer.models or {}).get(model) or model,
+            company=COMPANIES[made_by].name,
+            same_company=made_by == worker,
+            reader=reader,
+            reader_name=reader_name(reader),
+        )
 
 
 def _rank(kind: str) -> int:
     return _PROVIDERS_FIRST.index(kind) if kind in _PROVIDERS_FIRST else len(_PROVIDERS_FIRST)
-
-
-def _offers(offer: Offer, model: str) -> bool:
-    return offer.models is None or model in offer.models
-
-
-def _choice(offer: Offer, model: str, worker: Company | None) -> CheckerChoice | None:
-    model_id = f"{offer.provider_id}:{model}"
-    company = company_of(model_id)
-    if company is None:
-        return None
-    name = (offer.models or {}).get(model) or model
-    return CheckerChoice(model_id, company.family, name, company.name, same_company=company == worker)
 
 
 def _bare(model_id: str) -> str:

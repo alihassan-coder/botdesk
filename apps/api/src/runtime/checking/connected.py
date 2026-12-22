@@ -6,13 +6,15 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import Settings
 from src.core.secrets import SecretBox
+from src.models import Organization, UsageRecord
 from src.runtime.chat_model import ModelPrice, cache_tokens
 from src.runtime.checking.checker import Tokens
-from src.runtime.checking.choose import CheckerChoice, Offer, choose_checkers
+from src.runtime.checking.choose import Chosen, Offer, choose_checkers
 from src.services import pricing, provider_service, usage_service
 from src.services.model_catalog import ModelCatalog
 from src.services.provider_service import ProviderAccess
@@ -22,8 +24,10 @@ logger = logging.getLogger(__name__)
 LIST_SECONDS = 4.0  # a provider's model list is cached; a slow one isn't worth holding a reply for
 CHECK_USAGE = "check"  # `usage_records.kind`
 
-# (organization, the model that did the work, the run's requester) → who may check it, best first.
-CheckersFor = Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[Sequence[CheckerChoice]]]
+MAX_CALLS = 5  # a run's checks and second opinions together: they're on somebody's bill
+
+# (organization, the model that did the work, the run's requester) → who may check it.
+CheckersFor = Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[Chosen]]
 
 
 class ConnectedCheckers:
@@ -39,15 +43,19 @@ class ConnectedCheckers:
         self._secrets = secrets
         self._catalog = catalog
 
-    async def __call__(
-        self, org_id: uuid.UUID, worker_model_id: str, requester_id: uuid.UUID | None
-    ) -> Sequence[CheckerChoice]:
+    async def __call__(self, org_id: uuid.UUID, worker_model_id: str, requester_id: uuid.UUID | None) -> Chosen:
+        async with self._sessionmaker() as db:
+            allowed = await db.scalar(select(Organization.checker_companies).where(Organization.id == org_id))
+        offers = await self.offers(org_id, requester_id)
+        return choose_checkers(worker_model_id or self._settings.default_model_id, offers, allowed)
+
+    async def offers(self, org_id: uuid.UUID, member_id: uuid.UUID | None) -> Sequence[Offer]:
+        """What the connected providers offer now, as a run of this member would reach them."""
         async with self._sessionmaker() as db:
             connected, _ = await provider_service.connections(
-                db, org_id, self._settings, self._secrets, member_id=requester_id
+                db, org_id, self._settings, self._secrets, member_id=member_id
             )
-        offers = await asyncio.gather(*(self._offer(org_id, access) for access in connected if access.kind != "custom"))
-        return choose_checkers(worker_model_id or self._settings.default_model_id, offers)
+        return await asyncio.gather(*(self._offer(org_id, access) for access in connected if access.kind != "custom"))
 
     async def _offer(self, org_id: uuid.UUID, access: ProviderAccess) -> Offer:
         models = None
@@ -58,6 +66,11 @@ class ConnectedCheckers:
             except Exception as error:  # the list is a help, not a must
                 logger.info("Couldn't list %s's models for a check: %s", access.provider_id, type(error).__name__)
         return Offer(access.provider_id, access.kind, models)
+
+
+async def calls_so_far(db: AsyncSession, run_id: uuid.UUID) -> int:
+    query = select(func.count()).where(UsageRecord.run_id == run_id, UsageRecord.kind == CHECK_USAGE)
+    return await db.scalar(query) or 0
 
 
 async def record_check(

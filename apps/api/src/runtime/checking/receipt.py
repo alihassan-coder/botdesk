@@ -1,10 +1,13 @@
 """The receipt under a reply (ADR 0041 §1, docs/design/proof-and-trust.md): what was done, how BotDesk
 knows, and what the checker found. Pure: from what the run did to the `receipt` part people see.
 
-    {"type": "receipt", "checker": {name, model, company, sameCompany} | null, "note": "…" | null,
-     "disagreement": bool,
+    {"type": "receipt", "checker": {name, model, company, sameCompany, …} | null, "note": "…" | null,
+     "disagreement": bool, "offer": {"reader", "name", "company"} | null,
      "rows": [{"state": not_confirmed | fixed | confirmed | unchecked, "title", "detail", "link",
-               "by": botdesk | checker, "count", "actionId"}]}
+               "by": botdesk | checker, "count", "actionId", "ask"}]}
+
+`offer`: another company's AI an owner or admin could let check instead (nobody has answered yet). `ask`: the
+message that asks the bot to put this right, for a local agent's work, which isn't sent back by itself.
 
 "Confirmed" is only ever BotDesk's own look-up. What a model thinks is "GPT found …", and a check that
 found nothing is a note, never a tick."""
@@ -39,6 +42,7 @@ class Row:
     by: Literal["botdesk", "checker"] = "botdesk"
     count: int = 1
     action_id: str | None = None
+    ask: str | None = None
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -49,6 +53,7 @@ class Row:
             "by": self.by,
             "count": self.count,
             "actionId": self.action_id,
+            "ask": self.ask,
         }
 
 
@@ -62,6 +67,8 @@ class Verdict:
     stayed: Sequence[Finding] = ()  # it had its chance and they're still there: a disagreement
     fixed: Sequence[Finding] = ()
     unsure: Sequence[Finding] = ()  # the answer changed since, and nobody looked again
+    offer: CheckerChoice | None = None  # who could check instead, if someone said yes
+    ask_by_message: bool = False  # the bot isn't asked to fix by itself: people may ask it
 
 
 def receipt(
@@ -69,7 +76,7 @@ def receipt(
 ) -> dict[str, Any] | None:
     """The `receipt` part of the reply, or None when there's nothing to say."""
     unsure = f"found that {{problem}}. {bot_name} has changed its answer, but nobody looked at it again."
-    fixed = f"found that {{problem}}. {bot_name} fixed it."
+    fixed = f"found that {{problem}}. {bot_name} changed its answer, and {{who}} doesn't find it any more."
     rows = [
         *(_finding_row(finding, verdict, "still finds that {problem}.") for finding in verdict.stayed),
         *(_finding_row(finding, verdict, "found that {problem}.") for finding in verdict.open),
@@ -79,7 +86,8 @@ def receipt(
         *_source_rows(sources),
     ]
     if not rows and verdict.checker is None and verdict.note is None:
-        return None
+        return None  # an offer alone isn't worth a line
+    offer = verdict.offer
     rows.sort(key=lambda row: _ORDER.index(row.state))
     checker = verdict.checker
     findings = [*verdict.open, *verdict.stayed, *verdict.fixed, *verdict.unsure]
@@ -89,6 +97,7 @@ def receipt(
         "checker": checker.as_json() if checker else None,
         "note": f"{checker.name} found nothing wrong." if checker and found_nothing else verdict.note,
         "disagreement": bool(verdict.stayed),
+        "offer": {"reader": offer.reader, "name": offer.name, "company": offer.reader_name} if offer else None,
         "rows": [row.as_json() for row in rows[:MAX_ROWS]],
     }
 
@@ -99,10 +108,11 @@ def _finding_row(finding: Finding, verdict: Verdict, says: str, *, state: RowSta
     who = verdict.checker.name if theirs and verdict.checker else "BotDesk"
     return Row(
         state,
-        f"{finding.title} corrected" if state == "fixed" else finding.title,
-        f"{who} {says.replace('{problem}', finding.problem)}",
+        finding.title,
+        f"{who} {says.replace('{who}', who).replace('{problem}', finding.problem)}",
         by="checker" if theirs else "botdesk",
         action_id=finding.action_id,
+        ask=f"Please fix this: {finding.problem}." if verdict.ask_by_message and state != "fixed" else None,
     )
 
 
@@ -152,9 +162,11 @@ def _source_rows(sources: SourceCheck) -> Iterable[Row]:
         title = "1 source" if len(seen) == 1 else f"{len(seen)} sources"
         detail = "The bot really had it open or in a tool's answer." if len(seen) == 1 else SEEN_ALL
         yield Row("confirmed", title, detail, link=_https(seen[0].url) if len(seen) == 1 else None)
-    if quotes := [claim for claim in sources.claims if claim.kind == "quote" and claim.found]:
-        title = "1 quote" if len(quotes) == 1 else f"{len(quotes)} quotes"
-        yield Row("confirmed", title, "The words are in what the bot read.")
+    there = [claim for claim in sources.claims if claim.found and claim.url]
+    numbers, quotes = (sum(claim.kind == kind for claim in there) for kind in ("number", "quote"))
+    if there:
+        counts = [f"{n} {what}{'' if n == 1 else 's'}" for n, what in ((numbers, "number"), (quotes, "quote")) if n]
+        yield Row("confirmed", " and ".join(counts), "BotDesk found it on the page behind its link.")
 
 
 SEEN_ALL = "The bot really had each one open or in a tool's answer."
@@ -165,20 +177,30 @@ def _https(url: str) -> str | None:
 
 
 def source_findings(sources: SourceCheck) -> list[Finding]:
-    """What BotDesk itself holds against the answer's sources. Numbers aren't here: a bot may have worked
-    one out, so those go to the checker, who can tell."""
-    links = [
-        Finding(_site(link.url), f"the bot gave this link without ever seeing it: {link.url}", link.url, by="botdesk")
+    """What BotDesk itself holds against the answer's sources: links nobody saw, and passages and numbers
+    that aren't on the page they're linked to."""
+    findings = [
+        Finding(_site(link.url), f"the bot gave a link it never opened: {link.url}", by="botdesk", key=link.url)
         for link in sources.not_seen
     ]
-    quotes = [
-        Finding(
-            "A quote", f"these words aren't in anything the bot read: “{_shorter(claim.text)}”", claim.text, "botdesk"
+    invented = {link.url for link in sources.not_seen}  # nothing to look on: the link itself says it all
+    numbers: dict[str, list[str]] = {}
+    for claim in sources.not_found:
+        if claim.url in invented:
+            continue
+        if claim.kind == "number" and claim.url:
+            numbers.setdefault(claim.url, []).append(claim.text)
+            continue
+        where = "on the page it links to" if claim.url else "in anything the bot read"
+        problem = f"these words aren't {where}: “{_shorter(claim.text)}”"
+        findings.append(Finding("Quote", problem, by="botdesk", key=claim.text))
+    for url, texts in numbers.items():
+        what = f"{texts[0]} isn't" if len(texts) == 1 else f"{', '.join(texts[:5])} aren't"
+        problem = f"{what} on the page the answer links to for it: {url}"
+        findings.append(
+            Finding("Number" if len(texts) == 1 else "Numbers", problem, by="botdesk", key=f"numbers {url}")
         )
-        for claim in sources.not_found
-        if claim.kind == "quote"
-    ]
-    return [*links, *quotes]
+    return findings
 
 
 def _site(url: str) -> str:

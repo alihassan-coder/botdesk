@@ -1,7 +1,8 @@
 import uuid
 from typing import Literal
 
-from sqlalchemy import ForeignKey, String, sql, text
+from sqlalchemy import JSON, ForeignKey, String, sql, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base, CreatedAtMixin, IdMixin
@@ -31,6 +32,11 @@ class Organization(IdMixin, CreatedAtMixin, Base):
     # messages older than `history_retention_days` are deleted every night (None = kept forever).
     history_summaries: Mapped[bool] = mapped_column(default=True, server_default=sql.true())
     history_retention_days: Mapped[int | None] = mapped_column(default=None)
+    # Which other companies' models may read bots' work to check it (ADR 0041 §2), as `choose.reader_of`
+    # names them: ["openai"]. None: no owner or admin has answered yet. []: the answer was no.
+    checker_companies: Mapped[list[str] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), default=None
+    )
 
 
 class Membership(CreatedAtMixin, Base):

@@ -11,12 +11,20 @@ PAGE = "https://acme.dev/pricing"
 
 
 def opened(url: str = PAGE, text: str = "") -> ToolRecord:
-    return ToolRecord("web.read", "read", {"url": url}, {"url": url, "text": text})
+    return ToolRecord("web.read", "read", {"url": url}, {"url": url, "text": text}, outside=True)
 
 
-def searched(*urls: str) -> ToolRecord:
-    results = [{"title": "A page", "url": url, "snippet": "About it"} for url in urls]
-    return ToolRecord("web.search", "read", {"query": "acme pricing"}, {"results": results})
+def searched(*urls: str, snippet: str = "About it") -> ToolRecord:
+    results = [{"title": "A page", "url": url, "snippet": snippet} for url in urls]
+    return ToolRecord("web.search", "read", {"query": "acme pricing"}, {"results": results}, outside=True)
+
+
+def saved(text: str) -> ToolRecord:
+    return ToolRecord("files.save", "write-internal", {"path": "notes.md", "text": text}, {"path": "notes.md"})
+
+
+def read_file(text: str) -> ToolRecord:
+    return ToolRecord("files.read", "read", {"path": "notes.md"}, {"path": "notes.md", "text": text})
 
 
 def states(check: SourceCheck) -> list[str]:
@@ -47,11 +55,11 @@ def test_a_link_is_the_page_that_was_opened_however_its_written(written: str, ar
     ("reply", "records", "given", "expected"),
     [
         ("See https://acme.dev/pricing", [searched(PAGE)], "", ["returned"]),
-        ("See https://acme.dev/pricing", [], "Read https://acme.dev/pricing please", ["given"]),
+        ("See https://acme.dev/pricing", [], "Read https://acme.dev/pricing please", ["known"]),
         ("See https://acme.dev/prices", [opened()], "", ["not_seen"]),
         ("See https://acme.dev/pricing?plan=team", [opened()], "", ["not_seen"]),
         ("See https://acme.dev/Pricing", [opened()], "", ["not_seen"]),
-        ("See https://acme.dev", [opened()], "", ["returned"]),  # the front page of a site it read
+        ("See https://acme.dev", [opened()], "", ["known"]),  # the front page of a site it read
         ("See https://evil-acme.dev", [opened()], "", ["not_seen"]),
         ("Nothing was read: https://acme.dev/pricing", [], "", ["not_seen"]),
         ("No links here.", [opened()], "", []),
@@ -75,7 +83,7 @@ def test_links_in_code_arent_sources() -> None:
 
 
 def test_the_page_a_redirect_landed_on_counts_as_opened() -> None:
-    record = ToolRecord("web.read", "read", {"url": "https://acme.dev/go"}, {"finalUrl": PAGE, "text": ""})
+    record = ToolRecord("web.read", "read", {"url": "https://acme.dev/go"}, {"finalUrl": PAGE}, outside=True)
     assert states(check_sources(f"See {PAGE} or https://acme.dev/go", [record])) == ["opened", "opened"]
 
 
@@ -84,29 +92,65 @@ def test_a_link_the_bot_wrote_in_an_email_isnt_a_page_it_opened() -> None:
     assert states(check_sources("I sent them https://made-up.dev/x", [sent])) == ["not_seen"]
 
 
+def test_a_link_the_bot_saved_itself_isnt_a_source_when_it_reads_the_file_back() -> None:
+    text = "Source: https://made-up.dev/x"
+    assert states(check_sources("See https://made-up.dev/x", [saved(text), read_file(text)])) == ["not_seen"]
+    # In a file somebody else put there it's no invention, and no proof either.
+    assert states(check_sources("See https://made-up.dev/x", [read_file(text)])) == ["known"]
+
+
 # Passages
+
+
+RULES = "Acme's rules.\nRefunds are issued within 14 days\nof purchase. Ask finance for anything older."
 
 
 @pytest.mark.parametrize(
     ("reply", "found"),
     [
-        ("The page says “Refunds are issued within 14 days of purchase”.", True),
-        ('It states "refunds   are issued within 14 DAYS of purchase."', True),
-        ("It says “Refunds are issued … of purchase”.", True),
-        ("It says “Refunds [...] within 14 days of purchase”.", True),
-        ("It says “[All] refunds are issued within 14 days”.", True),
-        ("According to them:\n\n> Refunds are issued within **14 days**\n> of purchase.\n", True),
-        ("> Refunds are issued within 14 days of purchase.\n\nhttps://acme.dev/pricing", True),
-        ("The page says “Refunds are issued within 30 days of purchase”.", False),
-        ("It says “of purchase … refunds are issued”.", False),  # the pieces are there, the other way round
-        ("They said “We don't offer any refunds at all”.", False),
-        ("According to them:\n\n> Refunds are never given to anyone.\n", False),
+        ("They say “Refunds are issued within 14 days of purchase” ({}).", True),
+        ('It states "refunds   are issued within 14 DAYS of purchase." [Source]({})', True),
+        ("{}: “Refunds are issued … of purchase”", True),
+        ("“Refunds [...] within 14 days of purchase” ({})", True),
+        ("“[All] refunds are issued within 14 days” ({})", True),
+        ("According to [Acme]({}):\n\n> Refunds are issued within **14 days**\n> of purchase.\n", True),
+        ("> Refunds are issued within 14 days of purchase.\n\n{}", True),
+        ("“Refunds are issued within 30 days of purchase” ({})", False),
+        ("“of purchase … refunds are issued” ({})", False),  # the pieces are there, the other way round
+        ("They said “We don't offer any refunds at all” ({})", False),
     ],
 )
-def test_a_quoted_passage_is_looked_for_in_what_was_read(reply: str, found: bool) -> None:
-    page = opened(text="Acme's rules.\nRefunds are issued within 14 days\nof purchase. Ask finance for anything older.")
-    claims = check_sources(reply, [page]).claims
-    assert [(claim.kind, claim.found) for claim in claims if claim.kind == "quote"] == [("quote", found)]
+def test_a_passage_next_to_a_link_is_looked_for_on_that_page(reply: str, found: bool) -> None:
+    check = check_sources(reply.format(PAGE), [opened(text=RULES), opened("https://b.dev/x", "Never. No refunds.")])
+    assert [(c.found, c.url) for c in check.claims if c.kind == "quote"] == [(found, PAGE)]
+
+
+def test_words_from_another_page_dont_count_for_this_link() -> None:
+    reply = f"“Refunds are issued within 14 days of purchase” ({PAGE})"
+    records = [opened("https://b.dev/x", RULES), opened(text="Our prices."), saved(RULES), read_file(RULES)]
+    assert [claim.found for claim in check_sources(reply, records, given=RULES).claims] == [False]
+
+
+def test_a_search_result_vouches_for_what_it_shows_of_its_own_page() -> None:
+    reply = "The Team plan is $1,420 ({})."
+    results = searched("https://a.dev/x", snippet="Team plan: $1,420 a year")
+    check = check_sources(reply.format("https://a.dev/x"), [results, searched(PAGE)])
+    assert [claim.found for claim in check.claims] == [True]
+    check = check_sources(reply.format(PAGE), [results, searched(PAGE)])
+    assert [claim.found for claim in check.claims] == [False]
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("The page says “We never give any refunds at all”.", [False]),
+        ("According to them:\n\n> Refunds are never given to anyone.\n", [False]),
+        # Found, but without a link nobody can say where: no invention, and nothing to confirm.
+        ("The page says “Refunds are issued within 14 days of purchase”.", []),
+    ],
+)
+def test_a_passage_without_a_link_is_only_ever_an_invention_or_nothing(reply: str, expected: list[bool]) -> None:
+    assert [claim.found for claim in check_sources(reply, [opened(text=RULES)]).claims] == expected
 
 
 @pytest.mark.parametrize(
@@ -122,18 +166,11 @@ def test_wording_that_isnt_quoted_from_anywhere_is_left_alone(reply: str) -> Non
     assert check_sources(reply, [opened(text="Something else.")]).claims == ()
 
 
-def test_what_the_bot_wrote_somewhere_may_be_quoted_back_but_not_what_it_searched_for() -> None:
-    reply = "The email says “Thursday at 3 PM works for all of us”."
+def test_what_the_bot_or_the_person_wrote_is_no_invention_when_its_quoted_back() -> None:
     sent = ToolRecord("gmail.send", "external-send", {"body": "Thursday at 3 PM works for all of us."}, {"sent": True})
-    search = ToolRecord("web.search", "read", {"query": "Thursday at 3 PM works for all of us"}, {"results": []})
-    assert [claim.found for claim in check_sources(reply, [sent]).claims] == [True]
-    assert [claim.found for claim in check_sources(reply, [search]).claims] == [False]
-
-
-def test_the_persons_own_words_arent_an_invention() -> None:
-    reply = "You said “we never ship on a Friday afternoon”."
+    assert check_sources("The email says “Thursday at 3 PM works for all of us”.", [sent]).claims == ()
     given = "Remember: we never ship on a Friday afternoon!"
-    assert [claim.found for claim in check_sources(reply, [opened()], given=given).claims] == [True]
+    assert check_sources("You said “we never ship on a Friday afternoon”.", [opened()], given=given).claims == ()
 
 
 # Numbers next to a link
@@ -170,7 +207,7 @@ def test_the_persons_own_words_arent_an_invention() -> None:
     ],
 )
 @pytest.mark.parametrize("shape", ["It is {} ([source]({})).", "- It is {}. (Source: {})", "| Acme | {} | {} |"])
-def test_a_number_next_to_a_link_is_looked_for_in_what_was_read(shape: str, said: str, page: str, found: bool) -> None:
+def test_a_number_next_to_a_link_is_looked_for_on_that_page(shape: str, said: str, page: str, found: bool) -> None:
     check = check_sources(shape.format(said, PAGE), [opened(text=page)])
     assert [(claim.kind, claim.found, claim.url) for claim in check.claims] == [("number", found, PAGE)]
 
@@ -194,8 +231,25 @@ def test_this_year_needs_no_source() -> None:
     assert check_sources(reply, [opened(text="Nothing.")], this_year=2031).not_found != ()
 
 
+def test_an_invented_number_saved_in_a_file_stays_invented() -> None:
+    """The bot makes up a figure, saves it, reads it back and cites a real page for it."""
+    text = f"Acme's revenue was $9 million ({PAGE})"
+    records = [opened(text="Acme makes anvils."), saved(text), read_file(text)]
+    check = check_sources(f"Acme's revenue was $9 million ({PAGE}).", records, given="Is it $9 million?")
+    assert states(check) == ["opened"]
+    assert [(claim.text, claim.found) for claim in check.claims] == [("$9 million", False)]
+
+
+def test_a_number_from_another_page_isnt_on_this_one() -> None:
+    records = [opened(text="Acme makes anvils."), opened("https://b.dev/x", "Revenue: $9 million")]
+    assert [c.found for c in check_sources(f"Revenue was $9 million ({PAGE}).", records).claims] == [False]
+    both = f"Revenue was $9 million ({PAGE}, https://b.dev/x)."
+    assert [c.found for c in check_sources(both, records).claims] == [True]
+
+
 def test_numbers_in_a_tools_data_count_as_much_as_in_its_text() -> None:
-    record = ToolRecord("crm.deal", "read", {"id": 7}, {"url": PAGE, "deal": {"amount": 1420.5, "seats": [250]}})
+    result = {"url": PAGE, "deal": {"amount": 1420.5, "seats": [250]}}
+    record = ToolRecord("crm.deal", "read", {"id": 7}, result, outside=True)
     check = check_sources(f"The deal is $1,420.50 for 250 seats ({PAGE})", [record])
     assert [claim.found for claim in check.claims] == [True, True]
 
@@ -205,11 +259,10 @@ def test_numbers_in_a_tools_data_count_as_much_as_in_its_text() -> None:
 
 def test_a_local_agents_reading_is_never_called_invented() -> None:
     step: dict[str, Any] = {"title": f"Fetch {PAGE}"}
-    record = ToolRecord("local.claude-code.fetch", "read", step, {"detail": "200 OK"})
+    record = ToolRecord("local.claude-code.fetch", "read", step, {"detail": f"{PAGE}: 200 OK"}, outside=True)
     reply = f"It's $99 ({PAGE}), and “cheaper than all of the others” says https://other.dev/review"
     check = check_sources(reply, [record], sees_everything=False)
-    assert states(check) == ["opened"]
-    assert check.claims == ()
+    assert (check.links, check.claims) == ((), ())  # and never called found on the agent's own word
 
 
 def test_a_reply_full_of_links_stays_a_short_list() -> None:

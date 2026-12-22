@@ -7,7 +7,7 @@ to fix what it found, and the reply takes its receipt along.
 The answer is never lost over its check. Whatever goes wrong here saves it as it is, and a run that fails,
 runs out of time or is stopped while its answer was sent back gets that first answer back
 (`answer_to_keep`, used by the runner). A local agent's run has one turn, so its answer isn't sent back:
-the receipt says what was found (ADR 0041, "A local agent as the checker").
+the receipt says what was found, with a message people can send to have it fixed.
 
 Safe to run again, as every node: a restart in the middle checks once more.
 """
@@ -19,29 +19,32 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, message_to_dict, messages_from_dict
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_to_dict, messages_from_dict
 from langgraph.runtime import Runtime
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
-from src.models import Bot
+from src.models import Bot, Message, Run
 from src.models.desktop import is_local_agent_model
 from src.runtime.chat_model import ModelPrice, ModelUnavailable
-from src.runtime.checking.checker import CheckFailed, Finding, Tokens, Work, check_work
-from src.runtime.checking.choose import CheckerChoice
-from src.runtime.checking.connected import record_check
+from src.runtime.checking.checker import Checked, CheckFailed, Finding, Tokens, Work, check_work
+from src.runtime.checking.choose import CheckerChoice, Chosen
+from src.runtime.checking.connected import MAX_CALLS, calls_so_far, record_check
 from src.runtime.checking.receipt import Verdict, receipt, source_findings
 from src.runtime.checking.record import Action, actions_of, worth_checking
-from src.runtime.checking.sources import SourceCheck, ToolRecord, check_sources
+from src.runtime.checking.sources import SourceCheck, check_sources
 from src.runtime.graph.context import _toolset
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
+from src.runtime.skills import READ_SKILL
 from src.services import pricing, run_service, usage_service
 
 logger = logging.getLogger(__name__)
 
 CHECK_NODE = "check_answer"
-CHECK_SECONDS = 45.0  # for one checker; a second one is asked when the first doesn't answer
-CHECKERS_ASKED = 2
+CHECK_SECONDS = 45.0
+CHECKERS_ASKED = 2  # the second only when the first's provider turned the call away: one check per answer
 FIX_NEEDS_SECONDS = 60.0  # less left than this and the answer isn't sent back
 SAVING_NEEDS_SECONDS = 15.0  # always left over for saving the reply
 EARLIER_LINES = 6  # of the chat, for the checker to understand the request
@@ -72,6 +75,7 @@ class _Looked:
     solved: frozenset[int] = frozenset()
     checker: CheckerChoice | None = None  # None: nobody looked
     note: str | None = None
+    offer: CheckerChoice | None = None  # who could look instead, if an owner or admin said yes
 
 
 async def check_answer(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -82,11 +86,13 @@ async def check_answer(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         return answer_to_keep(state) or {"check": {"state": DONE}}
 
 
-def answer_to_keep(state: RunState) -> RunState | None:
-    """What brings back the answer that was sent back to be fixed, with its receipt. None: nothing was."""
+def answer_to_keep(state: RunState, waiting_at: Sequence[str] = ()) -> RunState | None:
+    """What brings back an answer that was already written: the one sent back to be fixed, with its receipt,
+    or the one whose check never ended (`waiting_at`: the nodes the run stopped before). None: there's none."""
     before = state.get("check") or {}
     if before.get("state") != SENT_BACK:
-        return None
+        written = CHECK_NODE in waiting_at and state.get("reply", "").strip()
+        return {"check": {"state": DONE}} if written else None
     return {
         "check": {"state": DONE},
         "reply": before["firstAnswer"],
@@ -105,16 +111,19 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
         return answer_to_keep(state) or {"check": {"state": DONE}}
     async with deps.sessionmaker() as db:
         bot = await db.get(Bot, deps.bot_id)
+        unattended = await _unattended(db, deps)
     tools = await _toolset(deps)
     async with deps.sessionmaker() as db:
         actions = await actions_of(db, deps.run_id, lambda name: tools.get(name) or deps.registry.get(name))
-    worth = worth_checking(actions, unattended=_unattended(state))
+    worth = worth_checking(actions, unattended=unattended)
     sources = _sources(state, reply, actions) if worth else SourceCheck()
     bot_name = state.get("bot_name", "") or "The bot"
     seal = partial(receipt, actions, sources, bot_name=bot_name)
     mine = source_findings(sources)
+    # A local agent's work isn't sent back by itself: that would be a second turn on someone's plan.
+    by_message = is_local_agent_model(state.get("model_id", ""))
     if not worth or bot is None or not bot.checks_enabled:
-        return {"check": {"state": DONE}, "receipt": seal(Verdict(open=mine))}
+        return {"check": {"state": DONE}, "receipt": seal(Verdict(open=mine, ask_by_message=by_message))}
 
     earlier = [Finding.from_json(finding) for finding in before.get("findings", [])]
     await _tell(state, deps, "checking")
@@ -124,7 +133,9 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
         verdict = _second_verdict(before, earlier, mine, looked, changed=reply.strip() != before["firstAnswer"].strip())
         return {"check": {"state": DONE}, "receipt": seal(verdict)}
     findings = [*looked.findings, *_not_said_yet(mine, looked.findings)]
-    first = seal(Verdict(checker=looked.checker, note=looked.note, open=findings))
+    first = seal(
+        Verdict(checker=looked.checker, note=looked.note, open=findings, offer=looked.offer, ask_by_message=by_message)
+    )
     if not findings or not _may_fix(state, deps):
         return {"check": {"state": DONE}, "receipt": first}
     return await _send_back(state, deps, findings, looked.checker, first)
@@ -134,24 +145,36 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
 
 
 async def _look(deps: RunDeps, worker_model_id: str, work: Work) -> _Looked:
-    """Ask the best checker there is, and the next best when it doesn't answer."""
+    """Ask the best checker who may read this work, and the next best if its provider turns the call away."""
+    chosen = await deps.checkers(worker_model_id) if deps.checkers else Chosen()
     note: str | None = None
-    for choice in (await deps.checkers(worker_model_id) if deps.checkers else ())[:CHECKERS_ASKED]:
-        seconds = min(CHECK_SECONDS, _seconds_left(deps) - SAVING_NEEDS_SECONDS)
+    for choice in chosen.ready[:CHECKERS_ASKED]:
         try:
-            if seconds < 1:
-                raise CheckFailed("there was no time left")
-            model = await deps.model_for(choice.model_id)
-            price = await deps.price_for(choice.model_id)
-            await _within_budget(deps, price, work)
-            checked = await check_work(model, work, seconds=seconds, spent=partial(_spent, deps, price))
-        except (CheckFailed, ModelUnavailable) as error:
-            why = str(error) if isinstance(error, CheckFailed) else "its key doesn't work"
-            logger.info("Run %s: %s couldn't check the answer: %s", deps.run_id, choice.model_id, why)
-            note = note or f"{choice.name} was asked to check this, but {why}."
-            continue
-        return _Looked(checked.findings, checked.solved, choice)
-    return _Looked([], note=note)
+            checked = await _ask(deps, choice, work)
+        except CheckFailed as failed:
+            logger.info("Run %s: %s couldn't check the answer: %s", deps.run_id, choice.model_id, failed)
+            note = note or f"{choice.name} was asked to check this, but {failed}."
+            if failed.unreached:
+                continue
+            break
+        return _Looked(checked.findings, checked.solved, choice, offer=chosen.offer)
+    return _Looked([], note=note, offer=chosen.offer)
+
+
+async def _ask(deps: RunDeps, choice: CheckerChoice, work: Work) -> Checked:
+    seconds = min(CHECK_SECONDS, _seconds_left(deps) - SAVING_NEEDS_SECONDS)
+    if seconds < 1:
+        raise CheckFailed("there was no time left")
+    async with deps.sessionmaker() as db:
+        if await calls_so_far(db, deps.run_id) >= MAX_CALLS:
+            raise CheckFailed("this task had its share of checks")
+    try:
+        model = await deps.model_for(choice.model_id)
+    except ModelUnavailable as error:
+        raise CheckFailed("its key doesn't work", unreached=True) from error
+    price = await deps.price_for(choice.model_id)
+    await _within_budget(deps, price, work)
+    return await check_work(model, work, seconds=seconds, spent=partial(_spent, deps, price))
 
 
 async def _within_budget(deps: RunDeps, price: ModelPrice, work: Work) -> None:
@@ -215,32 +238,38 @@ def _work(
 
 
 def _sources(state: RunState, reply: str, actions: Sequence[Action]) -> SourceCheck:
-    """The reply's links, quotes and numbers against everything the run read: its tools' answers, what
-    teammates handed back and what its skills say (`turns` holds those), and what people wrote."""
-    messages = messages_from_dict(state.get("turns", []))
-    heard = [str(message.content) for message in messages if not isinstance(message, AIMessage)]
+    """The reply's links, quotes and numbers against what the run read. What it was told isn't proof but no
+    invention either: the chat, its instructions, what teammates handed back and what its skills say."""
     given = [
+        *_told(state),
         *(str(line["text"]) for line in state.get("history", [])),
         state.get("instructions", ""),
         state.get("summary") or "",
         *state.get("memories", []),
     ]
-    records = [action.as_record() for action in actions if action.worked]
-    if records or heard:
-        records.append(ToolRecord("turns", "read", {}, {"text": "\n".join(heard).replace("\\n", "\n")}))
     return check_sources(
         reply,
-        records,
+        [action.as_record() for action in actions if action.worked],
         given="\n".join(given),
         sees_everything=not is_local_agent_model(state.get("model_id", "")),
         this_year=utcnow().year,
     )
 
 
-def _unattended(state: RunState) -> bool:
+def _told(state: RunState) -> list[str]:
+    """What reached the bot while it worked without a tool record: messages sent meanwhile, teammates'
+    answers and its skills. (Not other tools' answers: those are weighed by where they came from.)"""
+    return [
+        str(message.content)
+        for message in messages_from_dict(state.get("turns", []))
+        if isinstance(message, HumanMessage) or (isinstance(message, ToolMessage) and message.name == READ_SKILL)
+    ]
+
+
+async def _unattended(db: AsyncSession, deps: RunDeps) -> bool:
     """A routine or a trigger started it: nobody asked just now, so nobody may be reading along."""
-    history = state.get("history", [])
-    return bool(history) and history[-1].get("authorType") == "system"
+    author = select(Message.author_type).join(Run, Run.trigger_message_id == Message.id).where(Run.id == deps.run_id)
+    return await db.scalar(author) == "system"
 
 
 # Fixing
@@ -287,14 +316,14 @@ def _second_verdict(
 ) -> Verdict:
     """After the bot's one chance: what it fixed, what stays, and what nobody looked at again."""
     asked = [finding for finding in earlier if finding.by == "checker"]
-    still_mine = {finding.evidence for finding in mine}
+    still_mine = {finding.key for finding in mine}
     was_mine = [finding for finding in earlier if finding.by == "botdesk"]
-    fixed = [finding for finding in was_mine if finding.evidence not in still_mine]
-    stayed = [finding for finding in was_mine if finding.evidence in still_mine]
-    new = [finding for finding in mine if finding.evidence not in {finding.evidence for finding in was_mine}]
+    fixed = [finding for finding in was_mine if finding.key not in still_mine]
+    stayed = [finding for finding in was_mine if finding.key in still_mine]
+    new = [finding for finding in mine if finding.key not in {finding.key for finding in was_mine}]
     if looked.checker is None:  # nobody could look again: the first look is all there is
         first = CheckerChoice.from_json(before["checker"]) if before.get("checker") else None
-        verdict = Verdict(checker=first, open=new, fixed=fixed, stayed=stayed)
+        verdict = Verdict(checker=first, open=new, fixed=fixed, stayed=stayed, offer=looked.offer)
         return replace(verdict, unsure=asked) if changed else replace(verdict, stayed=[*asked, *stayed])
     fixed = [*(finding for index, finding in enumerate(asked) if index in looked.solved), *fixed]
     unsolved = [finding for index, finding in enumerate(asked) if index not in looked.solved]
@@ -305,13 +334,14 @@ def _second_verdict(
         open=[*fresh, *_not_said_yet(new, fresh)],
         stayed=[*unsolved, *stayed],
         fixed=fixed,
+        offer=looked.offer,
     )
 
 
 def _not_said_yet(mine: list[Finding], theirs: Sequence[Finding]) -> list[Finding]:
     """BotDesk's own findings, without the ones the checker already lists (it was shown them)."""
     said = " ".join(f"{finding.problem} {finding.evidence}" for finding in theirs)
-    return [finding for finding in mine if finding.evidence not in said]
+    return [finding for finding in mine if finding.key.removeprefix("numbers ") not in said]
 
 
 async def _tell(state: RunState, deps: RunDeps, now: str, checker: CheckerChoice | None = None) -> None:

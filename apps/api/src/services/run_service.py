@@ -311,6 +311,8 @@ class RunContext:
     summary: str | None = None
     # Where "today" is for this run (IANA): a routine's own zone for its runs, else the requester's.
     timezone: str | None = None
+    # A person's message started the run: not a webhook, an event, a routine or another bot.
+    asked_by_person: bool = False
 
 
 # A routine's trigger is a system message (people see "Routine: {name}") whose `routine-run` part
@@ -539,6 +541,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 Thread.created_by,
                 trigger.created_at.label("trigger_at"),
                 trigger.id.label("trigger_id"),
+                trigger.author_type.label("trigger_author"),
                 Organization.history_summaries,
                 Thread.summary,
                 Thread.summary_through,
@@ -654,6 +657,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         more_teammates=more,
         summary=summary,
         timezone=row.timezone,
+        asked_by_person=row.trigger_author == "user" and task is None,
     )
 
 

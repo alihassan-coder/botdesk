@@ -36,9 +36,12 @@ class ModelCallFailed(RunError):
 
 class NoModel(RunError):
     """The bot has no model of its own and there's no default for whoever asked. The run fails at once
-    with `code` "no_model", so the web can offer to add a key."""
+    with `code` "no_model", so the web can offer to add a key, or "provider_key_invalid" when there is
+    a key but it can't be read."""
 
-    code = "no_model"
+    def __init__(self, message: str, code: ProblemCode | None = "no_model") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class LimitReached(RunError):

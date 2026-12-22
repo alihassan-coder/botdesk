@@ -11,11 +11,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from src.main import create_app
 from src.model_providers import ModelInfo
-from src.models import Bot, Run
+from src.models import Bot, Message, ProviderCredential, Run
 from src.models.desktop import LocalAgentModel
 from src.services.default_model import Choices, DefaultModel, decide
 from src.services.provider_service import ProviderAccess
@@ -97,11 +97,19 @@ async def test_the_persons_own_key_serves_when_the_organization_has_none() -> No
 
 
 async def test_their_own_plan_is_used_only_when_there_is_no_key_at_all() -> None:
-    assert await _decide(agents=[CLAUDE_CODE]) == DefaultModel(
-        "desktop:claude-code/default", "Claude Code", "your_plan"
-    )
-    with_key = await _decide(own_keys=[_key("openai")], agents=[CLAUDE_CODE])
+    assert await _decide(plans=[CLAUDE_CODE]) == DefaultModel("desktop:claude-code/default", "Claude Code", "your_plan")
+    with_key = await _decide(own_keys=[_key("openai")], plans=[CLAUDE_CODE])
     assert with_key and with_key.id.startswith("openai:")
+
+
+async def test_a_key_that_cant_be_read_never_gives_way_to_a_plan() -> None:
+    assert await _decide(plans=[CLAUDE_CODE], unreadable="Anthropic: its saved key can't be read") is None
+    another = await _decide(keys=[_key("groq")], unreadable="Anthropic: its saved key can't be read")
+    assert another and another.id.startswith("groq:")
+
+
+async def test_a_ready_agent_nobody_chose_is_never_picked_unless_its_on_a_plan() -> None:
+    assert await _decide(agents=[CLAUDE_CODE]) is None
 
 
 async def test_a_chosen_local_agent_serves_only_people_who_have_it() -> None:
@@ -248,6 +256,64 @@ async def test_a_local_agent_as_the_organizations_default_leaves_the_key_to_thos
     assert default and default["id"] == "groq:openai/gpt-oss-120b"
 
 
+async def _call_webhook(world: World) -> Run:
+    """Something outside calls one of the bot's webhooks: the run it starts, for whoever added it."""
+    created = await world.client.post(
+        f"{world.org}/bots/{world.bot_id}/webhooks", json={"name": "Deploys", "instructions": "Say what happened."}
+    )
+    assert created.status_code == 201, created.text
+    path = created.json()["url"].removeprefix("http://localhost:8000")
+    assert (await world.client.post(path, json={"status": "failed"})).status_code == 202
+    await world.app.state.runs.wait_until_idle()
+    async with world.app.state.sessionmaker() as db:
+        run: Run | None = await db.scalar(select(Run).order_by(Run.created_at.desc()).limit(1))
+    assert run is not None
+    return run
+
+
+async def test_a_plan_nobody_chose_never_starts_for_a_webhook(world: World) -> None:
+    await ready_desktop(world.client)
+    run = await _call_webhook(world)
+    assert (run.status, run.error_code) == ("failed", "no_model")
+    assert run.error and "starts your AI plan by itself only for a message you write" in run.error
+
+    chosen = await world.client.patch(world.org, json={"defaultModelId": "desktop:claude-code/default"})
+    assert chosen.status_code == 200, chosen.text
+    assert (await _call_webhook(world)).status == "waiting_desktop"
+
+
+async def test_a_plan_nobody_chose_never_starts_in_a_chat_that_read_outside_text(world: World) -> None:
+    await world.ask()  # nothing connected: it fails, but the chat is there
+    async with world.app.state.sessionmaker() as db:
+        earlier = (await db.scalars(select(Run))).one()
+        reply = Message(
+            org_id=earlier.org_id,
+            thread_id=earlier.thread_id,
+            author_type="bot",
+            author_id=earlier.bot_id,
+            parts=[{"type": "text", "text": "The page says hello"}],
+        )
+        db.add(reply)
+        await db.flush()
+        earlier.tainted, earlier.reply_message_id = True, reply.id
+        await db.commit()
+    await ready_desktop(world.client)
+    run = await world.ask()
+    assert (run.status, run.error_code, run.tainted) == ("failed", "no_model", True)
+
+
+async def test_a_saved_key_that_cant_be_read_is_what_the_run_says(world: World) -> None:
+    await world.connect_groq()
+    await ready_desktop(world.client)
+    async with world.app.state.sessionmaker() as db:
+        await db.execute(update(ProviderCredential).values(encrypted_key="saved-under-another-secret-key"))
+        await db.commit()
+    assert await world.default() is None
+    run = await world.ask()
+    assert (run.status, run.error_code) == ("failed", "provider_key_invalid")
+    assert run.error and run.error.startswith("Groq: its saved key can't be read")
+
+
 async def test_an_agent_that_bills_an_api_key_isnt_spent_without_being_chosen(world: World) -> None:
     _, token = await link(world.client)
     await report(world.client, token, {**agent(), "usesApiKey": True})
@@ -255,6 +321,12 @@ async def test_an_agent_that_bills_an_api_key_isnt_spent_without_being_chosen(wo
     await report(world.client, token, {**agent(), "usesApiKey": True}, agent("codex", name="Codex"))
     default = await world.default()
     assert default and default["id"] == "desktop:codex/default"
+
+    chosen = await world.client.patch(world.org, json={"defaultModelId": "desktop:claude-code/default"})
+    assert chosen.status_code == 200, chosen.text
+    default = await world.default()
+    assert default == {"id": "desktop:claude-code/default", "name": "Claude Code", "source": "organization"}
+    assert (await world.ask()).status == "waiting_desktop"
 
 
 async def test_the_server_doesnt_lend_its_keys_unless_told_to(

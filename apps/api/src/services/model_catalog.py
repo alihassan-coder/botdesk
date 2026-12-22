@@ -25,6 +25,7 @@ from src.core.errors import AppError
 from src.core.url_guard import check_base_url
 from src.model_providers import ModelInfo, ProviderError, adapter_for
 from src.model_providers.preferred import preferred_model
+from src.model_providers.problems import BAD_KEY
 from src.schemas.provider import ModelListOut, ModelOut, PricingOut, ProviderProblem
 from src.services.provider_service import ProviderAccess
 
@@ -108,7 +109,7 @@ class ModelCatalog:
                 self.http, connection.api_key, connection.base_url, model.model
             )
         except ProviderError as error:
-            if error.code in ("provider_key_invalid", "provider_no_credit"):
+            if error.code in BAD_KEY:
                 raise
             log.info("%s's %s didn't answer while a key was tested: %s", connection.name, model.model, error)
         return models
@@ -154,7 +155,7 @@ class ModelCatalog:
                     raise result
                 errors.append(ProviderProblem(provider=connection.provider_id, message=_problem(connection, result)))
             else:
-                models.extend(model_out(connection.provider_id, info) for info in result)
+                models.extend(model_out(connection.provider_id, info) for info in result if not info.needs_credit)
         return ModelListOut(models=models, errors=errors)
 
 

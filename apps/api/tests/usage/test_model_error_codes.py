@@ -58,6 +58,14 @@ def test_what_providers_say_becomes_a_code(status: int, said: str, code: str | N
     assert model_error_code(ProviderSaid(status, said)) == code
 
 
+def test_a_403_keeps_the_providers_own_words_and_a_backup_answers() -> None:
+    disabled = "Generative Language API has not been used in project 123 before or it is disabled."
+    error = ProviderSaid(403, disabled)
+    assert model_error_code(error) is None
+    assert describe_model_error(error) == f"The model couldn't reply: {disabled}"
+    assert provider_unavailable(error)
+
+
 def test_an_error_in_the_middle_of_a_stream_keeps_its_code() -> None:
     """OpenRouter has already answered 200 when it runs out of credit: no status, only the error's code."""
     assert model_error_code(ProviderSaid(None, "Provider returned error", code=402)) == "provider_no_credit"

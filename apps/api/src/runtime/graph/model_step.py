@@ -113,7 +113,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     )
     turns = state.get("turns", [])
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
-    model_id, backup = await _or_default(deps, *_models_now(state, now), first_step=False)
+    model_id, backup = await _or_default(deps, *_models_now(state, now), local_agents="none")
     price = await deps.price_for(model_id)
     remaining_usd = await _check_budget(deps, price, prompt_chars)
     # The reply's id is chosen at the first step, so every streamed piece and the saved message share it.

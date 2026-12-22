@@ -53,15 +53,20 @@ class ModelInfo:
     pricing: Pricing | None = None
     # Whether it reads images. None: nobody says (a custom server's model).
     vision: bool | None = None
+    # The account behind the key has to buy credit first. Not offered or picked, but still listed: its
+    # price also counts for a member whose own account did pay.
+    needs_credit: bool = False
 
 
 class ProviderError(Exception):
     """The provider refused (bad key, no access) or couldn't be reached. The message is safe to show:
-    it never contains the key. `code` says which refusal it was, when that's clear."""
+    it never contains the key. `code` says which refusal it was, when that's clear; `status` is the
+    HTTP status of its answer, when it gave one."""
 
-    def __init__(self, message: str, code: ProblemCode | None = None) -> None:
+    def __init__(self, message: str, code: ProblemCode | None = None, status: int | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.status = status
 
 
 class ProviderAdapter(Protocol):
@@ -177,7 +182,7 @@ async def _answer_to(http: httpx.AsyncClient, request: httpx.Request, api_key: s
         raise ProviderError(f"we couldn't reach it ({type(error).__name__})") from error
     if response.status_code >= 400:
         said = f"{response.status_code}: {scrub(_error_text(response), api_key)}"
-        raise ProviderError(said, problem_code(response.status_code, response.text))
+        raise ProviderError(said, problem_code(response.status_code, response.text), response.status_code)
     try:
         return response.json()
     except ValueError as error:

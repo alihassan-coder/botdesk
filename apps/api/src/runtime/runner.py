@@ -563,8 +563,8 @@ class RunManager:
             memory=self.memory,
             model_for=_once_per_model(lambda model_id: self.model_for(ticket.org_id, model_id, ticket.requester_id)),
             price_for=lambda model_id: self.price_for(ticket.org_id, model_id, ticket.requester_id),
-            default_model=lambda on_their_computer: self.default_model(
-                ticket.org_id, ticket.requester_id, on_their_computer=on_their_computer
+            default_model=lambda local_agents: self.default_model(
+                ticket.org_id, ticket.requester_id, local_agents=local_agents
             ),
             in_background=self.in_background,
             unstoppable=self.unstoppable,

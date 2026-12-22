@@ -152,10 +152,15 @@ async def ready_models(db: AsyncSession, user_id: uuid.UUID) -> list[ReadyModel]
     return list(found.values())
 
 
-async def default_agents(db: AsyncSession, user_id: uuid.UUID) -> list[LocalAgentModel]:
-    """The member's ready local agents, each on its own default model, for when nobody chose a model for
-    a bot (`default_model`). The desktop seen last comes first, as when a turn is handed over. An agent
-    that bills an API key there instead of a plan is left out: that's spent only when it's chosen."""
+@dataclass(frozen=True)
+class ReadyAgent:
+    model: LocalAgentModel  # on its own default model
+    on_a_plan: bool  # False: it bills an API key there, which is spent only when someone chose the agent
+
+
+async def ready_agents(db: AsyncSession, user_id: uuid.UUID) -> list[ReadyAgent]:
+    """The member's ready local agents, each once, for the default model (`default_model`). The desktop
+    seen last comes first, as when a turn is handed over."""
     seen_last = sorted(
         await list_mine(db, user_id),
         key=lambda desktop: (desktop.last_seen_at is not None, desktop.last_seen_at or desktop.created_at),
@@ -167,7 +172,7 @@ async def default_agents(db: AsyncSession, user_id: uuid.UUID) -> list[LocalAgen
         for agent_id in LOCAL_AGENTS:
             if agent_id in reported:
                 on_a_plan.setdefault(agent_id, not reported[agent_id].get("usesApiKey"))
-    return [LocalAgentModel(agent_id, "default") for agent_id, plan in on_a_plan.items() if plan]
+    return [ReadyAgent(LocalAgentModel(agent_id, "default"), plan) for agent_id, plan in on_a_plan.items()]
 
 
 async def has_desktop(db: AsyncSession, user_id: uuid.UUID) -> bool:

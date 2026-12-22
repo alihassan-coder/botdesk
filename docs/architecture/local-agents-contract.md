@@ -277,6 +277,7 @@ The kind becomes a **risk class**:
 Other rules:
 
 - A `fetch` that is allowed marks the run **tainted**.
+- Once the agent has read something on the computer (a step or an allowed question of kind `read`, `search`, `execute` or `other`, in this turn or earlier in the session it continues), a `fetch` counts as tainted and asks ([ADR 0042](../adr/0042-a-local-agent-that-read-the-computer-asks-before-the-web.md)). Its edits don't.
 - Deciding a local approval announces `approval_decided` and settles its tool execution, but **does not resume the run**: the run is waiting for the desktop, not for the approval.
 - The approval expiry cron expires local approvals the same way (the app gets `deny`) and doesn't resume their runs.
 - When a turn ends, its pending approvals become `expired`.

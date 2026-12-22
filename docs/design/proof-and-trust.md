@@ -22,16 +22,17 @@ One muted line at the foot of the reply, which opens in place:
 | Can't be checked | minus, muted | **Message posted.** This app has no way to check it |
 
 - "Confirmed" is only for what BotDesk itself looked up. What a model thinks is "GPT found…" or "GPT found nothing wrong". Never "verified", "guaranteed" or "safe".
-- When the checker is from the same company, the line says "Checked by another Claude model".
+- When the checker is from the same company, the line says "Checked by another Claude model". Until an owner or admin has chosen, the first receipts offer once: "Let GPT (OpenAI) check instead? It would read the request, the answer and what was done." with **Yes** and **No**.
+- For work by a local agent, a finding has a button: "Ask @writer to fix it".
 - Order: not confirmed, fixed, confirmed, can't be checked. Rows with a link open what they talk about.
 
 ## 2. The second opinion, on the approval card
 
 Between the details and the buttons:
 
-- Something looks wrong: an amber box, one sentence that says what was asked and what this does. "Second opinion from GPT: you asked for Thursday, but the email says Friday." **Edit** becomes the main button, not Approve.
-- Nothing found: one muted line, "GPT looked at this and found nothing wrong."
-- Still looking: the same line, "GPT is taking a look…". Buttons work at once; the card never waits and never moves when the answer comes (keep the line's place).
+- Something looks wrong: an amber box, one sentence that says what was asked and what this does. "Second opinion from GPT: you asked for Thursday, but the email says Friday." The buttons stay as they are.
+- Nothing found, or still looking: nothing at all. "Found nothing wrong" would push people towards Yes, and it can be fooled.
+- The warning opens inside the card, below the details, so the buttons move only when there is something to read.
 - Below it, one muted line of record when it helps: "You've approved 7 of these in a row", or "You denied this last time: wrong attachment".
 
 ## 3. The bot's page: "What it does by itself"

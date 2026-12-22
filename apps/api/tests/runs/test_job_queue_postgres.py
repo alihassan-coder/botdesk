@@ -129,6 +129,34 @@ async def test_an_approval_nobody_answers_expires_on_the_timer_and_the_run_carri
     assert [e["event"] for e in events][-2:] == ["message_saved", "run_finished"]
 
 
+async def test_worker_health_says_when_no_worker_is_taking_jobs(empty: None) -> None:
+    """With WORKER_MODE=separate the API answers while no reply can start: only this check shows it."""
+    async with _app(worker_mode="separate") as (app, client):
+
+        async def check() -> tuple[int, str | None]:
+            response = await client.get("/api/v1/health/worker")
+            return response.status_code, response.json().get("code")
+
+        async def heartbeat(seconds_ago: int) -> None:
+            async with _runs(app).sessionmaker() as db:
+                await db.execute(text("DELETE FROM procrastinate_workers"))
+                await db.execute(
+                    text(
+                        "INSERT INTO procrastinate_workers (last_heartbeat)"
+                        " VALUES (now() - make_interval(secs => :ago))"
+                    ),
+                    {"ago": seconds_ago},
+                )
+                await db.commit()
+
+        assert await check() == (503, "worker_stopped")  # none ever started
+        await heartbeat(5)
+        assert await check() == (200, None)
+        await heartbeat(300)  # it died without saying so
+        assert await check() == (503, "worker_stopped")
+        assert (await client.get("/api/v1/health")).status_code == 200  # the API itself is fine
+
+
 async def test_a_separate_worker_runs_the_reply_and_its_events_reach_the_apis_stream(
     empty: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

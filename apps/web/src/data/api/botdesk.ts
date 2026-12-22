@@ -1,5 +1,5 @@
 import type { BrowserInput, ComputerInput, Delivery, TracingInput } from "../types";
-import { apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
+import { ApiError, apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
   type ApiApproval,
@@ -240,6 +240,19 @@ export const approvalApi = {
   /** Owners, admins and whoever saved it: 403 for anyone else, 404 once it's gone. */
   removeRule: (orgId: string, botId: string, ruleId: string) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules/${ruleId}`, { method: "DELETE" }),
+};
+
+export const healthApi = {
+  /** True only when the API says no worker is running, so no reply can start. Throws when it can't tell. */
+  async workerStopped(): Promise<boolean> {
+    try {
+      await apiFetch("/api/v1/health/worker");
+      return false;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "worker_stopped") return true;
+      throw error;
+    }
+  },
 };
 
 export const runApi = {

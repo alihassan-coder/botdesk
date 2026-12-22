@@ -17,6 +17,7 @@ import { DmWelcome } from "./dm-welcome";
 import { FollowOnSend } from "./follow-on-send";
 import { LoadOlderMessages } from "./load-older-messages";
 import { MessageItem } from "./message-item";
+import { PausedNotice } from "./paused-notice";
 import { RunAttentionNotices } from "./run-attention-notice";
 import { RunWaitingNotices } from "./run-waiting-notice";
 
@@ -77,6 +78,7 @@ export function MessageList({ thread }: { thread: Thread }) {
                 )}
               </MessageScrollerItem>
             ))}
+            <PausedNotice threadId={thread.id} />
             <RunWaitingNotices threadId={thread.id} />
             <RunAttentionNotices threadId={thread.id} />
           </MessageScrollerContent>

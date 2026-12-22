@@ -41,7 +41,7 @@ export function UserMenu() {
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <Link href="/settings/profile" onClick={() => isMobile && setOpenMobile(false)}><Settings /> Settings</Link>
+          <Link href="/settings/you" onClick={() => isMobile && setOpenMobile(false)}><Settings /> Settings</Link>
         </DropdownMenuItem>
         {/* AuthGate notices and takes you to the sign-in page. */}
         <DropdownMenuItem onSelect={actions.signOut}>

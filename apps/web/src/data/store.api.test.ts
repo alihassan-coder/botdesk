@@ -53,7 +53,7 @@ describe("auth on the API", () => {
     expect(state().authStatus).toBe("signed-in");
     expect(currentUser()).toMatchObject({ name: "Zara", role: "owner" });
     // An org sent without a ceiling has none; without chat history settings, summaries are on and messages kept.
-    expect(state().org).toEqual({ id: "o1", name: "Zara's team", slug: "zara-team", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null });
+    expect(state().org).toEqual({ id: "o1", name: "Zara's team", slug: "zara-team", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null });
     await vi.waitFor(() => expect(state().users.map((u) => u.name)).toEqual(["Zara", "Omar"]));
     // The cookie is the session; nothing about it is kept in localStorage.
     expect(localStorage.getItem("botdesk.session")).toBeNull();
@@ -333,6 +333,31 @@ describe("your profile on the API", () => {
     routes["PATCH /api/v1/auth/me"] = { status: 200, body: { ...me, user: { ...me.user, name: "Zara K", handle: "zara-k" } } };
     await expect(actions.updateCurrentUser({ name: "Zara K", handle: "zara-k" })).resolves.toEqual({ ok: true });
     expect(currentUser()).toMatchObject({ name: "Zara K", handle: "zara-k", role: "owner" });
+  });
+
+  describe("your time zone", () => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const signInWith = async (timezone?: string | null) => {
+      routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...me, user: { ...me.user, timezone } } };
+      routes["PATCH /api/v1/auth/me"] = { status: 500, body: { detail: "Broken." } };
+      calls.length = 0;
+      await expect(actions.signIn("zara@example.com", "long-enough")).resolves.toEqual({ ok: true });
+    };
+
+    it("is saved when the API doesn't have this browser's, and a failure is quiet", async () => {
+      await signInWith(null);
+      expect(calls).toContain("PATCH /api/v1/auth/me");
+      await signInWith("Antarctica/Troll");
+      expect(calls).toContain("PATCH /api/v1/auth/me");
+      expect(state().authStatus).toBe("signed-in");
+    });
+
+    it("isn't sent again when it's the same, nor to an older API that doesn't know it", async () => {
+      await signInWith(here);
+      expect(calls).not.toContain("PATCH /api/v1/auth/me");
+      await signInWith(undefined);
+      expect(calls).not.toContain("PATCH /api/v1/auth/me");
+    });
   });
 
   it("updateCurrentUser explains a taken handle and changes nothing", async () => {

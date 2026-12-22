@@ -184,7 +184,7 @@ Rules for the turn routes:
   "bot": {"id": "uuid", "name": "Coder", "handle": "coder"},
   "agent": "claude-code",
   "model": "sonnet",
-  "instructions": "You fix bugs…",       // ≤ 20000 chars
+  "instructions": "You fix bugs…",       // ≤ 60000 chars
   "prompt": "…",                         // ≤ 100000 chars, see "The prompt"
   "resumeSessionId": null,               // or the agent session to continue
   "securityLevel": "ask-before-acting",  // the run's effective level
@@ -237,7 +237,7 @@ Rules for the turn routes:
 5. **Waiting limits** (settings, with these defaults):
    - `local_turn_wait_seconds = 300`: a `queued` turn not taken by then becomes `expired`. Its error is "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?"
    - `local_turn_lost_seconds = 120`: a `working` turn with no events call for that long becomes `failed` ("Lost contact with Ali's PC").
-   - `local_turn_max_seconds = 3600`: sent as `maxSeconds`. The app stops the agent at that point.
+   - `local_turn_max_seconds = 3600`: sent as `maxSeconds`. The app stops the agent once it has worked for that long; waiting for an answer or a teammate doesn't count (ADR 0040).
    - A cron task every minute, like `expire_approvals`, applies these limits and resumes the runs.
 6. **Stop.** Stopping a run in `waiting_desktop` cancels its turn at once. The run is cancelled, the app's next `events` call gets `{stop: true}`, and later calls get `409`.
 7. **Recovery.**
@@ -290,7 +290,7 @@ One function builds `prompt`, with a test:
 - With `resumeSessionId`: only the messages after the previous turn's trigger.
 - Then one closing paragraph: "You are @coder, a bot in BotDesk, working in this folder on the member's computer. Answer the last message. Your final message is posted in the chat as your reply."
 
-`instructions` are the bot's instructions as they are.
+`instructions` are the bot's instructions, with what any bot is told around them: see ["The bot's context"](local-agents-tools-contract.md#the-bots-context).
 
 **Sessions.** `resumeSessionId` is the `agent_session_id` of the newest `succeeded` turn with the same thread, bot, agent and desktop, so a chat continues one agent session. A turn that fails to resume because the session is gone retries once without it (desktop side).
 
@@ -302,8 +302,8 @@ What building the server changed or settled (branch `feature/local-agents-server
 - **Text events** from one `events` call that come in a row are sent as one `message_delta`. The reply is cut at 200000 characters.
 - **Stop:** the first `events` call after the turn was cancelled answers `{stop: true}`, and later ones `409`. `finish` on an ended turn answers `204` and changes nothing; on a turn still `queued` it answers `409`.
 - **`next`** offers only queued turns younger than `local_turn_wait_seconds` (older ones are about to expire). Each look locks the run row first, so two calls never take the same turn. A new turn also sends `pg_notify` with the desktop id on the run events channel, which wakes `next` calls waiting in other processes.
-- **Errors and codes.** No desktop (or no requester), and an `expired` turn, fail the run with `error_code` `local_agent_unavailable`. A `failed` turn fails it with the turn's error and no code. The messages are: "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?" (from the setting), "Lost contact with Ali's PC.", "Ali's PC was unlinked.", and "Claude Code stopped without saying why." for a failed finish with no error. A working turn that is still going `local_turn_max_seconds + local_turn_lost_seconds` after it started fails as a safety net: "Claude Code on Ali's PC ran past its 60 minutes limit." A succeeded turn with an empty reply posts "Claude Code finished without a reply."
-- **Permissions.** A denial by the policy says "Not allowed at Read only." A denial by a person says "Denied by Ali.", and an expired one "Nobody answered in time." A local approval expires at the earlier of `approval_expiry_hours` and `local_turn_max_seconds`. Only the desktop's owner (the turn's requester) may decide it, with `403` "Only the member whose computer this runs on can decide it." for anyone else, and `400` "Questions from a local agent can only be approved or denied." for `editedArgs` or `remember`. Its `argsSchema` and `alwaysAllow` are null. The level is the run's effective level read at that moment, the organization's ceiling included.
+- **Errors and codes.** No desktop (or no requester), and an `expired` turn, fail the run with `error_code` `local_agent_unavailable`. A `failed` turn fails it with the turn's error and no code. The messages are: "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?" (from the setting), "Lost contact with Ali's PC.", "Ali's PC was unlinked.", and "Claude Code stopped without saying why." for a failed finish with no error. A turn that has worked for `local_turn_max_seconds + local_turn_lost_seconds` (without the time it waited for a person's answer or a teammate, ADR 0040) fails as a safety net: "Claude Code on Ali's PC ran past its 60 minutes limit." A succeeded turn with an empty reply posts "Claude Code finished without a reply."
+- **Permissions.** A denial by the policy says "Not allowed at Read only." A denial by a person says "Denied by Ali.", and an expired one "Nobody answered in time." A local approval lasts `approval_expiry_hours`, like any other (ADR 0040). Only the desktop's owner (the turn's requester) may decide it, with `403` "Only the member whose computer this runs on can decide it." for anyone else, and `400` "Questions from a local agent can only be approved or denied." for `editedArgs` or `remember`. Its `argsSchema` and `alwaysAllow` are null. The level is the run's effective level read at that moment, the organization's ceiling included.
 - **Sessions.** The previous turn's session is continued only while its trigger message is still in what the run reads. After `/new`, or once it has dropped out of the last 30 messages, the agent starts a fresh session with the whole window.
 - **Prompt labels:** a message with no author (a routine's or a trigger's request) reads `[Someone]`, and one from a removed bot reads `[a bot]`.
 - **The agents report** keeps known agents only, once each, named as BotDesk names them. An agent that isn't ready keeps no models. Model ids that don't match the pattern are dropped, then repeats, then everything past the first 100. A `sessionId` the app couldn't pass back (outside `^[A-Za-z0-9._:-]{1,200}$`) is not kept.
@@ -328,8 +328,11 @@ src/local-agents/
     find-executable.ts PATH + PATHEXT search; login-shell PATH and common install folders on macOS/Linux
     spawn.ts          safe spawn: fixed args, checked values, .cmd/.bat through cmd.exe with quoting, kill the whole tree, timeouts
     json-rpc.ts       newline-delimited JSON-RPC peer (requests, notifications, server→client requests), with or without the "jsonrpc" field
-  permission-mcp.ts   local MCP server on 127.0.0.1 for Claude Code's permission prompt tool
-  runner.ts           the loop: report agents, take turns, stream events, relay permissions, finish
+  mcp-server.ts       the turn's local MCP server on 127.0.0.1: one secret address per endpoint
+  permission-mcp.ts   its endpoint for Claude Code's permission prompt tool
+  bot-tools.ts        its endpoint for the bot's own tools (local-agents-tools-contract.md)
+  turn-waits.ts       whether a turn's agent only waits for a person or a teammate
+  runner.ts           the loop: report agents, take turns, stream events, relay permissions and tool calls, finish
   server-api.ts       typed client for the desktop routes (fetch injected)
   link-store.ts       {desktopId, token, apiOrigin}, encrypted with safeStorage in userData
   settings-store.ts   {folder} in userData
@@ -343,12 +346,13 @@ interface AgentAdapter {
   runTurn(turn: TurnInput, io: TurnIO): Promise<TurnResult>;
 }
 interface TurnIO {
-  emit(event: TurnEvent): void;                         // text | step | status
+  emit(event: TurnEvent): void;                         // text | step | status | plan | session
   askPermission(ask: PermissionAsk): Promise<{ decision: "allow" | "deny"; message?: string }>;
+  tools: TurnTools | null;                              // the bot's own tools, which run on the server
   signal: AbortSignal;                                  // stopped by the server, unlinked, quitting or out of time
 }
-interface TurnInput { turn: LocalTurn; folder: string; env: AgentEnv }
-interface TurnResult { status: "succeeded" | "failed" | "cancelled"; reply: string; error?: string; sessionId?: string; usage?: { inputTokens: number; outputTokens: number } }
+interface TurnInput { turn: LocalTurn; folder: string; env: AgentEnv; version: string | null }
+interface TurnResult { status: "succeeded" | "failed" | "cancelled"; reply: string; error?: string; sessionId?: string; usage?: { inputTokens: number; outputTokens: number }; limit?: { resetsAt: string | null; name: string } }
 ```
 
 ### Detection (per agent, all in parallel, on start, on "Check again" and every 10 minutes while linked)
@@ -395,8 +399,8 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 ```
 
 - The prompt is written to **stdin** as text, then stdin is closed.
-- The child gets `MCP_TOOL_TIMEOUT=<maxSeconds*1000>`, so a long approval doesn't time out.
-- The MCP config is `{"mcpServers":{"botdesk":{"type":"http","url":"http://127.0.0.1:<port>/mcp/<random secret>"}}}`.
+- The child gets `MCP_TOOL_TIMEOUT=<maxSeconds*1000>` and `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`, so a long approval doesn't time out.
+- The MCP config is `{"mcpServers":{"botdesk":{"type":"http","url":"http://127.0.0.1:<port>/mcp/<random secret>","timeout":<maxSeconds*1000>}}}`. The bot's own tools are a second server in it, `botdesk_tools`: see the [tools contract](local-agents-tools-contract.md).
 - The permission tool takes `{tool_name, input, tool_use_id?}`. It returns one text content holding JSON: `{"behavior":"allow","updatedInput":<input>}` or `{"behavior":"deny","message":"…"}`.
 - Map `tool_name` to a kind:
   - `Bash`: execute
@@ -426,18 +430,18 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 **ACP agents:**
 
 - `initialize {protocolVersion: 1, clientCapabilities: {fs: {readTextFile: false, writeTextFile: false}, terminal: false}, clientInfo}`.
-- `session/new {cwd, mcpServers: []}`, or `session/load` with a `resumeSessionId` when `loadSession` is supported.
+- `session/new {cwd, mcpServers}`, or `session/load` with a `resumeSessionId` when `loadSession` is supported. `mcpServers` holds the bot's own tools ([tools contract](local-agents-tools-contract.md)), or nothing.
 - `session/set_config_option {sessionId, configId: <the model option's id>, value}` unless the model is `default`.
 - `session/prompt {sessionId, prompt: [{type: "text", text: <instructions + prompt>}]}`.
 - `session/update` notifications:
   - `agent_message_chunk` becomes `text`.
   - `tool_call` and `tool_call_update` become `step` (title, kind, status).
-  - `plan` becomes `status`.
+  - `plan` becomes `plan`.
 - `session/request_permission`: ask the server with the tool call's kind and title. Then pick the first option of kind `allow_once` on allow, or `reject_once` on deny. Never pick `allow_always`. Answer `{outcome: {outcome: "selected", optionId}}`, or `{outcome: {outcome: "cancelled"}}` when the turn is cancelled.
 - Answer unknown client methods (`fs/*`, `terminal/*`) with JSON-RPC error `-32601`.
 - `session/prompt`'s answer `stopReason` ends the turn. `cancelled` means cancelled; the rest succeed.
 - Cancel with the `session/cancel` notification.
-- OpenCode allows everything by default, so start it with `OPENCODE_CONFIG_CONTENT={"permission":{"edit":"ask","bash":"ask","webfetch":"ask"}}`. Check that variable against OpenCode's docs or source first; if it differs, use a temp config file and the variable OpenCode documents.
+- OpenCode allows everything by default, so start it with `OPENCODE_CONFIG_CONTENT={"permission":{"edit":"ask","bash":"ask","webfetch":"ask","execute":"deny"}}` (`execute` is OpenCode 2's Code Mode, whose programs can fetch from the web without a question). Check that variable against OpenCode's docs or source first; if it differs, use a temp config file and the variable OpenCode documents.
 
 **Safety in the app:**
 
@@ -448,7 +452,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 - `.cmd` and `.bat` launchers run through `cmd.exe /d /s /c` with every argument quoted. Only checked values and paths reach it.
 - Stop kills the whole process tree (`taskkill /T /F` on Windows, the process group elsewhere).
 - Temp files go in a folder per turn under the OS temp folder and are deleted afterwards.
-- At most 2 turns run at once. The app doesn't call `next` while 2 are running.
+- At most 2 turns work at once. The app doesn't call `next` while 2 are working. A turn that only waits for a person or a teammate doesn't count, but there are at most 6 with a process.
 - Events are batched every 250 ms, and adjacent `text` is merged.
 - An empty `events` call goes out every 20 s while working.
 - Network errors back off from 1 s to 30 s with jitter. `401` forgets the link and the state becomes `unlinked`.
@@ -576,7 +580,7 @@ The logos are the trademarks of their owners and are used only to name the tool 
   - Expiry and lost-desktop paths, with and without a backup.
   - Stop gives `{stop: true}` and then `409`.
   - Recovery in `runs_to_pick_up`.
-  - Use the stand-in model for backups.
+  - Use the stand-in model (`STAND_IN_MODEL=true`) for backups.
 - **Desktop** (`tests/local-agents/`):
   - Each adapter against a fake program speaking its protocol (node scripts in `fixtures/`), including permissions and cancel.
   - The runner against a fake server.

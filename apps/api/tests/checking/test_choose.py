@@ -66,7 +66,8 @@ def test_until_someone_says_yes_its_another_model_of_the_same_company(
     worker: str, offers: list[Offer], expected: str
 ) -> None:
     nobody: list[str] = []
-    for allowed in (None, nobody):
+    answers: list[list[str] | None] = [None, nobody]
+    for allowed in answers:
         ready = choose_checkers(worker, offers, allowed).ready
         assert [choice.model_id for choice in ready][:1] == [expected]
         assert all(choice.same_company for choice in ready)

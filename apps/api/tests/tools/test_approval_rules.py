@@ -192,6 +192,24 @@ def test_a_rule_never_covers_a_login_something_that_cant_be_undone_or_spending(t
     assert call.decision == "ask"
 
 
+@pytest.mark.parametrize("tool", ["browser.click", "browser.type", "browser.choose"])
+def test_a_rule_never_covers_what_a_bot_does_on_websites(tool: str) -> None:
+    """A rule names the tool, not the page or the button: always allowing one harmless click would allow
+    "Place order" on any site, also after a hostile page (ADR 0041 §3). Rules saved before cover nothing."""
+    clicks = REGISTRY.get(tool)
+    assert clicks is not None
+    assert approval_rules.offer(clicks, {}) is None
+    with pytest.raises(approval_rules.RuleRefused, match="websites can't be always allowed"):
+        approval_rules.saved_prefix(clicks, {}, None)
+    for tainted in (False, True):
+        assert (
+            approval_rules.matching(
+                [rule(tool)], clicks, {}, risk="write-external", tainted=tainted, connection_id=None
+            )
+            is None
+        )
+
+
 def test_a_tainted_run_still_asks_before_sending_anything_out() -> None:
     send = prepare("demo.send_email", {"to": "x@evil.dev", "subject": "Hi"}, [rule("demo.send_email")], tainted=True)
     # An `open` tool counts as sending something out once its run read outside text (ADR 0004 §5).

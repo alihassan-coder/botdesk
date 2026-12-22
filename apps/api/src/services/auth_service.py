@@ -4,13 +4,15 @@ import uuid
 from datetime import timedelta
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core import security
 from src.core.config import SignUpMode
 from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict, Forbidden, Unauthorized
-from src.core.handles import handle_prefix, make_handle
+from src.core.handles import NAME_TRIES, handle_prefix, make_handle
+from src.core.time_zones import time_zone
 from src.models import PasswordResetToken, Session, User
 from src.services import invitation_service, organization_service
 
@@ -46,19 +48,30 @@ async def sign_up(
     if await db.scalar(select(User.id).where(User.email == email)):
         raise Conflict(EMAIL_TAKEN)
 
-    taken_handles = set(await db.scalars(select(User.handle).where(User.handle.like(handle_prefix(name)))))
-    user = User(
-        name=name,
-        email=email,
-        handle=make_handle(name, taken_handles),
-        password_hash=await security.hash_password_async(password),
-    )
-    db.add(user)
-    await db.flush()
+    user = await _add_user(db, name=name, email=email, password_hash=await security.hash_password_async(password))
     if invitation:
         await invitation_service.join(db, invitation, user)
     else:
         await organization_service.create_personal_org(db, user)
+    return user
+
+
+async def _add_user(db: AsyncSession, *, name: str, email: str, password_hash: str) -> User:
+    """Save the account with a free @handle. Someone signing up at the same moment can take the handle
+    (two people called Maya) or the email (a double click) between our look and our save: look again."""
+    for tries_left in reversed(range(NAME_TRIES)):
+        taken = set(await db.scalars(select(User.handle).where(User.handle.like(handle_prefix(name)))))
+        user = User(name=name, email=email, handle=make_handle(name, taken), password_hash=password_hash)
+        try:
+            async with db.begin_nested():
+                db.add(user)
+                await db.flush()
+            break
+        except IntegrityError as error:
+            if await db.scalar(select(User.id).where(User.email == email)):
+                raise Conflict(EMAIL_TAKEN) from error
+            if not tries_left:
+                raise
     return user
 
 
@@ -100,7 +113,13 @@ async def end_session(db: AsyncSession, token: str) -> None:
     await db.execute(delete(Session).where(Session.token_hash == security.hash_token(token)))
 
 
-async def update_profile(db: AsyncSession, user: User, *, name: str | None, handle: str | None) -> User:
+async def update_profile(
+    db: AsyncSession, user: User, *, name: str | None, handle: str | None, timezone: str | None = None
+) -> User:
+    if timezone is not None:
+        if time_zone(timezone) is None:
+            raise BadRequest(f"Unknown time zone: {timezone}.")
+        user.timezone = timezone
     if handle and handle != user.handle:
         if await db.scalar(select(User.id).where(User.handle == handle)):
             raise Conflict(f"@{handle} is taken. Try another.")

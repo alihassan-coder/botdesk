@@ -22,6 +22,7 @@ from src.model_providers import ProviderError
 from src.models import ProviderCredential
 from src.models.desktop import DESKTOP_PROVIDER, DESKTOP_PROVIDER_NAME
 from src.schemas.provider import (
+    DefaultModelOut,
     ModelListOut,
     ModelOut,
     ProviderKeyIn,
@@ -29,7 +30,7 @@ from src.schemas.provider import (
     ProviderProblem,
     ProviderTestOut,
 )
-from src.services import desktop_service, organization_service, provider_service
+from src.services import default_model, desktop_service, key_check, organization_service, provider_service
 from src.services.model_catalog import ModelCatalog
 
 # What OrgAccess says to someone who isn't a member (so it tells them nothing more).
@@ -74,9 +75,9 @@ async def save_key(
     await db.commit()  # nothing held open while the provider answers
 
     try:
-        models = await catalog.fetch(draft)
+        models = await catalog.check(draft)
     except ProviderError as error:
-        raise BadRequest(f"That key didn't work: {error}") from error
+        raise BadRequest(key_check.why_it_failed(draft, error)) from error
 
     credential = await provider_service.save_credential(
         db, org_id=org_id, user_id=user_id, connection=draft, secrets=secrets, verified_at=utcnow()
@@ -124,9 +125,12 @@ async def _check(
     """None when the saved key works; otherwise what's wrong, ready to show."""
     try:
         connection = provider_service.connection_of(credential, secrets)
-        await catalog.models(org_id, connection, refresh=True)
-    except ProviderError as error:
+    except ProviderError as error:  # the saved key can't be read
         return f"That key didn't work: {error}"
+    try:
+        catalog.remember(org_id, connection, await catalog.check(connection))
+    except ProviderError as error:
+        return key_check.why_it_failed(connection, error)
     except AppError as error:  # e.g. the custom server's address isn't allowed any more
         return error.message
     return None
@@ -157,6 +161,7 @@ async def list_models(
         db, org_id, settings, secrets, member_id=access.user.id
     )
     local = await desktop_service.ready_models(db, access.user.id) if provider in (None, DESKTOP_PROVIDER) else []
+    choices = await default_model.choices_for(db, settings, secrets, org_id, access.user.id)
     await db.commit()
     if provider:
         connections = [c for c in connections if c.provider_id == provider]
@@ -164,6 +169,8 @@ async def list_models(
     result = await catalog.merged(org_id, connections, refresh=refresh)
     result.errors.extend(ProviderProblem(provider=p, message=message) for p, message in unreadable.items())
     result.models.extend(ModelOut(id=ready.model.id, provider=DESKTOP_PROVIDER, name=ready.name) for ready in local)
+    if default := await default_model.pick(org_id, choices, catalog):
+        result.default = DefaultModelOut(id=default.id, name=default.name, source=default.source)
     return result
 
 
@@ -192,9 +199,9 @@ async def save_my_key(
     await db.commit()  # nothing held open while the provider answers
 
     try:
-        models = await catalog.fetch(draft)
+        models = await catalog.check(draft)
     except ProviderError as error:
-        raise BadRequest(f"That key didn't work: {error}") from error
+        raise BadRequest(key_check.why_it_failed(draft, error)) from error
 
     # Still a member? They may have been removed while the provider answered (removing them waits
     # for this transaction now, and takes the key with them).

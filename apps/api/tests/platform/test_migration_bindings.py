@@ -109,3 +109,29 @@ def test_upgrade_gives_every_bot_its_plugins_through_the_51_choice_and_runs_thei
     assert db.execute("SELECT name FROM sqlite_master WHERE name = 'bot_tools'").fetchall() == []
     assert "requester_id" not in [column[1] for column in db.execute("PRAGMA table_info(runs)")]
     db.close()
+
+
+def test_upgrade_switches_the_web_on_for_every_bot_that_has_no_web_binding(tmp_path: Path) -> None:
+    """ADR 0038: bots made before the Web plugin get it too; downgrading takes it away again."""
+    database = tmp_path / "botdesk.db"
+    _alembic(database, "upgrade", "7c3e9a1f5d20")
+    db = sqlite3.connect(database)
+    user = _insert(db, "users", email="ali@acme.dev")
+    org = _insert(db, "organizations")
+    scout = _insert(db, "bots", org_id=org, created_by=user, handle="scout")
+    off = _insert(db, "bots", org_id=org, created_by=user, handle="off")
+    _insert(db, "bot_tools", org_id=org, bot_id=off, plugin_id="web", enabled=0)
+    _insert(db, "bot_tools", org_id=org, bot_id=scout, plugin_id="files", enabled=1)
+    db.commit()
+    db.close()
+
+    def bindings() -> set[tuple[str, str, int]]:
+        db = sqlite3.connect(database)
+        found = set(db.execute("SELECT bot_id, plugin_id, enabled FROM bot_tools"))
+        db.close()
+        return found
+
+    _alembic(database, "upgrade", "c4e8b1d7f36a")
+    assert bindings() == {(scout, "files", 1), (scout, "web", 1), (off, "web", 0)}
+    _alembic(database, "downgrade", "7c3e9a1f5d20")
+    assert bindings() == {(scout, "files", 1)}

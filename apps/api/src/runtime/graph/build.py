@@ -12,6 +12,8 @@
                      (calls left) → prepare_call
                      (none left, tasks handed off) → save_progress → wait_for_tasks → call_model
                      (none left) → call_model
+                     (at the limit) call_model answers with what it has → save_reply → remember →
+                        stopped_at_limit ─(Continue)→ call_model
 
 Tool calls are handled one at a time (ADR 0004 §7), except reads the model asked for together:
 `run_reads` runs those at the same time first (`tool_calls.py`). A step that handed off tasks ends with the
@@ -27,7 +29,7 @@ the desktop ends the turn, like `approval_gate` does for a person.
 from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from src.runtime.graph.check_step import CHECK_NODE, check_answer
@@ -36,6 +38,7 @@ from src.runtime.graph.core_tools import find_tools, read_skill, update_plan
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.desktop_turn import desktop_turn
 from src.runtime.graph.handoffs import hand_off, save_progress, wait_for_tasks
+from src.runtime.graph.limit_stop import stopped_at_limit
 from src.runtime.graph.model_step import call_model
 from src.runtime.graph.reply import remember, save_reply
 from src.runtime.graph.routing import (
@@ -48,6 +51,7 @@ from src.runtime.graph.routing import (
     after_reads,
     after_recall,
     after_recheck,
+    after_remember,
 )
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_calls import approval_gate, execute_tool, finish_call, prepare_call, recheck_call, run_reads
@@ -74,6 +78,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("update_plan", update_plan)  # visible plans
     graph.add_node("run_reads", run_reads)  # reads asked for together run at the same time
     graph.add_node("desktop_turn", desktop_turn)  # local agents (ADR 0033)
+    graph.add_node("stopped_at_limit", stopped_at_limit)  # answered at its limit: waits for Continue
     graph.add_node(CHECK_NODE, check_answer)  # another AI looks at the work (ADR 0041)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
@@ -94,5 +99,6 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_conditional_edges("run_reads", after_reads)
     graph.add_conditional_edges(CHECK_NODE, after_check)
     graph.add_edge("save_reply", "remember")
-    graph.add_edge("remember", END)
+    graph.add_conditional_edges("remember", after_remember)
+    graph.add_edge("stopped_at_limit", "call_model")
     return graph.compile(checkpointer=checkpointer)

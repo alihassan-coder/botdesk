@@ -12,6 +12,7 @@ import { useThreadLoad, useThreadMessages } from "@/data/store";
 import type { Thread } from "@/data/types";
 import { FreshStartDivider, isFreshStart } from "@/features/messages/fresh-start-divider";
 import { startsADay } from "@/lib/days";
+import { hasMovedOn } from "@/lib/reply-problem";
 import { DayDivider, FloatingDay } from "./day-divider";
 import { DmWelcome } from "./dm-welcome";
 import { FollowOnSend } from "./follow-on-send";
@@ -74,7 +75,12 @@ export function MessageList({ thread }: { thread: Thread }) {
                 {isFreshStart(message) ? (
                   <FreshStartDivider thread={thread} />
                 ) : (
-                  <MessageItem message={message} isGroup={thread.kind === "group"} dmBotId={thread.botId} />
+                  <MessageItem
+                    message={message}
+                    isGroup={thread.kind === "group"}
+                    dmBotId={thread.botId}
+                    movedOn={message.status === "error" && hasMovedOn(messages, index)}
+                  />
                 )}
               </MessageScrollerItem>
             ))}

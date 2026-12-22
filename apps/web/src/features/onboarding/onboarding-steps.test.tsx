@@ -4,6 +4,7 @@ import { getStoreSnapshot } from "@/data/store";
 import { readOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
 import { renderUI } from "@/test/render";
+import { claudeCode, codex, unlinkedComputer, useFakeDesktopApp } from "@/test/desktop-app";
 import { apiOrg, apiScout, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { BotStep } from "./bot-step";
 import { GmailStep } from "./gmail-step";
@@ -14,8 +15,12 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: 
 
 /* A brand-new organization on the API: Zara owns it, and it has no bots or chats yet. */
 const notConnected = { connected: false, source: null, keyHint: null, status: null, lastVerifiedAt: null, baseUrl: null };
-const openai = { id: "openai", kind: "openai", name: "OpenAI", hint: "GPT models.", ...notConnected };
+const openai = { id: "openai", kind: "openai", name: "OpenAI", hint: "GPT models.", keysPage: "platform.openai.com/api-keys", ...notConnected };
 const connectedOpenai = { ...openai, connected: true, source: "org", keyHint: "abcd", status: "ok", lastVerifiedAt: "2026-11-17T10:00:00Z" };
+/** Zara's computer, as `/desktops` sends it. */
+const apiDesktop = {
+  id: "dk1", name: "ALI-PC", platform: "win32", appVersion: "0.2.0", online: true, lastSeenAt: "2026-12-22T10:00:00Z", createdAt: "2026-12-22T09:00:00Z", agents: [],
+};
 const gmail = { id: "gmail", name: "Gmail", version: "0.1.0", description: "Your mail.", authType: "oauth2", setup: "ready", accessLevels: ["read", "full"], defaultAccess: "full", tools: [] };
 const chief = { ...apiScout, id: "b2", name: "Chief", handle: "chief", role: "Chief of staff" };
 const chiefDm = { id: "t2", kind: "dm", title: "Chief", botId: "b2", participants: [{ type: "user", id: "u1" }, { type: "bot", id: "b2" }], lastMessageAt: "2026-11-17T10:00:00Z", lastMessagePreview: "" };
@@ -71,44 +76,109 @@ describe("Step 1: name your organization", () => {
   });
 });
 
-describe("Step 2: add an AI key", () => {
-  it("adds a key with the Models & keys dialog, then Continue unlocks", async () => {
+/** The API's model list: `ready` is what a bot without a model of its own uses today. */
+const modelList = (ready: { id: string; name: string; source: string } | null) => ({ status: 200, body: { models: [], errors: [], default: ready } });
+
+describe("Step 2: connect an AI with an API key", () => {
+  it("adds a key with the Models & keys dialog, says what bots answer with, then Continue unlocks", async () => {
     api.routes["PUT /api/v1/orgs/o1/providers/openai"] = { status: 200, body: connectedOpenai };
     await signInOnApi();
     const onNext = vi.fn();
     const { user } = renderUI(<KeyStep onNext={onNext} />);
 
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /Paste an API key/ }));
+    expect(screen.getByText(/Google Gemini and Groq have a free tier/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add key for OpenAI" }));
-    await user.type(screen.getByLabelText("API key"), "sk-proj-1234567890abcd");
-    // After saving, the store reloads the catalogue, which now has the key.
+    expect(screen.getByRole("link", { name: "platform.openai.com/api-keys" })).toHaveAttribute("href", "https://platform.openai.com/api-keys");
+    await user.type(screen.getByLabelText("API key"), "test-openai-key-not-real-1234");
+    // After saving, the store reads the catalogue again, which now has the key.
     api.routes["GET /api/v1/orgs/o1/providers"] = { status: 200, body: [connectedOpenai] };
+    api.routes["GET /api/v1/orgs/o1/models"] = modelList({ id: "openai:gpt-6.2-sol", name: "GPT-6.2 Sol", source: "picked" });
     await user.click(screen.getByRole("button", { name: "Check and save" }));
 
     const providers = screen.getByRole("list", { name: "Providers" });
     expect(await within(providers).findByText("Connected")).toBeInTheDocument();
+    expect(await screen.findByText("Ready. Your bots answer with GPT-6.2 Sol.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(onNext).toHaveBeenCalled();
-  });
+  }, 15_000);
 
-  it("shows why a key didn't work, in the dialog", async () => {
-    api.routes["PUT /api/v1/orgs/o1/providers/openai"] = { status: 400, body: { detail: "OpenAI says this key is not valid." } };
+  it("shows why a key didn't work, in the dialog, and stays locked", async () => {
+    const reason = "That key didn't work: OpenAI doesn't accept it. Copy the whole key again.";
+    api.routes["PUT /api/v1/orgs/o1/providers/openai"] = { status: 400, body: { detail: reason } };
     await signInOnApi();
     const { user } = renderUI(<KeyStep onNext={vi.fn()} />);
 
+    await user.click(screen.getByRole("radio", { name: /Paste an API key/ }));
     await user.click(screen.getByRole("button", { name: "Add key for OpenAI" }));
-    await user.type(screen.getByLabelText("API key"), "sk-wrong");
+    await user.type(screen.getByLabelText("API key"), "test-wrong");
     await user.click(screen.getByRole("button", { name: "Check and save" }));
-    expect(await screen.findByText("OpenAI says this key is not valid.")).toBeInTheDocument();
-  });
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+  }, 15_000);
 
-  it("can be skipped: bots use a stand-in reply", async () => {
+  it("can be skipped, and the next step says that bots can't answer yet", async () => {
     await signInOnApi();
     const onNext = vi.fn();
-    const { user } = renderUI(<KeyStep onNext={onNext} />);
-    await user.click(screen.getByRole("button", { name: "Skip — bots will use a stand-in reply" }));
+    const { user, unmount } = renderUI(<KeyStep onNext={onNext} />);
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(onNext).toHaveBeenCalled();
+    unmount();
+
+    renderUI(<BotStep onNext={vi.fn()} onHired={vi.fn()} onLeave={vi.fn()} />);
+    expect(await screen.findByText(/Your bot can't answer until you connect an AI/)).toBeInTheDocument();
   });
+});
+
+describe("Step 2: connect an AI with a plan you have", () => {
+  const app = useFakeDesktopApp();
+  const yourPlan = { id: "desktop:claude-code/default", name: "Claude Code", source: "your_plan" };
+
+  it("in a browser, offers both ways equally and points to the desktop app", async () => {
+    await signInOnApi();
+    const { user } = renderUI(<KeyStep onNext={vi.fn()} />);
+    const ways = screen.getByRole("radiogroup", { name: "Where the AI comes from" });
+    expect(within(ways).getAllByRole("radio").map((way) => way.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+
+    await user.click(within(ways).getByRole("radio", { name: /Use a plan you already have/ }));
+    expect(screen.getByRole("link", { name: "Get the desktop app" })).toHaveAttribute("href", "/downloads");
+    expect(screen.getByRole("link", { name: "OpenCode" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  });
+
+  it("in the desktop app, links this computer in place, and Continue unlocks once the API knows its tool", async () => {
+    app.install();
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [] } };
+    api.routes["POST /api/v1/desktops"] = { status: 201, body: { desktop: apiDesktop, token: "bdd_test-not-real" } };
+    await signInOnApi();
+    const { user } = renderUI(<KeyStep onNext={vi.fn()} />);
+
+    await user.click(await screen.findByRole("button", { name: "Use this computer" }));
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [apiDesktop] } };
+    api.routes["GET /api/v1/orgs/o1/models"] = modelList(yourPlan);
+    expect(await screen.findByText(/Ready\. Your bots answer you with Claude Code/, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.queryByLabelText("Your bots use")).not.toBeInTheDocument(); // one tool: nothing to pick
+  }, 15_000);
+
+  it("with more than one tool ready, picking one makes it the organization's default", async () => {
+    const codexReady = { ...codex, status: "ready" as const, models: [{ id: "default", name: "Default" }] };
+    app.install({ state: { ...unlinkedComputer, linked: true, desktopId: apiDesktop.id, connection: "online", agents: [claudeCode, codexReady] } });
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [apiDesktop] } };
+    api.routes["GET /api/v1/orgs/o1/models"] = modelList(yourPlan);
+    api.routes["PATCH /api/v1/orgs/o1"] = { status: 200, body: { ...apiOrg, defaultModelId: "desktop:codex/default" } };
+    await signInOnApi();
+    const { user } = renderUI(<KeyStep onNext={vi.fn()} />);
+
+    const pick = await screen.findByRole("combobox", { name: "Your bots use" });
+    expect(pick).toHaveTextContent("Claude Code");
+    api.routes["GET /api/v1/orgs/o1/models"] = modelList({ id: "desktop:codex/default", name: "Codex", source: "organization" });
+    await user.click(pick);
+    await user.click(screen.getByRole("option", { name: "Codex" }));
+
+    expect(await screen.findByText(/Your bots answer you with Codex/)).toBeInTheDocument();
+    expect(api.sent.find((r) => r.key === "PATCH /api/v1/orgs/o1")?.body).toEqual({ defaultModelId: "desktop:codex/default" });
+  }, 15_000);
 });
 
 describe("Step 3: hire your first bot", () => {

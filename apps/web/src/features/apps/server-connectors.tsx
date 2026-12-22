@@ -1,26 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { ConnectorLogo } from "@/components/connector-logo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { actions, useAccountConnections, useAuthStatus, useOrg, useServerConnectors } from "@/data/store";
+import { actions, useAccountConnections, useServerConnectors } from "@/data/store";
 import type { AccountConnection, ServerConnector } from "@/data/types";
+import { splitConnectors } from "@/lib/connections";
 import { AccountConnectDialog } from "./account-connect-dialog";
 import { ServerConnectorCard } from "./server-connector-card";
 import { YourConnections } from "./your-connections";
 
 /**
- * API only: your connected accounts, then the server's connectors (its plugins). Built-in ones
- * need nothing; the rest connect an account by signing in (OAuth) or with an API key.
+ * API only: your connected accounts, then the server's connectors (its plugins). `part`: the ones that
+ * work the moment you sign in, with what's connected and what's built in; or the rest, for More apps.
+ * The screen loads them.
  */
-export function ServerConnectors() {
+export function ServerConnectors({ part }: { part: "works" | "more" }) {
   const connectors = useServerConnectors();
   const accounts = useAccountConnections();
-  const signedIn = useAuthStatus() === "signed-in";
-  const orgId = useOrg().id;
   const [connecting, setConnecting] = useState<ServerConnector | null>(null);
-
-  useEffect(() => {
-    if (signedIn) void actions.loadConnections();
-  }, [signedIn, orgId]);
 
   // Revoked accounts stay on the server for the audit log; people don't need to see them.
   const live = useMemo(() => accounts.items.filter((a) => a.status !== "revoked"), [accounts.items]);
@@ -29,6 +26,19 @@ export function ServerConnectors() {
     for (const a of live) map.set(a.connectorId, [...(map.get(a.connectorId) ?? []), a]);
     return map;
   }, [live]);
+
+  const split = splitConnectors(connectors.items, live);
+  const cards = (items: ServerConnector[]) => (
+    <div className="grid gap-3 md:grid-cols-2">
+      {items.map((c) => (
+        <ServerConnectorCard key={c.id} connector={c} accounts={byConnector.get(c.id) ?? []} onConnect={() => setConnecting(c)} />
+      ))}
+    </div>
+  );
+  const dialog = <AccountConnectDialog connector={connecting} onClose={() => setConnecting(null)} />;
+
+  // The dialog stays whatever is left here: connecting an app moves its card up to the ones that work.
+  if (part === "more") return <>{split.more.length > 0 && cards(split.more)}{dialog}</>;
 
   if (connectors.status === "loading" && connectors.items.length === 0) return <Skeleton className="h-24 rounded-2xl" />;
   if (connectors.status === "error") {
@@ -42,20 +52,33 @@ export function ServerConnectors() {
 
   return (
     <>
-      <YourConnections accounts={live} connectors={connectors.items} />
-      <section aria-label="Apps">
-        <h3 className="mb-3 text-sm font-semibold">Apps</h3>
-        {connectors.items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">This server has no plugins switched on.</p>
-        ) : (
-          <div className="grid gap-3 md:grid-cols-2">
-            {connectors.items.map((c) => (
-              <ServerConnectorCard key={c.id} connector={c} accounts={byConnector.get(c.id) ?? []} onConnect={() => setConnecting(c)} />
-            ))}
-          </div>
-        )}
-      </section>
-      <AccountConnectDialog connector={connecting} onClose={() => setConnecting(null)} />
+      {live.length > 0 && <YourConnections accounts={live} connectors={connectors.items} />}
+      {split.works.length > 0 && (
+        <section aria-label="Works right away">
+          <h3 className="text-sm font-semibold">Works right away</h3>
+          <p className="mt-1 mb-3 text-sm text-muted-foreground">Sign in with your account, then pick which bots may use it.</p>
+          {cards(split.works)}
+        </section>
+      )}
+      {split.builtIn.length > 0 && <BuiltInTools connectors={split.builtIn} />}
+      {dialog}
     </>
+  );
+}
+
+/** What bots have without connecting anything: a line each, since there's nothing to do here. */
+function BuiltInTools({ connectors }: { connectors: ServerConnector[] }) {
+  return (
+    <section aria-label="Built in">
+      <h3 className="mb-3 text-sm font-semibold">Built in, nothing to connect</h3>
+      <ul className="flex flex-col gap-2.5 text-sm">
+        {connectors.map((c) => (
+          <li key={c.id} className="flex items-start gap-3">
+            <ConnectorLogo connectorId={c.id} name={c.name} size="sm" decorative />
+            <p className="min-w-0 text-pretty"><span className="font-medium">{c.name}</span> <span className="text-muted-foreground">{c.description}</span></p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

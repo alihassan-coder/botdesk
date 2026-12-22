@@ -1,7 +1,7 @@
 """Anthropic, through its own API (not an OpenAI-compatible one), so Claude keeps its native features.
 
 Models: `GET https://api.anthropic.com/v1/models` with `x-api-key` and `anthropic-version`.
-Newest first; each has `display_name` and `max_input_tokens` (the context window).
+Newest first; each has `display_name`, `max_input_tokens` (the context window) and `capabilities`.
 Deprecated and retired models are left out, since they're closed to new bots.
 """
 
@@ -11,9 +11,11 @@ import httpx
 from langchain_core.language_models import BaseChatModel
 from pydantic import SecretStr
 
-from src.model_providers.base import ModelInfo, get_json
+from src.model_providers.base import HELLO, HELLO_MAX_TOKENS, ModelInfo, get_json, post_json
+from src.model_providers.vision import takes_images
 
 API_URL = "https://api.anthropic.com/v1/models"
+MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2023-06-01"
 
 # Automatic prompt caching (https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
@@ -28,11 +30,17 @@ def _model_info(raw: dict[str, Any]) -> ModelInfo | None:
     if raw.get("lifecycle", "active") != "active" or not raw.get("id"):
         return None
     context = raw.get("max_input_tokens")
+    images = (raw.get("capabilities") or {}).get("image_input") or {}
     return ModelInfo(
         model=str(raw["id"]),
         name=str(raw.get("display_name") or raw["id"]),
         context_window=context if isinstance(context, int) and context > 0 else None,
+        vision=bool(images["supported"]) if "supported" in images else takes_images("anthropic", str(raw["id"])),
     )
+
+
+def _headers(api_key: str) -> dict[str, str]:
+    return {"x-api-key": api_key, "anthropic-version": API_VERSION}
 
 
 class AnthropicAdapter:
@@ -41,11 +49,15 @@ class AnthropicAdapter:
             http,
             API_URL,
             api_key=api_key,
-            headers={"x-api-key": api_key, "anthropic-version": API_VERSION},
+            headers=_headers(api_key),
             params={"limit": "1000"},
         )
         rows = body.get("data", []) if isinstance(body, dict) else []
         return [info for raw in rows if isinstance(raw, dict) and (info := _model_info(raw))]
+
+    async def say_hello(self, http: httpx.AsyncClient, api_key: str, base_url: str | None, model: str) -> None:
+        body = {"model": model, "max_tokens": HELLO_MAX_TOKENS, "messages": HELLO}
+        await post_json(http, MESSAGES_URL, body, api_key=api_key, headers=_headers(api_key))
 
     def chat_model(
         self, model: str, api_key: str, base_url: str | None, *, transport: httpx.AsyncBaseTransport | None = None

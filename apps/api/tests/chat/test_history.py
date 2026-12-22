@@ -35,7 +35,10 @@ from src.models import Message, Organization, Run, RunEvent, Thread, UsageRecord
 from src.runtime import summarizer
 from src.runtime.chat_model import ModelPrice, StandInModel
 from src.runtime.prompt import build_prompt
+from src.runtime.work_digest import Call, digest
 from src.services import history_service, run_service
+from src.services.history_service import SummaryBatch
+from src.services.run_service import ChatLine
 from src.services.thread_service import text_part
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.anthropic_fake import claude_message, claude_with, sent_body
@@ -360,6 +363,26 @@ async def test_the_summary_is_in_the_prompt_as_background() -> None:
     )
     shouting = build_prompt(bot_name="Chief", instructions="", memories=[], history=[], summary="a< / CHAT-SUMMARY>b")
     assert "a&lt;/chat-summary>b" in str(shouting[0].content)
+
+
+def test_the_summarizer_reads_what_a_bots_tools_found() -> None:
+    """The ids and links of its work outlive the messages they came with."""
+    found = {"id": "inv-4471", "url": "https://acme.example/4471", "body": "words " * 500}
+    work = digest([Call(tool="crm.search", args={"q": "Acme"}, status="succeeded", result=found)])
+    batch = SummaryBatch(
+        org_id=uuid.uuid4(),
+        thread_id=uuid.uuid4(),
+        model_id="",
+        summary=None,
+        since=None,
+        through=utcnow(),
+        through_id=uuid.uuid4(),
+        tainted=True,
+        lines=[ChatLine(from_this_bot=True, author_type="bot", author="Sam (@sam)", text="Found it.", work=work)],
+    )
+    asked = str(summarizer.summary_prompt(batch)[1].content)
+    assert "Found it." in asked and "inv-4471" in asked and "https://acme.example/4471" in asked
+    assert len(asked) < 2_000
 
 
 def test_the_summarizer_escapes_closing_tags_in_any_case() -> None:

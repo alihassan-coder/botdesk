@@ -37,6 +37,15 @@ def test_the_time_limit_stops_a_run_with_a_clear_message() -> None:
     assert message == "This run reached its time limit of 1 minute."
 
 
+def test_the_end_of_the_time_is_kept_for_the_last_answer() -> None:
+    """A tenth of it, at most a minute, so the answer isn't cut off by the hard stop."""
+    a_quarter, a_minute = RunLimits(max_steps=25, max_seconds=900), RunLimits(max_steps=25, max_seconds=60)
+    assert limit_reached(a_quarter, steps_used=0, elapsed_seconds=839.0) is None
+    assert limit_reached(a_quarter, steps_used=0, elapsed_seconds=841.0) is not None
+    assert limit_reached(a_minute, steps_used=0, elapsed_seconds=53.0) is None
+    assert limit_reached(a_minute, steps_used=0, elapsed_seconds=55.0) is not None
+
+
 def test_tokens_wait_until_enough_time_has_passed() -> None:
     batcher = TokenBatcher(max_wait=0.05, max_chars=100)
     assert batcher.add("Hel", now=0.00) is None

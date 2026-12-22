@@ -31,22 +31,25 @@ import { parseSlashCommand } from "@/lib/slash-commands";
 import { HOP_LIMIT, chainStoppedText, routeMessage, type BotReply, type ChatBots } from "@/lib/mention-routing";
 import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-level";
-import { rememberOAuthReturn } from "@/lib/connections";
+import { accountFor, rememberOAuthReturn } from "@/lib/connections";
+import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
-import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
-import { ApiError, apiBaseUrl } from "./api/client";
+import { isLocalModel, LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
-import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
+import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
+import { formatBytes } from "@/lib/format";
+import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, upsertApproval, withActiveRuns, withPreview, withUnansweredRuns, withWaitingApprovals } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
+import * as mockTrust from "./mock/trust";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
-  Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
@@ -103,6 +106,12 @@ export const isDemoMode = () => isDemo(state);
 const NO_TRACING: Tracing = { region: "us", project: "botdesk", enabled: false, hideContents: false };
 const VOICE_NEEDS_AN_ACCOUNT = "Voice works with an account: it uses your organization's OpenAI or Groq key.";
 
+/** The away report as last loaded: a failed refresh keeps the one in front of you. */
+export interface AwayLoad {
+  status: "loading" | "ready" | "error";
+  report?: AwayReport;
+}
+
 interface State {
   /** The current organization: everything below belongs to it. */
   org: typeof mock.org;
@@ -133,8 +142,12 @@ interface State {
   approvals: Approval[];
   /** API only: how far back the Approvals page has paged, by bot filter ("all" or a bot's id). */
   approvalHistory: Record<string, ApprovalHistory>;
-  /** Each bot's approval rules ("Always allow", ADR 0026), by bot id, once asked for. */
-  approvalRules: Record<string, ApprovalRuleList>;
+  /** "While you were away" on Home: what your bots did since you were last here. */
+  away: AwayLoad;
+  /** The same report as a daily email. Null until loaded. */
+  dailyEmail: DailyEmail | null;
+  /** Each bot's record: what it does by itself and what it asks for (ADR 0041), by bot id, once asked for. */
+  botTrust: Record<string, BotTrustLoad>;
   connectors: typeof mock.connectors;
   /** API only: the plugins the server loaded (Connect apps). The demo has none. */
   plugins: PluginList;
@@ -157,6 +170,8 @@ interface State {
   myKeys: ModelProvider[] | null;
   /** Connected providers whose model list couldn't be fetched last time. */
   modelProblems: ModelListProblem[];
+  /** What a bot without a model of its own uses today, for you; null = nothing. The demo works it out (`demoDefaultModel`). */
+  defaultModel: DefaultModel | null;
   /** API only: true while providers and models are on their way. */
   modelsLoading: boolean;
   /** MOCK: every memory of every bot. On the API, memories are loaded per bot into `memoryLists`. */
@@ -224,7 +239,10 @@ function seed(): State {
     taskChanges: {},
     approvals: mock.approvals,
     approvalHistory: {},
-    approvalRules: {},
+    away: { status: "ready", report: mock.awayReport },
+    // MOCK: nothing sends email without a server.
+    dailyEmail: { available: false, minute: null },
+    botTrust: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
     connections: mock.connections,
@@ -240,6 +258,7 @@ function seed(): State {
     // MOCK: every built-in provider of the demo, none with a key of yours yet.
     myKeys: notConnected(mock.modelProviders.filter((p) => p.kind !== "custom")),
     modelProblems: [],
+    defaultModel: null,
     modelsLoading: false,
     memories: mock.memories,
     memoryLists: {},
@@ -275,7 +294,7 @@ function apiSeed(): State {
   const blankUser: User = { id: "", name: "", email: "", handle: "", role: "member", presence: "online" };
   return {
     ...seed(),
-    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null },
+    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null },
     orgs: [],
     users: [blankUser],
     currentUserId: "",
@@ -286,7 +305,9 @@ function apiSeed(): State {
     messages: [],
     approvals: [],
     approvalHistory: {},
-    approvalRules: {},
+    away: { status: "loading" },
+    dailyEmail: null,
+    botTrust: {},
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -457,13 +478,30 @@ function rememberedOrgId() {
   }
 }
 
-/** Signed in on the API: you, in the organization you used last here (else your first). */
+/** The organization a link opens (`/home?org=…` in the daily email), also when you sign in on the way there. */
+function orgInAddress() {
+  const params = new URLSearchParams(location.search);
+  return params.get("org") ?? new URLSearchParams(params.get("next")?.split("?")[1]).get("org");
+}
+
+/** Signed in on the API: you, in the organization the link is about, or the one you used last here (else your first). */
 function startApiSession(me: ApiMe) {
   const orgs = me.organizations.map(toMembership);
-  const org = orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
+  const org = orgs.find((o) => o.id === orgInAddress()) ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   const user = toUser(me.user, org?.role ?? "member");
   set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
   if (org) enterOrg(org);
+  keepTimeZone(me);
+}
+
+/**
+ * Tells the API your browser's time zone when it changed (a new account, a trip), so your bots know what
+ * "today" and "tomorrow" mean where you are. Quietly: if it can't be saved, the next visit tries again.
+ */
+function keepTimeZone({ user }: ApiMe) {
+  const timezone = browserTimeZone();
+  if (user.timezone === undefined || user.timezone === timezone) return; // undefined: an older API
+  authApi.updateProfile({ timezone }).catch(() => {});
 }
 
 /**
@@ -488,11 +526,14 @@ function enterOrg(org: Membership) {
     taskChanges: {},
     approvals: [],
     approvalHistory: {},
-    approvalRules: {},
+    botTrust: {},
     models: [],
     modelProviders: [],
     myKeys: null,
+    away: { status: "loading" },
+    dailyEmail: null,
     modelProblems: [],
+    defaultModel: null,
     modelsLoading: true,
     routines: [],
     routinesLoading: true,
@@ -893,6 +934,25 @@ const orgActions = {
     return { ok: true };
   },
 
+  /**
+   * The model of bots without one of their own (ADR 0046); null lets BotDesk pick. Owners and admins;
+   * the API refuses members. What it means today is read again.
+   */
+  async setDefaultModel(modelId: string | null): Promise<ActionResult> {
+    const orgId = state.org.id;
+    let saved = modelId;
+    if (!isDemoMode()) {
+      try {
+        saved = toOrg(await orgApi.update(orgId, { defaultModelId: modelId })).defaultModelId;
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => withOrgChange(st, orgId, { defaultModelId: saved }));
+    if (!isDemoMode()) await reloadModelCatalog(orgId);
+    return { ok: true };
+  },
+
   /** A new organization you own, which then becomes the current one. Needs an account (not the demo). */
   async createOrg(name: string): Promise<ActionResult> {
     if (isDemoMode()) return { ok: false, error: "Creating organizations needs an account. Sign up to make your own." };
@@ -1084,6 +1144,8 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
   if (event.kind === "run_finished" || event.kind === "run_failed") scheduleUsageRefresh(orgId);
   // Someone asked or decided: the sidebar count may be behind on other chats too.
   if (event.kind === "approval_requested" || event.kind === "approval_decided") void approvalActions.refreshPendingApprovals({ force: true });
+  // Heard live only: opening the chat brought its approvals as they are now.
+  if (event.kind === "trust_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void trustChanged(orgId, event.data);
 }
 
 /* ---------- Unread counts ----------
@@ -1185,7 +1247,11 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
         threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
-      return withRunStatus({ ...loaded, ...(active ? withActiveRuns(withCards, threadId, active.runs, active.lastEventId) : withCards) });
+      if (!active) return withRunStatus({ ...loaded, ...withCards });
+      const withRuns = withActiveRuns(withCards, threadId, active.runs, active.lastEventId);
+      // A page that isn't full is the whole chat, so any notice fits in it.
+      const since = page.length === PAGE_SIZE ? page[0].createdAt : undefined;
+      return withRunStatus({ ...loaded, ...withUnansweredRuns(withRuns, threadId, active.unanswered ?? [], since) });
     });
     shownFromCache.delete(threadId);
     cacheMessages(orgId, threadId);
@@ -1462,6 +1528,26 @@ const chatActions = {
     return { ok: true };
   },
 
+  /**
+   * Try again, on a reply that failed or was stopped: the bot answers the same message. On the API its run
+   * goes on from its last saved step (or starts over), and the message isn't sent twice. When the chat has
+   * moved on, or in the demo, the message is sent again. A message of yours that wasn't sent is sent now.
+   */
+  async tryAgain(message: Message): Promise<ActionResult> {
+    const mine = message.author.type === "user";
+    const runId = message.stoppedRunId;
+    if (mine || isDemoMode() || !runId) return askAgain(message);
+    const orgId = state.org.id;
+    try {
+      const run = await runApi.retry(orgId, runId);
+      set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...retryReply(st, message, run.id) }) : st));
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "send_instead") return askAgain(message);
+      return failure(error);
+    }
+  },
+
   /** Whether the server has no worker running, so replies can't start. False when it can't tell. API only. */
   async areBotsPaused(): Promise<boolean> {
     if (isDemoMode()) return false;
@@ -1616,6 +1702,23 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
   }
 }
 
+/** Sends the message a reply was answering once more (or your own that wasn't sent), in place of what failed. */
+function askAgain(failed: Message): ActionResult {
+  const chat = state.messages.filter((m) => m.threadId === failed.threadId);
+  const asked = failed.author.type === "user" ? failed : chat.slice(0, chat.findIndex((m) => m.id === failed.id)).findLast((m) => m.author.type === "user");
+  const text = asked?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n") ?? "";
+  const files = asked?.parts.flatMap((p) => (p.type === "file" ? [toAttachment(p)] : [])) ?? [];
+  if (!text && files.length === 0) return { ok: false, error: "The message it was answering isn't here any more. Send it again." };
+  set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== failed.id) }));
+  actions.sendMessage(failed.threadId, text, files);
+  return { ok: true };
+}
+
+/** A file in a sent message, as something to attach again (sending needs only its id and what the chat shows). */
+const toAttachment = ({ fileId, botId, path, contentType, sizeBytes }: FilePart): BotFile => ({
+  id: fileId, botId, path, folder: "", contentType, sizeBytes, available: true, createdAt: now(), updatedAt: now(), url: "",
+});
+
 /** What you send: the text (if any), then each attached file, the way the API saves it. */
 function messageParts(text: string, attachments: BotFile[]): MessagePart[] {
   const command = parseSlashCommand(text, state.slashCommands);
@@ -1637,20 +1740,22 @@ const approvalActions = {
   /**
    * Approve or deny. Approving with `editedArgs` runs the action with your changes ("edited").
    * If someone else decided first (409), the card is refreshed to show what happened.
+   * `note`, with a denial: what was wrong, which the bot reads and the next card remembers.
    */
   async decideApproval(
-    approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, remember?: RememberRule,
+    approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, remember?: RememberRule, note?: string,
   ): Promise<DecideResult> {
     if (isDemoMode()) {
-      decideMockApproval(approvalId, decision, editedArgs);
+      decideMockApproval(approvalId, decision, editedArgs, note);
       return { ok: true };
     }
     const orgId = state.org.id;
     try {
-      const decided = await approvalApi.decide(orgId, approvalId, { decision, ...(editedArgs ? { editedArgs } : {}), ...(remember ? { remember } : {}) });
+      const decided = await approvalApi.decide(orgId, approvalId, {
+        decision, ...(editedArgs ? { editedArgs } : {}), ...(remember ? { remember } : {}), ...(note ? { note } : {}),
+      });
       putApprovals(orgId, [toApproval(decided)]);
-      // Saved with an Always allow: a bot's list that's showing picks the new rule up.
-      if (remember && state.approvalRules[decided.botId]) void approvalActions.loadApprovalRules(decided.botId);
+      if (state.botTrust[decided.botId]) void approvalActions.loadBotTrust(decided.botId); // its record just changed
       return { ok: true };
     } catch (error) {
       const { error: message } = failure(error);
@@ -1703,38 +1808,55 @@ const approvalActions = {
     return loadOnce(`approvals:${orgId}`, 2_000, () => fetchPendingApprovals(orgId));
   },
 
-  /** A bot's approval rules ("Always allow", ADR 0026), for its details. The demo has none. */
-  async loadApprovalRules(botId: string): Promise<ActionResult> {
+  /** A bot's record (ADR 0041), for its details: what it does by itself, what it's earning, what it asks you. */
+  async loadBotTrust(botId: string): Promise<ActionResult> {
     const orgId = state.org.id;
-    const before = state.approvalRules[botId];
-    setApprovalRules(orgId, botId, { loading: !before, items: before?.items ?? [] });
     if (isDemoMode()) {
-      setApprovalRules(orgId, botId, { loading: false, items: before?.items ?? [] });
+      setBotTrust(orgId, botId, { loading: false, record: demoTrust(botId) });
       return { ok: true };
     }
+    setBotTrust(orgId, botId, { loading: true, record: state.botTrust[botId]?.record });
     try {
-      const rules = await approvalApi.rules(orgId, botId);
-      setApprovalRules(orgId, botId, { loading: false, items: rules.map(toApprovalRule) });
+      setBotTrust(orgId, botId, { loading: false, record: toBotTrust(await approvalApi.trust(orgId, botId)) });
       return { ok: true };
     } catch (error) {
       const result = failure(error);
-      setApprovalRules(orgId, botId, { loading: false, items: before?.items ?? [], error: result.error });
+      setBotTrust(orgId, botId, { loading: false, record: state.botTrust[botId]?.record, error: result.error });
       return result;
     }
   },
 
   /**
-   * Remove a rule: the bot asks again from its next step. Owners, admins and whoever saved it may;
-   * one someone else removed first is gone here too.
+   * Answer what a bot asks ("yes" saves an approval rule), give back what it lost ("yes"), or let go of
+   * a "never" ("not-yet"). Someone may have answered first, or one of these was denied meanwhile: then it
+   * says so, and the card and the bot's record show what's true now.
+   */
+  async answerPromotion(botId: string, promotionId: string, answer: PromotionAnswer): Promise<ActionResult> {
+    const orgId = state.org.id;
+    if (isDemoMode()) {
+      answerMockPromotion(botId, promotionId, answer);
+      return { ok: true };
+    }
+    const card = state.approvals.find((a) => a.promotion?.id === promotionId);
+    try {
+      setBotTrust(orgId, botId, { loading: false, record: toBotTrust(await approvalApi.answerPromotion(orgId, botId, promotionId, answer)) });
+    } catch (error) {
+      void trustChanged(orgId, { botId, approvalId: card?.id ?? null });
+      return failure(error);
+    }
+    if (card) await refetchApproval(orgId, card.id);
+    return { ok: true };
+  },
+
+  /**
+   * Have the bot ask again: its approval rule goes, from its next step. Owners, admins and whoever saved
+   * it may; one someone else removed first is gone here too.
    */
   async removeApprovalRule(botId: string, ruleId: string): Promise<ActionResult> {
     const orgId = state.org.id;
-    const drop = () => {
-      const list = state.approvalRules[botId];
-      if (list) setApprovalRules(orgId, botId, { ...list, items: list.items.filter((r) => r.id !== ruleId) });
-    };
     if (isDemoMode()) {
-      drop();
+      const record = demoTrust(botId);
+      setBotTrust(orgId, botId, { loading: false, record: { ...record, ...mockTrust.afterAskAgain(record, botId, ruleId, demoMe(), now()) } });
       return { ok: true };
     }
     try {
@@ -1742,14 +1864,117 @@ const approvalActions = {
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) return failure(error);
     }
-    drop();
+    await approvalActions.loadBotTrust(botId);
     return { ok: true };
   },
 };
 
-/** Puts a bot's approval rules in place, unless you switched org meanwhile. */
-function setApprovalRules(orgId: string, botId: string, list: ApprovalRuleList) {
-  set((st) => (st.org.id === orgId ? { ...st, approvalRules: { ...st.approvalRules, [botId]: list } } : st));
+/* ---------- While you were away ----------
+ * Home's report of what your bots did since you were last here. The API works it out from the
+ * records of their runs; this only shows it, and says when you've seen it.
+ */
+const awayActions = {
+  /** Load the report. Asked for again when you come back to the tab; `force` after something it lists changed. */
+  loadAway({ force = false }: { force?: boolean } = {}): Promise<void> {
+    if (isDemoMode() || state.authStatus !== "signed-in" || !state.org.id) return Promise.resolve();
+    const orgId = state.org.id;
+    if (force) forgetLoad(`away:${orgId}`);
+    return loadOnce(`away:${orgId}`, 30_000, async () => {
+      const loaded = await awayApi.report(orgId).catch(() => null);
+      if (state.org.id !== orgId) return;
+      if (!loaded) return set((st) => ({ ...st, away: { ...st.away, status: "error" } }));
+      putApprovals(orgId, loaded.approvals.map(toApproval));
+      set((st) => ({ ...st, away: { status: "ready", report: toAwayReport(loaded) }, dailyEmail: loaded.dailyEmail }));
+    });
+  },
+
+  /**
+   * You've seen the report: the next one starts where this one was made. It stays for this visit (a
+   * reload shows it again), unless you put it away (`done`). A failure is only told when you did that:
+   * otherwise the report just shows again next time.
+   */
+  async markAwaySeen({ done = false }: { done?: boolean } = {}): Promise<ActionResult> {
+    const report = state.away.report;
+    if (!report) return { ok: true };
+    const orgId = state.org.id;
+    if (!isDemoMode()) {
+      try {
+        await awayApi.seen(orgId, report.until, done);
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    if (done) {
+      const counts = { done: 0, answered: 0, failed: 0 };
+      set((st) =>
+        st.org.id === orgId && st.away.report === report
+          ? { ...st, away: { ...st.away, report: { ...report, since: report.until, firstVisit: false, more: false, counts, done: [], failed: [] } } }
+          : st,
+      );
+      forgetLoad(`away:${orgId}`);
+    }
+    return { ok: true };
+  },
+
+  /** Whether this server can email you the report, and when it goes out. The demo sends nothing. */
+  async loadDailyEmail(): Promise<ActionResult> {
+    if (isDemoMode() || !state.org.id) return { ok: true };
+    const orgId = state.org.id;
+    try {
+      setDailyEmail(orgId, await awayApi.email(orgId));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Switch your daily email on (`minute` of the day in UTC) or off (null). */
+  async saveDailyEmail(minute: number | null): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: "The demo doesn't send email. Sign up to get yours." };
+    const orgId = state.org.id;
+    try {
+      setDailyEmail(orgId, await awayApi.setEmail(orgId, minute));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** The link in the daily email: stops it, signed in or not. */
+  stopDailyEmail: (token: string): Promise<ActionResult> => openEmailLink(() => awayApi.unsubscribe(token)),
+
+  /** The link that shows your address is yours, signed in or not: your daily email may go there. */
+  confirmDailyEmail: (token: string): Promise<ActionResult> => openEmailLink(() => awayApi.confirmEmail(token)),
+};
+
+async function openEmailLink(open: () => Promise<void>): Promise<ActionResult> {
+  if (apiBaseUrl() === "") return { ok: false, error: "This link works once botdesk is connected to its API." };
+  try {
+    await open();
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function setDailyEmail(orgId: string, dailyEmail: DailyEmail) {
+  set((st) => (st.org.id === orgId ? { ...st, dailyEmail } : st));
+}
+
+/** Puts a bot's record in place, unless you switched org meanwhile. */
+function setBotTrust(orgId: string, botId: string, load: BotTrustLoad) {
+  set((st) => (st.org.id === orgId ? { ...st, botTrust: { ...st.botTrust, [botId]: load } } : st));
+}
+
+/** `trust_updated`: the card it's about may ask you something now, and a record that's showing changed. */
+async function trustChanged(orgId: string, { botId, approvalId }: { botId: string; approvalId: string | null }) {
+  if (state.botTrust[botId]) void approvalActions.loadBotTrust(botId);
+  if (approvalId) await refetchApproval(orgId, approvalId);
+}
+
+async function refetchApproval(orgId: string, approvalId: string) {
+  const latest = await approvalApi.get(orgId, approvalId).catch(() => null);
+  if (latest) putApprovals(orgId, [toApproval(latest)]);
 }
 
 /** The Approvals page's history comes this many at a time. */
@@ -1795,8 +2020,40 @@ function putApprovals(orgId: string, approvals: Approval[]) {
   set((st) => (st.org.id === orgId ? { ...st, approvals: approvals.reduce(upsertApproval, st.approvals) } : st));
 }
 
+/** MOCK: a demo bot's record: where it stands (what you answered since, or how it starts), and what was decided. */
+function demoTrust(botId: string): BotTrust {
+  const bot = state.bots.find((b) => b.id === botId);
+  const level = strictestLevel(bot?.securityLevel ?? "ask-before-acting", state.org.maxSecurityLevel);
+  const start = mockTrust.trust[botId] ?? mockTrust.NEW;
+  const { question, kinds } = state.botTrust[botId]?.record ?? start;
+  const decided = state.approvals.filter((a) => a.botId === botId && a.status !== "pending");
+  return {
+    ...(question ? { question } : {}), kinds, level,
+    limits: level === "read-only" || level === "full-access" ? [] : ["spend", "destructive", "credential", "websites", "outside"],
+    counts: decided.reduce((counts, a) => (a.status === "pending" ? counts : { ...counts, [a.status]: counts[a.status] + 1 }), start.counts),
+    latest: [...decided.flatMap(toLatest), ...start.latest].slice(0, 3),
+  };
+}
+
+function toLatest({ id, threadId, title, summary, status, note, decidedBy, decidedAt }: Approval): LatestDecision[] {
+  if (status === "pending") return [];
+  const who = state.users.find((u) => u.id === decidedBy);
+  return [{ approvalId: id, threadId, title, summary, status, ...(note ? { note } : {}), ...(who ? { by: { id: who.id, name: who.name } } : {}), ...(decidedAt ? { decidedAt } : {}) }];
+}
+
+const demoMe = () => ({ id: state.currentUserId, name: state.users.find((u) => u.id === state.currentUserId)?.name ?? "You" });
+
+/** MOCK: your answer, on the bot's record and on the card it was asked under. */
+function answerMockPromotion(botId: string, promotionId: string, answer: PromotionAnswer) {
+  const before = demoTrust(botId);
+  const { record, promotion } = mockTrust.afterAnswer(before, promotionId, answer, demoMe(), now());
+  if (!promotion) return;
+  setBotTrust(state.org.id, botId, { loading: false, record: { ...before, ...record } });
+  set((st) => ({ ...st, approvals: st.approvals.map((a) => (a.promotion?.id === promotionId ? { ...a, promotion } : a)) }));
+}
+
 /** MOCK: decide at once; the bot's status follows, and it confirms in the chat. */
-function decideMockApproval(approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>) {
+function decideMockApproval(approvalId: string, decision: "approve" | "deny", editedArgs?: Record<string, unknown>, note?: string) {
   const before = state.approvals.find((a) => a.id === approvalId);
   if (!before || before.status !== "pending") return;
   const edited = decision === "approve" && editedArgs !== undefined && JSON.stringify(editedArgs) !== JSON.stringify(before.args);
@@ -1810,6 +2067,7 @@ function decideMockApproval(approvalId: string, decision: "approve" | "deny", ed
             ...a, status, decidedBy: st.currentUserId, decidedAt,
             ...(decision === "approve" ? { finalArgs: editedArgs ?? a.args ?? null } : {}),
             ...(edited ? { preview: previewFromArgs(editedArgs) } : {}),
+            ...(note ? { note } : {}),
           }
         : a,
     ),
@@ -1875,6 +2133,7 @@ async function fetchModelCatalog(orgId: string, refresh: boolean) {
       // Local agents' provider (ADR 0033) has no key to manage: its models are grouped by the lists themselves.
       modelProviders: providers?.filter((p) => p.id !== LOCAL_PROVIDER).map(toModelProvider) ?? st.modelProviders,
       models: list?.models.map(toModel) ?? st.models,
+      defaultModel: list ? (list.default ?? null) : st.defaultModel,
       modelProblems: list ? list.errors : [{ provider: "", message: "Couldn't load the models. Try again in a moment." }],
       modelsLoading: false,
     };
@@ -1885,6 +2144,8 @@ function withProvider(providers: ModelProvider[], saved: ModelProvider) {
   return providers.some((p) => p.id === saved.id) ? providers.map((p) => (p.id === saved.id ? saved : p)) : [...providers, saved];
 }
 
+/** MOCK: why a key that starts with "bad" is refused, as the API says it. */
+const BAD_KEY = "That key didn't work: the provider doesn't accept it. Copy the whole key again, or make a new one.";
 const keyHintOf = (key: string) => (key.length >= 12 ? key.slice(-4) : undefined);
 const CUSTOM_HINT = "Any OpenAI-compatible server: Ollama, LM Studio, vLLM.";
 /** MOCK: what a newly connected provider offers in the demo. */
@@ -1895,7 +2156,7 @@ const MOCK_NEW_MODELS: Record<string, Model[]> = {
 /** MOCK: "checks" the key, then connects the provider (or adds a custom server). */
 function saveMockKey(providerId: string, { apiKey, baseUrl, label, noKey }: ProviderKeyInput): ActionResult {
   const key = apiKey.trim();
-  if (key.startsWith("bad")) return { ok: false, error: "That key didn't work: 401: Incorrect API key provided." };
+  if (key.startsWith("bad")) return { ok: false, error: BAD_KEY };
   const existing = state.modelProviders.find((p) => p.id === providerId);
   const isNewCustom = providerId === "custom";
   if (!existing && !isNewCustom) return { ok: false, error: "We don't support that provider." };
@@ -1999,7 +2260,7 @@ const modelActions = {
     let saved: ModelProvider;
     if (isDemoMode()) {
       const key = apiKey.trim();
-      if (key.startsWith("bad")) return { ok: false, error: "That key didn't work: 401: Incorrect API key provided." };
+      if (key.startsWith("bad")) return { ok: false, error: BAD_KEY };
       const provider = state.myKeys?.find((p) => p.id === providerId);
       if (!provider) return { ok: false, error: "We don't support that provider." };
       const hint = keyHintOf(key);
@@ -2050,6 +2311,22 @@ const modelActions = {
     return { ok: true };
   },
 };
+
+/** MOCK: the chosen default, else the first model of the first connected provider, as the API would pick. */
+function demoDefaultModel(st: State): DefaultModel | null {
+  const chosen = st.models.find((m) => m.id === st.org.defaultModelId);
+  if (chosen) return demoDefault(chosen, "organization");
+  const picked = st.modelProviders.filter((p) => p.connected).flatMap((p) => st.models.filter((m) => m.provider === p.id))[0];
+  return picked ? demoDefault(picked, "picked") : null;
+}
+
+/** One object per answer: a store hook has to get the same one back while nothing changed. */
+const demoDefaults = new Map<string, DefaultModel>();
+function demoDefault({ id, name }: Model, source: DefaultModel["source"]): DefaultModel {
+  const key = `${source} ${id}`;
+  if (!demoDefaults.has(key)) demoDefaults.set(key, { id, name, source });
+  return demoDefaults.get(key)!;
+}
 
 /** Providers as they look without a key: no hint, no source, no check. (Hoisted: the demo's seed uses it.) */
 function notConnected(providers: ModelProvider[]): ModelProvider[] {
@@ -2450,6 +2727,7 @@ const usageActions = {
 /** What you fill in to choose storage. An empty secret keeps the saved one (storage that is already S3, or already Cloudinary). */
 export type StorageInput =
   | { provider: "local" }
+  | { provider: "database" }
   | { provider: "s3"; s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey: string } }
   | { provider: "cloudinary"; cloudinary: { cloudName: string; apiKey: string; apiSecret: string } };
 
@@ -2523,9 +2801,11 @@ function saveMockFile(botId: string | undefined, file: File, path: string, keepB
 /** MOCK: "checks" the bucket like the API would, then switches to it (or back to Local). */
 function saveMockStorage(input: StorageInput): ActionResult {
   const current = state.storage.current;
-  if (input.provider === "local") {
-    if (current && !current.localAvailable) return { ok: false, error: "This server doesn't keep files itself." };
-    set((st) => ({ ...st, storage: { status: "ready", current: { provider: "local", localAvailable: current?.localAvailable ?? true } } }));
+  if (input.provider === "local" || input.provider === "database") {
+    // The server's own storage: Local, or built into its database where it has no disk.
+    const localAvailable = current?.localAvailable ?? true;
+    const provider = localAvailable ? "local" : "database";
+    set((st) => ({ ...st, storage: { status: "ready", current: { provider, localAvailable, ...(current?.builtIn ? { builtIn: current.builtIn } : {}) } } }));
     return { ok: true };
   }
   if (input.provider === "cloudinary") {
@@ -2551,6 +2831,16 @@ function saveMockStorage(input: StorageInput): ActionResult {
   return { ok: true };
 }
 
+/** Why the built-in storage would refuse this file, said before it's sent: a host in front of the API can drop a big upload without a reason. */
+async function tooBigForBuiltIn(file: File): Promise<string> {
+  if (file.size <= 1024 * 1024) return "";
+  if (!state.storage.current) await fileActions.loadStorage();
+  const { current } = state.storage;
+  const max = current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
+  if (!max || file.size <= max) return "";
+  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one.`;
+}
+
 const fileActions = {
   /** Where the org keeps files. The demo's is in its seed. */
   async loadStorage(): Promise<void> {
@@ -2567,7 +2857,7 @@ const fileActions = {
   async saveStorage(input: StorageInput): Promise<ActionResult> {
     if (isDemoMode()) return saveMockStorage(input);
     const orgId = state.org.id;
-    const body = input.provider === "local" ? input : input.provider === "cloudinary" ? {
+    const body = input.provider === "local" || input.provider === "database" ? input : input.provider === "cloudinary" ? {
       provider: input.provider,
       cloudinary: {
         cloudName: input.cloudinary.cloudName.trim(), apiKey: input.cloudinary.apiKey.trim(),
@@ -2635,6 +2925,8 @@ const fileActions = {
       // The demo's lists are all there is, so one never opened yet starts here.
       if (!state.fileLists[folder]) setFileList(folder, { status: "ready", items: [] });
     } else {
+      const tooBig = await tooBigForBuiltIn(file);
+      if (tooBig) return { ok: false, error: tooBig };
       const orgId = state.org.id;
       try {
         const uploaded = await fileApi.upload(orgId, file, botId, path, keepBoth);
@@ -3063,6 +3355,12 @@ const routineActions = {
     }
   },
 
+  /** Fetch the list again: runs start and end elsewhere, and only open chats hear about it. */
+  refreshRoutines(): Promise<void> {
+    if (isDemoMode() || !state.org.id) return Promise.resolve();
+    return loadRoutines(state.org.id);
+  },
+
   /** Run it once now, without moving its schedule. On the API the run happens in its creator's DM. */
   async runRoutineNow(routineId: string): Promise<ActionResult> {
     if (isDemoMode()) {
@@ -3467,6 +3765,7 @@ export const actions = {
   ...orgActions,
   ...chatActions,
   ...approvalActions,
+  ...awayActions,
   ...modelActions,
   ...usageActions,
   ...fileActions,
@@ -3649,20 +3948,33 @@ export const actions = {
    * Hire a ready-made bot from the marketplace and open its DM. On the API, the API makes it from
    * its own catalogue: the template's instructions and Tools, the instance's default model, and the
    * template's security level or the org's default, whichever is stricter. The demo does the same.
+   * So it can start at once, it gets the account you already connected for its app, or a local agent
+   * that's ready on your computer, and a good first message waits in its chat's message box.
    */
   async createBotFromTemplate(templateId: string): Promise<ActionResult & { threadId?: string }> {
     const t = state.templates.items.find((x) => x.id === templateId);
     if (!t) return { ok: false, error: "That bot isn't in the marketplace any more." };
+    const localModel = t.needsLocalAgent ? state.models.find((m) => isLocalModel(m.id))?.id : undefined;
     if (isDemoMode()) {
-      return actions.createBot({
+      const made = await actions.createBot({
         name: t.name, role: t.role, description: t.description, avatarColor: t.avatarColor, instructions: t.instructions,
-        modelId: "m_claude", securityLevel: strictestLevel(t.securityLevel, state.org.defaultSecurityLevel), computerMode: "own",
+        modelId: localModel ?? "m_claude", securityLevel: strictestLevel(t.securityLevel, state.org.defaultSecurityLevel), computerMode: "own",
         monthlyBudgetUsd: HIRED_BUDGET_USD,
       });
+      if (made.threadId) saveDraft(made.threadId, t.firstMessage);
+      return made;
     }
     const orgId = state.org.id;
     try {
-      return await openNewBot(orgId, toBot(await templateApi.hire(orgId, t.id)));
+      const bot = toBot(await templateApi.hire(orgId, t.id));
+      const opened = await openNewBot(orgId, bot);
+      if (opened.threadId) saveDraft(opened.threadId, t.firstMessage);
+      // The bot is hired either way: what couldn't be set here is asked for where it's needed.
+      await Promise.all([
+        ...t.plugins.map((pluginId) => workThroughMyAccount(bot.id, pluginId)),
+        ...(localModel ? [actions.editBot(bot.id, { modelId: localModel })] : []),
+      ]);
+      return opened;
     } catch (error) {
       return failure(error);
     }
@@ -3815,13 +4127,13 @@ export const actions = {
   },
 
   /** Connect an account with an API key. The key is sent once and never kept here. */
-  async connectApiKey(connectorId: string, owner: ConnectionOwner, accountLabel: string, apiKey: string): Promise<ActionResult> {
+  async connectApiKey(connectorId: string, owner: ConnectionOwner, accountLabel: string, apiKey: string): Promise<ActionResult & { account?: AccountConnection }> {
     if (isDemoMode()) return { ok: false, error: "Connecting with a key works once botdesk is connected to its API." };
     const orgId = state.org.id;
     try {
       const saved = toAccountConnection(await connectionApi.connectApiKey(orgId, { connectorId, ...ownerFields(owner), accountLabel, apiKey }));
       set((st) => (st.org.id !== orgId ? st : { ...st, accounts: { ...st.accounts, items: [...st.accounts.items.filter((c) => c.id !== saved.id), saved] } }));
-      return { ok: true };
+      return { ok: true, account: saved };
     } catch (error) {
       return failure(error);
     }
@@ -3957,6 +4269,17 @@ export const actions = {
     if (accounts) set((st) => ({ ...st, accounts: { status: "ready", items: accounts.map(toAccountConnection) } }));
   },
 
+  /** Every bot's Tools at once, to ask which of them may use an app. One that doesn't load is left out. */
+  async loadToolsOfBots(): Promise<void> {
+    const botIds = state.bots.map((b) => b.id);
+    if (isDemoMode()) return void (await Promise.all(botIds.map((id) => actions.loadBotTools(id))));
+    const orgId = state.org.id;
+    const loaded = await Promise.all(botIds.map((id) => connectionApi.botTools(orgId, id).catch(() => null)));
+    if (state.org.id !== orgId) return;
+    const tools = Object.fromEntries(loaded.flatMap((t, i) => (t ? [[botIds[i], { status: "ready" as const, plugins: t.plugins }]] : [])));
+    set((st) => ({ ...st, botTools: { ...st.botTools, ...tools } }));
+  },
+
   /** Turn plugins on or off for a bot, or change the account one works through. */
   async setBotTools(botId: string, changes: BotToolChange[]): Promise<ActionResult> {
     if (isDemoMode()) {
@@ -4052,6 +4375,13 @@ async function openNewBot(orgId: string, bot: Bot): Promise<ActionResult & { thr
   } catch {
     return { ok: false, error: `${bot.name} is on your team, but their chat didn't open. Reload the page to try again.` };
   }
+}
+
+/** Gives a new bot the account you already connected for one of its apps, so it can start at once. */
+async function workThroughMyAccount(botId: string, pluginId: string): Promise<void> {
+  if (state.accounts.status !== "ready") await actions.loadConnections();
+  const account = accountFor(state.accounts.items, pluginId, botId, state.currentUserId);
+  if (account) await actions.setBotTools(botId, [{ pluginId, enabled: true, connectionId: account.id }]);
 }
 
 /* ---------- Mock timers ---------- */
@@ -4498,9 +4828,16 @@ export const useChatActivity = (threadId: string) =>
 export const useThreadMessages = (threadId: string) =>
   useStore(useCallback((s: State) => s.messages.filter((m) => m.threadId === threadId), [threadId]));
 
+/** Whether the chat has gone on after this message. */
+export const useChatMovedOn = ({ id, threadId }: Pick<Message, "id" | "threadId">) =>
+  useStore(useCallback((s: State) => {
+    const index = s.messages.findIndex((m) => m.id === id);
+    return index !== -1 && s.messages.some((m, i) => i > index && m.threadId === threadId);
+  }, [id, threadId]));
+
 export const useApproval = (id: string) => useStore(useCallback((s: State) => s.approvals.find((a) => a.id === id), [id]));
-/** A bot's approval rules ("Always allow"); undefined until `loadApprovalRules` asks for them. */
-export const useApprovalRules = (botId: string) => useStore(useCallback((s: State) => s.approvalRules[botId], [botId]));
+/** A bot's record (ADR 0041); undefined until `loadBotTrust` asks for it. */
+export const useBotTrust = (botId: string) => useStore(useCallback((s: State) => s.botTrust[botId], [botId]));
 
 export type { ActiveRun };
 
@@ -4534,6 +4871,11 @@ export const useWaitedOnBots = (run: ActiveRun) => {
     ),
   );
 };
+
+/** "While you were away" on Home (`actions.loadAway`). */
+export const useAway = () => useStore(useCallback((s: State) => s.away, []));
+/** Your daily email; null until the report or `actions.loadDailyEmail` brought it. */
+export const useDailyEmail = () => useStore(useCallback((s: State) => s.dailyEmail, []));
 
 export const usePendingApprovalCount = () => useStore(useCallback((s: State) => selectPendingApprovals(s).length, []));
 
@@ -4624,6 +4966,8 @@ export const useModels = () => useStore(useCallback((s: State) => s.models, []))
 export const useModelProviders = () => useStore(useCallback((s: State) => s.modelProviders, []));
 /** My keys in the current org; null until loaded (`actions.loadMyKeys`). */
 export const useMyKeys = () => useStore(useCallback((s: State) => s.myKeys, []));
+/** What a bot without a model of its own uses today, when you ask it; null when there's nothing to use. */
+export const useDefaultModel = () => useStore(useCallback((s: State) => (isDemoMode() ? demoDefaultModel(s) : s.defaultModel), []));
 /** Connected providers whose models couldn't be listed just now. */
 export const useModelProblems = () => useStore(useCallback((s: State) => s.modelProblems, []));
 /** API only: true while providers and models are on their way. */
@@ -4665,6 +5009,8 @@ function guessedCallbackUrl(): string {
 /** Accounts connected to connectors that you may see (yours, the bots', the organization's). */
 export const useAccountConnections = () => useStore(useCallback((s: State) => s.accounts, []));
 /** A bot's Tools tab, as last loaded with `actions.loadBotTools`; undefined until then. */
+/** Every bot's Tools that are loaded, by bot id. */
+export const useAllBotTools = () => useStore(useCallback((s: State) => s.botTools, []));
 export const useBotTools = (botId: string) => useStore(useCallback((s: State) => s.botTools[botId], [botId]));
 
 /** Every approval, waiting ones first, then newest first. */

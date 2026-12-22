@@ -5,6 +5,7 @@ from pydantic import Field
 
 from src.models.bot import SecurityLevel
 from src.models.organization import Role
+from src.schemas.bot import MODEL_ID_MAX, MODEL_ID_PATTERN
 from src.schemas.common import ApiModel
 
 # "Delete messages older than" (ADR 0019), in days. None = never.
@@ -29,6 +30,9 @@ class OrgOut(ApiModel):
     # days are deleted every night (None = kept forever).
     history_summaries: bool = True
     history_retention_days: RetentionDays | None = None
+    # The model its bots use when they have none of their own. None = BotDesk picks one from what's
+    # connected; `GET /models` says which it is today (`default`).
+    default_model_id: str | None = None
 
 
 class OrgCreate(ApiModel):
@@ -47,6 +51,8 @@ class OrgUpdate(ApiModel):
     history_summaries: bool | None = None
     # Send null to keep messages forever; leave it out to keep the setting as it is.
     history_retention_days: RetentionDays | None = None
+    # Send null (or "") to let BotDesk pick; leave it out to keep the setting as it is.
+    default_model_id: str | None = Field(default=None, max_length=MODEL_ID_MAX, pattern=MODEL_ID_PATTERN)
 
 
 class MemberRoleUpdate(ApiModel):

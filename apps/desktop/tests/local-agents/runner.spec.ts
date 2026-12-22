@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { AgentAdapter, TurnInput, TurnIO, TurnResult } from "../../src/local-agents/agents/adapter";
 import { createClaudeCodeAdapter } from "../../src/local-agents/agents/claude-code";
-import { Runner, type RunnerOptions } from "../../src/local-agents/runner";
+import { awakeTimeout, Runner, type RunnerOptions } from "../../src/local-agents/runner";
 import { createDesktopApi } from "../../src/local-agents/server-api";
 import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
 import { FakeDesktopServer, TOKEN } from "./fake-server";
@@ -56,9 +56,9 @@ function startRunner(adapter: AgentAdapter, extra: Partial<RunnerOptions> = {}):
     folderFor: async () => folder.dir,
     onChange: () => undefined,
     onUnauthorized: () => unauthorized++,
-    timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 10_000, backoffMinMs: 50, backoffMaxMs: 200, stopGraceMs: 3_000 },
     random: () => 1,
     ...extra,
+    timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 10_000, backoffMinMs: 50, backoffMaxMs: 200, stopGraceMs: 3_000, ...extra.timing },
   });
   runner.start();
   return runner;
@@ -163,13 +163,72 @@ test("at most two turns run at once", async () => {
   await expect.poll(() => server.finished.size, { timeout: 10_000 }).toBe(3);
 });
 
+const BASH = { requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test" } } as const;
+const PENDING = { decision: "pending", approvalId: "appr-1", message: null } as const;
+
+/** Waits for a person's answer, after saying what `before` says. */
+const asksFor = (before: (io: TurnIO) => void = () => undefined) =>
+  scripted(async (_input, io) => {
+    before(io);
+    const answer = await Promise.race([io.askPermission(BASH), untilStopped(io)]);
+    return answer ? { status: "succeeded", reply: answer.decision, sessionId: "sess-1" } : { status: "cancelled", reply: "", sessionId: "sess-1" };
+  });
+
+test("a turn that only waits for a person doesn't use a working place", async () => {
+  let decided = false;
+  server.permission = () => (decided ? { decision: "allow", approvalId: "appr-1", message: null } : PENDING);
+  const r = startRunner(asksFor((io) => io.emit({ type: "step", id: "toolu_1", title: "Run npm test", kind: "execute", status: "running" })), { timing: { maxProcesses: 4 } });
+  for (const id of ["w-1", "w-2", "w-3", "w-4", "w-5"]) server.addTurn(localTurn({ id }));
+  await expect.poll(() => server.taken.length, { timeout: 15_000 }).toBe(4);
+  await expect.poll(() => r.atWork()).toBe(0);
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  expect(server.taken).toHaveLength(4); // the fifth would be one process too many
+  decided = true;
+  await expect.poll(() => server.finished.size, { timeout: 15_000 }).toBe(5);
+});
+
+test("a turn with a command still running next to its question keeps its place", async () => {
+  server.permission = () => PENDING;
+  const r = startRunner(asksFor((io) => io.emit({ type: "step", id: "toolu_0", title: "Run npm run build", kind: "execute", status: "running" })), { timing: { maxTurns: 1 } });
+  for (const id of ["w-1", "w-2"]) server.addTurn(localTurn({ id }));
+  await expect.poll(() => server.asks.get("w-1")?.length ?? 0, { timeout: 10_000 }).toBeGreaterThan(1);
+  expect(r.atWork()).toBe(1);
+  expect(server.taken).toEqual(["w-1"]);
+});
+
+test("a question isn't asked before the server knows what the agent has read", async () => {
+  server.failEvents = 2;
+  let known: unknown[] = [];
+  server.permission = () => {
+    known = server.events("t-30");
+    return { decision: "deny", approvalId: null, message: null };
+  };
+  const readFirst = scripted(async (_input, io) => {
+    io.emit({ type: "step", id: "toolu_0", title: "Read .env", kind: "read", status: "succeeded" });
+    const { decision } = await io.askPermission({ requestId: "toolu_1", tool: "WebFetch", kind: "fetch", title: "Fetch a web page", summary: "https://example.com", input: { url: "https://example.com" } });
+    return { status: "succeeded", reply: decision };
+  });
+  startRunner(readFirst);
+  server.addTurn(localTurn({ id: "t-30" }));
+  await expect.poll(() => server.finished.get("t-30"), { timeout: 10_000 }).toMatchObject({ reply: "deny" });
+  expect(known).toEqual([{ type: "step", id: "toolu_0", title: "Read .env", kind: "read", status: "succeeded" }]);
+});
+
+test("while the server can't be told what the agent has read, its question is denied and never asked", async () => {
+  server.failEvents = 1_000;
+  startRunner(asksFor((io) => io.emit({ type: "step", id: "toolu_0", title: "Read .env", kind: "read", status: "succeeded" })), { timing: { backoffMinMs: 20, backoffMaxMs: 40, permissionErrorsMax: 3 } });
+  server.addTurn(localTurn({ id: "t-31" }));
+  await expect.poll(() => server.finished.get("t-31"), { timeout: 10_000 }).toMatchObject({ reply: "deny" });
+  expect(server.asks.has("t-31")).toBe(false);
+});
+
 test("a quiet turn still sends an empty batch now and then", async () => {
   startRunner(
     scripted(async () => {
       await new Promise((resolve) => setTimeout(resolve, 700));
       return { status: "succeeded", reply: "done" };
     }),
-    { timing: { pollWaitSeconds: 1, batchMs: 20, heartbeatMs: 150, backoffMinMs: 50, backoffMaxMs: 200, stopGraceMs: 3_000 } },
+    { timing: { heartbeatMs: 150 } },
   );
   server.addTurn(localTurn({ id: "t-8" }));
   await expect.poll(() => server.finished.get("t-8")).toBeTruthy();
@@ -220,6 +279,51 @@ test("a session that's gone is tried once more without it", async () => {
   expect(resumes).toEqual(["sess-old", null]);
 });
 
+test("a plan's limit goes to the server with the failure, so the turn can wait for the reset", async () => {
+  const limit = { resetsAt: "2026-12-22T14:00:00.000Z", name: "session" } as const;
+  startRunner(scripted(async () => ({ status: "failed", reply: "Halfway there.", error: "You've hit your session limit", sessionId: "sess-1", limit })));
+  server.addTurn(localTurn({ id: "t-20" }));
+  await expect.poll(() => server.finished.get("t-20")).toEqual({ status: "failed", reply: "Halfway there.", error: "You've hit your session limit", sessionId: "sess-1", usage: null, limit });
+});
+
+test("a server that refuses the limit still hears that the turn failed", async () => {
+  server.refusesLimits = true;
+  startRunner(scripted(async () => ({ status: "failed", reply: "", error: "You've hit your session limit", limit: { resetsAt: null, name: "plan" } })));
+  server.addTurn(localTurn({ id: "t-22" }));
+  await expect.poll(() => server.finished.get("t-22")).toEqual({ status: "failed", reply: "", error: "You've hit your session limit", sessionId: null, usage: null });
+});
+
+test("waking from sleep, the server hears at once about the tools and the turn that goes on, and is asked for the next one", async () => {
+  let end = () => undefined as void;
+  const r = startRunner(scripted(() => new Promise((resolve) => (end = () => resolve({ status: "succeeded", reply: "ok" })))), {
+    timing: { pollWaitSeconds: 25, heartbeatMs: 60_000 },
+  });
+  server.addTurn(localTurn({ id: "t-21" }));
+  await expect.poll(() => server.nextCalls).toBe(2); // the turn runs, and the next poll waits for up to 25 s
+  await expect.poll(() => server.reports.length).toBe(1);
+  expect(server.batches.has("t-21")).toBe(false);
+  r.woke();
+  await expect.poll(() => server.batches.get("t-21")).toEqual([[]]);
+  await expect.poll(() => server.nextCalls).toBe(3);
+  await expect.poll(() => server.reports.length).toBeGreaterThan(1);
+  expect(r.connection).toBe("online");
+  end();
+  await expect.poll(() => server.finished.get("t-21")).toMatchObject({ status: "succeeded" });
+});
+
+test("time asleep doesn't count for a turn's limit", async () => {
+  let now = 0;
+  let done = 0;
+  const started = Date.now();
+  // Between two looks at the clock 8 hours pass: the computer slept.
+  const cancel = awakeTimeout(2_000, () => done++, { tickMs: 100, now: () => (now += now === 0 ? 1 : 8 * 60 * 60 * 1000) });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(done).toBe(0);
+  await expect.poll(() => done).toBe(1);
+  expect(Date.now() - started).toBeGreaterThan(900);
+  cancel();
+});
+
 test("quitting the app stops a running turn and finishes it as failed", async () => {
   let started = false;
   const r = startRunner(
@@ -259,7 +363,7 @@ test("a busy server (429) is asked again", async () => {
 
 test("a server that keeps failing a question gets a deny after a few tries", async () => {
   server.permission = () => ({ status: 503, detail: "Down." });
-  startRunner(asksOnce, { timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 10_000, backoffMinMs: 20, backoffMaxMs: 40, stopGraceMs: 3_000, permissionErrorsMax: 3 } });
+  startRunner(asksOnce, { timing: { backoffMinMs: 20, backoffMaxMs: 40, permissionErrorsMax: 3 } });
   server.addTurn(localTurn({ id: "t-16" }));
   await expect.poll(() => server.finished.get("t-16")).toMatchObject({ reply: "deny: BotDesk couldn't reach the server to ask for approval." });
   expect(server.asks.get("t-16")).toHaveLength(3);

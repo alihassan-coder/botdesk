@@ -86,7 +86,9 @@ from src.services.file_tools import FileTools
 from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
+from src.services.picture_service import Pictures
 from src.services.tracing_service import Tracers
+from src.services.web_tools import WebTools
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +111,20 @@ class RunTicket:
     # The member the run acts for (its requester): their own model key comes before the
     # organization's, and serves nobody else's runs. None: no member's key at all.
     requester_id: uuid.UUID | None = None
+    has_read: bool = False  # `Run.has_read`
 
     @classmethod
     def of(cls, run: Run) -> "RunTicket":
-        return cls(run.id, run.org_id, run.thread_id, run.bot_id, run.max_steps, run.max_seconds, run.requester_id)
+        return cls(
+            run.id,
+            run.org_id,
+            run.thread_id,
+            run.bot_id,
+            run.max_steps,
+            run.max_seconds,
+            run.requester_id,
+            run.has_read,
+        )
 
 
 @dataclass(frozen=True)
@@ -156,6 +168,9 @@ class RunManager:
         # Bots' cloud computers at the organization's provider (ADR 0020). main.py points its
         # `transport` at the app's outbound network (tests: a fake Orgo).
         self.computers = Computers(sessionmaker, settings, vault)
+        # Bots on the web (ADR 0038). main.py points its `transport` at the app's outbound network (tests).
+        self.pictures = Pictures(sessionmaker, settings, vault)
+        self.web = WebTools(sessionmaker, settings, vault, secrets, lambda: self.tool_access)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
@@ -169,6 +184,7 @@ class RunManager:
             browser_access=browser_access,
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
+            web_access=self.web,
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.
@@ -191,6 +207,8 @@ class RunManager:
         # (org id, model id, requester id) → its price, for budgets and usage records. Tests swap
         # in prices here.
         self.price_for: Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[ModelPrice]] = resolver.price
+        # (org id, requester id, on their computer) → the default model's id for them, or None.
+        self.default_model = resolver.default
         # (org id, the model that did the work, requester id) → who may check that work (ADR 0041).
         # Tests swap in their own.
         self.connected_checkers = ConnectedCheckers(settings, sessionmaker, secrets, catalog)
@@ -221,6 +239,11 @@ class RunManager:
         task, for a handoff (the job reads the tasks' results)."""
         await self.start(db, [run])
 
+    async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
+        """Messages written to the bot while its local turn was open: their runs take their turn now, after
+        this one. The caller commits."""
+        await self.start(db, await run_service.queued_behind(db, run))
+
     async def stop(self, run_id: uuid.UUID) -> None:
         """Stop button (and the cascade, and the task timeout). A queued or paused run is cancelled
         on the spot: its pending approvals expire, and its open tasks are cancelled (their children
@@ -232,6 +255,7 @@ class RunManager:
             if run is None:
                 return
             ticket = RunTicket.of(run)
+            waited_for_desktop = run.status == "waiting_desktop"
             cancelled_here = await run_service.request_stop(db, run)
             if cancelled_here:  # it wasn't running
                 for approval_id in await approval_service.expire_for_run(db, run.id):
@@ -256,6 +280,8 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
+                if waited_for_desktop:
+                    await self._start_queued_behind(db, run)
             await db.commit()
             thread_id = run.thread_id
         self.bus.announce(thread_id)
@@ -376,17 +402,21 @@ class RunManager:
         a person; safe to call again.
 
         False when the run can't go yet (an older run in its chat is still queued, or its bot
-        already has `BOT_MAX_RUNNING_RUNS` going): defer the job again a little later."""
+        already has `BOT_MAX_RUNNING_RUNS` going): defer the job again a little later. A run whose bot
+        waits for a local agent in the same chat is left alone: that run starts it (`_start_queued_behind`)."""
         async with self.sessionmaker() as db:
             run = await db.get(Run, run_id)
             if run is None:
                 return True
             ticket, status = RunTicket.of(run), run.status
-            # Continue (a run that stopped at its limit, queued again): it has used steps already.
+            # Continue or Try again (a run that failed, queued again): it has used steps already.
             continuing = status == "queued" and run.steps_used > 0
             left = status == "queued" and await run_service.left_its_group(db, run)
+            behind = status == "queued" and await run_service.waits_behind_a_local_turn(db, run.id)
         if left:  # its bot was taken out of the group after this run was queued: it never starts
             await self.stop(run_id)
+            return True
+        if behind:
             return True
         reporter = self._reporter(ticket)
         graph_input: Any
@@ -402,7 +432,10 @@ class RunManager:
                 # if the checkpoint is gone: in-memory checkpoints don't survive a restart).
                 snapshot = await self._graph.aget_state(self._config(ticket))
                 await reporter.send("run_resumed", {"botId": str(ticket.bot_id), "after": "limit"})
-                graph_input = None if snapshot.next else {}
+                if any("limit" in paused.value for paused in snapshot.interrupts):
+                    graph_input = Command(resume=True)  # it answered at its limit and waits in `stopped_at_limit`
+                else:
+                    graph_input = None if snapshot.next else {}
             else:
                 await reporter.send("run_started", {"botId": str(ticket.bot_id)})
                 graph_input = {}
@@ -447,6 +480,9 @@ class RunManager:
             claimed = await self._claim(ticket, "waiting_desktop")
             if claimed is not True:
                 return claimed is None
+            async with self.sessionmaker() as db:
+                await self._start_queued_behind(db, run)
+                await db.commit()
             if not snapshot.interrupts:
                 # The checkpoint is gone (in-memory checkpoints don't survive a restart).
                 await self._finish(ticket, reporter, Outcome("failed", run_service.LOST_PAUSE_ERROR))
@@ -497,7 +533,7 @@ class RunManager:
 
     async def _answer(self, approval_id: uuid.UUID) -> dict[str, Any] | None:
         async with self.sessionmaker() as db:
-            return approval_service.resume_answer(await approval_service.status_of(db, approval_id))
+            return await approval_service.answer_to(db, approval_id)
 
     @staticmethod
     def _config(ticket: RunTicket) -> RunnableConfig:
@@ -518,6 +554,9 @@ class RunManager:
             memory=self.memory,
             model_for=_once_per_model(lambda model_id: self.model_for(ticket.org_id, model_id, ticket.requester_id)),
             price_for=lambda model_id: self.price_for(ticket.org_id, model_id, ticket.requester_id),
+            default_model=lambda on_their_computer: self.default_model(
+                ticket.org_id, ticket.requester_id, on_their_computer=on_their_computer
+            ),
             in_background=self.in_background,
             unstoppable=self.unstoppable,
             registry=self.registry,
@@ -527,6 +566,8 @@ class RunManager:
             start_runs=self.start,
             tool_access=self.tool_access,
             mcp=self.mcp,
+            has_read=ticket.has_read,
+            pictures=self.pictures,
             checkers=lambda worker_model: self.checkers_for(ticket.org_id, worker_model, ticket.requester_id),
         )
 
@@ -586,7 +627,7 @@ class RunManager:
             # out): a person checks, as after a restart, instead of the run just failing.
             if half_done := await self._unknown_outcome(ticket.id):
                 return Outcome("needs_attention", f"{time_limit_message(ticket.max_seconds)} {half_done}")
-            return Outcome("failed", time_limit_message(ticket.max_seconds))
+            return Outcome("failed", time_limit_message(ticket.max_seconds), code="limit")
         except GraphRecursionError:
             # Only a graph looping by mistake gets here (`recursion_limit` follows the step limit): a limit stop.
             logger.error("Run %s hit LangGraph's recursion limit", ticket.id)
@@ -600,6 +641,8 @@ class RunManager:
             return Outcome("failed", SOMETHING_WENT_WRONG)
         if result.interrupts:
             paused_on = result.interrupts[0].value
+            if "limit" in paused_on:  # its answer is saved: done, unless someone presses Continue
+                return Outcome("succeeded", code="limit")
             if "taskIds" in paused_on:
                 return Outcome("waiting_handoff", task_ids=tuple(str(task_id) for task_id in paused_on["taskIds"]))
             if "localTurnId" in paused_on:
@@ -649,7 +692,8 @@ class RunManager:
                         failed["code"] = outcome.code
                     reporter.add(db, "run_failed", failed)
                 else:
-                    reporter.add(db, "run_finished", {"status": outcome.status})
+                    code = {"code": outcome.code} if outcome.code else {}
+                    reporter.add(db, "run_finished", {"status": outcome.status, **code})
                 aftermath = await task_service.run_ended(
                     db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
                 )

@@ -89,7 +89,7 @@ function RemoveMyKeyButton({ provider }: { provider: ModelProvider }) {
           <AlertDialogTitle>Remove your {provider.name} key?</AlertDialogTitle>
           <AlertDialogDescription>
             Your requests go back to the organization&apos;s {provider.name} key, or the server&apos;s, if there is one.
-            Otherwise bots on {provider.name} models give you a stand-in reply.
+            Otherwise bots on {provider.name} models can&apos;t answer you.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -1,6 +1,6 @@
 """The Platform plugin (ADR 0029), shown as "BotDesk": tools for a bot that looks after the team for
-you (the Manager). A core plugin, but never switched on for a new bot by itself: the Manager template
-has it, and anyone who may edit a bot can switch it on.
+you ("the Manager" below; the Marketplace's Chief). A core plugin, but never switched on for a new bot
+by itself: the Chief template has it, and anyone who may edit a bot can switch it on.
 
 The handlers only check arguments and call `PlatformAccess`, which the app provides
 (`api/platform_tools.py`): every call acts as the person who asked, through the same controllers and

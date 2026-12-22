@@ -17,7 +17,7 @@ describe("Models & keys in the demo", () => {
 
   it("a key that doesn't work is refused with the reason, and nothing changes", async () => {
     const result = await actions.saveProviderKey("groq", { apiKey: "bad-key-000000000" });
-    expect(result).toEqual({ ok: false, error: "That key didn't work: 401: Incorrect API key provided." });
+    expect(result).toEqual({ ok: false, error: "That key didn't work: the provider doesn't accept it. Copy the whole key again, or make a new one." });
     expect(provider("groq")?.connected).toBe(false);
   });
 

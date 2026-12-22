@@ -1,5 +1,5 @@
-import { screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getStoreSnapshot as state } from "@/data/store";
 import { renderUI } from "@/test/render";
 import { ThinkingIndicator } from "./thinking-indicator";
@@ -12,6 +12,18 @@ describe("a bot that's thinking", () => {
     const thinking = screen.getByRole("status", { name: `${bot.name} is thinking` });
     expect(thinking.querySelector("[data-thinking-orb]")).not.toBeNull();
     expect(screen.getByText("Thinking")).toHaveClass("thinking-shimmer");
+  });
+
+  describe("that takes long", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    it("says so, and that nobody has to wait for it", () => {
+      vi.useFakeTimers();
+      renderUI(<ThinkingIndicator botId="b_sales" />);
+      expect(screen.queryByText(/taking a while/)).not.toBeInTheDocument();
+      act(() => void vi.advanceTimersByTime(45_000));
+      expect(screen.getByText(/taking a while\. You can leave/)).toBeInTheDocument();
+    });
   });
 
   it("still says it plainly for a bot it doesn't know yet", () => {

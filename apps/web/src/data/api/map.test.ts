@@ -14,7 +14,7 @@ describe("API → web shapes", () => {
     expect(toOrg(apiOrg)).toEqual({
       id: "o1", name: "Acme", slug: "acme", defaultSecurityLevel: "read-only", maxSecurityLevel: "ask-before-acting",
       // Sent without the chat history settings: summaries on, messages kept forever.
-      historySummaries: true, historyRetentionDays: null,
+      historySummaries: true, historyRetentionDays: null, defaultModelId: null,
     });
     expect(toOrg({ ...apiOrg, historySummaries: false, historyRetentionDays: 90 })).toMatchObject({ historySummaries: false, historyRetentionDays: 90 });
   });
@@ -95,6 +95,17 @@ describe("API → web shapes", () => {
       parts: [{ type: "approval", approvalId: "a1" }, line, { type: "text", text: "Sent." }],
     });
     expect(message.parts).toEqual([{ type: "approval", approvalId: "a1" }, line, { type: "text", text: "Sent." }]);
+  });
+
+  it("a reply that stopped at its limit is whole, and knows the run Continue goes on with", () => {
+    const text = "This run reached its limit of 50 model steps.";
+    const message = toMessage({
+      id: "m1", threadId: "t1", author: { type: "bot", id: "b1" }, status: "complete", createdAt: "2026-11-12T08:00:00Z",
+      parts: [{ type: "text", text: "Two of three done." }, { type: "limit-stop", runId: "r1", text }],
+    });
+    expect(message).toMatchObject({
+      status: "complete", parts: [{ type: "text", text: "Two of three done." }], errorCode: "limit", error: text, stoppedRunId: "r1",
+    });
   });
 
   it("an attached file in the shared folder has no botId (the API's null)", () => {

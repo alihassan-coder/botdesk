@@ -1,7 +1,7 @@
-import type { Approval, LocalTurn, Message, MessagePart, Thread, ToolCallPart } from "../types";
+import { REPLY_ERROR_CODES, type Approval, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type Thread, type ToolCallPart } from "../types";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
-import type { ApiRun, ApiRunEvent } from "./types";
+import type { ApiApproval, ApiRun, ApiRunEvent } from "./types";
 
 /**
  * How a chat's live updates change what the web app shows. Pure, so it's easy to test;
@@ -11,7 +11,7 @@ import type { ApiRun, ApiRunEvent } from "./types";
  * arrive), then `message_saved` (the finished reply) and `run_finished`. Or `run_failed`.
  *
  * Tools and approvals add to that. `tool_started` / `tool_finished` show as a line in the
- * reply ("Used Send email · done"). A risky call pauses the run with `approval_requested`
+ * reply ("Searched the inbox for “invoices”"). A risky call pauses the run with `approval_requested`
  * (its card goes into the reply), someone decides (`approval_decided`), and the run carries
  * on with `run_resumed`. A run that may have half done something stops with
  * `run_needs_attention` until a person stops it, or says whether it was done: the call's line
@@ -149,15 +149,15 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
     }
 
     case "run_finished":
-      return event.runId ? endRun(chat, event.runId) : chat;
+      if (!event.runId) return chat;
+      return event.data.status === "cancelled" ? stopReply(chat, event.runId) : endRun(chat, event.runId);
 
     case "run_failed": {
       const runs = chat.runs.filter((r) => r.id !== event.runId);
       const endedRunIds = ended(chat, event.runId);
       const failed = event.runId ? replyOf(chat, event.runId) : undefined;
       if (failed) {
-        const stopped = event.data.code === "limit" && event.runId ? { stoppedRunId: event.runId } : {};
-        const messages = chat.messages.map((m) => (m === failed ? { ...m, status: "error" as const, ...failure(event.data), ...stopped } : m));
+        const messages = chat.messages.map((m) => (m === failed ? { ...m, status: "error" as const, ...failure(event.data), stoppedRunId: event.runId! } : m));
         return { ...chat, messages, runs, endedRunIds };
       }
       // The failure is all we heard of this reply (say, it never started): still say so.
@@ -165,14 +165,14 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       if (!botId || !event.runId) return { ...chat, runs, endedRunIds };
       const notice: Message = {
         id: typingId(event.runId), threadId: event.threadId, author: { type: "bot", id: botId },
-        parts: [], status: "error", ...failure(event.data), createdAt: asUtc(event.createdAt),
+        parts: [], status: "error", ...failure(event.data), stoppedRunId: event.runId, createdAt: asUtc(event.createdAt),
       };
       return { ...chat, messages: [...chat.messages, notice], runs, endedRunIds };
     }
 
     case "tool_started": {
       const { toolExecutionId, tool, args } = event.data;
-      const line: ToolCallPart = { type: "tool-call", toolExecutionId, tool, status: "running", ...(showsDetail(tool) && args ? { args } : {}) };
+      const line: ToolCallPart = { type: "tool-call", toolExecutionId, tool, status: "running", ...shownArgs(tool, args) };
       return withRunCard(chat, event, run?.botId, line);
     }
 
@@ -182,13 +182,13 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const args = event.runId ? toolLineOf(chat, event.runId, toolExecutionId)?.args : undefined;
       const line: ToolCallPart = {
         type: "tool-call", toolExecutionId, tool, status, ...(error ? { error } : {}),
-        ...(showsDetail(tool) ? { ...(args ? { args } : {}), ...(result !== undefined && result !== null ? { result } : {}) } : {}),
+        ...(args ? { args } : {}), ...(showsResult(tool) && result !== undefined && result !== null ? { result } : {}),
       };
       return withRunCard(chat, event, run?.botId, line);
     }
 
     case "approval_requested": {
-      const approval = toApproval(event.data.approval);
+      const approval = fromEvent(chat, event.data.approval);
       const withCard = withRunCard({ ...chat, approvals: upsertApproval(chat.approvals, approval) }, event, approval.botId, {
         type: "approval", approvalId: approval.id,
       });
@@ -200,7 +200,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
     }
 
     case "approval_decided":
-      return { ...chat, approvals: upsertApproval(chat.approvals, toApproval(event.data.approval)) };
+      return { ...chat, approvals: upsertApproval(chat.approvals, fromEvent(chat, event.data.approval)) };
 
     case "run_resumed": {
       if (!event.runId || hasEnded(chat, event.runId)) return chat;
@@ -274,9 +274,33 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
   }
 }
 
-/** Why a reply failed, and whether it was the budget (the chat then offers a way to raise it). */
-function failure({ error, code }: { error: string; code?: "budget" | "limit" }): Pick<Message, "error" | "errorCode"> {
-  return code === "budget" || code === "limit" ? { error, errorCode: code } : { error };
+/** Why a reply failed, with its code when the chat has something better to offer than trying again. */
+function failure({ error, code }: { error?: string | null; code?: string | null }): Pick<Message, "error" | "errorCode"> {
+  const errorCode = REPLY_ERROR_CODES.find((known): known is ReplyErrorCode => known === code);
+  return { ...(error ? { error } : {}), ...(errorCode ? { errorCode } : {}) };
+}
+
+/**
+ * The replies that never came, for a chat that just opened: a run that failed or was stopped saves no
+ * message, so without this its question would just look ignored after a reload. Each gets a notice
+ * where its reply would have been. `since`: the oldest message shown (older notices would float above it).
+ */
+export function withUnansweredRuns(chat: ChatSlice, threadId: string, unanswered: ApiRun[], since?: string): ChatSlice {
+  const shown = new Set(chat.messages.map((m) => m.stoppedRunId));
+  const missing = unanswered.filter((run) => {
+    if (!run.finishedAt || shown.has(run.id) || chat.runs.some((r) => r.id === run.id)) return false;
+    return since === undefined || Date.parse(asUtc(run.finishedAt)) >= Date.parse(since);
+  });
+  if (missing.length === 0) return chat;
+  const notices = missing.map((run): Message => ({
+    id: typingId(run.id), threadId, author: { type: "bot", id: run.botId }, parts: [], status: "error",
+    ...failure({ error: run.error, code: run.status === "cancelled" ? "stopped" : run.errorCode }),
+    stoppedRunId: run.id, createdAt: asUtc(run.finishedAt!),
+  }));
+  const here = chat.messages.filter((m) => m.threadId === threadId);
+  const writing = here.filter((m) => m.status === "streaming");
+  const settled = [...here.filter((m) => m.status !== "streaming"), ...notices].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  return { ...chat, messages: [...chat.messages.filter((m) => m.threadId !== threadId), ...settled, ...writing] };
 }
 
 /**
@@ -369,6 +393,16 @@ export function withActiveRuns(
   return next;
 }
 
+/** An event leaves out what's only yours to see (ADR 0041): keep what the API told you, until it says otherwise. */
+function fromEvent(chat: ChatSlice, approval: ApiApproval): Approval {
+  const known = chat.approvals.find((a) => a.id === approval.id);
+  return {
+    ...(known?.record ? { record: known.record } : {}),
+    ...(known?.promotion ? { promotion: known.promotion } : {}),
+    ...toApproval(approval),
+  };
+}
+
 /**
  * Adds an approval (newest first), or replaces the one with its id in place. A decision is
  * final: an older "pending" copy (a slow list, a replayed event) never undoes it.
@@ -382,10 +416,18 @@ export function upsertApproval(approvals: Approval[], approval: Approval): Appro
 
 /** Adds the message, or replaces the one with its id in place, so the order stays put. */
 export function upsertMessage(messages: Message[], message: Message): Message[] {
-  return messages.some((m) => m.id === message.id)
-    ? messages.map((m) => (m.id === message.id ? message : m))
-    : [...messages, message];
+  const shown = messages.find((m) => m.id === message.id) ?? messages.find((m) => isBeingSent(m, message));
+  return shown ? messages.map((m) => (m === shown ? message : m)) : [...messages, message];
 }
+
+/** Your own message, shown while it's being sent: the stream can bring the saved one before the
+ *  answer to sending it does, and it must take its place, not stand beside it. */
+function isBeingSent(shown: Message, saved: Message): boolean {
+  return shown.id.startsWith("local-") && shown.status !== "error" && shown.threadId === saved.threadId
+    && saved.author.type === "user" && shown.author.id === saved.author.id && wordsOf(shown) === wordsOf(saved);
+}
+
+const wordsOf = (message: Message) => message.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 /** A chat's row in the list shows its newest message. */
 export function withPreview(threads: Thread[], message: Message): Thread[] {
@@ -410,6 +452,15 @@ function endRun(chat: ChatSlice, runId: string): ChatSlice {
   return { ...chat, messages, runs: chat.runs.filter((r) => r.id !== runId), endedRunIds: ended(chat, runId) };
 }
 
+/** Someone pressed Stop: what was written and done stays, and the reply says it was stopped. A run that hadn't started leaves nothing. */
+function stopReply(chat: ChatSlice, runId: string): ChatSlice {
+  const reply = replyOf(chat, runId);
+  const messages = chat.messages.map((m) =>
+    m === reply ? { ...m, status: "error" as const, error: undefined, errorCode: "stopped" as const, stoppedRunId: runId } : m,
+  );
+  return { ...chat, messages, runs: chat.runs.filter((r) => r.id !== runId), endedRunIds: ended(chat, runId) };
+}
+
 function withLastEventId(chat: ChatSlice, runId: string, eventId: number): ChatSlice {
   const run = chat.runs.find((r) => r.id === runId);
   if (!run || (run.lastEventId ?? 0) >= eventId) return chat;
@@ -426,7 +477,6 @@ function appendText(parts: Message["parts"], text: string): Message["parts"] {
   return parts.map((p, i) => (i === last && p.type === "text" ? { ...p, text: p.text + text } : p));
 }
 
-/** The reply a run is writing: the one with its words, or the stand-in before any arrive. */
 /**
  * Continue was pressed on a reply that stopped at its limit, and the API queued its run again: the run
  * is going (not ended) and its reply streams on from where it stopped, as its next events say.
@@ -443,6 +493,26 @@ export function continueStoppedRun(chat: ChatSlice, message: Message, runId: str
   return { ...chat, messages, runs: upsertRun(chat.runs, run), endedRunIds: chat.endedRunIds?.filter((id) => id !== runId) };
 }
 
+/**
+ * Try again was pressed on a reply that failed or was stopped, and the API has a run answering its message
+ * again: `runId`, the same one (it keeps the steps it took, so their lines stay) or a new one. The notice
+ * becomes that run's reply, thinking, until its words arrive.
+ */
+export function retryReply(chat: ChatSlice, message: Message, runId: string): ChatSlice {
+  const botId = message.author.type === "bot" ? message.author.id : undefined;
+  const keptCards = runId === message.stoppedRunId ? message.parts.filter((p) => p.type !== "text") : [];
+  const thinking: Message = {
+    id: typingId(runId), threadId: message.threadId, author: message.author,
+    parts: [...keptCards, { type: "text", text: "" }], status: "streaming", createdAt: message.createdAt,
+  };
+  // The stream may have brought the new run's reply already: then the notice just goes.
+  const arrived = chat.messages.some((m) => m.id === thinking.id && m.id !== message.id);
+  const messages = arrived ? chat.messages.filter((m) => m.id !== message.id) : chat.messages.map((m) => (m.id === message.id ? thinking : m));
+  const run: ActiveRun = { ...chat.runs.find((r) => r.id === runId), id: runId, threadId: message.threadId, botId };
+  return { ...chat, messages, runs: upsertRun(chat.runs, run), endedRunIds: chat.endedRunIds?.filter((id) => id !== runId) };
+}
+
+/** The reply a run is writing: the one with its words, or the stand-in before any arrive. */
 function replyOf(chat: ChatSlice, runId: string): Message | undefined {
   const messageId = chat.runs.find((r) => r.id === runId)?.messageId;
   return chat.messages.find((m) => (messageId !== undefined && m.id === messageId) || m.id === typingId(runId));
@@ -500,7 +570,17 @@ function withToolLines(saved: MessagePart[], streamed: MessagePart[]): MessagePa
 }
 
 /** Cloud computer tools' lines keep what they ran and what came back, which their cards show (ADR 0020). */
-const showsDetail = (tool: string) => tool.startsWith("computer.");
+const showsResult = (tool: string) => tool.startsWith("computer.");
+
+/** What any other tool's line says it was about. The API keeps the same ones in the saved reply (`telling_args`). */
+const TELLING_ARGS = ["query", "url", "path", "title", "name"];
+
+function shownArgs(tool: string, args: Record<string, unknown> | undefined): Pick<ToolCallPart, "args"> {
+  if (!args) return {};
+  if (showsResult(tool)) return { args };
+  const told = Object.entries(args).filter(([key, value]) => TELLING_ARGS.includes(key) && typeof value === "string");
+  return told.length > 0 ? { args: Object.fromEntries(told) } : {};
+}
 
 /** A saved line that lacks the arguments or result shown live keeps the live ones. */
 function withShownDetail(part: MessagePart, streamed: ToolCallPart[]): MessagePart {

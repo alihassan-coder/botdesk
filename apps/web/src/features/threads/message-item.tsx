@@ -6,10 +6,10 @@ import type { Message } from "@/data/types";
 import { BotAvatar, MemberAvatar } from "@/features/bots/bot-avatar";
 import { MessageActions } from "@/features/messages/message-actions";
 import { MessageParts } from "@/features/messages/message-parts";
-import { BudgetStopNotice } from "./budget-stop-notice";
 import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
 import { LocalTurnChip } from "./local-turn-chip";
 import { QueuedNotice } from "./queued-notice";
+import { ReplyProblemNotice } from "./reply-problem-notice";
 import { SystemNotice } from "./system-notice";
 import { ThinkingIndicator } from "./thinking-indicator";
 
@@ -17,8 +17,9 @@ import { ThinkingIndicator } from "./thinking-indicator";
  * One message. Yours line up on the right; bots and teammates on the left.
  * In group chats every message from someone else shows who wrote it; in a DM, so does a guest's
  * (another bot pulled in with an @mention, ADR 0009). Notes from BotDesk itself are a status line.
+ * `movedOn`: the chat went on after it, so if it failed, that's only worth a quiet line now.
  */
-export function MessageItem({ message, isGroup, dmBotId }: { message: Message; isGroup: boolean; dmBotId?: string }) {
+export function MessageItem({ message, isGroup, dmBotId, movedOn }: { message: Message; isGroup: boolean; dmBotId?: string; movedOn?: boolean }) {
   const me = useCurrentUser();
   if (message.author.type === "system") return <SystemNotice message={message} />;
   const isOwn = message.author.type === "user" && message.author.id === me.id;
@@ -36,14 +37,12 @@ export function MessageItem({ message, isGroup, dmBotId }: { message: Message; i
         {isThinking && <ThinkingIndicator botId={message.author.id} />}
         {/* Where the work is happening, when a tool on someone's computer is doing it (ADR 0033). */}
         {message.status === "streaming" && <LocalTurnChip messageId={message.id} />}
-        {message.status === "error" &&
-          (message.errorCode === "budget" ? (
-            <BudgetStopNotice message={message} />
-          ) : stoppedAtLimit(message) ? (
-            <LimitStopNotice message={message} />
-          ) : (
-            <p className="text-xs text-destructive">{message.error ?? "This reply didn't finish."}</p>
-          ))}
+        {/* A reply can be whole and still have stopped at its limit: the bot answered with what it had. */}
+        {stoppedAtLimit(message) ? (
+          <LimitStopNotice message={message} />
+        ) : (
+          message.status === "error" && <ReplyProblemNotice message={message} movedOn={movedOn} />
+        )}
         {message.reactions?.length ? (
           <div className="flex gap-1">
             {message.reactions.map((r) => (

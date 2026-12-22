@@ -23,7 +23,7 @@ const THEMES = [
 const COVER = "absolute inset-0 z-10 size-full cursor-pointer rounded-[inherit] border-0 opacity-0 after:hidden";
 
 /**
- * Settings → Appearance: light/dark/system and the accent colour. Saved in this browser.
+ * Settings → You: light/dark/system and the accent colour. Saved in this browser.
  * Both pickers are radio groups: one Tab stop each, arrow keys move and select.
  */
 export function AppearanceSettings() {

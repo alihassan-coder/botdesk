@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from src.api.middleware import BodySizeLimit, OriginCheck, origin_of
+from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
 from src.api.v1.router import api_router
 from src.core.access_log import redact_access_log
 from src.core.config import Settings, get_settings
@@ -27,6 +27,7 @@ from src.services.email_service import build_email_sender
 from src.services.memory_router import OrgMemory
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
+from src.services.provider_service import server_keys_notice
 from src.services.voice_service import SpeechToText
 
 # Calls to outside services (email, model lists) give up quickly; model lists set shorter timeouts.
@@ -49,6 +50,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     _show_app_logs()
     redact_access_log()  # no OAuth code or state in uvicorn's access log
     secrets = build_secret_box(settings)  # production stops here without SECRET_KEY
+    if notice := server_keys_notice(settings):
+        logging.getLogger(__name__).warning(notice)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -85,6 +88,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
                 app.state.runs = jobs.runs
                 # Bots' cloud computers call Orgo through the same network as other services.
                 jobs.runs.computers.transport = outbound
+                # So do the pages bots read (ADR 0038); without it, through the guard against private addresses.
+                jobs.runs.web.transport = outbound
                 # Signing in with OAuth apps (ADR 0010 §5): the same plugins and vault as the runs.
                 app.state.oauth = OAuth(settings, app.state.vault, jobs.runs.registry, transport=outbound)
                 # MCP servers' sign-ins come back to the same callback (slice 7.3); read `runs.mcp`
@@ -111,6 +116,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     app.state.limiter = RateLimiter()
 
     # Middleware added first runs last. These sit inside CORS, so the web app can read their answers.
+    app.add_middleware(ServerTrouble)
     app.add_middleware(BodySizeLimit, max_bytes=settings.max_request_bytes)
     # Changes a browser sends only from the web app or the API's own pages (its docs): CSRF.
     app.add_middleware(OriginCheck, allowed=[*settings.allowed_origins, origin_of(settings.api_public_url)])

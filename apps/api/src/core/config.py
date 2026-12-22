@@ -46,10 +46,16 @@ class Settings(BaseSettings):
     # the tests wipe it. Empty = those tests are skipped.
     test_database_url: str = ""
 
-    # Bots: the model when a bot doesn't name one ("provider:model"), and instance-wide provider
-    # keys. Organizations add their own keys in Settings → Models & keys; those come first, these
-    # are the fallback for self-hosting. A provider with neither gets a stand-in model.
-    default_model_id: str = "anthropic:claude-sonnet-5-5"
+    # Bots (ADR 0046). The model for bots that name none, in organizations that chose none either
+    # ("provider:model"), used where its provider is connected. Empty = BotDesk picks the best model
+    # of what each organization has connected.
+    default_model_id: str = ""
+    # Whether every organization on this server may use the provider keys below when it has none of
+    # its own. Off by default: on a server open to others, their bots would spend your money.
+    lend_server_keys: bool = False
+    # A pretend model for bots with no key: it answers with a canned reply and obeys "/tool …", to try
+    # BotDesk offline. Off, such a run fails at once and says to add a key. On in the tests.
+    stand_in_model: bool = False
     # SecretStr, so a key never shows up in a repr, a log line or an error page by accident.
     anthropic_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
@@ -72,12 +78,18 @@ class Settings(BaseSettings):
     allow_private_mcp_urls: bool = False
 
     # Bots' files (ADR 0017). An organization that hasn't chosen a storage provider keeps its
-    # files on this server in FILES_DIR/<organization id>/botdesk/, unless LOCAL_FILES=false
-    # (a host whose disk is wiped on every deploy). Each organization gets LOCAL_FILES_QUOTA_MB there.
+    # files on this server in FILES_DIR/<organization id>/botdesk/, each organization up to
+    # LOCAL_FILES_QUOTA_MB. With LOCAL_FILES=false (a host whose disk is wiped on every deploy)
+    # they go into the database instead (ADR 0039), within the DATABASE_FILE* limits below.
     files_dir: str = "data/files"
     local_files: bool = True
     local_files_quota_mb: int = 5120
     file_max_mb: int = 25
+    database_file_max_mb: int = 4  # Vercel takes 4.5 MB a request
+    database_files_quota_mb: int = 100  # each organization
+    database_files_total_mb: int = 300  # the whole server: the database holds everything else too
+    database_writes_mb_per_hour: int = 200  # each organization, replaced files included
+    database_files_table_max_mb: int = 600  # the table on disk, replaced and deleted bytes included
     # The largest request body the API reads, in MB; bigger ones get 413 before they're read. Empty =
     # the largest upload (FILE_MAX_MB, or a voice note) plus room for the form around it.
     request_max_mb: int | None = None
@@ -104,7 +116,10 @@ class Settings(BaseSettings):
     orgo_base_url: str = ""
 
     # Run limits (agents-and-plugins.md §4.2) and how many runs one bot may have going at once.
-    run_max_steps: int = 25
+    # A step is one model call and the tools it asks for. Research, forms in a browser or a fix on a computer
+    # pass 25 easily; at the usual 5 to 15 seconds a step, 50 still fit in the 15 minutes. What holds a run
+    # that goes nowhere is the loop guard, the budget and Stop.
+    run_max_steps: int = 50
     run_max_seconds: int = 900
     bot_max_running_runs: int = 2
     # Bots @mentioning bots (ADR 0009): how many hops a chain of bot replies may go from a
@@ -134,6 +149,11 @@ class Settings(BaseSettings):
     approval_expiry_hours: int = 72
     # An approval still waiting this long is emailed once to the person it waits for. 0: no reminders.
     approval_reminder_hours: int = 4
+    # Earned trust (ADR 0041 §3): approvals in a row without a change, on this many different days, before
+    # a bot asks to do that kind of action by itself. Half of each for changes that are easy to put right
+    # (a label, a draft). 0 approvals: bots never ask.
+    promotion_approvals: int = Field(default=10, ge=0)
+    promotion_days: int = Field(default=3, ge=1)
 
     # Memory (mem0 on pgvector, needs Postgres). Each organization can add its own memory key in
     # Settings → Memory (OpenAI or Gemini); MEMORY_ENABLED=true with OPENAI_API_KEY lends the

@@ -97,6 +97,24 @@ def test_every_problem_is_reported_at_once() -> None:
     assert any("name must be lowercase" in p for p in problems)
 
 
+def test_only_a_tool_that_reads_the_open_web_gives_addresses() -> None:
+    """Off unless the plugin says so, and never for results it doesn't mark as outside text."""
+    assert greet_tool().gives_addresses is False
+    assert "givesAddresses" not in plugin().to_json()["tools"][0]
+    search = greet_tool(gives_addresses=True, untrusted_output=True)
+    assert validate_manifest(plugin(search)).to_json()["tools"][0]["givesAddresses"] is True
+    (problem,) = manifest_problems(plugin(greet_tool(gives_addresses=True)))
+    assert "gives_addresses needs untrusted_output" in problem
+
+
+def test_only_a_change_thats_easy_to_put_right_can_be_earned() -> None:
+    assert manifest_problems(plugin(greet_tool(risk="write-external", earnable=True))) == []
+    assert not greet_tool().earnable
+    for risk in ("read", "external-send", "spend", "destructive", "credential"):
+        (problem,) = manifest_problems(plugin(greet_tool(risk=risk, earnable=True)))
+        assert "only a write-external tool can be earnable" in problem
+
+
 def test_something_that_is_not_a_manifest_is_refused() -> None:
     assert manifest_problems({"id": "x"}) == ["expected a PluginManifest, got dict"]
     with pytest.raises(PluginError, match=r"Plugin '\?' is invalid"):

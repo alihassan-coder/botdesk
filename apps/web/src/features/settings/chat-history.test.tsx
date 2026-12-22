@@ -23,7 +23,7 @@ async function pick(user: UserEvent, label: string) {
   await user.click(screen.getByRole("option", { name: label }));
 }
 
-describe("Settings → Organization's chat history, in the demo", () => {
+describe("Settings' chat history, in the demo", () => {
   it("summaries are on to start, and turning them off asks nothing", async () => {
     const { user } = renderUI(<ChatHistory />);
     expect(summaries()).toBeChecked();
@@ -56,7 +56,7 @@ describe("Settings → Organization's chat history, in the demo", () => {
   });
 });
 
-describe("Settings → Organization's chat history, on the API", () => {
+describe("Settings' chat history, on the API", () => {
   const api = withFakeApi();
   const PATCH = "PATCH /api/v1/orgs/o1";
   const patches = () => api.sent.filter((s) => s.key === PATCH).map((s) => s.body);

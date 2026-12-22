@@ -35,6 +35,14 @@ async def continue_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs,
     return await run_controller.continue_run(db, access, runs, run_id, settings)
 
 
+@router.post("/{run_id}/retry")
+async def retry_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs, settings: AppSettings) -> RunOut:
+    """Try again, on a run that failed or was stopped: answers the same message. The run that answers comes
+    back: this one, going on from its last saved step, or a new one. 409 with code "send_instead" when
+    the chat has moved on (send the message again instead)."""
+    return await run_controller.retry_run(db, access, runs, run_id, settings)
+
+
 @router.post("/{run_id}/resolve")
 async def resolve_run(run_id: uuid.UUID, body: ResolveIn, access: OrgAccess, db: Db, runs: Runs) -> RunOut:
     """Answer a run that needs attention: was the call it stopped on done (`done`) or not

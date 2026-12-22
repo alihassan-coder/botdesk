@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import Access
+from src.core.config import Settings
 from src.core.rate_limit import RateLimiter
 from src.models import User
 from src.runtime.runner import RunManager
@@ -28,7 +29,7 @@ def get_one(access: Access) -> OrgOut:
     return organization_service.org_out(access.org, access.role)
 
 
-async def update(db: AsyncSession, access: Access, body: OrgUpdate) -> OrgOut:
+async def update(db: AsyncSession, access: Access, body: OrgUpdate, settings: Settings) -> OrgOut:
     access.require_admin()
     organization_service.require_may_raise_ceiling(access.org, body.max_security_level, access.role)
     org = await organization_service.update_org(
@@ -41,6 +42,8 @@ async def update(db: AsyncSession, access: Access, body: OrgUpdate) -> OrgOut:
     )
     if "monthly_budget_usd" in body.model_fields_set:  # null is a value here: "no limit"
         organization_service.set_budget(org, body.monthly_budget_usd)
+    if "default_model_id" in body.model_fields_set:  # null is a value here: "BotDesk picks"
+        await organization_service.set_default_model(db, org, body.default_model_id, settings)
     organization_service.set_history(
         org,
         summaries=body.history_summaries,

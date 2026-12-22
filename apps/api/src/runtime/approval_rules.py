@@ -9,6 +9,8 @@ The fixed limits (ADR 0004) hold whatever rules say:
 
 - a rule only ever turns "ask" into "auto", never "deny";
 - never for `credential`, `destructive` or `spend` tools;
+- never for clicking, typing or choosing on websites: a rule names a tool, not a page or a button, so it
+  would cover "Place order" too (ADR 0041 §3);
 - a call that counts as `external-send` in a tainted run still asks (an `open` tool counts as
   `external-send` once its run read outside text, so `computer.run` does too);
 - a command with a shell control character (`;`, `&&`, `|`, `$(…)`, a line break…) may run more
@@ -27,6 +29,7 @@ from typing import Any
 
 from botdesk_plugin_sdk import RiskClass
 
+from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime.policy import effective_risk
@@ -37,6 +40,9 @@ COMMAND_TOOLS: Mapping[str, str] = {"computer.run": "command", "computer.start_a
 # The declared risks a rule may cover. read and write-internal never ask unless taint makes them
 # external-send, which a rule can't allow; spend, destructive and credential always ask.
 RULE_RISKS: frozenset[RiskClass] = frozenset({"write-external", "external-send"})
+# Plugins no rule covers: the Manager's tools act with someone's rights (ADR 0029), and a click on a website
+# can be anything (ADR 0041 §3). Checked again whenever a rule is used, so an older one covers nothing.
+NO_RULES: frozenset[str] = frozenset({PLATFORM_PLUGIN_ID, BROWSER_PLUGIN_ID})
 # Characters that let a command do more than its words say: chain (; & |), redirect (< >), run
 # another command ($ ` ( )), or start a new line. Any control character counts too.
 SHELL_CONTROL = frozenset(";&|<>()$`")
@@ -64,7 +70,8 @@ NEVER: Mapping[RiskClass, str] = {
     "spend": "Actions that spend money can't be always allowed. Approve each one.",
 }
 ONLY_WHEN_TAINTED = "This asks only because the bot read outside content, and that can't be always allowed."
-ACTS_FOR_SOMEONE = "The Manager acts with your rights, so what it does can't be always allowed. Approve each one."
+ACTS_FOR_SOMEONE = "Here the bot acts with your rights, so this can't be always allowed. Approve each one."
+ON_WEBSITES = "Clicking and typing on websites can't be always allowed. Approve each one."
 CHAINED = "Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."
 NEEDS_WORDS = "Say which commands to always allow: the words they start with, like npm test."
 NOT_A_COMMAND = "Only commands are always allowed by the words they start with."
@@ -81,13 +88,21 @@ class RuleRefused(ValueError):
 
 
 @dataclass(frozen=True)
-class RuleRow:
+class Kind:
+    """One kind of action, as narrow as a rule can say it: a tool through one account, or a command
+    tool's commands that start with these words. A rule allows one; trust is earned one at a time
+    (`runtime.trust`)."""
+
+    tool_name: str
+    command_prefix: str | None  # the words, as `shlex.join` writes them; None for a whole tool
+    connection_id: uuid.UUID | None  # the account it acts through (None: the tool has none)
+
+
+@dataclass(frozen=True)
+class RuleRow(Kind):
     """A saved rule, as the pipeline needs it."""
 
     id: uuid.UUID
-    tool_name: str
-    command_prefix: str | None  # the words, as `shlex.join` writes them; None for a whole-tool rule
-    connection_id: uuid.UUID | None  # the account it was saved on (None: the tool had none)
 
 
 @dataclass(frozen=True)
@@ -144,19 +159,31 @@ def _command(tool: RegisteredTool, args: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _still_asks_when_tainted(tool: RegisteredTool) -> bool:
+def still_asks_when_tainted(tool: RegisteredTool) -> bool:
     tainted_risk = effective_risk(tool.spec.risk, egress=tool.spec.egress, tainted=True)
     return not may_allow(tool.spec.risk, tainted_risk, tainted=True)
 
 
 def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
     """What a card for this call may offer to always allow, or None when no rule could cover it."""
-    if tool.spec.risk not in RULE_RISKS or tool.plugin_id == PLATFORM_PLUGIN_ID:
+    if tool.spec.risk not in RULE_RISKS or tool.plugin_id in NO_RULES:
         return None
     if tool.name not in COMMAND_TOOLS:
-        return Offer(command_prefix=None, still_asks_when_tainted=_still_asks_when_tainted(tool))
-    command = _command(tool, args)
-    words = command_words(command) if command is not None else None
+        return Offer(command_prefix=None, still_asks_when_tainted=still_asks_when_tainted(tool))
+    kind = kind_of(tool.name, args, None)
+    if kind is None:
+        return None
+    return Offer(command_prefix=kind.command_prefix, still_asks_when_tainted=still_asks_when_tainted(tool))
+
+
+def kind_of(tool_name: str, args: Mapping[str, Any], connection_id: uuid.UUID | None) -> Kind | None:
+    """The kind of action a call is: its tool and account, and for a command tool its first words (up
+    to three, never a flag). None for a command no rule could name."""
+    command_arg = COMMAND_TOOLS.get(tool_name)
+    if command_arg is None:
+        return Kind(tool_name, None, connection_id)
+    command = args.get(command_arg)
+    words = command_words(command) if isinstance(command, str) else None
     suggested: list[str] = []
     for word in (words or ())[:SUGGESTED_WORDS]:
         if word.startswith("-"):
@@ -164,7 +191,7 @@ def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
         suggested.append(word)
     if not suggested or prefix_problem(tuple(suggested)) is not None:
         return None
-    return Offer(command_prefix=shlex.join(suggested), still_asks_when_tainted=_still_asks_when_tainted(tool))
+    return Kind(tool_name, shlex.join(suggested), connection_id)
 
 
 def saved_prefix(tool: RegisteredTool, args: Mapping[str, Any], command_prefix: str | None) -> str | None:
@@ -173,6 +200,8 @@ def saved_prefix(tool: RegisteredTool, args: Mapping[str, Any], command_prefix: 
     Raises `RuleRefused` past the fixed limits."""
     if tool.plugin_id == PLATFORM_PLUGIN_ID:  # the Manager acts with someone's rights (ADR 0029)
         raise RuleRefused(ACTS_FOR_SOMEONE)
+    if tool.plugin_id == BROWSER_PLUGIN_ID:
+        raise RuleRefused(ON_WEBSITES)
     if tool.spec.risk in NEVER:
         raise RuleRefused(NEVER[tool.spec.risk])
     if tool.spec.risk not in RULE_RISKS:
@@ -208,7 +237,18 @@ def starts_with(command: Any, prefix: str) -> bool:
     return words[: len(wanted)] == wanted
 
 
-def covers(rule: RuleRow, tool_name: str, args: Mapping[str, Any], connection_id: uuid.UUID | None) -> bool:
+def example_args(kind: Kind) -> dict[str, Any]:
+    """Arguments the kind covers and no narrower than it: a command that is just its words."""
+    command_arg = COMMAND_TOOLS.get(kind.tool_name)
+    return {command_arg: kind.command_prefix} if command_arg else {}
+
+
+def includes(kind: Kind, other: Kind) -> bool:
+    """Whether everything `other` names is named by `kind` too: `npm` includes `npm test`."""
+    return covers(kind, other.tool_name, example_args(other), other.connection_id)
+
+
+def covers(rule: Kind, tool_name: str, args: Mapping[str, Any], connection_id: uuid.UUID | None) -> bool:
     """Whether the rule names this call: its tool, its account, and (for a command tool) the
     words its command starts with, whole words only."""
     if rule.tool_name != tool_name or rule.connection_id != connection_id:
@@ -237,6 +277,6 @@ def matching(
     connection_id: uuid.UUID | None,
 ) -> RuleRow | None:
     """The rule that lets this call run without asking, if one does and the limits allow it."""
-    if not may_allow(tool.spec.risk, risk, tainted=tainted):
+    if tool.plugin_id in NO_RULES or not may_allow(tool.spec.risk, risk, tainted=tainted):
         return None
     return next((rule for rule in rules if covers(rule, tool.name, args, connection_id)), None)

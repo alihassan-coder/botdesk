@@ -235,6 +235,7 @@ def manifest(access: ComputerAccess | None = None) -> PluginManifest:
                 egress="open",
                 untrusted_output=True,
                 summarize=lambda args: f"Run `{_short(args.command)}` on the bot's computer",
+                earnable=True,  # only the commands in `runtime.trust.SAFE_COMMANDS`
             ),
             ToolSpec(
                 name="start_app",
@@ -303,7 +304,10 @@ def manifest(access: ComputerAccess | None = None) -> PluginManifest:
             ToolSpec(
                 name="screenshot",
                 title="Save a screenshot",
-                description="Save a picture of your computer's screen to your Files (screenshots/).",
+                description=(
+                    "Look at your computer's screen: its picture is saved to your Files (screenshots/) and, if "
+                    "your model sees pictures, shown to you."
+                ),
                 args_model=NoArgs,
                 risk="read",
                 handler=screenshot,

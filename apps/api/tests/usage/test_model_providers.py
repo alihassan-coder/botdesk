@@ -18,6 +18,7 @@ from src.core.database import utcnow
 from src.core.secrets import SecretBox, SecretUnreadable, build_secret_box
 from src.core.url_guard import UnsafeUrl, check_base_url
 from src.model_providers import ModelInfo, Pricing, ProviderError, adapter_for, scrub
+from src.model_providers.preferred import PREFERRED
 from src.models import ProviderCredential
 from src.runtime.chat_model import ModelResolver, ModelUnavailable, StandInModel, describe_model_error
 from src.services import provider_service
@@ -182,6 +183,14 @@ async def test_gemini_keeps_chat_models_and_drops_the_models_prefix() -> None:
         ]
     }
     assert [m.model for m in await _list("gemini", body)] == ["gemini-3-pro"]
+
+
+def test_only_openai_itself_is_asked_through_its_responses_api() -> None:
+    """LangChain moves models with OpenAI-like names there by itself; other servers may not have it."""
+    for kind in ("openrouter", "groq", "gemini", "custom"):
+        chat = adapter_for(kind).chat_model("gpt-5.3-codex", "test-key-not-real-1234", "https://models.example/v1")
+        assert isinstance(chat, ChatOpenAI)
+        assert chat._use_responses_api({"tools": [{"type": "function"}]}) is False
 
 
 async def test_provider_errors_never_carry_the_key() -> None:
@@ -402,15 +411,14 @@ async def test_claude_waits_out_a_short_rate_limit_but_never_an_hour(
         assert "Try again in 60 minutes," in describe_model_error(raised.value)
 
 
-def test_the_default_model_is_one_anthropic_still_serves() -> None:
-    """Bots that don't name a model use the default. The Anthropic SDK lists the models it retires,
-    with the date they stop: the default must never be one of them (claude-sonnet-4-5 stopped on
-    2026-11-30). After an SDK upgrade this fails if the default is on its way out."""
+def test_the_claude_models_botdesk_picks_are_ones_anthropic_still_serves() -> None:
+    """Bots that don't name a model use the one BotDesk picks. The Anthropic SDK lists the models it
+    retires, with the date they stop: we must never pick one of them (claude-sonnet-4-5 stopped on
+    2026-11-30). After an SDK upgrade this fails if one of ours is on its way out."""
     from anthropic.resources.messages.messages import DEPRECATED_MODELS
 
-    provider, _, model = str(Settings.model_fields["default_model_id"].default).partition(":")
-    assert provider == "anthropic"
-    assert model not in DEPRECATED_MODELS, f"{model} is retired on {DEPRECATED_MODELS[model]}: pick a current model"
+    retired = {model: DEPRECATED_MODELS[model] for model in PREFERRED["anthropic"] if model in DEPRECATED_MODELS}
+    assert not retired, f"Take these out of model_providers/preferred.py: {retired}"
 
 
 def test_only_a_model_that_cant_use_tools_is_called_one() -> None:
@@ -454,7 +462,9 @@ def _key_of(model: ChatOpenAI) -> str:
 
 
 async def test_a_run_uses_the_org_key_then_the_server_key_then_the_stand_in(providers: FakeProviders) -> None:
-    settings = TEST_SETTINGS.model_copy(update={"openai_api_key": SecretStr("sk-from-the-environment")})
+    settings = TEST_SETTINGS.model_copy(
+        update={"openai_api_key": SecretStr("sk-from-the-environment"), "lend_server_keys": True}
+    )
     async with api_client(settings, providers) as (app, client):
         me = await sign_up(client)
         org_id = uuid.UUID(me["organizations"][0]["id"])
@@ -464,7 +474,9 @@ async def test_a_run_uses_the_org_key_then_the_server_key_then_the_stand_in(prov
         assert isinstance(from_env, ChatOpenAI)
         assert _key_of(from_env) == "sk-from-the-environment"
         assert isinstance(await resolve(org_id, "anthropic:claude-opus-5-5"), StandInModel)
-        assert isinstance(await resolve(org_id, ""), StandInModel)  # DEFAULT_MODEL_ID is Anthropic's
+        default = await resolve(org_id, "")  # the default is a model of the provider that has a key
+        assert isinstance(default, ChatOpenAI)
+        assert default.model_name == PREFERRED["openai"][0]
 
         async with app.state.sessionmaker() as db:
             for kind, key in (("openai", "sk-org-openai-key"), ("anthropic", "sk-ant-org-key")):

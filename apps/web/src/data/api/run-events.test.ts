@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message, Thread } from "../types";
 import { toApproval, toMessage } from "./map";
-import { applyRunEvent, continueStoppedRun, upsertApproval, withActiveRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
+import { applyRunEvent, continueStoppedRun, retryReply, upsertApproval, withActiveRuns, withUnansweredRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
 import type { ApiApproval, ApiLocalTurn, ApiMessage, ApiRun, ApiRunEvent, ApiTask } from "./types";
 
 const thread: Thread = {
@@ -82,8 +82,10 @@ describe("a chat's live updates", () => {
   });
 
   it("a reply stopped before any words leaves nothing behind; one stopped midway keeps its words", () => {
-    expect(play(started, cancelled)).toMatchObject({ messages: [], runs: [] });
-    expect(only(play(started, delta("Half"), cancelled))).toMatchObject({ status: "complete", parts: [{ type: "text", text: "Half" }] });
+    expect(play(started, cancelled)).toMatchObject({ messages: [{ status: "error", errorCode: "stopped", stoppedRunId: "r1" }], runs: [] });
+    const half = play(started, delta("Half"), cancelled).messages[0];
+    expect(half).toMatchObject({ status: "error", errorCode: "stopped", error: undefined, parts: [{ type: "text", text: "Half" }] });
+    expect(play(cancelled).messages).toEqual([]); // stopped before it started: there's nothing to say
   });
 
   it("run_failed marks the reply with the reason, even when no words came", () => {
@@ -105,7 +107,6 @@ describe("a chat's live updates", () => {
     const stoppedChat = play(started, delta("Checked two of three"), limit);
     const [stopped] = stoppedChat.messages;
     expect(stopped).toMatchObject({ id: "m1", status: "error", errorCode: "limit", stoppedRunId: "r1" });
-    expect(play(started, failed).messages[0].stoppedRunId).toBeUndefined(); // only a limit continues
 
     const continued = continueStoppedRun(stoppedChat, stopped, "r1");
     expect(continued.messages[0]).toMatchObject({ id: "m1", status: "streaming", error: undefined, stoppedRunId: undefined });
@@ -114,6 +115,34 @@ describe("a chat's live updates", () => {
     const more = event({ kind: "message_delta", data: { messageId: "m1", botId: "b1", text: "\n\nand the third." } });
     const after = [resumed, more].reduce(applyRunEvent, continued);
     expect(after.messages[0]).toMatchObject({ status: "streaming", parts: [{ type: "text", text: "Checked two of three\n\nand the third." }] });
+  });
+
+  it("a reply that answered at its limit goes on in the same message, and the finished one drops the notice", () => {
+    const saved = (text: string, stopped: boolean) =>
+      event({
+        kind: "message_saved",
+        data: {
+          message: {
+            id: "m1", threadId: "t1", author: { type: "bot", id: "b1" }, status: "complete", createdAt: "2026-11-27T10:00:00Z",
+            parts: [{ type: "text", text }, ...(stopped ? [{ type: "limit-stop", runId: "r1", text: "This run reached its limit of 50 model steps." }] : [])],
+          },
+        },
+      });
+    const finished = event({ kind: "run_finished", data: { status: "succeeded", code: "limit" } });
+    const chat = play(started, delta("Two of three."), saved("Two of three.", true), finished);
+    expect(chat.messages[0]).toMatchObject({ id: "m1", status: "complete", errorCode: "limit", stoppedRunId: "r1" });
+
+    const continued = continueStoppedRun(chat, chat.messages[0], "r1");
+    expect(continued.messages[0]).toMatchObject({ status: "streaming", errorCode: undefined });
+    const resumed = event({ kind: "run_resumed", data: { botId: "b1", after: "limit" } });
+    const more = event({ kind: "message_delta", data: { messageId: "m1", botId: "b1", text: "\n\nAnd the third." } });
+    const going = [resumed, more].reduce(applyRunEvent, continued);
+    expect(going.messages).toEqual([expect.objectContaining({ status: "streaming", parts: [{ type: "text", text: "Two of three.\n\nAnd the third." }] })]);
+
+    const whole = applyRunEvent(going, saved("Two of three.\n\nAnd the third.", false));
+    expect(whole.messages).toHaveLength(1);
+    expect(whole.messages[0]).toMatchObject({ status: "complete" });
+    expect(whole.messages[0].errorCode).toBeUndefined();
   });
 
   it("a bot's plan shows as a checklist above its words, and the newest plan replaces it", () => {
@@ -138,6 +167,18 @@ describe("a chat's live updates", () => {
     const mine = apiMessage("m5", "Hi", { type: "user", id: "u1" }, "2026-11-12T09:00:03Z");
     const saved = event({ kind: "message_saved", runId: null, data: { message: mine } });
     expect(play(saved, saved).messages.map((m) => m.id)).toEqual(["m5"]);
+  });
+
+  it("your message is never there twice: the saved one takes the place of the one being sent", () => {
+    const mine = apiMessage("m5", "Hi", { type: "user", id: "u1" }, "2026-11-12T09:00:03Z");
+    const sending: Message = { ...toMessage(mine), id: "local-1", status: undefined };
+    const saved = event({ kind: "message_saved", runId: null, data: { message: mine } });
+    const ids = (messages: Message[]) => applyRunEvent({ ...start, messages }, saved).messages.map((m) => m.id);
+    expect(ids([sending])).toEqual(["m5"]);
+    // Sent twice: only one of them is saved so far. One that failed, or says something else, stays.
+    expect(ids([sending, { ...sending, id: "local-2" }])).toEqual(["m5", "local-2"]);
+    expect(ids([{ ...sending, status: "error" }])).toEqual(["local-1", "m5"]);
+    expect(ids([{ ...sending, parts: [{ type: "text", text: "Hello" }] }])).toEqual(["local-1", "m5"]);
   });
 });
 
@@ -313,7 +354,7 @@ describe("decisions are final", () => {
     expect(chat.endedRunIds).toEqual(["r1"]);
     const late = play(started, cancelled, requested({ id: "a2" }));
     expect(late.runs).toEqual([]);
-    expect(late.messages).toEqual([]); // no stand-in reply typing forever
+    expect(late.messages).toMatchObject([{ status: "error", errorCode: "stopped" }]); // no stand-in reply typing forever
   });
 
   it("a chat that loads an approval already decided here doesn't pause its run again", () => {
@@ -633,5 +674,58 @@ describe("a turn on a member's desktop (ADR 0033)", () => {
     expect(listed.runs[0]).toMatchObject({ status: "waiting_desktop", localTurn: { state: "working", startedAt: "2026-11-12T09:00:02Z" } });
     expect(only(listed)).toMatchObject({ id: "typing-r1", status: "streaming" });
     expect(withActiveRuns(start, "t1", [apiRun({ status: "waiting_desktop" })]).runs[0]).toMatchObject({ status: "waiting_desktop" });
+  });
+});
+
+describe("a reply that failed", () => {
+  const failedWith = (code?: string) => event({ kind: "run_failed", data: { status: "failed", error: "No.", ...(code ? { code } : {}) } });
+
+  it("keeps the codes the chat has a better offer for, and drops ones it doesn't know", () => {
+    expect(play(started, failedWith("provider_no_credit")).messages[0].errorCode).toBe("provider_no_credit");
+    expect(play(started, failedWith("something_new")).messages[0].errorCode).toBeUndefined();
+    expect(play(started, failedWith()).messages[0]).toMatchObject({ error: "No.", stoppedRunId: "r1" });
+  });
+
+  it("tried again, thinks in place of its notice, with the steps the same run already took", () => {
+    const step = event({ kind: "tool_started", data: { toolExecutionId: "x1", tool: "gmail.search", risk: "read", args: {} } });
+    const chat = play(started, step, delta("Half an ans"), failedWith());
+    const again = retryReply(chat, chat.messages[0], "r1");
+    expect(only(again)).toMatchObject({ id: "typing-r1", status: "streaming", parts: [{ type: "tool-call", toolExecutionId: "x1" }, { type: "text", text: "" }] });
+    expect(again.runs).toMatchObject([{ id: "r1", botId: "b1" }]);
+    // Its words go on in it, whatever id the new reply has.
+    const words = applyRunEvent(again, event({ kind: "message_delta", data: { messageId: "m2", botId: "b1", text: "Whole" } }));
+    expect(only(words)).toMatchObject({ id: "m2", parts: [{ type: "tool-call" }, { type: "text", text: "Whole" }] });
+  });
+
+  it("tried again as a new run, starts clean, and never shows twice when the stream was faster", () => {
+    const chat = play(started, delta("Half"), cancelled);
+    expect(only(retryReply(chat, chat.messages[0], "r2"))).toMatchObject({ id: "typing-r2", parts: [{ type: "text", text: "" }] });
+    const faster = applyRunEvent(chat, event({ kind: "run_started", runId: "r2", data: { botId: "b1" } }));
+    expect(only(retryReply(faster, chat.messages[0], "r2"))).toMatchObject({ id: "typing-r2", status: "streaming" });
+  });
+});
+
+describe("withUnansweredRuns (a chat that just opened)", () => {
+  const run = (patch: Partial<ApiRun>): ApiRun => ({
+    id: "r1", botId: "b1", threadId: "t1", triggerMessageId: "q1", replyMessageId: null, status: "failed", stepsUsed: 1, maxSteps: 25, maxSeconds: 900,
+    error: "The model didn't answer.", errorCode: null, createdAt: "2026-11-12T09:00:00Z", startedAt: "2026-11-12T09:00:01Z", finishedAt: "2026-11-12T09:00:05Z", ...patch,
+  });
+  const asked = toMessage(apiMessage("q1", "Hi?", { type: "user", id: "u1" }, "2026-11-12T09:00:00Z"));
+  const later = toMessage(apiMessage("q2", "Hello?", { type: "user", id: "u1" }, "2026-11-12T10:00:00Z"));
+  const opened: ChatSlice = { ...start, runs: [], messages: [asked, later] };
+
+  it("says what wasn't answered, where the reply would have been", () => {
+    const chat = withUnansweredRuns(opened, "t1", [run({ errorCode: "no_model" }), run({ id: "r2", status: "cancelled", error: null, finishedAt: "2026-11-12T10:00:03Z" })]);
+    expect(chat.messages.map((m) => m.id)).toEqual(["q1", "typing-r1", "q2", "typing-r2"]);
+    expect(chat.messages[1]).toMatchObject({ status: "error", errorCode: "no_model", error: "The model didn't answer.", stoppedRunId: "r1" });
+    expect(chat.messages[3]).toMatchObject({ status: "error", errorCode: "stopped", stoppedRunId: "r2" });
+  });
+
+  it("leaves out ones already shown, going again, or older than the messages shown", () => {
+    const once = withUnansweredRuns(opened, "t1", [run({})]);
+    expect(withUnansweredRuns(once, "t1", [run({})])).toBe(once);
+    const going: ChatSlice = { ...opened, runs: [{ id: "r1", threadId: "t1" }] };
+    expect(withUnansweredRuns(going, "t1", [run({})])).toBe(going);
+    expect(withUnansweredRuns(opened, "t1", [run({})], later.createdAt)).toBe(opened);
   });
 });

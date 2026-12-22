@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/command";
 import { useBots, useThreads } from "@/data/store";
 import { BotAvatar } from "@/features/bots/bot-avatar";
+import { SETTINGS_PLACES } from "@/lib/settings-places";
 
 const PAGES = [
   { label: "Approvals", href: "/approvals", icon: Inbox },
@@ -22,7 +23,6 @@ const PAGES = [
   { label: "Files", href: "/files", icon: FolderOpen },
   { label: "Connect apps", href: "/apps", icon: Plug },
   { label: "Marketplace", href: "/marketplace", icon: Store },
-  { label: "Settings", href: "/settings/profile", icon: Settings },
 ];
 
 const OPEN_EVENT = "botdesk:open-command-palette";
@@ -85,6 +85,14 @@ export function CommandPalette() {
             {PAGES.map(({ label, href, icon: Icon }) => (
               <CommandItem key={href} onSelect={run(() => router.push(href))}>
                 <Icon /> {label}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+          <CommandSeparator />
+          <CommandGroup heading="Settings">
+            {SETTINGS_PLACES.flatMap((place) => place.pages).map(({ label, href, words }) => (
+              <CommandItem key={href} value={`Settings ${label}`} keywords={words.split(" ")} onSelect={run(() => router.push(href))}>
+                <Settings /> {label}
               </CommandItem>
             ))}
           </CommandGroup>

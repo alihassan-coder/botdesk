@@ -1,8 +1,9 @@
 """The organization's storage provider (ADR 0017 §2): which storage it uses, opening it for a
 request or a run, and switching to another (checked with a live write first).
 
-No row means Local: a folder on this server, `FILES_DIR/<organization id>/`, unless the operator
-turned Local off (`LOCAL_FILES=false`). S3-compatible storage keeps its keys sealed by the vault.
+No row means BotDesk's own storage: Local, a folder on this server (`FILES_DIR/<organization id>/`),
+or, where the operator turned that off (`LOCAL_FILES=false`), the database (ADR 0039).
+S3-compatible storage and Cloudinary keep their keys sealed by the vault.
 """
 
 import json
@@ -16,21 +17,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.database import utcnow
-from src.core.errors import BadRequest, Unavailable
+from src.core.errors import BadRequest
 from src.core.url_guard import PRIVATE_NETWORK, UnsafeUrl, check_base_url
 from src.models import Bot, ComputerProvider
-from src.schemas.file import CloudinaryOut, S3In, S3Out, StorageIn, StorageOut
+from src.schemas.file import BuiltInOut, CloudinaryOut, S3In, S3Out, StorageIn, StorageOut
 from src.services.credential_vault import CredentialVault
-from src.storage import FileStorage, LocalStorage, S3Location, S3Storage, StorageError
+from src.storage import DatabaseStorage, FileStorage, Limits, LocalStorage, S3Location, S3Storage, StorageError
 from src.storage.cloudinary import CloudinaryStorage
+from src.storage.database import MB
 
 STORAGE = "storage"
 LOCAL = "local"
+DATABASE = "database"
 S3 = "s3"
 CLOUDINARY = "cloudinary"
 ROOT = "botdesk"
 
-LOCAL_OFF = "This server doesn't keep files itself. An owner or admin can choose storage in Settings → Computers."
 PRIVATE_STORAGE = (
     "That address is on a private network, which this server doesn't allow. "
     "Self-hosting? Set ALLOW_PRIVATE_STORAGE_URLS=true."
@@ -60,27 +62,58 @@ async def find(db: AsyncSession, org_id: uuid.UUID) -> ComputerProvider | None:
     )
 
 
-def view_of(row: ComputerProvider | None, settings: Settings) -> StorageOut:
-    if row is None or row.provider == LOCAL:
-        return StorageOut(provider="local", s3=None, local_available=settings.local_files, checked_at=None)
-    if row.provider == CLOUDINARY:
-        cloudinary = CloudinaryOut(cloud_name=row.config["cloud_name"], api_key_hint=row.secret_hint)
-        return StorageOut(
-            provider="cloudinary",
-            s3=None,
-            cloudinary=cloudinary,
-            local_available=settings.local_files,
-            checked_at=row.checked_at,
+def database_limits(settings: Settings) -> Limits:
+    return Limits(
+        file_mb=_database_file_mb(settings),
+        org_mb=settings.database_files_quota_mb,
+        total_mb=settings.database_files_total_mb,
+        hourly_mb=settings.database_writes_mb_per_hour,
+        table_mb=settings.database_files_table_max_mb,
+    )
+
+
+def database_storage(db: AsyncSession, org_id: uuid.UUID, settings: Settings) -> DatabaseStorage:
+    """The built-in storage in `db`'s transaction: the caller commits what it writes and deletes."""
+    return DatabaseStorage(db, org_id, database_limits(settings))
+
+
+def _database_file_mb(settings: Settings) -> int:
+    return min(settings.database_file_max_mb, settings.file_max_mb)
+
+
+def view_of(
+    row: ComputerProvider | None, settings: Settings, built_in_bytes: int, *, server_full: bool = False
+) -> StorageOut:
+    """`built_in_bytes`: what the organization has in the database, shown even after it moved to
+    its own storage, as those files stay there."""
+    own = LOCAL if settings.local_files else DATABASE
+    provider = own if row is None or row.provider == LOCAL else row.provider
+    built_in = None
+    if provider == DATABASE or built_in_bytes:
+        built_in = BuiltInOut(
+            used_bytes=built_in_bytes,
+            quota_bytes=settings.database_files_quota_mb * MB,
+            file_max_bytes=_database_file_mb(settings) * MB,
+            server_full=server_full,
         )
+    view = StorageOut(
+        provider=provider, s3=None, built_in=built_in, local_available=settings.local_files, checked_at=None
+    )
+    if row is None or row.provider == LOCAL:
+        return view
+    view.checked_at = row.checked_at
+    if row.provider == CLOUDINARY:
+        view.cloudinary = CloudinaryOut(cloud_name=row.config["cloud_name"], api_key_hint=row.secret_hint)
+        return view
     location = _location(row)
-    s3 = S3Out(
+    view.s3 = S3Out(
         endpoint=location.endpoint,
         region=location.region,
         bucket=location.bucket,
         prefix=location.prefix,
         access_key_hint=row.secret_hint,
     )
-    return StorageOut(provider="s3", s3=s3, local_available=settings.local_files, checked_at=row.checked_at)
+    return view
 
 
 async def open_storage(
@@ -89,12 +122,14 @@ async def open_storage(
     settings: Settings,
     vault: CredentialVault,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    db: AsyncSession,
 ) -> OrgStorage:
-    """The organization's storage, ready to use. `Unavailable` when it's Local and Local is off.
+    """The organization's storage, ready to use. The built-in one works in `db`'s transaction.
     `transport` replaces Cloudinary's network in tests."""
     if row is None or row.provider == LOCAL:
         if not settings.local_files:
-            raise Unavailable(LOCAL_OFF)
+            return OrgStorage(database_storage(db, org_id, settings), DATABASE)
         return OrgStorage(LocalStorage(Path(settings.files_dir) / str(org_id)), LOCAL)
     if row.provider == CLOUDINARY:
         keys = json.loads(vault.unseal(row.encrypted_secret))
@@ -120,11 +155,12 @@ async def choose(
 ) -> ComputerProvider | None:
     """Switch the organization to this storage once a live write, read and delete works, and lay
     out its folders (`botdesk/`, one per bot, `_shared`). The caller commits. Returns the row, or
-    None for Local (no row)."""
+    None for BotDesk's own storage (no row): Local, or the database where Local is off."""
     existing = await find(db, org_id)
-    if body.provider == LOCAL:
-        storage = await open_storage(None, org_id, settings, vault)
-        await _prepare(storage.files, bots)
+    if body.provider in (LOCAL, DATABASE):
+        if settings.local_files:  # the database has no folders to lay out, and nothing to check
+            storage = await open_storage(None, org_id, settings, vault, db=db)
+            await _prepare(storage.files, bots)
         if existing is not None:
             await db.delete(existing)
         return None

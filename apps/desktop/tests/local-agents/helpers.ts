@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEnv, TurnIO } from "../../src/local-agents/agents/adapter";
+import type { TurnTools } from "../../src/local-agents/bot-tools";
 import { startProcess } from "../../src/local-agents/process/spawn";
-import type { LocalTurn, PermissionAsk, PermissionDecision, TurnEvent } from "../../src/local-agents/types";
+import type { BotTool, BotToolCall, BotToolResult, LocalTurn, PermissionAsk, PermissionDecision, TurnEvent } from "../../src/local-agents/types";
 
 export const FIXTURES = join(__dirname, "fixtures");
 
@@ -61,8 +62,32 @@ export function recorder() {
   };
 }
 
+export const SEND_EMAIL: BotTool = {
+  name: "gmail__send_email",
+  title: "Send an email",
+  description: "Sends an email from Ali's Gmail.",
+  inputSchema: { type: "object", properties: { to: { type: "string" } }, required: ["to"] },
+  readOnly: false,
+};
+export const READ_CALENDAR: BotTool = { name: "calendar__list_events", title: "List events", description: "Lists the events of a day.", inputSchema: { type: "object" }, readOnly: true };
+
+/** The bot's tools for a turn, answered by `call`. */
+export function botTools(call: (call: BotToolCall, watch: Parameters<TurnTools["call"]>[1]) => Promise<BotToolResult> | BotToolResult = () => ({ text: "Sent.", isError: false })) {
+  const calls: BotToolCall[] = [];
+  const tools: TurnTools = {
+    list: [SEND_EMAIL, READ_CALENDAR],
+    instructions: "You also have BotDesk's tools.",
+    call: async (made, watch) => {
+      calls.push(made);
+      return call(made, watch);
+    },
+    hold: () => undefined,
+  };
+  return { tools, calls };
+}
+
 /** A TurnIO that keeps what the adapter emitted and answers permission questions with `decide`. */
-export function fakeIO(decide: (ask: PermissionAsk, withdrawn?: AbortSignal) => Promise<PermissionDecision> | PermissionDecision = () => ({ decision: "allow" })) {
+export function fakeIO(decide: (ask: PermissionAsk, withdrawn?: AbortSignal) => Promise<PermissionDecision> | PermissionDecision = () => ({ decision: "allow" }), tools: TurnTools | null = null) {
   const events: TurnEvent[] = [];
   const asks: PermissionAsk[] = [];
   const controller = new AbortController();
@@ -72,6 +97,7 @@ export function fakeIO(decide: (ask: PermissionAsk, withdrawn?: AbortSignal) => 
       asks.push(ask);
       return decide(ask, withdrawn);
     },
+    tools,
     signal: controller.signal,
   };
   return {

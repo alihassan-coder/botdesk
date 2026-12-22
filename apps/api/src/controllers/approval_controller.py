@@ -2,7 +2,7 @@
 
 Deciding saves the decision, its event and the job that resumes the paused run in one
 transaction, so a run never continues on a decision that wasn't saved, and a saved decision
-always gets its run moving again.
+always gets its run moving again. What it does to the bot's trust (ADR 0041 §3) is in there too.
 """
 
 import uuid
@@ -17,7 +17,8 @@ from src.models.approval import ApprovalStatus
 from src.plugins.registry import ToolRegistry
 from src.runtime.runner import RunManager
 from src.schemas.approval import ApprovalOut, DecisionIn
-from src.services import approval_service, mcp_server_service, run_event_service
+from src.services import approval_service, mcp_server_service, run_event_service, trust_record_service, trust_service
+from src.services.approval_service import ApprovalView
 
 
 async def _registry(db: AsyncSession, access: Access, runs: RunManager) -> ToolRegistry:
@@ -48,15 +49,30 @@ async def list_approvals(
         before=before,
         before_id=before_id,
     )
-    registry = await _registry(db, access, runs)
-    return [approval_service.approval_out(view, registry) for view in views]
+    return await _shown(db, access, runs, views, await _registry(db, access, runs))
+
+
+async def _shown(
+    db: AsyncSession, access: Access, runs: RunManager, views: list[ApprovalView], registry: ToolRegistry
+) -> list[ApprovalOut]:
+    """The cards as this person sees them, with the bot's record and what it asks them (ADR 0041)."""
+    said = await trust_record_service.for_approvals(
+        db, views, user_id=access.user.id, registry=registry, goal=trust_service.goal(runs.settings)
+    )
+    nothing = trust_record_service.ApprovalTrust()
+    cards = []
+    for view in views:
+        trust = said.get(view.approval.id, nothing)
+        cards.append(approval_service.approval_out(view, registry, record=trust.record, promotion=trust.promotion))
+    return cards
 
 
 async def get_approval(db: AsyncSession, access: Access, runs: RunManager, approval_id: uuid.UUID) -> ApprovalOut:
     view = await approval_service.get_approval(
         db, org_id=access.org.id, user_id=access.user.id, approval_id=approval_id
     )
-    return approval_service.approval_out(view, await _registry(db, access, runs))
+    (shown,) = await _shown(db, access, runs, [view], await _registry(db, access, runs))
+    return shown
 
 
 async def decide(
@@ -73,6 +89,7 @@ async def decide(
         edited_args=body.edited_args,
         registry=registry,
         remember=body.remember,
+        note=body.note,
     )
     approval = decided.view.approval
     run_event_service.add_event(
@@ -83,9 +100,19 @@ async def decide(
         kind="approval_decided",
         data={"approval": approval_service.approval_json(decided.view, registry)},
     )
+    trust_changed = await trust_service.decided(
+        db,
+        approval,
+        registry=registry,
+        goal=trust_service.goal(runs.settings),
+        user_id=access.user.id,
+        remembered=body.remember is not None and not decided.expired,
+    )
+    if trust_changed:
+        trust_service.add_trust_event(db, approval.org_id, approval.thread_id, approval.bot_id, approval_id=approval.id)
     run = await db.get(Run, approval.run_id)
-    # It carries on with the decision (expired counts as no). A local agent's question isn't what its
-    # run waits for: the desktop app reads the decision, and its agent carries on (ADR 0033).
+    # It carries on with the decision (expired counts as no). One a local agent asked for isn't what its
+    # run waits for: the desktop app reads the decision, and its agent carries on (ADR 0033, 0036).
     if run is not None and approval.local_turn_id is None:
         await runs.resume(db, run)
     await db.commit()
@@ -93,4 +120,5 @@ async def decide(
 
     if decided.expired:
         raise Conflict(approval_service.EXPIRED)
-    return approval_service.approval_out(decided.view, registry)
+    (shown,) = await _shown(db, access, runs, [decided.view], registry)
+    return shown

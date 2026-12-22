@@ -1,5 +1,7 @@
 """Why a run stops early: each error carries what people see and, where Continue can help, a code."""
 
+from src.model_providers.problems import ProblemCode
+
 
 class RunError(Exception):
     """A run can't go on. The message is shown to people as the run's error."""
@@ -10,12 +12,20 @@ class ModelCallFailed(RunError):
     over a limit, the key refused) and nothing reached the chat, so the bot's backup model may answer.
     `refusal`: the provider refused a tool call the model made, saying this, and nothing reached the
     chat, so the model may fix the call and try again. `too_big`: the provider refused the request for
-    its size and nothing reached the chat, so a shorter one may be sent instead."""
+    its size and nothing reached the chat, so a shorter one may be sent instead. `code`: the run's error
+    code, so the web can offer the button that fixes it (`model_providers/problems.py`)."""
 
     def __init__(
-        self, message: str, *, backup_may_answer: bool, refusal: str | None = None, too_big: bool = False
+        self,
+        message: str,
+        *,
+        backup_may_answer: bool,
+        refusal: str | None = None,
+        too_big: bool = False,
+        code: ProblemCode | None = None,
     ) -> None:
         super().__init__(message)
+        self.code = code
         self.backup_may_answer = backup_may_answer
         self.refusal = refusal
         self.too_big = too_big

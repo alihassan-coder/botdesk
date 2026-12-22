@@ -41,6 +41,17 @@ from src.core.errors import AppError
 from src.core.secrets import SecretBox
 from src.core.url_guard import GuardedTransport, check_base_url
 from src.model_providers import BUILT_IN, ModelInfo, Pricing, ProviderError, adapter_for, scrub
+from src.model_providers.problems import (
+    ProblemCode,
+    cant_use_tools,
+    causes,
+    not_on_the_free_tier,
+    problem_code,
+    status_of,
+    takes_no_more_at_once,
+    too_long,
+    too_many_tools,
+)
 from src.runtime.prompt import from_another_bot
 from src.services import pricing, provider_service
 from src.services.model_catalog import ModelCatalog
@@ -176,9 +187,19 @@ def stand_in_model(provider: str, *, word_delay: float = 0.0) -> BaseChatModel:
     return StandInModel(provider=provider or "this model", word_delay=word_delay)
 
 
+def provider_name(provider_id: str) -> str:
+    """A provider as people know it ("OpenAI"); a custom server is just the model provider."""
+    spec = BUILT_IN.get(provider_id)
+    return spec.name if spec else "The model provider"
+
+
 class ModelUnavailable(Exception):
     """The bot's model can't be used (its key can't be read, or its server's address isn't allowed).
-    The message is safe to show as the run's error."""
+    The message is safe to show as the run's error; `code` is the run's error code."""
+
+    def __init__(self, message: str, code: ProblemCode | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -342,7 +363,7 @@ class ModelResolver:
                 # checks again on every connection and connects to the checked address.
                 transport = GuardedTransport(allow_private=allow_private)
         except ProviderError as error:
-            raise ModelUnavailable(f"{provider_id}: {error}") from error
+            raise ModelUnavailable(f"{provider_name(provider_id)}: {error}", "provider_key_invalid") from error
         except AppError as error:
             raise ModelUnavailable(error.message) from error
         return adapter_for(connection.kind).chat_model(model, connection.api_key, base_url, transport=transport)
@@ -360,59 +381,62 @@ def keys_in(error: BaseException) -> list[str]:
     key can be anything), so the exact key is taken out too. Follows `__cause__`/`__context__`,
     since LangChain re-raises SDK errors as its own."""
     found: list[str] = []
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        headers = getattr(getattr(current, "request", None), "headers", None)
-        if headers is not None:
-            for name in _KEY_HEADERS:
-                value = str(headers.get(name) or "")
-                value = value.removeprefix("Bearer ").removeprefix("bearer ").strip()
-                if value:
-                    found.append(value)
-        current = current.__cause__ or current.__context__
+    for cause in causes(error):
+        headers = getattr(getattr(cause, "request", None), "headers", None)
+        for name in _KEY_HEADERS if headers is not None else ():
+            value = str(headers.get(name) or "")
+            value = value.removeprefix("Bearer ").removeprefix("bearer ").strip()
+            if value:
+                found.append(value)
     return found
 
 
-# Statuses that say the provider or the model can't serve us now, whatever we send: the key refused
-# (401, 403), the model gone (404), a timeout (408), over a rate limit or quota (429), its own trouble
-# (500 to 504, Anthropic's 529 "overloaded"). A 400 or 413 is about the request: another model would
-# most likely refuse it too.
-_UNAVAILABLE_STATUSES = frozenset({401, 403, 404, 408, 429, 500, 502, 503, 504, 529})
+# Its own trouble (500 to 504, Anthropic's 529 "overloaded") or a timeout (408), whatever we send.
+_TROUBLE_STATUSES = frozenset({408, 500, 502, 503, 504, 529})
 # The same, said by an exception's type: SDKs name connection trouble and timeouts this way.
-_UNAVAILABLE_NAMES = (
+_UNREACHABLE_NAMES = (
     "ConnectError",
     "ConnectTimeout",
     "ReadTimeout",
     "Timeout",
     "APIConnectionError",
     "RemoteProtocolError",
-    "ServiceUnavailable",
-    "ResourceExhausted",
-    "Overloaded",
 )
+_UNAVAILABLE_NAMES = (*_UNREACHABLE_NAMES, "ServiceUnavailable", "ResourceExhausted", "Overloaded")
+# Refusals another provider's model wouldn't make: the key, the account, the limit or the model itself.
+_UNAVAILABLE_CODES = frozenset(
+    {"provider_key_invalid", "provider_no_credit", "provider_rate_limited", "model_unavailable"}
+)
+
+
+def _said(error: BaseException) -> str:
+    """Everything the provider said: SDK errors keep part of it only in their `body`."""
+    return f"{error} {getattr(error, 'body', None) or ''}"
+
+
+def _unreachable(error: BaseException) -> bool:
+    return any(name in type(cause).__name__ for cause in causes(error) for name in _UNREACHABLE_NAMES)
+
+
+def model_error_code(error: BaseException) -> ProblemCode | None:
+    """The run's `error_code` for a failed model call, or None when it's nothing a button can fix."""
+    if refused_tool_call(error):
+        return None
+    if any(isinstance(cause, ContextOverflowError) for cause in causes(error)):
+        return "context_too_long"
+    return next((code for cause in causes(error) if (code := problem_code(status_of(cause), _said(cause)))), None)
 
 
 def provider_unavailable(error: BaseException) -> bool:
     """Whether a model call failed because its provider or model can't serve us now (down, busy, over
-    a limit, the key refused, the model gone), not because of what was asked: the cases where a
-    backup model from elsewhere can answer instead. Follows `__cause__`/`__context__`."""
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, ModelUnavailable):
+    a limit, out of credit, the key refused, the model gone or without tools), not because of what was
+    asked: the cases where a backup model from elsewhere can answer instead."""
+    for cause in causes(error):
+        if isinstance(cause, ModelUnavailable) or status_of(cause) in _TROUBLE_STATUSES:
             return True
-        status = getattr(current, "status_code", None) or getattr(
-            getattr(current, "response", None), "status_code", None
-        )
-        if status in _UNAVAILABLE_STATUSES:
+        if any(name in type(cause).__name__ for name in _UNAVAILABLE_NAMES):
             return True
-        if any(name in type(current).__name__ for name in _UNAVAILABLE_NAMES):
-            return True
-        current = current.__cause__ or current.__context__
-    return False
+    return model_error_code(error) in _UNAVAILABLE_CODES
 
 
 # How a provider says it refused a tool call the model made (its name or arguments didn't fit the
@@ -426,42 +450,28 @@ REFUSAL_REASON_CHARS = 1_000
 def refused_tool_call(error: BaseException) -> str | None:
     """The provider's reason when it refused a tool call the model made, else None. The model can
     fix such a call and try again, unlike other bad requests. Follows `__cause__`/`__context__`."""
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        body = getattr(current, "body", None)
+    for cause in causes(error):
+        body = getattr(cause, "body", None)
         said = body.get("message") if isinstance(body, dict) else None
-        reason = said if isinstance(said, str) and said else str(current)
-        if getattr(current, "code", None) in _REFUSED_TOOL_CALL_CODES or any(
+        reason = said if isinstance(said, str) and said else str(cause)
+        if getattr(cause, "code", None) in _REFUSED_TOOL_CALL_CODES or any(
             phrase in reason.lower() for phrase in _REFUSED_TOOL_CALL
         ):
             return reason[:REFUSAL_REASON_CHARS]
-        current = current.__cause__ or current.__context__
     return None
 
 
 def request_too_big(error: BaseException) -> bool:
     """Whether the provider refused the request for its size: longer than the model reads (LangChain's
-    adapters raise `ContextOverflowError`; other providers say so in words) or bigger than it takes at
-    once (413, like Groq's "Request too large" past its per-minute token limit). Sending less may work;
+        adapters raise `ContextOverflowError`; other providers say so in words) or bigger than it takes at
+        once (413, like Groq's "Request too large" past its per-minute token limit). Sending less may work;
     waiting won't. Follows `__cause__`/`__context__`."""
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, ContextOverflowError):
-            return True
-        status = getattr(current, "status_code", None) or getattr(
-            getattr(current, "response", None), "status_code", None
-        )
-        lowered = str(current).lower()
-        if status == 413 or "request too large" in lowered:
-            return True
-        if any(phrase in lowered for phrase in _TOO_LONG) or _GEMINI_TOO_LONG.search(lowered):
-            return True
-        current = current.__cause__ or current.__context__
-    return False
+    return any(
+        isinstance(cause, ContextOverflowError)
+        or takes_no_more_at_once(status_of(cause), str(cause))
+        or too_long(str(cause))
+        for cause in causes(error)
+    )
 
 
 # How providers say how long to wait in words: Groq and OpenAI "Please try again in 1m12.5s" (a Go
@@ -475,11 +485,8 @@ def _wait_asked(error: BaseException) -> float | None:
     """How many seconds the provider asked us to wait before trying again, when it said: its
     `retry-after-ms` or `retry-after` header (in seconds), else its own words. The provider SDKs
     already wait out a short one before giving up. Follows `__cause__`/`__context__`."""
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        headers = getattr(getattr(current, "response", None), "headers", None)
+    for cause in causes(error):
+        headers = getattr(getattr(cause, "response", None), "headers", None)
         if headers is not None:
             for header, per_second in (("retry-after-ms", 1000), ("retry-after", 1)):
                 try:
@@ -488,9 +495,8 @@ def _wait_asked(error: BaseException) -> float | None:
                     continue  # absent, or a date (no provider BotDesk talks to sends one)
                 if math.isfinite(seconds) and seconds >= 0:
                     return seconds
-        if said := _WAIT_SAID.search(str(current)):
+        if said := _WAIT_SAID.search(str(cause)):
             return sum(float(amount) * _SECONDS_PER[unit.lower()] for amount, unit in _WAIT_PART.findall(said.group(1)))
-        current = current.__cause__ or current.__context__
     return None
 
 
@@ -510,75 +516,72 @@ def _wait_in_words(seconds: float) -> str:
     return _plural(hours, "hour") + (f" {_plural(minutes, 'minute')}" if minutes else "")
 
 
-def describe_model_error(error: Exception, *secrets: str) -> str:
-    """A model call failed mid-run: say why in words people can act on. Never includes a key:
-    the key the request carried (and any in `secrets`) is removed exactly, whatever its format,
-    and anything else that looks like a key is removed by pattern."""
-    status = getattr(error, "status_code", None)
-    lowered = str(error).lower()
-    if status in (401, 403) or "invalid api key" in lowered or "incorrect api key" in lowered:
-        return "The model provider refused the API key. An owner or admin can replace it in Settings → Models & keys."
-    # Before rate limits: Groq's "too large" names its per-minute token limit.
-    if status == 413 or "request too large" in lowered:
-        return (
-            "This request is too big for the model: the bot's tools and the chat add up to more than the "
-            "provider takes at once. Switch off tools this bot doesn't need in its Tools tab, or pick a model "
-            "with a higher limit."
-        )
-    if "maximum number of items is 128" in lowered or "too many tools" in lowered:
-        return "This bot has more tools than the model accepts (128 at most). Switch some off in its Tools tab."
-    if any(phrase in lowered for phrase in _TOO_LONG) or _GEMINI_TOO_LONG.search(lowered):
-        return (
-            "The chat and the bot's tools are longer than this model can read. Switch off tools this bot doesn't need "
-            "in its Tools tab, or pick a model that reads more."
-        )
-    if any(phrase in lowered for phrase in _NO_TOOLS):
-        return "This model can't use tools. Pick another model in the bot's settings."
+def describe_model_error(error: Exception, *secrets: str, who: str = "The model provider") -> str:
+    """A model call failed mid-run: say why in words people can act on. `who` names the provider.
+    Never includes a key: the key the request carried (and any in `secrets`) is removed exactly,
+    whatever its format, and anything else that looks like a key is removed by pattern."""
     if reason := refused_tool_call(error):
         return (
             "The model called a tool the wrong way, so its provider refused the call: "
             f"{scrub(reason, *secrets, *keys_in(error))}. Try again, or pick another model in the bot's settings."
         )
-    if status == 404 or "model_not_found" in lowered or "does not exist" in lowered:
-        return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
-    if status == 429:
-        if "insufficient_quota" in lowered:  # out of credit: waiting won't help, whatever the provider says
-            return (
-                "The model provider says this API key is out of credit or over its plan's quota. Add credit with the "
-                "provider, or use another key in Settings → Models & keys."
-            )
+    code = model_error_code(error)
+    if code == "provider_key_invalid":
+        return f"{who} refused the API key. An owner or admin can replace it in Settings → Models & keys."
+    if code == "provider_no_credit":  # waiting won't help, whatever the provider says
+        return (
+            f"{who} says this API key is out of credit or over its plan's quota. Add credit with the "
+            "provider, or use another key in Settings → Models & keys."
+        )
+    if code == "context_too_long":
+        return _too_long_sentence(error)
+    if code == "model_unavailable":
+        return _model_unavailable_sentence(error)
+    if code == "provider_rate_limited":
         if (wait := _wait_asked(error)) is not None:
             return (
-                f"The model provider says we're over its rate limit. Try again in {_wait_in_words(wait)}, "
+                f"{who} says we're over its rate limit. Try again in {_wait_in_words(wait)}, "
                 "or pick another model in the bot's settings."
             )
-        return "The model provider says we're over its rate limit or quota. Try again in a little while."
-    if isinstance(status, int) and status >= 500:  # 500 to 504, and Anthropic's 529 "overloaded"
-        return "The model provider had a problem on its side. Try again in a moment."
-    return f"The model couldn't reply: {scrub(str(error), *secrets, *keys_in(error))}"
+        return f"{who} says we're over its rate limit or quota. Try again in a little while."
+    status = next((found for cause in causes(error) if (found := status_of(cause))), None)
+    if status is not None and status >= 500:  # 500 to 504, and Anthropic's 529 "overloaded"
+        return f"{who} had a problem on its side. Try again in a moment."
+    if _unreachable(error):
+        return f"{who} didn't answer. Try again in a moment."
+    return f"The model couldn't reply: {scrub(_words_of(error), *secrets, *keys_in(error))}"
 
 
-# How providers say the prompt is longer than the model reads (OpenAI, Anthropic, Gemini, others).
-_TOO_LONG = (
-    "maximum context length",
-    "context_length_exceeded",
-    "context length exceeded",
-    "prompt is too long",
-    "input is too long",
-    "exceeds the context window",
-)
-# Gemini: "The input token count (1048577) exceeds the maximum number of tokens allowed".
-_GEMINI_TOO_LONG = re.compile(r"input token count \(\d+\) exceeds")
-# How they say the model can't call tools at all (not that one tool's schema was refused).
-_NO_TOOLS = (
-    "does not support tools",
-    "doesn't support tools",
-    "does not support tool use",
-    "does not support function calling",
-    "tool use is not supported",
-    "tools are not supported",
-    "tool calling is not supported",
-    "function calling is not enabled",
-    "tools is not available",
-    "support tool use",  # OpenRouter: "No endpoints found that support tool use"
-)
+def _too_long_sentence(error: BaseException) -> str:
+    if any(takes_no_more_at_once(status_of(cause), str(cause)) for cause in causes(error)):
+        return (
+            "This request is too big for the model: the bot's tools and the chat add up to more than the "
+            "provider takes at once. Switch off tools this bot doesn't need in its Tools tab, or pick a model "
+            "with a higher limit."
+        )
+    return (
+        "The chat and the bot's tools are longer than this model can read. Switch off tools this bot doesn't need "
+        "in its Tools tab, or pick a model that reads more."
+    )
+
+
+def _model_unavailable_sentence(error: BaseException) -> str:
+    said = " ".join(_said(cause) for cause in causes(error))
+    if too_many_tools(said):
+        return "This bot has more tools than the model accepts (128 at most). Switch some off in its Tools tab."
+    if cant_use_tools(said):
+        return "This model can't use tools. Pick another model in the bot's settings."
+    if not_on_the_free_tier(said):
+        return (
+            "This model isn't part of the provider's free plan. Pick another model in the bot's settings, "
+            "or turn on billing with the provider."
+        )
+    return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
+
+
+def _words_of(error: Exception) -> str:
+    """The provider's own sentence, without the JSON the SDKs wrap it in."""
+    body = getattr(error, "body", None)
+    inner = body.get("error", body) if isinstance(body, dict) else None
+    message = inner.get("message") if isinstance(inner, dict) else None
+    return message if isinstance(message, str) and message else str(error)

@@ -105,7 +105,10 @@ async def test_a_bad_key_is_refused_with_the_providers_reason_but_not_the_key(
     response = await client.put(f"{org}/providers/openai", json={"apiKey": wrong})
     assert response.status_code == 400
     detail = response.json()["detail"]
-    assert detail.startswith("That key didn't work: 401: Incorrect API key provided")
+    assert detail == (
+        "That key didn't work: OpenAI doesn't accept it. Copy the whole key again from "
+        "platform.openai.com/api-keys, or make a new one there."
+    )
     assert wrong not in detail
     providers_list = (await client.get(f"{org}/providers")).json()
     assert next(p for p in providers_list if p["id"] == "openai")["connected"] is False
@@ -115,7 +118,9 @@ async def test_an_unreachable_provider_is_a_clear_400(client: httpx.AsyncClient)
     org = await _org(client)  # no answer for api.groq.com: the connection is refused
     response = await client.put(f"{org}/providers/groq", json={"apiKey": GROQ_KEY})
     assert response.status_code == 400
-    assert response.json()["detail"] == "That key didn't work: we couldn't reach it (ConnectError)"
+    assert response.json()["detail"] == (
+        "That key didn't work: we couldn't reach it (ConnectError). Try again in a minute."
+    )
 
 
 async def test_only_owners_and_admins_change_keys_but_everyone_sees_providers_and_models(

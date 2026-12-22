@@ -29,7 +29,7 @@ from src.schemas.provider import (
     ProviderProblem,
     ProviderTestOut,
 )
-from src.services import desktop_service, organization_service, provider_service
+from src.services import desktop_service, key_check, organization_service, provider_service
 from src.services.model_catalog import ModelCatalog
 
 # What OrgAccess says to someone who isn't a member (so it tells them nothing more).
@@ -74,9 +74,9 @@ async def save_key(
     await db.commit()  # nothing held open while the provider answers
 
     try:
-        models = await catalog.fetch(draft)
+        models = await catalog.check(draft)
     except ProviderError as error:
-        raise BadRequest(f"That key didn't work: {error}") from error
+        raise BadRequest(key_check.why_it_failed(draft, error)) from error
 
     credential = await provider_service.save_credential(
         db, org_id=org_id, user_id=user_id, connection=draft, secrets=secrets, verified_at=utcnow()
@@ -124,9 +124,12 @@ async def _check(
     """None when the saved key works; otherwise what's wrong, ready to show."""
     try:
         connection = provider_service.connection_of(credential, secrets)
-        await catalog.models(org_id, connection, refresh=True)
-    except ProviderError as error:
+    except ProviderError as error:  # the saved key can't be read
         return f"That key didn't work: {error}"
+    try:
+        catalog.remember(org_id, connection, await catalog.check(connection))
+    except ProviderError as error:
+        return key_check.why_it_failed(connection, error)
     except AppError as error:  # e.g. the custom server's address isn't allowed any more
         return error.message
     return None
@@ -192,9 +195,9 @@ async def save_my_key(
     await db.commit()  # nothing held open while the provider answers
 
     try:
-        models = await catalog.fetch(draft)
+        models = await catalog.check(draft)
     except ProviderError as error:
-        raise BadRequest(f"That key didn't work: {error}") from error
+        raise BadRequest(key_check.why_it_failed(draft, error)) from error
 
     # Still a member? They may have been removed while the provider answered (removing them waits
     # for this transaction now, and takes the key with them).

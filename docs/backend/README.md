@@ -466,18 +466,31 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
  "lastVerifiedAt": "2026-11-13T10:00:00Z", "baseUrl": null}   // baseUrl: custom servers only
 
 // PUT …/providers/{provider} body: {"apiKey": "…", "baseUrl": "http://…/v1", "label": "Ollama", "noKey": false}  → the provider, as above
-// POST …/providers/{provider}/test → {"ok": false, "error": "That key didn't work: 401: …", "provider": {…}}
+// POST …/providers/{provider}/test → {"ok": false, "error": "That key didn't work: OpenAI doesn't accept it. …", "provider": {…}}
 
 // GET …/models
 {"models": [{"id": "openrouter:x-ai/grok-4.5", "provider": "openrouter", "name": "xAI: Grok 4.5",
-             "contextWindow": 256000, "pricing": {"inputPerMtok": 3.0, "outputPerMtok": 15.0}}],   // null when unknown
+             "contextWindow": 256000, "pricing": {"inputPerMtok": 3.0, "outputPerMtok": 15.0},   // null when unknown
+             "vision": true}],   // reads images; null when nobody says (custom servers, local agents)
  "errors": [{"provider": "groq", "message": "Groq: 503: Service unavailable"}]}
 ```
 
 - **Model ids** are `provider:model`; a custom server's are `custom-<id>:<model>`. Only the first colon splits, so Ollama tags (`llama3.2:latest`) and OpenRouter slashes work.
 - **Which key a run uses:** its requester's own key for that provider (built-in providers only), else the org's key, else the server's environment key, else the stand-in model. The key is decrypted inside the run, right before the model is built (`runtime/chat_model.py`, `ModelResolver`).
 - **Bots:** a bot's `modelId` must name a connected provider (org key, env key, or the editor's own key), or the bot isn't saved (400 `"OpenAI isn't connected. Add a key in Settings → Models & keys first."`). The model itself isn't checked against the live list, since lists change; a model that's gone fails its run with "The provider doesn't offer this model any more…".
-- **Run errors** are rewritten into something to act on: a refused key, a model that can't use tools ("This model can't use tools. Pick another model in the bot's settings."), a missing model, a rate limit. Anything else is shown scrubbed: the exact key the failed request carried (read from the error's request headers) and anything key-shaped become `[key]`.
+- **Checking a key** (on save, and with Test) lists the provider's models, then asks the one BotDesk would pick (`model_providers/preferred.py`) for a few words, because a key without credit still lists models and OpenRouter lists them to anyone. Only a refused key or an empty account fails the check, in plain words with the page to go to (`services/key_check.py`); a busy model says nothing about the key. Custom servers are only listed. An OpenRouter account that never bought credit gets only the free models in its list.
+- **Run errors** are rewritten into something to act on (`runtime/chat_model.py`, `describe_model_error`) and carry a code in `runs.error_code` and the `run_failed` event's `code`, so the web can offer the button that fixes it. `model_providers/problems.py` decides the code from the status and the provider's own words, since they agree on little (Gemini says 400 for a wrong key, Anthropic 400 for no credit):
+
+  | Code | When | What helps |
+  |---|---|---|
+  | `provider_key_invalid` | the key is wrong, revoked, without access, or can't be read | Replace the key |
+  | `provider_no_credit` | the account or the key's own limit has nothing left | Add credit, or another key |
+  | `provider_rate_limited` | too many requests or tokens at once | Wait (the sentence says how long), then Retry |
+  | `model_unavailable` | the model is gone, not on this plan, takes no tools or not this many | Change model |
+  | `context_too_long` | the chat and the bot's tools are more than the model takes | Change model, fewer tools |
+  | `no_model` | nothing to ask: no key, no local agent | Add a key, or use your own plan |
+
+  Anything else has no code and shows the provider's own sentence, scrubbed: the exact key the failed request carried (read from the error's request headers) and anything key-shaped become `[key]`. The first four also let the bot's backup model answer.
 - **Editing a custom server:** an empty `apiKey` keeps the saved key while the base URL stays the same. A saved key is never sent to a new address, so a changed `baseUrl` needs the key again or `"noKey": true` (400 otherwise). Two admins saving the first key for the same provider at once end with one key (the second insert hits the unique index and becomes an update), not a 500.
 - **Timeouts:** chat calls connect within 10 s and fail if the provider sends nothing for 60 s (httpx's read timeout is per chunk, so a long streamed answer is fine).
 - **Speed:** the providers list is one query. Saving, testing and listing end the database transaction before calling a provider (calls time out after 8 s) and open a short new one to save the result. Model lists are cached per organization and provider for 10 minutes, keyed by a hash of the key and base URL, so a replaced key never serves the old list; saving a key fills the cache.

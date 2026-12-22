@@ -40,16 +40,48 @@ class ProviderSpec:
     kind: ProviderKind
     name: str
     hint: str  # one line for the provider's card in Settings → Models & keys
+    keys_page: str = ""  # where people copy their key, and add credit
+    billing_page: str = ""
 
 
 BUILT_IN: dict[str, ProviderSpec] = {
     spec.kind: spec
     for spec in (
-        ProviderSpec("anthropic", "Anthropic", "Claude models. Get a key at console.anthropic.com."),
-        ProviderSpec("openai", "OpenAI", "GPT and o-series models. Get a key at platform.openai.com."),
-        ProviderSpec("gemini", "Google Gemini", "Gemini models. Get a key at aistudio.google.com."),
-        ProviderSpec("openrouter", "OpenRouter", "Hundreds of models behind one key, with prices."),
-        ProviderSpec("groq", "Groq", "Fast open models, and it has a free tier. Get a key at console.groq.com."),
+        ProviderSpec(
+            "anthropic",
+            "Anthropic",
+            "Claude models. Get a key at platform.claude.com.",
+            "platform.claude.com/settings/keys",
+            "platform.claude.com/settings/billing",
+        ),
+        ProviderSpec(
+            "openai",
+            "OpenAI",
+            "GPT models. Get a key at platform.openai.com.",
+            "platform.openai.com/api-keys",
+            "platform.openai.com/settings/organization/billing",
+        ),
+        ProviderSpec(
+            "gemini",
+            "Google Gemini",
+            "Gemini models, and it has a free tier. Get a key at aistudio.google.com.",
+            "aistudio.google.com/api-keys",
+            "aistudio.google.com/billing",
+        ),
+        ProviderSpec(
+            "openrouter",
+            "OpenRouter",
+            "Hundreds of models behind one key, some of them free. Get a key at openrouter.ai.",
+            "openrouter.ai/settings/keys",
+            "openrouter.ai/settings/credits",
+        ),
+        ProviderSpec(
+            "groq",
+            "Groq",
+            "Fast open models, and it has a free tier. Get a key at console.groq.com.",
+            "console.groq.com/keys",
+            "console.groq.com/settings/billing",
+        ),
     )
 }
 CUSTOM_SPEC = ProviderSpec("custom", "Custom", "Any OpenAI-compatible server: Ollama, LM Studio, vLLM.")

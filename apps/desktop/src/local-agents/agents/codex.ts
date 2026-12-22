@@ -211,7 +211,7 @@ async function readLimit(peer: JsonRpcPeer): Promise<PlanLimit> {
   const unknown: PlanLimit = { resetsAt: null, name: "plan" };
   let answer: unknown;
   try {
-    answer = await peer.request("account/rateLimits/read", { excludeResetCreditDetails: true }, { timeoutMs: REQUEST_MS });
+    answer = await peer.request("account/rateLimits/read", undefined, { timeoutMs: REQUEST_MS });
   } catch {
     return unknown;
   }

@@ -178,10 +178,8 @@ Each file in `journeys/` is one person's story, from signing up on. GitHub walks
 
 Journeys to add:
 
-- [ ] A reply fails; Try again on it gets the answer.
-- [ ] The receipts under an answer show what the bot read and did.
 - [ ] Setup (`/welcome`) with a pasted provider key, and with your own AI plan through the desktop app: the first bot answers.
-- [ ] Back after a day away: the "While you were away" report says what happened and what waits.
+- [ ] Back after a day away: the "While you were away" report says what still waits for you, and what didn't work.
 - [ ] A bot saves a file, and it opens, on a server where nobody set up storage.
 
 Run everything from the repo root:

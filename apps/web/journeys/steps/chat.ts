@@ -40,6 +40,12 @@ export async function deny(page: Page, card: Locator) {
   }, { box: true });
 }
 
+/** The line under a reply that says what was checked; opened, it lists what was done and how BotDesk knows. */
+export async function openReceipt(page: Page, title: string, summary: RegExp): Promise<Locator> {
+  await conversation(page, title).getByRole("button", { name: summary }).click();
+  return conversation(page, title).getByRole("list", { name: /what was done/i });
+}
+
 /** The bot has nothing left to say: the Stop button is gone. */
 export async function botIsDone(page: Page) {
   await expect(page.getByRole("button", { name: "Stop replying" })).toBeHidden();

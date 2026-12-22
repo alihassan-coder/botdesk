@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { newPerson, signUp, skipSetup } from "./steps/account";
 import type { AiAccount } from "./steps/ai";
 import { letItUseTheDemoApp, makeBot } from "./steps/bots";
-import { approvalCard, botIsDone, deny, reads, say } from "./steps/chat";
+import { approvalCard, botIsDone, deny, openReceipt, reads, say } from "./steps/chat";
 import { connectAi } from "./steps/keys";
 import { expect, test } from "./journey";
 
@@ -32,7 +32,7 @@ async function askForAnEmail(page: Page, ai: AiAccount) {
   return card;
 }
 
-test("A bot asks before it sends an email; approved, it's sent", async ({ page, ai }) => {
+test("A bot asks before it sends an email; approved, it's sent, and the receipt says so", async ({ page, ai }) => {
   const card = await askForAnEmail(page, ai);
   await test.step("Approves it", async () => {
     await card.getByRole("button", { name: "Approve", exact: true }).click();
@@ -41,6 +41,11 @@ test("A bot asks before it sends an email; approved, it's sent", async ({ page, 
   await reads(page, "Nova", "Sent. Sam knows about lunch.");
   await expect(page.getByRole("link", { name: "Approvals", exact: true })).toBeVisible();
   await botIsDone(page);
+  await test.step("Opens the receipt under the reply: BotDesk looked for the email itself, and found it", async () => {
+    const proof = await openReceipt(page, "Nova", /\b1 confirmed/);
+    await expect(proof).toContainText(EMAIL.to);
+    await expect(proof).toContainText(/BotDesk found it/);
+  });
 });
 
 test("A bot asks before it sends an email; denied, it doesn't, and carries on", async ({ page, ai }) => {

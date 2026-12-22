@@ -15,10 +15,11 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from src.models.desktop import OPEN_TURN_STATES, parse_local_agent_model
+from src.runtime.graph.context import _task_brief
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LocalAgentUnavailable, RunError, RunStopped
 from src.runtime.graph.state import RunState
-from src.runtime.local_prompt import TurnLine
+from src.runtime.local_prompt import TurnContext, TurnLine
 from src.services import local_turn_service, run_service
 
 
@@ -37,7 +38,14 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             return _without_a_desktop(state, message_id, f"{state['model_id']} isn't a local agent we know.")
         async with deps.sessionmaker() as db:
             handed = await local_turn_service.hand_over(
-                db, run_id=deps.run_id, local=local, history=_lines(state), reply_message_id=uuid.UUID(message_id)
+                db,
+                run_id=deps.run_id,
+                local=local,
+                history=_lines(state),
+                reply_message_id=uuid.UUID(message_id),
+                context=TurnContext(
+                    memories=state.get("memories", []), summary=state.get("summary"), task=_task_brief(state)
+                ),
             )
             await db.commit()
         if isinstance(handed, local_turn_service.NoDesktop):
@@ -68,6 +76,7 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "reply": result.reply,
         "reply_message_id": message_id,
         "tainted": state.get("tainted", False) or result.tainted,
+        "plan": result.plan,
     }
 
 

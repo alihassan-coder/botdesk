@@ -121,7 +121,7 @@ class LocalTurnOut(ApiModel):
     bot: TurnBotOut
     agent: str
     model: str
-    instructions: str  # the bot's instructions, as they are
+    instructions: str  # who the bot is, its instructions, its memories, today's date (ADR 0036)
     prompt: str  # the chat and the request (`runtime.local_prompt`)
     resume_session_id: str | None  # the agent session to continue, or null
     security_level: SecurityLevel  # the run's effective level
@@ -150,7 +150,19 @@ class StatusEvent(ApiModel):
     text: str = Field(max_length=200)
 
 
-TurnEvent = Annotated[TextEvent | StepEvent | StatusEvent, Field(discriminator="type")]
+class PlanStepIn(ApiModel):
+    text: str = Field(max_length=200)
+    status: Literal["pending", "in_progress", "completed"]
+
+
+class PlanEvent(ApiModel):
+    """The agent's whole plan as it is now; no steps clears it (ADR 0036)."""
+
+    type: Literal["plan"]
+    steps: list[PlanStepIn] = Field(max_length=30)
+
+
+TurnEvent = Annotated[TextEvent | StepEvent | StatusEvent | PlanEvent, Field(discriminator="type")]
 
 
 class EventsIn(ApiModel):
@@ -185,18 +197,6 @@ class PermissionAnswer(ApiModel):
     approval_id: uuid.UUID | None = None
     message: str | None = None
 
-
-class TurnUsage(ApiModel):
-    input_tokens: int = Field(ge=0)
-    output_tokens: int = Field(ge=0)
-
-
-class TurnFinish(ApiModel):
-    status: Literal["succeeded", "failed", "cancelled"]
-    reply: str = Field(default="", max_length=200_000)  # the final answer ("" allowed when failed)
-    error: str | None = Field(default=None, max_length=2000)
-    session_id: str | None = Field(default=None, max_length=200)  # the agent's session, to continue next time
-    usage: TurnUsage | None = None
 
 # BotDesk's tools in a local turn (ADR 0036, docs/architecture/local-agents-tools-contract.md)
 
@@ -237,6 +237,18 @@ class ToolCallAnswer(ApiModel):
     is_error: bool = False  # it failed, was refused or was denied
     waiting_for: Literal["approval", "teammate", "running"] | None = None  # while pending
 
+
+class TurnUsage(ApiModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
+class TurnFinish(ApiModel):
+    status: Literal["succeeded", "failed", "cancelled"]
+    reply: str = Field(default="", max_length=200_000)  # the final answer ("" allowed when failed)
+    error: str | None = Field(default=None, max_length=2000)
+    session_id: str | None = Field(default=None, max_length=200)  # the agent's session, to continue next time
+    usage: TurnUsage | None = None
 
     @field_validator("session_id")
     @classmethod

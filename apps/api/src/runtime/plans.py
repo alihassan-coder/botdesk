@@ -1,7 +1,8 @@
 """Visible plans: a bot with a job of several steps shows them as a checklist in its reply, and ticks
 them off as it goes (`update_plan`). Answered inside the run's graph, like `find_tools`: it changes
 nothing in the world, needs no approval, and only shows text the bot wrote to the people in the chat.
-The checklist is the web's "work-log" card; the latest plan is saved with the reply."""
+The checklist is the web's "work-log" card; the latest plan is saved with the reply. A local agent's plan
+(ADR 0036) shows the same way: the desktop app sends it as the agent changes it."""
 
 from collections.abc import Mapping
 from typing import Any, Literal

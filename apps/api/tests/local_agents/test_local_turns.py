@@ -4,7 +4,10 @@ and steps stream to the chat, and finishing the turn saves the reply. No desktop
 answers, or the run fails saying why."""
 
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
+from src.runtime.memory import MemoryScope, NoMemory
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import agent, report
 
@@ -21,14 +24,14 @@ async def test_a_run_hands_its_model_step_to_the_requesters_desktop_and_waits(de
 
     assert (await desk.run(run_id)).status == "waiting_desktop"
     turn = await desk.take_turn()
-    assert {k: turn[k] for k in ("runId", "agent", "model", "instructions", "resumeSessionId", "securityLevel")} == {
+    assert {k: turn[k] for k in ("runId", "agent", "model", "resumeSessionId", "securityLevel")} == {
         "runId": str(run_id),
         "agent": "claude-code",
         "model": "sonnet",
-        "instructions": "You fix bugs.",
         "resumeSessionId": None,
         "securityLevel": "ask-before-acting",
     }
+    assert "\n\nYou fix bugs.\n\n" in turn["instructions"]
     assert turn["bot"]["handle"] == "coder" and turn["maxSeconds"] == 3600
     assert turn["prompt"] == "[Ali] Fix the failing test\n\n" + CLOSING
     assert (await desk.take()).status_code == 204  # nothing else waits
@@ -262,3 +265,62 @@ async def test_a_turn_keeps_its_first_200_steps_and_only_announces_the_rest(desk
     assert kept == 200
     assert len(await desk.events(run_id, "tool_started")) == 201
     assert len(await desk.events(run_id, "tool_finished")) == 1
+
+
+class _Remembers(NoMemory):
+    async def recall(self, scope: MemoryScope, query: str) -> list[str]:
+        return [f"Ali likes short answers (asked: {query})"]
+
+
+async def test_the_agent_knows_what_the_bot_remembers_and_what_day_it_is(desk: Desk) -> None:
+    desk.app.state.runs.memory = _Remembers()
+
+    await desk.send(await desk.dm(), "Fix the failing test")
+    told = (await desk.take_turn())["instructions"]
+
+    assert told.startswith("You are Coder (@coder), a bot on a team in BotDesk, working for Ali.")
+    assert "Things you remember:\n- Ali likes short answers (asked: Fix the failing test)" in told
+    assert f"{datetime.now(UTC).year}" in told.splitlines()[-1]
+
+
+def _plan(*steps: tuple[str, str]) -> dict[str, Any]:
+    return {"type": "plan", "steps": [{"text": text, "status": status} for text, status in steps]}
+
+
+async def test_the_agents_plan_shows_live_and_stays_in_the_reply(desk: Desk) -> None:
+    thread = await desk.dm()
+    run_id = await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+    first = _plan(("Read the  test", "in_progress"), ("Fix it", "pending"))
+    last = _plan(("Read the test", "completed"), ("Fix it", "in_progress"), (" ", "pending"))
+
+    for event in (first, first, last):  # the app may send the same plan again
+        assert (await desk.send_events(turn["id"], event)).status_code == 200
+    await desk.finish(turn["id"], reply="Fixed.")
+
+    shown = [data for _, data in await desk.events(run_id, "plan_updated")]
+    assert [[item["label"] for item in data["part"]["items"]] for data in shown] == [["Read the test", "Fix it"]] * 2
+    reply = (await desk.messages(thread))[-1]
+    assert shown[0]["messageId"] == reply["id"]
+    checklist = {
+        "type": "work-log",
+        "title": "Plan",
+        "items": [
+            {"label": "Read the test", "done": True, "active": False},
+            {"label": "Fix it", "done": False, "active": True},
+        ],
+    }
+    assert shown[1]["part"] == checklist
+    assert [part["type"] for part in reply["parts"]] == ["work-log", "text"]
+    assert reply["parts"][0] == checklist
+
+
+async def test_a_plan_with_no_steps_clears_it(desk: Desk) -> None:
+    thread = await desk.dm()
+    await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+
+    await desk.send_events(turn["id"], _plan(("Read the test", "pending")), _plan())
+    await desk.finish(turn["id"], reply="Fixed.")
+
+    assert [part["type"] for part in (await desk.messages(thread))[-1]["parts"]] == ["text"]

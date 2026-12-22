@@ -31,13 +31,15 @@ from src.core.errors import Conflict, NotFound
 from src.models import Approval, Bot, Desktop, LocalTurn, Run, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.runtime import policy
-from src.runtime.local_prompt import TurnLine, local_turn_prompt
+from src.runtime.local_prompt import TurnContext, TurnLine, dated, local_turn_prompt, turn_instructions
+from src.runtime.plans import plan_part
 from src.runtime.tool_pipeline import finished_event
 from src.schemas.desktop import (
     LocalTurnOut,
     LocalTurnView,
     PermissionAnswer,
     PermissionAsk,
+    PlanEvent,
     StatusEvent,
     StepEvent,
     TextEvent,
@@ -59,12 +61,12 @@ MAX_STEPS = 200  # steps kept as tool executions per turn; later ones are only a
 REPLY_CHARS = 200_000
 NOT_FOUND = "This turn isn't for this computer."
 NOT_WORKING = "This turn isn't being worked on any more."
+NOT_A_MEMBER = "You aren't in this bot's organization any more, so it can't use its tools for you."
 ENDED_STEP = "The turn ended before this step did."
+ENDED_CALL = "The turn ended before this was done, so it wasn't done."
 STEP_TRACE = "A local agent's own step: anything risky it asked about first."
 
-NOT_A_MEMBER = "You aren't in this bot's organization any more, so it can't use its tools for you."
 # A permission question's kind → (risk class, egress) for the policy.
-ENDED_CALL = "The turn ended before this was done, so it wasn't done."
 KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "read": ("read", "fixed"),
     "search": ("read", "fixed"),
@@ -150,9 +152,11 @@ async def hand_over(
     local: LocalAgentModel,
     history: Sequence[TurnLine],
     reply_message_id: uuid.UUID,
+    context: TurnContext | None = None,
 ) -> LocalTurn | NoDesktop:
     """Make the run's turn, `queued`, on the requester's desktop that has the agent ready: the one seen most
-    recently (online if any is). One turn per run: asking again returns it. With no such desktop, no turn."""
+    recently (online if any is). One turn per run: asking again returns it. With no such desktop, no turn.
+    `context`: what the run knows besides the chat, for the agent's instructions."""
     run = await _lock_run(db, run_id)
     if run is None:
         raise NotFound("This run doesn't exist.")
@@ -180,7 +184,9 @@ async def hand_over(
         agent=local.agent,
         model=local.model,
         state="queued",
-        instructions=bot.instructions,
+        instructions=turn_instructions(
+            name=bot.name, handle=bot.handle, person=requester.name, instructions=bot.instructions, context=context
+        ),
         prompt=local_turn_prompt(history, handle=bot.handle, after_message_id=after),
         resume_session_id=session_id,
         reply_message_id=reply_message_id,
@@ -247,14 +253,15 @@ class TurnResult:
     state: str
     reply: str
     error: str | None
-    tainted: bool  # the run read outside content meanwhile (an allowed fetch)
+    tainted: bool  # the run read outside content meanwhile (an allowed fetch, a tool's answer)
+    plan: list[dict[str, str]]  # as last shown, for the reply to keep
 
 
 async def result_of(db: AsyncSession, run_id: uuid.UUID) -> TurnResult | None:
     """The run's turn once it has ended; None while it's queued or working (or there is none)."""
     row = (
         await db.execute(
-            select(LocalTurn.state, LocalTurn.reply, LocalTurn.error, LocalTurn.agent, Run.tainted)
+            select(LocalTurn.state, LocalTurn.reply, LocalTurn.error, LocalTurn.agent, LocalTurn.plan, Run.tainted)
             .join(Run, Run.id == LocalTurn.run_id)
             .where(LocalTurn.run_id == run_id)
         )
@@ -262,7 +269,7 @@ async def result_of(db: AsyncSession, run_id: uuid.UUID) -> TurnResult | None:
     if row is None or row.state in OPEN_TURN_STATES:
         return None
     reply = (row.reply or "").strip() or f"{LOCAL_AGENTS.get(row.agent, row.agent)} finished without a reply."
-    return TurnResult(state=row.state, reply=reply, error=row.error, tainted=row.tainted)
+    return TurnResult(state=row.state, reply=reply, error=row.error, tainted=row.tainted, plan=row.plan or [])
 
 
 async def resume_answer(db: AsyncSession, run_id: uuid.UUID) -> dict[str, Any] | None:
@@ -327,7 +334,7 @@ async def turn_out(db: AsyncSession, turn: LocalTurn, settings: Settings) -> Loc
         bot=TurnBotOut(id=turn.bot_id, name=bot.name if bot else "A bot", handle=bot.handle if bot else "bot"),
         agent=turn.agent,
         model=turn.model,
-        instructions=turn.instructions,
+        instructions=dated(turn.instructions, utcnow()),
         prompt=turn.prompt,
         resume_session_id=turn.resume_session_id,
         security_level=now.security_level if now else "read-only",
@@ -364,14 +371,6 @@ async def _desktops_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.
     return turn, run
 
 
-async def add_events(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, events: Sequence[TurnEvent]) -> bool:
-    """What the agent did since the last call (none: a heartbeat). True when the app must stop the agent:
-    the run was stopped (told once; after that the turn isn't working, 409)."""
-    turn, run = await _desktops_turn(db, desktop_id, turn_id)
-    now = utcnow()
-    if turn.state == "cancelled" and _not_told_yet(turn):
-        turn.last_event_at = now  # told: from now on, 409
-        return True
 async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> tuple[LocalTurn, Run]:
     """This desktop's turn while it may use BotDesk's tools, and its run, both locked until the caller
     commits: nothing ends the turn meanwhile. Not once it ended or its run was stopped, nor for someone
@@ -387,6 +386,14 @@ async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UU
     return turn, run
 
 
+async def add_events(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, events: Sequence[TurnEvent]) -> bool:
+    """What the agent did since the last call (none: a heartbeat). True when the app must stop the agent:
+    the run was stopped (told once; after that the turn isn't working, 409)."""
+    turn, run = await _desktops_turn(db, desktop_id, turn_id)
+    now = utcnow()
+    if turn.state == "cancelled" and _not_told_yet(turn):
+        turn.last_event_at = now  # told: from now on, 409
+        return True
     if turn.state != "working":
         raise Conflict(NOT_WORKING)
     if run.stop_requested or run.status not in ("running", "waiting_desktop"):
@@ -406,6 +413,8 @@ async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UU
         elif isinstance(event, StatusEvent):
             turn.detail = event.text[:200]
             await _announce(db, turn)
+        elif isinstance(event, PlanEvent):
+            _show_plan(db, turn, event)
     _say(db, turn, words)
     return False
 
@@ -429,13 +438,30 @@ def _say(db: AsyncSession, turn: LocalTurn, words: list[str]) -> None:
 
 
 BOTDESK_CALL = "t"  # the prefix of its calls to BotDesk's tools, as `s` is its steps' and `a` its questions'
+PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 MAX_TOKENS = 2_147_483_647  # the largest INTEGER Postgres keeps
+
+
+def _show_plan(db: AsyncSession, turn: LocalTurn, event: PlanEvent) -> None:
+    """The agent's plan as the reply's checklist, as `update_plan` shows a model's."""
+    tidy = [{"step": " ".join(step.text.split()), "status": PLAN_STATUS[step.status]} for step in event.steps]
+    plan = [step for step in tidy if step["step"]]
+    if plan == (turn.plan or []):
+        return
+    turn.plan = plan
+    data = {"messageId": str(turn.reply_message_id), "botId": str(turn.bot_id), "part": plan_part(plan)}
+    add_event(db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="plan_updated", data=data)
 
 
 def _call_id(prefix: str, agent_id: str) -> str:
     """A tool call id for one of the turn's steps or questions, unique in its run (≤ 120 characters)."""
     call_id = f"{prefix}:{agent_id}"
     return call_id if len(call_id) <= 120 else f"{prefix}:{hashlib.sha256(agent_id.encode()).hexdigest()}"
+
+
+def botdesk_call_id(call_id: str) -> str:
+    """The tool call id of a call to one of BotDesk's tools (ADR 0036): `call_id` is the desktop app's."""
+    return f"{BOTDESK_CALL}:{hashlib.sha256(call_id.encode()).hexdigest()}"
 
 
 def _tool_name(agent: str, tool: str) -> str:
@@ -461,11 +487,6 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
             tool_name=tool,
             status="started",
             risk=risk,
-def botdesk_call_id(call_id: str) -> str:
-    """The tool call id of a call to one of BotDesk's tools (ADR 0036): `call_id` is the desktop app's."""
-    return f"{BOTDESK_CALL}:{hashlib.sha256(call_id.encode()).hexdigest()}"
-
-
             decision="auto",
             decision_trace=STEP_TRACE,
             args=args,
@@ -550,6 +571,16 @@ async def withdraw_permission(db: AsyncSession, desktop_id: uuid.UUID, turn_id: 
     """The agent stopped waiting for its question (it cancelled it, or moved on): if a person still has to
     answer it, it expires now, so nobody approves an action that will never run. A question already
     decided, never asked, or of an ended turn is left as it is; safe to repeat."""
+    await _withdraw(db, desktop_id, turn_id, _call_id("a", request_id))
+
+
+async def withdraw_call(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, call_id: str) -> None:
+    """The same for a call to one of BotDesk's tools (ADR 0036) still waiting for its approval. One that is
+    running or done stays as it is."""
+    await _withdraw(db, desktop_id, turn_id, botdesk_call_id(call_id))
+
+
+async def _withdraw(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, tool_call_id: str) -> None:
     turn, run = await _desktops_turn(db, desktop_id, turn_id)
     if turn.state not in OPEN_TURN_STATES:
         return
@@ -573,16 +604,6 @@ async def _expire_questions(db: AsyncSession, turn: LocalTurn, approval_ids: lis
 async def _answer(db: AsyncSession, recorded: tool_execution_service.Recorded) -> PermissionAnswer:
     approval = recorded.approval
     if approval is None:
-    await _withdraw(db, desktop_id, turn_id, _call_id("a", request_id))
-
-
-async def withdraw_call(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, call_id: str) -> None:
-    """The same for a call to one of BotDesk's tools (ADR 0036) still waiting for its approval. One that is
-    running or done stays as it is."""
-    await _withdraw(db, desktop_id, turn_id, botdesk_call_id(call_id))
-
-
-async def _withdraw(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, tool_call_id: str) -> None:
         if recorded.execution.status == "denied":
             return PermissionAnswer(decision="deny", message=recorded.execution.error)
         return PermissionAnswer(decision="allow")
@@ -743,14 +764,10 @@ async def _end(
         )
         .values(**ended, finished_at=now)
     )
+    await _settle_calls(db, turn)
     await _announce(db, turn, desktop_name)
 
 
-async def _lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:
-    return await db.scalar(
-        select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
-    )
-    await _settle_calls(db, turn)
 async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
     """The turn's calls to BotDesk's tools (ADR 0036) that nobody will ask about again: one approved but not
     started wasn't done; one that may have been done keeps saying so, as failed (the turn told its agent,
@@ -775,3 +792,7 @@ async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
         call.status, call.finished_at = "failed", utcnow()
 
 
+async def _lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:
+    return await db.scalar(
+        select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
+    )

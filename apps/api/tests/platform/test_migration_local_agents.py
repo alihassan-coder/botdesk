@@ -8,6 +8,7 @@ from pathlib import Path
 from tests.platform.test_migration_bindings import _alembic, _insert
 
 BEFORE, AFTER = "2d5a22ea81a3", "7c3e9a1f5d20"
+WITH_PLAN = "a4d81c6be073"
 
 
 def test_upgrade_adds_desktops_and_local_turns_and_downgrade_cancels_runs_waiting_for_one(tmp_path: Path) -> None:
@@ -52,4 +53,30 @@ def test_upgrade_adds_desktops_and_local_turns_and_downgrade_cancels_runs_waitin
     assert dict(db.execute("SELECT id, status FROM runs")) == {waiting: "cancelled", done: "succeeded"}
     assert db.execute("SELECT id FROM approvals WHERE id = ?", (local,)).fetchall() == []
     assert "local_turn_id" not in [column[1] for column in db.execute("PRAGMA table_info(approvals)")]
+    db.close()
+
+
+def test_the_plan_of_a_local_turn_comes_and_goes_and_turns_stay(tmp_path: Path) -> None:
+    """ADR 0036: a nullable column, so a server still on the old version keeps writing turns."""
+    database = tmp_path / "botdesk.db"
+    _alembic(database, "upgrade", AFTER)
+    db = sqlite3.connect(database)
+    user = _insert(db, "users", email="ali@acme.dev")
+    org = _insert(db, "organizations")
+    bot = _insert(db, "bots", org_id=org, created_by=user, handle="coder")
+    thread = _insert(db, "threads", org_id=org, kind="dm", bot_id=bot, created_by=user)
+    run = _insert(db, "runs", org_id=org, bot_id=bot, thread_id=thread, status="waiting_desktop")
+    turn = _insert(db, "local_turns", org_id=org, run_id=run, thread_id=thread, agent="codex", model="default")
+    db.commit()
+    db.close()
+
+    _alembic(database, "upgrade", WITH_PLAN)
+    db = sqlite3.connect(database)
+    assert db.execute("SELECT id, plan FROM local_turns").fetchall() == [(turn, None)]
+    db.close()
+
+    _alembic(database, "downgrade", AFTER)
+    db = sqlite3.connect(database)
+    assert db.execute("SELECT id FROM local_turns").fetchall() == [(turn,)]
+    assert "plan" not in [column[1] for column in db.execute("PRAGMA table_info(local_turns)")]
     db.close()

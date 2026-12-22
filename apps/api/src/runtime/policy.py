@@ -44,6 +44,9 @@ POLICY: dict[SecurityLevel, dict[RiskClass, Decision]] = {
 # (§5), and a call that may have half run stops for a person (tool_pipeline, §2).
 STAYS_INSIDE: frozenset[RiskClass] = frozenset({"read", "write-internal"})
 _TAINT_FREE = STAYS_INSIDE
+# Ends the trace of a call that asks only because a local agent has read its member's computer (ADR 0042):
+# the web explains it (`lib/approval-text.ts`).
+READ_TRACE = "it has read this computer"
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,12 @@ def effective_risk(risk: RiskClass, *, egress: Egress, tainted: bool) -> RiskCla
     if tainted and egress == "open" and RISK_CLASSES.index(risk) < RISK_CLASSES.index("external-send"):
         return "external-send"
     return risk
+
+
+def carries_out(risk: RiskClass, egress: Egress) -> bool:
+    """Whether a call can take what an agent has read out of BotDesk: it sends something, or reaches any
+    address. A draft or a note stays where the bot already works (ADR 0042)."""
+    return egress == "open" or risk == "external-send"
 
 
 def decide(level: SecurityLevel, risk: RiskClass, *, tainted: bool, egress: Egress = "fixed") -> PolicyDecision:

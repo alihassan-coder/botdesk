@@ -27,13 +27,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from botdesk_plugin_sdk import Egress, RiskClass
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound
-from src.models import Approval, Bot, Desktop, LocalTurn, Run, Task, ToolExecution, User
+from src.models import Approval, Bot, Desktop, LocalTurn, Membership, Run, Task, ToolExecution, User
 from src.models.desktop import (
     LOCAL_AGENTS,
     LOCAL_TOOL_PREFIX,
@@ -99,6 +99,9 @@ STEP_TRACE = "A local agent's own step: anything risky it asked about first."
 MAX_ATTEMPTS = 8  # how often a turn may be taken before it gives up (ADR 0040)
 MAX_RESET = timedelta(days=8)  # plans have weekly limits; a reset later than this isn't believed
 STILL_THERE_SECONDS = 30  # longer than the app's heartbeat
+REQUESTER_IS_A_MEMBER = exists().where(
+    Membership.org_id == LocalTurn.org_id, Membership.user_id == LocalTurn.requester_id
+)
 
 # A permission question's kind → (risk class, egress) for the policy.
 KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
@@ -112,6 +115,9 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "execute": ("destructive", "fixed"),
     "other": ("destructive", "fixed"),
 }
+# What puts something of this computer into the agent's hands: a file, a command's output, another tool's
+# answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
+READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
 
 
 # What people see of a turn
@@ -212,7 +218,7 @@ async def hand_over(
             f"@{bot.handle} works through {local.agent_name} on the computer of whoever asks, and {who} no BotDesk "
             f"desktop app with {local.agent_name} ready. Set a backup model in the bot's settings to cover this."
         )
-    session_id, after = await _session_to_continue(db, run, desktop.id, local.agent, history)
+    session_id, after, has_read = await _session_to_continue(db, run, desktop.id, local.agent, history)
     turn = LocalTurn(
         id=uuid.uuid4(),
         org_id=run.org_id,
@@ -232,6 +238,7 @@ async def hand_over(
         resume_session_id=session_id,
         reply_message_id=reply_message_id,
         steps=0,
+        has_read=has_read or run.has_read,
         created_at=utcnow(),
     )
     db.add(turn)
@@ -258,13 +265,14 @@ async def _ready_desktop(db: AsyncSession, user_id: uuid.UUID, agent: str) -> De
 
 async def _session_to_continue(
     db: AsyncSession, run: Run, desktop_id: uuid.UUID, agent: str, history: Sequence[TurnLine]
-) -> tuple[str | None, str | None]:
-    """The agent session this chat's previous turn left (same bot, agent and desktop), and the message
-    that turn answered, so the agent reads only what came after it. Only while that message is still in
-    what the run reads: after /new, or long after, the agent starts a fresh session."""
+) -> tuple[str | None, str | None, bool]:
+    """The agent session this chat's previous turn left (same bot, agent and desktop), the message that
+    turn answered, so the agent reads only what came after it, and whether the session has read something
+    on the computer (it still knows it). Only while that message is still in what the run reads: after
+    /new, or long after, the agent starts a fresh session."""
     row = (
         await db.execute(
-            select(LocalTurn.agent_session_id, Run.trigger_message_id)
+            select(LocalTurn.agent_session_id, Run.trigger_message_id, LocalTurn.has_read)
             .join(Run, Run.id == LocalTurn.run_id)
             .where(
                 LocalTurn.thread_id == run.thread_id,
@@ -280,11 +288,11 @@ async def _session_to_continue(
         )
     ).first()
     if row is None or row.trigger_message_id is None:
-        return None, None
+        return None, None, False
     trigger = str(row.trigger_message_id)
     if trigger not in {line.message_id for line in history[:-1]}:
-        return None, None
-    return row.agent_session_id, trigger
+        return None, None, False
+    return row.agent_session_id, trigger, row.has_read
 
 
 @dataclass(frozen=True)
@@ -392,8 +400,9 @@ async def run_ended(db: AsyncSession, run_id: uuid.UUID) -> None:
 
 async def take_next(db: AsyncSession, desktop_id: uuid.UUID, settings: Settings) -> LocalTurn | None:
     """The oldest turn waiting for this desktop, now `working`: one queued for it, or one of its own that was
-    interrupted and whose agent is gone. Turns past their wait are left to expire. Two calls never take the
-    same turn. The caller commits, also without a turn."""
+    interrupted and whose agent is gone. Turns past their wait are left to expire, and so are those of an
+    organization its owner has left: a turn carries the bot's instructions, memories and chat. Two calls never
+    take the same turn. The caller commits, also without a turn."""
     now = utcnow()
     fresh_after = now - timedelta(seconds=settings.local_turn_wait_seconds)
     since = func.coalesce(LocalTurn.waiting_since, LocalTurn.created_at)
@@ -402,6 +411,7 @@ async def take_next(db: AsyncSession, desktop_id: uuid.UUID, settings: Settings)
         select(LocalTurn.id, LocalTurn.run_id)
         .where(
             LocalTurn.desktop_id == desktop_id,
+            REQUESTER_IS_A_MEMBER,
             or_(and_(LocalTurn.state == "queued", in_time), LocalTurn.state == "interrupted"),
         )
         .order_by(LocalTurn.created_at, LocalTurn.id)
@@ -639,7 +649,10 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     """One step of the agent: a tool execution (the first `MAX_STEPS` of the turn), `started` until it
     succeeds or fails, announced as `tool_started` and `tool_finished`."""
     tool = _tool_name(turn.agent, event.tool or event.kind)
-    risk = KIND_RISK.get(event.kind, KIND_RISK["other"])[0]
+    kind = event.kind if event.kind in KIND_RISK else "other"
+    risk = KIND_RISK[kind][0]
+    if kind in READS_THE_COMPUTER:
+        turn.has_read = True
     execution_id = uuid.uuid5(turn.id, event.id)
     args = {"title": event.title}
     row = await db.get(ToolExecution, execution_id)
@@ -700,22 +713,24 @@ async def ask_permission(
         now = await run_service.bot_now(db, run.id)
         level = now.security_level if now else "read-only"
         risk, egress = KIND_RISK[ask.kind]
-        decided = policy.decide(level, risk, tainted=run.tainted, egress=egress)
+        # Local reads only make addresses ask, never the agent's edits: those stay on the computer.
+        tainted = run.tainted or (egress == "open" and turn.has_read)
+        decided = policy.decide(level, risk, tainted=tainted, egress=egress)
+        trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {policy.READ_TRACE}"
         call = tool_execution_service.NewCall(
             tool_call_id=tool_call_id,
             tool_name=_tool_name(turn.agent, ask.tool),
             args=ask.input,
             risk=decided.risk,
             decision=decided.decision,
-            trace=decided.trace,
+            trace=trace,
             error=f"Not allowed at {policy.LEVEL_NAMES[level]}." if decided.decision == "deny" else None,
         )
-        lasts = min(timedelta(hours=settings.approval_expiry_hours), timedelta(seconds=settings.local_turn_max_seconds))
         draft = tool_execution_service.ApprovalDraft(
             title=ask.title,
             summary=ask.summary,
             tainted=run.tainted,
-            expires_at=utcnow() + lasts,
+            expires_at=utcnow() + timedelta(hours=settings.approval_expiry_hours),
             local_turn_id=turn.id,
         )
         ref = tool_execution_service.RunRef(
@@ -731,6 +746,8 @@ async def ask_permission(
     answer = await _answer(db, recorded)
     if answer.decision == "allow" and ask.kind == "fetch" and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on
+    if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
+        turn.has_read = True
     return answer
 
 
@@ -916,13 +933,16 @@ async def switch(db: AsyncSession, run: Run, *, model_id: str) -> tuple[LocalTur
 
 
 async def overdue(db: AsyncSession, settings: Settings, now: datetime) -> list[uuid.UUID]:
-    """Turns past a limit: queued and not taken in time, working with no call from their desktop for a while or
-    past the longest a turn may take, interrupted for long, or waiting for a limit that has reset."""
+    """Turns that may be past a limit: queued and not taken in time, working with no call from their desktop for
+    a while, taken longer ago than a turn may work and not waiting for anyone now (`_out_of_reach` looks at how
+    long they worked), interrupted for long, or waiting for a limit that has reset."""
     waited, gone = now - timedelta(seconds=settings.local_turn_wait_seconds), now - _offline(settings)
     silent = now - timedelta(seconds=settings.local_turn_lost_seconds)
-    too_long = now - timedelta(seconds=settings.local_turn_max_seconds + settings.local_turn_lost_seconds)
+    too_long = now - _most_work(settings)
     since = func.coalesce(LocalTurn.waiting_since, LocalTurn.created_at)
     last_heard = func.coalesce(LocalTurn.last_event_at, LocalTurn.started_at)
+    asks = exists().where(Approval.local_turn_id == LocalTurn.id, Approval.status == "pending")
+    has_handed_off = exists().where(Task.parent_run_id == LocalTurn.run_id, Task.status.in_(OPEN_TASK_STATUSES))
     query = (
         select(LocalTurn.id)
         .outerjoin(Bot, Bot.id == LocalTurn.bot_id)
@@ -932,7 +952,10 @@ async def overdue(db: AsyncSession, settings: Settings, now: datetime) -> list[u
                     LocalTurn.state == "queued",
                     or_(since <= gone, and_(since <= waited, LocalTurn.waiting_reason.is_(None))),
                 ),
-                and_(LocalTurn.state == "working", or_(last_heard <= silent, LocalTurn.started_at <= too_long)),
+                and_(
+                    LocalTurn.state == "working",
+                    or_(last_heard <= silent, and_(LocalTurn.started_at <= too_long, ~asks, ~has_handed_off)),
+                ),
                 and_(LocalTurn.state == "waiting_limit", LocalTurn.resume_at <= now),
                 and_(
                     LocalTurn.state == "interrupted",
@@ -1001,9 +1024,8 @@ async def _limit_reset(db: AsyncSession, turn: LocalTurn, now: datetime) -> None
 async def _out_of_reach(db: AsyncSession, turn: LocalTurn, name: str, settings: Settings, now: datetime) -> None:
     """Working, but its desktop went quiet: it's interrupted, and carries on when the desktop is back. It fails
     when it couldn't carry on safely, was cut off too often, or ran past its time."""
-    started = as_utc(turn.started_at or turn.created_at)
     if _last_heard(turn) > now - timedelta(seconds=settings.local_turn_lost_seconds):
-        if started > now - timedelta(seconds=settings.local_turn_max_seconds + settings.local_turn_lost_seconds):
+        if await _worked_for(db, turn, now) < _most_work(settings):
             return
         agent = LOCAL_AGENTS.get(turn.agent, turn.agent)
         limit = _duration(settings.local_turn_max_seconds)
@@ -1032,6 +1054,28 @@ async def _still_away(db: AsyncSession, turn: LocalTurn, name: str, settings: Se
 
 def _offline(settings: Settings) -> timedelta:
     return timedelta(hours=settings.local_turn_offline_hours)
+
+
+def _most_work(settings: Settings) -> timedelta:
+    """The longest a turn may work, with a margin for the app to stop it itself first."""
+    return timedelta(seconds=settings.local_turn_max_seconds + settings.local_turn_lost_seconds)
+
+
+async def _worked_for(db: AsyncSession, turn: LocalTurn, now: datetime) -> timedelta:
+    """How long the agent has worked on the turn: since its desktop took it, without the time it waited for a
+    person's answer or for a teammate (ADR 0040). Waits that overlap count once."""
+    began = as_utc(turn.started_at or turn.created_at)
+    questions = await db.execute(
+        select(Approval.created_at, Approval.decided_at).where(Approval.local_turn_id == turn.id)
+    )
+    tasks = await db.execute(select(Task.created_at, Task.finished_at).where(Task.parent_run_id == turn.run_id))
+    waits = [(as_utc(since), as_utc(until) if until else now) for since, until in (*questions.all(), *tasks.all())]
+    waited, waited_until = timedelta(), began
+    for since, until in sorted(waits):
+        if until > waited_until:
+            waited += until - max(since, waited_until)
+            waited_until = until
+    return now - began - waited
 
 
 def _duration(seconds: int) -> str:
@@ -1101,8 +1145,8 @@ async def _let_go(db: AsyncSession, turn: LocalTurn, *, step_error: str | None) 
 
 async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
     """The turn's calls to BotDesk's tools (ADR 0036) that nobody will ask about again: one approved but not
-    started wasn't done; one that may have been done keeps saying so, as failed (the turn told its agent,
-    and no person has to answer for it). One running now saves its own end."""
+    started wasn't done; one that may have been done stays `unknown` (the turn told its agent, and no person
+    has to answer for it). One running now saves its own end."""
     calls = await db.scalars(
         select(ToolExecution).where(
             ToolExecution.run_id == turn.run_id,
@@ -1120,7 +1164,7 @@ async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
             add_event(
                 db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="tool_finished", data=data
             )
-        call.status, call.finished_at = "failed", utcnow()
+        call.status, call.finished_at = "failed" if call.status == "ready" else "unknown", utcnow()
 
 
 async def _lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:

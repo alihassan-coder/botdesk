@@ -4,7 +4,7 @@ was taken, the whole chat as a prompt, and the model its requester chose instead
 Every column is nullable or has a default, so a server still on the old version keeps writing turns.
 
 Revision ID: c91f4e2ab7d0
-Revises: a4d81c6be073
+Revises: d27b6e90c4a8
 Create Date: 2026-12-22 16:30:00
 
 """
@@ -16,7 +16,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c91f4e2ab7d0"
-down_revision: str | Sequence[str] | None = "a4d81c6be073"
+down_revision: str | Sequence[str] | None = "d27b6e90c4a8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

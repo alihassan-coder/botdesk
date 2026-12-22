@@ -1,7 +1,7 @@
 """`local_turns.plan` (ADR 0036): a local agent's plan as the chat last showed it, for the reply to keep.
 
 Revision ID: a4d81c6be073
-Revises: 7c3e9a1f5d20
+Revises: e6b0c4d92f17
 Create Date: 2026-12-22 12:00:00
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "a4d81c6be073"
-down_revision: str | Sequence[str] | None = "7c3e9a1f5d20"
+down_revision: str | Sequence[str] | None = "e6b0c4d92f17"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

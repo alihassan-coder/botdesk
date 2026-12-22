@@ -3,6 +3,7 @@ one call runs once however many ask, a waiting ask wakes on the decision, and a 
 while the agent waits for its answer."""
 
 import asyncio
+import json
 import time
 from typing import Any
 
@@ -65,7 +66,7 @@ async def test_asks_at_the_same_moment_run_a_call_once(pg: Postgres) -> None:
     answers = await asyncio.gather(*(turn.call("demo__send_email", EMAIL, wait=20) for _ in range(5)))
 
     assert {answer["status"] for answer in answers} == {"done"}
-    assert len({answer["text"] for answer in answers}) == 1
+    assert all(json.loads(answer["text"])["sent"] is True for answer in answers)
     async with pg.runs.sessionmaker() as db:
         assert [call.status for call in await db.scalars(select(ToolExecution))] == ["succeeded"]
         assert len(list(await db.scalars(select(RunEvent).where(RunEvent.kind == "tool_started")))) == 1
@@ -83,7 +84,7 @@ async def test_a_waiting_call_wakes_on_the_decision_and_runs_once(pg: Postgres) 
 
     assert time.monotonic() - decided < 5  # woken, not found by the next look
     assert [answer["status"] for answer in answers] == ["done", "done"]
-    assert answers[0] == answers[1]
+    assert json.loads(answers[0]["text"]) == json.loads(answers[1]["text"])  # JSONB keeps no order of keys
     async with pg.runs.sessionmaker() as db:
         [execution] = await db.scalars(select(ToolExecution))
         run = await db.get(Run, execution.run_id)

@@ -83,3 +83,22 @@ async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:
     await _wait_for_status(pg.client, org, run_id, "failed")
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
     assert run["error"] == "Ali's PC didn't pick this up in 24 hours. Is the BotDesk app open?"
+
+
+async def test_a_message_written_meanwhile_waits_and_starts_when_the_turn_ends(pg: Postgres) -> None:
+    """ADR 0040: one turn per bot and chat, also with real workers and locks."""
+    org, thread, token = await _setup(pg)
+    first = await _send(pg.client, thread, "Fix the failing test")
+    await _wait_for_status(pg.client, org, first, "waiting_desktop")
+    turn = (await _desktop(pg, token, "/turns/next", wait=10)).json()
+
+    second = await _send(pg.client, thread, "And run the linter")
+    await pg.runs.wait_until_idle()
+    await _wait_for_status(pg.client, org, second, "queued")
+    assert (await _desktop(pg, token, "/turns/next")).status_code == 204
+
+    finished = await _desktop(pg, token, f"/turns/{turn['id']}/finish", {"status": "succeeded", "reply": "Fixed."})
+    assert finished.status_code == 204, finished.text
+    await _wait_for_status(pg.client, org, first, "succeeded")
+    taken = await _desktop(pg, token, "/turns/next", wait=20)
+    assert (taken.status_code, taken.json()["runId"]) == (200, second)

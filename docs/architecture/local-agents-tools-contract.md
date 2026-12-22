@@ -66,7 +66,9 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - Events: `tool_started`, `tool_finished`, `approval_requested`, `approval_decided`, as for any bot. The reply keeps its tool lines.
 - These approvals are for BotDesk's own tools, so they behave like any bot's: the usual people may decide them, **Edit** and **Always allow** work, and `ApprovalOut.desktop` is still set. Only the agent's own questions (tool `local.*`) stay approve or deny. Deciding one never resumes the run: it wakes the waiting call.
 - When the turn ends, its open approvals expire, as before. A run that was stopped gets `409`.
-- *Built:* a requester who has left the organization gets `409` too: the turn may finish, but uses no more tools.
+- *Built:* a requester who has left the organization gets `409` too: the turn may finish, but uses no more tools. Nor does `turns/next` hand them a turn of that organization.
+- *Built (ADR 0042):* once the agent has read something on the computer, a call that sends something out (risk `external-send`) or can reach any address (egress `open`) is decided as after outside text: it asks in Ask before acting and Autonomous. A teammate it hands a task to asks the same way (`runs.has_read`), since the task could carry what was read. Neither marks a run as tainted.
+- *Built:* a call that started and whose end nobody knows is told to the agent as such, and is kept as `unknown` when the turn ends: never `failed`, never run again.
 - *Built:* when a turn fails and the backup model takes over, that model is told what the agent already did with these tools, so nothing is done twice.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
@@ -127,7 +129,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 ### App → server
 
-- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`.
+- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`. *Built:* until the server hands a cut-off turn out again, it refuses this event (`422`), so the app still ends its turn when it closes.
 - `TurnFinish` gains `limit: {"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | …} | null`, only with `status: "failed"`.
   - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence.
   - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).
@@ -138,6 +140,17 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 - **Finish with `limit`:** with a backup model, the backup takes the step (as any failed turn today). Otherwise the turn becomes `waiting_limit` with `resume_at` = the reset time plus one minute (or one hour from now when it isn't known, at most 8 tries). The minute's cron puts it back to `queued` when it's time: `resume_session_id` = its own session, and the prompt becomes "You stopped because your plan's limit was reached. It has reset. Look at what you already did, then carry on with the request." The reply so far and the plan stay.
 - **Nobody took it** (`local_turn_wait_seconds`, 5 minutes): with a backup, as today. Without one it stays `queued` with `waiting_reason: "offline"` until `local_turn_offline_hours` (a new setting, 24), then expires as today.
 - **Contact lost** (`local_turn_lost_seconds`): the turn becomes `interrupted` with `waiting_reason: "lost"`. The same desktop asking for its next turn gets it again, continuing its session. After `local_turn_offline_hours` it fails as today. With a backup model it goes to the backup after 5 minutes, unless it had already changed something.
+- **The clock:** `local_turn_max_seconds` counts working time. Keep what was used so far (`worked_seconds`) and when the current stretch began; a pending approval, a `team__handoff` or `questions.ask` that waits, and both waiting states stop it. `overdue` uses it instead of `started_at`. Approvals of a local turn use `approval_expiry_hours`.
+  - *Built:* waiting for an approval or a teammate. The server works it out from the approvals' and tasks' own times, so it needs no column of its own; `worked_seconds` comes with the two waiting states.
+- **A long approval:** after 5 minutes of nothing but waiting for a person or a teammate, the server may ask the app to park the turn. `tool-calls` answers `{status: "pending", waitingFor: "approval" | "teammate", park: true}`, `permissions` answers `{decision: "pending", park: true}`. The app parks only when the server has accepted a `session` event and the agent does nothing but wait; otherwise it keeps asking, and may get `park: true` again. It ends the process, then sends `{"type": "parked"}` as the turn's last event, with no `finish`. The turn's state becomes `parked`, with `waiting_reason` `approval` or `teammate`. The decision puts it back to `queued`, and the resumed prompt says what was decided and, for a BotDesk tool, its result.
+- **Taken again:** a turn from `next` has `continues: true` when this same turn was worked on before (limit, parked, lost contact). If its session is gone, the app doesn't start a fresh one: it finishes the turn as failed with a sentence that says so. Missing means false.
+- **Closing the app:** when the server has accepted a `session` event, the app ends the agent and sends no `finish`; the turn becomes `interrupted` through lost contact and is taken again after the restart.
+- **A turn still running** that `next` hands out again (the poll came before the heartbeat) isn't started twice: the app sends a heartbeat for the running one.
+- **One turn per bot and chat:** `claim_run` doesn't start a run while another run of the same bot in the same chat is `waiting_desktop`. When that run ends, the newest queued one starts and answers all the messages since; the others are marked as read by it, as today for messages that arrive while a bot works.
+  - *Built:* the first half. A run queued behind such a turn starts when the turn's run goes on, ends or is stopped, and doesn't hold up the chat's other bots meanwhile. Still to come: today each waiting message gets its own run, one after another, instead of one answer to all.
+- **The record in a resumed prompt:** every BotDesk tool call of the turn with its outcome (`succeeded`, `failed`, `denied`, `unknown` for one that started and never finished), and a line that says not to repeat any of them without looking first.
+- **Limits in a row:** `attempts` counts how often a limit put it back. At the third, it stays `waiting_limit` with `waiting_reason: "ask"` until the requester answers (`POST …/local-turn/carry-on`), or stops it.
+- **`next` checks membership** of the organization again, as the tool routes do.
 - **Never blindly:** a turn with no session that had a step other than a read, or a BotDesk tool call above `write-internal`, isn't started again. It fails with what it had done.
 - **Use another model:** `POST /orgs/{orgId}/runs/{runId}/local-turn/switch {modelId}` by the requester. With another local agent the same turn goes back to `queued` with that agent, no session, and a prompt that lists the steps already done. With an API model the run goes on with it as its backup.
 - **Views:** `LocalTurnView` gains `waitingReason` and `resumeAt`. `local_turn_updated` is sent on each change.
@@ -145,6 +158,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 ### Desktop app
 
+- A turn that only waits (an approval, a teammate) doesn't use one of the two working places. At most 6 processes in all.
 - `powerSaveBlocker.start("prevent-app-suspension")` while at least one turn works, and stop after.
 - After sleep (`powerMonitor` `resume`): report the agents, send a heartbeat for each running turn at once, and ask for the next turn.
 
@@ -154,5 +168,8 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
   - `limit`: "Your Claude limit resets at 14:00. @writer continues then."
   - `offline`: "Waiting for Ali's PC. @writer starts when it's back."
   - `lost`: "Ali's PC went quiet. @writer carries on when it's back."
-  - Buttons: **Use another model** and **Stop**.
+  - `approval`: "Waiting for your answer." with a link to the card; `teammate`: "Waiting for @researcher."
+  - `ask`: "This has used your Claude limit 3 times. Carry on when it resets at 19:00?" with **Carry on** and **Stop**.
+  - Buttons otherwise: **Use another model** and **Stop**.
+  - Messages written meanwhile show "@writer reads this when it's done".
 - Times are in the reader's own time zone.

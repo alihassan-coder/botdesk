@@ -20,6 +20,10 @@ export function explainReason(reason: string): string {
   const match = /level=(.+?) · risk=([\w-]+) · tainted=(yes|no) → (\w+)/.exec(reason);
   if (!match) return reason;
   const [, level, , tainted] = match;
+  // The API's READ_TRACE (ADR 0042).
+  if (reason.endsWith("it has read this computer")) {
+    return "Asked because it has read files or a command’s output on this computer, and this could send them out.";
+  }
   if (tainted === "yes") return "Asked because this run read outside content, so anything beyond internal notes needs a person.";
   return `Asked because the bot is set to “${level}”.`;
 }

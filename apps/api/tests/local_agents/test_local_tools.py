@@ -9,11 +9,11 @@ from typing import Any
 
 import httpx
 import pytest
-from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolSpec
+from botdesk_plugin_sdk import Egress, NoArgs, PluginManifest, RiskClass, ToolContext, ToolSpec
 from sqlalchemy import delete, select, update
 
 from src.core.database import utcnow
-from src.models import Approval, BotSkill, BotTool, Membership, Organization, Run, Skill, Task, ToolExecution
+from src.models import Approval, Bot, BotSkill, BotTool, Membership, Organization, Run, Skill, Task, ToolExecution
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 
@@ -306,7 +306,7 @@ async def test_a_call_still_running_is_waited_for_then_nobody_knows(desk: Desk) 
     assert again == unknown
     assert (await desk.events(run_id, "tool_finished"))[-1][1]["status"] == "unknown"
     await desk.finish(turn, reply="I couldn't check.")
-    assert [c.status for c in await calls(desk, run_id)] == ["failed"]  # nobody has to answer for it
+    assert [c.status for c in await calls(desk, run_id)] == ["unknown"]  # nobody has to answer for it
     assert (await desk.run(run_id)).status == "succeeded"
 
 
@@ -718,3 +718,114 @@ async def test_a_backup_model_reads_what_a_teammate_already_did(desk: Desk) -> N
 
     told = desk.backup.prompts[-1][-1].text
     assert "team.handoff" in told and "done, with this answer: Done." in told
+
+
+# After it has read the computer (ADR 0042)
+
+
+def _web() -> PluginManifest:
+    def spec(name: str, risk: RiskClass, egress: Egress = "fixed") -> ToolSpec:
+        return ToolSpec(name, name.capitalize(), f"To {name}.", NoArgs, risk, _noop, egress=egress)
+
+    tools = (spec("visit", "read", "open"), spec("post", "external-send"), spec("draft", "write-external"))
+    return PluginManifest(id="web", name="Web", version="1", description="The web.", tools=tools)
+
+
+async def _having_read(desk: Desk, level: str, *, read: bool = True) -> tuple[str, uuid.UUID]:
+    desk.app.state.runs.registry.register(_web())
+    async with desk.db() as db:
+        org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
+        db.add(BotTool(org_id=org_id, bot_id=uuid.UUID(desk.bot_id), plugin_id="web", enabled=True))
+        await db.execute(update(Organization).values(max_security_level="full-access"))
+        await db.commit()
+    await desk.bot(security_level=level)
+    _, turn, run_id = await working(desk)
+    if read:
+        step = {"type": "step", "id": "s1", "title": "Read .env", "kind": "read", "status": "succeeded"}
+        await desk.send_events(turn, step)
+    return turn, run_id
+
+
+@pytest.mark.parametrize(
+    ("level", "tool"), [("ask-before-acting", "visit"), ("autonomous", "visit"), ("autonomous", "post")]
+)
+async def test_what_an_agent_read_on_the_computer_goes_out_only_with_a_persons_yes(
+    desk: Desk, level: str, tool: str
+) -> None:
+    turn, run_id = await _having_read(desk, level)
+
+    asked = await call(desk, turn, f"web__{tool}")
+
+    assert (asked["status"], asked["waitingFor"]) == ("pending", "approval")
+    approval = await the_approval(desk)
+    assert approval["reason"].endswith("it has read this computer")
+    assert approval["tainted"] is False  # its own files aren't outside text
+    assert (await desk.run(run_id)).tainted is False
+
+
+async def test_what_stays_inside_or_can_be_undone_goes_on_after_reading(desk: Desk) -> None:
+    turn, _ = await _having_read(desk, "autonomous")
+
+    note = await call(desk, turn, "demo__create_note", NOTE)
+    draft = await call(desk, turn, "web__draft", call_id="c2")
+
+    assert (note["status"], draft["status"]) == ("done", "done")
+
+
+@pytest.mark.parametrize(("level", "read"), [("full-access", True), ("autonomous", False)])
+async def test_full_access_or_nothing_read_doesnt_ask(desk: Desk, level: str, read: bool) -> None:
+    turn, _ = await _having_read(desk, level, read=read)
+
+    assert (await call(desk, turn, "web__post"))["status"] == "done"
+
+
+@pytest.mark.parametrize("read", [True, False])
+async def test_a_teammate_can_only_carry_it_out_with_a_persons_yes(desk: Desk, read: bool) -> None:
+    """Otherwise a handed-off task ("open https://…?d=<what I read>") would be the way around."""
+    await _with_sales(desk)
+    async with desk.db() as db:
+        sales = (await db.scalars(select(Bot).where(Bot.handle == "sales"))).one()
+        db.add(BotTool(org_id=sales.org_id, bot_id=sales.id, plugin_id="web", enabled=True))
+        await db.commit()
+    desk.backup.plan = [("web__post", {})]
+    turn, run_id = await _having_read(desk, "autonomous", read=read)
+
+    await call(desk, turn, "team__handoff", HANDOFF)
+    await desk.idle()
+
+    async with desk.db() as db:
+        [task] = await db.scalars(select(Task))
+        child = await db.get(Run, task.child_run_id)
+    assert child is not None
+    assert child.status == ("waiting_approval" if read else "succeeded")
+    assert (child.tainted, (await desk.run(run_id)).tainted) == (False, False)  # its edits go on as before
+
+
+async def test_a_call_nobody_knows_the_end_of_stays_unknown_after_the_turn(desk: Desk) -> None:
+    thread, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__create_note", NOTE)
+    async with desk.db() as db:
+        lost = {"status": "started", "result": None, "finished_at": None, "started_at": utcnow() - timedelta(minutes=2)}
+        await db.execute(update(ToolExecution).values(**lost))
+        await db.commit()
+    await call(desk, turn, "demo__create_note", NOTE)
+
+    await desk.finish(turn, reply="I'm not sure the note was saved.")
+
+    assert (await desk.run(run_id)).status == "succeeded"  # no person has to answer for it
+    [saved] = await calls(desk, run_id)
+    assert saved.status == "unknown"
+    [line, _] = (await desk.messages(thread))[-1]["parts"]
+    assert (line["type"], line["status"]) == ("tool-call", "unknown")
+
+
+async def test_a_turn_isnt_handed_to_someone_who_left_the_organization(desk: Desk) -> None:
+    """A turn carries the bot's instructions, its memories and the chat."""
+    run_id = await desk.send(await desk.dm(), "Send the launch email")
+    async with desk.db() as db:
+        requester = (await desk.run(run_id)).requester_id
+        await db.execute(delete(Membership).where(Membership.user_id == requester))
+        await db.commit()
+
+    assert (await desk.take()).status_code == 204
+    assert (await desk.turn(run_id)).state == "queued"

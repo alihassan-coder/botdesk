@@ -9,6 +9,7 @@ from tests.platform.test_migration_bindings import _alembic, _insert
 
 BEFORE, AFTER = "2d5a22ea81a3", "7c3e9a1f5d20"
 WITH_PLAN = "a4d81c6be073"
+BEFORE_WAITS, WAITS = "d27b6e90c4a8", "c91f4e2ab7d0"
 
 
 def test_upgrade_adds_desktops_and_local_turns_and_downgrade_cancels_runs_waiting_for_one(tmp_path: Path) -> None:
@@ -92,4 +93,28 @@ def test_the_plan_of_a_local_turn_comes_and_goes_and_turns_stay(tmp_path: Path) 
     db = sqlite3.connect(database)
     assert db.execute("SELECT id FROM local_turns").fetchall() == [(turn,)]
     assert "plan" not in [column[1] for column in db.execute("PRAGMA table_info(local_turns)")]
+    db.close()
+
+
+def test_runs_made_before_or_by_an_older_server_havent_read_a_computer(tmp_path: Path) -> None:
+    """ADR 0042: the database fills in the default for a server that doesn't know the column."""
+    database = tmp_path / "botdesk.db"
+    _alembic(database, "upgrade", WITH_PLAN)
+    db = sqlite3.connect(database)
+    user = _insert(db, "users", email="ali@acme.dev")
+    org = _insert(db, "organizations")
+    bot = _insert(db, "bots", org_id=org, created_by=user, handle="coder")
+    thread = _insert(db, "threads", org_id=org, kind="dm", bot_id=bot, created_by=user)
+    before = _insert(db, "runs", org_id=org, bot_id=bot, thread_id=thread)
+    db.commit()
+    db.close()
+
+    _alembic(database, "upgrade", "d27b6e90c4a8")
+    db = sqlite3.connect(database)
+    assert db.execute("SELECT id, has_read FROM runs").fetchall() == [(before, 0)]
+    db.close()
+
+    _alembic(database, "downgrade", WITH_PLAN)
+    db = sqlite3.connect(database)
+    assert db.execute("SELECT id FROM runs").fetchall() == [(before,)]
     db.close()

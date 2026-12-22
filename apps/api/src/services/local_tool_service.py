@@ -168,13 +168,14 @@ class _Asked:
             tainted=self.run.tainted,
             connections=tools.connections,
             capped_by_ceiling=capped,
+            has_read=self.turn.has_read,
         )
         recorded = await tool_pipeline.record(
             self.db,
             self._run_ref(),
             prepared,
             tainted=self.run.tainted,
-            approval_expiry=self._approval_expiry(),
+            approval_expiry=timedelta(hours=self.deps.settings.approval_expiry_hours),
             local_turn_id=self.turn.id,
         )
         if recorded.approval is not None:
@@ -216,7 +217,9 @@ class _Asked:
     async def _hand_off(self, call: ToolExecution) -> ToolCallAnswer:
         """`team.handoff` (ADR 0014): the task, its child run with its job, and the message with its card, in
         this transaction. The run goes on waiting for the desktop, so the child may run in the same chat.
-        Every call gets a message of its own: the turn's reply is still being written, and is saved after."""
+        Every call gets a message of its own: the turn's reply is still being written, and is saved after.
+        A teammate handed work by an agent that has read its member's computer asks before it sends anything
+        out, as that agent does: the task could carry what was read (ADR 0042)."""
         level, _ = await self._level()
         outcome = await task_service.hand_off(
             self.db,
@@ -229,6 +232,7 @@ class _Asked:
             level=level,
             tainted=self.run.tainted,
             settings=self.deps.settings,
+            has_read=self.turn.has_read,
         )
         if isinstance(outcome, task_service.Refused):
             await tool_execution_service.settle(self.db, call.id, error=outcome.message)
@@ -287,10 +291,6 @@ class _Asked:
         if now is None:
             return "read-only", False
         return now.security_level, looser_than(now.own_security_level, now.security_level)
-
-    def _approval_expiry(self) -> timedelta:
-        settings = self.deps.settings
-        return min(timedelta(hours=settings.approval_expiry_hours), timedelta(seconds=settings.local_turn_max_seconds))
 
     def _run_ref(self) -> RunRef:
         run = self.run

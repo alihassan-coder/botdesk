@@ -71,6 +71,9 @@ class Run(IdMixin, CreatedAtMixin, Base):
     steps_used: Mapped[int] = mapped_column(Integer, default=0)
     # Set once a tool returned outside text (an email, a web page): from then on risky calls ask.
     tainted: Mapped[bool] = mapped_column(default=False)
+    # Its task was handed over by a local agent that had read its member's computer, directly or through
+    # another teammate: like that agent, it asks before it sends anything out (ADR 0042).
+    has_read: Mapped[bool] = mapped_column(default=False, server_default=false())
     stop_requested: Mapped[bool] = mapped_column(default=False)
     # Its message was sent with "send now" while a run of the same bot was working (ADR 0022): that
     # run may take the message at its next step, which cancels this one.
@@ -115,7 +118,8 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
         waiting_approval → ready (approved) | denied
         denied / failed       (decided without running: policy said no, or bad arguments)
 
-    A row left `started` means we can't tell whether the tool finished (§4.1).
+    A row left `started` means we can't tell whether the tool finished (§4.1). For a call of a local turn
+    (ADR 0036) no run stops for that: once the turn ends the row is `unknown`, for good.
     """
 
     __tablename__ = "tool_executions"

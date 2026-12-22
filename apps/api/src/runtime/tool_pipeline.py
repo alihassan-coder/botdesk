@@ -48,7 +48,7 @@ from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime import approval_rules
 from src.runtime.approval_rules import RuleRow
-from src.runtime.policy import LEVEL_NAMES, STAYS_INSIDE, PolicyDecision, decide
+from src.runtime.policy import LEVEL_NAMES, READ_TRACE, STAYS_INSIDE, PolicyDecision, carries_out, decide
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import NO_ACCESS, ToolAccess, ToolAccessProvider
 from src.runtime.toolset import ConnectionRow, Toolset
@@ -118,12 +118,15 @@ def prepare(
     connections: Mapping[str, ConnectionRow] | None = None,
     capped_by_ceiling: bool = False,
     rules: Sequence[RuleRow] | None = None,
+    has_read: bool = False,
 ) -> PreparedCall:
     """Validate the arguments, work out the risk and ask the policy. No side effects.
     `connections`: the toolset's connection for each plugin (by plugin id). `capped_by_ceiling`:
     `level` is the organization's ceiling, below the bot's own (a refusal names the right one).
     `rules`: the bot's approval rules (ADR 0026); by default a toolset's own, read with it. One
-    that covers the call turns "ask" into "auto", never past the fixed limits."""
+    that covers the call turns "ask" into "auto", never past the fixed limits. `has_read`: a local agent
+    makes the call, and has read something on its member's computer (ADR 0042): a call that could take it out
+    is decided as after outside text."""
     tool = tools.get(request.name)
     if tool is None:
         unknown = _unknown_tool(tools, request.name)
@@ -137,6 +140,8 @@ def prepare(
         return PreparedCall(
             request, tool, tool.name, request.args, tool.spec.risk, "invalid", "invalid args", wrong, connection
         )
+    could_leak = has_read and not tainted and carries_out(tool.spec.risk, tool.spec.egress)
+    tainted = tainted or could_leak
     policy = decide(level, tool.spec.risk, tainted=tainted, egress=tool.spec.egress)
     decision, trace = policy.decision, policy.trace
     refusal: str | None = None
@@ -159,6 +164,7 @@ def prepare(
         if rule is not None:
             decision, trace = "auto", f"{trace.rsplit(' → ', 1)[0]} → auto · rule={rule.id}"
     trace += _via(tool.plugin_id, connection) if connection else ""
+    trace += f" · {READ_TRACE}" if could_leak else ""
     return PreparedCall(request, tool, tool.name, args, policy.risk, decision, trace, refusal, connection)
 
 

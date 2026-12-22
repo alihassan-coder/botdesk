@@ -167,12 +167,35 @@ test.describe("a Claude Code turn", () => {
   test("its to-do list is the bot's plan, whole each time; a sub-agent's list isn't", async () => {
     const io = fakeIO();
     await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "todos", FAKE_RECORD: record.file }) }, io.io);
-    expect(io.events).toEqual([
+    expect(io.events.filter((event) => event.type !== "session")).toEqual([
       { type: "plan", steps: [{ text: "Read the failing test", status: "in_progress" }, { text: "Fix the bug", status: "pending" }] },
       { type: "plan", steps: [{ text: "Read the failing test", status: "completed" }, { text: "Fix the bug", status: "in_progress" }] },
     ]);
     // Newer models only have the to-do list when it's asked for.
     expect(record.lines()[0]).toMatchObject({ todoTools: "1", tasks: "0" });
+  });
+
+  test("its session is known as soon as it starts, so a turn that's cut off can go on", async () => {
+    const io = fakeIO();
+    await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "text" }) }, io.io);
+    expect(io.events[0]).toEqual({ type: "session", id: "sess-1" });
+    expect(io.events.filter((event) => event.type === "session")).toHaveLength(1);
+  });
+
+  test("a plan's limit comes with the time it resets; one that needs credits bought, or goes on with paid usage, is a plain failure", async () => {
+    const run = (scenario: string) => adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: scenario }) }, fakeIO().io);
+    expect(await run("limit")).toEqual({
+      status: "failed",
+      reply: "Halfway there.",
+      error: "Claude Code: You've hit your session limit · resets 7pm",
+      sessionId: "sess-1",
+      limit: { resetsAt: "2026-12-22T14:00:00.000Z", name: "session" },
+    });
+    const credits = await run("credits");
+    expect(credits).toMatchObject({ status: "failed", error: "Claude Code: Usage credits required" });
+    expect(credits).not.toHaveProperty("limit");
+    // Paid usage goes on past the plan's limit, so what failed the turn is something else.
+    expect(await run("overage")).not.toHaveProperty("limit");
   });
 
   test("an error result fails the turn with Claude Code's words", async () => {

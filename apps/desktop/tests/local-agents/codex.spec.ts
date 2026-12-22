@@ -153,6 +153,23 @@ test.describe("a Codex turn", () => {
     expect(result).toMatchObject({ status: "succeeded", reply: "I couldn't run the tests." });
   });
 
+  test("its thread is known as soon as it starts, so a turn that's cut off can go on", async () => {
+    const io = fakeIO();
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex) }, io.io);
+    expect(io.events[0]).toEqual({ type: "session", id: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11" });
+  });
+
+  test("a plan's limit comes with the time it resets, the later one when two are full", async () => {
+    const limit = async (usage: string) => {
+      const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "limit", FAKE_CODEX_USAGE: usage }) }, fakeIO().io);
+      expect(result).toMatchObject({ status: "failed", error: "Codex: You've hit your usage limit.", sessionId: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11" });
+      return result.limit;
+    };
+    expect(await limit("session")).toEqual({ resetsAt: "2026-12-22T14:00:00.000Z", name: "session" });
+    expect(await limit("weekly")).toEqual({ resetsAt: "2026-12-25T12:00:00.000Z", name: "weekly" });
+    expect(await limit("unknown")).toEqual({ resetsAt: null, name: "plan" });
+  });
+
   test("a failed turn fails with Codex's error", async () => {
     const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "fail" }) }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", error: "Codex: The model is overloaded" });

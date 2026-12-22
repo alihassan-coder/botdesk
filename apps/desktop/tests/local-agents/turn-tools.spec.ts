@@ -118,12 +118,27 @@ test("stopping the turn while a call waits ends the agent, and the call isn't as
 });
 
 test("a call to a turn that's over on the server stops the agent", async () => {
-  server.toolCall = () => ({ status: 409, detail: "This turn isn't working any more." });
+  server.toolCall = (_call, _times, turnId) => {
+    server.gone.add(turnId);
+    return { status: 409, detail: "This turn isn't working any more." };
+  };
   startRunner([EMAIL]);
   server.addTurn(localTurn({ id: "t-1" }));
   await expect.poll(() => server.toolCalls.get("t-1")?.length, { timeout: 15_000 }).toBe(1);
   await expect.poll(() => runner!.activeTurns().length).toBe(0);
   expect(server.finished.has("t-1")).toBe(false);
+});
+
+test("a call to a turn the server gave up while this computer was away takes the turn up again", async () => {
+  server.toolCall = (_call, times, turnId) => {
+    if (times > 1) return { status: "done", text: "Sent.", isError: false };
+    server.interrupted.add(turnId);
+    return { status: "pending", waitingFor: "approval" };
+  };
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "Sent." });
+  expect(server.interrupted.has("t-1")).toBe(false);
 });
 
 test("two turns at once have their own secrets, and each one's calls reach its own turn", async () => {
@@ -185,7 +200,7 @@ test("tools that can't be loaded don't stop the turn, and the chat says so", asy
 });
 
 test("a server that refuses plans is remembered: the next turn doesn't try one", async () => {
-  server.takesPlans = false;
+  server.unknownEvents.add("plan");
   const planning: AgentAdapter = {
     id: "claude-code",
     name: "Claude Code",
@@ -201,5 +216,5 @@ test("a server that refuses plans is remembered: the next turn doesn't try one",
     await finished(id).toBeTruthy();
     expect(server.events(id)).toEqual([{ type: "status", text: "Fix the bug" }]);
   }
-  expect(server.refusedPlans).toBe(1);
+  expect(server.refusedBatches).toBe(1);
 });

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { AgentAdapter, TurnInput, TurnIO, TurnResult } from "../../src/local-agents/agents/adapter";
 import { createClaudeCodeAdapter } from "../../src/local-agents/agents/claude-code";
-import { Runner, type RunnerOptions } from "../../src/local-agents/runner";
+import { awakeTimeout, Runner, type RunnerOptions } from "../../src/local-agents/runner";
 import { createDesktopApi } from "../../src/local-agents/server-api";
 import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
 import { FakeDesktopServer, TOKEN } from "./fake-server";
@@ -218,6 +218,51 @@ test("a session that's gone is tried once more without it", async () => {
   server.addTurn(localTurn({ id: "t-11", resumeSessionId: "sess-old" }));
   await expect.poll(() => server.finished.get("t-11")).toMatchObject({ status: "succeeded", sessionId: "sess-new" });
   expect(resumes).toEqual(["sess-old", null]);
+});
+
+test("a plan's limit goes to the server with the failure, so the turn can wait for the reset", async () => {
+  const limit = { resetsAt: "2026-12-22T14:00:00.000Z", name: "session" } as const;
+  startRunner(scripted(async () => ({ status: "failed", reply: "Halfway there.", error: "You've hit your session limit", sessionId: "sess-1", limit })));
+  server.addTurn(localTurn({ id: "t-20" }));
+  await expect.poll(() => server.finished.get("t-20")).toEqual({ status: "failed", reply: "Halfway there.", error: "You've hit your session limit", sessionId: "sess-1", usage: null, limit });
+});
+
+test("a server that refuses the limit still hears that the turn failed", async () => {
+  server.refusesLimits = true;
+  startRunner(scripted(async () => ({ status: "failed", reply: "", error: "You've hit your session limit", limit: { resetsAt: null, name: "plan" } })));
+  server.addTurn(localTurn({ id: "t-22" }));
+  await expect.poll(() => server.finished.get("t-22")).toEqual({ status: "failed", reply: "", error: "You've hit your session limit", sessionId: null, usage: null });
+});
+
+test("waking from sleep, the server hears at once about the tools and the turn that goes on, and is asked for the next one", async () => {
+  let end = () => undefined as void;
+  const r = startRunner(scripted(() => new Promise((resolve) => (end = () => resolve({ status: "succeeded", reply: "ok" })))), {
+    timing: { pollWaitSeconds: 25, batchMs: 20, heartbeatMs: 60_000, backoffMinMs: 50, backoffMaxMs: 200, stopGraceMs: 3_000 },
+  });
+  server.addTurn(localTurn({ id: "t-21" }));
+  await expect.poll(() => server.nextCalls).toBe(2); // the turn runs, and the next poll waits for up to 25 s
+  await expect.poll(() => server.reports.length).toBe(1);
+  expect(server.batches.has("t-21")).toBe(false);
+  r.woke();
+  await expect.poll(() => server.batches.get("t-21")).toEqual([[]]);
+  await expect.poll(() => server.nextCalls).toBe(3);
+  await expect.poll(() => server.reports.length).toBeGreaterThan(1);
+  expect(r.connection).toBe("online");
+  end();
+  await expect.poll(() => server.finished.get("t-21")).toMatchObject({ status: "succeeded" });
+});
+
+test("time asleep doesn't count for a turn's limit", async () => {
+  let now = 0;
+  let done = 0;
+  const started = Date.now();
+  // Between two looks at the clock 8 hours pass: the computer slept.
+  const cancel = awakeTimeout(2_000, () => done++, { tickMs: 100, now: () => (now += now === 0 ? 1 : 8 * 60 * 60 * 1000) });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(done).toBe(0);
+  await expect.poll(() => done).toBe(1);
+  expect(Date.now() - started).toBeGreaterThan(900);
+  cancel();
 });
 
 test("quitting the app stops a running turn and finishes it as failed", async () => {

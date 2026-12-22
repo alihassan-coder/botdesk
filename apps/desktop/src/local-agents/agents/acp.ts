@@ -150,6 +150,7 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
     }
     if (!sessionId) throw new Error("It didn't start a session.");
     state.listen(sessionId);
+    io.emit({ type: "session", id: sessionId });
 
     if (turn.model !== "default") {
       const { select } = readSessionModels(session);

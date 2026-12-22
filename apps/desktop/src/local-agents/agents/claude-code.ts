@@ -11,7 +11,7 @@ import { clampTurnSeconds } from "../checks";
 import { startMcpServer, type McpEndpoint } from "../mcp-server";
 import { PERMISSION_SERVER, PERMISSION_TOOL, permissionEndpoint, type PermissionResult } from "../permission-mcp";
 import { readLines } from "../process/lines";
-import type { AgentModel, PlanStep, StepKind, TurnEvent, Usage } from "../types";
+import type { AgentModel, PlanLimit, PlanStep, StepKind, TurnEvent, Usage } from "../types";
 import {
   agentResult,
   asString,
@@ -19,6 +19,7 @@ import {
   DETECT_TIMEOUTS,
   errorMessage,
   isAtLeast,
+  isoTime,
   isRecord,
   lastLine,
   parseJsonObject,
@@ -251,7 +252,14 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
     return { status: "failed", reply: "", error: "The Claude Code session to continue is gone.", resumeFailed: true };
   }
   const why = result?.text || lastLine(stderr) || (exit.error ? `It couldn't start: ${exit.error}` : `It stopped with exit code ${exit.code}.`);
-  return { status: "failed", reply: stream.reply(), error: cut(`Claude Code: ${why}`, 2000), sessionId: stream.sessionId };
+  return { status: "failed", reply: stream.reply(), error: cut(`Claude Code: ${why}`, 2000), sessionId: stream.sessionId, ...(stream.limit ? { limit: stream.limit } : {}) };
+}
+
+/** The plan's limit in a `rate_limit_event`; null when it isn't reached, when paid usage goes on past it, or when waiting wouldn't help (it asks to buy credits). */
+function readLimit(info: unknown): PlanLimit | null {
+  if (!isRecord(info) || info.status !== "rejected" || info.isUsingOverage === true || info.errorCode === "credits_required") return null;
+  const type = asString(info.rateLimitType) ?? "";
+  return { resetsAt: isoTime(info.resetsAt), name: type === "five_hour" ? "session" : type.startsWith("seven_day") ? "weekly" : "plan" };
 }
 
 /** Reads Claude Code's stream-json output into turn events and a result. */
@@ -259,6 +267,8 @@ class ClaudeStream {
   sessionId: string | undefined;
   usage: Usage | undefined;
   result: { isError: boolean; text: string } | undefined;
+  /** The plan's limit, when the last word about it was that it's reached. */
+  limit: PlanLimit | null = null;
   /** Claude Code said hello (system/init): it got past loading the session. */
   started = false;
   private streamed = false;
@@ -286,8 +296,11 @@ class ClaudeStream {
       case "system":
         if (message.subtype === "init") {
           this.started = true;
-          this.sessionId = asString(message.session_id) ?? this.sessionId;
+          this.session(message.session_id);
         }
+        return;
+      case "rate_limit_event":
+        this.limit = readLimit(message.rate_limit_info);
         return;
       case "stream_event":
         return this.streamEvent(message.event);
@@ -302,6 +315,12 @@ class ClaudeStream {
 
   private emit(event: TurnEvent): void {
     this.io.emit(event);
+  }
+
+  private session(id: unknown): void {
+    if (typeof id !== "string" || !id || id === this.sessionId) return;
+    this.sessionId = id;
+    this.emit({ type: "session", id });
   }
 
   private text(text: string): void {
@@ -362,7 +381,7 @@ class ClaudeStream {
   }
 
   private finalResult(message: Record<string, unknown>): void {
-    this.sessionId = asString(message.session_id) ?? this.sessionId;
+    this.session(message.session_id);
     const isError = message.is_error === true;
     this.result = { isError, text: asString(message.result) ?? (isError ? asString(message.subtype) ?? "" : "") };
     const usage = message.usage;

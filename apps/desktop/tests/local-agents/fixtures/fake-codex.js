@@ -1,7 +1,7 @@
 // A stand-in for Codex (`codex`): `--version`, `login status`, and `app-server` speaking JSONL
 // with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
 // `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
-// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | tools | plan | fail | hang |
+// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | tools | plan | limit | fail | hang |
 // ignore-interrupt), FAKE_TOOL_CALLS (see mcp-client.js) and FAKE_RECORD.
 "use strict";
 const fs = require("node:fs");
@@ -124,6 +124,11 @@ async function runTurn() {
     message("msg-1", "Fixed.");
     return done("completed");
   }
+  if (scenario === "limit") {
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null, misalignment: null };
+    notify("error", { error, willRetry: false, threadId, turnId: TURN });
+    return done("failed", error);
+  }
   if (scenario === "fail") {
     notify("error", { error: { message: "The model is overloaded", codexErrorInfo: null, additionalDetails: null, misalignment: null }, willRetry: false, threadId, turnId: TURN });
     return done("failed", { message: "The model is overloaded", codexErrorInfo: null, additionalDetails: null, misalignment: null });
@@ -151,6 +156,12 @@ function handle(message) {
       return notify("account/updated", { authMode: "chatgpt", planType: "plus" });
     case "account/read":
       return reply(env.FAKE_CODEX_ACCOUNT === "apiKey" ? { account: { type: "apiKey" }, requiresOpenaiAuth: true } : { account: { type: "chatgpt", email: null, planType: "plus" }, requiresOpenaiAuth: true });
+    case "account/rateLimits/read": {
+      if (env.FAKE_CODEX_USAGE === "unknown") return send({ id, error: { code: -32603, message: "Couldn't read the usage" } });
+      const weekly = { usedPercent: env.FAKE_CODEX_USAGE === "weekly" ? 100 : 40, windowDurationMins: 10080, resetsAt: 1798200000 };
+      const snapshot = { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1797948000 }, secondary: weekly };
+      return reply({ rateLimits: snapshot, rateLimitsByLimitId: { codex: snapshot } });
+    }
     case "model/list":
       return params.cursor === "page-2" ? reply({ data: models.slice(2), nextCursor: null }) : reply({ data: models.slice(0, 2), nextCursor: "page-2" });
     case "thread/start":

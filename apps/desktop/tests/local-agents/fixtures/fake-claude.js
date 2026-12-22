@@ -1,7 +1,7 @@
 // A stand-in for Claude Code (`claude`): `--version`, `auth status`, and `-p` with stream-json
 // output that asks BotDesk's permission MCP tool before running a tool. Driven by environment
 // variables: FAKE_CLAUDE_AUTH (plan | api_key | out | garbage | hang), FAKE_SCENARIO (text | tool |
-// tools | todos | fail | crash | hang), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
+// tools | todos | limit | credits | overage | fail | crash | hang), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
 "use strict";
 const fs = require("node:fs");
 const { connectMcp, useBotTools } = require("./mcp-client.js");
@@ -107,6 +107,14 @@ async function turn() {
     ]);
     result({ result: "Fixed." });
     return process.exit(0);
+  }
+  if (scenario === "limit" || scenario === "credits" || scenario === "overage") {
+    delta("Halfway there.");
+    const event = (rate_limit_info) => out({ type: "rate_limit_event", rate_limit_info, uuid: "u", session_id: session });
+    event({ status: "allowed_warning", resetsAt: 1797948000, rateLimitType: "seven_day", utilization: 0.9 });
+    event({ status: "rejected", resetsAt: 1797948000, rateLimitType: "five_hour", ...(scenario === "credits" ? { errorCode: "credits_required" } : {}), ...(scenario === "overage" ? { isUsingOverage: true } : {}) });
+    result({ is_error: true, result: scenario === "credits" ? "Usage credits required" : scenario === "overage" ? "API Error: 500" : "You've hit your session limit · resets 7pm" });
+    return process.exit(1);
   }
   if (scenario === "fail") {
     out({ type: "result", subtype: "error_during_execution", is_error: true, session_id: session, result: "Something broke" });

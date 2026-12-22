@@ -56,6 +56,7 @@ test.describe("an ACP turn", () => {
 
     expect(result).toEqual({ status: "succeeded", reply: "Hello from ACP", sessionId: "ses_new" });
     expect(io.text()).toBe("Hello from ACP");
+    expect(io.events[0]).toEqual({ type: "session", id: "ses_new" }); // known at once: a turn that's cut off can go on
     expect(received("initialize")[0]?.params).toEqual({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "botdesk", title: "BotDesk", version: "0.2.0" } });
     expect(received("session/new")[0]?.params).toEqual({ cwd: folder.dir, mcpServers: [] });
     expect(received("session/set_config_option")[0]?.params).toEqual({ sessionId: "ses_new", configId: "model", value: "opencode/big-pickle" });
@@ -178,7 +179,7 @@ test.describe("an ACP turn", () => {
   test("an agent that takes no HTTP MCP servers works without the tools, and says so", async () => {
     const { result, io } = await toolTurn("antigravity", "1.0.0", { FAKE_SCENARIO: "text", FAKE_ACP_MCP: "no" });
     expect(result).toMatchObject({ status: "succeeded", reply: "Hello from ACP" });
-    expect(io.events[0]).toEqual({ type: "status", text: "This version of Antigravity can't use BotDesk's tools, so this turn runs without them." });
+    expect(io.events.filter((event) => event.type === "status")[0]).toEqual({ type: "status", text: "This version of Antigravity can't use BotDesk's tools, so this turn runs without them." });
     expect(received("session/new")[0]?.params?.mcpServers).toEqual([]);
     expect(JSON.stringify(received("session/prompt")[0]?.params)).not.toContain("BotDesk's tools");
   });

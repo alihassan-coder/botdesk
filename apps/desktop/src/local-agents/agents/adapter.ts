@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { JsonRpcPeer, type PeerOptions } from "../process/json-rpc";
 import type { TurnTools } from "../bot-tools";
 import { delay, runToEnd, type RunningProcess, type RunResult, type SpawnRequest } from "../process/spawn";
-import type { AgentId, AgentModel, DetectedAgent, LocalTurn, PermissionAsk, PermissionDecision, TurnEvent, TurnStatus, Usage } from "../types";
+import type { AgentId, AgentModel, DetectedAgent, LocalTurn, PermissionAsk, PermissionDecision, PlanLimit, TurnEvent, TurnStatus, Usage } from "../types";
 
 export interface AgentEnv {
   platform: NodeJS.Platform;
@@ -52,6 +52,8 @@ export interface TurnResult {
   error?: string;
   sessionId?: string;
   usage?: Usage;
+  /** It failed because the person's plan is used up until the limit resets. */
+  limit?: PlanLimit;
   /** The agent couldn't continue `resumeSessionId` (it's gone): the runner tries once more without it. */
   resumeFailed?: boolean;
 }
@@ -156,6 +158,12 @@ export function isAtLeast(version: string | null, minimum: readonly number[]): b
     if (part !== least) return part > least;
   }
   return true;
+}
+
+/** Unix seconds, as agents give a limit's reset time, as ISO 8601; null when it isn't a time. */
+export function isoTime(unixSeconds: unknown): string | null {
+  if (typeof unixSeconds !== "number" || !Number.isFinite(unixSeconds) || unixSeconds <= 0 || unixSeconds > 1e11) return null;
+  return new Date(unixSeconds * 1000).toISOString();
 }
 
 /** Rejects after `ms` with `message`; the promise itself keeps going (callers stop its process). */

@@ -7,7 +7,7 @@
 import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import type { TurnTools } from "./bot-tools";
 import { checkTurnModel, isSessionId } from "./checks";
-import { EventBatch } from "./event-batch";
+import { EventBatch, type NewerEvent } from "./event-batch";
 import { DesktopApiError, MalformedTurnError, type DesktopApi } from "./server-api";
 import { guardToolSettings } from "./tool-settings";
 import {
@@ -75,6 +75,8 @@ type StopReason = "server" | "gone" | "time" | "quit" | "unlinked";
 interface Running {
   info: ActiveTurn;
   controller: AbortController;
+  /** Its events' way to the server, once it runs. */
+  batch: EventBatch | null;
   reason: StopReason | null;
   done: Promise<void>;
 }
@@ -95,8 +97,10 @@ export class Runner {
   private readonly loopController = new AbortController();
   private running = false;
   private stopped = false;
-  /** False once the server has refused a plan (one from before them). */
-  private takesPlans = true;
+  /** Aborted to ask for the next turn again at once, instead of waiting for an answer that may never come. */
+  private nudge = new AbortController();
+  /** Event types this server refused: one from before them. */
+  private readonly refusedEvents = new Set<NewerEvent>();
   private pendingReport: DetectedAgent[] | null = null;
   private slotWaiters: (() => void)[] = [];
   private loopDone: Promise<void> = Promise.resolve();
@@ -124,6 +128,19 @@ export class Runner {
   }
 
   /**
+   * The computer woke from sleep: requests from before may hang on dead connections, and the server may
+   * have given this computer up. It hears at once about the tools and the turns that go on.
+   */
+  woke(): void {
+    if (!this.running) return;
+    this.report(this.options.agents());
+    for (const { batch } of this.turns.values()) void batch?.heartbeat();
+    const { nudge } = this;
+    this.nudge = new AbortController();
+    nudge.abort();
+  }
+
+  /**
    * Stops taking turns and stops the agents. "quit" finishes running turns as failed (the app was
    * closed); "unlinked" doesn't call the server again. Waits up to stopGraceMs.
    */
@@ -142,6 +159,8 @@ export class Runner {
   private async loop(): Promise<void> {
     let backoff = this.timing.backoffMinMs;
     while (this.running) {
+      const nudged = this.nudge.signal;
+      const signal = AbortSignal.any([this.loopController.signal, nudged]);
       try {
         if (this.pendingReport) await this.sendReport(true);
         if (this.turns.size >= this.timing.maxTurns) {
@@ -149,21 +168,22 @@ export class Runner {
           continue;
         }
         const asked = Date.now();
-        const turn = await this.options.api.nextTurn(this.timing.pollWaitSeconds, this.loopController.signal);
+        const turn = await this.options.api.nextTurn(this.timing.pollWaitSeconds, signal);
         this.setConnection("online");
         backoff = this.timing.backoffMinMs;
         if (turn && this.running) this.startTurn(turn);
         // A server that answers "nothing" without waiting mustn't be asked in a tight loop.
-        else if (!turn && Date.now() - asked < 500) await sleep(1_000, this.loopController.signal);
+        else if (!turn && Date.now() - asked < 500) await sleep(1_000, signal);
       } catch (error) {
         if (!this.running) break;
+        if (nudged.aborted) continue;
         if (error instanceof DesktopApiError && error.status === 401) return this.unauthorized();
         if (error instanceof MalformedTurnError) {
           void this.finish(error.turnId, { status: "failed", reply: "", error: error.message, sessionId: null, usage: null });
           continue;
         }
         this.setConnection("offline");
-        await sleep(this.jitter(backoff), this.loopController.signal);
+        await sleep(this.jitter(backoff), signal);
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
       }
     }
@@ -212,7 +232,7 @@ export class Runner {
 
   private startTurn(turn: LocalTurn): void {
     const controller = new AbortController();
-    const running: Running = { info: { id: turn.id, botName: turn.bot.name, agent: turn.agent, startedAt: new Date().toISOString() }, controller, reason: null, done: Promise.resolve() };
+    const running: Running = { info: { id: turn.id, botName: turn.bot.name, agent: turn.agent, startedAt: new Date().toISOString() }, controller, batch: null, reason: null, done: Promise.resolve() };
     this.turns.set(turn.id, running);
     this.options.onChange();
     running.done = this.runTurn(turn, running).finally(() => {
@@ -238,11 +258,11 @@ export class Runner {
         onStop: () => this.stopTurn(running, "server"),
         onGone: () => this.stopTurn(running, "gone"),
         onUnauthorized: () => this.unauthorized(),
-        onPlansRefused: () => (this.takesPlans = false),
       },
-      this.takesPlans,
+      this.refusedEvents,
     );
-    const limit = setTimeout(() => this.stopTurn(running, "time"), Math.max(1, turn.maxSeconds) * 1000);
+    running.batch = batch;
+    const cancelLimit = awakeTimeout(Math.max(1, turn.maxSeconds) * 1000, () => this.stopTurn(running, "time"));
     let result: TurnResult;
     try {
       const agent = this.check(turn);
@@ -265,7 +285,7 @@ export class Runner {
     } catch (error) {
       result = { status: "failed", reply: "", error: `The app couldn't run this turn: ${error instanceof Error ? error.message : String(error)}` };
     } finally {
-      clearTimeout(limit);
+      cancelLimit();
       running.controller.abort(); // the agent is done: anything still waiting on this turn lets go
     }
     await batch.close();
@@ -292,7 +312,7 @@ export class Runner {
     if (reason === "server") return { status: "cancelled", reply, error: null, sessionId, usage };
     if (reason === "time") return { status: "failed", reply, error: `Stopped after ${duration(turn.maxSeconds)}, the time limit for a turn.`, sessionId, usage };
     if (reason === "quit") return { status: "failed", reply, error: "The BotDesk app was closed on this computer.", sessionId, usage };
-    if (result.status === "failed") return { status: "failed", reply, error: cut(result.error || "The local agent failed.", 2_000), sessionId, usage };
+    if (result.status === "failed") return { status: "failed", reply, error: cut(result.error || "The local agent failed.", 2_000), sessionId, usage, ...(result.limit ? { limit: result.limit } : {}) };
     return { status: result.status, reply, error: null, sessionId, usage };
   }
 
@@ -303,6 +323,11 @@ export class Runner {
         return await this.options.api.finish(turnId, finish);
       } catch (error) {
         if (error instanceof DesktopApiError && error.status === 401) return this.unauthorized();
+        if (error instanceof DesktopApiError && error.status === 422 && finish.limit) {
+          // A server that doesn't know this limit still has to hear that the turn ended.
+          const { limit: _unknown, ...plain } = finish;
+          return this.finish(turnId, plain);
+        }
         if (error instanceof DesktopApiError && error.status < 500) return; // 404/409: the server is done with it
         if (attempt === FINISH_ATTEMPTS) return;
         await sleep(this.jitter(wait));
@@ -315,7 +340,7 @@ export class Runner {
   private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal): Promise<PermissionDecision> {
     await batch.flush(); // the step shows in the chat before its question
     const question = sanitizeAsk(guardToolSettings(ask));
-    const outcome = await this.askUntilAnswered(running, withdrawn, async (signal): Promise<PermissionDecision | null> => {
+    const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
       const { decision, message } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
       return decision === "pending" ? null : { decision, ...(message ? { message } : {}) };
     });
@@ -368,7 +393,7 @@ export class Runner {
   ): Promise<BotToolResult> {
     await batch.flush(); // what the agent said before the call shows before it
     const failed = (text: string): BotToolResult => ({ text, isError: true });
-    const outcome = await this.askUntilAnswered(running, withdrawn, async (signal) => {
+    const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal) => {
       const answer = await this.options.api.callTool(turnId, call, this.timing.permissionWaitSeconds, signal);
       if (answer.status === "done") return { text: answer.text, isError: answer.isError };
       waiting(answer.waitingFor);
@@ -394,7 +419,7 @@ export class Runner {
    * Ends early when the turn stops, the agent stops waiting (`withdrawn`), the server refuses the
    * question for good, or it can't be reached for long.
    */
-  private async askUntilAnswered<T>(running: Running, withdrawn: AbortSignal | undefined, ask: (signal: AbortSignal) => Promise<T | null>): Promise<Asked<T>> {
+  private async askUntilAnswered<T>(running: Running, batch: EventBatch, withdrawn: AbortSignal | undefined, ask: (signal: AbortSignal) => Promise<T | null>): Promise<Asked<T>> {
     const turnSignal = running.controller.signal;
     const signal = withdrawn ? AbortSignal.any([turnSignal, withdrawn]) : turnSignal;
     let backoff = this.timing.backoffMinMs;
@@ -414,12 +439,17 @@ export class Runner {
           this.unauthorized();
           break;
         }
-        if (error instanceof DesktopApiError && (error.status === 409 || error.status === 404)) {
+        if (error instanceof DesktopApiError && error.status === 404) {
           this.stopTurn(running, "gone");
           break;
         }
+        if (error instanceof DesktopApiError && error.status === 409) {
+          // Not working any more, or only given up while this computer was away: a heartbeat takes that turn up again.
+          await batch.heartbeat();
+          if (signal.aborted) break;
+        }
         // The server won't take this (asking again wouldn't change that).
-        if (error instanceof DesktopApiError && error.status < 500 && error.status !== 408 && error.status !== 429) return { end: "refused", message: error.message };
+        else if (error instanceof DesktopApiError && error.status < 500 && error.status !== 408 && error.status !== 429) return { end: "refused", message: error.message };
         if (++errors >= this.timing.permissionErrorsMax) return { end: "unreachable" };
         await sleep(this.jitter(backoff), signal);
         backoff = Math.min(backoff * 2, this.timing.backoffMaxMs);
@@ -427,6 +457,26 @@ export class Runner {
     }
     return { end: withdrawn?.aborted && !turnSignal.aborted ? "withdrawn" : "stopped" };
   }
+}
+
+/**
+ * Calls `done` after `ms` of the computer being awake, and returns how to cancel it. Time asleep doesn't
+ * count: an agent cut off by it goes on with the rest of its time.
+ */
+export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now = Date.now } = {}): () => void {
+  let left = ms;
+  let timer: NodeJS.Timeout;
+  const wait = () => {
+    const tick = Math.min(tickMs, left);
+    const started = now();
+    timer = setTimeout(() => {
+      left -= Math.min(Math.max(now() - started, tick), tick * 2); // much later than asked: it slept
+      if (left > 0) wait();
+      else done();
+    }, tick);
+  };
+  wait();
+  return () => clearTimeout(timer);
 }
 
 /** How asking the server ended. */

@@ -4,6 +4,7 @@
  * knows the desktop is still working. The server's answer can stop the turn.
  */
 import { cut } from "./agents/adapter";
+import { isSessionId } from "./checks";
 import { DesktopApiError } from "./server-api";
 import { STEP_KINDS, type StepKind, type TurnEvent } from "./types";
 
@@ -19,9 +20,11 @@ export interface BatchCallbacks {
   onGone(): void;
   /** 401: the link is gone. */
   onUnauthorized(): void;
-  /** 422 to a plan: a server from before plans. From here on, a plan is sent as its current step's status line. */
-  onPlansRefused(): void;
 }
+
+/** Events that came after the first ones, newest first. A server from before one refuses its whole batch (422). */
+const NEWER_EVENTS = ["session", "plan"] as const;
+export type NewerEvent = (typeof NEWER_EVENTS)[number];
 
 const MAX_TEXT = 20_000;
 const MAX_BATCH = 200;
@@ -49,12 +52,15 @@ export function sanitizeEvent(event: TurnEvent): TurnEvent[] {
       const steps = event.steps.map((step) => ({ text: cut(step.text.trim(), MAX_PLAN_TEXT), status: step.status })).filter((step) => step.text);
       return [{ type: "plan", steps: steps.slice(0, MAX_PLAN_STEPS) }];
     }
+    case "session":
+      return isSessionId(event.id) ? [event] : [];
   }
 }
 
-/** A plan for a server that doesn't take plans: the step it's on, as a status line. */
-function planAsStatus(event: TurnEvent): TurnEvent[] {
-  if (event.type !== "plan") return [event];
+/** An event for a server that doesn't take these types: a plan becomes a status line with the step it's on, a session is left out. */
+function withoutRefused(event: TurnEvent, refused: ReadonlySet<NewerEvent>): TurnEvent[] {
+  if (event.type === "session" && refused.has("session")) return [];
+  if (event.type !== "plan" || !refused.has("plan")) return [event];
   const current = event.steps.find((step) => step.status === "in_progress") ?? event.steps.find((step) => step.status === "pending");
   return current ? [{ type: "status", text: current.text }] : [];
 }
@@ -63,7 +69,7 @@ export class EventBatch {
   /** Waiting to be sent. Only these are merged or dropped: what's on its way is never touched. */
   private pending: TurnEvent[] = [];
   private timer: NodeJS.Timeout | null = null;
-  private heartbeat: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
   /** Sends happen one after another: the last one queued. */
   private tail: Promise<void> = Promise.resolve();
   /** close() has begun: no new timers. */
@@ -74,15 +80,15 @@ export class EventBatch {
     private readonly send: (events: TurnEvent[]) => Promise<{ stop: boolean }>,
     private readonly timing: BatchTiming,
     private readonly callbacks: BatchCallbacks,
-    /** Whether the server takes `plan` events. */
-    private takesPlans = true,
+    /** What this server has refused; its turns share it, so only one of them finds out. */
+    private readonly refused: Set<NewerEvent> = new Set(),
   ) {
     this.armHeartbeat();
   }
 
   push(event: TurnEvent): void {
     if (this.closed) return;
-    for (const piece of this.takesPlans ? sanitizeEvent(event) : sanitizeEvent(event).flatMap(planAsStatus)) {
+    for (const piece of sanitizeEvent(event).flatMap((clean) => withoutRefused(clean, this.refused))) {
       // Each plan is the whole plan: one that hasn't gone out yet is out of date.
       if (piece.type === "plan") this.pending = this.pending.filter((waiting) => waiting.type !== "plan");
       const last = this.pending.at(-1);
@@ -100,6 +106,12 @@ export class EventBatch {
   flush(): Promise<void> {
     this.clearBatchTimer();
     return this.exclusive(() => this.sendPending(false));
+  }
+
+  /** Tells the server now that the turn goes on, with whatever is queued. Its answer decides whether the turn still does. */
+  heartbeat(): Promise<void> {
+    this.clearBatchTimer();
+    return this.exclusive(() => this.sendPending(true));
   }
 
   /** Stops the timers and sends what's left. */
@@ -140,10 +152,10 @@ export class EventBatch {
           this.pending = [];
           return this.callbacks.onUnauthorized();
         }
-        if (error instanceof DesktopApiError && error.status === 422 && batch.some((event) => event.type === "plan")) {
-          this.takesPlans = false;
-          this.callbacks.onPlansRefused();
-          this.pending = [...batch, ...this.pending].flatMap(planAsStatus);
+        const newest = error instanceof DesktopApiError && error.status === 422 ? NEWER_EVENTS.find((type) => batch.some((event) => event.type === type)) : undefined;
+        if (newest) {
+          this.refused.add(newest);
+          this.pending = [...batch, ...this.pending].flatMap((event) => withoutRefused(event, this.refused));
           continue;
         }
         // Not reachable now: put the events back in front, and try again a little later.
@@ -169,9 +181,9 @@ export class EventBatch {
 
   private armHeartbeat(): void {
     if (this.closing) return;
-    if (this.heartbeat) clearTimeout(this.heartbeat);
-    this.heartbeat = setTimeout(() => {
-      this.heartbeat = null;
+    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
+    this.heartbeatTimer = setTimeout(() => {
+      this.heartbeatTimer = null;
       if (this.closing) return;
       void this.exclusive(() => this.sendPending(true)).finally(() => this.armHeartbeat());
     }, this.timing.heartbeatMs);
@@ -179,8 +191,8 @@ export class EventBatch {
 
   private clearTimers(): void {
     this.clearBatchTimer();
-    if (this.heartbeat) clearTimeout(this.heartbeat);
-    this.heartbeat = null;
+    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
+    this.heartbeatTimer = null;
   }
 
   /** Past MAX_QUEUED waiting events: status lines go first, then the oldest steps. */

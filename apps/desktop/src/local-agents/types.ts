@@ -71,7 +71,9 @@ export type TurnEvent =
   | { type: "step"; id: string; title: string; kind: StepKind; status: StepStatus; detail?: string }
   | { type: "status"; text: string }
   /** The whole plan each time; no steps clears it. */
-  | { type: "plan"; steps: PlanStep[] };
+  | { type: "plan"; steps: PlanStep[] }
+  /** The agent's session, as soon as it has one: a turn that's cut off goes on by continuing it. */
+  | { type: "session"; id: string };
 
 /** A local agent's permission question, sent to the server's policy. */
 export interface PermissionAsk {
@@ -136,12 +138,22 @@ export interface Usage {
 
 export type TurnStatus = "succeeded" | "failed" | "cancelled";
 
+/** The person's own plan ran out for now (ADR 0040): the server waits until the reset, then continues the session. */
+export interface PlanLimit {
+  /** ISO 8601; null when the agent doesn't say. */
+  resetsAt: string | null;
+  /** Which of the plan's limits it was. */
+  name: "session" | "weekly" | "plan";
+}
+
 export interface TurnFinish {
   status: TurnStatus;
   reply: string;
   error: string | null;
   sessionId: string | null;
   usage: Usage | null;
+  /** Only with "failed". */
+  limit?: PlanLimit;
 }
 
 /** What the desktop app's server answers for `GET /desktop` and `PUT /desktop/agents` (only what the app reads). */

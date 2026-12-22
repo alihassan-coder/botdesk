@@ -10,13 +10,14 @@ import { TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools"
 import { clampTurnSeconds } from "../checks";
 import { startMcpServer } from "../mcp-server";
 import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
-import type { AgentModel, PlanStep, StepKind, StepStatus, TurnEvent, Usage } from "../types";
+import type { AgentModel, PlanLimit, PlanStep, StepKind, StepStatus, TurnEvent, Usage } from "../types";
 import {
   agentResult,
   asString,
   cut,
   DETECT_TIMEOUTS,
   errorMessage,
+  isoTime,
   isRecord,
   lastLine,
   readVersion,
@@ -176,6 +177,7 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
   const threadId = isRecord(thread) && isRecord(thread.thread) ? asString(thread.thread.id) : undefined;
   if (!threadId) throw new Error("It didn't start a thread.");
   state.threadId = threadId;
+  io.emit({ type: "session", id: threadId });
 
   // A continued thread keeps the instructions it began with (until Codex compacts it), so the ones of now,
   // with today's date and what the bot remembers, come with the prompt.
@@ -200,12 +202,38 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
   if (outcome === null) throw new Error(lastLine(program.stderrTail()) || "It stopped before the turn ended.");
   if (outcome.status === "completed") return { status: "succeeded", reply: state.reply(), ...state.session(), ...(state.usage() ? { usage: state.usage() } : {}) };
   const why = outcome.error ?? state.error ?? (outcome.status === "interrupted" ? "The turn was interrupted." : "The turn failed.");
-  return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session() };
+  const limit = outcome.limitReached || state.limitReached ? await readLimit(peer) : null;
+  return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session(), ...(limit ? { limit } : {}) };
+}
+
+/** The plan's limit that was reached: the full window of the usage, the one that resets last when both are full. */
+async function readLimit(peer: JsonRpcPeer): Promise<PlanLimit> {
+  const unknown: PlanLimit = { resetsAt: null, name: "plan" };
+  let answer: unknown;
+  try {
+    answer = await peer.request("account/rateLimits/read", { excludeResetCreditDetails: true }, { timeoutMs: REQUEST_MS });
+  } catch {
+    return unknown;
+  }
+  if (!isRecord(answer)) return unknown;
+  const full = (usage: unknown) => (isRecord(usage) ? [usage.primary, usage.secondary].filter(isRecord).filter((window) => num(window.usedPercent) >= 100) : []);
+  // The account's own usage first; a model can also have a limit of its own.
+  const windows = [answer.rateLimits, ...(isRecord(answer.rateLimitsByLimitId) ? Object.values(answer.rateLimitsByLimitId) : [])].map(full).find((found) => found.length > 0);
+  const last = windows?.reduce((latest, window) => (num(window.resetsAt) > num(latest.resetsAt) ? window : latest));
+  if (!last) return unknown;
+  const minutes = num(last.windowDurationMins);
+  return { resetsAt: isoTime(last.resetsAt), name: minutes === 0 ? "plan" : minutes <= 24 * 60 ? "session" : "weekly" };
+}
+
+/** Whether a turn's error says the plan is used up. */
+function isUsageLimit(error: unknown): boolean {
+  return isRecord(error) && error.codexErrorInfo === "usageLimitExceeded";
 }
 
 interface Completion {
   status: string;
   error: string | null;
+  limitReached: boolean;
 }
 
 /** What codex app-server said during one turn, turned into BotDesk's events, and its approval requests relayed. */
@@ -213,6 +241,7 @@ class CodexTurn {
   threadId: string | undefined;
   turnId: string | undefined;
   error: string | undefined;
+  limitReached = false;
   private collected = "";
   private lastMessage = "";
   private lastItemId: string | undefined;
@@ -262,13 +291,16 @@ class CodexTurn {
       case "thread/tokenUsage/updated":
         return this.tokenUsage(params);
       case "error":
-        if (params.willRetry !== true && isRecord(params.error)) this.error = asString(params.error.message) ?? this.error;
+        if (params.willRetry !== true && isRecord(params.error)) {
+          this.error = asString(params.error.message) ?? this.error;
+          this.limitReached = isUsageLimit(params.error);
+        }
         return;
       case "turn/completed": {
         if (!isRecord(params.turn)) return;
         const id = asString(params.turn.id);
         if (!id) return;
-        const completion = { status: asString(params.turn.status) ?? "failed", error: isRecord(params.turn.error) ? (asString(params.turn.error.message) ?? null) : null };
+        const completion: Completion = { status: asString(params.turn.status) ?? "failed", error: isRecord(params.turn.error) ? (asString(params.turn.error.message) ?? null) : null, limitReached: isUsageLimit(params.turn.error) };
         this.done.set(id, completion);
         this.waiters.get(id)?.(completion);
         return;

@@ -20,6 +20,7 @@ from src.runtime.memory import MemoryService
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import ToolAccessProvider
 from src.services.mcp_server_service import McpRuntime
+from src.services.picture_service import Pictures
 from src.services.tool_execution_service import RunRef
 
 
@@ -52,6 +53,8 @@ class RunDeps:
     tool_access: ToolAccessProvider | None = None
     # Talking to the organization's MCP servers (ADR 0012). None: MCP tools aren't offered.
     mcp: McpRuntime | None = None
+    # Reads the pictures a model call shows (ADR 0018). None: models are told about them only.
+    pictures: Pictures | None = None
 
     @property
     def run_ref(self) -> RunRef:

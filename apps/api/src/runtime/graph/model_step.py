@@ -28,6 +28,7 @@ from src.runtime.graph.context import (
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LimitReached, ModelCallFailed, RunError, RunStopped
 from src.runtime.graph.model_call import ModelCall, _check_budget, ask_model
+from src.runtime.graph.pictures import PICTURE_CHARS, pictures_for
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_offer import _matching_names, _more_tools, _offered
 from src.runtime.limits import limit_reached
@@ -116,15 +117,19 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     turns = [*turns, *(message_to_dict(HumanMessage(content=text)) for text in news.values())]
     # Older tool results are cut short once a run has read a lot (compaction): the state keeps them whole.
     messages = compact([*prompt, *messages_from_dict(turns)])
+    pictures, tainted = await pictures_for(
+        deps, messages, models=(model_id, backup), tainted=state.get("tainted", False)
+    )
     call = ModelCall(
         messages=messages,
+        pictures=pictures,
         tools=offered.tools,
         with_find_tools=offered.on_demand,
         with_read_skill=bool(state.get("skills")),
         message_id=message_id,
         separator=STEP_SEPARATOR if earlier else "",
         remaining_usd=remaining_usd,
-        prompt_chars=sum(len(str(message.content)) for message in messages),
+        prompt_chars=sum(len(str(message.content)) for message in messages) + PICTURE_CHARS * len(pictures),
     )
     try:
         try:
@@ -159,6 +164,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         async with deps.sessionmaker() as db:
             await run_service.give_free_step(db, deps.run_id)
     return {
+        "tainted": tainted,
         "free_steps": free_steps,
         "answer_again": answer_again,
         "reminded": state.get("reminded", False) or answer_again,

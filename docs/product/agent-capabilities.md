@@ -29,7 +29,7 @@ The end-to-end walk through most of this, in one file: `apps/api/tests/journeys/
 | Reads web pages and PDFs without a browser | Works | | `tests/tools/test_web_read.py` |
 | Many tools at once: gets the ones a message needs, looks up the rest | Works | | `tests/tools/test_on_demand_tools.py` |
 | Skills: the team's know-how, read when a task matches | Works | | `tests/skills/` |
-| Seeing images | **Not built** (ADR 0018, waiting for a decision) | | |
+| Seeing images: attached in chat, in its files, its screenshots (ADR 0018) | Works against fake providers; **never tried with a real key** | A model that sees pictures (Claude, GPT-4o and later, Gemini, some others) | `tests/runs/test_pictures.py` |
 
 ## Safety
 

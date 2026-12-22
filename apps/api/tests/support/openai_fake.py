@@ -15,16 +15,17 @@ FAKE_KEY = "test-provider-key-not-real-1234"
 
 
 class FakeChatApi:
-    """Answers each chat request with the next of `answers` (each a list of deltas), and keeps
-    what was sent."""
+    """Answers each chat request with the next of `answers` (each a list of deltas, or a whole response,
+    like a refusal), and keeps what was sent."""
 
-    def __init__(self, *answers: Sequence[dict[str, Any]]) -> None:
+    def __init__(self, *answers: Sequence[dict[str, Any]] | httpx.Response) -> None:
         self.answers = list(answers)
         self.sent: list[dict[str, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(json.loads(request.content))
-        return chat_stream(self.answers[len(self.sent) - 1])
+        answer = self.answers[len(self.sent) - 1]
+        return answer if isinstance(answer, httpx.Response) else chat_stream(answer)
 
     def model(self, kind: ProviderKind, model: str) -> BaseChatModel:
         return adapter_for(kind).chat_model(model, FAKE_KEY, None, transport=httpx.MockTransport(self))

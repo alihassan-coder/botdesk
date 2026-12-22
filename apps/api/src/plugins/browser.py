@@ -231,11 +231,15 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
             ToolSpec(
                 name="screenshot",
                 title="Take a screenshot",
-                description="Save a picture of the page that's open to your files.",
+                description=(
+                    "Look at the page that's open: its picture is saved to your files and, if your model sees "
+                    "pictures, shown to you. For charts, maps and layout; page text is cheaper with browser.read."
+                ),
                 args_model=ScreenshotArgs,
                 risk="write-internal",
                 handler=screenshot,
                 idempotent=True,
+                untrusted_output=True,  # the model sees the page
             ),
             ToolSpec(
                 name="download",

@@ -187,6 +187,9 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       return withRunCard(chat, event, run?.botId, line);
     }
 
+    case "approval_opinion":
+      return { ...chat, approvals: upsertApproval(chat.approvals, toApproval(event.data.approval)) };
+
     case "approval_requested": {
       const approval = toApproval(event.data.approval);
       const withCard = withRunCard({ ...chat, approvals: upsertApproval(chat.approvals, approval) }, event, approval.botId, {

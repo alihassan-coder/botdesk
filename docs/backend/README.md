@@ -683,6 +683,7 @@ Between a run's last answer and `save_reply` stands one graph node, `check_answe
 - **The checker** (`choose.choose_checkers`): a different model of the company that did the work. Another company's model only when `organizations.checker_companies` names it (nothing sets that column yet, so it never happens). It gets the request, the answer and the records, and no tools. One check, and one more after a fix; if its provider is down, slow or out of budget, the reply is saved with a note that nobody checked it.
 - **A problem** goes back to the bot once (state `check.state = "sent_back"`, with the first answer kept). If the run then fails, runs out of time or is stopped, the first answer is saved with what was found. A local agent's work isn't sent back; its receipt carries the message that asks for it.
 - **The receipt** is the reply's last part (`{"type": "receipt", …}`, shape in `checking/receipt.py`) and `runs.receipt`. Checks are usage records of kind `check`.
+- **A second opinion** (`checking/second_opinion.py`): once an approval for an outside action is asked, in the background, the checker holds the exact action against what a person wrote (`request_behind`), never against what the run read. Only a finding is shown (`approvals.second_opinion` → `secondOpinion`, event `approval_opinion {approval}`). At most 3 per run, usage kind `second_opinion`.
 - `bots.checks_enabled` (`checksEnabled`) switches the model off, not BotDesk's own look-ups.
 
 ### The loop's guard rails

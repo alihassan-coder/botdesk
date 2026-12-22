@@ -57,8 +57,9 @@ class Approval(IdMixin, CreatedAtMixin, Base):
     expires_at: Mapped[datetime]
     # When the reminder email went (`approval_reminder_hours` after it was asked): one per approval.
     reminded_at: Mapped[datetime | None]
-    # What another AI made of this action before a person decides (ADR 0041 §2): {"state": looking |
-    # nothing_found | looks_wrong | unavailable, "sentence", "checker", "askedAt"}. Empty: nobody was asked.
+    # What another AI made of this action before a person decided (ADR 0041 §2): {"state": looking |
+    # nothing_found | looks_wrong | unavailable, "sentence", "checker"}. People see only `looks_wrong`.
+    # Empty: nobody was asked.
     second_opinion: Mapped[dict[str, Any] | None]
     # The account the call would work on (ADR 0010 §9). Set once each bot's tools come with their
     # connection (bindings, roadmap slice 5.2); until then it stays empty.

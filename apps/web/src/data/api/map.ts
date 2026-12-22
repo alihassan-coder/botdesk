@@ -116,6 +116,7 @@ export function toApproval(a: ApiApproval): Approval {
       ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}) } }
       : {}),
     ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
+    ...(a.secondOpinion ? { secondOpinion: a.secondOpinion } : {}),
   };
 }
 

@@ -5,6 +5,7 @@ import type { Message } from "@/data/types";
 import { renderUI } from "@/test/render";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { CONTINUE, LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
+import { MessageItem } from "./message-item";
 
 const stopped = (threadId: string, botId: string, errorCode?: Message["errorCode"]): Message => ({
   id: `m-${threadId}`, threadId, author: { type: "bot", id: botId }, parts: [{ type: "text", text: "Half done" }],
@@ -18,6 +19,22 @@ describe("a reply stopped at its limit", () => {
     expect(stoppedAtLimit(stopped(sales.id, sales.botId!))).toBe(true);
     expect(stoppedAtLimit({ ...stopped(sales.id, sales.botId!), error: "This run reached its time limit of 15 minutes." })).toBe(true);
     expect(stoppedAtLimit({ ...stopped(sales.id, sales.botId!), error: "The model didn't answer." })).toBe(false);
+  });
+
+  it("a whole reply that stopped there offers Continue too, but not while it's going on", () => {
+    const sales = state().threads.find((t) => t.id === "t_sales")!;
+    const answered: Message = { ...stopped(sales.id, sales.botId!, "limit"), status: "complete" };
+    expect(stoppedAtLimit({ ...answered, status: "streaming" })).toBe(false);
+    renderUI(<MessageItem message={answered} isGroup={false} />);
+    expect(screen.getByText("Half done")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+  });
+
+  it("is a quiet line once the chat has moved on", () => {
+    const [first] = state().messages.filter((m) => m.threadId === "t_sales");
+    renderUI(<LimitStopNotice message={{ ...stopped("t_sales", "b_sales", "limit"), id: first.id }} />);
+    expect(screen.getByText("Stopped at its limit")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   it("Continue asks the bot to carry on", async () => {

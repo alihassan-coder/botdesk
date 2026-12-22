@@ -55,6 +55,7 @@ async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             settings=deps.settings,
             extra_parts=cards,
             work=await _work_digest(db, deps),
+            limit_stop=state.get("limit_stop"),
         )
         await deps.start_runs(db, saved.runs)
         await db.commit()

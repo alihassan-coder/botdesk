@@ -106,6 +106,34 @@ describe("a chat's live updates", () => {
     expect(after.messages[0]).toMatchObject({ status: "streaming", parts: [{ type: "text", text: "Checked two of three\n\nand the third." }] });
   });
 
+  it("a reply that answered at its limit goes on in the same message, and the finished one drops the notice", () => {
+    const saved = (text: string, stopped: boolean) =>
+      event({
+        kind: "message_saved",
+        data: {
+          message: {
+            id: "m1", threadId: "t1", author: { type: "bot", id: "b1" }, status: "complete", createdAt: "2026-11-27T10:00:00Z",
+            parts: [{ type: "text", text }, ...(stopped ? [{ type: "limit-stop", runId: "r1", text: "This run reached its limit of 50 model steps." }] : [])],
+          },
+        },
+      });
+    const finished = event({ kind: "run_finished", data: { status: "succeeded", code: "limit" } });
+    const chat = play(started, delta("Two of three."), saved("Two of three.", true), finished);
+    expect(chat.messages[0]).toMatchObject({ id: "m1", status: "complete", errorCode: "limit", stoppedRunId: "r1" });
+
+    const continued = continueStoppedRun(chat, chat.messages[0], "r1");
+    expect(continued.messages[0]).toMatchObject({ status: "streaming", errorCode: undefined });
+    const resumed = event({ kind: "run_resumed", data: { botId: "b1", after: "limit" } });
+    const more = event({ kind: "message_delta", data: { messageId: "m1", botId: "b1", text: "\n\nAnd the third." } });
+    const going = [resumed, more].reduce(applyRunEvent, continued);
+    expect(going.messages).toEqual([expect.objectContaining({ status: "streaming", parts: [{ type: "text", text: "Two of three.\n\nAnd the third." }] })]);
+
+    const whole = applyRunEvent(going, saved("Two of three.\n\nAnd the third.", false));
+    expect(whole.messages).toHaveLength(1);
+    expect(whole.messages[0]).toMatchObject({ status: "complete" });
+    expect(whole.messages[0].errorCode).toBeUndefined();
+  });
+
   it("a bot's plan shows as a checklist above its words, and the newest plan replaces it", () => {
     const plan = (done: boolean) =>
       event({

@@ -77,6 +77,9 @@ class RunState(TypedDict, total=False):
     # `answer_again` for the step that reminded it, `reminded` from then on (missing in older checkpoints: no).
     answer_again: bool
     reminded: bool
+    # Why the run stopped at its limit, once it has answered with what it had (`limit_stop.py`); None again
+    # after Continue (missing in older checkpoints: it didn't).
+    limit_stop: str | None
     # Its conversation was sent to memory (so a run that is continued doesn't send it twice).
     remembered: bool
     # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).

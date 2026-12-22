@@ -348,7 +348,8 @@ export type ApiRunEvent = {
   | { kind: "message_saved"; data: { message: ApiMessage } }
   | { kind: "run_started"; data: { botId: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
-  | { kind: "run_finished"; data: { status: "succeeded" | "cancelled" } }
+  /** `code` "limit": the run used its steps or its time and answered with what it had (its reply holds a `limit-stop` part). */
+  | { kind: "run_finished"; data: { status: "succeeded" | "cancelled"; code?: "limit" } }
   /** `code` "budget": the bot or the org reached its monthly budget; "limit": the run used its steps or its time. */
   | { kind: "run_failed"; data: { status: "failed"; error: string; code?: "budget" | "limit" } }
   | { kind: "tool_started"; data: { toolExecutionId: string; tool: string; risk: ApiRiskClass; args: Record<string, unknown> } }

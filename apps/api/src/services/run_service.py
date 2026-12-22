@@ -714,6 +714,9 @@ class SavedReply:
     notice: Message | None  # "Stopped a chain…", when a mention passed the hop limit
 
 
+LIMIT_STOP_PART = "limit-stop"  # {"runId", "text"}: this reply is what its run had when it reached its limit
+
+
 async def save_reply(
     db: AsyncSession,
     *,
@@ -723,34 +726,49 @@ async def save_reply(
     settings: Settings,
     extra_parts: list[dict[str, Any]] | None = None,
     work: dict[str, Any] | None = None,
+    limit_stop: str | None = None,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
     tool lines, go before the text; `work`: the digest of what its tools did), with its
     `message_saved` event. Bots the reply @mentions get queued runs one hop on (ADR 0009); past the
     hop limit, a system message says the chain stopped instead. The caller commits, then starts `runs`.
 
+    `limit_stop`: the run stopped at its limit and this is what it had; the message says so (a `limit-stop`
+    part), which is what the chat offers Continue on. A continued run's reply is written into that same
+    message: one run, one reply, so its taint stays with all of it.
+
     Safe to call twice: a saved reply is returned as it is, and starts nothing again."""
     run = await db.get(Run, run_id)
     if run is None:
         raise NotFound("This run doesn't exist.")
-    if run.reply_message_id and (saved := await db.get(Message, run.reply_message_id)):
+    saved = await db.get(Message, run.reply_message_id) if run.reply_message_id else None
+    if saved is not None and not _stopped_there(saved):
         return SavedReply(message=saved, runs=[], notice=None)
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
-    message = _message(thread, author_type="bot", author_id=run.bot_id, parts=[*(extra_parts or []), text_part(text)])
-    message.id = message_id
+    parts = [*(extra_parts or []), text_part(text)]
+    if limit_stop:
+        parts.append({"type": LIMIT_STOP_PART, "runId": str(run.id), "text": limit_stop})
+    new_text = text  # what the bots it mentions haven't seen yet
+    if saved is not None:
+        message, new_text = saved, text.removeprefix(saved.text)
+        message.parts = parts
+    else:
+        message = _message(thread, author_type="bot", author_id=run.bot_id, parts=parts)
+        message.id = message_id
+        db.add(message)
     if work:
         message.work = work
-    db.add(message)
     await db.flush()  # before the run points at it (no ORM relationships to order the writes)
-    thread.last_message_at = message.created_at
-    run.reply_message_id = message_id
+    if saved is None:
+        thread.last_message_at = message.created_at
+        run.reply_message_id = message_id
     _message_saved(db, run, message)
 
     routing = route(
         await _chat_bots(db, thread, with_guests=True),
-        text,
-        org_bots=await _org_bots_by_handle(db, org_id=thread.org_id, text=text),
+        new_text,
+        org_bots=await _org_bots_by_handle(db, org_id=thread.org_id, text=new_text),
         hop_limit=settings.bot_hop_limit,
         by_bot=BotAuthor(bot_id=run.bot_id, hop=run.hop, skip=await _handed_by(db, run.id)),
     )
@@ -770,6 +788,10 @@ async def save_reply(
     if notice is not None:
         _message_saved(db, run, notice)
     return SavedReply(message=message, runs=runs, notice=notice)
+
+
+def _stopped_there(message: Message) -> bool:
+    return any(part.get("type") == LIMIT_STOP_PART for part in message.parts)
 
 
 async def _handed_by(db: AsyncSession, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
@@ -801,7 +823,7 @@ async def finish_run(
     db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None, code: str | None = None
 ) -> bool:
     """End a run that is still going. False if it had already ended (say, it was cancelled). `code`: why
-    it failed, when the web offers a way on ("limit", "budget"). The caller commits."""
+    it stopped, when the web offers a way on ("limit", "budget"). The caller commits."""
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(ACTIVE_STATUSES))
@@ -864,6 +886,9 @@ async def send_now(db: AsyncSession, run: Run, *, user_id: uuid.UUID) -> None:
     await db.refresh(run)
 
 
+# With `error_code` "limit": it answered with what it had, or (no answer came, or a call ran out of time) failed.
+STOPPED_AT_LIMIT = ("succeeded", "failed")
+
 CANT_CONTINUE = "Only a run that stopped at its limit can carry on."
 CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to carry on instead."
 TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
@@ -879,7 +904,7 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
     resumes it and commits."""
     if run.status in ACTIVE_STATUSES and run.steps_used > 0:
         return  # Continue was pressed already (another tab, another person): it's going again
-    if run.status != "failed" or run.error_code != "limit":
+    if run.status not in STOPPED_AT_LIMIT or run.error_code != "limit":
         raise Conflict(CANT_CONTINUE)
     newer = await db.scalar(
         select(exists().where(Run.thread_id == run.thread_id, Run.created_at > run.created_at, Run.id != run.id))
@@ -891,7 +916,7 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
     bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()  # its own limit, if any
     result = await db.execute(
         update(Run)
-        .where(Run.id == run.id, Run.status == "failed", Run.error_code == "limit")
+        .where(Run.id == run.id, Run.status.in_(STOPPED_AT_LIMIT), Run.error_code == "limit")
         .values(
             status="queued",
             error=None,

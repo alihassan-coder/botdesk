@@ -371,6 +371,15 @@ async def test_the_childs_first_claim_makes_the_task_working(team: Team) -> None
     assert [e["task"]["status"] for e in await team.events("task_updated")] == ["queued", "working"]
 
 
+async def test_a_child_that_answered_at_its_limit_says_so_to_its_parent(team: Team) -> None:
+    """Otherwise the parent would take half a job for a whole one."""
+    handed = await _handed(team, "sales")
+    await team.end(handed.child.id, "succeeded", code="limit", reply="Two of three openers.")
+    task = await team.task(handed.task.id)
+    assert task.status == "done" and task.result is not None
+    assert "reached its limit" in task.result and task.result.endswith("Two of three openers.")
+
+
 async def test_a_child_that_succeeds_makes_its_task_done_with_its_reply(team: Team) -> None:
     handed = await _handed(team, "sales")
     long_reply = "Here  are\nthe openers. " + "x" * 9000

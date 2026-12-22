@@ -36,14 +36,17 @@ export function MessageItem({ message, isGroup, dmBotId }: { message: Message; i
         {isThinking && <ThinkingIndicator botId={message.author.id} />}
         {/* Where the work is happening, when a tool on someone's computer is doing it (ADR 0033). */}
         {message.status === "streaming" && <LocalTurnChip messageId={message.id} />}
-        {message.status === "error" &&
+        {/* A reply can be whole and still have stopped at its limit: the bot answered with what it had. */}
+        {stoppedAtLimit(message) ? (
+          <LimitStopNotice message={message} />
+        ) : (
+          message.status === "error" &&
           (message.errorCode === "budget" ? (
             <BudgetStopNotice message={message} />
-          ) : stoppedAtLimit(message) ? (
-            <LimitStopNotice message={message} />
           ) : (
             <p className="text-xs text-destructive">{message.error ?? "This reply didn't finish."}</p>
-          ))}
+          ))
+        )}
         {message.reactions?.length ? (
           <div className="flex gap-1">
             {message.reactions.map((r) => (

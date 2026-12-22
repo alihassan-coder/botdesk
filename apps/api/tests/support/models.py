@@ -9,10 +9,12 @@ from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 from pydantic import Field
 
 from src.runtime.chat_model import StandInModel
+from src.runtime.graph.limit_stop import TOOLS_OFF
 
 
 class PlannedModel(StandInModel):
-    """Makes the tool calls in `plan` (one per step, as `(model tool name, args)`), then answers.
+    """Makes the tool calls in `plan` (one per step, as `(model tool name, args)`), then answers. Told
+    its tools are off (the run reached its limit), it says what it has; continued, it goes on with its plan.
     Records the tools each call was offered and the prompts it read."""
 
     plan: list[tuple[str, dict[str, Any]]] = Field(default_factory=list)
@@ -25,7 +27,11 @@ class PlannedModel(StandInModel):
 
     def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
         self.prompts.append(messages)
-        last_person = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+        if TOOLS_OFF in str(messages[-1].content):
+            return "This is what I have so far.", None
+        last_person = max(
+            i for i, m in enumerate(messages) if isinstance(m, HumanMessage) and "[BotDesk]" not in str(m.content)
+        )
         step = sum(1 for m in messages[last_person:] if isinstance(m, ToolMessage))
         if step < len(self.plan):
             name, args = self.plan[step]

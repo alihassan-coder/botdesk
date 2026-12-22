@@ -94,7 +94,7 @@ A run stops with a clear message when it reaches any of these. All are settings 
 
 | Limit | Default (to tune) | Why |
 |---|---|---|
-| Model steps per run | 25 | LangGraph's own `recursion_limit` default is now about 10,000, so it no longer protects us. We set our own. |
+| Model steps per run | 50 (then one last answer) | LangGraph's own `recursion_limit` default is now about 10,000, so it no longer protects us. We set our own. |
 | Tool calls per run | 50 | Stops a loop of small actions. |
 | Wall-clock time (not counting waiting for approval) | 15 minutes | Frees the worker. |
 | Tokens / cost per run, per bot per day, per organization per month | from the bot's **budget** | Over budget → `ask` or stop. Checked before each model call, recorded after it. |
@@ -199,7 +199,7 @@ await graph.ainvoke(
     Command(resume={"approved": True, "args": edited_args, "by": "Ali"}),
     config={
         "configurable": {"thread_id": run_id},   # same id = same paused run
-        "recursion_limit": 60,                   # graph steps; the 25 model steps of §4.2 are checked in call_model
+        "recursion_limit": 60,                   # graph steps; the model steps of §4.2 are checked in call_model
     },
     durability="sync",                           # save each step before the next starts
 )

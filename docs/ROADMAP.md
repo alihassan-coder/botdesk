@@ -76,12 +76,12 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 - [x] Cap every tool result where it comes back (head and tail kept, a note on how to read the rest), so one big result can't overflow a model's limit
 - [x] A smarter step budget: plan, find-tools and read-skill steps don't count (up to 10 a run); LangGraph's recursion limit follows the run's step limit (a bot limit above about 45 steps used to hit it first)
-- [ ] A run near its step limit wraps up with what it did and what's left, instead of stopping mid-task
+- [x] A run at its step or time limit answers with what it did and what's left, instead of stopping mid-task; Continue goes on in the same message
 - [x] An empty answer gets one reminder to answer the person
 - [x] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; a misspelt tool name gets the closest real names
 - [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
 - [x] A real-model evaluation suite (`apps/api/evals`): 14 real tasks judged by what the bot did, with a pass rate to compare; run before releases with a key
-- [ ] Later runs see a digest of the tool work earlier runs did in the chat
+- [x] Later runs see a digest of the tool work earlier runs did in the chat; bots know today's date and time where the person is; memory learns from the person's words after outside text too ([ADR 0045](adr/0045-learning-after-outside-text.md)); a bot opens the web addresses it was given ([ADR 0037](adr/0037-opening-addresses-a-bot-was-given.md))
 - [x] Read-only lookups in one step run at the same time (`run_reads`)
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count
 - [ ] Files: edit part of a file and search across files

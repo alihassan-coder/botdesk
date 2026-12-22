@@ -274,7 +274,8 @@ export interface Message {
   error?: string;
   /**
    * "budget": the bot or the org reached its monthly budget, so the chat offers a way to raise it.
-   * "limit": the run used its steps or its time, so the chat offers to carry on.
+   * "limit": the run used its steps or its time, so the chat offers to carry on. Also on a complete
+   * reply: the bot answered with what it had when it got there.
    */
   errorCode?: "budget" | "limit";
   /** API only: the run that stopped at its limit here, which Continue picks up where it stopped. */

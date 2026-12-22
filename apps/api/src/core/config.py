@@ -104,7 +104,10 @@ class Settings(BaseSettings):
     orgo_base_url: str = ""
 
     # Run limits (agents-and-plugins.md §4.2) and how many runs one bot may have going at once.
-    run_max_steps: int = 25
+    # A step is one model call and the tools it asks for. Research, forms in a browser or a fix on a computer
+    # pass 25 easily; at the usual 5 to 15 seconds a step, 50 still fit in the 15 minutes. What holds a run
+    # that goes nowhere is the loop guard, the budget and Stop.
+    run_max_steps: int = 50
     run_max_seconds: int = 900
     bot_max_running_runs: int = 2
     # Bots @mentioning bots (ADR 0009): how many hops a chain of bot replies may go from a

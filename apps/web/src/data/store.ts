@@ -4509,6 +4509,13 @@ export const useChatActivity = (threadId: string) =>
 export const useThreadMessages = (threadId: string) =>
   useStore(useCallback((s: State) => s.messages.filter((m) => m.threadId === threadId), [threadId]));
 
+/** Whether the chat has gone on after this message. */
+export const useChatMovedOn = ({ id, threadId }: Pick<Message, "id" | "threadId">) =>
+  useStore(useCallback((s: State) => {
+    const index = s.messages.findIndex((m) => m.id === id);
+    return index !== -1 && s.messages.some((m, i) => i > index && m.threadId === threadId);
+  }, [id, threadId]));
+
 export const useApproval = (id: string) => useStore(useCallback((s: State) => s.approvals.find((a) => a.id === id), [id]));
 /** A bot's approval rules ("Always allow"); undefined until `loadApprovalRules` asks for them. */
 export const useApprovalRules = (botId: string) => useStore(useCallback((s: State) => s.approvalRules[botId], [botId]));

@@ -80,7 +80,14 @@ export function toMessage({ id, threadId, author, parts, status, createdAt }: Ap
     id, threadId, status, createdAt: asUtc(createdAt),
     author: author.type === "system" || !author.id ? { type: "system", id: "system" } : { type: author.type, id: author.id },
     parts: parts.filter((part) => KNOWN_PARTS.has(part.type as MessagePart["type"])).map(toPart),
+    ...limitStop(parts),
   };
+}
+
+/** A reply its run wrote when it reached its limit says so in a part of its own: Continue goes on from there. */
+function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId"> {
+  const stop = parts.find((part) => part.type === "limit-stop");
+  return stop ? { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId) } : {};
 }
 
 /**

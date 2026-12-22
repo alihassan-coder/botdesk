@@ -79,14 +79,16 @@ export function StorageCard() {
 
 function Current({ storage }: { storage: FileStorage }) {
   if (storage.provider === "database" && storage.builtIn) {
-    const { usedBytes, quotaBytes, fileMaxBytes } = storage.builtIn;
+    const { usedBytes, quotaBytes, fileMaxBytes, serverFull } = storage.builtIn;
     return (
       <div className="min-w-0 flex-1">
         <p className="font-medium">
-          Built in <span className="font-normal text-muted-foreground">· {size(usedBytes)} of {size(quotaBytes)} used</span>
+          Built in <span className="font-normal text-muted-foreground">· {serverFull ? `${size(usedBytes)} used, this server is full` : `${size(usedBytes)} of ${size(quotaBytes)} used`}</span>
         </p>
         <p className="text-sm text-pretty text-muted-foreground">
-          Nothing to set up. Files up to {size(fileMaxBytes)} each, kept in BotDesk&apos;s database.
+          {serverFull
+            ? "The built-in storage on this server has no room left, so nothing more can be saved here. An owner or admin can add your own storage."
+            : `Nothing to set up. Files up to ${size(fileMaxBytes)} each, kept in BotDesk's database.`}
         </p>
       </div>
     );

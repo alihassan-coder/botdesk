@@ -928,7 +928,7 @@ export interface FileStorage {
   s3?: S3Storage;
   cloudinary?: CloudinaryStorage;
   /** The organization's share of the built-in storage, when it uses it or still has files in it. */
-  builtIn?: { usedBytes: number; quotaBytes: number; fileMaxBytes: number };
+  builtIn?: { usedBytes: number; quotaBytes: number; fileMaxBytes: number; serverFull?: boolean };
   /** Whether this server lets organizations keep files on its own disk (the operator can turn Local off). */
   localAvailable: boolean;
   /** When the S3 bucket last passed its check. */

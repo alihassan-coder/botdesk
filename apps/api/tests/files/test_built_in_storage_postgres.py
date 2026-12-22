@@ -157,3 +157,33 @@ async def test_an_upload_during_a_bots_removal_leaves_no_bytes(diskless: httpx.A
             assert await used_bytes(db, org_id) == 0
     finally:
         await engine.dispose()
+
+
+async def test_the_table_on_disk_has_a_ceiling_every_process_sees(database: tuple[AsyncEngine, uuid.UUID]) -> None:
+    engine, org_id = database
+    async with AsyncSession(engine) as db:
+        limits = Limits(file_mb=1, org_mb=1, total_mb=2, table_mb=0)
+        with pytest.raises(StorageError, match="storage is full"):
+            await DatabaseStorage(db, org_id, limits).put("botdesk/a", b"a", content_type="text/plain")
+
+
+async def test_replacing_a_file_while_its_bot_is_removed_doesnt_deadlock(diskless: httpx.AsyncClient) -> None:
+    me = await sign_up(diskless, email="sara@acme.dev")
+    org_id = uuid.UUID(me["organizations"][0]["id"])
+    org = f"/api/v1/orgs/{org_id}"
+    bot_id = (await diskless.post(f"{org}/bots", json={"name": "Scout"})).json()["id"]
+    saved = await diskless.post(f"{org}/files", data={"botId": bot_id}, files={"file": ("a.txt", b"old", "text/plain")})
+    engine = create_async_engine(pg_settings().sqlalchemy_url)
+    try:
+        async with AsyncSession(engine) as db:
+            file = await db.get_one(File, uuid.UUID(saved.json()["id"]))
+            await DatabaseStorage(db, org_id, LIMITS).put(file.storage_key, b"newer", content_type="text/plain")
+            removing = asyncio.create_task(diskless.delete(f"{org}/bots/{bot_id}"))
+            await asyncio.sleep(1)
+            file.size_bytes = 5
+            await db.commit()
+            assert (await removing).status_code == 204
+        async with AsyncSession(engine) as db:
+            assert await used_bytes(db, org_id) == 0
+    finally:
+        await engine.dispose()

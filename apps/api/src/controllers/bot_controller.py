@@ -30,6 +30,7 @@ from src.services import (
 from src.services.connection_service import Actor
 from src.services.credential_vault import CredentialVault
 from src.services.mcp_server_service import McpRuntime
+from src.storage import database
 
 
 async def list_bots(db: AsyncSession, access: Access) -> list[BotOut]:
@@ -141,6 +142,7 @@ async def delete_bot(
     files = await file_service.list_files(db, access.org.id, bot_id)
     # Its cloud computer's running time is recorded with it; the computer goes after the commit.
     computer_gone = await runs.computers.leaving(db, access.org.id, bot_id)
+    await database.take_turns(db)  # before any row lock: see `take_turns`
     await bot_service.delete_bot(db, await bot_service.get_bot(db, access.org.id, bot_id))
     await db.flush()  # waits for an upload to it that isn't committed yet, then its rows go too
     await file_service.remove_orphaned_bytes(db, access.org.id)

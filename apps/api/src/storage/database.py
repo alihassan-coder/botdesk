@@ -24,6 +24,9 @@ _WRITE_UNIT = MB // 4
 # Per process, like the API's other limits (`core/rate_limit.py`).
 _writes = RateLimiter()
 _OWN_STORAGE = "an owner or admin can add your own storage in Settings \u2192 Computers."
+_SERVER_FULL = (
+    f"This server's built-in file storage is full, so this can't be saved here. To keep saving files, {_OWN_STORAGE}"
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class Limits:
     org_mb: int
     total_mb: int  # every organization on this server together
     hourly_mb: int = 200  # written by one organization, replacements included
+    table_mb: int = 600  # the table on disk, dead copies and all: a ceiling every process sees
 
 
 class DatabaseStorage:
@@ -46,7 +50,9 @@ class DatabaseStorage:
     async def put(self, key: str, data: bytes, *, content_type: str) -> None:
         check_key(key)
         self._check_file_size(len(data))
-        await self._take_turns()
+        await take_turns(self._db)
+        if await _table_bytes(self._db) > self._limits.table_mb * MB:
+            raise StorageError(_SERVER_FULL)
         await self.check_room(len(data), replacing=key)
         self._count_write(len(data))
         blob = await self._db.get(FileBlob, (self._org_id, key))
@@ -68,16 +74,12 @@ class DatabaseStorage:
                 f"Delete some files, or {_OWN_STORAGE}"
             )
         if await self._sum(others) + size > limits.total_mb * MB:
-            raise StorageError(
-                "This server's built-in file storage is full, so this can't be saved here. "
-                f"To keep saving files, {_OWN_STORAGE}"
-            )
+            raise StorageError(_SERVER_FULL)
 
     def _check_file_size(self, size: int) -> None:
         if size > self._limits.file_mb * MB:
             raise StorageError(
-                f"That file is too big for the built-in storage: files can be up to {self._limits.file_mb} MB. "
-                f"For bigger ones, {_OWN_STORAGE}"
+                f"That file is too big: files here can be up to {self._limits.file_mb} MB. Choose a smaller one."
             )
 
     def _count_write(self, size: int) -> None:
@@ -110,11 +112,25 @@ class DatabaseStorage:
         total = await self._db.scalar(select(func.coalesce(func.sum(FileBlob.size_bytes), 0)).where(*where))
         return int(total or 0)
 
-    async def _take_turns(self) -> None:
-        """One writer at a time until commit, on every server, so two can't both fill the last
-        free space. SQLite already writes one at a time."""
-        if self._db.get_bind().dialect.name == "postgresql":
-            await self._db.execute(select(func.pg_advisory_xact_lock(func.hashtext("botdesk:file_blobs"))))
+
+async def take_turns(db: AsyncSession) -> None:
+    """One writer at a time until commit, on every server, so two can't both fill the last free
+    space. SQLite already writes one at a time. Removing a bot takes it too, before it locks any
+    row: a file of that bot being replaced then finishes first instead of deadlocking."""
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("botdesk:file_blobs"))))
+
+
+async def server_full(db: AsyncSession, limits: Limits) -> bool:
+    """No room left on this server, whoever asks: under a megabyte free, or the table too big."""
+    total = await db.scalar(select(func.coalesce(func.sum(FileBlob.size_bytes), 0)))
+    return int(total or 0) > (limits.total_mb - 1) * MB or await _table_bytes(db) > limits.table_mb * MB
+
+
+async def _table_bytes(db: AsyncSession) -> int:
+    if db.get_bind().dialect.name != "postgresql":
+        return 0
+    return int(await db.scalar(select(func.pg_total_relation_size("file_blobs"))) or 0)
 
 
 async def used_bytes(db: AsyncSession, org_id: uuid.UUID) -> int:

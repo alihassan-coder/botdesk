@@ -272,4 +272,15 @@ describe("ComputersSettings on the API", () => {
     expect(result).toEqual({ ok: false, error: expect.stringContaining("That file is 5.0 MB, and files here can be up to 4.0 MB.") });
     expect(api.sent.map((s) => s.key)).not.toContain("POST /api/v1/orgs/o1/files");
   });
+
+  it("says the server is full instead of showing free space", async () => {
+    api.routes["GET /api/v1/orgs/o1/storage"] = {
+      status: 200,
+      body: { provider: "database", s3: null, cloudinary: null, builtIn: { usedBytes: 0, quotaBytes: 100 * 1024 * 1024, fileMaxBytes: 4 * 1024 * 1024, serverFull: true }, localAvailable: false, checkedAt: null },
+    };
+    await signInOnApi();
+    renderUI(<ComputersSettings />);
+    expect(await storage().findByText("· 0 B used, this server is full")).toBeInTheDocument();
+    expect(storage().getByText(/no room left/)).toBeInTheDocument();
+  });
 });

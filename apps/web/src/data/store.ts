@@ -2827,7 +2827,7 @@ async function tooBigForBuiltIn(file: File): Promise<string> {
   const { current } = state.storage;
   const max = current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
   if (!max || file.size <= max) return "";
-  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one, or an owner or admin can add your own storage in Settings → Computers.`;
+  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one.`;
 }
 
 const fileActions = {

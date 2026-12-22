@@ -88,16 +88,16 @@ test.describe("Settings", () => {
       ["Advanced", "Memory & history", "Chat history"],
     ]) {
       await nav.getByRole("link", { name: new RegExp(`^${place}`) }).click();
+      await nav.getByRole("list", { name: place }).getByRole("link", { name: link }).click();
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    }
+  });
+
   test("the addresses from before still work", async ({ page }) => {
     await page.goto("/settings/profile");
     await expect(page).toHaveURL(/\/settings\/you$/);
     await page.goto("/settings/organization");
     await expect(page).toHaveURL(/\/settings\/team$/);
-  });
-
-      await nav.getByRole("list", { name: place }).getByRole("link", { name: link }).click();
-      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    }
   });
 
   test("an added API key is only ever shown masked", async ({ page }) => {

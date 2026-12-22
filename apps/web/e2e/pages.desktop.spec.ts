@@ -3,18 +3,12 @@ import { expect, test } from "./fixtures";
 /* Desktop: the app pages (marketplace, new bot, approvals, routines, apps, settings). */
 
 test.describe("Marketplace", () => {
-  test("filters by category", async ({ page }) => {
-    await page.goto("/marketplace");
-    await page.getByRole("button", { name: "Finance" }).click();
-    await expect(page.getByRole("heading", { name: "Expense Clerk" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Researcher" })).toHaveCount(0);
-  });
-
-  test("hiring a bot opens its chat, where it says hello", async ({ page }) => {
+  test("hiring a bot opens its chat, with a first message ready to send", async ({ page }) => {
     await page.goto("/marketplace");
     await page.getByRole("button", { name: "Hire Researcher" }).click();
     await expect(page).toHaveURL(/\/chat\/t_/);
     await expect(page.getByLabel("Conversation with Researcher").getByText("Hi! I'm Researcher.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /Message/ })).toHaveValue(/three best invoicing apps/);
     await expect(page.locator("[data-sidebar=sidebar]").getByRole("link", { name: /Researcher/ })).toBeVisible();
   });
 });

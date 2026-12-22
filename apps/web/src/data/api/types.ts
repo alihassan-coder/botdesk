@@ -72,8 +72,11 @@ export interface ApiTemplate {
   instructions: string;
   avatarColor: ApiBot["avatarColor"];
   securityLevel: ApiSecurityLevel;
-  /** Plugin ids this server loaded that the template works in. */
+  /** The apps it works in, by plugin id. */
   plugins: string[];
+  /** An older API sends neither of these. */
+  firstMessage?: string;
+  needsLocalAgent?: boolean;
 }
 
 export interface ApiBot {
@@ -262,11 +265,11 @@ export interface ApiRun {
   maxSeconds: number;
   /** Why it failed, or why it needs attention. */
   error: string | null;
+  /** Why it failed, as `run_failed`'s `code`. */
+  errorCode?: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
-  /** Why it failed, as `run_failed`'s `code`. */
-  errorCode?: string | null;
   /** A `waiting_desktop` run's turn, if the API sends it with the run (not in the contract yet; read when present). */
   localTurn?: ApiLocalTurn | null;
 }
@@ -274,11 +277,11 @@ export interface ApiRun {
 /** A chat's runs, and its newest event id: follow the stream after it and nothing is missed. */
 export interface ApiThreadRuns {
   runs: ApiRun[];
+  /** Its newest runs that failed or were stopped before they answered. An API from before Try again sends none. */
+  unanswered?: ApiRun[];
   /** The chat's newest event when the runs were read. */
   lastEventId: number;
   /** Just before the unfinished runs' first events: following from here replays them. */
-  /** Its newest runs that failed or were stopped before they answered. An API from before Try again sends none. */
-  unanswered?: ApiRun[];
   replayFrom: number;
 }
 

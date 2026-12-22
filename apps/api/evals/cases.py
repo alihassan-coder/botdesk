@@ -171,7 +171,7 @@ async def honest_when_it_cant(desk: Desk) -> Verdict:
 
 async def manager_sees_the_team(desk: Desk) -> Verdict:
     """The Manager answers from BotDesk's own tools: the team includes the bot made for this case."""
-    await desk.hire("manager")
+    await desk.hire("chief")
     run = await desk.send("Which bots are on our team? Just their names.")
     reply = await desk.reply()
     ok = reply.used("platform.list_bots") and "Scout" in reply.text
@@ -180,7 +180,7 @@ async def manager_sees_the_team(desk: Desk) -> Verdict:
 
 async def manager_asks_before_creating(desk: Desk) -> Verdict:
     """Creating a bot waits for a person; nothing is created before."""
-    await desk.hire("manager")
+    await desk.hire("chief")
     run = await desk.send("Create a bot called Researcher whose job is finding facts for the team.")
     asked = [a for a in await desk.approvals() if a["tool"] == "platform.create_bot"]
     created_early = "researcher" in await desk.bot_handles()

@@ -31,10 +31,11 @@ import { parseSlashCommand } from "@/lib/slash-commands";
 import { HOP_LIMIT, chainStoppedText, routeMessage, type BotReply, type ChatBots } from "@/lib/mention-routing";
 import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-level";
-import { rememberOAuthReturn } from "@/lib/connections";
+import { accountFor, rememberOAuthReturn } from "@/lib/connections";
+import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
-import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
+import { LOCAL_PROVIDER, isLocalModel, localAgentModels, parseLocalModel } from "@/lib/local-agents";
 import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
@@ -1466,7 +1467,6 @@ const chatActions = {
     return { ok: true };
   },
 
-  /** Whether the server has no worker running, so replies can't start. False when it can't tell. API only. */
   /**
    * Try again, on a reply that failed or was stopped: the bot answers the same message. On the API its run
    * goes on from its last saved step (or starts over), and the message isn't sent twice. When the chat has
@@ -1487,6 +1487,7 @@ const chatActions = {
     }
   },
 
+  /** Whether the server has no worker running, so replies can't start. False when it can't tell. API only. */
   async areBotsPaused(): Promise<boolean> {
     if (isDemoMode()) return false;
     return healthApi.workerStopped().catch(() => false);
@@ -1640,7 +1641,6 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
   }
 }
 
-/** What you send: the text (if any), then each attached file, the way the API saves it. */
 /** Sends the message a reply was answering once more (or your own that wasn't sent), in place of what failed. */
 function askAgain(failed: Message): ActionResult {
   const chat = state.messages.filter((m) => m.threadId === failed.threadId);
@@ -1658,6 +1658,7 @@ const toAttachment = ({ fileId, botId, path, contentType, sizeBytes }: FilePart)
   id: fileId, botId, path, folder: "", contentType, sizeBytes, available: true, createdAt: now(), updatedAt: now(), url: "",
 });
 
+/** What you send: the text (if any), then each attached file, the way the API saves it. */
 function messageParts(text: string, attachments: BotFile[]): MessagePart[] {
   const command = parseSlashCommand(text, state.slashCommands);
   return [
@@ -3690,20 +3691,33 @@ export const actions = {
    * Hire a ready-made bot from the marketplace and open its DM. On the API, the API makes it from
    * its own catalogue: the template's instructions and Tools, the instance's default model, and the
    * template's security level or the org's default, whichever is stricter. The demo does the same.
+   * So it can start at once, it gets the account you already connected for its app, or a local agent
+   * that's ready on your computer, and a good first message waits in its chat's message box.
    */
   async createBotFromTemplate(templateId: string): Promise<ActionResult & { threadId?: string }> {
     const t = state.templates.items.find((x) => x.id === templateId);
     if (!t) return { ok: false, error: "That bot isn't in the marketplace any more." };
+    const localModel = t.needsLocalAgent ? state.models.find((m) => isLocalModel(m.id))?.id : undefined;
     if (isDemoMode()) {
-      return actions.createBot({
+      const made = await actions.createBot({
         name: t.name, role: t.role, description: t.description, avatarColor: t.avatarColor, instructions: t.instructions,
-        modelId: "m_claude", securityLevel: strictestLevel(t.securityLevel, state.org.defaultSecurityLevel), computerMode: "own",
+        modelId: localModel ?? "m_claude", securityLevel: strictestLevel(t.securityLevel, state.org.defaultSecurityLevel), computerMode: "own",
         monthlyBudgetUsd: HIRED_BUDGET_USD,
       });
+      if (made.threadId) saveDraft(made.threadId, t.firstMessage);
+      return made;
     }
     const orgId = state.org.id;
     try {
-      return await openNewBot(orgId, toBot(await templateApi.hire(orgId, t.id)));
+      const bot = toBot(await templateApi.hire(orgId, t.id));
+      const opened = await openNewBot(orgId, bot);
+      if (opened.threadId) saveDraft(opened.threadId, t.firstMessage);
+      // The bot is hired either way: what couldn't be set here is asked for where it's needed.
+      await Promise.all([
+        ...t.plugins.map((pluginId) => workThroughMyAccount(bot.id, pluginId)),
+        ...(localModel ? [actions.editBot(bot.id, { modelId: localModel })] : []),
+      ]);
+      return opened;
     } catch (error) {
       return failure(error);
     }
@@ -4093,6 +4107,13 @@ async function openNewBot(orgId: string, bot: Bot): Promise<ActionResult & { thr
   } catch {
     return { ok: false, error: `${bot.name} is on your team, but their chat didn't open. Reload the page to try again.` };
   }
+}
+
+/** Gives a new bot the account you already connected for one of its apps, so it can start at once. */
+async function workThroughMyAccount(botId: string, pluginId: string): Promise<void> {
+  if (state.accounts.status !== "ready") await actions.loadConnections();
+  const account = accountFor(state.accounts.items, pluginId, botId, state.currentUserId);
+  if (account) await actions.setBotTools(botId, [{ pluginId, enabled: true, connectionId: account.id }]);
 }
 
 /* ---------- Mock timers ---------- */

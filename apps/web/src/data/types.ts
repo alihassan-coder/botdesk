@@ -263,7 +263,6 @@ export type MessagePart =
   | HandoffPart
   | SlashCommandPart;
 
-export interface Message {
 /**
  * Why a reply didn't finish, when the chat knows the right way on ("budget": raise it; "limit": carry on;
  * "no_model": add a key…). The API's codes, plus "stopped": a person pressed Stop. A code the web
@@ -275,6 +274,7 @@ export const REPLY_ERROR_CODES = [
 ] as const;
 export type ReplyErrorCode = (typeof REPLY_ERROR_CODES)[number];
 
+export interface Message {
   id: ID;
   threadId: ID;
   author: Participant | { type: "system"; id: "system" };
@@ -1063,10 +1063,12 @@ export interface Template {
   avatarColor: BotAvatarColor;
   /** How careful the job needs it to be: a hired bot starts here or at the org's default, whichever is stricter. */
   securityLevel: SecurityLevel;
-  /** The plugins it works in, by id ("gmail"); hiring switches them on in its Tools. On the API, only ones the server loaded. */
+  /** The apps it works in, by plugin id ("gmail"); hiring switches them on in its Tools. */
   plugins: ID[];
-  /** DEMO: how many teams hired it. The API doesn't count, so it's left out there. */
-  installs?: number;
+  /** A good first thing to ask it: waiting in the message box when its chat opens after hiring. */
+  firstMessage: string;
+  /** It works through a local agent (ADR 0033): hiring it picks one that's ready on your computer. */
+  needsLocalAgent: boolean;
 }
 
 export interface TemplateList {

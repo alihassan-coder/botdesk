@@ -64,7 +64,7 @@ NEVER: Mapping[RiskClass, str] = {
     "spend": "Actions that spend money can't be always allowed. Approve each one.",
 }
 ONLY_WHEN_TAINTED = "This asks only because the bot read outside content, and that can't be always allowed."
-ACTS_FOR_SOMEONE = "The Manager acts with your rights, so what it does can't be always allowed. Approve each one."
+ACTS_FOR_SOMEONE = "Here the bot acts with your rights, so this can't be always allowed. Approve each one."
 CHAINED = "Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."
 NEEDS_WORDS = "Say which commands to always allow: the words they start with, like npm test."
 NOT_A_COMMAND = "Only commands are always allowed by the words they start with."

@@ -40,9 +40,9 @@ export function toInvitation({ id, email, role, createdAt, expiresAt }: ApiInvit
 }
 
 /** Bots on the API don't have computers or connections yet. Spend comes from the usage report (toUsage). */
-/** A marketplace template. The API counts no hires, so `installs` stays out. */
-export function toTemplate({ id, name, role, category, description, instructions, avatarColor, securityLevel, plugins }: ApiTemplate): Template {
-  return { id, name, role, category, description, instructions, avatarColor, securityLevel, plugins };
+/** A marketplace template; an API from before first messages sends none. */
+export function toTemplate({ id, name, role, category, description, instructions, avatarColor, securityLevel, plugins, firstMessage = "", needsLocalAgent = false }: ApiTemplate): Template {
+  return { id, name, role, category, description, instructions, avatarColor, securityLevel, plugins, firstMessage, needsLocalAgent };
 }
 
 /** An older API sends no `computer`: its bots have Files and a browser. */

@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, field_validator
 
 from src.models.bot import SecurityLevel
-from src.models.desktop import LOCAL_MODEL_PATTERN, LocalAgentStatus, LocalTurnState
+from src.models.desktop import LOCAL_MODEL_PATTERN, LocalAgentStatus, LocalTurnState, WaitingReason
 from src.schemas.common import ApiModel
 
 Platform = Literal["win32", "darwin", "linux"]
@@ -18,6 +18,11 @@ INPUT_MAX_BYTES = 20 * 1024  # a permission question's tool input, as JSON
 ARGUMENTS_MAX_BYTES = 200 * 1024  # a tool call's arguments, as JSON
 _MODEL_ID = re.compile(LOCAL_MODEL_PATTERN)
 _SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")  # what the app accepts as `resumeSessionId`
+
+
+def resumable_session(session_id: str | None) -> str | None:
+    """The agent's session id, if the app could pass it back to the agent later; else None."""
+    return session_id if session_id and _SESSION_ID.fullmatch(session_id) else None
 
 
 class LocalModelOut(ApiModel):
@@ -162,7 +167,14 @@ class PlanEvent(ApiModel):
     steps: list[PlanStepIn] = Field(max_length=30)
 
 
-TurnEvent = Annotated[TextEvent | StepEvent | StatusEvent | PlanEvent, Field(discriminator="type")]
+class SessionEvent(ApiModel):
+    """The agent's session, as soon as it has one: a turn that is cut off goes on by continuing it (ADR 0040)."""
+
+    type: Literal["session"]
+    id: str = Field(max_length=200)
+
+
+TurnEvent = Annotated[TextEvent | StepEvent | StatusEvent | PlanEvent | SessionEvent, Field(discriminator="type")]
 
 
 class EventsIn(ApiModel):
@@ -243,18 +255,26 @@ class TurnUsage(ApiModel):
     output_tokens: int = Field(ge=0)
 
 
+class TurnLimit(ApiModel):
+    """The member's own plan reached its limit (ADR 0040)."""
+
+    resets_at: datetime | None = None  # null: the agent didn't say
+    name: str | None = Field(default=None, max_length=80)  # which limit ("session", "weekly"); for the app's own log
+
+
 class TurnFinish(ApiModel):
     status: Literal["succeeded", "failed", "cancelled"]
     reply: str = Field(default="", max_length=200_000)  # the final answer ("" allowed when failed)
     error: str | None = Field(default=None, max_length=2000)
     session_id: str | None = Field(default=None, max_length=200)  # the agent's session, to continue next time
     usage: TurnUsage | None = None
+    limit: TurnLimit | None = None  # only with `failed`: the turn waits for the reset, then carries on
 
     @field_validator("session_id")
     @classmethod
     def resumable(cls, session_id: str | None) -> str | None:
         """A session id the app couldn't pass back to the agent later isn't kept (the next turn starts fresh)."""
-        return session_id if session_id and _SESSION_ID.fullmatch(session_id) else None
+        return resumable_session(session_id)
 
 
 # What people see of a turn (SSE `local_turn_updated`, a waiting run in a chat's run list)
@@ -270,3 +290,10 @@ class LocalTurnView(ApiModel):
     model: str
     detail: str | None
     started_at: datetime | None  # Built: when its desktop took it (null while queued)
+    # Waiting (ADR 0040): why (`limit`, `offline`, `lost`), since when, and until when for a limit.
+    waiting_reason: WaitingReason | None = None
+    waiting_since: datetime | None = None
+    resume_at: datetime | None = None
+    requester_id: uuid.UUID | None = None  # whose computer and plan it uses
+    # The agent's plan as last shown ([{"step", "status"}]). In a chat's run list only.
+    plan: list[dict[str, Any]] | None = None

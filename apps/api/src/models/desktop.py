@@ -41,8 +41,13 @@ _LOCAL_MODEL = re.compile(LOCAL_MODEL_PATTERN)
 # BotDesk's tools it calls (ADR 0036) keep theirs ("gmail.send_email").
 LOCAL_TOOL_PREFIX = "local."
 
-LocalTurnState = Literal["queued", "working", "succeeded", "failed", "cancelled", "expired"]
-OPEN_TURN_STATES = ("queued", "working")
+LocalTurnState = Literal[
+    "queued", "working", "waiting_limit", "interrupted", "succeeded", "failed", "cancelled", "expired"
+]
+OPEN_TURN_STATES = ("queued", "working", "waiting_limit", "interrupted")
+# Why an open turn waits (ADR 0040): the member's plan reached its limit, their desktop is away, or it went
+# quiet in the middle.
+WaitingReason = Literal["limit", "offline", "lost"]
 
 
 @dataclass(frozen=True)
@@ -101,7 +106,12 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
         queued ──→ working ──→ succeeded | failed | cancelled
            └──────────────────→ expired (never picked up) | cancelled
 
-    `queued` and `working` are open. A run has at most one (its id is the idempotency key). Only
+    and, waiting to carry on (ADR 0040):
+
+        working ──→ waiting_limit ──→ queued     (its plan's limit has reset)
+        working ──→ interrupted ──→ working      (its desktop came back, or took it again)
+
+    These four are open. A run has at most one turn (its id is the idempotency key). Only
     `services/local_turn_service.py` changes these rows, each change one conditional UPDATE under the
     run's row lock."""
 
@@ -137,6 +147,16 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
     # The agent's plan as last shown, in the words of `runtime.plans`: [{"step", "status"}].
     plan: Mapped[list[dict[str, Any]] | None]
     steps: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # recorded as tool calls
+    # Waiting and carrying on (ADR 0040).
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # how often it was taken
+    waiting_reason: Mapped[str | None] = mapped_column(String(20))
+    waiting_since: Mapped[datetime | None]  # empty for a turn that waits since it was made
+    # `waiting_limit`: when it goes back in the queue. `interrupted`: when its desktop may take it again.
+    resume_at: Mapped[datetime | None]
+    # The whole chat as a prompt, when `prompt` holds less: for an agent that starts without the session.
+    full_prompt: Mapped[str | None] = mapped_column(Text)
+    # The API model its requester chose instead: the rest of the run is that model's.
+    switched_to: Mapped[str | None] = mapped_column(String(200))
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     last_event_at: Mapped[datetime | None]  # moves on every events call, empty heartbeats too

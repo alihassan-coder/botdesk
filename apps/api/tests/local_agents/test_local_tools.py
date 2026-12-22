@@ -521,7 +521,7 @@ async def test_a_backup_model_hears_what_the_agent_already_did(desk: Desk) -> No
 
     assert (await desk.run(run_id)).status == "succeeded"
     told = desk.backup.prompts[0][-1].text
-    assert "stopped before it finished (Claude Code crashed.)" in told
+    assert "stopped before it finished (Claude Code crashed)" in told
     assert 'demo.send_email {"to": "ali@example.com", "subject": "Launch"' in told
     assert "search_kb" not in told
 

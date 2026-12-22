@@ -74,12 +74,12 @@ async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:
     async with pg.runs.sessionmaker() as db:
         assert run_id not in {str(r) for r, _ in await run_service.runs_to_pick_up(db)}
 
-    later = datetime.now(UTC) + timedelta(minutes=6)
-    await expire_local_turns(
-        JobEnv(pg.runs, pg.runs.queue, pg.runs.sessionmaker, pg.runs.settings), int(later.timestamp())
-    )
-    await pg.runs.wait_until_idle()
+    env = JobEnv(pg.runs, pg.runs.queue, pg.runs.sessionmaker, pg.runs.settings)
+    for later in (timedelta(minutes=6), timedelta(hours=24, minutes=1)):  # it waits a day for the computer
+        await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
+        await expire_local_turns(env, int((datetime.now(UTC) + later).timestamp()))
+        await pg.runs.wait_until_idle()
 
     await _wait_for_status(pg.client, org, run_id, "failed")
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
-    assert run["error"] == "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?"
+    assert run["error"] == "Ali's PC didn't pick this up in 24 hours. Is the BotDesk app open?"

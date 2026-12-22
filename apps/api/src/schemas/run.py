@@ -41,6 +41,12 @@ class ResolveIn(ApiModel):
     outcome: Literal["done", "not_done"]
 
 
+class SwitchModelIn(ApiModel):
+    """The model to use instead, for a run whose local turn waits (ADR 0040)."""
+
+    model_id: str = Field(min_length=1, max_length=200)
+
+
 class ThreadRunsOut(ApiModel):
     """A chat's runs, and where its event stream should start: `after=lastEventId` so nothing
     that happens after this answer is missed, or `after=replayFrom` to also replay the events so

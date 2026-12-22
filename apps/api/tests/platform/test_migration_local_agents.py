@@ -75,6 +75,19 @@ def test_the_plan_of_a_local_turn_comes_and_goes_and_turns_stay(tmp_path: Path) 
     assert db.execute("SELECT id, plan FROM local_turns").fetchall() == [(turn, None)]
     db.close()
 
+    _alembic(database, "upgrade", WAITS)  # ADR 0040: nothing waited before
+    db = sqlite3.connect(database)
+    found = db.execute("SELECT attempts, waiting_reason, resume_at, full_prompt, switched_to FROM local_turns")
+    assert found.fetchall() == [(0, None, None, None, None)]
+    db.execute("UPDATE local_turns SET state = 'waiting_limit'")
+    db.commit()
+    db.close()
+
+    _alembic(database, "downgrade", WITH_PLAN)  # the old version doesn't know a turn that waits
+    db = sqlite3.connect(database)
+    assert db.execute("SELECT state FROM local_turns").fetchall() == [("failed",)]
+    db.close()
+
     _alembic(database, "downgrade", AFTER)
     db = sqlite3.connect(database)
     assert db.execute("SELECT id FROM local_turns").fetchall() == [(turn,)]

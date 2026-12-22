@@ -121,6 +121,8 @@ class Settings(BaseSettings):
     local_turn_wait_seconds: int = 300
     local_turn_lost_seconds: int = 120
     local_turn_max_seconds: int = 3600
+    # Without a backup model, a turn waits this long for its desktop, to start or to carry on (ADR 0040).
+    local_turn_offline_hours: int = 24
 
     # Tools. PLUGINS is the allowlist of built-in plugins to load (ADR 0006); "demo" adds fake
     # tools (notes, a fake outbox) so approvals can be tried with no outside account; "gmail"

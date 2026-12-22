@@ -9,9 +9,9 @@
   crashed worker) get one again.
 - `expire_tasks` (every minute): handed-off tasks past their deadline fail as timed out, their
   children are stopped, and parents whose last task that was resume (ADR 0014).
-- `expire_local_turns` (every minute): local turns nobody's desktop took in LOCAL_TURN_WAIT_SECONDS
-  expire, and those whose desktop went quiet for LOCAL_TURN_LOST_SECONDS (or ran far past
-  LOCAL_TURN_MAX_SECONDS) fail; their runs carry on with the backup model or fail (ADR 0033).
+- `expire_local_turns` (every minute): local turns whose plan's limit has reset go back in the queue;
+  those nobody's desktop took, or whose desktop went quiet, wait for it up to LOCAL_TURN_OFFLINE_HOURS
+  or go to the bot's backup model; those that can't go on end, and their runs fail (ADR 0033, 0040).
 - `fire_routines` (every minute): each routine that is due starts a run in its creator's DM
   (`routine_service`).
 - `poll_triggers` (every minute): each bot trigger that is on ("React to new email") is polled;
@@ -138,20 +138,20 @@ async def recover_runs(env: JobEnv, timestamp: int) -> None:
 
 @JOBS.task("expire_local_turns", cron="* * * * *")
 async def expire_local_turns(env: JobEnv, timestamp: int) -> None:
-    """Each overdue local turn in its own short transaction: ended (with its event), and the job that
-    resumes its run, which reads how it ended."""
+    """Each overdue local turn in its own short transaction: it waits, goes back in the queue, or ends (with
+    its event, and the job that resumes its run, which reads how it ended)."""
     now = datetime.fromtimestamp(timestamp, UTC)
     async with env.sessionmaker() as db:
         overdue = await local_turn_service.overdue(db, env.settings, now)
     for turn_id in overdue:
         async with env.sessionmaker() as db:
-            run = await local_turn_service.end_overdue(db, turn_id, env.settings, now)
-            thread_id = await local_turn_service.thread_of_turn(db, turn_id)
+            run = await local_turn_service.move_on(db, turn_id, env.settings, now)
+            waiting = await local_turn_service.who_waits(db, turn_id)
             if run is not None:
                 await env.runs.resume(db, run)
             await db.commit()
-        if thread_id is not None:
-            env.runs.bus.announce(thread_id)
+        for key in waiting:
+            env.runs.bus.announce(key)
 
 
 @JOBS.task("expire_tasks", cron="* * * * *")

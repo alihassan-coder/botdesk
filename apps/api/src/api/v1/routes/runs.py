@@ -4,7 +4,7 @@ from fastapi import APIRouter
 
 from src.api.deps import AppSettings, Db, OrgAccess, Runs
 from src.controllers import run_controller
-from src.schemas.run import ResolveIn, RunOut
+from src.schemas.run import ResolveIn, RunOut, SwitchModelIn
 
 router = APIRouter(prefix="/orgs/{org_id}/runs", tags=["runs"])
 
@@ -33,6 +33,16 @@ async def continue_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs,
     """Continue a run that stopped at its limit: it goes on from where it stopped, with as many steps
     again. 409 unless it stopped at its limit and is still the newest run in its chat."""
     return await run_controller.continue_run(db, access, runs, run_id, settings)
+
+
+@router.post("/{run_id}/local-turn/switch")
+async def switch_local_turn(
+    run_id: uuid.UUID, body: SwitchModelIn, access: OrgAccess, db: Db, runs: Runs, settings: AppSettings
+) -> RunOut:
+    """Use another model, for a run whose local turn waits (ADR 0040): another local agent of yours takes the
+    turn, or an API model does the rest of the run. 403 unless you asked for the run; 409 once it isn't waiting
+    any more, or when that agent isn't ready on any of your computers."""
+    return await run_controller.switch_local_turn(db, access, runs, run_id, body, settings)
 
 
 @router.post("/{run_id}/resolve")

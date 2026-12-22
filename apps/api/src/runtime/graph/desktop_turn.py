@@ -23,6 +23,8 @@ from src.runtime.graph.state import RunState
 from src.runtime.local_prompt import TurnContext, TurnLine, taken_over_text
 from src.services import local_turn_service, run_service
 
+NOT_PICKED_UP = "No computer picked this up."
+
 
 async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     deps = runtime.context
@@ -70,12 +72,13 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         raise RunStopped
     message_id = str(turn.reply_message_id)
     if result.state == "expired":  # no desktop took it: as if there were none
-        return _without_a_desktop(state, message_id, result.error or "No computer picked this up.")
+        return _without_a_desktop(await _with_backup(state, deps), message_id, result.error or NOT_PICKED_UP)
     if result.state != "succeeded":
         reason = result.error or "The local agent couldn't finish."
+        state = await _with_backup(state, deps, chosen=result.switched_to)
         backup = _without_a_desktop(state, message_id, reason, failed=True)
         async with deps.sessionmaker() as db:
-            done = await local_turn_service.done_with_tools(db, deps.run_id)
+            done = await local_turn_service.already_done(db, deps.run_id)
         if done:
             note = HumanMessage(content=taken_over_text(reason, done))
             backup["turns"] = [*state.get("turns", []), message_to_dict(note)]
@@ -87,6 +90,18 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "tainted": state.get("tainted", False) or result.tainted,
         "plan": result.plan,
     }
+
+
+async def _with_backup(state: RunState, deps: RunDeps, *, chosen: str | None = None) -> RunState:
+    """The model that takes over: the one its requester `chosen` for this turn, or the bot's backup as it is
+    now if the run had none (a turn can wait for a day: someone may have set one since)."""
+    if chosen:
+        return {**state, "backup_model_id": chosen}
+    if state.get("backup_model_id"):
+        return state
+    async with deps.sessionmaker() as db:
+        now = await run_service.bot_now(db, deps.run_id)
+    return {**state, "backup_model_id": now.backup_model_id if now else ""}
 
 
 def _without_a_desktop(state: RunState, message_id: str, reason: str, *, failed: bool = False) -> RunState:

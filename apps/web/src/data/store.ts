@@ -2449,7 +2449,7 @@ const usageActions = {
 
 /** What you fill in to choose storage. An empty secret keeps the saved one (storage that is already S3, or already Cloudinary). */
 export type StorageInput =
-  | { provider: "local" }
+  | { provider: "local" | "database" }
   | { provider: "s3"; s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey: string } }
   | { provider: "cloudinary"; cloudinary: { cloudName: string; apiKey: string; apiSecret: string } };
 
@@ -2523,9 +2523,11 @@ function saveMockFile(botId: string | undefined, file: File, path: string, keepB
 /** MOCK: "checks" the bucket like the API would, then switches to it (or back to Local). */
 function saveMockStorage(input: StorageInput): ActionResult {
   const current = state.storage.current;
-  if (input.provider === "local") {
-    if (current && !current.localAvailable) return { ok: false, error: "This server doesn't keep files itself." };
-    set((st) => ({ ...st, storage: { status: "ready", current: { provider: "local", localAvailable: current?.localAvailable ?? true } } }));
+  if (input.provider === "local" || input.provider === "database") {
+    // The server's own storage: Local, or built into its database where it has no disk.
+    const localAvailable = current?.localAvailable ?? true;
+    const provider = localAvailable ? "local" : "database";
+    set((st) => ({ ...st, storage: { status: "ready", current: { provider, localAvailable, ...(current?.builtIn ? { builtIn: current.builtIn } : {}) } } }));
     return { ok: true };
   }
   if (input.provider === "cloudinary") {
@@ -2567,7 +2569,7 @@ const fileActions = {
   async saveStorage(input: StorageInput): Promise<ActionResult> {
     if (isDemoMode()) return saveMockStorage(input);
     const orgId = state.org.id;
-    const body = input.provider === "local" ? input : input.provider === "cloudinary" ? {
+    const body = input.provider === "local" || input.provider === "database" ? input : input.provider === "cloudinary" ? {
       provider: input.provider,
       cloudinary: {
         cloudName: input.cloudinary.cloudName.trim(), apiKey: input.cloudinary.apiKey.trim(),

@@ -16,7 +16,11 @@ import { S3Fields } from "./s3-fields";
  * either closes or shows the API's reason.
  */
 export function StorageForm({ current, onDone }: { current: FileStorage; onDone: () => void }) {
-  const [provider, setProvider] = useState<StorageProviderId>(current.localAvailable ? current.provider : "s3");
+  // Opened from "Use your own storage", it starts on a bucket.
+  const [provider, setProvider] = useState<StorageProviderId>(current.provider === "database" ? "s3" : current.provider);
+  // The server's own storage: Local, or built into its database where it has no disk.
+  const own = current.localAvailable ? "local" : "database";
+  const ownName = current.localAvailable ? "Local" : "Built in";
   const [draft, setDraft] = useState(() => draftFrom(current.s3));
   const [cloudinary, setCloudinary] = useState<CloudinaryDraft>(() => ({ cloudName: current.cloudinary?.cloudName ?? "", apiKey: "", apiSecret: "" }));
   const [tried, setTried] = useState(false);
@@ -40,12 +44,12 @@ export function StorageForm({ current, onDone }: { current: FileStorage; onDone:
     setChecking(true);
     setError("");
     const result = await actions.saveStorage(
-      provider === "local" ? { provider } : provider === "cloudinary" ? { provider, cloudinary } : { provider, s3: draft },
+      provider === "s3" ? { provider, s3: draft } : provider === "cloudinary" ? { provider, cloudinary } : { provider },
     );
     setChecking(false);
     if (!result.ok) return setError(result.error);
-    toast.success(provider === "local" ? "Files now go to this BotDesk server"
-      : `Files now go to ${provider === "cloudinary" ? `Cloudinary (${cloudinary.cloudName.trim()})` : draft.bucket.trim()}`);
+    const names = { local: "this BotDesk server", database: "the built-in storage", s3: draft.bucket.trim(), cloudinary: `Cloudinary (${cloudinary.cloudName.trim()})` };
+    toast.success(`Files now go to ${names[provider]}`);
     onDone();
   }
 
@@ -55,13 +59,13 @@ export function StorageForm({ current, onDone }: { current: FileStorage; onDone:
       <FieldSet>
         <FieldLegend variant="label">Keep files</FieldLegend>
         <RadioGroup value={provider} onValueChange={(value) => { setProvider(value as StorageProviderId); setError(""); setTried(false); }}>
-          <ProviderOption group="storage" value="local" label="Local" disabled={!current.localAvailable} autoFocus={provider === "local"}
-            hint={current.localAvailable ? "On this BotDesk server. Lost if the server's disk is wiped." : "Turned off on this server."} />
+          <ProviderOption group="storage" value={own} label={ownName} autoFocus={provider === own}
+            hint={current.localAvailable ? "On this BotDesk server. Lost if the server's disk is wiped." : "In BotDesk's database, within a small limit. Nothing to set up."} />
           <ProviderOption group="storage" value="s3" label="S3-compatible" autoFocus={provider === "s3"}
             hint="Your own bucket: AWS S3, Cloudflare R2, Backblaze B2, Tigris, MinIO and others." />
           <ProviderOption group="storage" value="cloudinary" label="Cloudinary" autoFocus={provider === "cloudinary"} hint={CLOUDINARY.hint} />
         </RadioGroup>
-        <FieldDescription>BotDesk is free; storage is billed by the provider you choose. Local is free.</FieldDescription>
+        <FieldDescription>BotDesk is free; storage is billed by the provider you choose. {ownName} is free.</FieldDescription>
       </FieldSet>
 
       {provider === "s3" && <S3Fields draft={draft} onChange={edit} problems={tried ? s3Missing : {}} saved={current.s3} />}
@@ -71,7 +75,9 @@ export function StorageForm({ current, onDone }: { current: FileStorage; onDone:
 
       {movesFiles(current, provider, draft, cloudinary) && (
         <p className="text-sm text-muted-foreground">
-          Files saved so far stay where they are. Bots can open them again only if you switch back.
+          {current.provider === "database"
+            ? "Files saved so far stay in BotDesk: they still open, and count towards its limit until you delete them."
+            : "Files saved so far stay where they are. Bots can open them again only if you switch back."}
         </p>
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

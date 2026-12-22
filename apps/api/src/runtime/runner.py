@@ -85,6 +85,7 @@ from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
 from src.services.tracing_service import Tracers
+from src.services.web_tools import WebTools
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,8 @@ class RunManager:
         # Bots' cloud computers at the organization's provider (ADR 0020). main.py points its
         # `transport` at the app's outbound network (tests: a fake Orgo).
         self.computers = Computers(sessionmaker, settings, vault)
+        # Bots on the web (ADR 0038). main.py points its `transport` at the app's outbound network (tests).
+        self.web = WebTools(sessionmaker, settings, vault)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
@@ -166,6 +169,7 @@ class RunManager:
             browser_access=browser_access,
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
+            web_access=self.web,
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.

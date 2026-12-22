@@ -629,6 +629,13 @@ Slices 6.1-6.3 ([ADR 0011](../adr/0011-gmail-plugin.md), [plugin README](../../p
 - **What the run reads.** A trigger message's `trigger-event` part becomes the run's request (`run_service.trigger_prompt`): the event as JSON inside `<untrusted-content>` (with `<` escaped), and "read it with your tools (gmail.read_thread), then do what your instructions say". People see only the text line.
 - **Tests:** `plugins/gmail/tests/test_write_tools.py` and `test_trigger.py` (FakeHttp), `tests/apps/test_gmail_tools.py` (policy per tool through the pipeline, an approved send), `tests/apps/test_gmail_trigger.py` (routes, polling on SQLite), `tests/apps/test_gmail_trigger_postgres.py` (two polls racing).
 
+### The web (ADR 0038)
+
+A core plugin, `web` (`plugins/web.py`, `services/web_tools.py`), on for every bot (migration `c4e8b1d7f36a` gave it to existing ones) and switched off in the bot's Tools like any app. It needs no browser and no key.
+
+- **`web.read`** (`read`, `open`, untrusted) fetches a public page, PDF or text file and returns `{title, url, date?, text, next_start?, note?}`: the main text as Markdown (trafilatura) with every link whole, then the links the text left out, about 9,000 characters at a time. `services/web_page.py` does the work: GET only, no cookies or sign-in, every hop through `GuardedTransport` (never `ALLOW_PRIVATE_MODEL_URLS`), at most 5 redirects, 3 MB (a longer page is read up to there) or 20 MB for a PDF. A page that needs JavaScript or a sign-in says so, and names `browser.open` only when the bot has a browser.
+- Tests: `tests/tools/test_web_read.py` (`runs.web.transport` is the app's `outbound` network).
+
 ### Brave Search
 
 `plugins/brave-search` lets bots search the web (`brave-search.search`, `read`, untrusted results) with the organization's own Brave Search API key, connected in Connect apps like any API-key app (`X-Subscription-Token`, only to `api.search.brave.com`). Add `brave-search` to `PLUGINS` to load it. Searching without a key isn't offered: search sites challenge automated browsers, and bots never try to get past a challenge.

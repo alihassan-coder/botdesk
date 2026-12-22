@@ -43,6 +43,8 @@ from src.models.bot import SecurityLevel
 from src.plugins.computer import CALL_TIMEOUT_SECONDS as COMPUTER_CALL_TIMEOUT_SECONDS
 from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
+from src.plugins.web import CALL_TIMEOUT_SECONDS as WEB_CALL_TIMEOUT_SECONDS
+from src.plugins.web import WEB_PLUGIN_ID
 from src.runtime import approval_rules
 from src.runtime.approval_rules import RuleRow
 from src.runtime.policy import LEVEL_NAMES, STAYS_INSIDE, PolicyDecision, decide
@@ -369,11 +371,14 @@ async def _run_tool(
 
 def _time_limit(tool: RegisteredTool, default: float) -> float:
     """An MCP call (re-check its definition, then call) gets its own limit (ADR 0012 §6); a computer
-    tool may first start the computer, then run a command for up to 5 minutes (ADR 0020)."""
+    tool may first start the computer, then run a command for up to 5 minutes (ADR 0020); a page or a big
+    PDF on the web takes a while to fetch and read (ADR 0038)."""
     if is_mcp_plugin(tool.plugin_id):
         return MCP_CALL_TIMEOUT_SECONDS
     if tool.plugin_id == COMPUTER_PLUGIN_ID:
         return COMPUTER_CALL_TIMEOUT_SECONDS
+    if tool.plugin_id == WEB_PLUGIN_ID:
+        return WEB_CALL_TIMEOUT_SECONDS
     return default
 
 

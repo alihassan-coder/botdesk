@@ -6,6 +6,7 @@ from src.api.v1.routes import (
     approval_rules,
     approvals,
     auth,
+    away,
     bots,
     browser,
     computer,
@@ -66,3 +67,5 @@ api_router.include_router(webhooks.router)
 api_router.include_router(webhooks.hooks_router)
 api_router.include_router(desktops.router)
 api_router.include_router(desktops.desktop_router)
+api_router.include_router(away.router)
+api_router.include_router(away.unsubscribe_router)

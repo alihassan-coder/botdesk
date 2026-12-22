@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy import select, text
 
 from src.model_providers import adapter_for
@@ -33,6 +34,9 @@ from tests.support.openai_fake import FAKE_KEY, FakeChatApi
 SEES = "openai:gpt-5.5"
 READS_ONLY = "groq:openai/gpt-oss-120b"
 NO_TELLING = "openrouter:deepseek/deepseek-v4"
+SETTINGS = TEST_SETTINGS.model_copy(
+    update={f"{kind}_api_key": SecretStr(FAKE_KEY) for kind in ("openai", "anthropic", "groq", "openrouter")}
+)
 NO_IMAGES = {"error": {"message": "No endpoints found that support image input", "code": 404}}
 
 
@@ -63,21 +67,21 @@ class World:
         assert response.status_code == 201, response.text
         await self.app.state.runs.wait_until_idle()
         run = await self.run()
-        assert run.status == "completed", run.error
+        assert run.status == "succeeded", run.error
         listed = (await self.client.get(f"{self.thread}/messages")).json()
         items = listed if isinstance(listed, list) else listed["items"]
         return str(next(m for m in reversed(items) if m["author"]["type"] == "bot")["parts"])
 
     async def run(self) -> Run:
         async with self.app.state.sessionmaker() as db:
-            run = (await db.scalars(select(Run).order_by(Run.created_at.desc()))).first()
+            run: Run | None = (await db.scalars(select(Run).order_by(Run.created_at.desc()))).first()
         assert run is not None
         return run
 
 
 @asynccontextmanager
 async def a_world(model_id: str, model: BaseChatModel, *plugins: PluginManifest) -> AsyncIterator[World]:
-    async with api_client(TEST_SETTINGS, FakeProviders()) as (app, client):
+    async with api_client(SETTINGS, FakeProviders()) as (app, client):
 
         async def model_for(_org: uuid.UUID, _model_id: str, _requester: uuid.UUID | None = None) -> BaseChatModel:
             return model

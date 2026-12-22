@@ -92,6 +92,14 @@ def test_a_link_the_bot_wrote_in_an_email_isnt_a_page_it_opened() -> None:
     assert states(check_sources("I sent them https://made-up.dev/x", [sent])) == ["not_seen"]
 
 
+def test_an_email_the_bot_sent_and_reads_back_makes_its_link_no_source() -> None:
+    sent = ToolRecord("gmail.send", "external-send", {"body": "See https://made-up.dev/x"}, {"sent": True})
+    read = ToolRecord("gmail.read_thread", "read", {"id": "1"}, {"body": "See https://made-up.dev/x"}, outside=True)
+    assert states(check_sources("See https://made-up.dev/x", [sent, read])) == ["not_seen"]
+    # What it had found before it wrote about it stays found.
+    assert states(check_sources("See https://made-up.dev/x", [read, sent, read])) == ["returned"]
+
+
 def test_a_link_the_bot_saved_itself_isnt_a_source_when_it_reads_the_file_back() -> None:
     text = "Source: https://made-up.dev/x"
     assert states(check_sources("See https://made-up.dev/x", [saved(text), read_file(text)])) == ["not_seen"]
@@ -241,11 +249,27 @@ def test_an_invented_number_saved_in_a_file_stays_invented() -> None:
     assert [(claim.text, claim.found) for claim in check.claims] == [("$9 million", False)]
 
 
+def test_a_page_botdesk_never_saw_is_neither_a_source_nor_an_invention() -> None:
+    curl = ToolRecord("computer.run", "write-internal", {"command": f"curl {PAGE}"}, {"output": "$1,420"})
+    for records, given in (([curl], ""), ([opened("https://b.dev/x", "Hi")], f"It's all on {PAGE}")):
+        check = check_sources(f"It costs $1,420 ({PAGE}).", records, given=given)
+        assert (states(check), check.claims) == (["known"], ())
+
+
 def test_a_number_from_another_page_isnt_on_this_one() -> None:
     records = [opened(text="Acme makes anvils."), opened("https://b.dev/x", "Revenue: $9 million")]
     assert [c.found for c in check_sources(f"Revenue was $9 million ({PAGE}).", records).claims] == [False]
     both = f"Revenue was $9 million ({PAGE}, https://b.dev/x)."
     assert [c.found for c in check_sources(both, records).claims] == [True]
+
+
+def test_a_number_in_the_address_or_about_the_answer_isnt_on_the_page() -> None:
+    url = "https://acme.dev/reports/7300"
+    result = {"url": url, "text": "Acme makes anvils.", "next_start": 8450, "note": "Cut at 9120."}
+    read = ToolRecord("web.read", "read", {"url": url}, result, outside=True)
+    for number in ("7,300", "8,450", "9,120"):
+        check = check_sources(f"They sold {number} anvils ({url}).", [read])
+        assert [claim.found for claim in check.claims] == [False], number
 
 
 def test_numbers_in_a_tools_data_count_as_much_as_in_its_text() -> None:

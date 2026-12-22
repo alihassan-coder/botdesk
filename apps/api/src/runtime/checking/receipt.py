@@ -193,12 +193,12 @@ def source_findings(sources: SourceCheck) -> list[Finding]:
         if claim.kind == "number" and claim.url:
             numbers.setdefault(claim.url, []).append(claim.text)
             continue
-        where = "on the page it links to" if claim.url else "in anything the bot read"
+        where = "in what the bot read at its link" if claim.url else "in anything the bot read"
         problem = f"these words aren't {where}: “{_shorter(claim.text)}”"
         findings.append(Finding("Quote", problem, by="botdesk", key=claim.text))
     for url, texts in numbers.items():
         what = f"{texts[0]} isn't" if len(texts) == 1 else f"{', '.join(texts[:5])} aren't"
-        problem = f"{what} on the page the answer links to for it: {url}"
+        problem = f"{what} in what the bot read at the link the answer gives for it: {url}"
         findings.append(
             Finding("Number" if len(texts) == 1 else "Numbers", problem, by="botdesk", key=f"numbers {url}")
         )

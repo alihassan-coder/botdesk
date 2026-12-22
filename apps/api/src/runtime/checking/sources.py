@@ -96,7 +96,9 @@ def check_sources(
     links = _link_checks(prose, read)
     if not records:  # nothing was read, so there's nothing to hold a passage against
         return SourceCheck(links=links)
-    return SourceCheck(links=links, claims=tuple(_claims(prose, read, this_year))[:MAX_CLAIMS])
+    # Links it was given, or used in a command: BotDesk never saw what's behind them, so it can't say.
+    unseen = {_address(link.url) for link in links if link.state == "known"}
+    return SourceCheck(links=links, claims=tuple(_claims(prose, read, unseen, this_year))[:MAX_CLAIMS])
 
 
 # Links
@@ -166,6 +168,16 @@ def _own_addresses(values: dict[str, Any]) -> set[str]:
     return {_address(text) for text in values.values() if isinstance(text, str) and _ONE_LINK.fullmatch(text.strip())}
 
 
+# What a tool says about its own answer, not what the page says.
+_ABOUT_THE_ANSWER = frozenset({"next_start", "more_text_from", "start", "status", "note", "query"})
+
+
+def _on_the_page(answer: dict[str, Any]) -> list[str]:
+    """What the page itself says. Its address isn't: a year in a link confirms nothing."""
+    said = {key: value for key, value in answer.items() if key not in _ABOUT_THE_ANSWER}
+    return [text for text in _strings(said) if not _ONE_LINK.fullmatch(text.strip())]
+
+
 # Tools that change something and answer with the page they landed on. (Not typing into one: the page then
 # shows the bot's own words.)
 _SHOWS_A_PAGE = frozenset({"browser.click"})
@@ -184,24 +196,28 @@ class _Read:
     @classmethod
     def of(cls, records: Sequence[ToolRecord], given: str) -> "_Read":
         read = cls(known={_address(url) for url in _urls(given)}, everything=[given])
-        wrote = {_address(url) for r in records if r.risk != "read" for text in _strings(r.args) for url in _urls(text)}
+        wrote: set[str] = set()  # by the bot so far: seeing its own words again is no source
         for record in records:
             answer = list(_strings(record.result))
             read.everything += [*answer, *(_strings(record.args) if record.risk != "read" else ())]
-            addresses = {_address(url) for text in answer for url in _urls(text)}
+            addresses = {_address(url) for text in answer for url in _urls(text)} - wrote
+            if record.risk != "read":
+                in_a_command = {_address(url) for text in _strings(record.args) for url in _urls(text)}
+                read.known |= in_a_command if record.tool.startswith("computer.") else _own_addresses(record.args)
+                wrote |= {_address(url) for text in _strings(record.args) for url in _urls(text)}
             if record.risk != "read" and record.tool not in _SHOWS_A_PAGE:
                 continue
             if not record.outside:  # its files, its team: someone may have put it there, or the bot itself
-                read.known |= addresses - wrote
+                read.known |= addresses
                 continue
             read.returned |= addresses
             went_to = _own_addresses(record.args) | _own_addresses(record.result)
             read.opened |= went_to
             for address in went_to:
-                read.pages.setdefault(address, []).extend(answer)
+                read.pages.setdefault(address, []).extend(_on_the_page(record.result))
             for item in _dicts([value for value in record.result.values() if isinstance(value, dict | list)]):
                 for address in _own_addresses(item):  # a search result: what it says about that page
-                    read.pages.setdefault(address, []).extend(_strings(item))
+                    read.pages.setdefault(address, []).extend(_on_the_page(item))
         return read
 
 
@@ -239,7 +255,7 @@ _SAID = re.compile(
 )
 
 
-def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimCheck]:
+def _claims(prose: str, read: _Read, unseen: set[str], this_year: int | None) -> Iterator[ClaimCheck]:
     seen: set[tuple[str, str, str | None]] = set()
     pages = {address: plain_words(" ".join(texts)) for address, texts in read.pages.items()}
     everything = plain_words(" ".join(read.everything))
@@ -248,7 +264,7 @@ def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimChe
         if ("quote", passage.text, url) in seen:
             continue
         seen.add(("quote", passage.text, url))
-        if passage.urls:
+        if any(_address(link) not in unseen for link in passage.urls):
             on_page = any(has_passage(pages.get(_address(link), ""), passage.text) for link in passage.urls)
             yield ClaimCheck("quote", passage.text, on_page, url)
         elif not has_passage(everything, passage.text):
@@ -257,6 +273,8 @@ def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimChe
     facts = {address: _Numbers.of(texts) for address, texts in read.pages.items()}
     for number, urls in _numbers_by_links(prose):
         if ("number", number.text, urls[0]) in seen or this_year in number.values:
+            continue
+        if all(_address(url) in unseen for url in urls):
             continue
         seen.add(("number", number.text, urls[0]))
         there = [facts[address] for url in urls if (address := _address(url)) in facts]

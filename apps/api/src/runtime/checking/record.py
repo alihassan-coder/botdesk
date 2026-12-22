@@ -68,7 +68,9 @@ class Action:
         return self.worked and self.risk == "read" and self.outside_text and not name.startswith(_LOOKS_FOR)
 
     def as_record(self) -> ToolRecord:
-        return ToolRecord(self.tool, self.risk, dict(self.args), dict(self.result), outside=self.outside_text)
+        # A file taints the run like outside text, but the bot may have written it itself: it proves nothing.
+        outside = self.outside_text and not self.tool.startswith("files.")
+        return ToolRecord(self.tool, self.risk, dict(self.args), dict(self.result), outside=outside)
 
 
 async def actions_of(db: AsyncSession, run_id: uuid.UUID, tool_of: ToolOf) -> list[Action]:

@@ -275,11 +275,12 @@ async def test_stopping_while_a_fix_waits_for_approval_keeps_the_answer(office: 
 async def test_a_run_that_paused_for_an_approval_is_checked_when_it_carries_on(office: Office) -> None:
     office.worker.script = [SEND, "I told Sara it ships on Friday.", "I told Sara it ships on Thursday."]
     office.checker.answers = [
+        {"looks_wrong": False, "sentence": ""},  # the second opinion on the approval
         {"problems": [{**WRONG_DAY["problems"][0], "evidence": "ships on Friday", "action": 1}], "solved": []},
         SOLVED,
     ]
     assert (await office.run("Tell Sara the plan")).status == "waiting_approval"
-    assert office.checker.prompts == []
+    assert len(office.checker.prompts) == 1  # the answer isn't written yet, so it isn't checked
     await office.approve()
     text, receipt = await office.last()
     assert text == "I told Sara it ships on Thursday."

@@ -188,6 +188,8 @@ class RunManager:
         # (org id, model id, requester id) → its price, for budgets and usage records. Tests swap
         # in prices here.
         self.price_for: Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[ModelPrice]] = resolver.price
+        # (org id, requester id, on their computer) → the default model's id for them, or None.
+        self.default_model = resolver.default
         # Tests about chats (not replies) switch this off: runs are created but never start.
         self.enabled = True
         self._graph = build_graph(checkpointer)
@@ -508,6 +510,9 @@ class RunManager:
             memory=self.memory,
             model_for=_once_per_model(lambda model_id: self.model_for(ticket.org_id, model_id, ticket.requester_id)),
             price_for=lambda model_id: self.price_for(ticket.org_id, model_id, ticket.requester_id),
+            default_model=lambda on_their_computer: self.default_model(
+                ticket.org_id, ticket.requester_id, on_their_computer=on_their_computer
+            ),
             in_background=self.in_background,
             unstoppable=self.unstoppable,
             registry=self.registry,

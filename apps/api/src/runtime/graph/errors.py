@@ -31,6 +31,13 @@ class ModelCallFailed(RunError):
         self.too_big = too_big
 
 
+class NoModel(RunError):
+    """The bot has no model of its own and there's no default for whoever asked. The run fails at once
+    with `code` "no_model", so the web can offer to add a key."""
+
+    code = "no_model"
+
+
 class LimitReached(RunError):
     """The run used its steps or its time. It fails with `code` "limit", so the web can offer to
     carry on with a fresh run (Continue)."""

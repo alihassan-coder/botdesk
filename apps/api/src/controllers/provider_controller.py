@@ -22,6 +22,7 @@ from src.model_providers import ProviderError
 from src.models import ProviderCredential
 from src.models.desktop import DESKTOP_PROVIDER, DESKTOP_PROVIDER_NAME
 from src.schemas.provider import (
+    DefaultModelOut,
     ModelListOut,
     ModelOut,
     ProviderKeyIn,
@@ -29,7 +30,7 @@ from src.schemas.provider import (
     ProviderProblem,
     ProviderTestOut,
 )
-from src.services import desktop_service, key_check, organization_service, provider_service
+from src.services import default_model, desktop_service, key_check, organization_service, provider_service
 from src.services.model_catalog import ModelCatalog
 
 # What OrgAccess says to someone who isn't a member (so it tells them nothing more).
@@ -160,6 +161,7 @@ async def list_models(
         db, org_id, settings, secrets, member_id=access.user.id
     )
     local = await desktop_service.ready_models(db, access.user.id) if provider in (None, DESKTOP_PROVIDER) else []
+    choices = await default_model.choices_for(db, settings, secrets, org_id, access.user.id)
     await db.commit()
     if provider:
         connections = [c for c in connections if c.provider_id == provider]
@@ -167,6 +169,8 @@ async def list_models(
     result = await catalog.merged(org_id, connections, refresh=refresh)
     result.errors.extend(ProviderProblem(provider=p, message=message) for p, message in unreadable.items())
     result.models.extend(ModelOut(id=ready.model.id, provider=DESKTOP_PROVIDER, name=ready.name) for ready in local)
+    if default := await default_model.pick(org_id, choices, catalog):
+        result.default = DefaultModelOut(id=default.id, name=default.name, source=default.source)
     return result
 
 

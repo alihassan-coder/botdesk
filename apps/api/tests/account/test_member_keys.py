@@ -279,7 +279,9 @@ async def test_only_signed_in_members_have_keys(client: httpx.AsyncClient) -> No
 async def test_a_run_uses_its_requesters_key_then_the_orgs_then_the_servers_then_the_stand_in(
     providers: FakeProviders,
 ) -> None:
-    settings = TEST_SETTINGS.model_copy(update={"openai_api_key": SecretStr("sk-from-the-environment")})
+    settings = TEST_SETTINGS.model_copy(
+        update={"openai_api_key": SecretStr("sk-from-the-environment"), "lend_server_keys": True}
+    )
     async with api_client(settings, providers) as (app, client):
         path, ali, sara = await _team(client)
         org_id = uuid.UUID(path.rsplit("/", 1)[1])

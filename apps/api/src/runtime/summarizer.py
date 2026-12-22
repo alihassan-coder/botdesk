@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.database import utcnow
 from src.jobs.queue import Job
-from src.runtime.chat_model import ModelPrice, StandInModel, cache_tokens, cap_output
+from src.runtime.chat_model import ModelPrice, ModelUnavailable, StandInModel, cache_tokens, cap_output
 from src.services import history_service, pricing, usage_service
 from src.services.history_service import SummaryBatch
 
@@ -120,9 +120,14 @@ async def _fold_once(
         batch = await history_service.next_batch(db, thread_id, bot_id)
     if batch is None:
         return False
-    model = await model_for(batch.org_id, batch.model_id, None)
+    try:
+        model = await model_for(batch.org_id, batch.model_id, None)
+    except ModelUnavailable as unavailable:
+        if unavailable.code == "no_model":
+            return False  # no key for this provider: no summary
+        raise
     if isinstance(model, StandInModel):
-        return False  # no key for this provider: no summary
+        return False
     price = await price_for(batch.org_id, batch.model_id, None)
     prompt = summary_prompt(batch)
     prompt_chars = sum(len(str(message.content)) for message in prompt)

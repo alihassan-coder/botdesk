@@ -20,6 +20,7 @@ from src.models import UsageRecord
 from src.runtime.chat_model import (
     MIN_OUTPUT_CAP,
     PRICE_RETRY_SECONDS,
+    STAND_IN_MODEL_ID,
     ModelPrice,
     ModelResolver,
     StandInModel,
@@ -345,7 +346,7 @@ async def test_prices_come_from_the_table_from_openrouters_list_or_nowhere(acme:
     custom = await resolver.price(acme.id, f"custom-{uuid.uuid4()}:llama3.2:latest")
     assert custom.pricing is None and custom.provider.startswith("custom-")
     default = await resolver.price(acme.id, "")
-    assert default.model_id == TEST_SETTINGS.default_model_id
+    assert default.model_id == STAND_IN_MODEL_ID  # nothing connected in the tests
 
 
 async def test_removing_a_bot_keeps_its_spend_in_the_organization(acme: Org) -> None:

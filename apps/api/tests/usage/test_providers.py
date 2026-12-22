@@ -291,8 +291,8 @@ async def test_a_bots_model_must_belong_to_a_connected_provider(
     assert edited.status_code == 200
 
 
-async def test_a_server_key_in_the_environment_counts_as_connected(providers: FakeProviders) -> None:
-    settings = TEST_SETTINGS.model_copy(update={"groq_api_key": SecretStr(GROQ_KEY)})
+async def test_a_key_the_server_lends_counts_as_connected(providers: FakeProviders) -> None:
+    settings = TEST_SETTINGS.model_copy(update={"groq_api_key": SecretStr(GROQ_KEY), "lend_server_keys": True})
     async with api_client(settings, providers) as (_, client):
         org = await _org(client)
         groq = next(p for p in (await client.get(f"{org}/providers")).json() if p["id"] == "groq")

@@ -575,7 +575,7 @@ The logos are the trademarks of their owners and are used only to name the tool 
   - Expiry and lost-desktop paths, with and without a backup.
   - Stop gives `{stop: true}` and then `409`.
   - Recovery in `runs_to_pick_up`.
-  - Use the stand-in model for backups.
+  - Use the stand-in model (`STAND_IN_MODEL=true`) for backups.
 - **Desktop** (`tests/local-agents/`):
   - Each adapter against a fake program speaking its protocol (node scripts in `fixtures/`), including permissions and cancel.
   - The runner against a fake server.

@@ -45,7 +45,7 @@ def _settings(model: str, backup: str, key_file: str | None) -> Settings:
         if not key:
             sys.exit(f"No key for {provider}: set {KEY_VARIABLES[provider]} or pass --key-file")
         keys[f"{provider}_api_key"] = SecretStr(key)
-    return TEST_SETTINGS.model_copy(update={**keys, "default_model_id": model})
+    return TEST_SETTINGS.model_copy(update={**keys, "lend_server_keys": True, "default_model_id": model})
 
 
 def _save(model: str, results: list[Result]) -> Path:

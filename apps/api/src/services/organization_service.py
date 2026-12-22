@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import Settings
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.core.handles import handle_prefix, make_handle, slugify
 from src.models import Membership, Organization, User
@@ -72,6 +73,7 @@ def org_out(org: Organization, role: str) -> OrgOut:
             "max_security_level": org.max_security_level,
             "history_summaries": org.history_summaries,
             "history_retention_days": org.history_retention_days,
+            "default_model_id": org.default_model_id,
         }
     )
 
@@ -180,6 +182,14 @@ def set_history(org: Organization, *, summaries: bool | None, retention_days: in
         org.history_summaries = summaries
     if not keep_retention:
         org.history_retention_days = retention_days
+
+
+async def set_default_model(db: AsyncSession, org: Organization, model_id: str | None, settings: Settings) -> None:
+    """The model for bots without one of their own; None or "" lets BotDesk pick. It serves everyone, so
+    a provider only the admin's own key connects isn't enough."""
+    if model_id:
+        await provider_service.require_usable_model(db, org.id, model_id, settings)
+    org.default_model_id = model_id or None
 
 
 def set_budget(org: Organization, monthly_budget_usd: int | None) -> None:

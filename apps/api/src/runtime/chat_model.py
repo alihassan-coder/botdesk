@@ -1,9 +1,11 @@
 """Pick the chat model for a bot: `ModelResolver` turns a bot's "provider:model" into a LangChain
-chat model, using (in this order) the organization's key for that provider, the server's
-environment key, or a stand-in model. Keys are decrypted only here, right before the run uses them.
+chat model with the requester's own key for that provider, else the organization's, else the one the
+server lends. Keys are decrypted only here, right before the run uses them. A bot without a model of
+its own gets the default model (`services/default_model.py`).
 
-With no key for the provider, the bot gets the stand-in model, so the whole flow (runs,
-streaming, tools, approvals) works offline and in tests. The stand-in is deterministic:
+With no key for the provider, the run fails and says so; with STAND_IN_MODEL=true (the tests, or
+trying BotDesk offline) the bot gets the stand-in model, so the whole flow (runs, streaming, tools,
+approvals) works without one. The stand-in is deterministic:
 
 - a person's message containing `/tool demo.create_note title="Plan" body=Ship` makes it call
   that tool (arguments as `key=value`, quoted when they have spaces, or one JSON object);
@@ -41,6 +43,7 @@ from src.core.errors import AppError
 from src.core.secrets import SecretBox
 from src.core.url_guard import GuardedTransport, check_base_url
 from src.model_providers import BUILT_IN, ModelInfo, Pricing, ProviderError, adapter_for, scrub
+from src.model_providers.preferred import PREFERRED
 from src.model_providers.problems import (
     ProblemCode,
     cant_use_tools,
@@ -53,10 +56,21 @@ from src.model_providers.problems import (
     too_many_tools,
 )
 from src.runtime.prompt import from_another_bot
-from src.services import pricing, provider_service
+from src.services import default_model, pricing, provider_service
 from src.services.model_catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
+
+NO_MODEL = (
+    "This bot has no AI model to use yet. Add an API key in Settings → Models & keys, or use a plan you already "
+    "have, like Claude Code or Codex, with the BotDesk desktop app."
+)
+NO_KEY_FOR_ITS_MODEL = (
+    "This bot's model needs a key for {provider}, and there's none for you to use. Add one in Settings → "
+    "Models & keys, or pick another model for the bot."
+)
+# What a run without any key says it uses when STAND_IN_MODEL is on.
+STAND_IN_MODEL_ID = f"anthropic:{PREFERRED['anthropic'][0]}"
 
 STAND_IN_REPLY = (
     "Hi! I'm a stand-in reply: BotDesk has no API key for {provider} for you yet, so I can't think for real. "
@@ -187,10 +201,10 @@ def stand_in_model(provider: str, *, word_delay: float = 0.0) -> BaseChatModel:
     return StandInModel(provider=provider or "this model", word_delay=word_delay)
 
 
-def provider_name(provider_id: str) -> str:
-    """A provider as people know it ("OpenAI"); a custom server is just the model provider."""
+def provider_name(provider_id: str, otherwise: str = "The model provider") -> str:
+    """A provider as people know it ("OpenAI"), or `otherwise` for a custom server."""
     spec = BUILT_IN.get(provider_id)
-    return spec.name if spec else "The model provider"
+    return spec.name if spec else otherwise
 
 
 class ModelUnavailable(Exception):
@@ -261,7 +275,7 @@ PRICE_RETRY_SECONDS = 60.0
 
 
 class ModelResolver:
-    """The chat model for one run: org key > environment key > stand-in."""
+    """The chat model for one run: the requester's key > the organization's > the server's, if it lends it."""
 
     def __init__(
         self,
@@ -290,7 +304,7 @@ class ModelResolver:
         fails: an unknown price is None. Prices are the same for every key, so OpenRouter's list
         comes from the organization's key (or the server's); only when neither exists does the
         requester's own key fetch it."""
-        full_id = model_id or self.settings.default_model_id
+        full_id = model_id or await self.default(org_id, requester_id, on_their_computer=False) or ""
         provider_id, _, model = full_id.partition(":")
         spec = BUILT_IN.get(provider_id)
         if spec is None:  # a custom server
@@ -342,16 +356,35 @@ class ModelResolver:
             self._price_failed_at.pop(slot, None)
             return models, True
 
+    async def default(
+        self, org_id: uuid.UUID, requester_id: uuid.UUID | None = None, *, on_their_computer: bool = True
+    ) -> str | None:
+        """The id of the model a bot without one uses for this requester, or None when there's nothing.
+        `on_their_computer`: whether their own local agent may be it."""
+        async with self.sessionmaker() as db:
+            choices = await default_model.choices_for(
+                db, self.settings, self.secrets, org_id, requester_id, on_their_computer=on_their_computer
+            )
+        found = await default_model.pick(org_id, choices, self.catalog)
+        return found.id if found else STAND_IN_MODEL_ID if self.settings.stand_in_model else None
+
     async def __call__(self, org_id: uuid.UUID, model_id: str, requester_id: uuid.UUID | None = None) -> BaseChatModel:
-        """`model_id` is "provider:model" (e.g. "groq:llama-3.3-70b-versatile"). Empty = DEFAULT_MODEL_ID.
+        """`model_id` is "provider:model" (e.g. "groq:llama-3.3-70b-versatile"). Empty = the default model.
         The key: `requester_id`'s own (whoever the run works for), else the org's, else the server's."""
-        provider_id, _, model = (model_id or self.settings.default_model_id).partition(":")
+        model_id = model_id or await self.default(org_id, requester_id, on_their_computer=False) or ""
+        if not model_id:
+            raise ModelUnavailable(NO_MODEL, "no_model")
+        provider_id, _, model = model_id.partition(":")
         try:
             async with self.sessionmaker() as db:
                 connection = await provider_service.connection_for(
                     db, org_id, provider_id, self.settings, self.secrets, requester_id=requester_id
                 )
             if connection is None:
+                if not self.settings.stand_in_model:
+                    raise ModelUnavailable(
+                        NO_KEY_FOR_ITS_MODEL.format(provider=provider_name(provider_id, "its provider")), "no_model"
+                    )
                 delay = 0.0 if self.settings.environment == "test" else STAND_IN_WORD_SECONDS
                 return stand_in_model(provider_id, word_delay=delay)
             base_url = connection.base_url

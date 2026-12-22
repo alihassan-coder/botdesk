@@ -27,6 +27,7 @@ __all__ = [
     "adapter_for",
     "custom_id_of",
     "env_key",
+    "keys_not_lent",
     "scrub",
     "spec_for",
 ]
@@ -116,7 +117,18 @@ def custom_id_of(provider_id: str) -> uuid.UUID | None:
 
 
 def env_key(settings: Settings, kind: str) -> str:
-    """The instance-wide key from the environment (self-hosting), or ""."""
+    """The key this server lends to organizations without one (LEND_SERVER_KEYS), or ""."""
+    return _key_in_environment(settings, kind) if settings.lend_server_keys else ""
+
+
+def keys_not_lent(settings: Settings) -> list[str]:
+    """The provider keys set on this server that no organization may use, by their variables' names."""
+    if settings.lend_server_keys:
+        return []
+    return [f"{kind.upper()}_API_KEY" for kind in BUILT_IN if _key_in_environment(settings, kind)]
+
+
+def _key_in_environment(settings: Settings, kind: str) -> str:
     keys = {
         "anthropic": settings.anthropic_api_key,
         "openai": settings.openai_api_key,

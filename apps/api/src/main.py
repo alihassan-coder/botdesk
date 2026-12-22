@@ -27,6 +27,7 @@ from src.services.email_service import build_email_sender
 from src.services.memory_router import OrgMemory
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
+from src.services.provider_service import server_keys_notice
 from src.services.voice_service import SpeechToText
 
 # Calls to outside services (email, model lists) give up quickly; model lists set shorter timeouts.
@@ -49,6 +50,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     _show_app_logs()
     redact_access_log()  # no OAuth code or state in uvicorn's access log
     secrets = build_secret_box(settings)  # production stops here without SECRET_KEY
+    if notice := server_keys_notice(settings):
+        logging.getLogger(__name__).warning(notice)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

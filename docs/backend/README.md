@@ -40,8 +40,10 @@ Every setting is in [`apps/api/.env.example`](../../apps/api/.env.example). The 
 | `ENVIRONMENT` | development | `development`, `test` or `production`. Only an **explicit** `development` or `test` relaxes production's rules (the `SECRET_KEY` rules below, HTTPS-only cookies, hidden `/api/docs`, reset links kept out of the log); left unset, the API behaves as production does (fails closed) |
 | `SECRET_KEY` | empty | Encrypts the model keys organizations save. **Required, at least 32 characters**, unless `ENVIRONMENT` is explicitly `development` or `test` (the API refuses to start otherwise); those fall back to a fixed, public development key with a warning. Generate: `python -c "import secrets; print(secrets.token_urlsafe(48))"`. To change it, rotate with `SECRET_KEY_OLD` |
 | `SECRET_KEY_OLD` | empty | Earlier `SECRET_KEY`s while rotating (comma-separated). Saved keys still decrypt and are re-encrypted with `SECRET_KEY` the next time they're saved. See [How keys are protected](#how-keys-are-protected) |
-| `DEFAULT_MODEL_ID` | `anthropic:claude-sonnet-5-5` | The model for bots that don't name one (`provider:model`) |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | empty | Instance-wide provider keys, the fallback after an organization's own key (handy when self-hosting for one team). A bot whose provider has neither answers with a **stand-in reply**, so everything works offline |
+| `DEFAULT_MODEL_ID` | empty | The model for bots that name none, in organizations that chose none (`provider:model`), wherever its provider is connected. Empty = BotDesk picks one ([The default model](#the-default-model)) |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | empty | The server's own provider keys. Organizations can use them only with `LEND_SERVER_KEYS=true`; without it the API logs a warning at start |
+| `LEND_SERVER_KEYS` | false | Let every organization without its own key for a provider use the server's (self-hosting for one team). Anyone who can sign up then spends them |
+| `STAND_IN_MODEL` | false | Bots with no key answer with a canned **stand-in reply** instead of failing with `no_model`, to try BotDesk offline. On in the tests |
 | `ALLOW_PRIVATE_MODEL_URLS` | false | Let custom model servers live on private, loopback or link-local addresses (see [Custom servers and SSRF](#custom-servers-and-ssrf)). Refused by default **everywhere**, development included; set it to `true` in your local `.env` to use Ollama on `localhost` |
 | `ALLOW_PRIVATE_MCP_URLS` | false | The same for MCP servers, as its own switch: set it to `true` in development to add an MCP server running on your own machine. Plain `http://` is refused either way |
 | `RUN_MAX_STEPS`, `RUN_MAX_SECONDS` | 25, 900 | Limits on every run; a run that hits one fails with a clear message (`code` "limit"), and Continue (`POST /runs/{id}/continue`) picks it up where it stopped with as many steps again |
@@ -141,7 +143,7 @@ apps/api/
         reply.py, routing.py save_reply and remember; where the run goes after each node
       tool_pipeline.py       one door for every tool call: validate → risk → policy → record → execute at most once
       policy.py              security level × risk class → auto / ask / deny, plus taint (pure)
-      chat_model.py          ModelResolver: a bot's model_id → a chat model with the org's key (or env key), or the stand-in (which obeys `/tool …`)
+      chat_model.py          ModelResolver: a bot's model_id (or the default model) → a chat model with its key, or the stand-in (which obeys `/tool …`)
       prompt.py              instructions + memories + the chat → what the model sees
       token_batcher.py       streamed tokens → a few database writes, not one per token
       limits.py              steps and time per run
@@ -463,7 +465,8 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
 {"id": "openai", "kind": "openai", "name": "OpenAI", "hint": "GPT and o-series models. …",
  "connected": true, "source": "org",          // "org" (saved here), "env" (server's key) or null
  "keyHint": "abcd", "status": "ok",           // last 4 characters; "ok" | "invalid" from the last check
- "lastVerifiedAt": "2026-11-13T10:00:00Z", "baseUrl": null}   // baseUrl: custom servers only
+ "lastVerifiedAt": "2026-11-13T10:00:00Z", "baseUrl": null,   // baseUrl: custom servers only
+ "keysPage": "platform.openai.com/api-keys"}   // where to make a key
 
 // PUT …/providers/{provider} body: {"apiKey": "…", "baseUrl": "http://…/v1", "label": "Ollama", "noKey": false}  → the provider, as above
 // POST …/providers/{provider}/test → {"ok": false, "error": "That key didn't work: OpenAI doesn't accept it. …", "provider": {…}}
@@ -476,7 +479,7 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
 ```
 
 - **Model ids** are `provider:model`; a custom server's are `custom-<id>:<model>`. Only the first colon splits, so Ollama tags (`llama3.2:latest`) and OpenRouter slashes work.
-- **Which key a run uses:** its requester's own key for that provider (built-in providers only), else the org's key, else the server's environment key, else the stand-in model. The key is decrypted inside the run, right before the model is built (`runtime/chat_model.py`, `ModelResolver`).
+- **Which key a run uses:** its requester's own key for that provider (built-in providers only), else the org's key, else the server's own when it lends it (`LEND_SERVER_KEYS`). With none, the run fails at once with `no_model` (or the stand-in model answers, with `STAND_IN_MODEL=true`). The key is decrypted inside the run, right before the model is built (`runtime/chat_model.py`, `ModelResolver`).
 - **Bots:** a bot's `modelId` must name a connected provider (org key, env key, or the editor's own key), or the bot isn't saved (400 `"OpenAI isn't connected. Add a key in Settings → Models & keys first."`). The model itself isn't checked against the live list, since lists change; a model that's gone fails its run with "The provider doesn't offer this model any more…".
 - **Checking a key** (on save, and with Test) lists the provider's models, then asks the one BotDesk would pick (`model_providers/preferred.py`) for a few words, because a key without credit still lists models and OpenRouter lists them to anyone. Only a refused key or an empty account fails the check, in plain words with the page to go to (`services/key_check.py`); a busy model says nothing about the key. Custom servers are only listed. An OpenRouter account that never bought credit gets only the free models in its list.
 - **Run errors** are rewritten into something to act on (`runtime/chat_model.py`, `describe_model_error`) and carry a code in `runs.error_code` and the `run_failed` event's `code`, so the web can offer the button that fixes it. `model_providers/problems.py` decides the code from the status and the provider's own words, since they agree on little (Gemini says 400 for a wrong key, Anthropic 400 for no credit):
@@ -490,10 +493,18 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
   | `context_too_long` | the chat and the bot's tools are more than the model takes | Change model, fewer tools |
   | `no_model` | nothing to ask: no key, no local agent | Add a key, or use your own plan |
 
-  Anything else has no code and shows the provider's own sentence, scrubbed: the exact key the failed request carried (read from the error's request headers) and anything key-shaped become `[key]`. The first four also let the bot's backup model answer.
+  Anything else has no code and shows the provider's own sentence, scrubbed: the exact key the failed request carried (read from the error's request headers) and anything key-shaped become `[key]`. All but `context_too_long` also let the bot's backup model answer.
 - **Editing a custom server:** an empty `apiKey` keeps the saved key while the base URL stays the same. A saved key is never sent to a new address, so a changed `baseUrl` needs the key again or `"noKey": true` (400 otherwise). Two admins saving the first key for the same provider at once end with one key (the second insert hits the unique index and becomes an update), not a 500.
 - **Timeouts:** chat calls connect within 10 s and fail if the provider sends nothing for 60 s (httpx's read timeout is per chunk, so a long streamed answer is fine).
 - **Speed:** the providers list is one query. Saving, testing and listing end the database transaction before calling a provider (calls time out after 8 s) and open a short new one to save the result. Model lists are cached per organization and provider for 10 minutes, keyed by a hash of the key and base URL, so a replaced key never serves the old list; saving a key fills the cache.
+
+### The default model
+
+[ADR 0042](../adr/0042-the-default-model.md). A bot with an empty `modelId` uses the default model, decided when each run starts, for the person who asked (`services/default_model.py`): the organization's choice if they can use it, else `DEFAULT_MODEL_ID`, else the best model of a provider the organization has a key for (Anthropic, OpenAI, Gemini, OpenRouter, Groq, custom), else of one they have their own key for, else their own local agent. With none of these: the bot's backup model, or the run fails with `no_model`.
+
+- **Choosing it:** `PATCH /orgs/{id}` `{defaultModelId}` (owners and admins; null lets BotDesk pick; leaving it out keeps it). Its provider must be connected for everyone: a key only you have is 400. Column `organizations.default_model_id`, migration `b4d7f0a92c31`.
+- **Seeing it:** `GET /orgs/{id}/models` has `"default": {"id": "gemini:gemini-helium", "name": "Gemini Helium", "source": "picked"}`, for whoever asks. `source` is `organization` (chosen), `picked` or `your_plan` (your own local agent, since there's no key); null = nothing to use.
+- **In a run** the resolved model is saved in the run's state, so it stays the same to the end unless the bot is changed. A local agent only ever takes the first step.
 
 ### Voice input
 
@@ -526,7 +537,7 @@ A member's own API key for a built-in provider, in one organization (`provider_c
 - **When it's never used:** for anyone else's run, whatever their role (owners and admins included), for a run with no requester, for a custom server (custom servers are organization keys only), and in another organization (the same person in two organizations has separate keys). Removing a member, or leaving, deletes their keys in that organization and drops their cached model lists; deleting the account deletes them all (foreign key, `ON DELETE CASCADE`). Saving a key checks the membership again in the saving transaction, holding the row (`SELECT … FOR UPDATE` on Postgres), so someone removed while the provider checked their key gets a 404 and no key is kept.
 - **Who sees what:** only the member, through `GET /me/providers`: the last 4 characters, the last check and nothing else. `POST /me/providers/{provider}/test` checks it again for them alone (the org's Test shares its code, `provider_controller._test`, with `member_id` set). No route returns the key itself. Owners and admins don't see whether a member has keys; the organization's list (`GET /providers`) and its Test / Replace / Remove never touch them (404).
 - **Model lists:** `GET /models` lists each provider through the key that member's runs would use (their own first), so they see what their key reaches. A member's list is cached apart from the organization's (`model_catalog._slot`, by the saved key's id), so neither replaces the other.
-- **Bots on a provider only your key connects:** you may pick its models for a bot (as with the org's keys, it must be connected for whoever saves the bot). Runs other people request then get the stand-in reply ("no API key for openai for you yet…") until they or the organization add a key.
+- **Bots on a provider only your key connects:** you may pick its models for a bot (as with the org's keys, it must be connected for whoever saves the bot). Runs other people request then fail with `no_model` ("This bot's model needs a key for OpenAI, and there's none for you to use…"), unless the bot has a backup model they can use, until they or the organization add a key.
 - **Prices:** prices are the same for every key, so OpenRouter's list comes from the organization's key (or the server's); only when neither exists does a run fetch it with its requester's own key, so budgets still have a price. A failed fetch waits a minute before asking again for that key only (`(org, member)`), so one member's revoked key never holds up anyone else's prices. Usage and budgets count every run the same, whoever's key paid.
 - **At rest and in logs:** exactly like the organization's keys (below): Fernet with the app's `SECRET_KEY`, hint only for keys of 12+ characters, never logged.
 - **Not yet:** a Test button for your own key, your own key for memory (mem0 uses the server's settings), per-bot keys.
@@ -826,7 +837,7 @@ The bot's final reply starts with its cards, in the order the calls were made, t
 
 ### Try it without an API key
 
-The stand-in model (no key for the bot's provider, from the org or the environment) calls a tool when your message contains `/tool <name> key=value …` (quote values with spaces, or pass one JSON object). With a real key the model gets the same tools through `bind_tools` and decides for itself.
+The stand-in model (`STAND_IN_MODEL=true`, and no key for the bot's provider) calls a tool when your message contains `/tool <name> key=value …` (quote values with spaces, or pass one JSON object). With a real key the model gets the same tools through `bind_tools` and decides for itself.
 
 | Message to a bot at *Ask before acting* (the default) | What happens |
 |---|---|

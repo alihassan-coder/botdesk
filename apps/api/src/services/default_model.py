@@ -1,0 +1,125 @@
+"""The default model (ADR 0042): what a bot without a model of its own uses, for whoever asks it.
+
+Decided each time a run starts, so a key added or removed today counts today:
+
+1. the model the organization chose in Settings → Models & keys, when the person asking can use it;
+2. the server's DEFAULT_MODEL_ID, the same way;
+3. the best model of a provider the organization has a key for, then of one the person has their own
+   key for;
+4. the person's own AI tool, ready on their computer (ADR 0033): only when no key is there at all, so
+   nobody's plan is spent while the organization pays for a model.
+
+Never a provider without a key. Nothing left: no default, and the run says what to do.
+"""
+
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.config import Settings
+from src.core.errors import AppError
+from src.core.secrets import SecretBox
+from src.model_providers import ModelInfo, ProviderError
+from src.model_providers.preferred import preferred_model
+from src.models import Organization
+from src.models.desktop import LocalAgentModel, is_local_agent_model, parse_local_agent_model
+from src.services import desktop_service, provider_service
+from src.services.model_catalog import ModelCatalog
+from src.services.provider_service import ProviderAccess
+
+# Which provider's model to pick when several are connected.
+PROVIDER_ORDER = ("anthropic", "openai", "gemini", "openrouter", "groq", "custom")
+
+ModelsOf = Callable[[ProviderAccess], Awaitable[Sequence[ModelInfo] | None]]
+
+
+@dataclass(frozen=True)
+class DefaultModel:
+    id: str  # "provider:model", or "desktop:<agent>/<model>"
+    name: str
+    # "organization": chosen in Settings (or by DEFAULT_MODEL_ID). "picked": BotDesk chose it.
+    # "your_plan": the person's own AI tool, since there's no key.
+    source: Literal["organization", "picked", "your_plan"]
+
+
+@dataclass(frozen=True)
+class Choices:
+    """What there is to choose from, for one person in one organization."""
+
+    chosen: Sequence[str] = ()  # models someone chose, first wins
+    keys: Sequence[ProviderAccess] = ()  # the organization's
+    own_keys: Sequence[ProviderAccess] = ()  # the person's, for providers the organization has none for
+    agents: Sequence[LocalAgentModel] = ()  # their ready local agents, best first
+
+
+async def decide(choices: Choices, models_of: ModelsOf) -> DefaultModel | None:
+    """The rule above. `models_of`: a provider's models now, None when it doesn't say."""
+    connected = {key.provider_id: key for key in (*choices.own_keys, *choices.keys)}
+    for model_id in filter(None, choices.chosen):
+        if is_local_agent_model(model_id):
+            wanted = parse_local_agent_model(model_id)
+            if wanted and any(agent.agent == wanted.agent for agent in choices.agents):
+                return DefaultModel(model_id, _agent_model_name(wanted), "organization")
+            continue
+        provider_id, _, model = model_id.partition(":")
+        if key := connected.get(provider_id):
+            return DefaultModel(model_id, _name_in(await models_of(key), model), "organization")
+    for key in (*_best_first(choices.keys), *_best_first(choices.own_keys)):
+        if best := preferred_model(key.kind, await models_of(key)):
+            return DefaultModel(f"{key.provider_id}:{best.model}", best.name, "picked")
+    if choices.agents:
+        return DefaultModel(choices.agents[0].id, choices.agents[0].agent_name, "your_plan")
+    return None
+
+
+def _best_first(keys: Sequence[ProviderAccess]) -> list[ProviderAccess]:
+    """A key whose last test failed is only tried when there's no other."""
+    return sorted(keys, key=lambda key: (not key.working, PROVIDER_ORDER.index(key.kind)))
+
+
+def _name_in(models: Sequence[ModelInfo] | None, model: str) -> str:
+    return next((info.name for info in models or () if info.model == model), model)
+
+
+def _agent_model_name(local: LocalAgentModel) -> str:
+    return local.agent_name if local.model == "default" else f"{local.agent_name} · {local.model}"
+
+
+async def choices_for(
+    db: AsyncSession,
+    settings: Settings,
+    secrets: SecretBox,
+    org_id: uuid.UUID,
+    member_id: uuid.UUID | None,
+    *,
+    on_their_computer: bool = True,
+) -> Choices:
+    """What a run `member_id` asks for can use (None: nobody in particular, so only the organization's
+    keys). `on_their_computer=False` leaves out local agents, which only ever take a run's first step."""
+    org = await db.get(Organization, org_id)
+    chosen = [org.default_model_id or "" if org else "", settings.default_model_id]
+    keys, _ = await provider_service.connections(db, org_id, settings, secrets)
+    if member_id is None:
+        return Choices(chosen, keys)
+    own, _ = await provider_service.connections(db, org_id, settings, secrets, member_id=member_id)
+    shared = {key.provider_id for key in keys}
+    agents = await desktop_service.default_agents(db, member_id) if on_their_computer else []
+    return Choices(chosen, keys, [key for key in own if key.provider_id not in shared], agents)
+
+
+async def pick(org_id: uuid.UUID, choices: Choices, catalog: ModelCatalog | None) -> DefaultModel | None:
+    """The default among `choices`, reading the providers' lists from the catalogue. It may ask a
+    provider, so no transaction should be open."""
+
+    async def models_of(key: ProviderAccess) -> Sequence[ModelInfo] | None:
+        if catalog is None:
+            return None
+        try:
+            return await catalog.models(org_id, key)
+        except (ProviderError, AppError):  # down, or an address we may not call: the run will say
+            return catalog.cached(org_id, key.provider_id)
+
+    return await decide(choices, models_of)

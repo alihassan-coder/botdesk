@@ -46,10 +46,16 @@ class Settings(BaseSettings):
     # the tests wipe it. Empty = those tests are skipped.
     test_database_url: str = ""
 
-    # Bots: the model when a bot doesn't name one ("provider:model"), and instance-wide provider
-    # keys. Organizations add their own keys in Settings → Models & keys; those come first, these
-    # are the fallback for self-hosting. A provider with neither gets a stand-in model.
-    default_model_id: str = "anthropic:claude-sonnet-5-5"
+    # Bots (ADR 0042). The model for bots that name none, in organizations that chose none either
+    # ("provider:model"), used where its provider is connected. Empty = BotDesk picks the best model
+    # of what each organization has connected.
+    default_model_id: str = ""
+    # Whether every organization on this server may use the provider keys below when it has none of
+    # its own. Off by default: on a server open to others, their bots would spend your money.
+    lend_server_keys: bool = False
+    # A pretend model for bots with no key: it answers with a canned reply and obeys "/tool …", to try
+    # BotDesk offline. Off, such a run fails at once and says to add a key. On in the tests.
+    stand_in_model: bool = False
     # SecretStr, so a key never shows up in a repr, a log line or an error page by accident.
     anthropic_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")

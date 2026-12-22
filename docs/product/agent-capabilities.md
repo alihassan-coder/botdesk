@@ -8,7 +8,7 @@ The end-to-end walk through most of this, in one file: `apps/api/tests/journeys/
 
 | Capability | Status | Needs | Tested in |
 |---|---|---|---|
-| Replies in a DM or a group, streamed as it writes | Works | A model key (Settings → Models & keys); without one, a stand-in answers | `tests/runs/`, `tests/chat/` |
+| Replies in a DM or a group, streamed as it writes | Works | A model key (Settings → Models & keys), or your own AI tool through the desktop app | `tests/runs/`, `tests/chat/` |
 | Works in steps: calls tools, reads results, goes on | Works | A model that can use tools | `tests/runs/`, `tests/tools/` |
 | Shows its plan as a checklist and ticks steps off | Works | | `tests/runs/test_plans_and_compaction.py` |
 | Checks its answer against the request before sending | In its instructions; how well depends on the model | | `tests/runs/test_prompt_method.py` |

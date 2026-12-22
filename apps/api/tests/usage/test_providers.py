@@ -192,7 +192,7 @@ async def test_removing_a_key_disconnects_the_provider(client: httpx.AsyncClient
     await _connect_openai(client, providers, org)
     assert (await client.delete(f"{org}/providers/openai")).status_code == 204
     assert (await client.delete(f"{org}/providers/openai")).status_code == 404
-    assert (await client.get(f"{org}/models")).json() == {"models": [], "errors": []}
+    assert (await client.get(f"{org}/models")).json() == {"models": [], "errors": [], "default": None}
     assert (await client.put(f"{org}/providers/nope", json={"apiKey": "x"})).status_code == 404
 
 

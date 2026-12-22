@@ -741,7 +741,9 @@ class SavedReply:
     notice: Message | None  # "Stopped a chain…", when a mention passed the hop limit
 
 
-LIMIT_STOP_PART = "limit-stop"  # {"runId", "text"}: this reply is what its run had when it reached its limit
+LIMIT_STOP_PART = (
+    "limit-stop"  # {"runId", "requesterId", "text"}: this reply is what its run had when it reached its limit
+)
 
 
 async def save_reply(
@@ -779,7 +781,9 @@ async def save_reply(
     assert thread is not None  # a run's chat is removed with it
     parts = [*(extra_parts or []), text_part(text), *([receipt] if receipt else [])]
     if limit_stop:
-        parts.append({"type": LIMIT_STOP_PART, "runId": str(run.id), "text": limit_stop})
+        # Only the person it works for may continue it, so the web offers it to them alone.
+        who = {"requesterId": str(run.requester_id)} if run.requester_id else {}
+        parts.append({"type": LIMIT_STOP_PART, "runId": str(run.id), **who, "text": limit_stop})
     new_text = text  # what the bots it mentions haven't seen yet
     if saved is not None:
         message, new_text = saved, text.removeprefix(saved.text)
@@ -923,21 +927,30 @@ async def send_now(db: AsyncSession, run: Run, *, user_id: uuid.UUID) -> None:
 # With `error_code` "limit": it answered with what it had, or (no answer came, or a call ran out of time) failed.
 STOPPED_AT_LIMIT = ("succeeded", "failed")
 
+NOT_YOURS_TO_START_AGAIN = "Only the person this was done for can start it again. Ask in the chat instead."
 CANT_CONTINUE = "Only a run that stopped at its limit can carry on."
 CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to carry on instead."
 TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
 
 
-async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> bool:
-    """Continue: a run that stopped at its limit goes on from where it stopped, with as many steps
-    again (the time limit counts each stretch anyway). Queued again, so it waits its turn like any
-    run; the runner sees it has used steps and resumes its checkpoint instead of starting over.
-    Only the newest run of its chat (a reply after it would come before the rest of this one), and
-    not a handoff's task, whose parent already went on without it (409 with code "send_instead": the web
-    sends a message to carry on). Pressed twice, it's going already: nothing changes, and this returns
-    False. True: the caller starts it and commits."""
+def only_its_requester(run: Run, user_id: uuid.UUID) -> None:
+    """Continue and Try again: a run acts with its requester's rights, on their apps and their AI plan, so
+    nobody else sets it going again (403)."""
+    if run.requester_id != user_id:
+        raise Forbidden(NOT_YOURS_TO_START_AGAIN)
+
+
+async def continue_run(db: AsyncSession, run: Run, *, user_id: uuid.UUID, settings: Settings) -> bool:
+    """Continue, for the person the run works for: a run that stopped at its limit goes on from where it
+    stopped, with as many steps again (the time limit counts each stretch anyway). Queued again, so it
+    waits its turn like any run; the runner sees it has used steps and resumes its checkpoint instead of
+    starting over. Only the newest run of its chat (a reply after it would come before the rest of this
+    one), and not a handoff's task, whose parent already went on without it (409 with code "send_instead":
+    the web sends a message to carry on). Pressed twice, it's going already: nothing changes, and this
+    returns False. True: the caller starts it and commits."""
+    only_its_requester(run, user_id)
     if run.status in ACTIVE_STATUSES and run.steps_used > 0:
-        return False  # Continue was pressed already (another tab, another person): it's going again
+        return False  # Continue was pressed already (another tab): it's going again
     if run.status not in STOPPED_AT_LIMIT or run.error_code != "limit":
         raise Conflict(CANT_CONTINUE)
     newer = await db.scalar(

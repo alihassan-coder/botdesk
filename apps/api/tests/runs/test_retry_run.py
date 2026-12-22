@@ -1,5 +1,6 @@
 """Try again (a run that failed or was stopped before it answered), in real runs on SQLite: the same message is
-answered, nothing the run already did is done twice, and a chat opened later still says it wasn't answered."""
+answered, nothing the run already did is done twice (when it would be, Try again says so instead), and a chat
+opened later still says it wasn't answered."""
 
 import uuid
 from collections.abc import AsyncIterator
@@ -11,11 +12,13 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 from sqlalchemy import select, update
 
 from src.core.database import utcnow
 from src.models import Run, ToolExecution
+from src.runtime.graph.build import build_graph
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.models import PlannedModel
 
@@ -56,6 +59,37 @@ class World:
     async def retry(self, run_id: str) -> httpx.Response:
         return await self.client.post(f"{self.org}/runs/{run_id}/retry")
 
+    async def stopped(self, run_id: str, **values: Any) -> None:
+        """As if Stop was pressed before its answer was saved."""
+        ended = {"status": "cancelled", "reply_message_id": None, "finished_at": utcnow(), **values}
+        async with self.app.state.sessionmaker() as db:
+            await db.execute(update(Run).where(Run.id == uuid.UUID(run_id)).values(**ended))
+            await db.commit()
+
+    async def led_to(self, run_id: str, *tools: tuple[str, str]) -> str:
+        """A run that this one started in the same chat (a teammate's task), with calls already made."""
+        async with self.app.state.sessionmaker() as db:
+            above = await db.get(Run, uuid.UUID(run_id))
+            assert above is not None
+            child = Run(
+                org_id=above.org_id,
+                bot_id=above.bot_id,
+                thread_id=above.thread_id,
+                parent_run_id=above.id,
+                hop=above.hop + 1,
+                requester_id=above.requester_id,
+                status="succeeded",
+                max_steps=5,
+                max_seconds=60,
+                created_at=utcnow(),
+            )
+            db.add(child)
+            await db.flush()
+            for tool, risk in tools:
+                db.add(_call(child, tool, risk))
+            await db.commit()
+            return str(child.id)
+
     async def unanswered(self) -> list[dict[str, Any]]:
         listed: list[dict[str, Any]] = (await self.client.get(f"{self.thread}/runs?active=true")).json()["unanswered"]
         return listed
@@ -63,6 +97,20 @@ class World:
     async def texts(self) -> list[str]:
         messages = (await self.client.get(f"{self.thread}/messages")).json()
         return [p["text"] for m in messages for p in m["parts"] if p["type"] == "text"]
+
+
+def _call(run: Run, tool: str, risk: str, status: str = "succeeded") -> ToolExecution:
+    return ToolExecution(
+        org_id=run.org_id,
+        run_id=run.id,
+        tool_call_id=f"call_{uuid.uuid4().hex[:12]}",
+        tool_name=tool,
+        status=status,
+        risk=risk,
+        args={},
+        args_hash="",
+        created_at=utcnow(),
+    )
 
 
 @pytest.fixture
@@ -134,13 +182,7 @@ async def test_pressing_twice_starts_it_once(world: World) -> None:
 
 async def test_a_stopped_run_starts_afresh(world: World) -> None:
     run_id = await world.send("What time is it?")
-    async with world.app.state.sessionmaker() as db:  # as if Stop was pressed before its answer was saved
-        await db.execute(
-            update(Run)
-            .where(Run.id == uuid.UUID(run_id))
-            .values(status="cancelled", reply_message_id=None, finished_at=utcnow())
-        )
-        await db.commit()
+    await world.stopped(run_id)
     (stopped,) = await world.unanswered()
     assert (stopped["id"], stopped["status"]) == (run_id, "cancelled")
 
@@ -153,15 +195,103 @@ async def test_a_stopped_run_starts_afresh(world: World) -> None:
     assert await world.unanswered() == []
 
 
+SEND = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Plan", "body": "Thursday."})
+
+
+async def test_a_run_tried_again_stays_as_careful_as_it_was(world: World) -> None:
+    """A webhook's run starts tainted: started afresh, it must not pass for one with a person's words only."""
+    run_id = await world.send("What time is it?")
+    await world.stopped(run_id, tainted=True, has_read=True)
+    again = uuid.UUID((await world.retry(run_id)).json()["id"])
+    async with world.app.state.sessionmaker() as db:
+        afresh = await db.get(Run, again)
+    assert afresh is not None and afresh.id != uuid.UUID(run_id)
+    assert (afresh.tainted, afresh.has_read) == (True, True)
+
+
+async def test_a_stopped_run_that_sent_an_email_does_not_start_afresh(world: World) -> None:
+    world.model.plan = [("demo__current_time", {}), SEND]
+    run_id = await world.send("Send Sara the plan")
+    await world.stopped(run_id)
+
+    refused = await world.retry(run_id)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "It already sent a pretend email. Say in the chat what's left to do."
+    assert refused.json().get("code") != "send_instead"  # sending the message again would do it twice as well
+    async with world.app.state.sessionmaker() as db:
+        assert len(list(await db.scalars(select(Run)))) == 1
+
+
+async def test_a_call_nobody_can_tell_about_is_not_repeated_either(world: World) -> None:
+    run_id = await world.send("Send Sara the plan")
+    async with world.app.state.sessionmaker() as db:
+        run = await db.get(Run, uuid.UUID(run_id))
+        db.add(_call(run, "demo.send_email", "external-send", status="started"))
+        await db.commit()
+    await world.stopped(run_id)
+    assert (await world.retry(run_id)).json()["detail"] == (
+        "Check this first, because it may have been done: sent a pretend email. Say in the chat what's left to do."
+    )
+
+
+async def test_what_a_local_agent_or_a_teammate_did_counts_too(world: World) -> None:
+    run_id = await world.send("Tidy the folder")
+    await world.stopped(run_id)
+    await world.led_to(
+        await world.led_to(run_id), ("local.codex.shell", "destructive"), ("demo.send_email", "external-send")
+    )
+    refused = await world.retry(run_id)
+    assert refused.status_code == 409
+    assert "A teammate it asked already" in refused.json()["detail"]
+    assert "took a step on your computer" in refused.json()["detail"]
+    assert "sent a pretend email" in refused.json()["detail"]
+
+
+async def test_reading_is_no_reason_to_refuse(world: World) -> None:
+    """A page opened after outside text is recorded as "external-send", but opening it again harms nobody."""
+    run_id = await world.send("Look it up")
+    await world.stopped(run_id)
+    await world.led_to(run_id, ("browser.open", "external-send"), ("files.save", "write-internal"))
+    assert (await world.retry(run_id)).status_code == 200
+
+
+async def test_a_failed_run_whose_steps_are_gone_does_not_do_them_again(world: World) -> None:
+    """On SQLite checkpoints live in memory: after a restart there's no step to go on from."""
+    world.model.plan = [SEND]
+    world.model.breaks_at = [1]
+    run_id = await world.send("Send Sara the plan")
+    assert (await world.run(run_id))["status"] == "failed"
+    world.app.state.runs._graph = build_graph(InMemorySaver())
+
+    refused = await world.retry(run_id)
+    assert refused.status_code == 409
+    assert refused.json()["detail"].startswith("It already sent a pretend email.")
+
+
+async def test_only_the_person_it_works_for_can_try_it_again(world: World) -> None:
+    world.model.breaks_at = [0]
+    run_id = await world.send("What time is it?")
+    async with world.app.state.sessionmaker() as db:  # as if someone else in this chat had asked
+        await db.execute(update(Run).where(Run.id == uuid.UUID(run_id)).values(requester_id=None))
+        await db.commit()
+    refused = await world.retry(run_id)
+    assert refused.status_code == 403
+    assert "Only the person this was done for" in refused.json()["detail"]
+
+
+async def test_the_teammates_it_asked_do_not_count_as_the_chat_moving_on(world: World) -> None:
+    world.model.breaks_at = [0]
+    run_id = await world.send("What time is it?")
+    await world.led_to(await world.led_to(run_id))  # a task of a task, in this same chat
+
+    assert (await world.retry(run_id)).status_code == 200
+    await world.app.state.runs.wait_until_idle()
+    assert await world.texts() == ["What time is it?", "Done."]
+
+
 async def test_a_message_stopped_before_it_started_is_not_listed(world: World) -> None:
     run_id = await world.send("What time is it?")
-    async with world.app.state.sessionmaker() as db:
-        await db.execute(
-            update(Run)
-            .where(Run.id == uuid.UUID(run_id))
-            .values(status="cancelled", reply_message_id=None, started_at=None)
-        )
-        await db.commit()
+    await world.stopped(run_id, started_at=None)
     assert await world.unanswered() == []
 
 

@@ -31,7 +31,8 @@ async def cancel_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -
 @router.post("/{run_id}/continue")
 async def continue_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs, settings: AppSettings) -> RunOut:
     """Continue a run that stopped at its limit: it goes on from where it stopped, with as many steps
-    again. 409 unless it stopped at its limit and is still the newest run in its chat."""
+    again. 403 unless it works for you; 409 unless it stopped at its limit and is still the newest run in
+    its chat."""
     return await run_controller.continue_run(db, access, runs, run_id, settings)
 
 
@@ -39,7 +40,8 @@ async def continue_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs,
 async def retry_run(run_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs, settings: AppSettings) -> RunOut:
     """Try again, on a run that failed or was stopped: answers the same message. The run that answers comes
     back: this one, going on from its last saved step, or a new one. 409 with code "send_instead" when
-    the chat has moved on (send the message again instead)."""
+    the chat has moved on (send the message again instead), and 409 saying what it already did when it would
+    have to start from nothing and do that again. 403 unless it works for you."""
     return await run_controller.retry_run(db, access, runs, run_id, settings)
 
 

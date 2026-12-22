@@ -437,7 +437,7 @@ class RunManager:
                 else:
                     graph_input = None if snapshot.next else {}
             else:
-                await reporter.send("run_started", {"botId": str(ticket.bot_id)})
+                await reporter.send("run_started", _started(ticket))
                 graph_input = {}
         elif status == "waiting_approval":
             snapshot = await self._graph.aget_state(self._config(ticket))
@@ -519,6 +519,15 @@ class RunManager:
                 del self._runs[ticket.id]
         await self._finish(ticket, reporter, outcome)
         return True
+
+    async def has_saved_step(self, run_id: uuid.UUID) -> bool:
+        """Whether a run that ended can go on from where it was. On Postgres its checkpoint is always there (this
+        process may not be the one that reads it). In memory (SQLite) checkpoints don't survive a restart, and
+        the run would start from nothing."""
+        if self.settings.uses_postgres:
+            return True
+        snapshot = await self._graph.aget_state({"configurable": {"thread_id": str(run_id)}})
+        return bool(snapshot.next or snapshot.interrupts)
 
     async def _claim(self, ticket: RunTicket, from_status: str) -> bool | None:
         """True if this run is now running; False if it must wait its turn; None if it ended (or
@@ -742,6 +751,12 @@ class RunManager:
 GRAPH_STEPS_PER_MODEL_STEP = 50
 GRAPH_STEPS_TO_START = 50
 LOOPED = "This run went round more times than its limits allow, so it stopped. Continue picks it up."
+
+
+def _started(ticket: RunTicket) -> dict[str, Any]:
+    """`run_started`'s data. `requesterId`: the person it works for, who alone may continue it or try it again."""
+    who = {"requesterId": str(ticket.requester_id)} if ticket.requester_id else {}
+    return {"botId": str(ticket.bot_id), **who}
 
 
 def recursion_limit(max_steps: int) -> int:

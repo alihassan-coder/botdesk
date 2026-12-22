@@ -259,7 +259,12 @@ async def test_a_run_answers_at_its_step_limit_and_says_so(pg: Postgres) -> None
     assert (run["status"], run["error"]) == ("succeeded", None)
     # The reply says it stopped at its limit, so the chat can offer Continue on it.
     reply = (await pg.client.get(f"{thread}/messages")).json()[-1]
-    stop = {"type": "limit-stop", "runId": run_id, "text": "This run reached its limit of 0 model steps."}
+    stop = {
+        "type": "limit-stop",
+        "runId": run_id,
+        "requesterId": run["requesterId"],
+        "text": "This run reached its limit of 0 model steps.",
+    }
     assert reply["parts"][-1] == stop
     assert (await _events(pg.client, thread))[-1]["data"]["data"] == {"status": "succeeded", "code": "limit"}
 

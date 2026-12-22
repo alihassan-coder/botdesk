@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.models import Message, Run
 from src.runtime.graph.limit_stop import TOOLS_OFF
@@ -103,6 +103,7 @@ async def test_at_its_limit_a_run_answers_with_what_it_has_and_says_so(world: Wo
     assert reply.parts[-1] == {
         "type": "limit-stop",
         "runId": run_id,
+        "requesterId": (await world.client.get("/api/v1/auth/me")).json()["user"]["id"],
         "text": "This run reached its limit of 2 model steps.",
     }
     # The note to the model is no message in the chat.
@@ -239,6 +240,16 @@ async def test_a_chat_that_moved_on_sends_a_message_instead(world: World) -> Non
     assert refused.status_code == 409
     assert "moved on" in refused.json()["detail"]
     assert refused.json()["code"] == "send_instead"  # the web sends a message instead
+
+
+async def test_only_the_person_it_works_for_can_continue_it(world: World) -> None:
+    run_id = await _stopped_run(world)
+    async with world.app.state.sessionmaker() as db:  # as if someone else in this chat had asked
+        await db.execute(update(Run).where(Run.id == uuid.UUID(run_id)).values(requester_id=None))
+        await db.commit()
+    refused = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+    assert refused.status_code == 403
+    assert "Only the person this was done for" in refused.json()["detail"]
 
 
 async def test_another_organization_cannot_continue_a_run(world: World) -> None:

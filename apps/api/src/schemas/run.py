@@ -19,6 +19,8 @@ class RunOut(ApiModel):
     # and the hop: 0 for a person's message, one more than the parent's after that.
     parent_run_id: uuid.UUID | None
     hop: int
+    # The person it works for: only they may continue it or try it again.
+    requester_id: uuid.UUID | None = None
     status: RunStatus
     steps_used: int
     max_steps: int

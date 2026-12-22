@@ -32,11 +32,13 @@ async def cancel_run(db: AsyncSession, access: Access, runs: RunManager, run_id:
 async def continue_run(
     db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID, settings: Settings
 ) -> RunOut:
-    """Continue, on a run that stopped at its limit: it goes on from where it stopped. Anyone in the
-    chat may, like sending the message that would otherwise carry on. The run and its job are saved
-    in one transaction."""
+    """Continue, on a run that stopped at its limit: it goes on from where it stopped. Only for the person it
+    works for. The run and its job are saved in one transaction."""
     run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
-    if await run_service.continue_run(db, run, settings=settings):  # not when it was going again already
+    saved_step = await runs.has_saved_step(run.id)
+    if await run_service.continue_run(db, run, user_id=access.user.id, settings=settings):
+        if not saved_step:  # its last step is gone (a restart, on SQLite): it would start from nothing
+            await run_retry_service.refuse_to_repeat(db, run, runs.registry)
         await runs.start(db, [run])
     await db.commit()
     runs.bus.announce(run.thread_id)
@@ -47,9 +49,16 @@ async def retry_run(
     db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID, settings: Settings
 ) -> RunOut:
     """Try again, on a run that failed or was stopped: the run that answers now (this one again, or a new
-    one). Anyone in the chat may, like Continue. The run and its job are saved in one transaction."""
+    one). Only for the person it works for, like Continue. The run and its job are saved in one transaction."""
     run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
-    again = await run_retry_service.try_again(db, run, settings=settings)
+    again = await run_retry_service.try_again(
+        db,
+        run,
+        user_id=access.user.id,
+        saved_step=await runs.has_saved_step(run.id),
+        registry=runs.registry,
+        settings=settings,
+    )
     if again.start:
         await runs.start(db, [again.run])
     await db.commit()

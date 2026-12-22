@@ -77,6 +77,8 @@ class RunState(TypedDict, total=False):
     # `answer_again` for the step that reminded it, `reminded` from then on (missing in older checkpoints: no).
     answer_again: bool
     reminded: bool
+    # Its conversation was sent to memory (so a run that is continued doesn't send it twice).
+    remembered: bool
     # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
     failures_in_a_row: int
     # Addresses from the open web opened without asking since the run read outside text (ADR 0037; missing in

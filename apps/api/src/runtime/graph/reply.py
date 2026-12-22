@@ -64,18 +64,24 @@ async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
 
 async def remember(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     """Saving memories costs a model call, so it runs in the background and the reply isn't
-    held up. Runs that read outside text (tainted) don't save memories (§9), and neither do
-    bots with memory turned off, or runs another bot's message started (hop > 0, ADR 0009):
-    memories come from talking with people, not from one bot's output steering another's."""
+    held up. Bots with memory turned off save none, and neither do runs another bot's message
+    started (hop > 0, ADR 0009): memories come from talking with people, not from one bot's
+    output steering another's.
+
+    A run that read outside text (tainted) saves only from what the person wrote (ADR 0045): its
+    reply may carry an email's or a page's words, and a memory would bring them back, unmarked, into
+    every later run. A routine's or an event's text isn't a person's message."""
     deps = runtime.context
-    if state.get("tainted") or state.get("hop", 0) > 0 or not state.get("memory_on", True):
+    if state.get("hop", 0) > 0 or not state.get("memory_on", True) or state.get("remembered"):
+        return {}
+    only_their_words = state.get("tainted", False)
+    if only_their_words and not state["history"][-1].get("fromPerson"):
         return {}
     # On when the run started: read the switch again, so turning it off applies at once.
     if not await _bot_memory_on(deps):
         return {}
-    conversation = [
-        {"role": "user", "content": _last_human_text(state)},
-        {"role": "assistant", "content": state.get("reply", "")},
-    ]
+    conversation = [{"role": "user", "content": _last_human_text(state)}]
+    if not only_their_words:
+        conversation.append({"role": "assistant", "content": state.get("reply", "")})
     deps.in_background(deps.memory.remember(_memory_scope(state, deps), conversation))
-    return {}
+    return {"remembered": True}

@@ -123,6 +123,10 @@ async def hand_off(
     thread = await db.get(Thread, parent.thread_id)
     assert thread is not None  # a run's chat goes with it
     message = await _handoff_message(db, parent, thread, message_id)
+    if parent.reply_message_id == message.id:
+        # Continued after its limit, the run hands off from the message that was its reply. That message is
+        # the handoff's now (its task carries the run's taint), so the answer still to come is a new one.
+        parent.reply_message_id = None
     from src.services.run_service import queued_run  # run_service imports this module
 
     now = utcnow()

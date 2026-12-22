@@ -222,7 +222,8 @@ async def test_outside_text_taints_the_run_so_even_an_autonomous_bot_asks(pg: Po
     await pg.client.post(f"{org}/approvals/{approval['id']}/decide", json={"decision": "deny"})
     await pg.runs.wait_until_idle()
     assert (await pg.client.get(f"{org}/runs/{run_id}")).json()["status"] == "succeeded"
-    assert memory.remembered == []  # a tainted run saves no memories
+    # A tainted run teaches memory what the person wrote, never its reply or the email (ADR 0045).
+    assert [said for _, said in memory.remembered] == [[{"role": "user", "content": "Check my inbox"}]]
 
 
 async def test_an_autonomous_bot_sends_without_asking_when_the_run_is_clean(pg: Postgres) -> None:

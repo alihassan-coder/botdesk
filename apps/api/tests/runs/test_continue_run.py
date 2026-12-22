@@ -50,7 +50,7 @@ class World:
 
     async def newest_run(self) -> Run:
         async with self.app.state.sessionmaker() as db:
-            run = (await db.scalars(select(Run).order_by(Run.created_at.desc()))).first()
+            run: Run | None = (await db.scalars(select(Run).order_by(Run.created_at.desc()))).first()
         assert run is not None
         return run
 

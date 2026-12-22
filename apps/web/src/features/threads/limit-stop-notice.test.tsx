@@ -31,8 +31,9 @@ describe("a reply stopped at its limit", () => {
   });
 
   it("is a quiet line once the chat has moved on", () => {
-    const [first] = state().messages.filter((m) => m.threadId === "t_sales");
-    renderUI(<LimitStopNotice message={{ ...stopped("t_sales", "b_sales", "limit"), id: first.id }} />);
+    const { messages } = state();
+    const earlier = messages.find((m, i) => m.author.type === "bot" && messages.some((later, j) => j > i && later.threadId === m.threadId))!;
+    renderUI(<LimitStopNotice message={{ ...stopped(earlier.threadId, earlier.author.id, "limit"), id: earlier.id }} />);
     expect(screen.getByText("Stopped at its limit")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   });

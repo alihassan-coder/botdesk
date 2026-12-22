@@ -894,16 +894,16 @@ CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to
 TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
 
 
-async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> None:
+async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> bool:
     """Continue: a run that stopped at its limit goes on from where it stopped, with as many steps
     again (the time limit counts each stretch anyway). Queued again, so it waits its turn like any
     run; the runner sees it has used steps and resumes its checkpoint instead of starting over.
     Only the newest run of its chat (a reply after it would come before the rest of this one), and
     not a handoff's task, whose parent already went on without it (409 with code "send_instead": the web
-    sends a message to carry on). Pressed twice, it's going already: nothing changes. The caller
-    resumes it and commits."""
+    sends a message to carry on). Pressed twice, it's going already: nothing changes, and this returns
+    False. True: the caller starts it and commits."""
     if run.status in ACTIVE_STATUSES and run.steps_used > 0:
-        return  # Continue was pressed already (another tab, another person): it's going again
+        return False  # Continue was pressed already (another tab, another person): it's going again
     if run.status not in STOPPED_AT_LIMIT or run.error_code != "limit":
         raise Conflict(CANT_CONTINUE)
     newer = await db.scalar(
@@ -929,8 +929,9 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
     )
     if result.first() is None:  # someone pressed Continue a moment before: it's going again
         await db.refresh(run)
-        return
+        return False
     await db.refresh(run)
+    return True
 
 
 async def pause_run(db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None) -> bool:

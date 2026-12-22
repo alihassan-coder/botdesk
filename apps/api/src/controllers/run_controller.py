@@ -36,9 +36,7 @@ async def continue_run(
     chat may, like sending the message that would otherwise carry on. The run and its job are saved
     in one transaction."""
     run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
-    was = run.status
-    await run_service.continue_run(db, run, settings=settings)
-    if was == "failed" and run.status == "queued":  # not when it was going again already
+    if await run_service.continue_run(db, run, settings=settings):  # not when it was going again already
         await runs.start(db, [run])
     await db.commit()
     runs.bus.announce(run.thread_id)

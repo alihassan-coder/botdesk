@@ -111,7 +111,7 @@ async def test_posting_a_message_queues_exactly_one_run(pg: Postgres) -> None:
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
     assert run["status"] == "queued"
     assert run["stepsUsed"] == 0
-    assert run["maxSteps"] == 25
+    assert run["maxSteps"] == 50
 
 
 async def test_the_bot_replies_with_the_stand_in_model_when_there_is_no_api_key(pg: Postgres) -> None:

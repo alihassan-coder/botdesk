@@ -40,7 +40,8 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - Up to 40 tools go as they are. With more, the list holds the core tools, the most used, and two more: `find_tools {query}` (finds tools and returns their names, descriptions and input schemas) and `use_tool {name, arguments}` (calls one). They use `runtime.tool_search` like on-demand tools (ADR 0024).
 - `read_skill {name, file?}` is there when the bot has skills (ADR 0025).
 - `team__handoff` is there when the bot may hand off: see "Teammates".
-- Left out: `update_plan` (the agent has its own plan, see "Plan").
+- Left out: `update_plan` (the agent has its own plan, see "Plan"). *Built:* also the `browser__` tools when the worker is a separate process (`worker_mode=separate`): a bot's browser lives in the process that opened it.
+- *Built:* `find_tools` and `read_skill` only look things up, so they have no approval, no tool line and no record. A call through `use_tool` is recorded as the tool it calls. `use_tool` also takes `arguments` written as JSON text.
 
 ### `POST /desktop/turns/{id}/tool-calls?wait=0..25`
 
@@ -56,7 +57,7 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
   "waitingFor": null }  // when pending: "approval" | "teammate" | "running"
 ```
 
-- The call goes through `tool_pipeline.prepare` → `record` → `execute` with the run's effective level **now** and the run's taint **now**. The tool call id is `t` + a hash of `callId`, like `_call_id` does for questions.
+- The call goes through `tool_pipeline.prepare` → `record` → `execute` with the run's effective level **now** and the run's taint **now**. *Built:* the tool call id is always `t:` + a hash of `callId`, so any `callId` fits.
 - **auto:** it runs in this request and the answer is `done`. The request may take as long as the tool's own time limit, whatever `wait` says.
 - **deny / wrong arguments / unknown tool:** `done` with `isError: true` and the pipeline's sentence.
 - **ask:** an Approval with `local_turn_id` set, and `pending` after `wait` seconds without a decision. The first ask after the decision runs the tool. The policy is checked again first (`recheck_after_approval`).
@@ -65,10 +66,12 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - Events: `tool_started`, `tool_finished`, `approval_requested`, `approval_decided`, as for any bot. The reply keeps its tool lines.
 - These approvals are for BotDesk's own tools, so they behave like any bot's: the usual people may decide them, **Edit** and **Always allow** work, and `ApprovalOut.desktop` is still set. Only the agent's own questions (tool `local.*`) stay approve or deny. Deciding one never resumes the run: it wakes the waiting call.
 - When the turn ends, its open approvals expire, as before. A run that was stopped gets `409`.
+- *Built:* a requester who has left the organization gets `409` too: the turn may finish, but uses no more tools.
+- *Built:* when a turn fails and the backup model takes over, that model is told what the agent already did with these tools, so nothing is done twice.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
 
-`204`. The agent stopped waiting: an approval nobody answered expires at once. A call that is running or done stays as it is. Safe to repeat.
+`204`. The agent stopped waiting: an approval nobody answered expires at once. A call that is running or done stays as it is. Safe to repeat. *Built:* a `callId` may hold slashes (URL-encoded or not).
 
 ### Plan: a new turn event
 
@@ -89,11 +92,20 @@ The whole plan each time. The server keeps it on the turn (`local_turns.plan`, J
 5. The chat's summary when there is one, marked as background.
 6. The task line when a teammate handed it this work.
 
+*Built:* the date comes last, and is written when the desktop takes the turn, so a turn that waited has the right time.
+
 It stays under 60000 characters. The bot's own instructions are never cut.
 
 ## Teammates
 
 `team__handoff {bot, task, context?}` creates the task and its child run as ADR 0014 does. The tool call then stays `pending` (`waitingFor: "teammate"`) until the task ends, and answers `done` with the result, wrapped as another bot's output. The parent run stays `waiting_desktop`; the child may run in the same chat meanwhile. Withdrawing the call doesn't cancel the task. The hop and handoff limits hold.
+
+*Built:*
+
+- Each handoff has a message of its own in the chat (from the bot, with the task's card), because the turn's reply is still being written. A handoff has no tool line and no `tool_*` events.
+- Several handoffs may wait at once; each call answers with its own teammate's result. A task that failed, was stopped or timed out answers with `isError: true` and says which.
+- When the turn's run ends (finished or stopped), its open tasks are cancelled and their runs stopped, as for any bot.
+- A teammate that is itself a local agent on the same desktop needs a free place there: the app works on 2 turns at once.
 
 ## Desktop app
 

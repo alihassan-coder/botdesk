@@ -184,7 +184,7 @@ Rules for the turn routes:
   "bot": {"id": "uuid", "name": "Coder", "handle": "coder"},
   "agent": "claude-code",
   "model": "sonnet",
-  "instructions": "You fix bugs…",       // ≤ 20000 chars
+  "instructions": "You fix bugs…",       // ≤ 60000 chars
   "prompt": "…",                         // ≤ 100000 chars, see "The prompt"
   "resumeSessionId": null,               // or the agent session to continue
   "securityLevel": "ask-before-acting",  // the run's effective level
@@ -289,7 +289,7 @@ One function builds `prompt`, with a test:
 - With `resumeSessionId`: only the messages after the previous turn's trigger.
 - Then one closing paragraph: "You are @coder, a bot in BotDesk, working in this folder on the member's computer. Answer the last message. Your final message is posted in the chat as your reply."
 
-`instructions` are the bot's instructions as they are.
+`instructions` are the bot's instructions, with what any bot is told around them: see ["The bot's context"](local-agents-tools-contract.md#the-bots-context).
 
 **Sessions.** `resumeSessionId` is the `agent_session_id` of the newest `succeeded` turn with the same thread, bot, agent and desktop, so a chat continues one agent session. A turn that fails to resume because the session is gone retries once without it (desktop side).
 

@@ -13,18 +13,19 @@ import re
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import delete as delete_rows
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.errors import AppError, BadRequest, NotFound
-from src.models import Bot, File, Thread
+from src.models import Bot, File, FileBlob, Thread
 from src.schemas.file import FileOut
 from src.services import storage_service
 from src.services.credential_vault import CredentialVault
-from src.services.storage_service import LOCAL, ROOT, OrgStorage
-from src.storage import StorageError
+from src.services.storage_service import DATABASE, LOCAL, ROOT, OrgStorage
+from src.storage import FileStorage, StorageError
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,8 @@ def view_of(file: File, storage: OrgStorage | None) -> FileOut:
         folder=folder,
         content_type=file.content_type,
         size_bytes=file.size_bytes,
-        available=storage is not None and storage.name == file.storage,
+        # The built-in storage is BotDesk's own database: openable whatever is chosen now.
+        available=file.storage == DATABASE or (storage is not None and storage.name == file.storage),
         created_at=file.created_at,
         updated_at=file.updated_at,
     )
@@ -162,6 +164,8 @@ async def save(
         await storage.files.put(key, data, content_type=kind)
     except StorageError as error:
         raise BadRequest(str(error)) from None
+    if file is not None and file.storage == DATABASE and not replacing:  # moved on: free its space
+        await storage_service.database_storage(db, org_id, settings).delete(file.storage_key)
 
     if file is None:
         file = File(org_id=org_id, bot_id=bot_id, path=path)
@@ -201,19 +205,39 @@ async def _free_key(db: AsyncSession, org_id: uuid.UUID, storage: OrgStorage, bo
     return f"{ROOT}/{bot.handle}-{str(bot.id)[:8]}/{path}"
 
 
+def _holder(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> FileStorage | None:
+    """Where this file's bytes can be reached: the organization's storage now, if that's where it
+    was saved, or the database, which stays reachable after a switch. None: neither."""
+    if storage is not None and storage.name == file.storage:
+        return storage.files
+    if file.storage == DATABASE:
+        return storage_service.database_storage(db, file.org_id, settings)
+    return None
+
+
+async def remove_orphaned_bytes(db: AsyncSession, org_id: uuid.UUID) -> None:
+    """Delete the organization's built-in bytes that no file points to any more: a removed bot's
+    (in the same transaction as its rows, also one uploaded while it was being removed), and any
+    left by a server of an older version. The caller flushes its deletes first, and commits."""
+    listed = exists().where(File.org_id == org_id, File.storage == DATABASE, File.storage_key == FileBlob.storage_key)
+    await db.execute(delete_rows(FileBlob).where(FileBlob.org_id == org_id, ~listed))
+
+
 async def remove_bytes(
     db: AsyncSession, files: Sequence[File], org_id: uuid.UUID, *, settings: Settings, vault: CredentialVault
 ) -> None:
     """After their rows are gone (a bot removed): delete the files from the organization's storage
-    where it still holds them. Best effort: a failure is logged, never raised."""
-    if not files:
+    where it still holds them (the built-in storage's went with the rows, `remove_orphaned_bytes`).
+    Best effort: a failure is logged, never raised."""
+    outside = [file for file in files if file.storage != DATABASE]
+    if not outside:
         return
     try:
         row = await storage_service.find(db, org_id)
-        storage = await storage_service.open_storage(row, org_id, settings, vault)
+        storage = await storage_service.open_storage(row, org_id, settings, vault, db=db)
     except AppError:
         return
-    for file in files:
+    for file in outside:
         if file.storage != storage.name:
             continue
         try:
@@ -222,21 +246,56 @@ async def remove_bytes(
             logger.warning("Couldn't delete %s from storage %s", file.storage_key, storage.name)
 
 
-async def read(storage: OrgStorage | None, file: File) -> bytes:
-    if storage is None or storage.name != file.storage:
+async def read(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> bytes:
+    holder = _holder(db, storage, file, settings)
+    if holder is None:
         raise BadRequest(ELSEWHERE)
     try:
-        return await storage.files.get(file.storage_key)
+        return await holder.get(file.storage_key)
     except StorageError as error:
         raise BadRequest(str(error)) from None
 
 
-async def delete(db: AsyncSession, storage: OrgStorage | None, file: File) -> None:
-    """Remove it from the list, and from storage when it's in the organization's storage now.
-    The caller commits."""
-    if storage is not None and storage.name == file.storage:
+async def load(db: AsyncSession, file: File, *, settings: Settings, vault: CredentialVault) -> bytes:
+    """The file's bytes. Closes `db`: the connection goes back before a slow read from the network,
+    and before the bytes are sent or worked on."""
+    storage = None
+    if file.storage != DATABASE:  # only then: a broken bucket mustn't hide built-in files
+        row = await storage_service.find(db, file.org_id)
+        storage = await storage_service.open_storage(row, file.org_id, settings, vault, db=db)
+        await db.close()
+    data = await read(db, storage, file, settings)
+    await db.close()
+    return data
+
+
+async def check_room(
+    db: AsyncSession,
+    storage: OrgStorage,
+    *,
+    org_id: uuid.UUID,
+    bot_id: uuid.UUID | None = None,
+    path: str | None = None,
+    size: int = 1,
+    settings: Settings,
+) -> None:
+    """Refuse, before its bytes are read, a file the built-in storage has no place for. `path`: the
+    file it would replace. Other storages say so when they're written to."""
+    if storage.name != DATABASE:
+        return
+    old = await find_by_path(db, org_id, bot_id, path.strip()) if path else None
+    replacing = old.storage_key if old and old.storage == DATABASE else None
+    try:
+        await storage_service.database_storage(db, org_id, settings).check_room(size, replacing=replacing)
+    except StorageError as error:
+        raise BadRequest(str(error)) from None
+
+
+async def delete(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> None:
+    """Remove it from the list, and from storage when it can be reached. The caller commits."""
+    if holder := _holder(db, storage, file, settings):
         try:
-            await storage.files.delete(file.storage_key)
+            await holder.delete(file.storage_key)
         except StorageError as error:
             raise BadRequest(str(error)) from None
     await db.delete(file)

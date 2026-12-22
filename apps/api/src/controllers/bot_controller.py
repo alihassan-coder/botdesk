@@ -142,6 +142,8 @@ async def delete_bot(
     # Its cloud computer's running time is recorded with it; the computer goes after the commit.
     computer_gone = await runs.computers.leaving(db, access.org.id, bot_id)
     await bot_service.delete_bot(db, await bot_service.get_bot(db, access.org.id, bot_id))
+    await db.flush()  # waits for an upload to it that isn't committed yet, then its rows go too
+    await file_service.remove_orphaned_bytes(db, access.org.id)
     await db.commit()
     await file_service.remove_bytes(db, files, access.org.id, settings=settings, vault=vault)
     await computer_gone()

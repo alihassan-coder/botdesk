@@ -38,7 +38,8 @@ import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-a
 import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toAwayReport, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
+import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toAwayReport, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
+import { formatBytes } from "@/lib/format";
 import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
@@ -2554,6 +2555,7 @@ const usageActions = {
 /** What you fill in to choose storage. An empty secret keeps the saved one (storage that is already S3, or already Cloudinary). */
 export type StorageInput =
   | { provider: "local" }
+  | { provider: "database" }
   | { provider: "s3"; s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey: string } }
   | { provider: "cloudinary"; cloudinary: { cloudName: string; apiKey: string; apiSecret: string } };
 
@@ -2627,9 +2629,11 @@ function saveMockFile(botId: string | undefined, file: File, path: string, keepB
 /** MOCK: "checks" the bucket like the API would, then switches to it (or back to Local). */
 function saveMockStorage(input: StorageInput): ActionResult {
   const current = state.storage.current;
-  if (input.provider === "local") {
-    if (current && !current.localAvailable) return { ok: false, error: "This server doesn't keep files itself." };
-    set((st) => ({ ...st, storage: { status: "ready", current: { provider: "local", localAvailable: current?.localAvailable ?? true } } }));
+  if (input.provider === "local" || input.provider === "database") {
+    // The server's own storage: Local, or built into its database where it has no disk.
+    const localAvailable = current?.localAvailable ?? true;
+    const provider = localAvailable ? "local" : "database";
+    set((st) => ({ ...st, storage: { status: "ready", current: { provider, localAvailable, ...(current?.builtIn ? { builtIn: current.builtIn } : {}) } } }));
     return { ok: true };
   }
   if (input.provider === "cloudinary") {
@@ -2655,6 +2659,16 @@ function saveMockStorage(input: StorageInput): ActionResult {
   return { ok: true };
 }
 
+/** Why the built-in storage would refuse this file, said before it's sent: a host in front of the API can drop a big upload without a reason. */
+async function tooBigForBuiltIn(file: File): Promise<string> {
+  if (file.size <= 1024 * 1024) return "";
+  if (!state.storage.current) await fileActions.loadStorage();
+  const { current } = state.storage;
+  const max = current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
+  if (!max || file.size <= max) return "";
+  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one, or an owner or admin can add your own storage in Settings → Computers.`;
+}
+
 const fileActions = {
   /** Where the org keeps files. The demo's is in its seed. */
   async loadStorage(): Promise<void> {
@@ -2671,7 +2685,7 @@ const fileActions = {
   async saveStorage(input: StorageInput): Promise<ActionResult> {
     if (isDemoMode()) return saveMockStorage(input);
     const orgId = state.org.id;
-    const body = input.provider === "local" ? input : input.provider === "cloudinary" ? {
+    const body = input.provider === "local" || input.provider === "database" ? input : input.provider === "cloudinary" ? {
       provider: input.provider,
       cloudinary: {
         cloudName: input.cloudinary.cloudName.trim(), apiKey: input.cloudinary.apiKey.trim(),
@@ -2739,6 +2753,8 @@ const fileActions = {
       // The demo's lists are all there is, so one never opened yet starts here.
       if (!state.fileLists[folder]) setFileList(folder, { status: "ready", items: [] });
     } else {
+      const tooBig = await tooBigForBuiltIn(file);
+      if (tooBig) return { ok: false, error: tooBig };
       const orgId = state.org.id;
       try {
         const uploaded = await fileApi.upload(orgId, file, botId, path, keepBoth);

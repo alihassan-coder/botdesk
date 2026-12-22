@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { flushSync } from "react-dom";
-import { Cloud, HardDrive } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Cloud, Database, HardDrive } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TimeAgo } from "@/components/time-ago";
 import { actions, useAuthStatus, useCurrentUser, useFileStorage, useOrg } from "@/data/store";
 import type { FileStorage } from "@/data/types";
+import { formatBytes } from "@/lib/format";
 import { maskedKey } from "@/lib/models";
 import { describeBucket } from "@/lib/storage";
 import { StorageForm } from "./storage-form";
 
 /**
- * Settings → Computers' Storage: where the organization's files are kept now (Local, an
+ * Settings → Computers' Storage: where the organization's files are kept now (Built in, Local, an
  * S3-compatible bucket, or Cloudinary), and (owners and admins) Change, which opens the form
  * below it. Members see the same, read-only.
  */
@@ -46,18 +46,28 @@ export function StorageCard() {
     );
   }
 
+  const Icon = { local: HardDrive, database: Database, s3: Cloud, cloudinary: Cloud }[load.current.provider];
+  const { provider, builtIn } = load.current;
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-3 rounded-2xl border p-4">
+      <div className="flex flex-wrap items-start gap-3 rounded-2xl border p-4">
         <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted text-muted-foreground">
-          {load.current.provider === "local" ? <HardDrive className="size-4.5" aria-hidden /> : <Cloud className="size-4.5" aria-hidden />}
+          <Icon className="size-4.5" aria-hidden />
         </span>
-        <Current storage={load.current} canManage={canManage} />
+        <Current storage={load.current} />
         {canManage && !changing && (
-          <Button ref={changeButton} size="sm" variant="outline" onClick={() => setChanging(true)}>Change</Button>
+          <Button ref={changeButton} size="sm" variant="outline" onClick={() => setChanging(true)}>
+            {provider === "database" ? "Use your own storage" : "Change"}
+          </Button>
         )}
       </div>
       {changing && <StorageForm current={load.current} onDone={close} />}
+      {provider !== "database" && builtIn && builtIn.usedBytes > 0 && (
+        <p className="text-sm text-pretty text-muted-foreground">
+          {size(builtIn.usedBytes)} of earlier files are still kept in BotDesk. They open as before; delete them to free that space.
+        </p>
+      )}
       <p className="text-sm text-muted-foreground">
         Each bot gets a folder named after it inside <Path>botdesk/</Path>, plus <Path>_shared</Path> for files every bot can read.{" "}
         <Link href="/files" className="font-medium text-brand hover:underline">Browse files</Link>
@@ -67,7 +77,20 @@ export function StorageCard() {
   );
 }
 
-function Current({ storage, canManage }: { storage: FileStorage; canManage: boolean }) {
+function Current({ storage }: { storage: FileStorage }) {
+  if (storage.provider === "database" && storage.builtIn) {
+    const { usedBytes, quotaBytes, fileMaxBytes } = storage.builtIn;
+    return (
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">
+          Built in <span className="font-normal text-muted-foreground">· {size(usedBytes)} of {size(quotaBytes)} used</span>
+        </p>
+        <p className="text-sm text-pretty text-muted-foreground">
+          Nothing to set up. Files up to {size(fileMaxBytes)} each, kept in BotDesk&apos;s database.
+        </p>
+      </div>
+    );
+  }
   if (storage.provider === "cloudinary" && storage.cloudinary) {
     return (
       <div className="min-w-0 flex-1">
@@ -93,17 +116,14 @@ function Current({ storage, canManage }: { storage: FileStorage; canManage: bool
   }
   return (
     <div className="min-w-0 flex-1">
-      <p className="flex flex-wrap items-center gap-2 font-medium">
-        Local {!storage.localAvailable && <Badge variant="destructive">Off on this server</Badge>}
-      </p>
-      <p className="text-sm text-pretty text-muted-foreground">
-        {storage.localAvailable
-          ? "On this BotDesk server."
-          : `This server doesn't keep files itself, so bots can't save any yet. ${canManage ? "Choose" : "An owner or admin can choose"} an S3-compatible bucket.`}
-      </p>
+      <p className="font-medium">Local</p>
+      <p className="text-sm text-pretty text-muted-foreground">On this BotDesk server.</p>
     </div>
   );
 }
+
+/** "100 MB", not "100.0 MB". */
+const size = (bytes: number) => formatBytes(bytes).replace(".0 ", " ");
 
 function Path({ children }: { children: React.ReactNode }) {
   return <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{children}</code>;

@@ -235,4 +235,41 @@ describe("ComputersSettings on the API", () => {
     expect(cloud().queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
     expect(cloud().getByText("Only owners and admins can change the cloud computer key.")).toBeInTheDocument();
   });
+
+  it("shows the built-in storage's use on a server without a disk, and offers your own", async () => {
+    api.routes["GET /api/v1/orgs/o1/storage"] = {
+      status: 200,
+      body: { provider: "database", s3: null, cloudinary: null, builtIn: { usedBytes: 12 * 1024 * 1024, quotaBytes: 100 * 1024 * 1024, fileMaxBytes: 10 * 1024 * 1024 }, localAvailable: false, checkedAt: null },
+    };
+    await signInOnApi();
+    const { user } = renderUI(<ComputersSettings />);
+    expect(await storage().findByText("· 12 MB of 100 MB used")).toBeInTheDocument();
+    expect(storage().getByText(/Files up to 10 MB each/)).toBeInTheDocument();
+
+    await user.click(storage().getByRole("button", { name: "Use your own storage" }));
+    expect(storage().getByRole("radio", { name: /S3-compatible/ })).toBeChecked();
+    expect(storage().getByRole("radio", { name: /Built in/ })).toBeEnabled();
+    expect(storage().getByText(/Files saved so far stay in BotDesk: they still open/)).toBeInTheDocument();
+  });
+
+  it("after moving to your own storage, says the earlier files are still in BotDesk", async () => {
+    api.routes["GET /api/v1/orgs/o1/storage"] = {
+      status: 200,
+      body: { provider: "cloudinary", s3: null, cloudinary: { cloudName: "acme", apiKeyHint: "9012" }, builtIn: { usedBytes: 2048, quotaBytes: 100 * 1024 * 1024, fileMaxBytes: 10 * 1024 * 1024 }, localAvailable: false, checkedAt: null },
+    };
+    await signInOnApi();
+    renderUI(<ComputersSettings />);
+    expect(await storage().findByText(/2 KB of earlier files are still kept in BotDesk\. They open as before/)).toBeInTheDocument();
+  });
+
+  it("says a file is too big for the built-in storage before sending it", async () => {
+    api.routes["GET /api/v1/orgs/o1/storage"] = {
+      status: 200,
+      body: { provider: "database", s3: null, cloudinary: null, builtIn: { usedBytes: 0, quotaBytes: 100 * 1024 * 1024, fileMaxBytes: 4 * 1024 * 1024 }, localAvailable: false, checkedAt: null },
+    };
+    await signInOnApi();
+    const result = await actions.uploadFile(undefined, new File([new Uint8Array(5 * 1024 * 1024)], "big.zip"));
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("That file is 5.0 MB, and files here can be up to 4.0 MB.") });
+    expect(api.sent.map((s) => s.key)).not.toContain("POST /api/v1/orgs/o1/files");
+  });
 });

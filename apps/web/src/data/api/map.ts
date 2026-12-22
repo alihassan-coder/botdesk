@@ -171,10 +171,10 @@ export function toModel({ id, provider, name, contextWindow, pricing }: ApiModel
 
 /* ---------- Files and storage ---------- */
 
-export function toFileStorage({ provider, s3, cloudinary, localAvailable, checkedAt }: ApiStorage): FileStorage {
+export function toFileStorage({ provider, s3, cloudinary, builtIn, localAvailable, checkedAt }: ApiStorage): FileStorage {
   return {
     provider, localAvailable,
-    ...(s3 ? { s3 } : {}), ...(cloudinary ? { cloudinary } : {}), ...(checkedAt ? { checkedAt: asUtc(checkedAt) } : {}),
+    ...(s3 ? { s3 } : {}), ...(cloudinary ? { cloudinary } : {}), ...(builtIn ? { builtIn } : {}), ...(checkedAt ? { checkedAt: asUtc(checkedAt) } : {}),
   };
 }
 

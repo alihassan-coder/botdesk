@@ -8,7 +8,7 @@ from pydantic import Field, field_validator
 
 from src.schemas.common import ApiModel
 
-StorageProviderId = Literal["local", "s3", "cloudinary"]
+StorageProviderId = Literal["local", "database", "s3", "cloudinary"]
 
 
 class S3In(ApiModel):
@@ -66,10 +66,19 @@ class CloudinaryOut(ApiModel):
     api_key_hint: str  # the API key's last 4 characters
 
 
+class BuiltInOut(ApiModel):
+    """The organization's share of the storage in BotDesk's database (ADR 0039)."""
+
+    used_bytes: int
+    quota_bytes: int
+    file_max_bytes: int
+
+
 class StorageOut(ApiModel):
     provider: StorageProviderId
     s3: S3Out | None
     cloudinary: CloudinaryOut | None = None
+    built_in: BuiltInOut | None = None
     # Whether this server lets organizations keep files on its own disk (LOCAL_FILES).
     local_available: bool
     checked_at: datetime | None

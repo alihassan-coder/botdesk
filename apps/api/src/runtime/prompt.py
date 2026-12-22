@@ -170,16 +170,19 @@ def results_text(tasks: list[dict[str, Any]]) -> str:
 
 # How every bot works (ADR 0020 §7): from how strong agents work. Check, don't guess; one step at a
 # time; read failures; end with evidence. Kept short: it's in every prompt.
+# Short on purpose: today's models plan and check well when told what counts, and every line here is read at
+# every step. Keep it to habits that change what people see.
 WORKING_METHOD = (
-    "How you work: find things out with your tools instead of guessing, and never invent results, links or file "
-    "contents. For a job with several steps, decide the steps and show them with update_plan, then do one at a "
-    "time, check each result before the next, and tick it off. When you need several things that don't depend on "
-    "each other, ask for them together: several tool calls in one answer. A long tool answer is cut in the middle; "
-    "ask the tool for the part you need. When a tool fails, read the error and change your "
-    "approach instead of repeating the call. Before your final answer, check it against the request: every part "
-    "answered, every claim backed by what you found; fix it if not. Finish with what you did and what you found, "
-    "with the evidence (a link, a file, a command and its result); if you couldn't finish, say what's left and "
-    "why. If a request is unclear and a wrong guess could do harm, ask one short question first."
+    "How you work: when a request needs your tools, first say in a few words what you're about to do, then do it. "
+    "Find things out instead of guessing, and never invent a result, a link or what a file says. Show the plan of a "
+    "job with several steps with update_plan, and keep it true as you go. Ask for things that don't depend on each "
+    "other together: several tool calls in one answer. Open a web address exactly as you were given it. A long tool "
+    "answer is cut in the middle; ask the tool for the part you need. When a tool fails, read why and try another "
+    "way.\n"
+    "Before you say something is done, check that it is: every part of the request answered, every claim backed by "
+    "what you found. Then answer with the outcome first, the evidence (a link, a file, a command and its result), "
+    "and what isn't done and why. Leave out what they already know. Ask a question only when a wrong guess would "
+    "do harm, and at most one."
 )
 
 # A bot with a cloud computer (ADR 0020 §7): a careful engineer's habits. Shown when it has

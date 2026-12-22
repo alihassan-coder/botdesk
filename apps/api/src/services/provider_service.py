@@ -36,6 +36,7 @@ from src.model_providers import (
     keys_not_lent,
     spec_for,
 )
+from src.model_providers.web_search import WEB_SEARCHERS
 from src.models import ProviderCredential
 from src.models.desktop import is_local_agent_model, parse_local_agent_model
 from src.schemas.provider import ProviderKeyIn, ProviderOut
@@ -156,6 +157,7 @@ def view_of(credential: ProviderCredential) -> ProviderOut:
         last_verified_at=credential.last_verified_at,
         base_url=credential.base_url,
         keys_page=spec.keys_page or None,
+        searches_web=kind in WEB_SEARCHERS,
     )
 
 
@@ -177,6 +179,7 @@ def provider_views(credentials: Sequence[ProviderCredential], settings: Settings
                     connected=from_env,
                     source="env" if from_env else None,
                     keys_page=spec.keys_page or None,
+                    searches_web=kind in WEB_SEARCHERS,
                 )
             )
     views.extend(view_of(credential) for credential in credentials if credential.provider == "custom")
@@ -190,7 +193,13 @@ def member_views(credentials: Sequence[ProviderCredential]) -> list[ProviderOut]
         view_of(saved[kind])
         if kind in saved
         else ProviderOut(
-            id=kind, kind=spec.kind, name=spec.name, hint=spec.hint, connected=False, keys_page=spec.keys_page or None
+            id=kind,
+            kind=spec.kind,
+            name=spec.name,
+            hint=spec.hint,
+            connected=False,
+            keys_page=spec.keys_page or None,
+            searches_web=kind in WEB_SEARCHERS,
         )
         for kind, spec in BUILT_IN.items()
     ]

@@ -28,6 +28,7 @@ from src.plugins.computer import home_path
 from src.services import file_service, storage_service
 from src.services.computer_service import GONE_NOW, NOT_FOUND_NOW, Computers, Ready
 from src.services.credential_vault import CredentialVault
+from src.services.picture_service import PICTURE
 
 OUTPUT_PART = 8 * 1024  # bytes of a command's output kept from its start, and from its end
 LOG_PART = 16 * 1024
@@ -153,7 +154,7 @@ class ComputerTools:
 
         picture, note = await self._on_computer(ctx, work)
         path = f"screenshots/computer-{datetime.now(UTC):%Y-%m-%d-%H%M%S}.png"
-        saved = await self._save(ctx, path, picture, "image/png")
+        saved = await self._save(ctx, path, picture, "image/png", show=True)
         return {**saved, "computer": note} if note else saved
 
     async def upload(self, ctx: ToolContext, *, path: str, shared: bool, to: str) -> ToolResult:
@@ -269,7 +270,9 @@ class ComputerTools:
             except AppError as error:
                 raise NotDone(error.message) from None
 
-    async def _save(self, ctx: ToolContext, path: str, data: bytes, content_type: str | None) -> ToolResult:
+    async def _save(
+        self, ctx: ToolContext, path: str, data: bytes, content_type: str | None, *, show: bool = False
+    ) -> ToolResult:
         """Into the bot's own Files, by the same rules as everything saved there."""
         async with self._sessionmaker() as db:
             bot = await self._bot(db, ctx)
@@ -290,7 +293,9 @@ class ComputerTools:
             except AppError as error:
                 raise NotDone(error.message) from None
             await db.commit()
-            return {"saved": file.storage_key, "path": file.path, "type": file.content_type, "size": file.size_bytes}
+            shown = {PICTURE: str(file.id)} if show else {}
+            entry = {"path": file.path, "type": file.content_type, "size": file.size_bytes}
+            return {"saved": file.storage_key, **entry, **shown}
 
     async def _bot(self, db: AsyncSession, ctx: ToolContext) -> Bot:
         bot = await db.get(Bot, ctx.bot_id)

@@ -16,6 +16,7 @@ from src.models import Bot, File
 from src.plugins.files import READ_CHARS
 from src.services import document_text, file_service, storage_service
 from src.services.credential_vault import CredentialVault
+from src.services.picture_service import PICTURE, is_picture
 from src.services.storage_service import DATABASE, OrgStorage
 
 MAX_LISTED = 200
@@ -51,6 +52,9 @@ class FileTools:
             bot = await self._bot(db, ctx)
             file = await self._find(db, ctx.org_id, bot, path, shared)
             entry = _entry(file)
+            if is_picture(file.content_type):
+                note = "A picture: a model that sees pictures is shown it next."
+                return {**entry, PICTURE: str(file.id), "note": note}
             if not document_text.is_readable(file.content_type):
                 return {**entry, "note": "This isn't a text file or a PDF, so its content can't be shown as text."}
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))

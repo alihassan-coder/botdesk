@@ -496,6 +496,24 @@ def refused_tool_call(error: BaseException) -> str | None:
     return None
 
 
+# How providers say that a request's picture is what they won't take ("No endpoints found that support
+# image input", "unknown variant `image_url`", "At most 0 image(s) may be provided").
+_ABOUT_PICTURES = re.compile(r"\bimages?\b|image_url|\bvision\b|multimodal", re.IGNORECASE)
+
+
+def refused_pictures(error: BaseException) -> bool:
+    """Whether the provider refused the request (400, 404, 415, 422; 500 from Ollama) for a picture in it:
+    its model reads only text, or can't read this one. Follows `__cause__`/`__context__`."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if getattr(current, "status_code", None) in (400, 404, 415, 422, 500) and _ABOUT_PICTURES.search(str(current)):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def request_too_big(error: BaseException) -> bool:
     """Whether the provider refused the request for its size: longer than the model reads (LangChain's
         adapters raise `ContextOverflowError`; other providers say so in words) or bigger than it takes at

@@ -20,6 +20,7 @@ from src.runtime.memory import MemoryService
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import ToolAccessProvider
 from src.services.mcp_server_service import McpRuntime
+from src.services.picture_service import Pictures
 from src.services.tool_execution_service import RunRef
 
 
@@ -57,6 +58,8 @@ class RunDeps:
     mcp: McpRuntime | None = None
     # `Run.has_read`: its task may carry what a local agent read on its member's computer (ADR 0042).
     has_read: bool = False
+    # Reads the pictures a model call shows (ADR 0018). None: models are told about them only.
+    pictures: Pictures | None = None
 
     @property
     def run_ref(self) -> RunRef:

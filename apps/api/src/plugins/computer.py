@@ -303,7 +303,10 @@ def manifest(access: ComputerAccess | None = None) -> PluginManifest:
             ToolSpec(
                 name="screenshot",
                 title="Save a screenshot",
-                description="Save a picture of your computer's screen to your Files (screenshots/).",
+                description=(
+                    "Look at your computer's screen: its picture is saved to your Files (screenshots/) and, if "
+                    "your model sees pictures, shown to you."
+                ),
                 args_model=NoArgs,
                 risk="read",
                 handler=screenshot,

@@ -19,6 +19,7 @@ from src.core.errors import AppError
 from src.models import Bot
 from src.services import browser_service, file_service, storage_service
 from src.services.credential_vault import CredentialVault
+from src.services.picture_service import PICTURE
 
 NO_BROWSER = "There's no browser for bots here yet. An owner or admin can choose one in Settings → Computers."
 SIGN_IN_NEEDED = (
@@ -92,7 +93,7 @@ class BrowserTools:
     async def screenshot(self, ctx: ToolContext, *, path: str) -> ToolResult:
         picture = await self._local().screenshot(_key(ctx))
         path = path.strip() or f"screenshots/{datetime.now(UTC):%Y-%m-%d-%H%M%S}.png"
-        return await self._save(ctx, path, picture, "image/png")
+        return await self._save(ctx, path, picture, "image/png", show=True)
 
     async def download(self, ctx: ToolContext, *, ref: int, path: str) -> ToolResult:
         max_bytes = await self._largest_download(ctx)
@@ -114,7 +115,9 @@ class BrowserTools:
             limit = min(limit, self._settings.database_file_max_mb)
         return limit * 1024 * 1024
 
-    async def _save(self, ctx: ToolContext, path: str, data: bytes, content_type: str | None) -> ToolResult:
+    async def _save(
+        self, ctx: ToolContext, path: str, data: bytes, content_type: str | None, *, show: bool = False
+    ) -> ToolResult:
         """Into the bot's own files, by the same rules as everything saved there."""
         async with self._sessionmaker() as db:
             bot = await db.get(Bot, ctx.bot_id)
@@ -137,7 +140,9 @@ class BrowserTools:
             except AppError as error:
                 raise NotDone(error.message) from None
             await db.commit()
-            return {"saved": file.storage_key, "path": file.path, "type": file.content_type, "size": file.size_bytes}
+            shown = {PICTURE: str(file.id)} if show else {}
+            entry = {"path": file.path, "type": file.content_type, "size": file.size_bytes}
+            return {"saved": file.storage_key, **entry, **shown}
 
     def _local(self) -> Browsers:
         if self._browsers is None:

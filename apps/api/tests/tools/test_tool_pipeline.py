@@ -594,8 +594,8 @@ async def test_outside_text_cant_close_its_untrusted_label_early(world: World) -
         handler=run,
         untrusted_output=True,
     )
-    world.registry.register(PluginManifest(id="web", name="Web", version="1", description="test", tools=(spec,)))
-    recorded = await world.record("web.page", {}, level="autonomous")
+    world.registry.register(PluginManifest(id="pages", name="Pages", version="1", description="test", tools=(spec,)))
+    recorded = await world.record("pages.page", {}, level="autonomous")
 
     outcome = await tool_pipeline.execute(world.execute_deps(), recorded.execution.id)
 
@@ -731,8 +731,8 @@ def web_plugin(calls: Calls, *, idempotent: bool = False) -> PluginManifest:
         )
 
     return PluginManifest(
-        id="web",
-        name="Web",
+        id="post",
+        name="Post",
         version="1",
         description="test",
         tools=(spec("send", send), spec("checked_send", checked_send), spec("odd_send", odd_send)),
@@ -751,10 +751,10 @@ def fails(error: type[httpx.TransportError]) -> Service:
     return service
 
 
-async def _web_call(world: World, service: Service, *, tool: str = "web.send", text: str = "hi") -> Any:
+async def _web_call(world: World, service: Service, *, tool: str = "post.send", text: str = "hi") -> Any:
     """Record a call of a `web_plugin` tool (autonomous: it runs without asking), with `service`
     answering its requests. Returns the record and the deps to run it with."""
-    if world.registry.plugin("web") is None:
+    if world.registry.plugin("post") is None:
         world.registry.register(web_plugin(world.calls))
     world.runs.tool_access.transport = httpx.MockTransport(service)
     recorded = await world.record(tool, {"text": text}, level="autonomous")
@@ -826,7 +826,7 @@ async def test_a_send_that_certainly_did_not_go_fails_and_the_model_may_try_agai
 
 async def test_a_tool_that_stops_after_only_reading_fails_even_when_the_read_failed(world: World) -> None:
     for service in (answers(200), answers(503), fails(httpx.ReadError)):
-        recorded, deps = await _web_call(world, service, tool="web.checked_send")
+        recorded, deps = await _web_call(world, service, tool="post.checked_send")
         outcome = await tool_pipeline.execute(deps, recorded.execution.id)
         assert outcome.text.startswith("The tool failed: ")
         assert (await _row(world, recorded.execution.id)).status == "failed"
@@ -894,12 +894,12 @@ async def test_a_send_that_returns_something_unusable_may_have_gone(world: World
     assert (await _row(world, recorded.execution.id)).status == "started"
 
     # Through ctx.http BotDesk can tell: after a POST it may have gone, after only a GET it didn't.
-    sent, deps = await _web_call(world, answers(200), tool="web.odd_send", text="send")
+    sent, deps = await _web_call(world, answers(200), tool="post.odd_send", text="send")
     with pytest.raises(NeedsAttention, match="returned a list"):
         await tool_pipeline.execute(deps, sent.execution.id)
-    looked, deps = await _web_call(world, answers(200), tool="web.odd_send", text="look")
+    looked, deps = await _web_call(world, answers(200), tool="post.odd_send", text="look")
     outcome = await tool_pipeline.execute(deps, looked.execution.id)
-    assert outcome.text.startswith("The tool failed: web.odd_send returned a list")
+    assert outcome.text.startswith("The tool failed: post.odd_send returned a list")
 
 
 async def test_a_send_stopped_midway_says_it_may_have_been_done_and_is_never_run_again(world: World) -> None:

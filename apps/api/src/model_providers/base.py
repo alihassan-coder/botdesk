@@ -155,10 +155,16 @@ async def get_json(
 
 
 async def post_json(
-    http: httpx.AsyncClient, url: str, body: dict[str, Any], *, api_key: str, headers: dict[str, str] | None = None
+    http: httpx.AsyncClient,
+    url: str,
+    body: dict[str, Any],
+    *,
+    api_key: str,
+    headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout = HELLO_TIMEOUT,  # noqa: ASYNC109 - httpx's own, for each part of the request
 ) -> Any:
-    """POST to a provider and read its JSON, with `get_json`'s errors."""
-    request = http.build_request("POST", url, headers=headers, json=body, timeout=HELLO_TIMEOUT)
+    """POST JSON to a provider and read its JSON answer, failing the same way as `get_json`."""
+    request = http.build_request("POST", url, headers=headers, json=body, timeout=timeout)
     return await _answer_to(http, request, api_key)
 
 

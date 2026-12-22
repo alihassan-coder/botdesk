@@ -169,7 +169,8 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] A memory key per organization, OpenAI or Gemini, used only for bots' memory (API; Settings → Memory card)
 - [x] Chat history: bots read a running summary of older messages; delete messages older than 30–365 days (API, [ADR 0019](adr/0019-chat-history-summaries-and-retention.md); Settings → Organization)
 - [x] Cloud computers for bots on Orgo, with the organization's own key: Browser or Cloud per bot, `computer.*` tools (read-only `inspect`; `run` with approval), apps and preview links, watch and take over, idle stop and usage (API; [ADR 0020](adr/0020-cloud-computers-for-bots.md); by hand: [testing/computers.md](testing/computers.md))
-- [ ] Bots see images ([ADR 0018](adr/0018-bots-see-images.md), proposed)
+- [x] Every bot searches the web with the AI key it already has, and reads pages and PDFs without a browser ([ADR 0038](adr/0038-bots-search-and-read-the-web.md))
+- [x] Bots see images: pictures attached in chat, in their files, and their screenshots ([ADR 0018](adr/0018-bots-see-images.md))
 - [ ] A browser in the Docker image (or Docker users pick a cloud browser)
 - [ ] The full bot computer (a whole desktop) and routine recording
 - [x] LangSmith: trace bots' runs (model calls, tools, approvals) in LangSmith ([ADR 0023](adr/0023-langsmith-tracing.md))

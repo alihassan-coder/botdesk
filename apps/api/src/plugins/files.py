@@ -103,8 +103,9 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 title="Read a file",
                 description=(
                     "Read a file from your folder or the shared folder. Text files (txt, md, csv, json, html…) and "
-                    f"PDFs come back as text, {READ_CHARS:,} characters at a time; for images, videos and other "
-                    "files you get their type and size."
+                    f"PDFs come back as text, {READ_CHARS:,} characters at a time; a picture (png, "
+                    "jpg, webp, gif) is shown to you, if your model sees pictures; for videos and other files you "
+                    "get their type and size."
                 ),
                 args_model=ReadArgs,
                 risk="read",

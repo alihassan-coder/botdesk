@@ -31,12 +31,14 @@ from src.runtime.chat_model import (
     output_cap,
     provider_name,
     provider_unavailable,
+    refused_pictures,
     refused_tool_call,
     request_too_big,
 )
 from src.runtime.compaction import compact
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import BudgetReached, ModelCallFailed
+from src.runtime.graph.pictures import PICTURE_CHARS, Picture, can_see, shown_to, with_pictures
 from src.runtime.plans import UPDATE_PLAN_SPEC
 from src.runtime.skills import READ_SKILL_SPEC
 from src.runtime.token_batcher import BackgroundSender, TokenBatcher
@@ -60,6 +62,8 @@ class ModelCall:
     separator: str  # before the reply's first piece: this step's text follows an earlier step's
     remaining_usd: float | None
     prompt_chars: int
+    pictures: tuple[Picture, ...] = ()  # shown next to the messages they belong to (`pictures.py`)
+    pictures_refused: bool = False  # the model wouldn't take them: it's told so instead
 
 
 # A tool call its provider refused (its name or arguments didn't fit the tool): the model is told why
@@ -73,10 +77,11 @@ REFUSED_TOOL_CALL_NOTE = (
 
 
 async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
-    """One model's answer (see `_ask_model`), with two ways to get past a refusal before any of the
+    """One model's answer (see `_ask_model`), with three ways to get past a refusal before any of the
     reply reached the chat; whatever they change goes with this call only, never into the chat or
     the run's turns. Raises `ModelCallFailed`.
 
+    - Pictures it doesn't take (only some models say so before): asked again with a line in their place.
     - Too big (longer than the model reads, or than a free tier takes at once): sent once more with
       what the run read cut short (`compact(tight=True)`).
     - A tool call the provider refused (Groq checks every call against the tool's schema): the model
@@ -86,7 +91,12 @@ async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelP
         try:
             return await _ask_model(deps, asked, model_id, price)
         except ModelCallFailed as failed:
-            if failed.too_big and not shrunk:
+            if failed.no_pictures:
+                logger.info("Run %s: %s doesn't take pictures; asking again without", deps.run_id, model_id)
+                if deps.pictures is not None and can_see(model_id) is None:
+                    deps.pictures.refused_by.add((deps.org_id, model_id))
+                call, asked = replace(call, pictures_refused=True), replace(asked, pictures_refused=True)
+            elif failed.too_big and not shrunk:
                 shrunk = True
                 logger.info("Run %s: too big for %s; sending what it read cut short", deps.run_id, model_id)
                 call, asked = _shrunk(call), _shrunk(asked)
@@ -105,7 +115,9 @@ async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelP
 
 def _shrunk(call: ModelCall) -> ModelCall:
     messages = compact(call.messages, tight=True)
-    return replace(call, messages=messages, prompt_chars=sum(len(str(message.content)) for message in messages))
+    pictures = call.pictures[-1:]  # the newest
+    chars = sum(len(str(message.content)) for message in messages) + PICTURE_CHARS * len(pictures)
+    return replace(call, messages=messages, pictures=pictures, prompt_chars=chars)
 
 
 async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelPrice) -> AIMessage:
@@ -121,17 +133,24 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
         chat_model, call.tools, with_find_tools=call.with_find_tools, with_read_skill=call.with_read_skill
     )
     model = cap_output(with_tools, chat_model, cap)
+    messages, seen = call.messages, False
+    if call.pictures and not isinstance(chat_model, StandInModel):
+        seen = shown_to(deps, model_id) and not call.pictures_refused
+        messages = await with_pictures(deps, messages, call.pictures, seen=seen)
     streamed = Streamed()
     try:
         return await _stream_reply(
             deps,
             model,
-            call.messages,
+            messages,
             call.message_id,
             streamed,
             separator=call.separator,
             who=provider_name(price.provider),
         )
+    except ModelCallFailed as failed:
+        failed.no_pictures = seen and streamed.output_chars == 0 and refused_pictures(failed)
+        raise
     finally:
         tokens = usage_of(streamed, call.prompt_chars)
         if tokens and not isinstance(chat_model, StandInModel):  # the stand-in costs nothing

@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import Connection
 from src.plugins.registry import RegisteredTool, ToolRegistry
+from src.plugins.web import BRAVE_SEARCH, WEB_SEARCH
 from src.runtime.approval_rules import RuleRow
 from src.services import approval_rule_service, binding_service, mcp_server_service
 from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
@@ -113,7 +114,10 @@ class Toolset:
         return tool if tool is not None and tool.name in self._tools else None
 
     def tools(self) -> list[RegisteredTool]:
-        return list(self._tools.values())
+        """What the model is offered. One way to search: `web.search` goes through the same Brave Search
+        connection itself (ADR 0038), so the plugin's own search is only offered without it."""
+        one_search = WEB_SEARCH in self._tools
+        return [tool for name, tool in self._tools.items() if not (one_search and name == BRAVE_SEARCH)]
 
     def plugin(self, plugin_id: str) -> PluginManifest | None:
         """A plugin of these tools, for its name and description (on-demand tools, ADR 0024)."""

@@ -35,17 +35,17 @@ import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
 import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
+import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toAwayReport, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
 import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, AwayReport, DailyEmail, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
@@ -103,6 +103,12 @@ export const isDemoMode = () => isDemo(state);
 const NO_TRACING: Tracing = { region: "us", project: "botdesk", enabled: false, hideContents: false };
 const VOICE_NEEDS_AN_ACCOUNT = "Voice works with an account: it uses your organization's OpenAI or Groq key.";
 
+/** The away report as last loaded: a failed refresh keeps the one in front of you. */
+export interface AwayLoad {
+  status: "loading" | "ready" | "error";
+  report?: AwayReport;
+}
+
 interface State {
   /** The current organization: everything below belongs to it. */
   org: typeof mock.org;
@@ -135,6 +141,10 @@ interface State {
   approvalHistory: Record<string, ApprovalHistory>;
   /** Each bot's approval rules ("Always allow", ADR 0026), by bot id, once asked for. */
   approvalRules: Record<string, ApprovalRuleList>;
+  /** "While you were away" on Home: what your bots did since you were last here. */
+  away: AwayLoad;
+  /** The same report as a daily email. Null until loaded. */
+  dailyEmail: DailyEmail | null;
   connectors: typeof mock.connectors;
   /** API only: the plugins the server loaded (Connect apps). The demo has none. */
   plugins: PluginList;
@@ -225,6 +235,9 @@ function seed(): State {
     approvals: mock.approvals,
     approvalHistory: {},
     approvalRules: {},
+    away: { status: "ready", report: mock.awayReport },
+    // MOCK: nothing sends email without a server.
+    dailyEmail: { available: false, minute: null },
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
     connections: mock.connections,
@@ -287,6 +300,8 @@ function apiSeed(): State {
     approvals: [],
     approvalHistory: {},
     approvalRules: {},
+    away: { status: "loading" },
+    dailyEmail: null,
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -492,6 +507,8 @@ function enterOrg(org: Membership) {
     models: [],
     modelProviders: [],
     myKeys: null,
+    away: { status: "loading" },
+    dailyEmail: null,
     modelProblems: [],
     modelsLoading: true,
     routines: [],
@@ -1746,6 +1763,93 @@ const approvalActions = {
     return { ok: true };
   },
 };
+
+/* ---------- While you were away ----------
+ * Home's report of what your bots did since you were last here. The API works it out from the
+ * records of their runs; this only shows it, and says when you've seen it.
+ */
+const awayActions = {
+  /** Load the report. Asked for again when you come back to the tab; `force` after something it lists changed. */
+  loadAway({ force = false }: { force?: boolean } = {}): Promise<void> {
+    if (isDemoMode() || state.authStatus !== "signed-in" || !state.org.id) return Promise.resolve();
+    const orgId = state.org.id;
+    if (force) forgetLoad(`away:${orgId}`);
+    return loadOnce(`away:${orgId}`, 30_000, async () => {
+      const loaded = await awayApi.report(orgId).catch(() => null);
+      if (state.org.id !== orgId) return;
+      if (!loaded) return set((st) => ({ ...st, away: { ...st.away, status: "error" } }));
+      putApprovals(orgId, loaded.approvals.map(toApproval));
+      set((st) => ({ ...st, away: { status: "ready", report: toAwayReport(loaded) }, dailyEmail: loaded.dailyEmail }));
+    });
+  },
+
+  /**
+   * You've seen the report: the next one starts where this one was made. It stays for this visit (a
+   * reload shows it again), unless you put it away (`done`). A failure is only told when you did that:
+   * otherwise the report just shows again next time.
+   */
+  async markAwaySeen({ done = false }: { done?: boolean } = {}): Promise<ActionResult> {
+    const report = state.away.report;
+    if (!report) return { ok: true };
+    const orgId = state.org.id;
+    if (!isDemoMode()) {
+      try {
+        await awayApi.seen(orgId, report.until, done);
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    if (done) {
+      const counts = { done: 0, answered: 0, failed: 0 };
+      set((st) =>
+        st.org.id === orgId && st.away.report === report
+          ? { ...st, away: { ...st.away, report: { ...report, since: report.until, firstVisit: false, more: false, counts, done: [], failed: [] } } }
+          : st,
+      );
+      forgetLoad(`away:${orgId}`);
+    }
+    return { ok: true };
+  },
+
+  /** Whether this server can email you the report, and when it goes out. The demo sends nothing. */
+  async loadDailyEmail(): Promise<ActionResult> {
+    if (isDemoMode() || !state.org.id) return { ok: true };
+    const orgId = state.org.id;
+    try {
+      setDailyEmail(orgId, await awayApi.email(orgId));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Switch your daily email on (`minute` of the day in UTC) or off (null). */
+  async saveDailyEmail(minute: number | null): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: "The demo doesn't send email. Sign up to get yours." };
+    const orgId = state.org.id;
+    try {
+      setDailyEmail(orgId, await awayApi.setEmail(orgId, minute));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** The link in the daily email: stops it, signed in or not. */
+  async stopDailyEmail(token: string): Promise<ActionResult> {
+    if (apiBaseUrl() === "") return { ok: false, error: "This link works once botdesk is connected to its API." };
+    try {
+      await awayApi.unsubscribe(token);
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+};
+
+function setDailyEmail(orgId: string, dailyEmail: DailyEmail) {
+  set((st) => (st.org.id === orgId ? { ...st, dailyEmail } : st));
+}
 
 /** Puts a bot's approval rules in place, unless you switched org meanwhile. */
 function setApprovalRules(orgId: string, botId: string, list: ApprovalRuleList) {
@@ -3467,6 +3571,7 @@ export const actions = {
   ...orgActions,
   ...chatActions,
   ...approvalActions,
+  ...awayActions,
   ...modelActions,
   ...usageActions,
   ...fileActions,
@@ -4534,6 +4639,11 @@ export const useWaitedOnBots = (run: ActiveRun) => {
     ),
   );
 };
+
+/** "While you were away" on Home (`actions.loadAway`). */
+export const useAway = () => useStore(useCallback((s: State) => s.away, []));
+/** Your daily email; null until the report or `actions.loadDailyEmail` brought it. */
+export const useDailyEmail = () => useStore(useCallback((s: State) => s.dailyEmail, []));
 
 export const usePendingApprovalCount = () => useStore(useCallback((s: State) => selectPendingApprovals(s).length, []));
 

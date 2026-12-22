@@ -6,7 +6,7 @@ test("home shows your team at a glance, and asking a bot opens its chat", async 
   await page.goto("/home");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Good (morning|afternoon|evening)|Hello/);
   await expect(page.getByRole("region", { name: "Your bots" })).toContainText("Chief");
-  await expect(page.getByRole("region", { name: "Waiting for you" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^While you were away: 4 done/ })).toBeVisible();
 
   const ask = page.getByRole("form", { name: "Ask your team" });
   await ask.getByRole("combobox", { name: "Who to ask" }).click();

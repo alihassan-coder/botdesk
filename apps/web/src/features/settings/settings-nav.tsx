@@ -1,13 +1,14 @@
 import { Suspense, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Brain, Building2, Gauge, HardDrive, KeyRound, Laptop, Palette, Shield, User, Users } from "lucide-react";
+import { Bell, Brain, Building2, Gauge, HardDrive, KeyRound, Laptop, Palette, Shield, User, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const SETTINGS_SECTIONS = [
   { href: "/settings/profile", label: "Profile", icon: User },
   { href: "/settings/organization", label: "Organization", icon: Building2 },
   { href: "/settings/appearance", label: "Appearance", icon: Palette },
+  { href: "/settings/notifications", label: "Notifications", icon: Bell },
   { href: "/settings/models", label: "Models & keys", icon: KeyRound },
   { href: "/settings/local-agents", label: "Local agents", icon: Laptop },
   { href: "/settings/computers", label: "Computers", icon: HardDrive },

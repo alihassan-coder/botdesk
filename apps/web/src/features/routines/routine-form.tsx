@@ -22,9 +22,10 @@ const noSubscribe = () => () => {};
 const useBrowserTimeZone = () =>
   useSyncExternalStore(noSubscribe, () => Intl.DateTimeFormat().resolvedOptions().timeZone, () => undefined);
 
-/** A new routine's starting bot and words, e.g. from `/routine check my inbox` in a chat. */
+/** A new routine's starting bot and words, e.g. from `/routine check my inbox` in a chat, or a finished job's "Make this a routine". */
 export interface RoutinePrefill {
   botId?: string;
+  name?: string;
   instructions?: string;
 }
 
@@ -37,7 +38,7 @@ export function RoutineForm({ routine, prefill }: { routine?: Routine; prefill?:
   const isDemo = useIsDemo();
   const bots = useBots();
   const browserZone = useBrowserTimeZone();
-  const [name, setName] = useState(routine?.name ?? "");
+  const [name, setName] = useState(routine?.name ?? prefill?.name ?? "");
   const [botId, setBotId] = useState(routine?.botId || prefill?.botId || bots[0]?.id || "");
   const [description, setDescription] = useState(routine?.description ?? prefill?.instructions ?? "");
   const [schedule, setSchedule] = useState<Schedule>(routine?.cron ? fromCron(routine.cron) : { kind: "weekdays", time: "09:00" });

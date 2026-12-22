@@ -44,6 +44,10 @@ export class FakeDesktopServer {
   failNext = 0;
   /** The next n batches of events fail with 503. */
   failEvents = 0;
+  /** The next n withdrawals fail with 503. */
+  failWithdraws = 0;
+  /** The person who asked has left the organization: no tools and no questions for them (409 with this sentence), but the turn goes on. */
+  leftOrganization: string | null = null;
   nextCalls = 0;
 
   private readonly queue: LocalTurn[] = [];
@@ -120,6 +124,10 @@ export class FakeDesktopServer {
       this.taken.push(turn.id);
       return json(200, turn);
     }
+    if (/\/withdraw$/.test(path) && this.failWithdraws > 0) {
+      this.failWithdraws--;
+      return json(503, { detail: "Busy" });
+    }
     const withdraw = path.match(/^\/desktop\/turns\/([^/]+)\/permissions\/([^/]+)\/withdraw$/);
     if (withdraw && request.method === "POST") {
       const [, turnId, requestId] = withdraw;
@@ -136,6 +144,7 @@ export class FakeDesktopServer {
     if (tools && this.tools) {
       const [, turnId, route] = tools;
       if (this.gone.has(turnId) || this.interrupted.has(turnId)) return json(409, { detail: "This turn isn't working any more." });
+      if (this.leftOrganization) return json(409, { detail: this.leftOrganization });
       if (route === "tools" && request.method === "GET") return json(200, this.tools);
       if (route === "tool-calls" && request.method === "POST") {
         const call = body as BotToolCall;

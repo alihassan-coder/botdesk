@@ -108,6 +108,13 @@ test.describe("an ACP turn", () => {
     expect(cannot).toMatchObject({ status: "failed", resumeFailed: true });
   });
 
+  test("an agent that can't load sessions says nothing about its session, so its turn is never parked", async () => {
+    const io = fakeIO();
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "2.0.18", env: fakeEnv(opencode, { FAKE_SCENARIO: "text", FAKE_ACP_LOAD: "no" }) }, io.io);
+    expect(result.status).toBe("succeeded");
+    expect(io.events.some((event) => event.type === "session")).toBe(false);
+  });
+
   test("an error from session/prompt fails the turn", async () => {
     const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "2.0.18", env: fakeEnv(opencode, { FAKE_SCENARIO: "fail" }) }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", error: "OpenCode: The model failed" });
@@ -191,7 +198,7 @@ test.describe("an ACP turn", () => {
     expect(received("session/new")[0]?.params?.mcpServers).toEqual([]);
     expect(JSON.parse(String(record.lines()[0].opencodeConfig))).toEqual({
       permission: { edit: "ask", bash: "ask", webfetch: "ask", execute: "deny", "botdesk_tools_*": "allow" },
-      mcp: { servers: { botdesk_tools: { type: "remote", url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/), oauth: false, codemode: false, timeout: { execution: 600_000 } } } },
+      mcp: { servers: { botdesk_tools: { type: "remote", url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/), oauth: false, codemode: false, timeout: { execution: 86_400_000 } } } },
     });
 
     const one = await toolTurn("opencode", "1.4.2");

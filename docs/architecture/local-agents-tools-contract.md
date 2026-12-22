@@ -125,13 +125,17 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 - **The same call keeps its `callId`.** Agents make a call again on a new connection and under a new request id, or because the model tries again. So the same tool with the same arguments is the same call for as long as the agent doesn't have its answer, also after a withdrawal. Once it has the answer, or side by side with the first, it's a new call.
 - **What the agent did comes first.** Before each question and each ask about a call, the app sends the events that wait. If they can't be sent, nothing is asked, so the server never judges a question without knowing what was read (ADR 0042).
 - **Quiet calls.** Every 15 s a waiting call gets an SSE comment, and a `notifications/progress` when the agent sent a progress token. Claude Code ends an MCP call after 5 minutes without an answer or progress, and comments don't count, so its permission questions had the same problem. Its idle limit is now off too. The local server never closes a quiet connection: Node does after 5 seconds, about when a model makes its first call, and a real OpenCode turn lost a call to that.
+- **Files named with `@`.** Claude Code puts a file that a prompt names with `@` in front of its model without a tool call, also in print mode, so chat text like `@.env` would be a read that BotDesk never hears of. The app sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`: Claude Code then opens it with a tool, like any other file. Before 2.1.299 there is no such switch, so there the app reports a `read` step at the start of the turn (ADR 0042).
+- **Someone who left the organization** (`409` with the turn still going on): when a heartbeat is accepted and the same ask is refused again at once, the agent gets the server's sentence and the turn goes on without that. At the start of a turn it runs without tools, and a `status` line says why. The turn is finished as usual.
+- **A server that can't be reached** for 20 tries: the agent hears that it isn't known whether the call was done, and the app withdraws the question or call as soon as it can, so its approval card closes.
+- **Known limit: OpenCode's commands can see the address of the bot's tools.** OpenCode 2 only takes these tools from its config, and `opencode acp` has no option for a config file: a file's path would have to be in its environment too (`OPENCODE_CONFIG`), and its shell tool gives a command its whole environment. So a program that OpenCode runs could call the bot's tools during that turn. It can't do more than the agent itself: BotDesk's server decides every call, risky ones ask a person, and the address dies with the turn. Claude Code gets a temp file, Codex its stdin.
 - **Tools that can't be loaded** (the server keeps failing for three tries): the turn runs without them and a `status` line says so.
 - **A plan for a server that answers `422`** becomes a `status` line with its current step, as before plans.
 
 | Agent | How it gets `botdesk_tools` | A call waits |
 |---|---|---|
-| Claude Code | The temp `--mcp-config` file, with `alwaysLoad` and `timeout` = `maxSeconds`; `--allowedTools mcp__botdesk_tools` | 4 min |
-| Codex | `config: {"mcp_servers.botdesk_tools": {url, default_tools_approval_mode: "approve", tool_timeout_sec: maxSeconds}}` on `thread/start` and `thread/resume` | 4 min |
+| Claude Code | The temp `--mcp-config` file, with `alwaysLoad` and `timeout` = a day; `--allowedTools mcp__botdesk_tools` | 4 min |
+| Codex | `config: {"mcp_servers.botdesk_tools": {url, default_tools_approval_mode: "approve", tool_timeout_sec: 86400}}` on `thread/start` and `thread/resume` | 4 min |
 | OpenCode 2 | `OPENCODE_CONFIG_CONTENT`: `mcp.servers.botdesk_tools` with `codemode: false`, and `"botdesk_tools_*": "allow"`. Through ACP the tools would only be reachable from Code Mode | 4 min |
 | OpenCode 1 | `mcpServers` in `session/new` and `session/load`, with the same permission | 4 min |
 | Antigravity | `mcpServers` in `session/new` and `session/load`; the app answers its question for these tools | 2 min |
@@ -190,7 +194,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 - **Only waiting** means: the agent stands still for a question or a call that waits for a person or a teammate, and none of its own steps is running. A turn that goes on after a wait may briefly be a third one at work: its answer isn't held back for a place.
 - **`409` on a question or a tool call** no longer ends the turn by itself: the app first sends a heartbeat. An `interrupted` turn is `working` again after it, and the app asks again with the same id; a turn that's over answers the heartbeat with `409`, and the agent stops.
-- **The turn's time limit counts only time awake.** The server's own limit has to allow for that: a turn that slept must not be expired by `started_at` alone.
+- **The turn's time limit counts only working time:** neither time asleep nor time that only waits, as on the server. An agent may let one question or call wait up to a day.
 - **`limit.name`** is `session`, `weekly` or `plan` (the agent didn't say which). Codex's comes from the full window's length: up to a day is `session`. ACP agents have no way to say it, so their limits stay failures.
 - **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions in that turn (the next one tries again: the server may have been updated). A finish refused with `422` because of its `limit` is sent again without it.
 - **Quitting the app** still finishes its turns as failed ("The BotDesk app was closed on this computer."), as in ADR 0033. Only sleep, a lost connection and a crash leave a turn to be taken up again.

@@ -129,6 +129,35 @@ test("a call to a turn that's over on the server stops the agent", async () => {
   expect(server.finished.has("t-1")).toBe(false);
 });
 
+const LEFT = "You aren't in this bot's organization any more, so it can't use its tools for you.";
+
+test("someone who leaves the organization during a turn: the agent hears why its call wasn't made, and the turn is finished", async () => {
+  server.toolCall = () => {
+    server.leftOrganization = LEFT;
+    return { status: "pending", waitingFor: "approval" };
+  };
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: LEFT });
+  expect(server.toolCalls.get("t-1")).toHaveLength(1);
+});
+
+test("someone who had left before the tools were loaded: the turn says so, runs without them and is finished", async () => {
+  server.leftOrganization = LEFT;
+  startRunner([]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toBeTruthy();
+  expect(server.events("t-1")).toContainEqual({ type: "status", text: LEFT });
+});
+
+test("a call the server can't be reached about is withdrawn, so its card closes", async () => {
+  server.toolCall = () => ({ status: 503, detail: "Down." });
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: expect.stringContaining("can't be reached") });
+  expect(server.withdrawnCalls.get("t-1")).toEqual([server.toolCalls.get("t-1")![0].call.callId]);
+});
+
 test("a call to a turn the server gave up while this computer was away takes the turn up again", async () => {
   server.toolCall = (_call, times, turnId) => {
     if (times > 1) return { status: "done", text: "Sent.", isError: false };

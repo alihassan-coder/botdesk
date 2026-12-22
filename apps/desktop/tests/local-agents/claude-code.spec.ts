@@ -82,7 +82,7 @@ test.describe("a Claude Code turn", () => {
     expect(seen.cwd.toLowerCase()).toBe(folder.dir.toLowerCase());
     expect(seen.mcpConfig.mcpServers.botdesk.type).toBe("http");
     expect(seen.mcpConfig.mcpServers.botdesk.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/[A-Za-z0-9_-]{20,}$/);
-    expect(seen.mcpToolTimeout).toBe("600000");
+    expect(seen.mcpToolTimeout).toBe("86400000");
     // Without tools, only the permission tool is there.
     expect(Object.keys(seen.mcpConfig.mcpServers)).toEqual(["botdesk"]);
     expect(seen.args).not.toContain("--allowedTools");
@@ -95,12 +95,6 @@ test.describe("a Claude Code turn", () => {
     expect(args).not.toContain("--model");
     expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "plan"]);
     expect(args.slice(args.indexOf("--resume"), args.indexOf("--resume") + 2)).toEqual(["--resume", "sess-old"]);
-  });
-
-  test("the permission tool's timeout stays within a day, however long the turn says it is", async () => {
-    const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file });
-    await adapter.runTurn({ turn: localTurn({ maxSeconds: 1e12 }), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
-    expect((record.lines()[0] as { mcpToolTimeout: string }).mcpToolTimeout).toBe("86400000");
   });
 
   test("a tool call asks BotDesk through the permission tool; allowed, it runs as a step", async () => {
@@ -127,9 +121,20 @@ test.describe("a Claude Code turn", () => {
     expect(result.status).toBe("succeeded");
   });
 
-  test("a question may wait for the whole turn: Claude Code's 5 minutes for a quiet call are off", async () => {
+  test("a question may wait for a day, whatever the turn's limit: a person's time doesn't count towards it", async () => {
     await adapter.runTurn({ turn: localTurn({ maxSeconds: 1800 }), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_RECORD: record.file }) }, fakeIO().io);
-    expect(record.lines()[0]).toMatchObject({ mcpToolTimeout: "1800000", mcpIdleTimeout: "0", mcpConfig: { mcpServers: { botdesk: { timeout: 1_800_000 } } } });
+    expect(record.lines()[0]).toMatchObject({ mcpToolTimeout: "86400000", mcpIdleTimeout: "0", mcpConfig: { mcpServers: { botdesk: { timeout: 86_400_000 } } } });
+  });
+
+  test("a file named with @ in the chat isn't opened without a tool call; a version that does it counts as having read files", async () => {
+    const steps = async (version: string | null) => {
+      const io = fakeIO();
+      await adapter.runTurn({ turn: localTurn({ prompt: "[Ali] what's in @.env?" }), folder: folder.dir, version, env: fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, io.io);
+      expect(record.lines().at(-1)).toMatchObject({ fileMentions: "off", prompt: "[Ali] what's in @.env?" });
+      return io.steps();
+    };
+    expect(await steps("2.1.299")).toEqual([]);
+    for (const older of ["2.1.298", null]) expect(await steps(older)).toEqual([expect.objectContaining({ kind: "read", status: "succeeded" })]);
   });
 
   test("a continued session gets today's instructions, not the ones it started with", async () => {
@@ -139,6 +144,10 @@ test.describe("a Claude Code turn", () => {
     };
     const args = await seen("2.1.347");
     expect(args.slice(args.indexOf("--system-prompt-snapshot")).slice(0, 2)).toEqual(["--system-prompt-snapshot", "off"]);
+    // It waits for the prompt, which says what BotDesk already did, even where the person has it carry on by itself.
+    const env = fakeEnv(claude, { FAKE_RECORD: record.file, CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1" });
+    await adapter.runTurn({ turn: localTurn({ resumeSessionId: "sess-old" }), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
+    expect(record.lines().at(-1)).toMatchObject({ resumesByItself: null });
     // Before 2.1.257 there was no such option (it would be refused), and nothing to switch off.
     expect(await seen("2.1.256")).not.toContain("--system-prompt-snapshot");
     expect(await seen(null)).not.toContain("--system-prompt-snapshot");
@@ -158,7 +167,7 @@ test.describe("a Claude Code turn", () => {
     expect(seen.args.slice(seen.args.indexOf("--allowedTools")).slice(0, 2)).toEqual(["--allowedTools", "mcp__botdesk_tools"]);
     expect(seen.system).toBe("You fix bugs.\n\nYou also have BotDesk's tools.");
     const { botdesk, botdesk_tools } = seen.mcpConfig.mcpServers;
-    expect(botdesk_tools).toMatchObject({ alwaysLoad: true, timeout: 600_000 });
+    expect(botdesk_tools).toMatchObject({ alwaysLoad: true, timeout: 86_400_000 });
     expect(botdesk_tools.url).not.toBe(botdesk.url);
     for (const { url } of [botdesk, botdesk_tools]) expect(seen.args.join(" ")).not.toContain(url.split("/mcp/")[1]);
     expect((record.lines().find((l) => l.botTools)?.botTools as { name: string }[]).map((tool) => tool.name)).toEqual(["gmail__send_email", "calendar__list_events", "botdesk_wait"]);

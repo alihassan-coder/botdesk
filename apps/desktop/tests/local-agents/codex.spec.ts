@@ -91,7 +91,7 @@ test.describe("a Codex turn", () => {
       expect(io.steps()).toEqual([]);
       expect(io.asks).toEqual([]);
       const params = received(resumeSessionId ? "thread/resume" : "thread/start")?.params;
-      expect(params?.config).toEqual({ "mcp_servers.botdesk_tools": { url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//), default_tools_approval_mode: "approve", tool_timeout_sec: 600 } });
+      expect(params?.config).toEqual({ "mcp_servers.botdesk_tools": { url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//), default_tools_approval_mode: "approve", tool_timeout_sec: 86_400 } });
       expect(params?.developerInstructions).toBe("You fix bugs.\n\nYou also have BotDesk's tools.");
       expect(env.spawned.map((program) => program.args)).toEqual([["app-server"]]); // no secret on the command line
     }

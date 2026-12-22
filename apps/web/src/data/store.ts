@@ -4793,6 +4793,10 @@ export const useThreadLoad = (threadId: string) => useStore(useCallback((s: Stat
 export const useIsWaitingToStart = (threadId: string) =>
   useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId && r.queued), [threadId]));
 
+/** API only: whether this run is still going (or waits its turn, or for someone). */
+export const useIsRunGoing = (runId: string | undefined) =>
+  useStore(useCallback((s: State) => runId !== undefined && s.runs.some((r) => r.id === runId), [runId]));
+
 /** True while a bot is replying in this chat, so the composer can offer Stop. */
 export const useIsReplying = (threadId: string) =>
   useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId), [threadId]));

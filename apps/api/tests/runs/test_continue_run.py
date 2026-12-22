@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from src.models import Message, Run
 from src.runtime.graph.limit_stop import TOOLS_OFF
+from src.services import run_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.models import PlannedModel
 
@@ -216,6 +217,89 @@ async def test_a_run_cut_off_by_its_time_can_continue_too(world: World) -> None:
     assert sum(isinstance(m, ToolMessage) for m in world.model.prompts[0]) == 1  # the step it took is still there
 
 
+class HandsOff(PlannedModel):
+    """Plays Sam, who follows the plan and then puts the results together, and Mia, who does the task."""
+
+    mia_waits: bool = False
+
+    async def _astream(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+        if self.mia_waits and str(messages[0].content).startswith("You are Mia"):
+            await asyncio.sleep(30)
+        async for chunk in super()._astream(messages, *args, **kwargs):
+            yield chunk
+
+    def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
+        if str(messages[0].content).startswith("You are Mia"):
+            return "Three openers.", None
+        text, call = super()._respond(messages)
+        if any("<task-results>" in str(message.content) for message in messages):
+            return "Here are the three openers, all checked.", None
+        return text, call
+
+
+async def _handing_off_after_continue(world: World) -> str:
+    """Sam reads the inbox and stops at his limit; continued, he hands the rest to Mia."""
+    created = await world.client.post(f"{world.org}/bots", json={"name": "Mia"})
+    assert created.status_code == 201, created.text
+    handoff = ("team__handoff", {"bot": created.json()["handle"], "task": "Write three openers"})
+    world.use(HandsOff(plan=[("demo__read_inbox", {}), ("demo__current_time", {}), handoff]))
+    await world.send("Read my inbox and write three openers")
+    run = await world.newest_run()
+    assert (run.status, run.error_code) == ("succeeded", "limit"), run.error
+    return str(run.id)
+
+
+async def test_a_continued_run_that_hands_off_still_gives_its_final_answer(world: World) -> None:
+    run_id = await _handing_off_after_continue(world)
+    (stopped,) = await world.bot_messages()
+    await world.press_continue(run_id)
+
+    first, mias, final = await world.bot_messages()
+    # What people had read stays, now with Mia's card under it; the answer is a message of its own.
+    assert first.id == stopped.id and first.text.startswith("This is what I have so far.")
+    assert first.parts[-1]["type"] == "handoff"
+    assert mias.text == "Three openers."
+    assert final.text == "Here are the three openers, all checked."
+    assert not any(part["type"] == "limit-stop" for message in (first, final) for part in message.parts)
+    async with world.app.state.sessionmaker() as db:
+        run = await db.get_one(Run, uuid.UUID(run_id))
+        assert (run.status, run.error_code, run.reply_message_id) == ("succeeded", None, final.id)
+        # Both carry the inbox's taint into whatever reads this chat next.
+        lines = (await db.execute(run_service.chat_lines(first.thread_id))).all()
+        tainted = {line.id: line.tainted for line in lines}
+    assert tainted[first.id] and tainted[final.id]
+
+
+async def test_a_continued_run_stopped_while_its_task_is_out_has_no_reply_yet(world: World) -> None:
+    """So the chat says it was stopped, instead of taking the message with the handoff for its answer."""
+    run_id = await _handing_off_after_continue(world)
+    assert isinstance(world.model, HandsOff)
+    world.model.mia_waits = True
+    assert (await world.client.post(f"{world.org}/runs/{run_id}/continue")).status_code == 200
+    for _ in range(500):
+        if (await world.client.get(f"{world.org}/runs/{run_id}")).json()["status"] == "waiting_handoff":
+            break
+        await asyncio.sleep(0.02)
+    stopped = await world.client.post(f"{world.org}/runs/{run_id}/cancel")
+    assert stopped.status_code == 200, stopped.text
+    await world.app.state.runs.wait_until_idle()
+
+    unanswered = (await world.client.get(f"{world.thread}/runs", params={"active": True})).json()["unanswered"]
+    assert run_id in [run["id"] for run in unanswered]
+
+
+async def test_when_the_continued_run_breaks_off_a_message_carries_on_instead(world: World) -> None:
+    """Its message still offers Continue, so the button has to do something."""
+    run_id = await _stopped_run(world)
+    async with world.app.state.sessionmaker() as db:
+        run = await db.get_one(Run, uuid.UUID(run_id))
+        for status, code in (("failed", None), ("failed", "budget"), ("cancelled", None), ("succeeded", None)):
+            run.status, run.error_code = status, code
+            await db.commit()
+            refused = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+            assert (refused.status_code, refused.json().get("code")) == (409, "send_instead"), (status, code)
+
+
 async def test_only_a_run_stopped_at_its_limit_continues_and_only_once(world: World) -> None:
     run_id = await _stopped_run(world)
     first = world.client.post(f"{world.org}/runs/{run_id}/continue")
@@ -228,6 +312,7 @@ async def test_only_a_run_stopped_at_its_limit_continues_and_only_once(world: Wo
     again = await world.client.post(f"{world.org}/runs/{run_id}/continue")  # it finished this time
     assert again.status_code == 409
     assert "stopped at its limit" in again.json()["detail"]
+    assert again.json().get("code") is None  # it's all there: nothing to carry on with
 
 
 async def test_a_chat_that_moved_on_sends_a_message_instead(world: World) -> None:

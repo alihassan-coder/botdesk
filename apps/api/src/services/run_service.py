@@ -778,7 +778,8 @@ async def save_reply(
 
     `limit_stop`: the run stopped at its limit and this is what it had; the message says so (a `limit-stop`
     part), which is what the chat offers Continue on. A continued run's reply is written into that same
-    message: one run, one reply, so its taint stays with all of it.
+    message: one run, one reply, so its taint stays with all of it. (Unless it hands off first: the message
+    then holds the handoff, and the reply is a new one, `task_service.hand_off`.)
 
     Safe to call twice: a saved reply is returned as it is, and starts nothing again."""
     run = await db.get(Run, run_id)
@@ -945,13 +946,17 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> boo
     again (the time limit counts each stretch anyway). Queued again, so it waits its turn like any
     run; the runner sees it has used steps and resumes its checkpoint instead of starting over.
     Only the newest run of its chat (a reply after it would come before the rest of this one), and
-    not a handoff's task, whose parent already went on without it (409 with code "send_instead": the web
-    sends a message to carry on). Pressed twice, it's going already: nothing changes, and this returns
-    False. True: the caller starts it and commits."""
+    not a handoff's task, whose parent already went on without it, nor one that broke off after an earlier
+    Continue (409 with code "send_instead": the web sends a message to carry on). Pressed twice, it's going
+    already: nothing changes, and this returns False. True: the caller starts it and commits."""
     if run.status in ACTIVE_STATUSES and run.steps_used > 0:
         return False  # Continue was pressed already (another tab, another person): it's going again
     if run.status not in STOPPED_AT_LIMIT or run.error_code != "limit":
-        raise Conflict(CANT_CONTINUE)
+        # Continued before, and that broke off or was stopped: its message still offers Continue, so the web
+        # sends one to carry on. (A run that finished has nothing left to do.)
+        reply = await db.get(Message, run.reply_message_id) if run.reply_message_id else None
+        unfinished = run.status in ("failed", "cancelled") or (reply is not None and _stopped_there(reply))
+        raise Conflict(CANT_CONTINUE, code="send_instead" if unfinished else None)
     newer = await db.scalar(
         select(exists().where(Run.thread_id == run.thread_id, Run.created_at > run.created_at, Run.id != run.id))
     )

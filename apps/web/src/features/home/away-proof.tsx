@@ -1,4 +1,4 @@
-import { Check, FileText } from "lucide-react";
+import { Check, FileText, X } from "lucide-react";
 import { useFileUrl } from "@/data/store";
 import type { AwayItem } from "@/data/types";
 import { fileNameOf } from "@/lib/attachments";
@@ -6,14 +6,26 @@ import { fileNameOf } from "@/lib/attachments";
 const TASK_STATUS = { queued: "not started yet", working: "still working", done: "done", failed: "failed", cancelled: "stopped" } as const;
 
 /**
- * What a finished job has to show for itself. A check mark stands only beside something a tool really did;
- * what the bot just looked at is a plain line, and a job with neither says "Answered" and nothing more.
+ * What didn't happen, then what a finished job has to show for itself. A check mark stands only beside
+ * something a tool really did; what the bot just looked at is a plain line. A job that failed shows what it
+ * did before that, or you'd ask again and it would happen twice.
  */
 export function AwayProof({ item }: { item: AwayItem }) {
   const did = item.actions.filter((a) => !a.looked);
   const looked = item.actions.filter((a) => a.looked);
   return (
     <>
+      {item.problems.length > 0 && (
+        <ul aria-label="What didn't happen" className="flex flex-col gap-0.5 text-sm">
+          {item.problems.map((problem) => (
+            <li key={problem} className="flex items-start gap-1.5">
+              <X className="mt-1 size-3.5 shrink-0 text-destructive" aria-hidden />
+              <span className="min-w-0 wrap-anywhere">{problem}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {did.length > 0 && item.outcome === "failed" && <p className="text-xs text-muted-foreground">Before that, it did this:</p>}
       {did.length > 0 && (
         <ul aria-label="What it did" className="flex flex-col gap-0.5 text-sm">
           {did.map((action) => (
@@ -34,7 +46,6 @@ export function AwayProof({ item }: { item: AwayItem }) {
           Handed to {task.botName}: {task.task} ({TASK_STATUS[task.status]})
         </p>
       ))}
-      {item.outcome === "answered" && <p className="text-sm text-muted-foreground">Answered</p>}
       {looked.length > 0 && <p className="text-xs text-muted-foreground">{looked.map((a) => a.text).join(", ")}</p>}
     </>
   );

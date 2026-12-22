@@ -1462,6 +1462,8 @@ export interface AwayItem {
   files: { id: ID; botId?: ID; path: string }[];
   /** What it handed to teammates. */
   tasks: { id: ID; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
+  /** What didn't happen: "1 email wasn't sent", "Nobody approved: Send an email". */
+  problems: string[];
   reason?: string;
   /** How many times a routine was skipped. */
   times: number;
@@ -1498,4 +1500,6 @@ export interface AwayReport {
 export interface DailyEmail {
   available: boolean;
   minute: number | null;
+  /** Your address is confirmed (from the link we sent to it): only then does it go out. */
+  confirmed: boolean;
 }

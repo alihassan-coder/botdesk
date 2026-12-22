@@ -194,7 +194,7 @@ async def _settle(team: Team, approval_id: uuid.UUID, status: str, *, by: uuid.U
     """As `approval_service._settle` leaves it: the approval decided, its call denied."""
     async with team.db() as db:
         approval = await db.get_one(Approval, approval_id)
-        approval.status, approval.decided_by = status, by  # type: ignore[assignment]
+        approval.status, approval.decided_by = status, by
         await db.execute(
             update(ToolExecution)
             .where(ToolExecution.id == approval.tool_execution_id)

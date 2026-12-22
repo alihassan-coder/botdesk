@@ -60,7 +60,7 @@ async def test_the_email_says_what_happened_and_goes_once(team: Team, outbox: Fa
     assert "Scout: The provider is down." in sent.text
     assert "Send the &lt;b&gt;invoices&lt;/b&gt;" in sent.html  # typed text is never markup
     # Someone in several organizations knows which one this is about, and lands in it.
-    assert "In Acme" in sent.text
+    assert "In Ali's team" in sent.text
     assert sent.link == f"http://localhost:3000/home?org={team.org_id}"
 
 
@@ -148,7 +148,7 @@ async def test_nothing_is_sent_to_an_address_until_its_owner_opens_the_link(
     await _worker(team, outbox)
     (asked,) = outbox.sent
     assert (asked.to_email, asked.subject) == ("ali@acme.dev", "Confirm your daily email from BotDesk")
-    assert "Acme" not in asked.html + asked.text  # nothing anyone typed goes to an address nobody confirmed
+    assert "s team" not in asked.html + asked.text  # nothing anyone typed goes to an address nobody confirmed
 
     team.client.cookies.clear()
     assert asked.link is not None

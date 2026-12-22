@@ -393,7 +393,7 @@ export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: 
 function toAwayItem(item: ApiAwayItem): AwayItem {
   return {
     id: item.id, outcome: item.outcome, source: item.source, title: item.title, helperBotIds: item.helperBotIds,
-    at: asUtc(item.at), times: item.times,
+    at: asUtc(item.at), times: item.times, problems: item.problems,
     actions: item.actions.map(({ text, looked, savedFiles }) => ({ text, looked, savedFiles })),
     files: item.files.map((f) => ({ id: f.id, path: f.path, ...(f.botId ? { botId: f.botId } : {}) })),
     tasks: item.tasks.map(({ id, botName, task, status }) => ({ id, botName, task, status })),

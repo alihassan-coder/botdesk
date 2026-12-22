@@ -7,13 +7,14 @@ import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { renderUI } from "@/test/render";
 import { AwayReport } from "./away-report";
 import { SEEN_AFTER_MS } from "./use-seen";
+import { SETTLE_MS } from "./use-settling";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/home" }));
 
 const job = (id: string, change: Partial<ApiAwayItem> = {}): ApiAwayItem => ({
   id, outcome: "done", source: "you", title: `Job ${id}`, botId: "b1", helperBotIds: [], threadId: "t1", at: minutesAgo(90),
   actions: [{ text: "Sent 3 emails", count: 3, looked: false, savedFiles: false }],
-  files: [], tasks: [], reason: null, times: 1, repeat: null, ...change,
+  files: [], tasks: [], problems: [], reason: null, times: 1, repeat: null, ...change,
 });
 
 const waiting: ApiApproval = {
@@ -30,7 +31,7 @@ describe("While you were away (demo)", () => {
     renderUI(<AwayReport />);
     const region = within(await card());
     expect(region.getByRole("heading", { level: 2 })).toHaveTextContent("While you were away: 4 done, 1 answered, 1 didn't work, 3 need you");
-    for (const group of ["Needs you", "Done", "Didn't work", "Next up today"]) expect(region.getByRole("region", { name: group })).toBeInTheDocument();
+    for (const group of ["Needs you", "Done", "Didn't work", "Answered", "Next up today"]) expect(region.getByRole("region", { name: group })).toBeInTheDocument();
     const triage = rowOf(region.getByRole("link", { name: "Morning triage" }));
     expect(within(triage.getByRole("list", { name: "What it did" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "Saved inbox-this-week.md", "Archived 41 emails", "Drafted 6 emails",
@@ -73,15 +74,16 @@ describe("While you were away (API)", () => {
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
 
-  it("starts folded when there were only answers, which say Answered and nothing more", async () => {
+  it("starts folded when there were only answers, which have their own heading and claim nothing", async () => {
     answer({ done: [job("1", { outcome: "answered", actions: [], title: "What's new?" })] });
     const { user } = renderUI(<AwayReport />);
     const region = within(await card());
     expect(region.getByRole("heading", { level: 2 })).toHaveTextContent("1 answered");
     expect(region.queryByText("What's new?")).not.toBeInTheDocument();
     await user.click(region.getByRole("button", { name: "Show the details" }));
+    expect(region.queryByRole("region", { name: "Done" })).not.toBeInTheDocument();
+    expect(within(region.getByRole("region", { name: "Answered" })).getByText("What's new?")).toBeInTheDocument();
     const row = rowOf(region.getByRole("link", { name: "What's new?" }));
-    expect(row.getByText("Answered")).toBeInTheDocument();
     expect(row.queryByRole("list", { name: "What it did" })).not.toBeInTheDocument();
   });
 
@@ -139,6 +141,61 @@ describe("While you were away (API)", () => {
     await waitFor(async () => expect(await card()).toHaveAccessibleName("While you were away: 1 done"));
   });
 
+  it("the card you just decided stays and says so, also when it was the only news", async () => {
+    answer({ done: [job("1", { outcome: "answered", actions: [] })], approvals: [waiting] });
+    api.routes["POST /api/v1/orgs/o1/approvals/a1/decide"] = {
+      status: 200, body: { ...waiting, status: "approved", decidedAt: minutesAgo(0), decidedBy: { id: "u1", name: "Zara" } },
+    };
+    const { user } = renderUI(<AwayReport />);
+    const approval = await screen.findByRole("group", { name: "Approval: Send an email" });
+    await user.click(within(approval).getByRole("button", { name: "Approve" }));
+    // Only an answer is left, which starts folded: but not while you're here.
+    await waitFor(async () => expect(await card()).toHaveAccessibleName("While you were away: 1 answered"));
+    expect(approval).toBeInTheDocument();
+    expect(approval).toBeVisible();
+  });
+
+  it("says what a job did before it failed, and what didn't happen", async () => {
+    answer({
+      done: [job("1", { problems: ["1 email wasn't sent"] })],
+      failed: [
+        job("2", { outcome: "failed", title: "Send the offers", reason: "The provider is down." }),
+        job("3", { outcome: "failed", title: "Write to Sara", actions: [], problems: ["Nobody approved: Send an email"] }),
+      ],
+    });
+    renderUI(<AwayReport />);
+    const region = within(await card());
+    const inRow = (name: string, list: string) => rowOf(region.getByRole("link", { name })).getByRole("list", { name: list });
+    expect(inRow("Job 1", "What didn't happen")).toHaveTextContent("1 email wasn't sent");
+    expect(rowOf(region.getByRole("link", { name: "Send the offers" })).getByText("The provider is down.")).toBeInTheDocument();
+    expect(inRow("Send the offers", "What it did")).toHaveTextContent("Sent 3 emails");
+    expect(inRow("Write to Sara", "What didn't happen")).toHaveTextContent("Nobody approved: Send an email");
+  });
+
+  it("holds its place while it loads, and a tap already on its way can't reach what appears", async () => {
+    const { container } = renderUI(<AwayReport />);
+    expect(screen.getByRole("status", { name: "Loading what happened while you were away" })).toBeInTheDocument();
+    answer({ approvals: [waiting] });
+    await actions.loadAway({ force: true });
+    await card();
+    expect(screen.queryByRole("status", { name: /^Loading/ })).not.toBeInTheDocument();
+    expect(container.querySelector("[inert]")).toContainElement(await card());
+    await waitFor(() => expect(container.querySelector("[inert]")).toBeNull(), { timeout: SETTLE_MS + 1000 });
+  });
+
+  it("looks again when you come back to the window, or something new waits for you", async () => {
+    answer({ done: [job("1")] });
+    renderUI(<AwayReport />);
+    expect(await card()).toHaveAccessibleName("While you were away: 1 done");
+    const asked = () => api.sent.filter((s) => s.key === "GET /api/v1/orgs/o1/away").length;
+    const before = asked();
+    answer({ done: [job("1")], approvals: [{ ...waiting, requestedAt: minutesAgo(-1) }] });
+    api.routes["GET /api/v1/orgs/o1/approvals?status=pending"] = { status: 200, body: [{ ...waiting, requestedAt: minutesAgo(-1) }] };
+    await act(() => actions.loadApprovals());
+    await waitFor(async () => expect(await card()).toHaveAccessibleName("While you were away: 1 done, 1 needs you"));
+    expect(asked()).toBeGreaterThan(before);
+  });
+
   it("a half-done action is answered right here, and the report catches up", async () => {
     answer({ checks: [{ runId: "r5", botId: "b1", threadId: "t1", reason: "It stopped while sending." }] });
     api.routes["POST /api/v1/orgs/o1/runs/r5/resolve"] = { status: 200, body: {} };
@@ -149,6 +206,16 @@ describe("While you were away (API)", () => {
     await user.click(region.getByRole("button", { name: "It wasn't done" }));
     expect(await screen.findByText(/^All quiet/)).toBeInTheDocument();
     expect(api.sent.find((s) => s.key.endsWith("/runs/r5/resolve"))?.body).toEqual({ outcome: "not_done" });
+  });
+
+  it("a check someone answered elsewhere goes away, even though this answer is refused", async () => {
+    answer({ checks: [{ runId: "r5", botId: "b1", threadId: "t1", reason: "It stopped while sending." }] });
+    api.routes["POST /api/v1/orgs/o1/runs/r5/resolve"] = { status: 409, body: { detail: "This was answered already." } };
+    const { user } = renderUI(<AwayReport />);
+    const done = within(await card()).getByRole("button", { name: "It was done" });
+    answer();
+    await user.click(done);
+    expect(await screen.findByText(/^All quiet/)).toBeInTheDocument();
   });
 
   it("says why something failed or a routine didn't start", async () => {
@@ -175,14 +242,15 @@ describe("While you were away (API)", () => {
   });
 
   it("offers the daily email only when the server can send it, at 8 on your own clock", async () => {
-    answer({ done: [job("1")], dailyEmail: { available: true, minute: null } });
+    answer({ done: [job("1")], dailyEmail: { available: true, minute: null, confirmed: false } });
     const minute = (8 * 60 + new Date().getTimezoneOffset() + 24 * 60) % (24 * 60);
-    api.routes["PUT /api/v1/orgs/o1/away/email"] = { status: 200, body: { available: true, minute } };
+    api.routes["PUT /api/v1/orgs/o1/away/email"] = { status: 200, body: { available: true, minute, confirmed: false } };
     const { user } = renderUI(<AwayReport />);
     await user.click(within(await card()).getByRole("switch", { name: "Email me this every day at 08:00" }));
     expect(api.sent.find((s) => s.key.startsWith("PUT"))?.body).toEqual({ minute });
     expect(await screen.findByRole("link", { name: "Change" })).toHaveAttribute("href", "/settings/notifications");
     expect(screen.getByRole("switch")).toBeChecked();
+    expect(screen.getByText(/^Check your inbox: we sent a link to .+\. Your daily email starts once you open it\.$/)).toBeInTheDocument();
   });
 
   it("can be tried again when it doesn't load", async () => {

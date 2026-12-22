@@ -2,12 +2,14 @@
 
 import { useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { actions } from "@/data/store";
 import { nothingNew } from "@/lib/away";
 import { cn } from "@/lib/utils";
 import { AwayCard } from "./away-card";
 import { useAwayReport, useLoadAwayReport } from "./use-away-report";
 import { useSeen } from "./use-seen";
+import { useSettling } from "./use-settling";
 
 const markSeen = () => void actions.markAwaySeen();
 
@@ -23,13 +25,29 @@ export function AwayReport({ className, compact = false }: { className?: string;
   useLoadAwayReport();
   useSeen(box, away.report?.until ?? null, markSeen);
 
-  if (!away.report) return away.status === "error" ? <CouldNotLoad className={className} /> : null;
+  const settling = useSettling(away.status === "loading" && !away.report);
+
+  if (!away.report) return away.status === "error" ? <CouldNotLoad className={className} /> : <Loading className={className} />;
   const { report, counts, size } = away;
+  // You just decided the last thing that needed you: its card stays, and says so, until you put it away.
+  const decided = size === "nothing" && report.approvalIds.length > 0 && report.since !== report.until;
   if (size === "nothing" && report.firstVisit) return null;
   return (
-    <div ref={box} className={className}>
-      {/* Keyed by its size: real news opens a report that was folded. A refresh never closes what you're reading. */}
-      {size === "nothing" ? <p className="text-sm text-muted-foreground">{nothingNew(report)}</p> : <AwayCard key={size} report={report} counts={counts} folded={size === "quiet"} compact={compact} />}
+    <div ref={box} className={className} inert={settling}>
+      {size === "nothing" && !decided ? (
+        <p className="text-sm text-muted-foreground">{nothingNew(report)}</p>
+      ) : (
+        <AwayCard report={report} counts={counts} folded={size === "quiet"} compact={compact} />
+      )}
+    </div>
+  );
+}
+
+/** Holds the report's place, so what's below it doesn't jump from under your finger when it arrives. */
+function Loading({ className }: { className?: string }) {
+  return (
+    <div role="status" aria-label="Loading what happened while you were away" className={className}>
+      <Skeleton className="h-48 w-full rounded-2xl" />
     </div>
   );
 }

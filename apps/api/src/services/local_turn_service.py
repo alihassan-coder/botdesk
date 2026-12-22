@@ -80,6 +80,10 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "execute": ("destructive", "fixed"),
     "other": ("destructive", "fixed"),
 }
+# What puts something of this computer into the agent's hands: a file, a command's output, another tool's
+# answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
+READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
+READ_TRACE = "it has read this computer"  # the web explains it (`lib/approval-text.ts`)
 
 
 # What people see of a turn
@@ -174,7 +178,7 @@ async def hand_over(
             f"@{bot.handle} works through {local.agent_name} on the computer of whoever asks, and {who} no BotDesk "
             f"desktop app with {local.agent_name} ready. Set a backup model in the bot's settings to cover this."
         )
-    session_id, after = await _session_to_continue(db, run, desktop.id, local.agent, history)
+    session_id, after, has_read = await _session_to_continue(db, run, desktop.id, local.agent, history)
     turn = LocalTurn(
         id=uuid.uuid4(),
         org_id=run.org_id,
@@ -193,6 +197,7 @@ async def hand_over(
         resume_session_id=session_id,
         reply_message_id=reply_message_id,
         steps=0,
+        has_read=has_read,
         created_at=utcnow(),
     )
     db.add(turn)
@@ -219,13 +224,14 @@ async def _ready_desktop(db: AsyncSession, user_id: uuid.UUID, agent: str) -> De
 
 async def _session_to_continue(
     db: AsyncSession, run: Run, desktop_id: uuid.UUID, agent: str, history: Sequence[TurnLine]
-) -> tuple[str | None, str | None]:
-    """The agent session this chat's previous turn left (same bot, agent and desktop), and the message
-    that turn answered, so the agent reads only what came after it. Only while that message is still in
-    what the run reads: after /new, or long after, the agent starts a fresh session."""
+) -> tuple[str | None, str | None, bool]:
+    """The agent session this chat's previous turn left (same bot, agent and desktop), the message that
+    turn answered, so the agent reads only what came after it, and whether the session has read something
+    on the computer (it still knows it). Only while that message is still in what the run reads: after
+    /new, or long after, the agent starts a fresh session."""
     row = (
         await db.execute(
-            select(LocalTurn.agent_session_id, Run.trigger_message_id)
+            select(LocalTurn.agent_session_id, Run.trigger_message_id, LocalTurn.has_read)
             .join(Run, Run.id == LocalTurn.run_id)
             .where(
                 LocalTurn.thread_id == run.thread_id,
@@ -241,11 +247,11 @@ async def _session_to_continue(
         )
     ).first()
     if row is None or row.trigger_message_id is None:
-        return None, None
+        return None, None, False
     trigger = str(row.trigger_message_id)
     if trigger not in {line.message_id for line in history[:-1]}:
-        return None, None
-    return row.agent_session_id, trigger
+        return None, None, False
+    return row.agent_session_id, trigger, row.has_read
 
 
 @dataclass(frozen=True)
@@ -509,7 +515,10 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     """One step of the agent: a tool execution (the first `MAX_STEPS` of the turn), `started` until it
     succeeds or fails, announced as `tool_started` and `tool_finished`."""
     tool = _tool_name(turn.agent, event.tool or event.kind)
-    risk = KIND_RISK.get(event.kind, KIND_RISK["other"])[0]
+    kind = event.kind if event.kind in KIND_RISK else "other"
+    risk = KIND_RISK[kind][0]
+    if kind in READS_THE_COMPUTER:
+        turn.has_read = True
     execution_id = uuid.uuid5(turn.id, event.id)
     args = {"title": event.title}
     row = await db.get(ToolExecution, execution_id)
@@ -570,14 +579,17 @@ async def ask_permission(
         now = await run_service.bot_now(db, run.id)
         level = now.security_level if now else "read-only"
         risk, egress = KIND_RISK[ask.kind]
-        decided = policy.decide(level, risk, tainted=run.tainted, egress=egress)
+        # Local reads only make addresses ask, never the agent's edits: those stay on the computer.
+        tainted = run.tainted or (egress == "open" and turn.has_read)
+        decided = policy.decide(level, risk, tainted=tainted, egress=egress)
+        trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {READ_TRACE}"
         call = tool_execution_service.NewCall(
             tool_call_id=tool_call_id,
             tool_name=_tool_name(turn.agent, ask.tool),
             args=ask.input,
             risk=decided.risk,
             decision=decided.decision,
-            trace=decided.trace,
+            trace=trace,
             error=f"Not allowed at {policy.LEVEL_NAMES[level]}." if decided.decision == "deny" else None,
         )
         lasts = min(timedelta(hours=settings.approval_expiry_hours), timedelta(seconds=settings.local_turn_max_seconds))
@@ -601,6 +613,8 @@ async def ask_permission(
     answer = await _answer(db, recorded)
     if answer.decision == "allow" and ask.kind == "fetch" and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on
+    if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
+        turn.has_read = True
     return answer
 
 

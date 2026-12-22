@@ -72,7 +72,7 @@ async def diskless() -> AsyncIterator[Diskless]:
 async def test_files_work_with_nothing_set_up(diskless: Diskless) -> None:
     view = await diskless.storage()
     assert (view["provider"], view["localAvailable"]) == ("database", False)
-    assert view["builtIn"] == {"usedBytes": 0, "quotaBytes": 2 * KB * KB, "fileMaxBytes": KB * KB}
+    assert view["builtIn"] == {"usedBytes": 0, "quotaBytes": 2 * KB * KB, "fileMaxBytes": KB * KB, "serverFull": False}
 
     report = a_pdf("Quarterly numbers")
     saved = await diskless.upload("Q3 report.pdf", report, "application/pdf")

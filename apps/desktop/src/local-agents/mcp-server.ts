@@ -165,6 +165,9 @@ export async function startMcpServer<Name extends string>(endpoints: Record<Name
     else json(response, 200, message);
   }
 
+  // Node closes a connection that's quiet for 5 seconds, about as long as a model thinks before its first call.
+  // An agent that reuses it at that moment loses the call. This server only lives for one turn: it keeps them open.
+  server.keepAliveTimeout = 0;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());

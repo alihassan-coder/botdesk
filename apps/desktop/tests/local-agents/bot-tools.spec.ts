@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { connect as connectSocket } from "node:net";
 import { isBotToolName, toolsEndpoint, type TurnTools } from "../../src/local-agents/bot-tools";
 import { startMcpServer, type McpServer } from "../../src/local-agents/mcp-server";
 import type { BotToolResult, WaitingFor } from "../../src/local-agents/types";
@@ -203,6 +204,23 @@ test("two connections of one agent use the same request ids: a cancel only reach
   await expect.poll(() => open(1).withdrawn.aborted).toBe(true);
   expect(open(0).withdrawn.aborted).toBe(false);
   await Promise.all(readers.map((reader) => reader.cancel()));
+});
+
+test("a connection stays open while the model thinks, so the next call isn't lost on one that's closing", async () => {
+  const url = new URL(await serve(botTools().tools));
+  const socket = connectSocket(Number(url.port), "127.0.0.1");
+  let answers = "";
+  let ended = false;
+  socket.on("data", (chunk) => (answers += String(chunk)));
+  socket.on("end", () => (ended = true));
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+  const ask = () => socket.write(`POST ${url.pathname} HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
+  ask();
+  await new Promise((resolve) => setTimeout(resolve, 7_000)); // Node's own limit is 5 s, and one more to be polite
+  expect(ended).toBe(false);
+  ask();
+  await expect.poll(() => answers.split("HTTP/1.1 200").length - 1).toBe(2);
+  socket.destroy();
 });
 
 test("only an agent's own way of naming one of these tools counts as one", () => {

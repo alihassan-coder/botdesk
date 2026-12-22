@@ -69,6 +69,11 @@ class JobQueue(Protocol):
         with its `queueing_lock` waiting or running."""
         ...
 
+    async def worker_running(self) -> bool:
+        """Whether some worker is alive to take jobs, in this process or another. Without one,
+        messages are saved but no reply starts."""
+        ...
+
     async def wait_until_idle(self) -> None:
         """Wait until no job (other than periodic ones) is waiting or running. For tests."""
         ...

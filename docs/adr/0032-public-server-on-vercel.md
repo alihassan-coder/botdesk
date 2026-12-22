@@ -33,6 +33,7 @@ Until now nobody could try BotDesk with a team without running a server, and the
 ## Consequences
 
 - **The free plan has limits.** The daemon's memory is counted for every hour it runs, and one 1 GiB instance uses up the Hobby plan's monthly memory in about 17 days. After that, background work (routines, scheduled runs and anything else the worker does) stops until the next month, while the website and the API keep answering. The Terms say the service can be paused.
+  - *Correction, 2026-12-22:* replies stop too, not only background work. Every reply is a job the worker runs, so messages are saved and wait. `GET /api/v1/health/worker` says whether a worker is running, the chat then says "Bots are paused right now", and `.github/workflows/watch-server.yml` opens an issue.
 - **Local development and this server share one database**, as the owner asked. So:
   - what's done locally shows up on the public server;
   - a local worker and the Vercel worker both take jobs from the same queue;

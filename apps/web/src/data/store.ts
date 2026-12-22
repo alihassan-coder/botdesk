@@ -35,7 +35,7 @@ import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
 import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
-import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
+import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
@@ -1460,6 +1460,12 @@ const chatActions = {
     }
     set((st) => withRunStatus({ ...st, ...continueStoppedRun(st, message, runId) }));
     return { ok: true };
+  },
+
+  /** Whether the server has no worker running, so replies can't start. False when it can't tell. API only. */
+  async areBotsPaused(): Promise<boolean> {
+    if (isDemoMode()) return false;
+    return healthApi.workerStopped().catch(() => false);
   },
 
   /** Send now, for your message waiting its turn: the bot working in the chat reads it at its next step. API only. */
@@ -4463,6 +4469,10 @@ export const useLatestThreadId = () => useStore(useCallback((s: State) => [...s.
 
 /** API only: whether this chat's messages have arrived. Undefined in the mock, which has them all. */
 export const useThreadLoad = (threadId: string) => useStore(useCallback((s: State) => s.threadLoads[threadId], [threadId]));
+
+/** True while a message in this chat waits for its reply to start: for a moment, or behind a reply being written. */
+export const useIsWaitingToStart = (threadId: string) =>
+  useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId && r.queued), [threadId]));
 
 /** True while a bot is replying in this chat, so the composer can offer Stop. */
 export const useIsReplying = (threadId: string) =>

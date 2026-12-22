@@ -24,5 +24,5 @@ The public server (botdesk-app.vercel.app) was deployed by hand with `vercel dep
 ## Consequences
 
 - Pushing to `main` now changes the public server within minutes, once CI passes. That is already the owner's way of working ("CI on main is the gate").
-- Local development and the public server still share one database (ADR 0032), so a migration a developer runs locally still changes production at once; the deploy job's migration then has nothing to do.
+- *(Not so for every computer since the move: see the correction in [ADR 0035](0035-the-public-server-moves-to-botdesk-team.md).)* Local development and the public server still share one database (ADR 0032), so a migration a developer runs locally still changes production at once; the deploy job's migration then has nothing to do.
 - A migration that removes something the running code still uses would break the site between the two steps. Such a change has to land in two pushes: first code that stops using it, then the migration.

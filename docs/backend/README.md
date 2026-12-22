@@ -308,6 +308,7 @@ A **routine** (`routines`, migration `e1c4d7a92b30`) is a saved task a bot repea
 | Method & path | What it does |
 |---|---|
 | `GET /api/v1/health` | Up, and the database answers |
+| `GET /api/v1/health/worker` | Public: a worker is taking jobs (one gave a heartbeat in the last minute). 503 with code `worker_stopped` when none is, so no bot can reply; the chat then says "Bots are paused right now" |
 | `GET /api/v1/auth/options` | Public: `{signUpMode: "open" \| "invite-only" \| "closed", oauthCallbackUrl}`, so the sign-up screen can adapt, and an admin creating an app's own OAuth client knows the redirect URI to register (`{API_PUBLIC_URL}/api/v1/oauth/callback`) |
 | `POST /api/v1/auth/sign-up` | Create an account and sign in. Without `inviteToken`: a first organization of your own (you're owner). With `inviteToken` (from an invite link, for that email): you join that organization instead. 403 when `SIGNUP_MODE` doesn't allow it. 429 after 20 an hour from one address |
 | `POST /api/v1/auth/sign-in` | Email + password → session cookie. 429 after 10 a minute from one address or 5 a minute for one email |

@@ -1,0 +1,31 @@
+# Watch the public server (scripts/watch-server.sh): every half hour, is the site answering and is its
+# worker running? If not, an issue is opened and assigned to the owner, which emails them; it closes
+# by itself when the server is back. GitHub pauses schedules after 60 days without a commit here.
+name: Watch the server
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: watch-server
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    name: Check the site and its worker
+    if: github.repository == 'alihassan-coder/botdesk' # not on forks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/watch-server.sh
+        env:
+          SERVER_URL: https://botdesk-team.vercel.app
+          ASSIGNEE: alihassan-coder
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}

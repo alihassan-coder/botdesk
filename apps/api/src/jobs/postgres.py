@@ -46,6 +46,10 @@ _LIVE_KEYS: LiteralString = """
     SELECT queueing_lock FROM procrastinate_jobs
      WHERE status IN ('todo', 'doing') AND queueing_lock = ANY(%(keys)s)
 """
+_WORKER_ALIVE: LiteralString = """
+    SELECT EXISTS (SELECT 1 FROM procrastinate_workers
+                    WHERE last_heartbeat > now() - make_interval(secs => %(seconds)s)) AS alive
+"""
 _BUSY: LiteralString = """
     SELECT count(*) AS busy FROM procrastinate_jobs
      WHERE status IN ('todo', 'doing') AND NOT task_name = ANY(%(periodic)s)
@@ -161,6 +165,10 @@ class ProcrastinateQueue:
             if job.queueing_lock not in live:
                 logger.info("Deferring %s again: it had no job", job.queueing_lock or job.task)
                 await self.defer(job)
+
+    async def worker_running(self) -> bool:
+        row = await self.app.connector.execute_query_one_async(_WORKER_ALIVE, seconds=STALLED_WORKER_SECONDS)
+        return bool(row["alive"])
 
     async def wait_until_idle(self) -> None:
         periodic = [task.name for task in self.registry.periodic]

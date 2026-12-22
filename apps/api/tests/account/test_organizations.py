@@ -62,6 +62,13 @@ async def test_health(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/v1/health")).json() == {"status": "ok"}
 
 
+async def test_worker_health_needs_no_sign_in_and_is_ok_while_this_process_runs_the_jobs(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.get("/api/v1/health/worker")
+    assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
 # The default security level for new bots
 
 

@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import { CirclePause } from "lucide-react";
+import { actions, useIsWaitingToStart } from "@/data/store";
+
+/** A reply normally starts within a second, or after the one being written. Waiting this long, we ask the server why. */
+const FIRST_CHECK_MS = 15_000;
+const NEXT_CHECK_MS = 60_000;
+
+/**
+ * Your message is saved but no bot can start on it, because the server's worker has stopped. Without
+ * this the chat would only look slow. It goes away by itself once a worker is back.
+ */
+export function PausedNotice({ threadId }: { threadId: string }) {
+  // Remounted for each wait, so an old answer never shows on a new message.
+  return useIsWaitingToStart(threadId) ? <WaitingToStart key={threadId} /> : null;
+}
+
+function WaitingToStart() {
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    let left = false;
+    let timer = setTimeout(check, FIRST_CHECK_MS);
+    async function check() {
+      const answer = await actions.areBotsPaused();
+      if (left) return;
+      setPaused(answer);
+      timer = setTimeout(check, NEXT_CHECK_MS);
+    }
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  if (!paused) return null;
+  return (
+    <div role="status" className="flex w-full max-w-[560px] items-center gap-3 rounded-2xl border border-dashed px-3.5 py-2.5 text-[13px]">
+      <CirclePause className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <p className="min-w-0 flex-1">
+        <span className="font-medium">Bots are paused right now</span>
+        <span className="block text-xs text-muted-foreground">
+          Your message is saved. The reply starts by itself when they&apos;re back.
+        </span>
+      </p>
+    </div>
+  );
+}

@@ -18,5 +18,6 @@ The public server ran at `botdesk-app.vercel.app`, in a Vercel account the owner
 ## Consequences
 
 - **The old address keeps running old code** until whoever holds it removes it. It shares the same database, so accounts and chats are the same on both, but its worker still takes jobs from the shared queue with old code. Local agents only work at the new address.
+  - *Correction, 2026-12-22:* the two addresses were found on **different databases**. The new server's has the local-agents tables (migration `7c3e9a1f5d20`). The old server's database, which one of the owner's computers still has in `apps/api/.env`, stops at `2d5a22ea81a3` and doesn't have them. So the old worker doesn't take the new server's jobs, and accounts and chats made at the old address aren't at the new one unless they were copied. Before running a migration or changing a database password from a computer, check which database its `.env` names.
 - **People sign in again** at the new address: sign-in cookies belong to an address.
 - **Google sign-in** needs `https://botdesk-team.vercel.app/api/v1/oauth/callback` added to the Google OAuth client, as ADR 0032 described for the old address.

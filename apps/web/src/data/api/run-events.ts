@@ -1,7 +1,7 @@
 import { REPLY_ERROR_CODES, type Approval, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type Thread, type ToolCallPart } from "../types";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
-import type { ApiRun, ApiRunEvent } from "./types";
+import type { ApiApproval, ApiRun, ApiRunEvent } from "./types";
 
 /**
  * How a chat's live updates change what the web app shows. Pure, so it's easy to test;
@@ -188,7 +188,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
     }
 
     case "approval_requested": {
-      const approval = toApproval(event.data.approval);
+      const approval = fromEvent(chat, event.data.approval);
       const withCard = withRunCard({ ...chat, approvals: upsertApproval(chat.approvals, approval) }, event, approval.botId, {
         type: "approval", approvalId: approval.id,
       });
@@ -200,7 +200,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
     }
 
     case "approval_decided":
-      return { ...chat, approvals: upsertApproval(chat.approvals, toApproval(event.data.approval)) };
+      return { ...chat, approvals: upsertApproval(chat.approvals, fromEvent(chat, event.data.approval)) };
 
     case "run_resumed": {
       if (!event.runId || hasEnded(chat, event.runId)) return chat;
@@ -391,6 +391,16 @@ export function withActiveRuns(
     }
   }
   return next;
+}
+
+/** An event leaves out what's only yours to see (ADR 0041): keep what the API told you, until it says otherwise. */
+function fromEvent(chat: ChatSlice, approval: ApiApproval): Approval {
+  const known = chat.approvals.find((a) => a.id === approval.id);
+  return {
+    ...(known?.record ? { record: known.record } : {}),
+    ...(known?.promotion ? { promotion: known.promotion } : {}),
+    ...toApproval(approval),
+  };
 }
 
 /**

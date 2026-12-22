@@ -20,6 +20,7 @@ import type {
   Model,
   ModelProvider,
   Org,
+  Promotion,
   Routine,
   SkillDetail,
   Template,
@@ -35,7 +36,7 @@ import type {
  * Keep this moment in the past: as days go by the mock simply looks older.
  */
 const MOCK_NOW = Date.parse("2026-11-12T05:00:00Z");
-const ago = (minutes: number) => new Date(MOCK_NOW - minutes * 60_000).toISOString();
+export const ago = (minutes: number) => new Date(MOCK_NOW - minutes * 60_000).toISOString();
 
 export const org: Org = {
   id: "org_1", name: "Acme Labs", slug: "acme", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous",
@@ -143,6 +144,12 @@ const emailSchema: ArgsSchema = {
   required: ["to", "subject"],
 };
 
+/** Inbox Manager asks to draft by itself (ADR 0041), under the draft that made five in a row. */
+export const draftsQuestion: Promotion = {
+  id: "pr_drafts", botId: "b_inbox", status: "offered", title: "Draft an email", accountLabel: "ali@acme.dev",
+  approvals: 5, approvedByYou: true, asksAgainAfter: 5, stillAsksWhenTainted: false, canAnswer: true,
+};
+
 /* No expiry in the mock: its clock is fixed in the past, so any expiry would read as long gone. */
 export const approvals: Approval[] = [
   {
@@ -161,6 +168,7 @@ export const approvals: Approval[] = [
       { label: "Body", value: "Hi Vicky,\n\nThursday at 3 PM works. I've attached our pricing sheet so we can go through it together.\n\nBest,\nAli" },
     ],
     connectionId: "c_gmail", requestedAt: ago(20),
+    record: { approvedInARow: 0, approvedByYou: false, last: { status: "denied", note: "last year's pricing sheet", by: { id: "u_me", name: "Ali Hassan" } } },
   },
   {
     id: "a_2", botId: "b_inbox", threadId: "t_inbox", riskClass: "external-send", status: "pending",
@@ -195,6 +203,15 @@ export const approvals: Approval[] = [
     args: { amount: 742, to: "Omar Farooq" }, finalArgs: { amount: 742, to: "Omar Farooq" },
     preview: [{ label: "Amount", value: "$742.00" }, { label: "To", value: "Omar Farooq" }],
     requestedAt: ago(60 * 26), decidedBy: "u_me", decidedAt: ago(60 * 25),
+  },
+  {
+    id: "a_5", botId: "b_inbox", threadId: "t_inbox", riskClass: "write-external", status: "approved",
+    title: "Draft an email", summary: "Thanks Priya for the signed contract, and proposes a kickoff on Monday.",
+    reason: "level=Ask before acting · risk=write-external · tainted=yes → ask", tainted: true,
+    args: { to: "priya@umbrella.io", subject: "Re: Signed contract", body: "Hi Priya,\n\nThank you, it arrived. Shall we kick off on Monday at 10?\n\nBest,\nAli" },
+    argsSchema: emailSchema,
+    preview: [{ label: "To", value: "priya@umbrella.io" }, { label: "Subject", value: "Re: Signed contract" }],
+    connectionId: "c_gmail", requestedAt: ago(24), decidedBy: "u_me", decidedAt: ago(23), promotion: draftsQuestion,
   },
 ];
 
@@ -239,6 +256,7 @@ export const messages: Message[] = [
       ],
     },
   ] },
+  { id: "m10b", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(21), parts: [{ type: "approval", approvalId: "a_5" }] },
   { id: "m11", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(20), parts: [{ type: "approval", approvalId: "a_1" }] },
   { id: "m12", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(18), parts: [{ type: "approval", approvalId: "a_2" }] },
   { id: "m13", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(17), parts: [{ type: "question", question: "Should I auto-archive vendor cold emails from now on?", options: ["Yes, always", "Ask me each time", "No"] }] },

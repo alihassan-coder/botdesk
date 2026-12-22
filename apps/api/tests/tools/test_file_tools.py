@@ -2,6 +2,7 @@
 its folder, the shared one, text and other files, and the same rules as people's uploads."""
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 

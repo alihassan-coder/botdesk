@@ -1,8 +1,8 @@
-import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ApprovalRule, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiApproval, ApiApprovalRule, ApiAwayItem, ApiAwayReport, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiDesktop, ApiFile, ApiLocalTurn, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiApprovalRule, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -123,16 +123,58 @@ export function toApproval(a: ApiApproval): Approval {
       ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}) } }
       : {}),
     ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
+    ...(a.note ? { note: a.note } : {}),
+    ...(a.record ? { record: toApprovalRecord(a.record) } : {}),
+    ...(a.promotion ? { promotion: toPromotion(a.promotion) } : {}),
   };
 }
 
-/** A bot's approval rule ("Always allow"); the API's nulls are left out. */
-export function toApprovalRule(r: ApiApprovalRule): ApprovalRule {
+function toApprovalRecord({ last, ...record }: ApiApprovalRecord): ApprovalRecord {
   return {
-    id: r.id, botId: r.botId, tool: r.tool, title: r.title, createdAt: asUtc(r.createdAt),
-    ...(r.commandPrefix ? { commandPrefix: r.commandPrefix } : {}),
-    ...(r.accountLabel ? { accountLabel: r.accountLabel } : {}),
-    ...(r.createdBy ? { createdBy: r.createdBy.id, createdByName: r.createdBy.name } : {}),
+    ...record,
+    ...(last && last.status !== "pending" && last.status !== "expired"
+      ? { last: { status: last.status, ...(last.note ? { note: last.note } : {}), ...(last.decidedBy ? { by: last.decidedBy } : {}) } }
+      : {}),
+  };
+}
+
+export function toPromotion(p: ApiPromotion): Promotion {
+  return {
+    id: p.id, botId: p.botId, status: p.status, title: p.title, approvals: p.approvals, approvedByYou: p.approvedByYou,
+    asksAgainAfter: p.asksAgainAfter, stillAsksWhenTainted: p.stillAsksWhenTainted, canAnswer: p.canAnswer,
+    ...(p.commandPrefix ? { commandPrefix: p.commandPrefix } : {}),
+    ...(p.accountLabel ? { accountLabel: p.accountLabel } : {}),
+    ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.detail ? { detail: p.detail } : {}),
+    ...(p.settledBy ? { settledBy: p.settledBy } : {}),
+    ...(p.settledAt ? { settledAt: asUtc(p.settledAt) } : {}),
+  };
+}
+
+function toActionKind(k: ApiActionKind): ActionKind {
+  return {
+    key: k.key, state: k.state, title: k.title, canRemove: k.canRemove, stillAsksWhenTainted: k.stillAsksWhenTainted,
+    approvedInARow: k.approvedInARow, approvalsNeeded: k.approvalsNeeded, days: k.days, daysNeeded: k.daysNeeded,
+    ...(k.commandPrefix ? { commandPrefix: k.commandPrefix } : {}),
+    ...(k.accountLabel ? { accountLabel: k.accountLabel } : {}),
+    ...(k.since ? { since: asUtc(k.since) } : {}),
+    ...(k.ruleId ? { ruleId: k.ruleId } : {}),
+    ...(k.savedBy ? { savedBy: k.savedBy } : {}),
+    ...(k.why ? { why: k.why } : {}),
+    ...(k.promotion ? { promotion: toPromotion(k.promotion) } : {}),
+  };
+}
+
+/** A bot's record as an employee (ADR 0041); the API's nulls are left out. */
+export function toBotTrust(t: ApiBotTrust): BotTrust {
+  return {
+    level: t.level, limits: t.limits, counts: t.counts, kinds: t.kinds.map(toActionKind),
+    ...(t.question ? { question: toPromotion(t.question) } : {}),
+    latest: t.latest.flatMap(({ status, note, decidedBy, decidedAt, ...decision }) =>
+      status === "pending"
+        ? []
+        : [{ ...decision, status, ...(note ? { note } : {}), ...(decidedBy ? { by: decidedBy } : {}), ...(decidedAt ? { decidedAt: asUtc(decidedAt) } : {}) }],
+    ),
   };
 }
 

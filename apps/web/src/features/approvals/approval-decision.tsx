@@ -5,24 +5,27 @@ import type { Approval, ApprovalStatus } from "@/data/types";
 
 type Decided = Exclude<ApprovalStatus, "pending">;
 
-const LINE: Record<Decided, { icon: React.ReactNode; text: (who: string) => string; already: (who: string) => string }> = {
+export const DECISION_ICON: Record<Decided, React.ReactNode> = {
+  approved: <Check className="size-3.5 shrink-0 text-success" aria-hidden />,
+  edited: <PencilLine className="size-3.5 shrink-0 text-success" aria-hidden />,
+  denied: <X className="size-3.5 shrink-0 text-destructive" aria-hidden />,
+  expired: <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />,
+};
+
+const LINE: Record<Decided, { text: (who: string) => string; already: (who: string) => string }> = {
   approved: {
-    icon: <Check className="size-3.5 text-success" />,
     text: (who) => `Approved by ${who}`,
     already: (who) => `${who} already approved this, so your changes weren't used.`,
   },
   edited: {
-    icon: <PencilLine className="size-3.5 text-success" />,
     text: (who) => `Edited and approved by ${who}`,
     already: (who) => `${who} already edited and approved this, so your changes weren't used.`,
   },
   denied: {
-    icon: <X className="size-3.5 text-destructive" />,
     text: (who) => `Denied by ${who}`,
     already: (who) => `${who} already denied this, so your changes weren't used.`,
   },
   expired: {
-    icon: <Clock className="size-3.5 text-muted-foreground" />,
     text: () => "Expired, so the bot didn't do it",
     already: () => "This expired before your changes were sent.",
   },
@@ -64,7 +67,7 @@ export function ApprovalDecision({ approval, ref }: { approval: Approval; ref?: 
       tabIndex={-1}
       className="mt-2 flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      {line.icon} {line.text(who)}
+      {DECISION_ICON[approval.status]} {line.text(who)}
       {approval.decidedAt && (
         <>
           {" · "}

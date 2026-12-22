@@ -148,6 +148,11 @@ class Settings(BaseSettings):
     approval_expiry_hours: int = 72
     # An approval still waiting this long is emailed once to the person it waits for. 0: no reminders.
     approval_reminder_hours: int = 4
+    # Earned trust (ADR 0041 §3): approvals in a row without a change, on this many different days, before
+    # a bot asks to do that kind of action by itself. Half of each for changes that are easy to put right
+    # (a label, a draft). 0 approvals: bots never ask.
+    promotion_approvals: int = Field(default=10, ge=0)
+    promotion_days: int = Field(default=3, ge=1)
 
     # Memory (mem0 on pgvector, needs Postgres). Each organization can add its own memory key in
     # Settings → Memory (OpenAI or Gemini); MEMORY_ENABLED=true with OPENAI_API_KEY lends the

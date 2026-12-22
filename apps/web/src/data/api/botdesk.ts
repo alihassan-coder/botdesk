@@ -3,10 +3,10 @@ import { ApiError, apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
   type ApiApproval,
-  type ApiApprovalRule,
   type ApiApprovalStatus,
   type ApiAwayReport,
   type ApiDailyEmail,
+  type ApiBotTrust,
   type ApiDecision,
   type ApiDesktop,
   type ApiNewDesktop,
@@ -239,11 +239,14 @@ export const approvalApi = {
   /** Decides once: 409 if someone already did (or it expired), 400 if edited args don't fit the tool or the rule to remember can't be saved. */
   decide: (orgId: string, approvalId: string, decision: ApiDecision) =>
     apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}/decide`, { method: "POST", body: decision }),
-  /** A bot's approval rules, "Always allow" (ADR 0026), oldest first. */
-  rules: (orgId: string, botId: string) => apiFetch<ApiApprovalRule[]>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules`),
   /** Owners, admins and whoever saved it: 403 for anyone else, 404 once it's gone. */
   removeRule: (orgId: string, botId: string, ruleId: string) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules/${ruleId}`, { method: "DELETE" }),
+  /** A bot's record: what it does by itself, what it's earning, what it always asks for (ADR 0041). */
+  trust: (orgId: string, botId: string) => apiFetch<ApiBotTrust>(`/api/v1/orgs/${orgId}/bots/${botId}/trust`),
+  /** Answer what a bot asks, or give back what it lost ("yes"). Once: 409 if someone did first, or one of these was wrong meanwhile. */
+  answerPromotion: (orgId: string, botId: string, promotionId: string, answer: "yes" | "not-yet" | "never") =>
+    apiFetch<ApiBotTrust>(`/api/v1/orgs/${orgId}/bots/${botId}/trust/${promotionId}`, { method: "POST", body: { answer } }),
 };
 
 export const healthApi = {

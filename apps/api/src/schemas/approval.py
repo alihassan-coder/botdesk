@@ -6,6 +6,7 @@ from botdesk_plugin_sdk import RiskClass
 from pydantic import Field
 
 from src.models.approval import ApprovalStatus
+from src.models.promotion import LostReason, PromotionStatus
 from src.schemas.common import ApiModel
 
 
@@ -38,10 +39,55 @@ class ApprovalDesktop(ApiModel):
     agent_name: str
 
 
+class LastDecisionOut(ApiModel):
+    """What a person last decided about this kind of action. `note`: what they said was wrong, only when
+    they said it in this chat."""
+
+    status: ApprovalStatus
+    note: str | None
+    decided_by: Decider | None
+    decided_at: datetime
+
+
+class ApprovalRecordOut(ApiModel):
+    """The record a waiting card shows (ADR 0041 §3): approvals in a row without a change of this kind of
+    action, that count towards a promotion, and the last decision about it."""
+
+    approved_in_a_row: int
+    approved_by_you: bool  # every one of them
+    last: LastDecisionOut | None
+
+
+class PromotionOut(ApiModel):
+    """A bot asking to do one kind of action by itself, or losing that (ADR 0041 §3), as you see it.
+    `offered` is a question, `lost` can be given back, and `never` can be let go; each only by people who
+    may (`canAnswer`): POST /orgs/{id}/bots/{botId}/trust/{promotionId}."""
+
+    id: uuid.UUID
+    bot_id: uuid.UUID
+    status: PromotionStatus
+    tool: str
+    title: str
+    command_prefix: str | None
+    account_label: str | None
+    approvals: int  # how many in a row it asked with
+    approved_by_you: bool
+    asks_again_after: int  # approvals in a row before it brings this up again
+    still_asks_when_tainted: bool
+    reason: LostReason | None
+    detail: str | None
+    settled_by: Decider | None
+    settled_at: datetime | None
+    created_at: datetime
+    can_answer: bool
+
+
 class ApprovalOut(ApiModel):
     """A paused tool call. `args` is what the bot asked for; `finalArgs` what was approved
     (different when someone edited them). `argsSchema` is the tool's JSON Schema, for an edit form.
-    `alwaysAllow`: what approving with "Always allow" would save; null when no rule may cover it."""
+    `alwaysAllow`: what approving with "Always allow" would save; null when no rule may cover it.
+    `note`: what a person said was wrong when they denied it. `record` and `promotion` are yours to see,
+    so run events, which everyone in the chat reads, leave them out."""
 
     id: uuid.UUID
     run_id: uuid.UUID
@@ -63,10 +109,13 @@ class ApprovalOut(ApiModel):
     expires_at: datetime
     decided_at: datetime | None
     decided_by: Decider | None
+    note: str | None = None
     always_allow: AlwaysAllowOffer | None = None
     # Set when a local agent asked. Its own tools are `local.*`: approve or deny only. BotDesk's tools it
     # calls (any other name) are edited and always allowed like any bot's.
     desktop: ApprovalDesktop | None = None
+    record: ApprovalRecordOut | None = None  # while it waits
+    promotion: PromotionOut | None = None  # what the decision led to, said under the card
 
 
 class RememberIn(ApiModel):
@@ -82,6 +131,8 @@ class DecisionIn(ApiModel):
     edited_args: dict[str, Any] | None = Field(default=None)
     # Approve and always allow: checked against the fixed limits before anything is decided.
     remember: RememberIn | None = None
+    # With a denial: what was wrong, in the person's words. The bot reads it, and so does the next card.
+    note: str | None = Field(default=None, max_length=500)
 
 
 class ApprovalRuleOut(ApiModel):

@@ -190,6 +190,7 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 summarize=email_summary("Draft"),
                 confirm=confirm_draft,
                 done=lambda args: f"Draft saved for {args.to}",
+                earnable=True,
             ),
             ToolSpec(
                 name="send_email",

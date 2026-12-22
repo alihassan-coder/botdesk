@@ -116,6 +116,10 @@ class ToolSpec:
     # The same call in the past tense, for the record people read afterwards ("Email sent to
     # sara@acme.dev"). Default: the summary.
     done: Callable[[Any], str] | None = None
+    # A bot may ask to do this by itself after enough approvals in a row (ADR 0041 §3). Only for a
+    # `write-external` action that is narrow, visible and easy to put right: a label, a draft. Never when a few
+    # harmless calls say nothing about the next one, like a click on a website.
+    earnable: bool = False
 
     def summary(self, args: BaseModel) -> str:
         return self.summarize(args) if self.summarize else self.title

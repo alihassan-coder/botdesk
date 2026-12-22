@@ -235,6 +235,7 @@ def manifest(access: ComputerAccess | None = None) -> PluginManifest:
                 egress="open",
                 untrusted_output=True,
                 summarize=lambda args: f"Run `{_short(args.command)}` on the bot's computer",
+                earnable=True,  # only the commands in `runtime.trust.SAFE_COMMANDS`
             ),
             ToolSpec(
                 name="start_app",

@@ -518,7 +518,7 @@ class RunManager:
 
     async def _answer(self, approval_id: uuid.UUID) -> dict[str, Any] | None:
         async with self.sessionmaker() as db:
-            return approval_service.resume_answer(await approval_service.status_of(db, approval_id))
+            return await approval_service.answer_to(db, approval_id)
 
     @staticmethod
     def _config(ticket: RunTicket) -> RunnableConfig:

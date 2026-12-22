@@ -14,7 +14,7 @@ describe("Settings' links", () => {
     expect(within(nav).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
       "/settings/you", "/settings/team", "/settings/models", "/settings/security",
     ]);
-    expect(within(nav).getByRole("link", { name: /^You/ })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: /^You(?!r)/ })).toHaveAttribute("aria-current", "page");
   });
 
   it("opens the place you're in, so its other pages are one click away", () => {

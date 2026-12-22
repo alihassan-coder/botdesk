@@ -1,6 +1,5 @@
 import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { actions } from "@/data/store";
 import { loadDraft } from "@/lib/drafts";
 import { renderUI } from "@/test/render";
 import { apiScout, apiTemplates, signInOnApi, withFakeApi } from "@/test/fake-api";
@@ -65,14 +64,16 @@ describe("Marketplace on the API", () => {
     expect(screen.getByRole("dialog", { name: "Connect Gmail" })).toBeInTheDocument();
   });
 
-  it("says so when this server can't connect the app, and when there's no AI model yet", async () => {
+  it("says so when this server can't connect the app", async () => {
     around({ connectors: [{ ...gmail, setup: "not-configured" }] });
     await signInOnApi();
-    const { unmount } = renderUI(<MarketplaceScreen />);
+    renderUI(<MarketplaceScreen />);
     await vi.waitFor(() => expect(card("Inbox Zero")).toHaveTextContent("Gmail, which isn't set up on this server yet"));
-    unmount();
+  });
+
+  it("says so when there's no AI model yet", async () => {
     around({ models: [] });
-    await actions.loadModels();
+    await signInOnApi();
     renderUI(<MarketplaceScreen />);
     await vi.waitFor(() => expect(card("Chief")).toHaveTextContent("Needs: an AI model."));
     expect(screen.getAllByRole("link", { name: "Add a key" })[0]).toHaveAttribute("href", "/settings/models");

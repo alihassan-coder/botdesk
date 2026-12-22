@@ -28,9 +28,7 @@ const everyPart: Message = {
 
 describe("MessageParts", () => {
   it("renders every kind of card", () => {
-    renderUI(<MessageParts message={{ ...everyPart, status: "streaming" }} isOwn={false} />);
-    expect(screen.getByText("Draft").closest("li")).toHaveTextContent("In progress: Draft");
-    expect(screen.getByText("Inbox").closest("li")).toHaveTextContent("Done: Inbox");
+    renderUI(<MessageParts message={everyPart} isOwn={false} />);
 
     // Tools the bot used, in one line.
     expect(screen.getByRole("button", { name: "Used Send email · 1 didn't work" })).toBeInTheDocument();
@@ -41,7 +39,8 @@ describe("MessageParts", () => {
     expect(screen.getAllByText("@sales")).toHaveLength(2); // the text's highlighted mention, and the handoff card's handle
     expect(screen.getByText("Thought for 3s")).toBeInTheDocument(); // reasoning
     expect(screen.getByText("Tonight's run")).toBeInTheDocument(); // work log
-    expect(screen.getByText("Not done yet:", { exact: false }).closest("li")).toHaveTextContent("Not done yet: Send");
+    expect(screen.getByText("Inbox").closest("li")).toHaveTextContent("Done: Inbox");
+    expect(screen.getByText("Send").closest("li")).toHaveTextContent("Not done yet: Send");
     expect(screen.getByRole("button", { name: "Take over" })).toBeInTheDocument(); // computer task
     expect(screen.getByText("Send reply to Vicky (Globex)")).toBeInTheDocument(); // approval
     expect(screen.getByText("Archive cold emails?")).toBeInTheDocument(); // question
@@ -49,6 +48,12 @@ describe("MessageParts", () => {
     expect(screen.getByText("report.csv")).toBeInTheDocument(); // file
     expect(screen.getByText("18 KB")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Chief handed a task to Sales Outbound" })).toHaveTextContent("Draft openers"); // handoff
+  });
+
+  it("marks the step of its plan a bot is on while it works", () => {
+    renderUI(<MessageParts message={{ ...everyPart, status: "streaming" }} isOwn={false} />);
+    expect(screen.getByText("Draft").closest("li")).toHaveTextContent("In progress: Draft");
+    expect(screen.getByText("Inbox").closest("li")).toHaveTextContent("Done: Inbox");
   });
 
   it("opens the reasoning when you click it", async () => {

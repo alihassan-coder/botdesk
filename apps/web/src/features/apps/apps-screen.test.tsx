@@ -150,7 +150,7 @@ describe("Connect apps on the API", () => {
   it("connects an account as a bot's own, picked from the bots", async () => {
     serve([demo]);
     api.routes["GET /api/v1/orgs/o1/bots"] = { status: 200, body: [apiScout, { ...apiScout, id: "b2", name: "Reader", handle: "reader" }] };
-    api.routes["POST /api/v1/orgs/o1/connections"] = { status: 201, body: { ...zaraGmail, id: "c2", connectorId: "demo", authType: "api_key", accountLabel: "Try" } };
+    api.routes["POST /api/v1/orgs/o1/connections"] = { status: 201, body: { ...zaraGmail, id: "c2", connectorId: "demo", ownerKind: "bot", ownerUserId: null, ownerBotId: "b2", authType: "api_key", accountLabel: "Try" } };
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 

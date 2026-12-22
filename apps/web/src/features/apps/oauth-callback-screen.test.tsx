@@ -110,8 +110,8 @@ describe("Which bots may use it, right after connecting", () => {
     await signInOnApi();
     const { user } = renderUI(<OAuthCallbackScreen result="connected" code={null} connector="gmail" />);
     await user.click(await screen.findByRole("button", { name: "Let 1 bot use it" }));
-    expect(await screen.findByRole("alert", { name: "" })).toBeInTheDocument();
-    expect(screen.getByText("Only its maker can change this bot.")).toBeInTheDocument();
+    expect(await screen.findByText("Only its maker can change this bot.")).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("checkbox", { name: /Inbox Zero/ })).toBeChecked(); // ready to try again
     expect(router.replace).not.toHaveBeenCalled();
   });
 

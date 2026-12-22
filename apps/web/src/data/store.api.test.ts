@@ -196,6 +196,26 @@ describe("switching organizations on the API", () => {
     expect(state().org.id).toBe("o2");
   });
 
+  it("a link about one of your organizations opens that one, also when you sign in on the way, until you switch", async () => {
+    localStorage.setItem("botdesk.org", "o1");
+    window.history.replaceState(null, "", "/home?org=o2");
+    await actions.restoreSession();
+    expect(state().org.id).toBe("o2");
+    await actions.switchOrg("o1");
+    expect(location.pathname + location.search).toBe("/home");
+
+    actions.reset();
+    window.history.replaceState(null, "", `/sign-in?next=${encodeURIComponent("/home?org=o2")}`);
+    await actions.signIn("zara@example.com", "long-enough");
+    expect(state().org.id).toBe("o2");
+
+    actions.reset();
+    window.history.replaceState(null, "", "/home?org=o-not-yours");
+    await actions.restoreSession();
+    expect(state().org.id).toBe("o2"); // the one you used last
+    window.history.replaceState(null, "", "/");
+  });
+
   it("falls back to the first organization when the remembered one is gone", async () => {
     localStorage.setItem("botdesk.org", "o-you-left");
     await actions.restoreSession();

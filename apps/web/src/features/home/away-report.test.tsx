@@ -183,6 +183,27 @@ describe("While you were away (API)", () => {
     await waitFor(() => expect(container.querySelector("[inert]")).toBeNull(), { timeout: SETTLE_MS + 1000 });
   });
 
+  it("nor can it when news comes in later, above chats you were about to tap", async () => {
+    const { container } = renderUI(<AwayReport />);
+    await screen.findByText(/^All quiet/);
+    expect(container.querySelector("[inert]")).toBeNull();
+    answer({ approvals: [waiting] });
+    await act(() => actions.loadAway({ force: true }));
+    expect(container.querySelector("[inert]")).toContainElement(await card());
+    await waitFor(() => expect(container.querySelector("[inert]")).toBeNull(), { timeout: SETTLE_MS + 1000 });
+  });
+
+  it("on a first visit too, the card you just decided stays", async () => {
+    answer({ firstVisit: true, approvals: [waiting] });
+    api.routes["POST /api/v1/orgs/o1/approvals/a1/decide"] = {
+      status: 200, body: { ...waiting, status: "denied", decidedAt: minutesAgo(0), decidedBy: { id: "u1", name: "Zara" } },
+    };
+    const { user } = renderUI(<AwayReport />);
+    const approval = await screen.findByRole("group", { name: "Approval: Send an email" });
+    await user.click(within(approval).getByRole("button", { name: "Deny" }));
+    expect(await screen.findByRole("region", { name: "You're all caught up." })).toContainElement(approval);
+  });
+
   it("looks again when you come back to the window, or something new waits for you", async () => {
     answer({ done: [job("1")] });
     renderUI(<AwayReport />);

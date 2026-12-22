@@ -25,19 +25,20 @@ export function AwayReport({ className, compact = false }: { className?: string;
   useLoadAwayReport();
   useSeen(box, away.report?.until ?? null, markSeen);
 
-  const settling = useSettling(away.status === "loading" && !away.report);
+  // You just decided the last thing that needed you: its card stays, and says so, until you put it away.
+  const decided = away.report !== null && away.report.approvalIds.length > 0 && away.report.since !== away.report.until;
+  const shown = away.report !== null && (away.size !== "nothing" || decided);
+  const settling = useSettling(shown);
 
   if (!away.report) return away.status === "error" ? <CouldNotLoad className={className} /> : <Loading className={className} />;
   const { report, counts, size } = away;
-  // You just decided the last thing that needed you: its card stays, and says so, until you put it away.
-  const decided = size === "nothing" && report.approvalIds.length > 0 && report.since !== report.until;
-  if (size === "nothing" && report.firstVisit) return null;
+  if (!shown && report.firstVisit) return null;
   return (
     <div ref={box} className={className} inert={settling}>
-      {size === "nothing" && !decided ? (
-        <p className="text-sm text-muted-foreground">{nothingNew(report)}</p>
-      ) : (
+      {shown ? (
         <AwayCard report={report} counts={counts} folded={size === "quiet"} compact={compact} />
+      ) : (
+        <p className="text-sm text-muted-foreground">{nothingNew(report)}</p>
       )}
     </div>
   );

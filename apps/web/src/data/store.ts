@@ -241,7 +241,7 @@ function seed(): State {
     approvalHistory: {},
     away: { status: "ready", report: mock.awayReport },
     // MOCK: nothing sends email without a server.
-    dailyEmail: { available: false, minute: null },
+    dailyEmail: { available: false, minute: null, confirmed: false },
     botTrust: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
@@ -484,10 +484,20 @@ function orgInAddress() {
   return params.get("org") ?? new URLSearchParams(params.get("next")?.split("?")[1]).get("org");
 }
 
+/** You chose another one since: a reload mustn't take you back to the link's. */
+function dropOrgFromAddress() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("org")) return;
+  url.searchParams.delete("org");
+  history.replaceState(null, "", `${url.pathname}${url.search}`);
+}
+
 /** Signed in on the API: you, in the organization the link is about, or the one you used last here (else your first). */
 function startApiSession(me: ApiMe) {
   const orgs = me.organizations.map(toMembership);
-  const org = orgs.find((o) => o.id === orgInAddress()) ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
+  const linked = orgs.find((o) => o.id === orgInAddress());
+  const org = linked ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
+  if (linked && linked.id !== rememberedOrgId()) void messageCache.clear(); // another one's chats, as in `switchToOrg`
   const user = toUser(me.user, org?.role ?? "member");
   set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
   if (org) enterOrg(org);
@@ -588,6 +598,7 @@ function withOrgChange(st: State, orgId: string, change: Partial<Org>): State {
 /** Going to another organization (switching, joining, creating one): the chats kept on this device go. */
 function switchToOrg(org: Membership) {
   void messageCache.clear();
+  dropOrgFromAddress();
   enterOrg(org);
 }
 

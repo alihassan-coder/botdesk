@@ -28,8 +28,9 @@ it("says how long you were away", () => {
   expect(awayFor({ since: "2026-11-12T07:59:50Z", until })).toBe("1 minute");
   expect(awayFor({ since: "2026-11-12T00:10:00Z", until })).toBe("8 hours");
   expect(awayFor({ since: "2026-11-08T08:00:00Z", until })).toBe("4 days");
-  expect(nothingNew({ since: "2026-11-12T00:00:00Z", until })).toBe("All quiet: nothing new in the 8 hours since you were last here.");
-  expect(nothingNew({ since: until, until })).toBe("You're all caught up.");
+  expect(nothingNew({ since: "2026-11-12T00:00:00Z", until, approvalIds: [] })).toBe("All quiet: nothing new in the 8 hours since you were last here.");
+  expect(nothingNew({ since: until, until, approvalIds: [] })).toBe("You're all caught up.");
+  expect(nothingNew({ since: "2026-11-12T00:00:00Z", until, approvalIds: ["a1"] })).toBe("You're all caught up."); // you just decided it
 });
 
 it("fills in the new-routine form whatever the request says", () => {

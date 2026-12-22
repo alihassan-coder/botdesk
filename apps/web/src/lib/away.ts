@@ -38,9 +38,9 @@ export function awaySize({ done, answered, failed, needsYou }: AwayCounts): "not
 const MINUTE = 60_000;
 const JUST_NOW = 5 * MINUTE;
 
-/** Nothing new, in words: you were here a moment ago, or it's been a while. */
-export function nothingNew(report: Pick<AwayReport, "since" | "until">): string {
-  if (Date.parse(report.until) - Date.parse(report.since) < JUST_NOW) return "You're all caught up.";
+/** Nothing (more) for you, in words: you just decided what there was, you were here a moment ago, or it's been a while. */
+export function nothingNew(report: Pick<AwayReport, "since" | "until" | "approvalIds">): string {
+  if (report.approvalIds.length > 0 || Date.parse(report.until) - Date.parse(report.since) < JUST_NOW) return "You're all caught up.";
   return `All quiet: nothing new in the ${awayFor(report)} since you were last here.`;
 }
 

@@ -1,12 +1,13 @@
 """Local turns (ADR 0033): a run's model step, done by a local agent on its requester's own desktop.
 
 A run whose model is `desktop:<agent>/<model>` hands its step to one of its requester's desktops
-(`hand_over`) and waits (`waiting_desktop`). The desktop app takes the turn (`take_next`), streams what
-the agent does (`add_events`: words become `message_delta`, steps become tool executions), asks before
-actions the bot's security level doesn't allow by itself (`ask_permission`), and ends it (`finish`). A
-turn nobody takes, or whose desktop stops calling in, ends by itself (`end_overdue`); stopping the run or
-unlinking the desktop ends it too (`run_ended`, `desktop_unlinked`). Whatever ends a turn hands back the
-run to resume, when it waits for it; the graph then reads how the turn ended.
+(`hand_over`) and waits (`waiting_desktop`). The desktop app takes the turn (`take_next`), streams what the
+agent does (`add_events`: words become `message_delta`, steps become tool executions), asks before actions
+the bot's security level doesn't allow by itself (`ask_permission`), calls BotDesk's tools
+(`local_tool_service`, ADR 0036), and ends it (`finish`). A turn nobody takes, or whose desktop stops
+calling in, ends by itself (`end_overdue`); stopping the run or unlinking the desktop ends it too
+(`run_ended`, `desktop_unlinked`). Whatever ends a turn hands back the run to resume, when it waits for it;
+the graph then reads how the turn ended.
 
 Every change to a turn locks its run's row first, then the turn's, then adds events (the chat's lock), so
 a turn can't end twice and a run can't pause while its turn ends unseen. Callers commit, then resume the
@@ -28,9 +29,10 @@ from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound
 from src.models import Approval, Bot, Desktop, LocalTurn, Run, ToolExecution, User
-from src.models.desktop import LOCAL_AGENTS, OPEN_TURN_STATES, LocalAgentModel
+from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.runtime import policy
 from src.runtime.local_prompt import TurnLine, local_turn_prompt
+from src.runtime.tool_pipeline import finished_event
 from src.schemas.desktop import (
     LocalTurnOut,
     LocalTurnView,
@@ -43,7 +45,13 @@ from src.schemas.desktop import (
     TurnEvent,
     TurnFinish,
 )
-from src.services import approval_service, run_service, tool_execution_service, usage_service
+from src.services import (
+    approval_service,
+    organization_service,
+    run_service,
+    tool_execution_service,
+    usage_service,
+)
 from src.services.run_event_service import RUN_EVENTS_CHANNEL, add_event
 
 TURN_UPDATED = "local_turn_updated"
@@ -54,7 +62,9 @@ NOT_WORKING = "This turn isn't being worked on any more."
 ENDED_STEP = "The turn ended before this step did."
 STEP_TRACE = "A local agent's own step: anything risky it asked about first."
 
+NOT_A_MEMBER = "You aren't in this bot's organization any more, so it can't use its tools for you."
 # A permission question's kind → (risk class, egress) for the policy.
+ENDED_CALL = "The turn ended before this was done, so it wasn't done."
 KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "read": ("read", "fixed"),
     "search": ("read", "fixed"),
@@ -362,6 +372,21 @@ async def add_events(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID
     if turn.state == "cancelled" and _not_told_yet(turn):
         turn.last_event_at = now  # told: from now on, 409
         return True
+async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> tuple[LocalTurn, Run]:
+    """This desktop's turn while it may use BotDesk's tools, and its run, both locked until the caller
+    commits: nothing ends the turn meanwhile. Not once it ended or its run was stopped, nor for someone
+    who left the organization: their computer keeps its token, not the bot's accounts."""
+    turn, run = await _desktops_turn(db, desktop_id, turn_id)
+    if turn.state != "working" or run.stop_requested or run.status not in ("running", "waiting_desktop"):
+        raise Conflict(NOT_WORKING)
+    member = turn.requester_id and await organization_service.get_membership(
+        db, org_id=turn.org_id, user_id=turn.requester_id
+    )
+    if not member:
+        raise Conflict(NOT_A_MEMBER)
+    return turn, run
+
+
     if turn.state != "working":
         raise Conflict(NOT_WORKING)
     if run.stop_requested or run.status not in ("running", "waiting_desktop"):
@@ -403,6 +428,7 @@ def _say(db: AsyncSession, turn: LocalTurn, words: list[str]) -> None:
     add_event(db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="message_delta", data=data)
 
 
+BOTDESK_CALL = "t"  # the prefix of its calls to BotDesk's tools, as `s` is its steps' and `a` its questions'
 MAX_TOKENS = 2_147_483_647  # the largest INTEGER Postgres keeps
 
 
@@ -413,7 +439,7 @@ def _call_id(prefix: str, agent_id: str) -> str:
 
 
 def _tool_name(agent: str, tool: str) -> str:
-    return f"local.{agent}.{tool.strip() or 'other'}"
+    return f"{LOCAL_TOOL_PREFIX}{agent}.{tool.strip() or 'other'}"
 
 
 async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
@@ -435,6 +461,11 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
             tool_name=tool,
             status="started",
             risk=risk,
+def botdesk_call_id(call_id: str) -> str:
+    """The tool call id of a call to one of BotDesk's tools (ADR 0036): `call_id` is the desktop app's."""
+    return f"{BOTDESK_CALL}:{hashlib.sha256(call_id.encode()).hexdigest()}"
+
+
             decision="auto",
             decision_trace=STEP_TRACE,
             args=args,
@@ -522,7 +553,7 @@ async def withdraw_permission(db: AsyncSession, desktop_id: uuid.UUID, turn_id: 
     turn, run = await _desktops_turn(db, desktop_id, turn_id)
     if turn.state not in OPEN_TURN_STATES:
         return
-    recorded = await tool_execution_service.find(db, run.id, _call_id("a", request_id))
+    recorded = await tool_execution_service.find(db, run.id, tool_call_id)
     if recorded is None or recorded.approval is None:
         return
     await _expire_questions(db, turn, [recorded.approval.id])
@@ -542,6 +573,16 @@ async def _expire_questions(db: AsyncSession, turn: LocalTurn, approval_ids: lis
 async def _answer(db: AsyncSession, recorded: tool_execution_service.Recorded) -> PermissionAnswer:
     approval = recorded.approval
     if approval is None:
+    await _withdraw(db, desktop_id, turn_id, _call_id("a", request_id))
+
+
+async def withdraw_call(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, call_id: str) -> None:
+    """The same for a call to one of BotDesk's tools (ADR 0036) still waiting for its approval. One that is
+    running or done stays as it is."""
+    await _withdraw(db, desktop_id, turn_id, botdesk_call_id(call_id))
+
+
+async def _withdraw(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, tool_call_id: str) -> None:
         if recorded.execution.status == "denied":
             return PermissionAnswer(decision="deny", message=recorded.execution.error)
         return PermissionAnswer(decision="allow")
@@ -685,7 +726,7 @@ async def _end(
     db: AsyncSession, turn: LocalTurn, *, state: str, error: str | None = None, desktop_name: str | None = None
 ) -> None:
     """End an open turn (its run is locked): its questions nobody answered expire, its steps still going
-    end with it, and people see it ended."""
+    end with it, its calls that never started never will, and people see it ended."""
     now = utcnow()
     turn.state, turn.error, turn.finished_at = state, error, now
     pending = await db.scalars(
@@ -709,3 +750,28 @@ async def _lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:
     return await db.scalar(
         select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
     )
+    await _settle_calls(db, turn)
+async def _settle_calls(db: AsyncSession, turn: LocalTurn) -> None:
+    """The turn's calls to BotDesk's tools (ADR 0036) that nobody will ask about again: one approved but not
+    started wasn't done; one that may have been done keeps saying so, as failed (the turn told its agent,
+    and no person has to answer for it). One running now saves its own end."""
+    calls = await db.scalars(
+        select(ToolExecution).where(
+            ToolExecution.run_id == turn.run_id,
+            ToolExecution.tool_call_id.like(f"{BOTDESK_CALL}:%"),
+            or_(
+                ToolExecution.status == "ready",
+                and_(ToolExecution.status == "started", ToolExecution.error.is_not(None)),
+            ),
+        )
+    )
+    for call in calls.all():
+        if call.status == "ready":
+            call.error = ENDED_CALL
+            data = finished_event(call.id, call.tool_name, error=ENDED_CALL)
+            add_event(
+                db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="tool_finished", data=data
+            )
+        call.status, call.finished_at = "failed", utcnow()
+
+

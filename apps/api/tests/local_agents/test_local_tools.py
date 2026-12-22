@@ -1,0 +1,520 @@
+"""A local agent uses BotDesk's own tools (ADR 0036): it's offered the bot's tools, and its calls meet the
+same policy, approvals and record as any bot's. A call runs at most once however often the app asks, never
+after the turn ended, and never for another computer's turn."""
+
+import asyncio
+import uuid
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import delete, select, update
+
+from src.core.database import utcnow
+from src.models import Approval, BotTool, Membership, Organization, Run, ToolExecution
+from tests.local_agents.conftest import Desk
+from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
+
+EMAIL = {"to": "ali@example.com", "subject": "Launch", "body": "It's Thursday."}
+NOTE = {"title": "Launch", "body": "Thursday"}
+
+
+async def working(desk: Desk, text: str = "Send the launch email") -> tuple[str, str, uuid.UUID]:
+    """A turn Ali's PC works on: its chat, its id and its run."""
+    thread = await desk.dm()
+    run_id = await desk.send(thread, text)
+    return thread, (await desk.take_turn())["id"], run_id
+
+
+async def call(
+    desk: Desk, turn_id: str, name: str, arguments: dict[str, Any] | None = None, *, call_id: str = "c1", **params: Any
+) -> dict[str, Any]:
+    body = {"callId": call_id, "name": name, "arguments": arguments or {}}
+    answer = await desk.post(turn_id, "tool-calls", body, **params)
+    assert answer.status_code == 200, answer.text
+    out: dict[str, Any] = answer.json()
+    return out
+
+
+async def the_approval(desk: Desk) -> dict[str, Any]:
+    listed = (await desk.client.get(f"{desk.org}/approvals")).json()
+    assert len(listed) == 1
+    found: dict[str, Any] = listed[0]
+    return found
+
+
+async def decide(desk: Desk, approval_id: str, decision: str = "approve", **more: Any) -> httpx.Response:
+    return await desk.client.post(f"{desk.org}/approvals/{approval_id}/decide", json={"decision": decision, **more})
+
+
+async def calls(desk: Desk, run_id: uuid.UUID) -> list[ToolExecution]:
+    async with desk.db() as db:
+        return list(await db.scalars(select(ToolExecution).where(ToolExecution.run_id == run_id)))
+
+
+def outbox(desk: Desk) -> list[dict[str, str]]:
+    """What the demo plugin's email tool really sent."""
+    tool = desk.app.state.runs.registry.get("demo.send_email")
+    state = next(c.cell_contents for c in tool.spec.handler.__closure__ if hasattr(c.cell_contents, "sent"))
+    sent: list[dict[str, str]] = state.sent
+    return sent
+
+
+# The list
+
+
+async def test_the_agent_is_offered_the_bots_tools_and_told_how_they_work(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
+
+    assert listed.status_code == 200, listed.text
+    tools = {tool["name"]: tool for tool in listed.json()["tools"]}
+    email = tools["demo__send_email"]
+    assert (email["title"], email["readOnly"]) == ("Send an email", False)
+    assert email["inputSchema"]["type"] == "object"
+    assert set(email["inputSchema"]["required"]) == {"to", "subject"}
+    assert tools["demo__read_inbox"]["readOnly"] is True
+    assert "files__read" in tools
+    assert "update_plan" not in tools
+    told = listed.json()["instructions"]
+    assert "MCP server named botdesk" in told
+    assert "<untrusted-content>" in told
+    assert "not on this computer's disk" in told
+    assert "cloud computer" not in told  # it has none
+
+
+async def test_a_bot_with_no_tools_gets_none_and_no_words_about_them(desk: Desk) -> None:
+    async with desk.db() as db:
+        await db.execute(delete(BotTool))
+        await db.commit()
+    _, turn, _ = await working(desk)
+
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
+
+    assert listed.json() == {"tools": [], "instructions": ""}
+
+
+async def test_browser_tools_are_left_out_when_the_worker_is_another_process(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    names = await _names(desk, turn)
+    assert "browser__open" in names
+
+    settings = desk.app.state.runs.settings
+    desk.app.state.runs.settings = settings.model_copy(update={"worker_mode": "separate"})
+    names = await _names(desk, turn)
+    refused = await call(desk, turn, "browser__open", {"url": "https://example.com"})
+
+    assert not {name for name in names if name.startswith("browser__")}
+    assert "demo__send_email" in names
+    assert (refused["status"], refused["isError"]) == ("done", True)
+
+
+async def _names(desk: Desk, turn_id: str) -> set[str]:
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn_id}/tools", headers=bearer(desk.token))
+    return {tool["name"] for tool in listed.json()["tools"]}
+
+
+# Calls
+
+
+async def test_a_call_that_needs_no_approval_runs_and_shows_in_the_chat(desk: Desk) -> None:
+    thread, turn, run_id = await working(desk)
+
+    answer = await call(desk, turn, "demo__create_note", NOTE)
+
+    assert (answer["status"], answer["isError"], answer["waitingFor"]) == ("done", False, None)
+    assert '"saved": true' in answer["text"]
+    events = await desk.events(run_id, "tool_started", "tool_finished")
+    assert [(kind, data["tool"]) for kind, data in events] == [
+        ("tool_started", "demo.create_note"),
+        ("tool_finished", "demo.create_note"),
+    ]
+    await desk.finish(turn, reply="Noted.")
+    reply = (await desk.messages(thread))[-1]
+    assert [(part["type"], part.get("tool")) for part in reply["parts"]] == [
+        ("tool-call", "demo.create_note"),
+        ("text", None),
+    ]
+
+
+async def test_asking_again_with_the_same_call_id_reads_the_answer_and_runs_nothing(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+
+    first = await call(desk, turn, "demo__create_note", NOTE)
+    again = await call(desk, turn, "demo__create_note", NOTE)
+    other = await call(desk, turn, "demo__create_note", NOTE, call_id="c2")
+
+    assert again == first
+    assert '"notesInOrganization": 2' in other["text"]  # only the new id made a second note
+    assert len(await calls(desk, run_id)) == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "words"),
+    [
+        ("demo__send_email", {"to": "nobody"}, "The arguments for demo.send_email are wrong"),
+        ("demo__send_emails", EMAIL, "Did you mean demo__send_email"),
+        ("team__handoffs", {}, "There is no tool called team__handoffs"),
+    ],
+)
+async def test_a_call_that_makes_no_sense_says_what_is_wrong(
+    desk: Desk, name: str, arguments: dict[str, Any], words: str
+) -> None:
+    _, turn, run_id = await working(desk)
+
+    answer = await call(desk, turn, name, arguments)
+
+    assert (answer["status"], answer["isError"]) == ("done", True)
+    assert words in answer["text"]
+    assert [data["status"] for _, data in await desk.events(run_id, "tool_finished")] == ["failed"]
+
+
+async def test_a_read_only_bots_agent_is_refused_and_told_why(desk: Desk) -> None:
+    await desk.bot(security_level="read-only")
+    _, turn, _ = await working(desk)
+
+    answer = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert (answer["status"], answer["isError"]) == ("done", True)
+    assert "Not allowed: this bot's security level (Read only)" in answer["text"]
+    assert outbox(desk) == []
+
+
+async def test_a_tool_the_bot_isnt_allowed_to_use_doesnt_run(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    async with desk.db() as db:  # someone switches the Demo app off for this bot, mid-turn
+        await db.execute(update(BotTool).where(BotTool.plugin_id == "demo").values(enabled=False))
+        await db.commit()
+
+    answer = await call(desk, turn, "demo__create_note", NOTE)
+
+    assert answer["isError"] is True
+    assert "There is no tool called demo__create_note" in answer["text"]
+    assert "demo__create_note" not in await _names(desk, turn)
+
+
+async def test_a_risky_call_waits_for_a_person_then_runs_once(desk: Desk) -> None:
+    thread, turn, run_id = await working(desk)
+
+    asked = await call(desk, turn, "demo__send_email", EMAIL)
+    waiting = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert asked == waiting == {"status": "pending", "text": "", "isError": False, "waitingFor": "approval"}
+    assert outbox(desk) == []
+    approval = await the_approval(desk)
+    assert (approval["tool"], approval["summary"]) == ("demo.send_email", "Send an email to ali@example.com: Launch")
+    assert approval["desktop"]["name"] == "Ali's PC"
+    [(_, requested)] = await desk.events(run_id, "approval_requested")
+    assert requested["approval"]["id"] == approval["id"]
+
+    assert (await decide(desk, approval["id"])).status_code == 200
+    await desk.idle()
+    assert outbox(desk) == []  # deciding runs nothing by itself, and never resumes the run
+    assert (await desk.run(run_id)).status == "waiting_desktop"
+    answer = await call(desk, turn, "demo__send_email", EMAIL)
+    again = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert (answer["status"], answer["isError"]) == ("done", False)
+    assert again == answer
+    assert len(outbox(desk)) == 1
+    await desk.finish(turn, reply="Sent.")
+    reply = (await desk.messages(thread))[-1]
+    assert [part["type"] for part in reply["parts"]] == ["approval", "tool-call", "text"]
+
+
+async def test_a_waiting_call_wakes_when_someone_decides(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    waiting = asyncio.create_task(call(desk, turn, "demo__send_email", EMAIL, wait=20))
+    for _ in range(200):
+        if (await desk.client.get(f"{desk.org}/approvals")).json():
+            break
+        await asyncio.sleep(0.05)
+
+    await decide(desk, (await the_approval(desk))["id"])
+    answer = await asyncio.wait_for(waiting, 10)
+
+    assert answer["status"] == "done"
+    assert len(outbox(desk)) == 1
+
+
+async def test_a_denied_call_tells_the_agent_a_person_said_no(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+
+    await decide(desk, (await the_approval(desk))["id"], "deny")
+    answer = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert (answer["status"], answer["isError"]) == ("done", True)
+    assert answer["text"] == "A person denied this action, so it wasn't done. Don't try it again without asking."
+    assert outbox(desk) == []
+
+
+async def test_an_approved_call_is_refused_when_the_ceiling_dropped_meanwhile(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    await decide(desk, (await the_approval(desk))["id"])
+    async with desk.db() as db:
+        await db.execute(update(Organization).values(max_security_level="read-only"))
+        await db.commit()
+
+    answer = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert answer["isError"] is True
+    assert "your organization's highest security level was lowered to Read only" in answer["text"]
+    assert outbox(desk) == []
+
+
+async def test_outside_text_taints_the_run_so_the_next_risky_call_asks(desk: Desk) -> None:
+    await desk.bot(security_level="autonomous")
+    _, turn, run_id = await working(desk)
+    before = await call(desk, turn, "demo__send_email", EMAIL)
+
+    inbox = await call(desk, turn, "demo__read_inbox", call_id="c2")
+    after = await call(desk, turn, "demo__send_email", EMAIL, call_id="c3")
+    inbox_again = await call(desk, turn, "demo__read_inbox", call_id="c2")
+
+    assert before["status"] == "done"
+    assert inbox["text"].startswith('<untrusted-content source="demo.read_inbox">')
+    assert inbox_again == inbox
+    assert (await desk.run(run_id)).tainted is True
+    assert (after["status"], after["waitingFor"]) == ("pending", "approval")
+    assert (await the_approval(desk))["tainted"] is True
+
+
+async def test_a_call_still_running_is_waited_for_then_nobody_knows(desk: Desk) -> None:
+    """The request that ran it died: it's never run again, and its agent hears that nobody knows."""
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__create_note", NOTE)
+    async with desk.db() as db:  # as if it had started just now, and not finished
+        values = {"status": "started", "result": None, "finished_at": None, "started_at": utcnow()}
+        await db.execute(update(ToolExecution).values(**values))
+        await db.commit()
+
+    running = await call(desk, turn, "demo__create_note", NOTE)
+    async with desk.db() as db:
+        await db.execute(update(ToolExecution).values(started_at=utcnow() - timedelta(minutes=2)))
+        await db.commit()
+    unknown = await call(desk, turn, "demo__create_note", NOTE)
+    again = await call(desk, turn, "demo__create_note", NOTE)
+
+    assert (running["status"], running["waitingFor"]) == ("pending", "running")
+    assert (unknown["status"], unknown["isError"]) == ("done", True)
+    assert unknown["text"] == "It isn't known whether this was done. Check before you try again."
+    assert again == unknown
+    assert (await desk.events(run_id, "tool_finished"))[-1][1]["status"] == "unknown"
+    await desk.finish(turn, reply="I couldn't check.")
+    assert [c.status for c in await calls(desk, run_id)] == ["failed"]  # nobody has to answer for it
+    assert (await desk.run(run_id)).status == "succeeded"
+
+
+async def test_two_asks_at_once_run_the_call_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    await desk.bot(security_level="autonomous")
+    _, turn, _ = await working(desk)
+
+    answers = await asyncio.gather(*(call(desk, turn, "demo__send_email", EMAIL, wait=10) for _ in range(3)))
+
+    assert {answer["status"] for answer in answers} == {"done"}
+    assert len({answer["text"] for answer in answers}) == 1
+    assert len(outbox(desk)) == 1
+
+
+async def test_a_failing_tool_says_why_and_the_turn_goes_on(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+
+    first = await call(desk, turn, "files__read", {"path": "nowhere.md"})
+    again = await call(desk, turn, "files__read", {"path": "nowhere.md"})
+
+    assert (first["status"], first["isError"]) == ("done", True)
+    assert first["text"].startswith("The tool failed: ")
+    assert again == first
+    assert (await desk.run(run_id)).status == "waiting_desktop"
+
+
+async def test_arguments_too_big_to_be_a_mistake_are_refused(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    body = {"callId": "c1", "name": "demo__create_note", "arguments": {"title": "x", "body": "y" * 210_000}}
+
+    assert (await desk.post(turn, "tool-calls", body)).status_code == 422
+
+
+# Withdrawing
+
+
+async def test_an_agent_that_stops_waiting_takes_its_question_back(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL, call_id="toolu/1")
+    approval = await the_approval(desk)
+
+    first = await desk.post(turn, "tool-calls/toolu%2F1/withdraw", {})
+    repeated = await desk.post(turn, "tool-calls/toolu%2F1/withdraw", {})
+    unknown = await desk.post(turn, "tool-calls/never-made/withdraw", {})
+
+    assert [r.status_code for r in (first, repeated, unknown)] == [204, 204, 204]
+    assert (await decide(desk, approval["id"])).status_code == 409
+    [(_, decided)] = await desk.events(run_id, "approval_decided")
+    assert decided["approval"]["status"] == "expired"
+    answer = await call(desk, turn, "demo__send_email", EMAIL, call_id="toolu/1")
+    assert answer["text"] == "Nobody approved this action in time, so it wasn't done."
+
+
+async def test_withdrawing_a_finished_call_changes_nothing(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    done = await call(desk, turn, "demo__create_note", NOTE)
+
+    assert (await desk.post(turn, "tool-calls/c1/withdraw", {})).status_code == 204
+
+    assert await call(desk, turn, "demo__create_note", NOTE) == done
+
+
+# Who may call, and until when
+
+
+async def test_another_computers_token_cant_see_or_touch_the_turn(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    await desk.as_member("sara@acme.dev")  # a colleague with her own computer
+    _, saras = await ready_desktop(desk.client, "Sara's PC")
+    body = {"callId": "c1", "name": "demo__send_email", "arguments": EMAIL}
+    base = f"{DESKTOP}/turns/{turn}"
+
+    refused = [
+        await desk.client.get(f"{base}/tools", headers=bearer(saras)),
+        await desk.client.post(f"{base}/tool-calls", json=body, headers=bearer(saras)),
+        await desk.client.post(f"{base}/tool-calls/c1/withdraw", headers=bearer(saras)),
+    ]
+
+    assert [r.status_code for r in refused] == [404, 404, 404]
+    assert len(await calls(desk, run_id)) == 1
+    assert [c.status for c in await calls(desk, run_id)] == ["waiting_approval"]
+
+
+async def test_a_session_is_no_way_in(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    body = {"callId": "c1", "name": "demo__create_note", "arguments": NOTE}
+
+    assert (await desk.client.get(f"{DESKTOP}/turns/{turn}/tools")).status_code == 401
+    assert (await desk.client.post(f"{DESKTOP}/turns/{turn}/tool-calls", json=body)).status_code == 401
+
+
+@pytest.mark.parametrize("how", ["finished", "stopped"])
+async def test_nothing_runs_once_the_turn_is_over(desk: Desk, how: str) -> None:
+    """Approved a moment before the turn ended: it wasn't done, and it never will be."""
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    await decide(desk, (await the_approval(desk))["id"])
+    if how == "finished":
+        await desk.finish(turn, reply="Done without it.")
+    else:
+        assert (await desk.client.post(f"{desk.org}/runs/{run_id}/cancel")).status_code == 200
+        await desk.idle()
+
+    body = {"callId": "c1", "name": "demo__send_email", "arguments": EMAIL}
+    approved = await desk.post(turn, "tool-calls", body)
+    new = await desk.post(turn, "tool-calls", {**body, "callId": "c2"})
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
+
+    assert [r.status_code for r in (approved, new, listed)] == [409, 409, 409]
+    assert outbox(desk) == []
+    [row] = await calls(desk, run_id)
+    assert (row.status, row.error) == ("failed", "The turn ended before this was done, so it wasn't done.")
+
+
+async def test_an_approval_nobody_answered_ends_with_the_turn(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    approval = await the_approval(desk)
+
+    await desk.finish(turn, reply="Never mind.")
+
+    assert (await decide(desk, approval["id"])).status_code == 409
+    async with desk.db() as db:
+        assert await db.scalar(select(Approval.status)) == "expired"
+
+
+async def test_a_turn_not_taken_yet_has_no_tools(desk: Desk) -> None:
+    thread = await desk.dm()
+    run_id = await desk.send(thread, "Hello")
+    turn = await desk.turn(run_id)
+
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn.id}/tools", headers=bearer(desk.token))
+
+    assert listed.status_code == 409
+
+
+async def test_someone_who_left_the_organization_loses_its_tools_mid_turn(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+    async with desk.db() as db:
+        requester = await db.scalar(select(Run.requester_id).where(Run.id == run_id))
+        await db.execute(delete(Membership).where(Membership.user_id == requester))
+        await db.commit()
+    body = {"callId": "c1", "name": "demo__create_note", "arguments": NOTE}
+
+    refused = await desk.post(turn, "tool-calls", body)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"].startswith("You aren't in this bot's organization any more")
+    assert await calls(desk, run_id) == []
+
+
+# Deciding: BotDesk's tools are approved as any bot's (the agent's own questions stay yes or no)
+
+
+async def test_a_person_edits_the_call_and_the_edited_one_runs(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    approval = await the_approval(desk)
+    assert set(approval["argsSchema"]["required"]) == {"to", "subject"}
+
+    edited = await decide(desk, approval["id"], editedArgs={**EMAIL, "subject": "Launch, moved"})
+    await desk.idle()
+    answer = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["status"] == "edited"
+    assert '"subject": "Launch, moved"' in answer["text"]
+    assert [email["subject"] for email in outbox(desk)] == ["Launch, moved"]
+    assert (await desk.run(run_id)).status == "waiting_desktop"
+
+
+async def test_always_allow_covers_the_agents_next_call(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    await call(desk, turn, "demo__draft_email", EMAIL)
+    approval = await the_approval(desk)
+    assert approval["alwaysAllow"] is not None
+
+    allowed = await decide(desk, approval["id"], remember={})
+    first = await call(desk, turn, "demo__draft_email", EMAIL)
+    second = await call(desk, turn, "demo__draft_email", {**EMAIL, "subject": "Another"}, call_id="c2")
+
+    assert allowed.status_code == 200, allowed.text
+    assert (first["status"], second["status"]) == ("done", "done")  # the second asked nobody
+
+
+async def test_anyone_in_the_chat_may_decide_a_call_to_botdesks_tools(desk: Desk) -> None:
+    members = (await desk.client.get(f"{desk.org}/members")).json()
+    sara_id = next(m["id"] for m in members if m["name"] == "Sara")
+    group = await desk.client.post(
+        f"{desk.org}/threads/groups", json={"title": "Launch", "botIds": [desk.bot_id], "userIds": [sara_id]}
+    )
+    await desk.send(f"{desk.org}/threads/{group.json()['id']}", "@coder send the launch email")
+    turn = (await desk.take_turn())["id"]
+    await call(desk, turn, "demo__send_email", EMAIL)
+
+    await desk.as_member("sara@acme.dev")
+    approved = await decide(desk, (await the_approval(desk))["id"])
+    answer = await call(desk, turn, "demo__send_email", EMAIL)
+
+    assert approved.status_code == 200, approved.text
+    assert (answer["status"], answer["isError"]) == ("done", False)
+
+
+async def test_a_member_outside_the_chat_cant_see_or_decide_it(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    approval = await the_approval(desk)
+
+    await desk.as_member("sara@acme.dev")
+
+    assert (await decide(desk, approval["id"])).status_code == 404

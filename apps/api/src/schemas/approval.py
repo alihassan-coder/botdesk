@@ -29,7 +29,8 @@ class AlwaysAllowOffer(ApiModel):
 
 
 class ApprovalDesktop(ApiModel):
-    """For a local agent's question (ADR 0033): the computer it runs on (`id` null once unlinked) and the agent."""
+    """For an approval a local agent asked for (ADR 0033, 0036): the computer it runs on (`id` null once
+    unlinked) and the agent."""
 
     id: uuid.UUID | None
     name: str
@@ -63,7 +64,9 @@ class ApprovalOut(ApiModel):
     decided_at: datetime | None
     decided_by: Decider | None
     always_allow: AlwaysAllowOffer | None = None
-    desktop: ApprovalDesktop | None = None  # set for a local agent's question
+    # Set when a local agent asked. Its own tools are `local.*`: approve or deny only. BotDesk's tools it
+    # calls (any other name) are edited and always allowed like any bot's.
+    desktop: ApprovalDesktop | None = None
 
 
 class RememberIn(ApiModel):

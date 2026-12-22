@@ -25,9 +25,12 @@ from src.schemas.desktop import (
     LocalTurnOut,
     PermissionAnswer,
     PermissionAsk,
+    ToolCallAnswer,
+    ToolCallIn,
     TurnFinish,
+    TurnToolsOut,
 )
-from src.services import desktop_service, local_turn_service
+from src.services import desktop_service, local_tool_service, local_turn_service
 
 RECHECK_SECONDS = 3.0  # a waiting call looks again this often, even when nothing woke it
 
@@ -131,6 +134,47 @@ async def withdraw_permission(
     await local_turn_service.withdraw_permission(db, desktop.id, turn_id, request_id)
     await db.commit()
     runs.bus.announce(thread_id)  # the approval card ends for people looking at the chat
+
+
+async def turn_tools(db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID) -> TurnToolsOut:
+    await db.close()
+    return await local_tool_service.offer(_tool_deps(runs), desktop.id, turn_id)
+
+
+async def call_tool(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: ToolCallIn, *, wait: int
+) -> ToolCallAnswer:
+    """The tool's answer, or `pending` after `wait` seconds without one. Someone's decision (or another
+    request finishing the call) wakes it; a tool that may run then runs here, however long it takes."""
+    thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
+    await db.close()  # neither the wait nor the tool holds a connection
+    deps = _tool_deps(runs)
+    answer = ToolCallAnswer(status="pending")
+
+    async def look() -> ToolCallAnswer | None:
+        nonlocal answer
+        answer = await local_tool_service.call(deps, desktop.id, turn_id, body)
+        return answer if answer.status == "done" else None
+
+    return await _wait_for(runs, thread_id, wait, look) or answer
+
+
+async def withdraw_call(db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, call_id: str) -> None:
+    thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
+    await local_turn_service.withdraw_call(db, desktop.id, turn_id, call_id)
+    await db.commit()
+    runs.bus.announce(thread_id)  # the approval card ends for people looking at the chat
+
+
+def _tool_deps(runs: RunManager) -> local_tool_service.ToolDeps:
+    return local_tool_service.ToolDeps(
+        sessionmaker=runs.sessionmaker,
+        bus=runs.bus,
+        settings=runs.settings,
+        registry=runs.registry,
+        mcp=runs.mcp,
+        access=runs.tool_access,
+    )
 
 
 async def finish_turn(

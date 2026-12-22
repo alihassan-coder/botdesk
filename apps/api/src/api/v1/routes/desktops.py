@@ -20,7 +20,10 @@ from src.schemas.desktop import (
     LocalTurnOut,
     PermissionAnswer,
     PermissionAsk,
+    ToolCallAnswer,
+    ToolCallIn,
     TurnFinish,
+    TurnToolsOut,
 )
 from src.services import desktop_service
 
@@ -117,6 +120,34 @@ async def withdraw_permission(
 ) -> None:
     """The agent stopped waiting for this question: if nobody has answered it, it expires now. Safe to repeat."""
     await desktop_controller.withdraw_permission(db, runs, desktop, turn_id, request_id)
+
+
+@desktop_router.get("/turns/{turn_id}/tools")
+async def turn_tools(turn_id: uuid.UUID, desktop: ThisDesktop, db: Db, runs: Runs) -> TurnToolsOut:
+    """BotDesk's tools the turn's agent may use, as any bot's model gets them, and what to tell it about them."""
+    return await desktop_controller.turn_tools(db, runs, desktop, turn_id)
+
+
+@desktop_router.post("/turns/{turn_id}/tool-calls")
+async def call_tool(
+    turn_id: uuid.UUID, body: ToolCallIn, desktop: ThisDesktop, db: Db, runs: Runs, wait: Wait = 0
+) -> ToolCallAnswer:
+    """The agent calls one of BotDesk's tools: `done` with its answer, or `pending` while a person decides or
+    it still runs (ask again with the same `callId`: it never runs twice)."""
+    return await desktop_controller.call_tool(db, runs, desktop, turn_id, body, wait=wait)
+
+
+@desktop_router.post("/turns/{turn_id}/tool-calls/{call_id:path}/withdraw", status_code=status.HTTP_204_NO_CONTENT)
+async def withdraw_call(
+    turn_id: uuid.UUID,
+    call_id: Annotated[str, Path(min_length=1, max_length=120)],
+    desktop: ThisDesktop,
+    db: Db,
+    runs: Runs,
+) -> None:
+    """The agent stopped waiting for this call: if nobody has answered its approval, it expires now. Safe to
+    repeat; a call that is running or done stays as it is."""
+    await desktop_controller.withdraw_call(db, runs, desktop, turn_id, call_id)
 
 
 @desktop_router.post("/turns/{turn_id}/finish", status_code=status.HTTP_204_NO_CONTENT)

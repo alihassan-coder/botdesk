@@ -1,0 +1,233 @@
+"""BotDesk's tools in a local turn (ADR 0036, docs/architecture/local-agents-tools-contract.md): the tools a
+local agent is offered (`offer`), and its calls to them (`call`).
+
+A call goes through the same pipeline as any bot's (`runtime.tool_pipeline`: validated, decided by the policy
+at the run's level and taint now, approved by a person where it must be, run at most once), but in the API
+process, while the run itself waits for the desktop. The desktop app asks for a call again and again with the
+same `callId` until it's `done`: whoever asks first after it may run, runs it, in that request.
+
+Each ask holds the run's and the turn's locks for one short transaction, where it's checked that the turn is
+still being worked on, and where the call is claimed: so a call never starts after its turn ended, and two
+asks never both run it. The tool then runs with no transaction open.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import cast
+
+from botdesk_plugin_sdk import RiskClass
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.core.config import Settings
+from src.core.database import as_utc, utcnow
+from src.models import LocalTurn, Run, ToolExecution
+from src.models.bot import SecurityLevel
+from src.plugins.browser import BROWSER_PLUGIN_ID
+from src.plugins.registry import ToolRegistry
+from src.plugins.team import TEAM_PLUGIN_ID
+from src.runtime import local_tools, tool_pipeline, toolset
+from src.runtime.event_bus import EventBus
+from src.runtime.policy import looser_than
+from src.runtime.reporter import RunReporter
+from src.runtime.tool_access import ToolAccessProvider
+from src.runtime.tool_pipeline import ExecuteDeps, NeedsAttention, StartedCall, ToolCallRequest, finished_event
+from src.schemas.desktop import ToolCallAnswer, ToolCallIn, TurnToolsOut
+from src.services import approval_service, local_turn_service, run_service, tool_execution_service
+from src.services.mcp_server_service import McpRuntime
+from src.services.tool_execution_service import Recorded, RunRef
+
+NOT_KNOWN = "It isn't known whether this was done. Check before you try again."
+# How long past its tool's time limit a call may stay `started` before nobody can still be running it.
+GRACE_SECONDS = 15
+
+
+@dataclass(frozen=True)
+class ToolDeps:
+    """What running tools takes. Every process has it, the API with a separate worker too."""
+
+    sessionmaker: async_sessionmaker[AsyncSession]
+    bus: EventBus
+    settings: Settings
+    registry: ToolRegistry
+    mcp: McpRuntime
+    access: ToolAccessProvider
+
+
+async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> TurnToolsOut:
+    """The tools the turn's agent may use now, and what it's told about them."""
+    async with deps.sessionmaker() as db:
+        _, run = await local_turn_service.working_turn(db, desktop_id, turn_id)
+        tools = (await _toolset(deps, db, run)).tools()
+    return TurnToolsOut(
+        tools=[local_tools.tool_out(tool) for tool in tools], instructions=local_tools.instructions(tools)
+    )
+
+
+async def call(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: ToolCallIn) -> ToolCallAnswer:
+    """Make this call, or see how it's going: `pending` while it waits for a person or still runs. When it
+    may run now, it runs here, for as long as its tool takes."""
+    async with deps.sessionmaker() as db:
+        turn, run = await local_turn_service.working_turn(db, desktop_id, turn_id)
+        asked = _Asked(deps, db, turn, run, RunReporter(deps.sessionmaker, deps.bus, run.org_id, run.thread_id, run.id))
+        step = await asked.next_step(body)
+        await db.commit()
+    asked.reporter.announce()
+    if isinstance(step, ToolCallAnswer):
+        return step
+    try:
+        outcome = await tool_pipeline.run_started(step.deps, step.call)
+    except NeedsAttention as unknown:  # it may have been done: its agent checks, instead of a person
+        return _done(str(unknown), failed=True)
+    return _done(outcome.text, failed=outcome.failed)
+
+
+@dataclass(frozen=True)
+class _ToRun:
+    call: StartedCall
+    deps: ExecuteDeps
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """One ask about a call, under the turn's lock."""
+
+    deps: ToolDeps
+    db: AsyncSession
+    turn: LocalTurn
+    run: Run
+    reporter: RunReporter
+
+    async def next_step(self, body: ToolCallIn) -> ToolCallAnswer | _ToRun:
+        tool_call_id = local_turn_service.botdesk_call_id(body.call_id)
+        recorded = await tool_execution_service.find(self.db, self.run.id, tool_call_id)
+        if recorded is not None and recorded.execution.status == "waiting_approval":
+            return ToolCallAnswer(status="pending", waiting_for="approval")
+        tools = await _toolset(self.deps, self.db, self.run)
+        if recorded is None:
+            request = ToolCallRequest(id=tool_call_id, name=body.name, args=body.arguments)
+            recorded = await self._record(request, tools)
+        match recorded.execution.status:
+            case "waiting_approval":
+                return ToolCallAnswer(status="pending", waiting_for="approval")
+            case "ready":
+                return await self._start(recorded.execution, tools)
+            case "started":
+                return await self._still_running(recorded.execution, tools)
+            case _:
+                return self._how_it_ended(recorded, tools)
+
+    async def _record(self, request: ToolCallRequest, tools: toolset.Toolset) -> Recorded:
+        """Validate, classify, ask the policy, and save the decision, as the graph's `prepare_call` does."""
+        level, capped = await self._level()
+        prepared = tool_pipeline.prepare(
+            tools,
+            request,
+            level=level,
+            tainted=self.run.tainted,
+            connections=tools.connections,
+            capped_by_ceiling=capped,
+        )
+        recorded = await tool_pipeline.record(
+            self.db,
+            self._run_ref(),
+            prepared,
+            tainted=self.run.tainted,
+            approval_expiry=self._approval_expiry(),
+            local_turn_id=self.turn.id,
+        )
+        if recorded.approval is not None:
+            view = await approval_service.view_by_id(self.db, recorded.approval.id)
+            data = {"approval": approval_service.approval_json(view, tools.registry)}
+            self.reporter.add(self.db, "approval_requested", data)
+        elif prepared.decision in ("deny", "invalid"):
+            self._say_finished(recorded.execution, "denied" if prepared.decision == "deny" else "failed")
+        return recorded
+
+    async def _start(self, call: ToolExecution, tools: toolset.Toolset) -> ToolCallAnswer | _ToRun:
+        """Claim a call that may run now. One a person approved meets the policy again first, as
+        everywhere: the organization's ceiling may have dropped while it waited."""
+        if call.decision == "ask":
+            level, _ = await self._level()
+            policy = tool_pipeline.recheck_after_approval(level, cast("RiskClass", call.risk), tainted=self.run.tainted)
+            if policy is not None:
+                refusal = tool_pipeline.lowered_ceiling_refusal(level, policy.risk)
+                trace = f" · after approval: {policy.trace}"
+                await tool_execution_service.refuse_approved(self.db, call.id, error=refusal, trace=trace)
+                self._say_finished(call, "denied", refusal)
+                return _done(refusal, failed=True)
+        started = await tool_pipeline.start(self.db, self.reporter, call)
+        if started is None:
+            return ToolCallAnswer(status="pending", waiting_for="running")
+        run_deps = ExecuteDeps(
+            sessionmaker=self.deps.sessionmaker,
+            tools=tools,
+            reporter=self.reporter,
+            run=self._run_ref(),
+            timeout_seconds=self.deps.settings.tool_timeout_seconds,
+            access=self.deps.access,
+            connection_ids=tools.connection_ids,
+        )
+        return _ToRun(started, run_deps)
+
+    async def _still_running(self, call: ToolExecution, tools: toolset.Toolset) -> ToolCallAnswer:
+        """Another request runs it, until its time is up: then that request died (or its server did), and
+        nobody can tell what became of the call. It's never run again."""
+        if call.error:  # it may have been done, and its agent was told so
+            return _done(call.error, failed=True)
+        tool = tools.registry.get(call.tool_name)
+        default = self.deps.settings.tool_timeout_seconds
+        limit = tool_pipeline.time_limit(tool, default) if tool else default
+        started_at = as_utc(call.started_at or call.created_at)
+        if utcnow() < started_at + timedelta(seconds=limit + GRACE_SECONDS):
+            return ToolCallAnswer(status="pending", waiting_for="running")
+        await tool_execution_service.note_unknown_outcome(self.db, call.id, error=NOT_KNOWN)
+        self._say_finished(call, "unknown", NOT_KNOWN)
+        return _done(NOT_KNOWN, failed=True)
+
+    def _how_it_ended(self, recorded: Recorded, tools: toolset.Toolset) -> ToolCallAnswer:
+        """The answer of a call that ended, again: exactly what a model would read."""
+        call = recorded.execution
+        if call.status == "succeeded":
+            tool = tools.registry.get(call.tool_name)
+            # A tool that's gone can't say whether its answers come from outside: then they do.
+            untrusted = tool is None or tool.spec.untrusted_output
+            return _done(tool_pipeline.success(call.tool_name, call.result or {}, untrusted=untrusted).text)
+        decided = approval_service.resume_answer(recorded.approval.status) if recorded.approval else None
+        if decided is not None and not decided["approved"]:
+            return _done(str(decided["message"]), failed=True)
+        error = call.error or "Not done."
+        ran = call.started_at is not None
+        return _done(tool_pipeline.failure(error).text if ran else error, failed=True)
+
+    def _say_finished(self, call: ToolExecution, status: str, why: str | None = None) -> None:
+        event = finished_event(call.id, call.tool_name, error=why or call.error, status=status)
+        self.reporter.add(self.db, "tool_finished", event)
+
+    async def _level(self) -> tuple[SecurityLevel, bool]:
+        """The run's level now, and whether the organization's ceiling sets it. Fails closed."""
+        now = await run_service.bot_now(self.db, self.run.id)
+        if now is None:
+            return "read-only", False
+        return now.security_level, looser_than(now.own_security_level, now.security_level)
+
+    def _approval_expiry(self) -> timedelta:
+        settings = self.deps.settings
+        return min(timedelta(hours=settings.approval_expiry_hours), timedelta(seconds=settings.local_turn_max_seconds))
+
+    def _run_ref(self) -> RunRef:
+        run = self.run
+        return RunRef(run_id=run.id, org_id=run.org_id, thread_id=run.thread_id, bot_id=run.bot_id)
+
+
+async def _toolset(deps: ToolDeps, db: AsyncSession, run: Run) -> toolset.Toolset:
+    """The run's tools now, less those a local turn can't use here."""
+    left_out = {TEAM_PLUGIN_ID}
+    if deps.settings.worker_mode == "separate":
+        # A bot's browser lives in the process that opened it, and one bot's calls may reach several.
+        left_out.add(BROWSER_PLUGIN_ID)
+    return (await toolset.load(db, deps.registry, run.id, deps.mcp)).without(left_out)
+
+
+def _done(text: str, *, failed: bool = False) -> ToolCallAnswer:
+    return ToolCallAnswer(status="done", text=text, is_error=failed)

@@ -19,7 +19,9 @@ sent that could change something certainly failed before the other app acted on 
 connection, a 4xx refusal; `ctx.http` keeps count), or, for a plugin that reaches other apps
 without `ctx.http` (MCP, no egress), when it raised `NotDone`.
 
-Transactions stay short: none is open while a tool runs.
+Transactions stay short: none is open while a tool runs. `execute` is claiming a call (`start`) and
+running it (`run_started`): a local turn's calls (ADR 0036) claim theirs under the turn's lock, so none
+starts after its turn ended.
 """
 
 import asyncio
@@ -39,6 +41,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.database import utcnow
+from src.models import ToolExecution
 from src.models.bot import SecurityLevel
 from src.plugins.computer import CALL_TIMEOUT_SECONDS as COMPUTER_CALL_TIMEOUT_SECONDS
 from src.plugins.computer import COMPUTER_PLUGIN_ID
@@ -181,9 +184,16 @@ def lowered_ceiling_refusal(level: SecurityLevel, risk: RiskClass) -> str:
 
 
 async def record(
-    db: AsyncSession, run: RunRef, call: PreparedCall, *, tainted: bool, approval_expiry: timedelta
+    db: AsyncSession,
+    run: RunRef,
+    call: PreparedCall,
+    *,
+    tainted: bool,
+    approval_expiry: timedelta,
+    local_turn_id: uuid.UUID | None = None,
 ) -> Recorded:
-    """Save the decision (and the approval, when the policy asks). Safe to call twice."""
+    """Save the decision (and the approval, when the policy asks). Safe to call twice.
+    `local_turn_id`: the local turn whose agent makes the call (ADR 0036)."""
     draft = None
     if call.decision == "ask" and call.tool:
         draft = ApprovalDraft(
@@ -191,6 +201,7 @@ async def record(
             summary=approval_service.summarize(call.tool, call.args),
             tainted=tainted,
             expires_at=utcnow() + approval_expiry,
+            local_turn_id=local_turn_id,
         )
     new = NewCall(
         tool_call_id=call.request.id,
@@ -242,7 +253,7 @@ async def execute(deps: ExecuteDeps, execution_id: uuid.UUID) -> ToolOutcome:
             raise RuntimeError(f"Tool execution {execution_id} is missing")
         tool = deps.tools.get(row.tool_name)
         if row.status == "succeeded":  # it ran before this node started again: reuse the result
-            return _success(row.tool_name, row.result or {}, untrusted=bool(tool and tool.spec.untrusted_output))
+            return success(row.tool_name, row.result or {}, untrusted=bool(tool and tool.spec.untrusted_output))
         if row.status in ("failed", "denied"):
             return ToolOutcome(text=f"Not done: {row.error or 'not approved.'}", tainted=False, failed=True)
         if row.status == "started" and not (tool and tool.spec.idempotent):
@@ -256,31 +267,58 @@ async def execute(deps: ExecuteDeps, execution_id: uuid.UUID) -> ToolOutcome:
             raise NeedsAttention(why)
         if row.status not in ("ready", "started"):  # e.g. still waiting for approval: never run it
             raise RuntimeError(f"Tool execution {execution_id} can't run while {row.status}")
-        claimed = await executions.claim(db, execution_id, from_status=row.status)
-        if not claimed:
+        started = await start(db, deps.reporter, row)
+        if started is None:
             raise RuntimeError(f"Tool execution {execution_id} was claimed by someone else")
-        deps.reporter.add(db, "tool_started", _started_event(row.id, row.tool_name, row.risk, row.args))
-        tool_call_id, args, decided_with = row.tool_call_id, row.args, row.connection_id
         await db.commit()
     deps.reporter.announce()
+    return await run_started(deps, started)
 
-    note = partial(_note_unknown, deps, execution_id, row.tool_name)
+
+@dataclass(frozen=True)
+class StartedCall:
+    """A call whose row this caller just moved to `started`: only it may run the tool, and once."""
+
+    execution_id: uuid.UUID
+    tool_call_id: str
+    tool_name: str
+    args: dict[str, Any]
+    connection_id: uuid.UUID | None  # the account it was decided with
+
+
+async def start(db: AsyncSession, reporter: RunReporter, row: ToolExecution) -> StartedCall | None:
+    """Claim a call to run it, in the caller's transaction: commit, then `run_started`. None: someone
+    else claimed it first."""
+    if not await executions.claim(db, row.id, from_status=row.status):
+        return None
+    reporter.add(db, "tool_started", _started_event(row.id, row.tool_name, row.risk, row.args))
+    return StartedCall(row.id, row.tool_call_id, row.tool_name, row.args, row.connection_id)
+
+
+async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
+    """Run the tool of a call just claimed, and save how it went. Raises `OutcomeUnknown` (the row stays
+    `started`) when it failed after it may have changed something."""
+    tool = deps.tools.get(call.tool_name)
+    note = partial(_note_unknown, deps, call.execution_id, call.tool_name)
     try:
-        result, error = await _run_tool(deps, tool, tool_call_id, args, decided_with=decided_with, stopped=note)
+        result, error = await _run_tool(
+            deps, tool, call.tool_call_id, call.args, decided_with=call.connection_id, stopped=note
+        )
     except OutcomeUnknown as unknown:
         await note(str(unknown))
         raise
     untrusted = bool(tool and tool.spec.untrusted_output and error is None)
     async with deps.sessionmaker() as db:
-        await executions.finish(db, execution_id, result=result, error=error)
+        await executions.finish(db, call.execution_id, result=result, error=error)
         if untrusted:
             await executions.mark_run_tainted(db, deps.run.run_id)
-        deps.reporter.add(db, "tool_finished", finished_event(execution_id, row.tool_name, result=result, error=error))
+        event = finished_event(call.execution_id, call.tool_name, result=result, error=error)
+        deps.reporter.add(db, "tool_finished", event)
         await db.commit()
     deps.reporter.announce()
     if error:
-        return ToolOutcome(text=f"The tool failed: {fit(error)}", tainted=False, failed=True)
-    return _success(row.tool_name, result or {}, untrusted=untrusted)
+        return failure(error)
+    return success(call.tool_name, result or {}, untrusted=untrusted)
 
 
 async def _note_unknown(deps: ExecuteDeps, execution_id: uuid.UUID, tool_name: str, why: str) -> None:
@@ -313,7 +351,7 @@ async def _run_tool(
         # The bot's account for this app changed after the call was decided: never run it on
         # an account nobody decided about.
         return None, ACCOUNT_CHANGED
-    timeout = _time_limit(tool, deps.timeout_seconds)
+    timeout = time_limit(tool, deps.timeout_seconds)
     try:
         parsed = tool.spec.args_model.model_validate(args)  # checked before: fails only if the tool changed
     except ValidationError as invalid:
@@ -367,7 +405,7 @@ async def _run_tool(
     return checked, problem
 
 
-def _time_limit(tool: RegisteredTool, default: float) -> float:
+def time_limit(tool: RegisteredTool, default: float) -> float:
     """An MCP call (re-check its definition, then call) gets its own limit (ADR 0012 §6); a computer
     tool may first start the computer, then run a command for up to 5 minutes (ADR 0020)."""
     if is_mcp_plugin(tool.plugin_id):
@@ -423,7 +461,13 @@ def _kind_of(value: Any) -> str:
     return "None" if value is None else f"a {type(value).__name__}"
 
 
-def _success(tool_name: str, result: dict[str, Any], *, untrusted: bool) -> ToolOutcome:
+def failure(error: str) -> ToolOutcome:
+    """What the model reads of a call that ran and failed."""
+    return ToolOutcome(text=f"The tool failed: {fit(error)}", tainted=False, failed=True)
+
+
+def success(tool_name: str, result: dict[str, Any], *, untrusted: bool) -> ToolOutcome:
+    """What the model reads of a call that worked. `untrusted`: its result is outside text."""
     text = json.dumps(result, ensure_ascii=False)
     if untrusted:
         # Labelled as data. Helpful, not a defence on its own: taint is the defence (§5). Every `<`

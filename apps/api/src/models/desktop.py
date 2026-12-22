@@ -37,6 +37,10 @@ DESKTOP_PROVIDER_NAME = "On your computer"
 LOCAL_MODEL_PATTERN = r"^[A-Za-z0-9._:/@+-]{1,120}$"
 _LOCAL_MODEL = re.compile(LOCAL_MODEL_PATTERN)
 
+# A local agent's own steps and questions are saved as tools of this name ("local.claude-code.Bash");
+# BotDesk's tools it calls (ADR 0036) keep theirs ("gmail.send_email").
+LOCAL_TOOL_PREFIX = "local."
+
 LocalTurnState = Literal["queued", "working", "succeeded", "failed", "cancelled", "expired"]
 OPEN_TURN_STATES = ("queued", "working")
 

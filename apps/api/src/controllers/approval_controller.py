@@ -84,8 +84,8 @@ async def decide(
         data={"approval": approval_service.approval_json(decided.view, registry)},
     )
     run = await db.get(Run, approval.run_id)
-    # It carries on with the decision (expired counts as no). A local agent's question isn't what its
-    # run waits for: the desktop app reads the decision, and its agent carries on (ADR 0033).
+    # It carries on with the decision (expired counts as no). One a local agent asked for isn't what its
+    # run waits for: the desktop app reads the decision, and its agent carries on (ADR 0033, 0036).
     if run is not None and approval.local_turn_id is None:
         await runs.resume(db, run)
     await db.commit()

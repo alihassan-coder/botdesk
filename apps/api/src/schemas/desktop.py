@@ -15,6 +15,7 @@ from src.schemas.common import ApiModel
 
 Platform = Literal["win32", "darwin", "linux"]
 INPUT_MAX_BYTES = 20 * 1024  # a permission question's tool input, as JSON
+ARGUMENTS_MAX_BYTES = 200 * 1024  # a tool call's arguments, as JSON
 _MODEL_ID = re.compile(LOCAL_MODEL_PATTERN)
 _SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")  # what the app accepts as `resumeSessionId`
 
@@ -196,6 +197,46 @@ class TurnFinish(ApiModel):
     error: str | None = Field(default=None, max_length=2000)
     session_id: str | None = Field(default=None, max_length=200)  # the agent's session, to continue next time
     usage: TurnUsage | None = None
+
+# BotDesk's tools in a local turn (ADR 0036, docs/architecture/local-agents-tools-contract.md)
+
+
+class TurnToolOut(ApiModel):
+    """One of the bot's tools, as the local agent is offered it."""
+
+    name: str  # what models call it: "gmail__send_email"
+    title: str
+    description: str
+    input_schema: dict[str, Any]
+    read_only: bool
+
+
+class TurnToolsOut(ApiModel):
+    tools: list[TurnToolOut]
+    instructions: str  # what the agent is told about them; "" with no tools
+
+
+class ToolCallIn(ApiModel):
+    call_id: str = Field(min_length=1, max_length=120)  # unique per turn; repeats are the same call
+    name: str = Field(min_length=1, max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("arguments")
+    @classmethod
+    def small_arguments(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, ensure_ascii=False).encode()) > ARGUMENTS_MAX_BYTES:
+            raise ValueError("A tool's arguments can be at most 200 KB.")
+        return value
+
+
+class ToolCallAnswer(ApiModel):
+    """`done` with what the agent reads, or `pending`: ask again with the same `callId`."""
+
+    status: Literal["done", "pending"]
+    text: str = ""
+    is_error: bool = False  # it failed, was refused or was denied
+    waiting_for: Literal["approval", "teammate", "running"] | None = None  # while pending
+
 
     @field_validator("session_id")
     @classmethod

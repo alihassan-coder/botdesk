@@ -108,7 +108,7 @@ class BrowserTools:
                 raise NotDone("This bot isn't there any more.")
             try:
                 row = await storage_service.find(db, ctx.org_id)
-                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault)
+                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault, db=db)
                 file = await file_service.save(
                     db,
                     storage,

@@ -12,10 +12,12 @@ from src.schemas.file import FileOut, StorageIn, StorageOut
 from src.services import bot_service, file_service, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.storage_service import OrgStorage
+from src.storage import database
 
 
 async def get_storage(db: AsyncSession, access: Access, settings: Settings) -> StorageOut:
-    return storage_service.view_of(await storage_service.find(db, access.org.id), settings)
+    row = await storage_service.find(db, access.org.id)
+    return storage_service.view_of(row, settings, await database.used_bytes(db, access.org.id))
 
 
 async def choose_storage(
@@ -41,7 +43,7 @@ async def choose_storage(
         transport=transport,
     )
     await db.commit()
-    return storage_service.view_of(row, settings)
+    return storage_service.view_of(row, settings, await database.used_bytes(db, access.org.id))
 
 
 async def list_files(
@@ -91,7 +93,7 @@ async def content(
 ) -> tuple[File, bytes]:
     file = await file_service.get_file(db, access.org.id, file_id)
     storage = await _storage_if_open(db, access, settings, vault)
-    return file, await file_service.read(storage, file)
+    return file, await file_service.read(db, storage, file, settings)
 
 
 async def delete(
@@ -99,20 +101,20 @@ async def delete(
 ) -> None:
     file = await file_service.get_file(db, access.org.id, file_id)
     storage = await _storage_if_open(db, access, settings, vault)
-    await file_service.delete(db, storage, file)
+    await file_service.delete(db, storage, file, settings)
     await db.commit()
 
 
 async def _open(db: AsyncSession, access: Access, settings: Settings, vault: CredentialVault) -> OrgStorage:
     row = await storage_service.find(db, access.org.id)
-    return await storage_service.open_storage(row, access.org.id, settings, vault)
+    return await storage_service.open_storage(row, access.org.id, settings, vault, db=db)
 
 
 async def _storage_if_open(
     db: AsyncSession, access: Access, settings: Settings, vault: CredentialVault
 ) -> OrgStorage | None:
     """The organization's storage, or None when it can't be opened now (Local turned off, an
-    address that became private): files are still listed, just not available."""
+    address that became private): files are still listed, and only built-in ones open."""
     try:
         return await _open(db, access, settings, vault)
     except AppError:

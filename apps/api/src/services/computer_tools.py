@@ -266,8 +266,8 @@ class ComputerTools:
                 if file.size_bytes > MAX_TRANSFER:
                     raise NotDone(TOO_BIG.format(what=clean, size=file.size_bytes / 1024 / 1024))
                 row = await storage_service.find(db, ctx.org_id)
-                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault)
-                return await file_service.read(storage, file), clean
+                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault, db=db)
+                return await file_service.read(db, storage, file, self._settings), clean
             except AppError as error:
                 raise NotDone(error.message) from None
 
@@ -277,7 +277,7 @@ class ComputerTools:
             bot = await self._bot(db, ctx)
             try:
                 row = await storage_service.find(db, ctx.org_id)
-                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault)
+                storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault, db=db)
                 file = await file_service.save(
                     db,
                     storage,

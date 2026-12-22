@@ -50,11 +50,11 @@ class FileTools:
         async with self._sessionmaker() as db:
             bot = await self._bot(db, ctx)
             file = await self._find(db, ctx.org_id, bot, path, shared)
+            entry = _entry(file)
+            if not document_text.is_readable(file.content_type):
+                return {**entry, "note": "This isn't a text file or a PDF, so its content can't be shown as text."}
             storage = await self._storage(db, ctx.org_id)
-        entry = _entry(file)
-        if not document_text.is_readable(file.content_type):
-            return {**entry, "note": "This isn't a text file or a PDF, so its content can't be shown as text."}
-        data = await _call(file_service.read(storage, file))
+            data = await _call(file_service.read(db, storage, file, self._settings))
         document = await document_text.text_of(data, file.content_type)
         text = document.text if document else ""
         part = text[start : start + READ_CHARS]
@@ -91,7 +91,7 @@ class FileTools:
             bot = await self._bot(db, ctx)
             file = await self._find(db, ctx.org_id, bot, path, shared)
             storage = await self._storage(db, ctx.org_id)
-            await _call(file_service.delete(db, storage, file))
+            await _call(file_service.delete(db, storage, file, self._settings))
             await db.commit()
         return {"deleted": file.path}
 
@@ -114,7 +114,7 @@ class FileTools:
 
     async def _storage(self, db: AsyncSession, org_id: uuid.UUID) -> OrgStorage:
         row = await storage_service.find(db, org_id)
-        return await _call(storage_service.open_storage(row, org_id, self._settings, self._vault))
+        return await _call(storage_service.open_storage(row, org_id, self._settings, self._vault, db=db))
 
 
 async def _call[T](work: Awaitable[T]) -> T:

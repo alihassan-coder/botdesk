@@ -72,12 +72,16 @@ class Settings(BaseSettings):
     allow_private_mcp_urls: bool = False
 
     # Bots' files (ADR 0017). An organization that hasn't chosen a storage provider keeps its
-    # files on this server in FILES_DIR/<organization id>/botdesk/, unless LOCAL_FILES=false
-    # (a host whose disk is wiped on every deploy). Each organization gets LOCAL_FILES_QUOTA_MB there.
+    # files on this server in FILES_DIR/<organization id>/botdesk/, each organization up to
+    # LOCAL_FILES_QUOTA_MB. With LOCAL_FILES=false (a host whose disk is wiped on every deploy)
+    # they go into the database instead (ADR 0039), within the DATABASE_FILE* limits below.
     files_dir: str = "data/files"
     local_files: bool = True
     local_files_quota_mb: int = 5120
     file_max_mb: int = 25
+    database_file_max_mb: int = 10
+    database_files_quota_mb: int = 100  # each organization
+    database_files_total_mb: int = 300  # the whole server: the database holds everything else too
     # The largest request body the API reads, in MB; bigger ones get 413 before they're read. Empty =
     # the largest upload (FILE_MAX_MB, or a voice note) plus room for the form around it.
     request_max_mb: int | None = None

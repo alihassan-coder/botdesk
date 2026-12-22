@@ -4,16 +4,17 @@ import { useEffect, useState } from "react";
 export const SETTLE_MS = 700;
 
 /**
- * True while `loading`, and for a moment after. What appears then has just pushed everything below it down:
- * kept out of reach that long, a tap that was meant for a chat can't land on Approve.
+ * True for a moment after something appears (`shown`), not when it was there from the start. It has just
+ * pushed everything below it down: kept out of reach that long, a tap that was meant for a chat can't land
+ * on Approve.
  */
-export function useSettling(loading: boolean): boolean {
-  const [settling, setSettling] = useState(loading);
-  if (loading && !settling) setSettling(true);
+export function useSettling(shown: boolean): boolean {
+  const [settled, setSettled] = useState(shown);
+  if (!shown && settled) setSettled(false);
   useEffect(() => {
-    if (loading || !settling) return;
-    const timer = setTimeout(() => setSettling(false), SETTLE_MS);
+    if (!shown || settled) return;
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [loading, settling]);
-  return settling;
+  }, [shown, settled]);
+  return shown && !settled;
 }

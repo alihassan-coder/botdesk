@@ -175,7 +175,7 @@ class _Asked:
             self._run_ref(),
             prepared,
             tainted=self.run.tainted,
-            approval_expiry=self._approval_expiry(),
+            approval_expiry=timedelta(hours=self.deps.settings.approval_expiry_hours),
             local_turn_id=self.turn.id,
         )
         if recorded.approval is not None:
@@ -291,10 +291,6 @@ class _Asked:
         if now is None:
             return "read-only", False
         return now.security_level, looser_than(now.own_security_level, now.security_level)
-
-    def _approval_expiry(self) -> timedelta:
-        settings = self.deps.settings
-        return min(timedelta(hours=settings.approval_expiry_hours), timedelta(seconds=settings.local_turn_max_seconds))
 
     def _run_ref(self) -> RunRef:
         run = self.run

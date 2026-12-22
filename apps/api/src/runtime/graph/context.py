@@ -15,7 +15,7 @@ from src.models.desktop import is_local_agent_model
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.runtime import tool_search, toolset
 from src.runtime.addresses import GivenAddresses
-from src.runtime.chat_model import ModelUnavailable, NO_MODEL, PLAN_NOT_STARTED
+from src.runtime.chat_model import NO_MODEL, PLAN_NOT_STARTED, ModelUnavailable
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import NoModel
 from src.runtime.graph.state import RunState

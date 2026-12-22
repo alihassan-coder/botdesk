@@ -1,24 +1,21 @@
-import { Hourglass, Laptop } from "lucide-react";
-import { useBotWaits, useRequester, type ActiveRun } from "@/data/store";
+import { useBotWaits, type ActiveRun } from "@/data/store";
 import type { Bot } from "@/data/types";
-import { useNow } from "@/hooks/use-now";
-import { waitOf, waitingWords } from "@/lib/local-waits";
+import { notedWait } from "@/lib/local-waits";
+import { useWait } from "./use-wait";
+import { WaitIcon } from "./wait-icon";
 
 /** On a bot's page: what it waits for now and when it carries on (ADR 0040), once however many chats wait for the same. */
 export function BotWaits({ bot }: { bot: Bot }) {
   const waits = useBotWaits(bot.id);
-  const different = waits.filter((run, i) => waits.findIndex((other) => sameWait(other, run)) === i);
-  return different.map((run) => <BotWait key={run.id} bot={bot} run={run} />);
+  const different = waits.filter((run, i) => waits.findIndex((other) => other === run || isSameWait(other, run)) === i);
+  return different.map((run) => <BotWait key={run.id} run={run} />);
 }
 
-function BotWait({ bot, run }: { bot: Bot; run: ActiveRun }) {
-  const turn = run.localTurn!;
-  const { whose } = useRequester({ threadId: run.threadId, requesterId: turn.requesterId, triggerMessageId: run.triggerMessageId });
-  const { title, next } = waitingWords(turn, { whose, handle: bot.handle, now: useNow(), hasWork: true });
-  const Icon = waitOf(turn) === "limit" ? Hourglass : Laptop;
+function BotWait({ run }: { run: ActiveRun }) {
+  const { title, next, reason } = useWait(run, true);
   return (
     <p className="flex gap-2 text-sm text-pretty">
-      <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <WaitIcon reason={reason} />
       <span className="min-w-0">
         {title} <span className="text-muted-foreground">{next}</span>
       </span>
@@ -26,7 +23,9 @@ function BotWait({ bot, run }: { bot: Bot; run: ActiveRun }) {
   );
 }
 
-function sameWait({ localTurn: a }: ActiveRun, { localTurn: b }: ActiveRun): boolean {
-  if (waitOf(a) !== waitOf(b)) return false;
-  return waitOf(a) === "limit" ? a?.agent === b?.agent && a?.resumeAt === b?.resumeAt : a?.desktopName === b?.desktopName;
+/** The same plan's limit, or the same computer. An answer or a teammate is each chat's own. */
+function isSameWait({ localTurn: a }: ActiveRun, { localTurn: b }: ActiveRun): boolean {
+  const reason = notedWait(a);
+  if (!reason || reason !== notedWait(b) || a?.waitingReason !== b?.waitingReason) return false;
+  return reason === "limit" ? a?.agent === b?.agent && a?.resumeAt === b?.resumeAt && a?.requesterId === b?.requesterId : a?.desktopName === b?.desktopName;
 }

@@ -767,8 +767,8 @@ export interface ApiNewDesktop {
 /** A local turn as `local_turn_updated` describes it. `startedAt` isn't in the contract: read when present. */
 export interface ApiLocalTurn {
   id: string;
-  /** `waiting_limit` and `interrupted` are open too: the turn waits, then carries on (ADR 0040). */
-  state: "queued" | "working" | "waiting_limit" | "interrupted" | "succeeded" | "failed" | "cancelled" | "expired";
+  /** `waiting_limit`, `interrupted` and `parked` are open too: the turn waits, then carries on (ADR 0040). */
+  state: "queued" | "working" | "waiting_limit" | "interrupted" | "parked" | "succeeded" | "failed" | "cancelled" | "expired";
   desktopId: string | null;
   desktopName: string;
   agent: string;

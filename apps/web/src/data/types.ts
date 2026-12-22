@@ -1217,10 +1217,14 @@ export interface DesktopList {
  * `queued`, `working`, `waiting_limit` and `interrupted` are open: the run waits for the desktop
  * (`waiting_desktop`). The last two wait and then carry on (ADR 0040). The rest are final.
  */
-export type LocalTurnState = "queued" | "working" | "waiting_limit" | "interrupted" | "succeeded" | "failed" | "cancelled" | "expired";
+export type LocalTurnState = "queued" | "working" | "waiting_limit" | "interrupted" | "parked" | "succeeded" | "failed" | "cancelled" | "expired";
 
-/** Why a local turn waits (ADR 0040): its plan's limit is reached, its computer is away, or that computer went quiet mid-work. */
-export type LocalWaitReason = "limit" | "offline" | "lost";
+/**
+ * Why a local turn waits (ADR 0040): its plan's limit is reached (`ask`: again, so it asks before it
+ * takes more of the plan), its computer is away, that computer went quiet mid-work, or it's parked
+ * until a person answers its approval or a teammate has finished.
+ */
+export type LocalWaitReason = "limit" | "ask" | "offline" | "lost" | "approval" | "teammate";
 
 /** A run's turn on a member's desktop, as the chat shows it: "Working in Claude Code on Ali's PC · 1:12". */
 export interface LocalTurn {
@@ -1255,7 +1259,7 @@ export interface LocalTurn {
 /** What a reply waited for before it was finished (ADR 0040): "Waited 2 h 10 min for your Claude limit". */
 export interface ReplyWait {
   /** What it waited for, each once, in the order they came. */
-  waits: { reason: LocalWaitReason; agent: string; agentName: string; desktopName: string }[];
+  waits: { reason: "limit" | "offline" | "lost"; agent: string; agentName: string; desktopName: string }[];
   /** All its waits together. Missing when this page didn't see one of them begin. */
   ms?: number;
   requesterId?: ID;

@@ -89,7 +89,7 @@ export function toMessage({ id, threadId, author, parts, status, createdAt, wait
 /** What a saved reply waited for, when the API says; a reason this version doesn't know is left out. */
 function toReplyWait(waited: ApiMessage["waited"]): ReplyWait | undefined {
   const waits = (waited?.waits ?? []).flatMap(({ reason, agent, agentName, desktopName }) =>
-    isWaitReason(reason) ? [{ reason, agent, agentName, desktopName }] : [],
+    reason === "limit" || reason === "offline" || reason === "lost" ? [{ reason, agent, agentName, desktopName }] : [],
   );
   if (!waited || waits.length === 0) return undefined;
   return {

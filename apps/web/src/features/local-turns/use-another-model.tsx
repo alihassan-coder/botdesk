@@ -1,9 +1,7 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
-import { toast } from "sonner";
 import { LocalAgentLogo } from "@/components/local-agent-logo";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +14,8 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { actions, useBot, useBots, useDesktops, useModelProviders, useModels, type ActiveRun } from "@/data/store";
 import { takeoverChoices, type Takeover } from "@/lib/takeover";
+import { LineButton } from "./line-button";
+import { usePressed } from "./use-pressed";
 
 /**
  * Hand work that waits to a model that can do it now (ADR 0040): another agent on your computers, or a
@@ -28,26 +28,20 @@ export function UseAnotherModel({ run, hasWork }: { run: ActiveRun; hasWork: boo
   const desktops = useDesktops();
   const models = useModels();
   const providers = useModelProviders();
-  const [isSwitching, setIsSwitching] = useState(false);
+  const [isSwitching, handOver] = usePressed(actions.switchLocalTurn);
   const whatHappensId = useId();
   const choices = takeoverChoices({ turn, bot, team, desktops: desktops.items, models, providers });
   const hasChoices = choices.agents.length + choices.models.length > 0;
 
-  async function hand(to: Takeover) {
-    setIsSwitching(true);
-    const result = await actions.switchLocalTurn(run.id, to.modelId);
-    if (result.ok) return; // the line goes when the work moves on
-    setIsSwitching(false);
-    toast.error(result.error);
-  }
+  const hand = (to: Takeover) => void handOver(run.id, to.modelId);
 
   return (
     // Asked as it opens: which of your computers are on, and what's ready there, changes by the minute.
     <DropdownMenu onOpenChange={(open) => open && void actions.loadDesktops()}>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" className="pointer-coarse:h-11 pointer-coarse:px-4" disabled={isSwitching}>
+        <LineButton disabled={isSwitching}>
           {isSwitching && <Spinner />} Use another model <ChevronDown data-icon="inline-end" className="opacity-60" />
-        </Button>
+        </LineButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-describedby={whatHappensId} className="w-72 max-w-[calc(100vw-2rem)]">
         <p id={whatHappensId} className="px-1.5 py-1 text-xs text-pretty text-muted-foreground">{whatHappens(bot?.name ?? "The bot", hasWork)}</p>

@@ -1,5 +1,5 @@
 import type { Approval, LocalTurn, Message, MessagePart, ReplyWait, Thread, ToolCallPart } from "../types";
-import { addWait, isTurnOpen, waitOf } from "@/lib/local-waits";
+import { addWait, isTurnOpen, notedWait, waitOf } from "@/lib/local-waits";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
 import type { ApiRun, ApiRunEvent } from "./types";
@@ -40,10 +40,11 @@ import type { ApiRun, ApiRunEvent } from "./types";
  * tool's questions are approvals with `desktop` set: their cards show, but the run doesn't pause on
  * them (the desktop waits for the answer, and no `run_resumed` follows).
  *
- * A local turn may wait for hours and then carry on (ADR 0040): its plan's limit is reached, or its
- * computer is away. The run stays `waiting_desktop` and the reply stays unfinished; the chat shows
+ * A local turn may wait for hours and then carry on (ADR 0040): its plan's limit is reached, its
+ * computer is away, or it needs an answer. The run stays `waiting_desktop` and the reply stays unfinished; the chat shows
  * the wait instead of the work. Each wait that ends is added to the run's `waited`, and the finished
- * reply takes it, so it can say once what it waited for.
+ * reply takes it, so it can say once what it waited for. New messages to that bot wait too, and the
+ * newest one's answer covers them all (`message_read` for the ones before it).
  */
 
 /** A bot reply in progress. Known from the moment you send, so the Stop button can show. */
@@ -242,7 +243,11 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
 
     case "message_read": {
       const { messageId } = event.data;
-      if (!chat.messages.some((m) => m.id === messageId)) return chat;
+      const index = chat.messages.findIndex((m) => m.id === messageId);
+      // Older than the message being answered: they waited together and are answered together (ADR 0040),
+      // so it wasn't read in the middle of the work.
+      const isAnsweredTogether = index < chat.messages.findIndex((m) => m.id === run?.triggerMessageId);
+      if (index === -1 || isAnsweredTogether) return chat;
       return { ...chat, messages: chat.messages.map((m) => (m.id === messageId ? { ...m, readWhileWorking: true } : m)) };
     }
 
@@ -585,10 +590,9 @@ const planCard = (plan: NonNullable<LocalTurn["plan"]>): MessagePart => ({
  */
 export function withTurn(run: ActiveRun | undefined, turn: LocalTurn | undefined, at?: string): Pick<ActiveRun, "localTurn" | "waited"> {
   const before = run?.localTurn;
-  const waitedFor = waitOf(before);
-  if (!before || !waitedFor || waitedFor === waitOf(turn)) return { localTurn: turn, waited: run?.waited };
+  if (!before || notedWait(before) === notedWait(turn)) return { localTurn: turn, waited: run?.waited };
   const ms = before.waitingSince && at ? Date.parse(asUtc(at)) - Date.parse(before.waitingSince) : undefined;
-  return { localTurn: turn, waited: addWait(run?.waited, waitedFor, before, ms !== undefined && ms >= 0 ? ms : undefined) };
+  return { localTurn: turn, waited: addWait(run?.waited, before, ms !== undefined && ms >= 0 ? ms : undefined) };
 }
 
 /** The run's local turn is over: it carries on without the desktop. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayKey, dayLabel, startsADay } from "./days";
+import { dayKey, dayLabel, startsADay, whenWords } from "./days";
 
 // 10:00 on Thursday, November 26, 2026 (UTC): 15:00 in Karachi, 02:00 in Los Angeles.
 const NOW = Date.parse("2026-11-26T10:00:00Z");

@@ -1,4 +1,4 @@
-import type { LocalTurn, LocalWaitReason, Message } from "../types";
+import type { Approval, LocalTurn, LocalWaitReason, Message } from "../types";
 import type { ActiveRun } from "../api/run-events";
 
 /**
@@ -6,8 +6,8 @@ import type { ActiveRun } from "../api/run-events";
  * Ali's PC, and Ali's Claude limit was reached in the middle of its work: that chat shows the wait.
  * An answer further up in it waited too. Only src/data/store.ts imports this, and plays it on timers.
  *
- * A message to a bot on Ali's PC plays the other cases, each over in a minute or two (`demoWaitFor`):
- * "… limit", "… unknown limit", "… offline", "… quiet".
+ * A message to a bot on Ali's PC plays each case (`demoWaitFor`). These words in it start one:
+ * "limit", "unknown limit", "third limit" (it asks), "offline", "quiet", "ask me" (an approval), "teammate".
  */
 
 export const threadId = "t_talent";
@@ -57,7 +57,7 @@ export const finishedPlan = planCard(STEPS.length);
 export interface DemoWait {
   reason: LocalWaitReason;
   turn: Pick<LocalTurn, "state" | "waitingReason">;
-  /** How long it lasts here. */
+  /** How long it lasts here, unless a person or a teammate ends it. */
   ms: number;
   /** Nobody said when the limit resets. */
   unknownReset?: boolean;
@@ -66,10 +66,25 @@ export interface DemoWait {
 const LIMIT: DemoWait = { reason: "limit", turn: { state: "waiting_limit", waitingReason: "limit" }, ms: 120_000 };
 const WAITS: [RegExp, DemoWait][] = [
   [/\bunknown limit\b/i, { ...LIMIT, unknownReset: true }],
+  [/\bthird limit\b/i, { ...LIMIT, reason: "ask", turn: { state: "waiting_limit", waitingReason: "ask" } }],
   [/\blimit\b/i, LIMIT],
   [/\boffline\b/i, { reason: "offline", turn: { state: "queued", waitingReason: "offline" }, ms: 65_000 }],
   [/\bquiet\b/i, { reason: "lost", turn: { state: "interrupted", waitingReason: "lost" }, ms: 65_000 }],
+  [/\bask me\b/i, { reason: "approval", turn: { state: "parked", waitingReason: "approval" }, ms: 0 }],
+  [/\bteammate\b/i, { reason: "teammate", turn: { state: "parked", waitingReason: "teammate" }, ms: 0 }],
 ];
+
+/** What the agent asks before it goes on ("ask me"). */
+export const approval: Pick<Approval, "riskClass" | "title" | "summary" | "preview"> = {
+  riskClass: "write-external", title: "Run a command", summary: "Install the packages the notes script needs.",
+  preview: [{ label: "Command", value: "npm install" }],
+};
+
+/** What it hands over, and the teammate's answer ("teammate"). */
+export const handoff = {
+  toBotId: "b_sales", task: "Which three customers asked for the summary first?",
+  reply: "Acme, Globex and Initech, in that order. Acme needs it by Thursday.",
+};
 
 /** The wait a message asks the demo to play, if any. */
 export const demoWaitFor = (text: string): DemoWait | undefined => WAITS.find(([asks]) => asks.test(text))?.[1];

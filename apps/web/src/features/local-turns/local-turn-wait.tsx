@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useWaitingRun } from "@/data/store";
 import type { Message } from "@/data/types";
+import { waitOf } from "@/lib/local-waits";
 import { WaitedNote } from "./waited-note";
 import { WaitingLine } from "./waiting-line";
 
@@ -11,7 +12,7 @@ import { WaitingLine } from "./waiting-line";
 export function LocalTurnWait({ message, children }: { message: Message; children?: ReactNode }) {
   const waiting = useWaitingRun(message.id);
   // Keyed by the wait, so a button pressed in one isn't still pressed in the next.
-  if (waiting) return <WaitingLine key={`${waiting.localTurn!.agent} ${waiting.localTurn!.state}`} run={waiting} hasWork={hasWork(message)} />;
+  if (waiting) return <WaitingLine key={`${waiting.localTurn!.agent} ${waitOf(waiting.localTurn)}`} run={waiting} hasWork={hasWork(message)} />;
   if (message.waited && message.status !== "streaming") return <WaitedNote waited={message.waited} threadId={message.threadId} />;
   return children;
 }

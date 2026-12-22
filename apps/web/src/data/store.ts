@@ -36,7 +36,7 @@ import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
 import { firstName } from "@/lib/home";
 import { LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
-import { waitOf, waitedThing } from "@/lib/local-waits";
+import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
@@ -1022,7 +1022,7 @@ function followChat(orgId: string, threadId: string, after?: number): () => void
 
 /** How often a chat you left while a bot was replying there is checked. */
 export const LEFT_CHAT_CHECK_MS = 3_000;
-/** A bot that waits (for its plan's limit, for a computer: ADR 0040) may wait for hours: its chat is checked this often. */
+/** A bot whose local turn waits (ADR 0040) may do so for hours: its chat is checked this often. */
 export const WAITING_CHAT_CHECK_MS = 60_000;
 const leftChats = new Set<string>();
 /** When each of them was last checked. */
@@ -1157,18 +1157,22 @@ function withRunStatus(st: State): State {
 }
 
 /**
- * The most urgent of a bot's runs decides how it shows. A bot that only waits (ADR 0040) isn't
- * working and nothing is wrong: it rests, with the grey light, and says what it waits for.
+ * The most urgent of a bot's runs decides how it shows. A bot that only waits for a limit or a
+ * computer (ADR 0040) isn't working and nothing is wrong: it rests, with the grey light, and says
+ * what it waits for. One that needs your answer shows it like any approval.
  */
 function runStatus(all: ActiveRun[], st: State): Pick<Bot, "status" | "statusText"> | undefined {
-  const runs = all.filter((r) => !isWaitingRun(r));
-  if (runs.length === 0 && all.length > 0) return { status: "sleeping", statusText: waitingStatus(all[0], st) };
+  // Messages waiting behind a run say nothing about what the bot does now.
+  const runs = all.some((r) => !r.queued) ? all.filter((r) => !r.queued) : all;
+  const waitsFor = (r: ActiveRun) => (r.status === "waiting_desktop" ? waitOf(r.localTurn) : undefined);
   if (runs.some((r) => r.status === "needs_attention")) return { status: "error", statusText: NEEDS_ATTENTION };
-  if (runs.some((r) => r.status === "waiting_approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
-  const running = runs.find((r) => r.status !== "waiting_handoff");
+  if (runs.some((r) => r.status === "waiting_approval" || waitsFor(r) === "approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
+  if (runs.some((r) => waitsFor(r) === "ask")) return { status: "waiting-approval", statusText: "Asks if it may carry on" };
+  const running = runs.find((r) => r.status !== "waiting_handoff" && !waitsFor(r));
   if (running?.status === "waiting_desktop") return { status: "working", statusText: localTurnStatus(running.localTurn) };
   if (running) return { status: "working", statusText: running.messageId ? "Replying…" : "Thinking…" };
-  return runs.length > 0 ? { status: "working", statusText: WAITING_ON_TEAMMATES } : undefined;
+  if (runs.some((r) => r.status === "waiting_handoff" || waitsFor(r) === "teammate")) return { status: "working", statusText: WAITING_ON_TEAMMATES };
+  return runs.length > 0 ? { status: "sleeping", statusText: waitingStatus(runs[0], st) } : undefined;
 }
 
 const WAITING_ON_TEAMMATES = "Waiting on teammates";
@@ -1179,14 +1183,7 @@ const WAITING_FOR = "Waiting for ";
 /** "Waiting for your Claude limit". No time in it: this line is kept as it is, and "tomorrow" would go stale. */
 function waitingStatus(run: ActiveRun, st: State): string {
   const turn = run.localTurn!;
-  return WAITING_FOR + waitedThing(waitOf(turn)!, turn, requesterOf(st, { ...run, requesterId: turn.requesterId }).whose);
-}
-
-/** Whose work something is, as far as this page knows: a local turn runs on their computer and their plan. */
-export interface Requester {
-  isYou: boolean;
-  /** "your", "Sara's"; undefined when it isn't known. */
-  whose?: string;
+  return WAITING_FOR + waitedThing(notedWait(turn) ?? "offline", turn, requesterOf(st, { ...run, requesterId: turn.requesterId }));
 }
 
 /** The API's word for it; else whoever wrote the message that started it; else the one person in a DM. */
@@ -1194,9 +1191,9 @@ function requesterOf(st: State, of: { threadId: string; requesterId?: string; tr
   const asked = st.messages.find((m) => m.id === of.triggerMessageId)?.author;
   const dm = st.threads.find((t) => t.id === of.threadId && t.kind === "dm");
   const userId = of.requesterId ?? (asked?.type === "user" ? asked.id : dm?.participants.find((p) => p.type === "user")?.id);
-  if (userId !== undefined && userId === st.currentUserId) return { isYou: true, whose: "your" };
+  if (userId !== undefined && userId === st.currentUserId) return { isYou: true };
   const name = firstName(st.users.find((u) => u.id === userId)?.name ?? "");
-  return { isYou: false, whose: name ? `${name}'s` : undefined };
+  return { isYou: false, ...(name ? { name } : {}) };
 }
 
 /** A bot working through a local agent: "Waiting for Ali's PC", then "Working in Claude Code". */
@@ -1462,6 +1459,7 @@ const chatActions = {
   async stopReplies(threadId: string): Promise<ActionResult> {
     const runs = state.runs.filter((r) => r.threadId === threadId);
     if (isDemoMode()) {
+      dropMockQueued(threadId);
       runs.forEach((r) => stopMockRun(r.id));
       return { ok: true };
     }
@@ -1499,6 +1497,21 @@ const chatActions = {
     }
     try {
       await runApi.switchLocalTurn(state.org.id, runId, modelId);
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Carry on: work that met a plan's limit again and again may take the next window too (ADR 0040). The stream says when. */
+  async carryOnLocalTurn(runId: string): Promise<ActionResult> {
+    if (isDemoMode()) {
+      const turn = state.runs.find((r) => r.id === runId)?.localTurn;
+      if (turn) moveMockTurn(runId, { ...turn, waitingReason: "limit" });
+      return { ok: true };
+    }
+    try {
+      await runApi.carryOnLocalTurn(state.org.id, runId);
       return { ok: true };
     } catch (error) {
       return failure(error);
@@ -1885,6 +1898,10 @@ function decideMockApproval(approvalId: string, decision: "approve" | "deny", ed
         : a,
     ),
   }));
+
+  // A local agent's question: its turn was parked for the answer, and carries on (ADR 0040).
+  const parked = before.runId ? mockDemoRuns.get(before.runId) : undefined;
+  if (parked?.carryOn) return later(parked.carryOn, 700);
 
   // Keep the bot's status honest: how many decisions does it still need from you?
   const stillWaiting = state.approvals.filter((x) => x.botId === before.botId && x.status === "pending").length;
@@ -3585,7 +3602,7 @@ export const actions = {
     if (parseSlashCommand(text, s.slashCommands)?.command.kind === "direct") return;
     const routing = routeMessage(mockChatBots(s, thread), text, { orgBots: s.bots, hopLimit: HOP_LIMIT });
     // Files alone: the fake reply quotes their names instead of the (empty) text.
-    queueMockReplies(threadId, routing.replies, text || attachments.map((f) => fileNameOf(f.path)).join(", "));
+    queueMockReplies(threadId, msg.id, routing.replies, text || attachments.map((f) => fileNameOf(f.path)).join(", "));
   },
 
   /** Marks the question answered. On the API the answer is also sent as your message, so the bot gets it. */
@@ -4184,14 +4201,33 @@ function mockChatBots(s: State, thread: Thread): ChatBots {
 }
 
 /** MOCK ONLY: replies waiting their turn, per chat (one bot replies at a time, as on the API). */
-const mockQueues = new Map<string, { reply: BotReply; trigger: string }[]>();
+const mockQueues = new Map<string, { reply: BotReply; trigger: string; afterTurn?: boolean }[]>();
 
-function queueMockReplies(threadId: string, replies: BotReply[], trigger: string) {
+function queueMockReplies(threadId: string, messageId: string, replies: BotReply[], trigger: string) {
   const queue = mockQueues.get(threadId) ?? [];
   const idle = queue.length === 0;
-  queue.push(...replies.map((reply) => ({ reply, trigger })));
+  for (const reply of replies) {
+    const { botId } = reply;
+    const afterTurn = state.runs.some((r) => r.threadId === threadId && r.botId === botId && r.status === "waiting_desktop");
+    if (afterTurn) {
+      // Written while the bot is on a local turn: the newest one's reply answers them all (ADR 0040).
+      const earlier = queue.findIndex((q) => q.afterTurn && q.reply.botId === botId);
+      if (earlier !== -1) queue.splice(earlier, 1);
+      const runId = `mock-queued-${id()}`;
+      setMockRun({ id: runId, threadId, botId, triggerMessageId: messageId, queued: true }, runId);
+    }
+    queue.push({ reply, trigger, afterTurn });
+  }
   mockQueues.set(threadId, queue);
   if (idle && queue.length > 0) fakeBotReply(threadId, queue[0].reply, queue[0].trigger);
+}
+
+/** The messages that wait for a local turn stop waiting: for `botId`, as its reply starts, or all of them, on Stop. */
+function dropMockQueued(threadId: string, botId?: string) {
+  const isDropped = (r: ActiveRun) => r.threadId === threadId && r.queued && (botId ?? r.botId) === r.botId;
+  if (!state.runs.some(isDropped)) return;
+  set((st) => withRunStatus({ ...st, runs: st.runs.filter((r) => !isDropped(r)) }));
+  if (!botId) mockQueues.set(threadId, (mockQueues.get(threadId) ?? []).filter((q) => !q.afterTurn));
 }
 
 /**
@@ -4234,6 +4270,7 @@ function mockReplyText(threadId: string, botId: string, trigger: string): string
 
 /** MOCK ONLY: simulates a bot streaming a reply. Real replies arrive over realtime. */
 function fakeBotReply(threadId: string, reply: BotReply, userText: string) {
+  dropMockQueued(threadId, reply.botId);
   const bot = state.bots.find((b) => b.id === reply.botId);
   if (!bot) return finishMockReply(threadId, reply, "");
   if (bot.id === chiefDemo.chiefId && chiefDemo.trigger.test(userText)) return playChiefDemo(threadId, reply);
@@ -4294,6 +4331,8 @@ interface MockDemoRun {
   /** On a computer: the reply it's working on, and the cards to finish it with. */
   text?: string;
   cards?: MessagePart[];
+  /** Goes on with a turn that was parked until a person or a teammate answered. */
+  carryOn?: () => void;
 }
 
 /** Demo runs still going, by run id: what Stop needs to wind one down, and another model to take one over. */
@@ -4390,20 +4429,71 @@ function playMockTurn(runId: string, demo: MockDemoRun, wait?: waitingDemo.DemoW
     const turn = state.runs.find((r) => r.id === runId)?.localTurn;
     if (isLive() && turn) moveMockTurn(runId, { ...turn, waitingSince: undefined, waitingReason: undefined, resumeAt: undefined, ...change });
   };
-  let at = 1_200;
-  LOCAL_DEMO_STEPS.forEach((detail, step) => {
-    // A computer that's off is waited for before anything starts; a limit is reached in the middle.
-    if (wait && step === (wait.reason === "offline" ? 0 : 2)) {
-      later(() => {
-        const knowsReset = wait.reason === "limit" && !wait.unknownReset;
-        move({ ...wait.turn, waitingSince: now(), ...(knowsReset ? { resumeAt: new Date(Date.now() + wait.ms).toISOString() } : {}) });
-      }, at);
-      at += wait.ms;
-    }
-    later(() => move({ state: "working", detail, startedAt: state.runs.find((r) => r.id === runId)?.localTurn?.startedAt ?? now() }), at);
-    at += 1_600;
-  });
-  later(() => isLive() && writeMockReply(runId, demo), at);
+  const workFrom = (step: number) => {
+    if (!isLive()) return;
+    if (step === LOCAL_DEMO_STEPS.length) return writeMockReply(runId, demo);
+    move({ state: "working", detail: LOCAL_DEMO_STEPS[step], startedAt: state.runs.find((r) => r.id === runId)?.localTurn?.startedAt ?? now() });
+    later(() => (wait && step === 1 && wait.reason !== "offline" ? waitThen(step + 1) : workFrom(step + 1)), 1_600);
+  };
+  const waitThen = (step: number) => {
+    if (!wait || !isLive()) return;
+    const resumeAt = wait.turn.state === "waiting_limit" && !wait.unknownReset ? new Date(Date.now() + wait.ms).toISOString() : undefined;
+    move({ ...wait.turn, waitingSince: now(), ...(resumeAt ? { resumeAt } : {}) });
+    demo.carryOn = () => {
+      demo.carryOn = undefined;
+      workFrom(step);
+    };
+    if (wait.reason === "approval") return askMockApproval(runId, demo);
+    if (wait.reason === "teammate") return handMockTask(runId, demo);
+    later(resumeWhenAllowed, wait.ms);
+  };
+  // One that asks first stays where it is until someone pressed Carry on.
+  const resumeWhenAllowed = () => {
+    if (!isLive()) return;
+    if (state.runs.find((r) => r.id === runId)?.localTurn?.waitingReason === "ask") return later(resumeWhenAllowed, 1_000);
+    demo.carryOn?.();
+  };
+  // A computer that's off is waited for before anything starts; the other waits come in the middle.
+  later(() => (wait?.reason === "offline" ? waitThen(0) : workFrom(0)), 1_200);
+}
+
+/** A card in the reply being worked on, kept for the finished one. */
+function addMockCard(runId: string, demo: MockDemoRun, card: MessagePart) {
+  demo.cards = [...(demo.cards ?? []), card];
+  const messageId = state.runs.find((r) => r.id === runId)?.messageId;
+  set((st) => ({ ...st, messages: st.messages.map((m) => (m.id === messageId ? { ...m, parts: [...m.parts, card] } : m)) }));
+}
+
+/** The agent asks before it goes on: its turn is parked until you decide on the card. */
+function askMockApproval(runId: string, demo: MockDemoRun) {
+  const { threadId, reply: { botId } } = demo;
+  const { desktopId = "", desktopName, agent, agentName } = state.runs.find((r) => r.id === runId)!.localTurn!;
+  const approval: Approval = {
+    ...waitingDemo.approval, id: `mock-approval-${id()}`, runId, threadId, botId, status: "pending", requestedAt: now(),
+    desktop: { id: desktopId, name: desktopName, agent, agentName },
+  };
+  set((st) => ({ ...st, approvals: [approval, ...st.approvals] }));
+  addMockCard(runId, demo, { type: "approval", approvalId: approval.id });
+}
+
+/** The agent hands a Task to a teammate: its turn is parked until that's done. */
+function handMockTask(runId: string, demo: MockDemoRun) {
+  const { threadId, reply: { botId } } = demo;
+  const { toBotId, task, reply } = waitingDemo.handoff;
+  const teammate = state.bots.find((b) => b.id === toBotId);
+  if (!teammate) return demo.carryOn?.();
+  const taskId = `mock-task-${id()}`;
+  demo.taskIds.push(taskId);
+  addMockCard(runId, demo, { type: "handoff", taskId, fromBotId: botId, toBotId, task, status: "working" });
+  later(() => {
+    if (mockDemoRuns.get(runId) !== demo) return;
+    streamMockReply(threadId, teammate, reply, (messageId) => {
+      const done: TaskChange = { taskId, status: "done", resultMessageId: messageId, resultPreview: taskPreview(reply) };
+      changeMockTask(done);
+      demo.cards = demo.cards?.map((card) => (card.type === "handoff" && card.taskId === taskId ? { ...card, ...done } : card));
+      demo.carryOn?.();
+    }, () => mockDemoRuns.get(runId) !== demo);
+  }, 8_000);
 }
 
 /** The turn is over: the reply is written, and says what it waited for. */
@@ -4428,7 +4518,7 @@ function switchMockTurn(runId: string, modelId: string) {
   const turn = state.runs.find((r) => r.id === runId)?.localTurn;
   const before = mockDemoRuns.get(runId);
   if (!turn || !before) return;
-  const demo = { ...before };
+  const demo = { ...before, carryOn: undefined };
   mockDemoRuns.set(runId, demo);
   const local = parseLocalModel(modelId);
   if (!local) return writeMockReply(runId, demo);
@@ -4473,6 +4563,7 @@ function stopMockRun(runId: string) {
   // A reply still waiting for a computer goes with it, unless it holds something already: that stays, as it is.
   set((st) => ({
     ...st,
+    approvals: st.approvals.map((a) => (a.runId === runId && a.status === "pending" ? { ...a, status: "expired" as const } : a)),
     messages: st.messages
       .filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId))
       .map((m) => (m.id === unfinished ? { ...m, status: "complete" as const } : m)),
@@ -4583,6 +4674,8 @@ export interface QueuedRun {
   /** The bot working in the chat now: the one that reads it if you Send now. */
   botId: string;
   sendingNow: boolean;
+  /** That bot is on a local turn: it can't read this in the middle, so all such messages are answered when it's done (ADR 0040). */
+  afterTurn?: true;
 }
 
 /**
@@ -4596,8 +4689,26 @@ export function queuedRunOf(st: Pick<State, "runs">, messageId: string): QueuedR
   const working = st.runs.find(
     (r) => r.threadId === run.threadId && r.id !== run.id && !r.queued && r.botId !== undefined && (run.botId ?? r.botId) === r.botId,
   );
-  return working?.botId ? { runId: run.id, botId: working.botId, sendingNow: Boolean(run.sendingNow) } : undefined;
+  if (!working?.botId) return undefined;
+  return { runId: run.id, botId: working.botId, sendingNow: Boolean(run.sendingNow), ...(working.status === "waiting_desktop" ? { afterTurn: true } : {}) };
 }
+
+/** How many of its writer's messages wait together for the same local turn, on the newest of them; 0 on the others. */
+export const useWaitingTogether = (messageId: string): number =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const queued = queuedRunOf(s, messageId);
+        const message = s.messages.find((m) => m.id === messageId);
+        if (!queued?.afterTurn || !message) return 0;
+        const together = s.messages.filter(
+          (m) => m.threadId === message.threadId && m.author.id === message.author.id && queuedRunOf(s, m.id)?.botId === queued.botId,
+        );
+        return together.at(-1)?.id === messageId ? together.length : 0;
+      },
+      [messageId],
+    ),
+  );
 
 export const useQueuedRun = (messageId: string) => useStore(useCallback((s: State) => queuedRunOf(s, messageId), [messageId]));
 export const useModel = (id?: string) => useStore(useCallback((s: State) => s.models.find((m) => m.id === id), [id]));
@@ -4706,11 +4817,15 @@ export const useReplyLocalTurn = (messageId: string): LocalTurn | null | undefin
     ),
   );
 
-/** The run writing this reply, while its local turn waits and will carry on by itself (ADR 0040). */
+/** The run writing this reply, while its local turn waits (ADR 0040). */
 export const useWaitingRun = (messageId: string): ActiveRun | undefined =>
   useStore(
     useCallback((s: State) => s.runs.find((r) => isWaitingRun(r) && (r.messageId === messageId || typingId(r.id) === messageId)), [messageId]),
   );
+
+/** The first approval a run waits for: where its card is. */
+export const usePendingApprovalOf = (runId: string): string | undefined =>
+  useStore(useCallback((s: State) => s.approvals.find((a) => a.runId === runId && a.status === "pending")?.id, [runId]));
 
 /** A bot's runs that wait like that, for its page. */
 export const useBotWaits = (botId: string): ActiveRun[] =>

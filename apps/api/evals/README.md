@@ -1,12 +1,14 @@
 # Evaluations
 
+Two sets, both run by a real model. **The 20 real jobs** (`python -m evals`) are everyday tasks on pretend apps, run before each release: see [docs/testing/real-jobs.md](../../../docs/testing/real-jobs.md). **The basic checks** below (`python -m evals.basics`) are quick single behaviours on the demo tools.
+
 Real tasks run by a bot with a real model, each checked by what the bot did: the tools it used, the approvals it asked for, and, for a few, what it said. The pass rate tells you whether a change to the agent made it better or worse. Run them before and after a change to the runtime or the prompt, with the same model.
 
 ```sh
 # from apps/api, with the provider's key in its variable (GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, ...)
-uv run python -m evals --model groq:openai/gpt-oss-120b --pause 20
-uv run python -m evals --model anthropic:claude-sonnet-5-5 --repeat 3
-uv run python -m evals --model groq:openai/gpt-oss-120b --only looks-it-up,respects-a-no
+uv run python -m evals.basics --model groq:openai/gpt-oss-120b --pause 20
+uv run python -m evals.basics --model anthropic:claude-sonnet-5-5 --repeat 3
+uv run python -m evals.basics --model groq:openai/gpt-oss-120b --only looks-it-up,respects-a-no
 ```
 
 - `--repeat 3` runs each case three times: models vary, so one run can mislead.

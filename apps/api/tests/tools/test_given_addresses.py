@@ -156,6 +156,14 @@ async def test_the_persons_address_opens_the_short_way_they_wrote_it(web: Web) -
     assert "address=written by a person" in (await web.last_call()).decision_trace
 
 
+async def test_the_pages_of_an_earlier_reply_open_in_the_next_message(web: Web) -> None:
+    await web.level("read-only")
+    web.net.results["news"] = [{"title": "One", "url": f"{SITE}/1"}, {"title": "Two", "url": f"{SITE}/2"}]
+    await web.send("What's in the news?", search())
+    run = await web.send("Open the second one", read(f"{SITE}/2"))
+    assert (run.status, web.net.opened) == ("succeeded", [f"{SITE}/2"])
+
+
 # At most GIVEN_ADDRESS_LIMIT of them: which ones a bot opens can spell something out too
 
 

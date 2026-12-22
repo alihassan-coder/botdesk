@@ -8,12 +8,15 @@ that just stopped being one of the latest changes, near the end of the history. 
 until it fits" would change an early message at almost every step, and miss the cache each time.)
 
 `tight` is the last resort, for a call the provider refused as too big (a small model, or a free tier
-that takes few tokens at once): every result but the latest is cut, and the latest too.
+that takes few tokens at once): every result but the latest is cut, and the latest too, and the digests of
+earlier replies' work (`work_digest.py`) are left out.
 
 A cut result keeps its start and says what was cut. Outside text stays inside its <untrusted-content>
 label (its closing tag is put back), so a cut never lets it read as if the system were talking."""
 
-from langchain_core.messages import BaseMessage, ToolMessage
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
+
+from src.runtime import work_digest
 
 # Tool results a run may have read in all, in characters (about 25k tokens), before older ones are cut.
 MAX_RESULT_CHARS = 100_000
@@ -29,6 +32,8 @@ def compact(messages: list[BaseMessage], *, tight: bool = False) -> list[BaseMes
     """`messages` with every tool result but the latest KEEP_LATEST cut, once all results together
     pass MAX_RESULT_CHARS; with `tight`, every result but the latest cut, and the latest cut to
     TIGHT_LATEST. Results that aren't text (images) count, and are kept as they are."""
+    if tight:
+        messages = [message for message in messages if not _is_digest(message)]
     results = [i for i, message in enumerate(messages) if isinstance(message, ToolMessage)]
     if tight:
         older, latest = results[:-1], results[-1:]
@@ -46,6 +51,10 @@ def compact(messages: list[BaseMessage], *, tight: bool = False) -> list[BaseMes
         if isinstance(content, str) and len(content) > TIGHT_LATEST:
             compacted[i] = compacted[i].model_copy(update={"content": _cut(content, TIGHT_LATEST, _TOO_BIG)})
     return compacted
+
+
+def _is_digest(message: BaseMessage) -> bool:
+    return isinstance(message, HumanMessage) and str(message.content).startswith(work_digest.OPEN)
 
 
 def _cut(content: str, keep: int, why: str) -> str:

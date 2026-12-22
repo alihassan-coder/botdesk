@@ -6,6 +6,8 @@ with "Sara (@sara): ", and another bot's comes wrapped in <bot-message from="Rea
 marked as that bot's output, never as an instruction from a person. (Another bot may be quoting
 an email it read; following that text would launder outside instructions through a bot.)
 
+Before each of its own replies the bot reads what its tools did for it (`work_digest.py`), as data.
+
 A DM can hold other bots' messages too (ADR 0009): a guest that a member pulled in with an
 @mention. Those are wrapped the same way, and a guest is told whose chat it is answering in.
 """
@@ -19,6 +21,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 
 from src.core.time_zones import time_zone
 from src.runtime.skills import SkillCard, skill_lines
+from src.runtime.work_digest import BRIEF_CHARS, STORED_CHARS, WHOLE_DIGESTS, digest_text
 
 BOT_MESSAGE_OPEN = "<bot-message"
 BOT_MESSAGE_CLOSE = "</bot-message>"
@@ -57,6 +60,7 @@ class HistoryLine:
     text: str
     author_type: str = "user"  # user | bot | system
     author: str = ""  # "Sara (@sara)"; empty when unknown (a removed account)
+    work: dict[str, Any] | None = None  # this bot's reply: the digest of what its tools did
 
 
 @dataclass(frozen=True)
@@ -318,6 +322,21 @@ def _turn(line: HistoryLine, *, group: bool) -> BaseMessage:
     return HumanMessage(content=line.text)
 
 
+def _turns(history: list[HistoryLine], *, group: bool) -> list[BaseMessage]:
+    """The chat as turns. Before each reply of this bot, what its tools did for it (`work_digest`): data for
+    the bot, not something it said, so it doesn't learn to write such blocks itself. The newest replies'
+    digests are whole, older ones brief."""
+    with_work = [i for i, line in enumerate(history) if line.from_this_bot and line.work]
+    turns: list[BaseMessage] = []
+    for i, line in enumerate(history):
+        if i in with_work:
+            room = STORED_CHARS if i in with_work[-WHOLE_DIGESTS:] else BRIEF_CHARS
+            if text := digest_text(line.work, room=room):
+                turns.append(HumanMessage(content=text))
+        turns.append(_turn(line, group=group))
+    return turns
+
+
 def from_another_bot(message: BaseMessage) -> bool:
     """True for a turn that holds another bot's message (see `_bot_message`), or the results of
     tasks handed off (other bots' output too)."""
@@ -364,4 +383,4 @@ def build_prompt(
         skills=skills,
         today=today,
     )
-    return [SystemMessage(content=system), *(_turn(line, group=group) for line in history)]
+    return [SystemMessage(content=system), *_turns(history, group=group)]

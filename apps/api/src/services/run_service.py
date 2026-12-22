@@ -250,6 +250,7 @@ class ChatLine:
     message_id: uuid.UUID | None = None
     # A person wrote it, in this chat: not a routine's or trigger's words, or a task from another bot.
     from_person: bool = False
+    work: dict[str, Any] | None = None  # a bot's reply: the digest of what its tools did (`work_digest`)
 
 
 @dataclass(frozen=True)
@@ -335,6 +336,7 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: b
     return ChatLine(
         message_id=line.id,
         from_person=line.author_type == "user",
+        work=line.work,
         from_this_bot=line.author_type == "bot" and line.author_id == bot_id,
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),
@@ -667,6 +669,7 @@ def chat_lines(thread_id: uuid.UUID) -> Select[Any]:
             Message.author_type,
             Message.author_id,
             Message.parts,
+            Message.work,
             User.name.label("user_name"),
             User.handle.label("user_handle"),
             author_bot.name.label("bot_name"),
@@ -719,11 +722,12 @@ async def save_reply(
     text: str,
     settings: Settings,
     extra_parts: list[dict[str, Any]] | None = None,
+    work: dict[str, Any] | None = None,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
-    tool lines, go before the text), with its `message_saved` event. Bots the reply @mentions
-    get queued runs one hop on (ADR 0009); past the hop limit, a system message says the chain
-    stopped instead. The caller commits, then starts `runs`.
+    tool lines, go before the text; `work`: the digest of what its tools did), with its
+    `message_saved` event. Bots the reply @mentions get queued runs one hop on (ADR 0009); past the
+    hop limit, a system message says the chain stopped instead. The caller commits, then starts `runs`.
 
     Safe to call twice: a saved reply is returned as it is, and starts nothing again."""
     run = await db.get(Run, run_id)
@@ -735,6 +739,8 @@ async def save_reply(
     assert thread is not None  # a run's chat is removed with it
     message = _message(thread, author_type="bot", author_id=run.bot_id, parts=[*(extra_parts or []), text_part(text)])
     message.id = message_id
+    if work:
+        message.work = work
     db.add(message)
     await db.flush()  # before the run points at it (no ORM relationships to order the writes)
     thread.last_message_at = message.created_at

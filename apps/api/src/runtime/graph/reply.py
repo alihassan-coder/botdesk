@@ -1,17 +1,39 @@
 """The end of a run: its reply saved (and the bots it mentions started), then memories."""
 
 import uuid
+from typing import Any
 
 from langgraph.runtime import Runtime
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.runtime.graph.context import _bot_memory_on, _last_human_text, _memory_scope
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
 from src.runtime.plans import plan_part
+from src.runtime.work_digest import Call, digest
 from src.services import (
     run_service,
     tool_execution_service,
 )
+
+
+async def _work_digest(db: AsyncSession, deps: RunDeps) -> dict[str, Any] | None:
+    """What this run's tools did and found, kept short with its reply for the bot's next runs."""
+    calls = []
+    for call in await tool_execution_service.of_run(db, deps.run_id):
+        tool = deps.registry.get(call.tool_name)  # None: an MCP server's, or one no longer here
+        calls.append(
+            Call(
+                tool=call.tool_name,
+                args=call.args,
+                status=call.status,
+                result=call.result,
+                error=call.error,
+                outside=tool is None or tool.spec.untrusted_output,
+                gives_addresses=tool is not None and tool.spec.gives_addresses,
+            )
+        )
+    return digest(calls)
 
 
 async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -32,6 +54,7 @@ async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             text=state.get("reply", ""),
             settings=deps.settings,
             extra_parts=cards,
+            work=await _work_digest(db, deps),
         )
         await deps.start_runs(db, saved.runs)
         await db.commit()

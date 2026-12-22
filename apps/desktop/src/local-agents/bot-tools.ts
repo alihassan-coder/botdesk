@@ -4,9 +4,14 @@
  * tools. A call can wait for a person longer than an agent lets one call take, so after `holdMs` the
  * agent gets a "not done yet" with the call's id, and `botdesk_wait` waits on. The call itself goes on
  * meanwhile: only the agent calling it off, or the turn ending, withdraws it.
+ *
+ * The server does each call id at most once, so a call made again must keep its id. Agents make one again
+ * on a new connection and under a new request id, or because the model tries again. So the same tool with
+ * the same arguments is the same call for as long as the agent doesn't have its answer.
  */
 import { randomBytes } from "node:crypto";
-import type { McpAnswer, McpEndpoint, McpTool } from "./mcp-server";
+import { isDeepStrictEqual } from "node:util";
+import { DROPPED, type McpAnswer, type McpEndpoint, type McpTool } from "./mcp-server";
 import type { BotTool, BotToolCall, BotToolResult, WaitingFor } from "./types";
 
 /** What agents call this MCP server; their names for its tools start with it. */
@@ -14,6 +19,8 @@ export const TOOLS_SERVER = "botdesk_tools";
 export const WAIT_TOOL = "botdesk_wait";
 /** Long enough for most approvals, short enough for the model's prompt cache to still be warm. */
 export const HOLD_MS = 240_000;
+/** How long a call whose connection went away waits for the agent to make it again, before it's withdrawn. */
+const DROPPED_MS = 10_000;
 
 /** A turn's tools, as the runner gives them to an adapter. */
 export interface TurnTools {
@@ -22,54 +29,95 @@ export interface TurnTools {
   instructions: string;
   /** Asks the server until the call is done. Never rejects: what went wrong is in the answer. */
   call(call: BotToolCall, watch: { withdrawn: AbortSignal; waiting(what: WaitingFor): void }): Promise<BotToolResult>;
+  /** The agent stands still for this call from now on, or no longer does. */
+  hold(callId: string, on: boolean): void;
 }
 
 interface Call {
   id: string;
   name: string;
+  args: Record<string, unknown>;
   waitingFor: WaitingFor;
   result: Promise<BotToolResult>;
+  withdraw: AbortController;
+  /** How many requests of the agent wait for it now. */
+  holders: number;
+  /** The agent has its result: the same call again is a new one. */
+  answered: boolean;
+  /** Its connection went away: withdraws it when the agent doesn't come back. */
+  dropped: NodeJS.Timeout | undefined;
 }
 
-export function toolsEndpoint(tools: TurnTools, { holdMs = HOLD_MS } = {}): McpEndpoint {
+export function toolsEndpoint(tools: TurnTools, { holdMs = HOLD_MS, droppedMs = DROPPED_MS } = {}): McpEndpoint {
   const names = new Set(tools.list.map((tool) => tool.name));
   const calls = new Map<string, Call>();
+  const requests = new Map<string, Call>();
+
+  /** Asks BotDesk about the call, for the first time or again after it was withdrawn. */
+  function ask(call: Call): void {
+    call.withdraw = new AbortController();
+    call.result = tools.call({ callId: call.id, name: call.name, arguments: call.args }, { withdrawn: call.withdraw.signal, waiting: (what) => (call.waitingFor = what) });
+  }
 
   /** The call's answer, or "not done yet" once it has waited `holdMs`. */
-  async function hold(call: Call): Promise<McpAnswer> {
+  async function hold(call: Call, cancelled: AbortSignal): Promise<McpAnswer> {
+    clearTimeout(call.dropped);
+    if (++call.holders === 1) tools.hold(call.id, true);
     let timer: NodeJS.Timeout | undefined;
     const tooLong = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), holdMs);
     });
-    const result = await Promise.race([call.result, tooLong]).finally(() => clearTimeout(timer));
-    return result ?? { text: notDoneYet(call) };
+    const gone = new Promise<McpAnswer>((resolve) => cancelled.addEventListener("abort", () => resolve({ text: "The call was cancelled.", isError: true }), { once: true }));
+    try {
+      const result = await Promise.race([call.result, tooLong, gone]);
+      if (result && !cancelled.aborted) call.answered = true;
+      return result ?? { text: notDoneYet(call) };
+    } finally {
+      clearTimeout(timer);
+      if (--call.holders === 0) tools.hold(call.id, false);
+    }
   }
 
-  function start(name: string, args: unknown, cancelled: AbortSignal): Promise<McpAnswer> {
-    const withdraw = new AbortController();
-    const call: Call = {
-      id: `call_${randomBytes(6).toString("hex")}`,
-      name,
-      waitingFor: "running",
-      result: Promise.resolve({ text: "", isError: true }),
-    };
-    call.result = tools.call({ callId: call.id, name, arguments: isObject(args) ? args : {} }, { withdrawn: withdraw.signal, waiting: (what) => (call.waitingFor = what) });
-    calls.set(call.id, call);
+  /** The call this one repeats: the same request sent again, or the same words while nobody has the answer. */
+  function repeated(name: string, args: Record<string, unknown>, request: string): Call | undefined {
+    const same = (call: Call) => call.name === name && isDeepStrictEqual(call.args, args);
+    const resent = request ? requests.get(request) : undefined;
+    return resent && same(resent) ? resent : [...calls.values()].find((call) => !call.answered && call.holders === 0 && same(call));
+  }
+
+  function start(name: string, args: Record<string, unknown>, cancelled: AbortSignal, request: string): Promise<McpAnswer> {
+    let call = repeated(name, args, request);
+    if (!call) {
+      call = { id: `call_${randomBytes(6).toString("hex")}`, name, args, waitingFor: "running", result: Promise.resolve({ text: "", isError: true }), withdraw: new AbortController(), holders: 0, answered: false, dropped: undefined };
+      calls.set(call.id, call);
+      ask(call);
+    } else if (call.withdraw.signal.aborted) ask(call);
+    if (request) requests.set(request, call);
+    const made = call;
     // Called off before its first answer: nobody will read the result, so nobody should have to approve it.
-    cancelled.addEventListener("abort", () => withdraw.abort(), { once: true });
-    return hold(call);
+    cancelled.addEventListener(
+      "abort",
+      () => {
+        if (cancelled.reason !== DROPPED) return made.withdraw.abort();
+        clearTimeout(made.dropped);
+        made.dropped = setTimeout(() => made.withdraw.abort(), droppedMs);
+        made.dropped.unref();
+      },
+      { once: true },
+    );
+    return hold(made, cancelled);
   }
 
   return {
     tools: [...tools.list.map(asMcpTool), WAIT],
-    call(name, args, cancelled) {
+    call(name, args, cancelled, request) {
       if (name === WAIT_TOOL) {
         const id = isObject(args) && typeof args.callId === "string" ? args.callId.trim() : "";
         const call = calls.get(id);
-        if (call) return hold(call);
+        if (call) return hold(call, cancelled);
         return Promise.resolve({ text: `There's no call "${id.slice(0, 60)}" in this turn. Use the callId a BotDesk tool gave you.`, isError: true });
       }
-      return names.has(name) ? start(name, args, cancelled) : null;
+      return names.has(name) ? start(name, isObject(args) ? args : {}, cancelled, request) : null;
     },
   };
 }

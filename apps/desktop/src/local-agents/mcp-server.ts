@@ -27,8 +27,12 @@ export interface McpAnswer {
 
 export interface McpEndpoint {
   tools: McpTool[];
-  /** Null for a tool it doesn't have, or arguments it can't use. `cancelled` aborts when the caller stops waiting before the answer. */
-  call(name: string, args: unknown, cancelled: AbortSignal): Promise<McpAnswer> | null;
+  /**
+   * Null for a tool it doesn't have, or arguments it can't use. `cancelled` aborts when the caller stops
+   * waiting before the answer; its reason is DROPPED when only the connection went away. `request` is the
+   * same when a client sends the same request again ("" when it can't be told).
+   */
+  call(name: string, args: unknown, cancelled: AbortSignal, request: string): Promise<McpAnswer> | null;
 }
 
 export interface McpServer<Name extends string> {
@@ -36,6 +40,9 @@ export interface McpServer<Name extends string> {
   urls: Record<Name, string>;
   close(): Promise<void>;
 }
+
+/** Why a call was cancelled: its connection went away, without the client calling it off. It may come back. */
+export const DROPPED = "dropped";
 
 const MAX_BODY = 1024 * 1024;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -110,7 +117,7 @@ export async function startMcpServer<Name extends string>(endpoints: Record<Name
       case "tools/call": {
         const { name, arguments: args, _meta } = (params ?? {}) as { name?: unknown; arguments?: unknown; _meta?: { progressToken?: unknown } };
         const cancelled = new AbortController();
-        const answer = typeof name === "string" ? endpoint.call(name, args, cancelled.signal) : null;
+        const answer = typeof name === "string" ? endpoint.call(name, args, cancelled.signal, session && idKey(session, id)) : null;
         if (!answer) return fail(-32602, "Unknown tool or bad arguments");
         return callTool(request, response, { id, key: idKey(session, id), progressToken: _meta?.progressToken, cancelled, answer });
       }
@@ -138,7 +145,7 @@ export async function startMcpServer<Name extends string>(endpoints: Record<Name
       }, keepAliveMs);
     }
     const hungUp = () => {
-      if (!response.writableEnded) cancelled.abort();
+      if (!response.writableEnded) cancelled.abort(DROPPED);
     };
     response.once("close", hungUp);
     waiting.set(key, cancelled);
@@ -158,6 +165,9 @@ export async function startMcpServer<Name extends string>(endpoints: Record<Name
     else json(response, 200, message);
   }
 
+  // Node closes a connection that's quiet for 5 seconds, about as long as a model thinks before its first call.
+  // An agent that reuses it at that moment loses the call. This server only lives for one turn: it keeps them open.
+  server.keepAliveTimeout = 0;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());

@@ -81,6 +81,7 @@ export function botTools(call: (call: BotToolCall, watch: Parameters<TurnTools["
       calls.push(made);
       return call(made, watch);
     },
+    hold: () => undefined,
   };
   return { tools, calls };
 }

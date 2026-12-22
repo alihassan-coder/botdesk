@@ -186,7 +186,7 @@ export class LocalAgents {
   }
 
   private changed(): void {
-    const working = (this.runner?.activeTurns().length ?? 0) > 0;
+    const working = (this.runner?.atWork() ?? 0) > 0;
     if (working !== this.awake) {
       this.awake = working;
       this.options.keepAwake(working);

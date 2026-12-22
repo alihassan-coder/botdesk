@@ -42,6 +42,8 @@ export class FakeDesktopServer {
   unauthorized = false;
   /** The next n calls to `next` fail with 503. */
   failNext = 0;
+  /** The next n batches of events fail with 503. */
+  failEvents = 0;
   nextCalls = 0;
 
   private readonly queue: LocalTurn[] = [];
@@ -156,6 +158,10 @@ export class FakeDesktopServer {
     if (this.gone.has(id)) return json(409, { detail: "This turn isn't working any more." });
     if (what === "events") {
       const { events } = body as { events: TurnEvent[] };
+      if (this.failEvents > 0) {
+        this.failEvents--;
+        return json(503, { detail: "Busy" });
+      }
       this.interrupted.delete(id);
       if (events.some((event) => this.unknownEvents.has(event.type))) {
         this.refusedBatches++;

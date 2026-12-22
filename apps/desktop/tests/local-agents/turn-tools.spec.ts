@@ -199,7 +199,7 @@ test("tools that can't be loaded don't stop the turn, and the chat says so", asy
   expect(server.events("t-1")[0]).toEqual({ type: "status", text: "BotDesk's tools couldn't be loaded, so this turn runs without them." });
 });
 
-test("a server that refuses plans is remembered: the next turn doesn't try one", async () => {
+test("a server that refuses plans gets the step the plan is on, in every turn", async () => {
   server.unknownEvents.add("plan");
   const planning: AgentAdapter = {
     id: "claude-code",
@@ -216,5 +216,5 @@ test("a server that refuses plans is remembered: the next turn doesn't try one",
     await finished(id).toBeTruthy();
     expect(server.events(id)).toEqual([{ type: "status", text: "Fix the bug" }]);
   }
-  expect(server.refusedBatches).toBe(1);
+  expect(server.refusedBatches).toBe(2); // each turn finds out: the server may have been updated in between
 });

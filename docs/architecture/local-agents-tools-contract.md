@@ -121,8 +121,10 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 
 *Built:* what the installed programs made us add.
 
-- **A call never waits longer than its agent allows.** After the agent's limit below, the app answers in words ("Not done yet: … is waiting for a person to approve it in BotDesk. … call `botdesk_wait` with callId …"), and one extra tool, `botdesk_wait {callId}`, waits on. That early answer isn't a withdrawal: the app keeps asking the server meanwhile. Only a cancel, a connection dropped before any answer, or the end of the turn withdraws a call. Cancelling a `botdesk_wait` withdraws nothing.
-- **Quiet calls.** Every 15 s a waiting call gets an SSE comment, and a `notifications/progress` when the agent sent a progress token. Claude Code ends an MCP call after 5 minutes without an answer or progress, and comments don't count, so its permission questions had the same problem. Its idle limit is now off too.
+- **A call never waits longer than its agent allows.** After the agent's limit below, the app answers in words ("Not done yet: … is waiting for a person to approve it in BotDesk. … call `botdesk_wait` with callId …"), and one extra tool, `botdesk_wait {callId}`, waits on. That early answer isn't a withdrawal: the app keeps asking the server meanwhile. Only a cancel, a connection that dropped before any answer and didn't come back within 10 s, or the end of the turn withdraws a call. Cancelling a `botdesk_wait` withdraws nothing.
+- **The same call keeps its `callId`.** Agents make a call again on a new connection and under a new request id, or because the model tries again. So the same tool with the same arguments is the same call for as long as the agent doesn't have its answer, also after a withdrawal. Once it has the answer, or side by side with the first, it's a new call.
+- **What the agent did comes first.** Before each question and each ask about a call, the app sends the events that wait. If they can't be sent, nothing is asked, so the server never judges a question without knowing what was read (ADR 0042).
+- **Quiet calls.** Every 15 s a waiting call gets an SSE comment, and a `notifications/progress` when the agent sent a progress token. Claude Code ends an MCP call after 5 minutes without an answer or progress, and comments don't count, so its permission questions had the same problem. Its idle limit is now off too. The local server never closes a quiet connection: Node does after 5 seconds, about when a model makes its first call, and a real OpenCode turn lost a call to that.
 - **Tools that can't be loaded** (the server keeps failing for three tries): the turn runs without them and a `status` line says so.
 - **A plan for a server that answers `422`** becomes a `status` line with its current step, as before plans.
 
@@ -186,10 +188,11 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 *Built:*
 
+- **Only waiting** means: the agent stands still for a question or a call that waits for a person or a teammate, and none of its own steps is running. A turn that goes on after a wait may briefly be a third one at work: its answer isn't held back for a place.
 - **`409` on a question or a tool call** no longer ends the turn by itself: the app first sends a heartbeat. An `interrupted` turn is `working` again after it, and the app asks again with the same id; a turn that's over answers the heartbeat with `409`, and the agent stops.
 - **The turn's time limit counts only time awake.** The server's own limit has to allow for that: a turn that slept must not be expired by `started_at` alone.
 - **`limit.name`** is `session`, `weekly` or `plan` (the agent didn't say which). Codex's comes from the full window's length: up to a day is `session`. ACP agents have no way to say it, so their limits stay failures.
-- **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions to that server. A finish refused with `422` because of its `limit` is sent again without it.
+- **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions in that turn (the next one tries again: the server may have been updated). A finish refused with `422` because of its `limit` is sent again without it.
 - **Quitting the app** still finishes its turns as failed ("The BotDesk app was closed on this computer."), as in ADR 0033. Only sleep, a lost connection and a crash leave a turn to be taken up again.
 
 ### Web

@@ -1,15 +1,16 @@
 /*
  * The desktop's loop (contract, "Running a turn" and "Safety in the app"): report the agents, take
- * local turns by long poll (at most 2 at once), run each through its agent, stream its events,
+ * local turns by long poll (at most 2 at work), run each through its agent, stream its events,
  * relay its permission questions and its calls of the bot's own tools until the server answers, and
  * finish it. Network errors back off from 1 s to 30 s with jitter; a 401 means the link is gone.
  */
 import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import type { TurnTools } from "./bot-tools";
 import { checkTurnModel, isSessionId } from "./checks";
-import { EventBatch, type NewerEvent } from "./event-batch";
+import { EventBatch } from "./event-batch";
 import { DesktopApiError, MalformedTurnError, type DesktopApi } from "./server-api";
 import { guardToolSettings } from "./tool-settings";
+import { TurnWaits } from "./turn-waits";
 import {
   isAgentId,
   type ActiveTurn,
@@ -25,7 +26,10 @@ import {
 } from "./types";
 
 export interface RunnerTiming {
+  /** Turns at work at once. One that only waits for a person or a teammate doesn't count. */
   maxTurns: number;
+  /** Turns with a process at once, waiting ones too. */
+  maxProcesses: number;
   pollWaitSeconds: number;
   /** How long one question, or one ask about a tool call, waits on the server. */
   permissionWaitSeconds: number;
@@ -41,6 +45,7 @@ export interface RunnerTiming {
 
 export const RUNNER_TIMING: RunnerTiming = {
   maxTurns: 2,
+  maxProcesses: 6,
   pollWaitSeconds: 25,
   permissionWaitSeconds: 25,
   batchMs: 250,
@@ -77,6 +82,7 @@ interface Running {
   controller: AbortController;
   /** Its events' way to the server, once it runs. */
   batch: EventBatch | null;
+  waits: TurnWaits;
   reason: StopReason | null;
   done: Promise<void>;
 }
@@ -99,8 +105,6 @@ export class Runner {
   private stopped = false;
   /** Aborted to ask for the next turn again at once, instead of waiting for an answer that may never come. */
   private nudge = new AbortController();
-  /** Event types this server refused: one from before them. */
-  private readonly refusedEvents = new Set<NewerEvent>();
   private pendingReport: DetectedAgent[] | null = null;
   private slotWaiters: (() => void)[] = [];
   private loopDone: Promise<void> = Promise.resolve();
@@ -119,6 +123,11 @@ export class Runner {
 
   activeTurns(): ActiveTurn[] {
     return [...this.turns.values()].map((turn) => turn.info);
+  }
+
+  /** The turns whose agent has something to do; the others only wait. */
+  atWork(): number {
+    return [...this.turns.values()].filter((turn) => !turn.waits.only).length;
   }
 
   /** Sends the agents report now (and again from the loop if it fails). */
@@ -163,7 +172,7 @@ export class Runner {
       const signal = AbortSignal.any([this.loopController.signal, nudged]);
       try {
         if (this.pendingReport) await this.sendReport(true);
-        if (this.turns.size >= this.timing.maxTurns) {
+        if (this.atWork() >= this.timing.maxTurns || this.turns.size >= this.timing.maxProcesses) {
           await this.slotFree();
           continue;
         }
@@ -231,8 +240,17 @@ export class Runner {
   /* ---------- One turn ---------- */
 
   private startTurn(turn: LocalTurn): void {
-    const controller = new AbortController();
-    const running: Running = { info: { id: turn.id, botName: turn.bot.name, agent: turn.agent, startedAt: new Date().toISOString() }, controller, batch: null, reason: null, done: Promise.resolve() };
+    const running: Running = {
+      info: { id: turn.id, botName: turn.bot.name, agent: turn.agent, startedAt: new Date().toISOString() },
+      controller: new AbortController(),
+      batch: null,
+      waits: new TurnWaits(() => {
+        this.wakeSlotWaiters();
+        this.options.onChange();
+      }),
+      reason: null,
+      done: Promise.resolve(),
+    };
     this.turns.set(turn.id, running);
     this.options.onChange();
     running.done = this.runTurn(turn, running).finally(() => {
@@ -259,7 +277,6 @@ export class Runner {
         onGone: () => this.stopTurn(running, "gone"),
         onUnauthorized: () => this.unauthorized(),
       },
-      this.refusedEvents,
     );
     running.batch = batch;
     const cancelLimit = awakeTimeout(Math.max(1, turn.maxSeconds) * 1000, () => this.stopTurn(running, "time"));
@@ -272,7 +289,10 @@ export class Runner {
         const { adapter, version } = agent;
         const folder = await this.options.folderFor(turn.bot.handle);
         const io: TurnIO = {
-          emit: (event) => batch.push(event),
+          emit: (event) => {
+            if (event.type === "step") running.waits.step(event.id, event.status === "running");
+            batch.push(event);
+          },
           askPermission: (ask, withdrawn) => this.relayPermission(turn.id, ask, running, batch, withdrawn),
           tools: await this.loadTools(turn.id, running, batch),
           signal,
@@ -338,12 +358,14 @@ export class Runner {
 
   /** Asks the server until it decides: it answers "pending" while a person hasn't. A stopped turn answers deny at once. */
   private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal): Promise<PermissionDecision> {
-    await batch.flush(); // the step shows in the chat before its question
     const question = sanitizeAsk(guardToolSettings(ask));
     const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
       const { decision, message } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
-      return decision === "pending" ? null : { decision, ...(message ? { message } : {}) };
+      if (decision !== "pending") return { decision, ...(message ? { message } : {}) };
+      running.waits.question(question.requestId, true);
+      return null;
     });
+    running.waits.question(question.requestId, false);
     switch (outcome.end) {
       case "answered":
         return outcome.answer;
@@ -367,7 +389,12 @@ export class Runner {
       try {
         const { tools, instructions } = await this.options.api.listTools(turnId, signal);
         if (tools.length === 0) return null;
-        return { list: tools, instructions, call: (call, watch) => this.relayToolCall(turnId, call, watch, running, batch) };
+        return {
+          list: tools,
+          instructions,
+          call: (call, watch) => this.relayToolCall(turnId, call, watch, running, batch),
+          hold: (callId, on) => running.waits.hold(callId, on),
+        };
       } catch (error) {
         if (signal.aborted) return null;
         if (error instanceof DesktopApiError && error.status === 401) this.unauthorized();
@@ -391,14 +418,15 @@ export class Runner {
     running: Running,
     batch: EventBatch,
   ): Promise<BotToolResult> {
-    await batch.flush(); // what the agent said before the call shows before it
     const failed = (text: string): BotToolResult => ({ text, isError: true });
     const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal) => {
       const answer = await this.options.api.callTool(turnId, call, this.timing.permissionWaitSeconds, signal);
       if (answer.status === "done") return { text: answer.text, isError: answer.isError };
       waiting(answer.waitingFor);
+      running.waits.call(call.callId, answer.waitingFor);
       return null;
     });
+    running.waits.call(call.callId, null);
     switch (outcome.end) {
       case "answered":
         return outcome.answer;
@@ -427,6 +455,9 @@ export class Runner {
     while (!signal.aborted) {
       const asked = Date.now();
       try {
+        // What the agent said and did so far comes first: it shows in the chat before the question, and the
+        // server judges the question by what the agent has read (ADR 0042). Without that, nothing is asked.
+        if (!(await batch.flush())) throw new Error("What the agent did so far couldn't be sent.");
         const answer = await ask(signal);
         if (answer !== null) return { end: "answered", answer };
         backoff = this.timing.backoffMinMs;

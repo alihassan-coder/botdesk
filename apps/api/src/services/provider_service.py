@@ -105,11 +105,16 @@ def server_keys_notice(settings: Settings) -> str | None:
     keys = keys_not_lent(settings)
     if not keys:
         return None
-    return (
-        f"{', '.join(keys)} set on this server, but its organizations can't use {'it' if len(keys) == 1 else 'them'}: "
-        "bots only use keys added in Settings → Models & keys. To lend the server's keys to every organization "
+    notice = (
+        f"{', '.join(keys)} set on this server, but bots can't answer with {'it' if len(keys) == 1 else 'them'}: "
+        "they only use keys added in Settings → Models & keys. To lend the server's keys to every organization "
         "without its own (anyone who can sign up spends them), set LEND_SERVER_KEYS=true."
     )
+    if settings.memory_enabled and "OPENAI_API_KEY" in keys:
+        notice += (
+            " Memory has its own switch: with MEMORY_ENABLED=true, every organization's memory uses OPENAI_API_KEY."
+        )
+    return notice
 
 
 # Reading

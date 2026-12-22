@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
-import { actions, useDefaultModel, useModels, useModelsLoading, useOrg } from "@/data/store";
+import { actions, useDefaultModel, useModelProblems, useModels, useModelsLoading, useOrg } from "@/data/store";
 import type { DefaultModel as Today } from "@/data/types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ModelPicker } from "@/features/bots/model-picker";
@@ -17,9 +17,17 @@ export function DefaultModelSetting({ canManage }: { canManage: boolean }) {
   const { defaultModelId } = useOrg();
   const nothingToPick = useModels().length === 0;
   const loading = useModelsLoading();
+  const didntLoad = useModelProblems().length > 0;
   const [saving, setSaving] = useState(false);
 
   if (loading && !today && nothingToPick) return <Skeleton className="h-16 rounded-2xl" aria-label="Loading the default model" />;
+  if (!today && nothingToPick && didntLoad) {
+    return (
+      <p className="rounded-2xl border border-dashed p-4 text-sm text-pretty text-muted-foreground">
+        The models didn&apos;t load, so we can&apos;t say which one bots use right now. The list below says why.
+      </p>
+    );
+  }
   if (!today && nothingToPick) {
     return (
       <p className="rounded-2xl border border-dashed p-4 text-sm text-pretty text-muted-foreground">

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { actions, useDefaultModel, useLocalAgentsBridge, useModelProviders } from "@/data/store";
+import { actions, useDefaultModel, useLocalAgentsBridge, useModelProblems, useModelProviders, useModelsLoading } from "@/data/store";
 import type { DefaultModel } from "@/data/types";
 import { isLocalModel } from "@/lib/local-agents";
 import { AiWays, type AiWay } from "./ai-ways";
@@ -16,6 +17,8 @@ import { StepFrame } from "./step-frame";
  */
 export function KeyStep({ onNext }: { onNext: () => void }) {
   const ready = useDefaultModel();
+  const didntLoad = useModelProblems().length > 0;
+  const loading = useModelsLoading();
   const [chosen, setChosen] = useState<AiWay | null>(null);
   const suggested = useSuggestedWay();
   const way = chosen ?? suggested;
@@ -46,6 +49,14 @@ export function KeyStep({ onNext }: { onNext: () => void }) {
           </>
         )}
       </p>
+      {!ready && didntLoad && (
+        <Alert>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            We couldn&apos;t check which models your bots can use.
+            <Button size="sm" variant="outline" disabled={loading} onClick={() => void actions.loadModels({ refresh: true })}>Try again</Button>
+          </AlertDescription>
+        </Alert>
+      )}
     </StepFrame>
   );
 }

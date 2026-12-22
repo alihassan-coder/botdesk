@@ -2199,7 +2199,7 @@ function forgetProviderKey(providerId: string) {
     ...st,
     modelProviders: st.modelProviders.flatMap((p) => {
       if (p.id !== providerId) return [p];
-      return p.kind === "custom" ? [] : [{ id: p.id, kind: p.kind, name: p.name, hint: p.hint, connected: false }];
+      return p.kind === "custom" ? [] : notConnected([p]);
     }),
     models: st.models.filter((m) => m.provider !== providerId),
   }));
@@ -2341,7 +2341,7 @@ function demoDefault({ id, name }: Model, source: DefaultModel["source"]): Defau
 
 /** Providers as they look without a key: no hint, no source, no check. (Hoisted: the demo's seed uses it.) */
 function notConnected(providers: ModelProvider[]): ModelProvider[] {
-  return providers.map(({ id, kind, name, hint }) => ({ id, kind, name, hint, connected: false }));
+  return providers.map(({ id, kind, name, hint, keysPage }) => ({ id, kind, name, hint, keysPage, connected: false }));
 }
 
 /* ---------- Local agents on your desktops (ADR 0033) ----------

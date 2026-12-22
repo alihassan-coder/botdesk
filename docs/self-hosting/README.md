@@ -83,9 +83,9 @@ Everything lives in `deploy/.env`; [`deploy/.env.example`](../../deploy/.env.exa
 | `WEB_ORIGINS`, `WEB_APP_URL` | The web app's address as browsers reach it, exactly (scheme, host, port, no trailing slash). The API only accepts signed-in calls from `WEB_ORIGINS`; invite links point to `WEB_APP_URL`. |
 | `ENVIRONMENT` | `production` (default): Secure cookies, no `/api/docs`. See [Testing over plain http](#testing-over-plain-http-on-your-lan). |
 | `BIND_ADDRESS` | `127.0.0.1` (default): ports are only reachable from this machine. `0.0.0.0`: from your network too. |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … | The server's own model keys. Bots use them only with `LEND_SERVER_KEYS=true`. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … | The server's own model keys. Bots answer with them only with `LEND_SERVER_KEYS=true`; memory uses `OPENAI_API_KEY` by its own switch, `MEMORY_ENABLED`. |
 | `LEND_SERVER_KEYS` | `false` (default): organizations use only the keys they add. `true`: every organization without its own key uses the server's, so everyone who can sign up spends them. Turn it on for one team, with `SIGNUP_MODE=invite-only`. **Before December 2026 this was always on**: if your bots stopped answering after an update, add it. |
-| `MEMORY_ENABLED` | `true` lets bots remember facts (needs `OPENAI_API_KEY`). |
+| `MEMORY_ENABLED` | `true` lets bots remember facts (needs `OPENAI_API_KEY`). Every organization without a memory key of its own then spends that key, **also with `LEND_SERVER_KEYS=false`**. |
 | `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` | Send invite and password-reset emails through Brevo (verify the sender in Brevo first). |
 | `SIGNUP_MODE` | `open` (default), `invite-only` (only from an invite link; recommended once the first owner has signed up) or `closed` (no new accounts). |
 | `FORWARDED_ALLOW_IPS` | Addresses whose `X-Forwarded-For` the API believes, for rate limits per client. The example's `172.16.0.0/12` covers Docker's default networks, where your proxy's connections appear to come from. Anyone else's header is ignored. |

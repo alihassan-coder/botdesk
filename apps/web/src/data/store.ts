@@ -1455,7 +1455,7 @@ const chatActions = {
     return load;
   },
 
-  /** Stop the bot replies in progress in this chat. In the demo, only the Chief demo can be stopped. */
+  /** Stop the bot replies in progress in this chat. In the demo, only the Chief demo and work on Ali's PC can be stopped. */
   async stopReplies(threadId: string): Promise<ActionResult> {
     const runs = state.runs.filter((r) => r.threadId === threadId);
     if (isDemoMode()) {

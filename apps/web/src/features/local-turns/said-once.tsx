@@ -13,7 +13,7 @@ export function SaidOnce({ about, text }: { about: string; text: string }) {
   const say = useEffectEvent(() => setSaid(text));
 
   useEffect(() => {
-    const saying = setTimeout(say, SAY_AFTER_MS);
+    const saying = setTimeout(() => say(), SAY_AFTER_MS);
     const forgetting = setTimeout(() => setSaid(""), FORGET_AFTER_MS);
     return () => {
       clearTimeout(saying);

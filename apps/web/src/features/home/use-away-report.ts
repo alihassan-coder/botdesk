@@ -13,7 +13,7 @@ export function useAwayReport() {
   }, [away, approvals]);
 }
 
-/** Loads the report, and again when you come back to the tab. */
+/** Loads the report, and again when you come back to the tab or the window, or something new waits for you. */
 export function useLoadAwayReport() {
   useEffect(() => {
     const load = () => {
@@ -21,6 +21,27 @@ export function useLoadAwayReport() {
     };
     load();
     document.addEventListener("visibilitychange", load);
-    return () => document.removeEventListener("visibilitychange", load);
+    window.addEventListener("focus", load);
+    return () => {
+      document.removeEventListener("visibilitychange", load);
+      window.removeEventListener("focus", load);
+    };
   }, []);
+
+  const unlisted = useUnlistedApprovals();
+  useEffect(() => {
+    if (unlisted) void actions.loadAway({ force: true });
+  }, [unlisted]);
+}
+
+/**
+ * The approvals asked for since the report was made, as one text: it changes when a new one comes in, not
+ * when you decide one here (its card stays, and says what you decided).
+ */
+function useUnlistedApprovals(): string {
+  const { report } = useAway();
+  const approvals = useApprovals();
+  if (!report) return "";
+  const made = Date.parse(report.until);
+  return approvals.filter((a) => a.status === "pending" && Date.parse(a.requestedAt) > made && !report.approvalIds.includes(a.id)).map((a) => a.id).sort().join(" ");
 }

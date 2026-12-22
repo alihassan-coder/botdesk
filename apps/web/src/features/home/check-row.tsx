@@ -18,8 +18,9 @@ export function CheckRow({ check }: { check: AwayCheck }) {
   async function answer(outcome: "done" | "not_done") {
     setSending(outcome);
     const result = await actions.resolveRun(check.runId, outcome);
-    if (result.ok) await actions.loadAway({ force: true });
-    else toast.error(result.error);
+    if (!result.ok) toast.error(result.error);
+    // Refused too: someone may have answered it in the chat or on another device, and then it's not waiting any more.
+    await actions.loadAway({ force: true });
     setSending(null);
   }
 

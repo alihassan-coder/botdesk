@@ -472,10 +472,16 @@ function rememberedOrgId() {
   }
 }
 
-/** Signed in on the API: you, in the organization you used last here (else your first). */
+/** The organization a link opens (`/home?org=…` in the daily email), also when you sign in on the way there. */
+function orgInAddress() {
+  const params = new URLSearchParams(location.search);
+  return params.get("org") ?? new URLSearchParams(params.get("next")?.split("?")[1]).get("org");
+}
+
+/** Signed in on the API: you, in the organization the link is about, or the one you used last here (else your first). */
 function startApiSession(me: ApiMe) {
   const orgs = me.organizations.map(toMembership);
-  const org = orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
+  const org = orgs.find((o) => o.id === orgInAddress()) ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   const user = toUser(me.user, org?.role ?? "member");
   set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
   if (org) enterOrg(org);
@@ -1836,16 +1842,21 @@ const awayActions = {
   },
 
   /** The link in the daily email: stops it, signed in or not. */
-  async stopDailyEmail(token: string): Promise<ActionResult> {
-    if (apiBaseUrl() === "") return { ok: false, error: "This link works once botdesk is connected to its API." };
-    try {
-      await awayApi.unsubscribe(token);
-      return { ok: true };
-    } catch (error) {
-      return failure(error);
-    }
-  },
+  stopDailyEmail: (token: string): Promise<ActionResult> => openEmailLink(() => awayApi.unsubscribe(token)),
+
+  /** The link that shows your address is yours, signed in or not: your daily email may go there. */
+  confirmDailyEmail: (token: string): Promise<ActionResult> => openEmailLink(() => awayApi.confirmEmail(token)),
 };
+
+async function openEmailLink(open: () => Promise<void>): Promise<ActionResult> {
+  if (apiBaseUrl() === "") return { ok: false, error: "This link works once botdesk is connected to its API." };
+  try {
+    await open();
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
 
 function setDailyEmail(orgId: string, dailyEmail: DailyEmail) {
   set((st) => (st.org.id === orgId ? { ...st, dailyEmail } : st));

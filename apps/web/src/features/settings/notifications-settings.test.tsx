@@ -16,18 +16,18 @@ it("the demo says email needs an account", () => {
 
 describe("Settings → Notifications (API)", () => {
   const api = withFakeApi();
-  const saved = (minute: number | null) => (api.routes[`PUT ${EMAIL}`] = { status: 200, body: { available: true, minute } });
+  const saved = (minute: number | null, confirmed = true) => (api.routes[`PUT ${EMAIL}`] = { status: 200, body: { available: true, minute, confirmed } });
   beforeEach(signInOnApi);
 
   it("isn't offered when the server can't send email", async () => {
-    api.routes[`GET ${EMAIL}`] = { status: 200, body: { available: false, minute: null } };
+    api.routes[`GET ${EMAIL}`] = { status: 200, body: { available: false, minute: null, confirmed: false } };
     renderUI(<NotificationsSettings />);
     expect(await screen.findByText(/This server can't send email yet/)).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 
   it("is off until you switch it on, and you pick the time", async () => {
-    api.routes[`GET ${EMAIL}`] = { status: 200, body: { available: true, minute: null } };
+    api.routes[`GET ${EMAIL}`] = { status: 200, body: { available: true, minute: null, confirmed: true } };
     const { user } = renderUI(<NotificationsSettings />);
     const toggle = await screen.findByRole("switch", { name: "Email me every day" });
     expect(toggle).not.toBeChecked();
@@ -48,6 +48,14 @@ describe("Settings → Notifications (API)", () => {
     expect(api.sent.filter((s) => s.key.startsWith("PUT")).map((s) => s.body)).toEqual([
       { minute: inUtc("08:00") }, { minute: inUtc("06:30") }, { minute: null },
     ]);
+  });
+
+  it("waits for you to confirm your address, and says how", async () => {
+    api.routes[`GET ${EMAIL}`] = { status: 200, body: { available: true, minute: null, confirmed: false } };
+    const { user } = renderUI(<NotificationsSettings />);
+    saved(inUtc("08:00"), false);
+    await user.click(await screen.findByRole("switch", { name: "Email me every day" }));
+    expect(await screen.findByText(/Check your inbox: we sent a link to .+ Your daily email starts once you open it\./)).toBeInTheDocument();
   });
 
   it("says so when it can't be loaded", async () => {

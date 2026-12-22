@@ -538,6 +538,8 @@ export const awayApi = {
   /** `minute` of the day in UTC; null switches it off. */
   setEmail: (orgId: string, minute: number | null) =>
     apiFetch<ApiDailyEmail>(`/api/v1/orgs/${orgId}/away/email`, { method: "PUT", body: { minute } }),
+  /** Public: the link we sent to an address, to know it's yours. */
+  confirmEmail: (token: string) => apiFetch<void>(`/api/v1/away/confirm/${encodeURIComponent(token)}`, { method: "POST" }),
   /** Public: the link in the email. */
   unsubscribe: (token: string) => apiFetch<void>(`/api/v1/away/unsubscribe/${encodeURIComponent(token)}`, { method: "POST" }),
 };

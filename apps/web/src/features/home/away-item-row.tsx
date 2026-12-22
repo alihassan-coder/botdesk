@@ -9,7 +9,7 @@ import { routineLink } from "@/lib/away";
 import { cn } from "@/lib/utils";
 import { AwayProof } from "./away-proof";
 
-/** One finished job: who did it, what it was (opens the chat), and what its tools really did, or why it failed. */
+/** One finished job: who did it, what it was (opens the chat), why it failed if it did, and what its tools really did. */
 export function AwayItemRow({ item }: { item: AwayItem }) {
   const bot = useBot(item.botId);
   const helpers = useBots().filter((b) => item.helperBotIds.includes(b.id));
@@ -30,14 +30,13 @@ export function AwayItemRow({ item }: { item: AwayItem }) {
           {item.source === "routine" && ", on a routine"}
           {item.source === "trigger" && ", on a trigger"}
         </p>
-        {item.reason ? (
+        {item.reason && (
           <p className="text-sm wrap-anywhere">
             {item.outcome === "skipped" ? `Didn't start${item.times > 1 ? ` ${item.times} times` : ""}: ` : ""}
             {item.reason}
           </p>
-        ) : (
-          <AwayProof item={item} />
         )}
+        <AwayProof item={item} />
         {item.repeat && (
           <Button asChild variant="outline" size="xs" className="mt-0.5 w-fit">
             <Link href={routineLink(item.repeat)}><CalendarClock /> Make this a routine</Link>

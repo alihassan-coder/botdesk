@@ -7,7 +7,7 @@ import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { actions, useCurrentUser, useDailyEmail, useIsDemo } from "@/data/store";
-import { DEFAULT_EMAIL_TIME } from "@/features/home/daily-email-switch";
+import { confirmFirst, DEFAULT_EMAIL_TIME } from "@/features/home/daily-email-switch";
 import { useUtcOffset } from "@/features/home/use-utc-offset";
 import { fromUtcMinute, toUtcMinute } from "@/lib/away";
 import { SettingsSection } from "./settings-shell";
@@ -40,13 +40,13 @@ export function NotificationsSettings() {
       ) : !email.available ? (
         <p className="text-sm text-muted-foreground">This server can&apos;t send email yet, so there&apos;s nothing to switch on. Whoever runs it can set that up.</p>
       ) : (
-        <DailyEmailForm minute={email.minute} offset={offset} />
+        <DailyEmailForm minute={email.minute} confirmed={email.confirmed} offset={offset} />
       )}
     </SettingsSection>
   );
 }
 
-function DailyEmailForm({ minute, offset }: { minute: number | null; offset: number }) {
+function DailyEmailForm({ minute, confirmed, offset }: { minute: number | null; confirmed: boolean; offset: number }) {
   const { email: address } = useCurrentUser();
   const [time, setTime] = useState(minute === null ? DEFAULT_EMAIL_TIME : fromUtcMinute(minute, offset));
   const [saving, setSaving] = useState(false);
@@ -72,9 +72,14 @@ function DailyEmailForm({ minute, offset }: { minute: number | null; offset: num
           id="daily-email"
           checked={on}
           disabled={saving}
-          onCheckedChange={(next) => void (next ? save(toUtcMinute(time || DEFAULT_EMAIL_TIME, offset), "Daily email on") : save(null, "Daily email off"))}
+          onCheckedChange={(next) => void (next ? save(toUtcMinute(time || DEFAULT_EMAIL_TIME, offset), confirmed ? "Daily email on" : "Check your inbox") : save(null, "Daily email off"))}
         />
       </Field>
+      {on && !confirmed && (
+        <p role="status" className="text-sm">
+          {confirmFirst(address)} No email? Look in spam, or switch it off and on again to get a new link.
+        </p>
+      )}
       {on && (
         <form
           className="flex items-end gap-2"

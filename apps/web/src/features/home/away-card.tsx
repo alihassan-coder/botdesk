@@ -14,11 +14,19 @@ import { DailyEmailSwitch } from "./daily-email-switch";
 import { NeedsYou } from "./needs-you";
 import { NextUp } from "./next-up";
 
-/** The report itself: the headline you read in five seconds, then what needs you, what's done, what failed. */
+/** The report itself: the headline you read in five seconds, then what needs you, what's done, what failed, what was only answered. */
 export function AwayCard({ report, counts, folded, compact }: { report: AwayReport; counts: AwayCounts; folded: boolean; compact: boolean }) {
   const titleId = useId();
   const [open, setOpen] = useState(!folded);
-  const settled = counts.done + counts.answered;
+  // Real news opens a report that was folded. It never folds by itself: you may be reading it.
+  const [wasFolded, setWasFolded] = useState(folded);
+  if (folded !== wasFolded) {
+    setWasFolded(folded);
+    if (!folded) setOpen(true);
+  }
+  const headline = awayHeadline(counts);
+  const done = report.done.filter((item) => item.outcome === "done");
+  const answered = report.done.filter((item) => item.outcome === "answered");
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} asChild>
@@ -26,7 +34,7 @@ export function AwayCard({ report, counts, folded, compact }: { report: AwayRepo
         <header className="flex items-start gap-2 px-4 pt-3.5 pb-3">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="text-base leading-6 font-semibold tracking-tight text-balance">
-              While you were away: {awayHeadline(counts)}
+              {headline ? `While you were away: ${headline}` : "You're all caught up."}
             </h2>
             <p className="text-sm text-muted-foreground">
               The last {awayFor(report)}, from what your bots&apos; tools recorded.
@@ -42,11 +50,14 @@ export function AwayCard({ report, counts, folded, compact }: { report: AwayRepo
         <CollapsibleContent>
           <div className="flex flex-col gap-5 border-t px-4 py-4">
             <NeedsYou foldAt={compact ? 1 : 2} approvalIds={report.approvalIds} checks={report.checks} />
-            <AwayGroup title="Done" foldAt={compact ? 3 : 4} total={settled}>
-              {report.done.map((item) => <AwayItemRow key={item.id} item={item} />)}
+            <AwayGroup title="Done" foldAt={compact ? 3 : 4} total={counts.done}>
+              {done.map((item) => <AwayItemRow key={item.id} item={item} />)}
             </AwayGroup>
             <AwayGroup title="Didn't work" foldAt={compact ? 2 : 4} total={counts.failed}>
               {report.failed.map((item) => <AwayItemRow key={item.id} item={item} />)}
+            </AwayGroup>
+            <AwayGroup title="Answered" foldAt={compact ? 2 : 4} total={counts.answered}>
+              {answered.map((item) => <AwayItemRow key={item.id} item={item} />)}
             </AwayGroup>
             <NextUp items={report.nextUp} />
           </div>

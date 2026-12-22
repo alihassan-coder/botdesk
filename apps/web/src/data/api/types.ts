@@ -785,6 +785,8 @@ export interface ApiAwayItem {
   actions: { text: string; count: number; looked: boolean; savedFiles: boolean }[];
   files: { id: string; botId: string | null; path: string }[];
   tasks: { id: string; botId: string | null; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
+  /** What didn't happen: "1 email wasn't sent". */
+  problems: string[];
   reason: string | null;
   times: number;
   repeat: { botId: string; name: string; instructions: string } | null;
@@ -810,4 +812,6 @@ export interface ApiDailyEmail {
   available: boolean;
   /** Minute of the day in UTC; null while it's off. */
   minute: number | null;
+  /** You opened the link we sent to your address; until then nothing goes out. */
+  confirmed: boolean;
 }

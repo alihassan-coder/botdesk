@@ -162,5 +162,6 @@ def _said(item: AwayItem, bot: str) -> str:
     did = ". ".join(action.text for action in item.actions if not action.looked)
     if did and item.outcome == "failed":
         did = f"Before that: {did}"
-    parts = [part.rstrip(".") for part in (item.reason, *item.problems, did) if part]
-    return f"{bot}: {'. '.join(parts)}" if parts else bot
+    parts = [part for part in (item.reason, *item.problems, did) if part]
+    ended = [part if part.endswith((".", "!", "?", "…")) else f"{part}." for part in parts[:-1]]
+    return f"{bot}: {' '.join(ended + parts[-1:])}" if parts else bot

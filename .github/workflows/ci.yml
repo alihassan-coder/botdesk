@@ -1,7 +1,8 @@
 # Runs on every pull request and every push to main. The checks run as separate jobs at the same
 # time (a public repo gets up to 20 jobs at once, 4 CPUs each): the API's lint, types and plugin
 # checks; its SQLite tests on 4 workers; its Postgres tests; the web app's type check and lint; its
-# tests; and the self-hosting smoke test. On your machine, `pnpm check` runs the same checks.
+# tests; the web app in a real browser on its demo data; and the self-hosting smoke test. On your
+# machine, `pnpm check` runs the same checks, and `pnpm test:e2e` the browser ones.
 name: CI
 
 on:
@@ -187,6 +188,46 @@ jobs:
 
       - name: Test
         run: pnpm --filter @botdesk/characters --filter @botdesk/web test
+
+  # The web app in real Chrome on its demo data (apps/web/e2e): a production build, no API.
+  web-browser:
+    name: Web in a browser (demo data)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install JavaScript packages
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1" # the desktop app's Electron (~100 MB) isn't used by these checks
+
+      # What Next compiled last time: a build with little changed takes a fraction of a full one.
+      - uses: actions/cache@v4
+        with:
+          path: apps/web/.next/cache
+          key: next-demo-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: next-demo-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      # Uses the Chrome that comes with GitHub's machines; Playwright makes the build itself.
+      - name: Test
+        run: pnpm --filter @botdesk/web test:e2e
+
+      - name: Keep what the failed tests saw
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-in-a-browser
+          path: apps/web/test-results
+          retention-days: 7
 
   # The desktop app (apps/desktop): its types, and its Playwright tests, which open the real
   # Electron app and run local agents against fake tools and a fake server (nothing on the network).

@@ -369,7 +369,8 @@ async def test_a_handoff_and_a_risky_call_in_one_step(org: Org) -> None:
     assert [data["after"] for data in resumed] == ["approval", "tasks"]
     handoff_message, final = (await org.messages(thread))[1], (await org.messages(thread))[-1]
     assert [p["type"] for p in handoff_message["parts"]] == ["approval", "tool-call", "text", "handoff"]
-    assert all(p["type"] == "text" for p in final["parts"])  # its cards were shown before
+    # Its cards were shown before; the email it sent is on its receipt.
+    assert [p["type"] for p in final["parts"]] == ["text", "receipt"]
 
 
 async def test_nested_handoffs_resume_each_parent_in_turn(org: Org) -> None:

@@ -16,6 +16,7 @@ from src.models import Run, ToolExecution
 from src.runtime.chat_model import StandInModel
 from tests.conftest import Postgres, sign_up
 from tests.runs.test_runs_postgres import FakeMemory, _events, _send, _wait_for_status, use_model
+from tests.support.messages import text_of
 
 SEND = "/tool demo.send_email to=sara@acme.dev subject=Launch"
 
@@ -73,7 +74,7 @@ async def test_a_read_tool_runs_without_asking(pg: Postgres) -> None:
     assert (execution.tool_name, execution.status, execution.decision) == ("demo.current_time", "succeeded", "auto")
     kinds = [event["event"] for event in await _events(pg.client, thread)]
     assert kinds.index("tool_started") < kinds.index("tool_finished") < kinds.index("run_finished")
-    reply = (await pg.client.get(f"{thread}/messages")).json()[-1]["parts"][-1]["text"]
+    reply = text_of((await pg.client.get(f"{thread}/messages")).json()[-1])
     assert reply.startswith("Using demo.current_time.\n\nFinished demo.current_time:")
 
 
@@ -117,7 +118,7 @@ async def test_a_risky_tool_pauses_the_run_and_approving_resumes_it(pg: Postgres
         "tool": "demo.send_email",
         "status": "succeeded",
     }
-    assert "Finished demo.send_email" in reply["parts"][-1]["text"]
+    assert "Finished demo.send_email" in text_of(reply)
 
 
 async def test_a_chat_opened_later_sees_the_paused_run_and_follows_on_from_there(pg: Postgres) -> None:
@@ -163,7 +164,7 @@ async def test_denying_resumes_the_run_without_running_the_tool(pg: Postgres) ->
     (execution,) = await _executions(pg)
     assert execution.status == "denied"
     assert execution.started_at is None
-    reply = (await pg.client.get(f"{thread}/messages")).json()[-1]["parts"][-1]["text"]
+    reply = text_of((await pg.client.get(f"{thread}/messages")).json()[-1])
     assert "A person denied this action" in reply
 
 
@@ -248,7 +249,7 @@ async def test_a_read_only_bot_is_refused_and_told_why(pg: Postgres) -> None:
     assert (execution.status, execution.decision) == ("denied", "deny")
     finished = [e for e in await _events(pg.client, thread) if e["event"] == "tool_finished"]
     assert finished[0]["data"]["data"]["status"] == "denied"
-    reply = (await pg.client.get(f"{thread}/messages")).json()[-1]["parts"][-1]["text"]
+    reply = text_of((await pg.client.get(f"{thread}/messages")).json()[-1])
     assert "Not allowed: this bot's security level (Read only)" in reply
 
 
@@ -289,7 +290,7 @@ async def test_a_bot_never_runs_a_tool_command_written_by_another_bot(pg: Postgr
     for run_id in sent.json()["runIds"]:
         assert (await pg.client.get(f"{org}/runs/{run_id}")).json()["status"] == "succeeded"
     replies = [m for m in (await pg.client.get(f"{thread}/messages")).json() if m["author"]["type"] == "bot"]
-    assert len(replies) == 2 and "/tool demo.send_email" in replies[0]["parts"][-1]["text"]
+    assert len(replies) == 2 and "/tool demo.send_email" in text_of(replies[0])
     assert await _executions(pg) == []
 
 

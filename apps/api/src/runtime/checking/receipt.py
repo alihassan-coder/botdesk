@@ -85,8 +85,8 @@ def receipt(
         *_action_rows(actions),
         *_source_rows(sources),
     ]
-    if not rows and verdict.checker is None and verdict.note is None:
-        return None  # an offer alone isn't worth a line
+    if verdict.checker is None and verdict.note is None and all(row.detail == ON_THEIR_COMPUTER for row in rows):
+        return None  # nothing to say: an offer alone isn't worth a line, nor are steps the reply lists itself
     offer = verdict.offer
     rows.sort(key=lambda row: _ORDER.index(row.state))
     checker = verdict.checker

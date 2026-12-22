@@ -128,7 +128,8 @@ def test_a_passage_next_to_a_link_is_looked_for_on_that_page(reply: str, found: 
 def test_words_from_another_page_dont_count_for_this_link() -> None:
     reply = f"“Refunds are issued within 14 days of purchase” ({PAGE})"
     records = [opened("https://b.dev/x", RULES), opened(text="Our prices."), saved(RULES), read_file(RULES)]
-    assert [claim.found for claim in check_sources(reply, records, given=RULES).claims] == [False]
+    claims = check_sources(reply, records, given=RULES).claims
+    assert {(claim.kind, claim.found) for claim in claims} == {("quote", False), ("number", False)}
 
 
 def test_a_search_result_vouches_for_what_it_shows_of_its_own_page() -> None:

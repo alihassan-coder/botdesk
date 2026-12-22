@@ -265,6 +265,8 @@ export interface ApiRun {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** Why it failed, as `run_failed`'s `code`. */
+  errorCode?: string | null;
   /** A `waiting_desktop` run's turn, if the API sends it with the run (not in the contract yet; read when present). */
   localTurn?: ApiLocalTurn | null;
 }
@@ -275,6 +277,8 @@ export interface ApiThreadRuns {
   /** The chat's newest event when the runs were read. */
   lastEventId: number;
   /** Just before the unfinished runs' first events: following from here replays them. */
+  /** Its newest runs that failed or were stopped before they answered. An API from before Try again sends none. */
+  unanswered?: ApiRun[];
   replayFrom: number;
 }
 
@@ -347,8 +351,8 @@ export type ApiRunEvent = {
   | { kind: "run_started"; data: { botId: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
   | { kind: "run_finished"; data: { status: "succeeded" | "cancelled" } }
-  /** `code` "budget": the bot or the org reached its monthly budget; "limit": the run used its steps or its time. */
-  | { kind: "run_failed"; data: { status: "failed"; error: string; code?: "budget" | "limit" } }
+  /** `code`: why, when the web offers a way on (see `ReplyErrorCode`). */
+  | { kind: "run_failed"; data: { status: "failed"; error: string; code?: string } }
   | { kind: "tool_started"; data: { toolExecutionId: string; tool: string; risk: ApiRiskClass; args: Record<string, unknown> } }
   | {
       kind: "tool_finished";

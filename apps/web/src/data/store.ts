@@ -39,7 +39,7 @@ import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, d
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
-import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
+import { applyRunEvent, continueStoppedRun, retryReply, typingId, upsertApproval, withActiveRuns, withPreview, withUnansweredRuns, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
@@ -1185,7 +1185,11 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
         threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
-      return withRunStatus({ ...loaded, ...(active ? withActiveRuns(withCards, threadId, active.runs, active.lastEventId) : withCards) });
+      if (!active) return withRunStatus({ ...loaded, ...withCards });
+      const withRuns = withActiveRuns(withCards, threadId, active.runs, active.lastEventId);
+      // A page that isn't full is the whole chat, so any notice fits in it.
+      const since = page.length === PAGE_SIZE ? page[0].createdAt : undefined;
+      return withRunStatus({ ...loaded, ...withUnansweredRuns(withRuns, threadId, active.unanswered ?? [], since) });
     });
     shownFromCache.delete(threadId);
     cacheMessages(orgId, threadId);
@@ -1463,6 +1467,26 @@ const chatActions = {
   },
 
   /** Whether the server has no worker running, so replies can't start. False when it can't tell. API only. */
+  /**
+   * Try again, on a reply that failed or was stopped: the bot answers the same message. On the API its run
+   * goes on from its last saved step (or starts over), and the message isn't sent twice. When the chat has
+   * moved on, or in the demo, the message is sent again. A message of yours that wasn't sent is sent now.
+   */
+  async tryAgain(message: Message): Promise<ActionResult> {
+    const mine = message.author.type === "user";
+    const runId = message.stoppedRunId;
+    if (mine || isDemoMode() || !runId) return askAgain(message);
+    const orgId = state.org.id;
+    try {
+      const run = await runApi.retry(orgId, runId);
+      set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...retryReply(st, message, run.id) }) : st));
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "send_instead") return askAgain(message);
+      return failure(error);
+    }
+  },
+
   async areBotsPaused(): Promise<boolean> {
     if (isDemoMode()) return false;
     return healthApi.workerStopped().catch(() => false);
@@ -1617,6 +1641,23 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
 }
 
 /** What you send: the text (if any), then each attached file, the way the API saves it. */
+/** Sends the message a reply was answering once more (or your own that wasn't sent), in place of what failed. */
+function askAgain(failed: Message): ActionResult {
+  const chat = state.messages.filter((m) => m.threadId === failed.threadId);
+  const asked = failed.author.type === "user" ? failed : chat.slice(0, chat.findIndex((m) => m.id === failed.id)).findLast((m) => m.author.type === "user");
+  const text = asked?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n") ?? "";
+  const files = asked?.parts.flatMap((p) => (p.type === "file" ? [toAttachment(p)] : [])) ?? [];
+  if (!text && files.length === 0) return { ok: false, error: "The message it was answering isn't here any more. Send it again." };
+  set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== failed.id) }));
+  actions.sendMessage(failed.threadId, text, files);
+  return { ok: true };
+}
+
+/** A file in a sent message, as something to attach again (sending needs only its id and what the chat shows). */
+const toAttachment = ({ fileId, botId, path, contentType, sizeBytes }: FilePart): BotFile => ({
+  id: fileId, botId, path, folder: "", contentType, sizeBytes, available: true, createdAt: now(), updatedAt: now(), url: "",
+});
+
 function messageParts(text: string, attachments: BotFile[]): MessagePart[] {
   const command = parseSlashCommand(text, state.slashCommands);
   return [

@@ -263,6 +263,17 @@ export type MessagePart =
   | SlashCommandPart;
 
 export interface Message {
+/**
+ * Why a reply didn't finish, when the chat knows the right way on ("budget": raise it; "limit": carry on;
+ * "no_model": add a key…). The API's codes, plus "stopped": a person pressed Stop. A code the web
+ * doesn't know yet is left out, and the chat offers to try again.
+ */
+export const REPLY_ERROR_CODES = [
+  "budget", "limit", "stopped", "local_agent_unavailable", "no_model", "provider_key_invalid", "provider_no_credit",
+  "provider_rate_limited", "model_unavailable", "context_too_long",
+] as const;
+export type ReplyErrorCode = (typeof REPLY_ERROR_CODES)[number];
+
   id: ID;
   threadId: ID;
   author: Participant | { type: "system"; id: "system" };
@@ -272,12 +283,8 @@ export interface Message {
   status?: "streaming" | "complete" | "error";
   /** Why it failed, when `status` is "error": a reply that broke off, or a message that wasn't sent. */
   error?: string;
-  /**
-   * "budget": the bot or the org reached its monthly budget, so the chat offers a way to raise it.
-   * "limit": the run used its steps or its time, so the chat offers to carry on.
-   */
-  errorCode?: "budget" | "limit";
-  /** API only: the run that stopped at its limit here, which Continue picks up where it stopped. */
+  errorCode?: ReplyErrorCode;
+  /** API only: the run that ended here without an answer. Continue and Try again pick it up. */
   stoppedRunId?: ID;
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */

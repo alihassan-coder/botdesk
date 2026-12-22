@@ -1,0 +1,52 @@
+# ADR 0041: Bots prove their work and earn trust
+
+Status: accepted, 2026-12-22. Builds on [ADR 0004](0004-agent-runtime-and-safety.md) (policy, approvals, tool records), [ADR 0026](0026-always-allow-approval-rules.md) (approval rules) and [ADR 0033](0033-local-agents-on-the-desktop.md) (local agents).
+
+## Context
+
+Every agent product in late 2026 works in your apps, runs on a schedule, briefs you and asks first. BotDesk does too, and that isn't a reason to choose it.
+
+What none of them solves is why people still don't walk away: they can't tell whether the work is right. An agent says "done", and checking it has become the person's new job. Approvals make it worse: people click yes without reading, or do the work themselves.
+
+What exists (searched 2026-12-22): one AI reviewing another's *code* is common as a plugin or a script for developers. Freedom that grows with a track record is described by AWS, GitLab and others as a pattern; we found no product people can use that does it. We found nothing that does either for everyday work, for people who don't write code.
+
+BotDesk is in a rare place to do this. It holds the record of every action and every approval, and it runs AIs from rival companies in one team. A vendor won't ask a competitor's model to mark its own model's work.
+
+## Decision
+
+**A bot is hired like a person: it proves its work, a colleague from another company checks it, and it earns its freedom one kind of action at a time.**
+
+### 1. Proof: BotDesk checks the world, not the bot's words
+
+- A tool can say how to confirm that its action really happened (`ToolSpec.confirm`): after sending an email, read it back from Sent; after saving a file, open it. BotDesk runs it. No model is involved.
+- For answers built on sources, BotDesk checks that each link in the answer was really opened in this run, and that a quoted passage or number is really on that page.
+- The reply carries a **receipt**: what was done, how it was confirmed, what couldn't be confirmed. "Not confirmed" is shown as plainly as "confirmed".
+
+### 2. A second opinion: another company's AI checks the work
+
+- Before work counts as finished, a **checker** reads the request, the answer and the record of what was done, and looks for what's wrong or missing. It can't act, only read.
+- The checker comes from a different company than the AI that did the work, when the organization or the person has one. Otherwise it's a different model of the same company, and the receipt says so.
+- If it finds a real problem, the bot gets it back once, fixes it, and is checked again. The person sees the result, with "Fixed after a check by GPT-6.1: the total was wrong" in the receipt. A disagreement that stays is shown, not hidden.
+- The same check runs on an action before a person is asked to approve it. The card says what was checked, so the person decides with a second opinion.
+- Only when it's worth it: work that acted outside BotDesk, made a file, used several sources or ran while nobody was watching. Small talk is never checked. It can be turned off per bot.
+
+### 3. Earned trust: probation, then promotion
+
+- Trust is kept per bot **and kind of action** ("replying to customers", "filing receipts"), from what people really decided: approved unchanged, approved after an edit, denied, undone, or found wrong by the checker.
+- After enough approvals in a row without a change, the bot asks for a promotion, with its record: "You've approved my last 10 receipts without changing one. May I file these myself?" The person says yes, not yet, or never. Yes saves an approval rule (ADR 0026) with all its fixed limits.
+- A denial, a correction or a failed check on that kind of action takes the promotion back at once, and says why.
+- BotDesk never promotes a bot by itself. Spending, deleting for good and credentials can never be promoted. Outside text in the run still makes sending ask.
+
+## Why not
+
+- **A score.** "Trust: 87" tells nobody what the bot may do. A record of decisions does.
+- **The same model checking itself.** It tends to miss the same mistakes.
+- **Several checkers voting.** It costs people's plans more than it helps. One check, one fix.
+- **Blocking the reply until everything is confirmed.** The person sees the answer as it's written; the receipt follows in the same message.
+
+## Consequences
+
+- A checked run costs one or two more model calls. They're recorded as their own line in usage.
+- Tools that can't be confirmed say so. Plugin makers have a reason to add `confirm`.
+- A clean check isn't a guarantee, and the receipt never claims it is.
+- New terms for the glossary: **Receipt**, **Checker**, **Promotion**.

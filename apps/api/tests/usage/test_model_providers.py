@@ -184,6 +184,14 @@ async def test_gemini_keeps_chat_models_and_drops_the_models_prefix() -> None:
     assert [m.model for m in await _list("gemini", body)] == ["gemini-3-pro"]
 
 
+def test_only_openai_itself_is_asked_through_its_responses_api() -> None:
+    """LangChain moves models with OpenAI-like names there by itself; other servers may not have it."""
+    for kind in ("openrouter", "groq", "gemini", "custom"):
+        chat = adapter_for(kind).chat_model("gpt-5.3-codex", "test-key-not-real-1234", "https://models.example/v1")  # type: ignore[arg-type]
+        assert isinstance(chat, ChatOpenAI)
+        assert chat._use_responses_api({"tools": [{"type": "function"}]}) is False
+
+
 async def test_provider_errors_never_carry_the_key() -> None:
     key = "sk-proj-SECRET00000000000000000000"
 

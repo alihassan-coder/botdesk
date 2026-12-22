@@ -394,7 +394,7 @@ export interface ApiStorage {
   provider: "local" | "database" | "s3" | "cloudinary";
   s3: ApiS3Storage | null;
   /** An API from before the built-in storage sends none. */
-  builtIn?: { usedBytes: number; quotaBytes: number; fileMaxBytes: number } | null;
+  builtIn?: { usedBytes: number; quotaBytes: number; fileMaxBytes: number; serverFull?: boolean } | null;
   /** An API from before Cloudinary sends none. */
   cloudinary?: { cloudName: string; apiKeyHint: string } | null;
   localAvailable: boolean;

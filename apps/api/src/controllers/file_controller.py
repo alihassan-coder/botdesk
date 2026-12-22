@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import Access
 from src.core.config import Settings
 from src.core.errors import AppError
-from src.models import File
+from src.models import ComputerProvider, File
 from src.schemas.file import FileOut, StorageIn, StorageOut
 from src.services import bot_service, file_service, storage_service
 from src.services.credential_vault import CredentialVault
@@ -16,8 +16,7 @@ from src.storage import database
 
 
 async def get_storage(db: AsyncSession, access: Access, settings: Settings) -> StorageOut:
-    row = await storage_service.find(db, access.org.id)
-    return storage_service.view_of(row, settings, await database.used_bytes(db, access.org.id))
+    return await _storage_view(db, access, await storage_service.find(db, access.org.id), settings)
 
 
 async def choose_storage(
@@ -43,7 +42,15 @@ async def choose_storage(
         transport=transport,
     )
     await db.commit()
-    return storage_service.view_of(row, settings, await database.used_bytes(db, access.org.id))
+    return await _storage_view(db, access, row, settings)
+
+
+async def _storage_view(
+    db: AsyncSession, access: Access, row: ComputerProvider | None, settings: Settings
+) -> StorageOut:
+    used = await database.used_bytes(db, access.org.id)
+    full = await database.server_full(db, storage_service.database_limits(settings))
+    return storage_service.view_of(row, settings, used, server_full=full)
 
 
 async def list_files(

@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     database_files_quota_mb: int = 100  # each organization
     database_files_total_mb: int = 300  # the whole server: the database holds everything else too
     database_writes_mb_per_hour: int = 200  # each organization, replaced files included
+    database_files_table_max_mb: int = 600  # the table on disk, replaced and deleted bytes included
     # The largest request body the API reads, in MB; bigger ones get 413 before they're read. Empty =
     # the largest upload (FILE_MAX_MB, or a voice note) plus room for the form around it.
     request_max_mb: int | None = None

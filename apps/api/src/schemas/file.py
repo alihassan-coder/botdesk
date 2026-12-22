@@ -72,6 +72,7 @@ class BuiltInOut(ApiModel):
     used_bytes: int
     quota_bytes: int
     file_max_bytes: int
+    server_full: bool = False  # no room for anyone on this server, whatever `used_bytes` says
 
 
 class StorageOut(ApiModel):

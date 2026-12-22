@@ -114,10 +114,7 @@ async def test_removing_a_bot_frees_its_files(diskless: Diskless) -> None:
 async def test_a_file_over_the_built_in_limit_says_what_to_do(diskless: Diskless) -> None:
     refused = await diskless.upload("big.bin", b"x" * (KB * KB + 1))
     assert refused.status_code == 400
-    assert refused.json()["detail"] == (
-        "That file is too big for the built-in storage: files can be up to 1 MB. "
-        "For bigger ones, an owner or admin can add your own storage in Settings → Computers."
-    )
+    assert refused.json()["detail"] == ("That file is too big: files here can be up to 1 MB. Choose a smaller one.")
 
 
 async def test_a_full_organization_says_what_to_do_and_deleting_helps(diskless: Diskless) -> None:
@@ -149,6 +146,7 @@ async def test_the_whole_server_has_a_limit_too(diskless: Diskless) -> None:
     refused = await diskless.upload("d.txt", b"d", org=other)
     assert refused.status_code == 400
     assert "This server's built-in file storage is full" in refused.json()["detail"]
+    assert (await diskless.client.get(f"{other}/storage")).json()["builtIn"]["serverFull"] is True
 
 
 async def test_after_moving_to_your_own_storage_earlier_files_still_open_and_free_space(

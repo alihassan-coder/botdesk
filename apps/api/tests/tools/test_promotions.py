@@ -216,6 +216,19 @@ async def test_one_question_at_a_time(desk: Desk) -> None:  # noqa: F811
     assert (await approve(desk, SEND))["promotion"]["title"] == "Send an email"
 
 
+async def test_a_question_nobody_answers_makes_room_after_two_weeks(desk: Desk) -> None:  # noqa: F811
+    """The person it was asked may have left: it can't keep the bot from ever asking again."""
+    old = (await earn(desk))["promotion"]
+    await change(desk, Promotion, old["id"], created_at=utcnow() - timedelta(days=13))
+    assert (await approve(desk))["promotion"] is None
+
+    await change(desk, Promotion, old["id"], created_at=utcnow() - timedelta(days=15))
+    again = (await approve(desk))["promotion"]
+
+    assert (again["status"], again["approvals"]) == ("offered", 7)
+    assert (await answer(desk, old, "yes")).status_code == 409
+
+
 async def test_commands_are_asked_about_by_their_first_words(desk: Desk) -> None:  # noqa: F811
     card = await earn(desk, RUN, args={"command": "npm test -- --watch=false"})
     assert card["promotion"]["commandPrefix"] == "npm test"

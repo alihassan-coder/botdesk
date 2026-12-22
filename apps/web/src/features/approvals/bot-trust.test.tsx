@@ -20,7 +20,7 @@ describe("the demo's Inbox Manager", () => {
     const [question, labels, archive, send, limits] = await rows();
     expect(screen.getByText("It does one thing by itself, and asks before everything else that leaves BotDesk.")).toBeInTheDocument();
     expect(question).toHaveTextContent("May I draft an email on ali@acme.dev without asking?");
-    expect(labels).toHaveTextContent(/Add email labels.*you said yes.*By itself since Nov 2/);
+    expect(labels).toHaveTextContent(/Add email labels.*you said yes.*By itself since Nov 3/);
     expect(archive).toHaveTextContent("3 of 5 approved");
     expect(send).toHaveTextContent("It has read outside text first each time");
     expect(send).toHaveTextContent("Always asks");
@@ -126,9 +126,8 @@ describe("on the API", () => {
   });
 
   it("a record that couldn't load says why", async () => {
-    await show(record());
+    await signInOnApi();
     api.routes[TRUST] = { status: 500, body: { detail: "Down for a moment." } };
-    getStoreSnapshot().botTrust.b1 = { loading: false };
     showBot("b1");
     expect(await screen.findByText("Down for a moment.")).toBeInTheDocument();
   });

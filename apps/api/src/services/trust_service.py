@@ -62,6 +62,7 @@ MAY_NOT_ANSWER = "Only people in the chat this came from can answer it."
 OWN_TOOLS_OF_LOCAL_AGENTS = "local.%"  # as `local_turn_service` names them; no rule covers them (ADR 0033)
 HISTORY = 1000  # a bot's newest approvals that its record is worked out from
 DETAIL_CHARS = 300
+QUESTION_WAITS = timedelta(days=14)  # then an unanswered question makes room for the next one
 
 Answer = Literal["yes", "not-yet", "never"]
 # What each answer may change, and to what.
@@ -233,8 +234,8 @@ async def decided(
 
 
 async def _ask_if_earned(db: AsyncSession, approval: Approval, *, registry: ToolRegistry, goal: Goal) -> bool:
-    """The bot's question, right after the approval that reached the streak: once per streak, at most one
-    open per bot, and only when saying yes would have spared the person this very approval."""
+    """The bot's question, right after the approval that reached the streak: at most one open per bot, and
+    only when saying yes would have spared the person this very approval."""
     tool = registry.get(approval.tool_name)
     kind = approval_rules.kind_of(approval.tool_name, approval.args, approval.connection_id)
     if tool is None or kind is None or not trust.counts(tool, approval.risk, tainted=approval.tainted):
@@ -245,7 +246,8 @@ async def _ask_if_earned(db: AsyncSession, approval: Approval, *, registry: Tool
     if any(approval_rules.includes(rule, kind) for rule in rules):
         return False
     history = (await histories(db, org_id=approval.org_id, bot_ids=[approval.bot_id]))[approval.bot_id]
-    if any(chapter.status == "offered" for chapter in history.chapters) or history.never(kind):
+    open_one = next((chapter for chapter in history.chapters if chapter.status == "offered"), None)
+    if (open_one is not None and not _left_unanswered(open_one)) or history.never(kind):
         return False
     streak = history.streak(tool, kind)
     if not goal.for_tool(tool).reached(streak):
@@ -253,6 +255,12 @@ async def _ask_if_earned(db: AsyncSession, approval: Approval, *, registry: Tool
     await lock_chat(db, approval.thread_id)
     try:
         async with db.begin_nested():
+            if open_one is not None:
+                await db.execute(
+                    update(Promotion)
+                    .where(Promotion.id == open_one.id, Promotion.status == "offered")
+                    .values(status="withdrawn", settled_at=utcnow())
+                )
             db.add(
                 Promotion(
                     org_id=approval.org_id,
@@ -271,6 +279,12 @@ async def _ask_if_earned(db: AsyncSession, approval: Approval, *, registry: Tool
     except IntegrityError:  # someone else's approval, at the same moment, made it ask already
         return False
     return True
+
+
+def _left_unanswered(question: Promotion) -> bool:
+    """A question nobody will answer (its chat is gone, or they haven't for weeks: they may have left) must
+    not keep the bot from asking anyone else."""
+    return question.thread_id is None or as_utc(question.created_at) < utcnow() - QUESTION_WAITS
 
 
 def may_be_saved(tool: RegisteredTool, kind: Kind) -> bool:

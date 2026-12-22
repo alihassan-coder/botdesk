@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -169,12 +169,37 @@ async def create_runs(
     return runs
 
 
+def _behind_a_local_turn(run: type[Run]) -> ColumnElement[bool]:
+    """Its bot works on this chat's earlier request on someone's own computer (ADR 0033): the run waits until
+    that one is done, so the bot never works on two at once here (ADR 0040)."""
+    earlier = aliased(Run)
+    return exists().where(
+        earlier.thread_id == run.thread_id, earlier.bot_id == run.bot_id, earlier.status == "waiting_desktop"
+    )
+
+
+async def waits_behind_a_local_turn(db: AsyncSession, run_id: uuid.UUID) -> bool:
+    return bool(await db.scalar(select(_behind_a_local_turn(Run)).where(Run.id == run_id)))
+
+
+async def queued_behind(db: AsyncSession, run: Run) -> list[Run]:
+    """The queued runs of this run's bot in its chat, which may have waited for its local turn."""
+    return list(
+        await db.scalars(
+            select(Run)
+            .where(Run.thread_id == run.thread_id, Run.bot_id == run.bot_id, Run.status == "queued")
+            .order_by(Run.created_at)
+        )
+    )
+
+
 async def claim_run(db: AsyncSession, run_id: uuid.UUID, *, bot_cap: int, from_status: str = "queued") -> bool:
     """Try to move a queued run (or, to resume it, a paused one) to running. True if this caller
     got it. A run that needed attention drops the reason now that a person has answered.
 
-    It only starts when it's this chat's turn: no older run in the chat is still queued, and
-    the bot has fewer than `bot_cap` runs going. A partial unique index allows one running
+    It only starts when it's this chat's turn: no older run in the chat is still queued, the bot has
+    fewer than `bot_cap` runs going, and none of its runs here waits for a local agent. (Runs queued
+    behind one of those don't hold up the chat's other bots.) A partial unique index allows one running
     run per chat, so if another API copy started one a moment ago, this one fails and waits.
     (The bot cap is a plain count, so two copies starting at the same instant could pass it.)
     """
@@ -183,14 +208,16 @@ async def claim_run(db: AsyncSession, run_id: uuid.UUID, *, bot_cap: int, from_s
         other.thread_id == this.thread_id,
         other.status == "queued",
         other.created_at < this.created_at,
+        ~_behind_a_local_turn(other),
     )
+    bot_free = ~_behind_a_local_turn(this) if from_status == "queued" else true()
     bot_running = (
         select(func.count()).select_from(other).where(other.bot_id == this.bot_id, other.status == "running")
     ).scalar_subquery()
     try:
         result = await db.execute(
             update(this)
-            .where(this.id == run_id, this.status == from_status, ~older_queued, bot_running < bot_cap)
+            .where(this.id == run_id, this.status == from_status, ~older_queued, bot_running < bot_cap, bot_free)
             .values(status="running", error=None, started_at=func.coalesce(this.started_at, utcnow()))
             .returning(this.id)
         )
@@ -941,13 +968,14 @@ async def runs_to_pick_up(db: AsyncSession) -> list[tuple[uuid.UUID, uuid.UUID]]
         Run.status == "waiting_handoff",
         ~exists().where(Task.parent_run_id == Run.id, Task.status.in_(OPEN_TASK_STATUSES)),
     )
+    behind = and_(Run.status == "queued", _behind_a_local_turn(Run))  # moves once that turn's run does
     turn_ended = and_(
         Run.status == "waiting_desktop",
         ~exists().where(LocalTurn.run_id == Run.id, LocalTurn.state.in_(OPEN_TURN_STATES)),
     )
     rows = await db.execute(
         select(Run.id, Run.thread_id)
-        .where(or_(Run.status.in_(ACTIVE_STATUSES), decided, tasks_ended, turn_ended))
+        .where(or_(and_(Run.status.in_(ACTIVE_STATUSES), ~behind), decided, tasks_ended, turn_ended))
         .order_by(Run.created_at)
     )
     return [(run_id, thread_id) for run_id, thread_id in rows]

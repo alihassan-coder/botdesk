@@ -70,7 +70,7 @@ All on GitHub:
 
 - `ng/server-waiting`, `ng/desktop-waiting`, `ng/waiting`: a local agent waits and goes on after the app closes ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)). The web part is green on demo data; the server part isn't built. Contract gaps found: `resumeAt` must be null when unknown; `LocalTurnView` needs `requesterId` and `waitingSince`; saved messages need `waited`.
 - `ng/proof-next`: a second opinion on an approval that doesn't fit the request.
-- A `wip:` commit at the tip of an `ng/*` branch is unfinished work saved when the session ended, untested and not on `main`. Compare it with `git diff origin/main...origin/ng/<name>`.
+- A `wip:` commit at the tip of an `ng/*` branch is unfinished work saved when the session ended, untested and not on `main`. See it with `git show origin/ng/<name>` (`ng/proof` and `ng/search`). `ng/join` holds the whole history behind the one commit on `main`.
 
 After that: a new public home page, smaller photos before upload, `searchesWeb` in Models & keys, roadmap ticks.
 

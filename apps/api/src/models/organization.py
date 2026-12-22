@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import ForeignKey, String, sql, text
@@ -41,3 +42,11 @@ class Membership(CreatedAtMixin, Base):
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
     role: Mapped[str] = mapped_column(String(20), default="member")
+    # "While you were away" (services/away_service.py). `last_seen_at`: the member has seen the report up to
+    # here. `previously_seen_at`: where the report they are looking at started, so a reload shows it again.
+    last_seen_at: Mapped[datetime | None]
+    previously_seen_at: Mapped[datetime | None]
+    # The same report as a daily email, off unless the member switched it on: the minute of the day (UTC) it
+    # goes out, and when it was last taken care of (sent, or nothing had happened).
+    daily_email_minute: Mapped[int | None]
+    daily_email_handled_at: Mapped[datetime | None]

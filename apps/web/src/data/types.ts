@@ -1288,3 +1288,70 @@ export interface SlashCommand {
   kind: "app" | "task" | "direct";
   argsHint: string;
 }
+
+/* ---------- While you were away ---------- */
+
+/** Something a run's tools really did, from their records: "Sent 3 emails". `looked`: it only read or searched. */
+export interface AwayAction {
+  text: string;
+  looked: boolean;
+  /** What it saved is in the item's `files`. */
+  savedFiles: boolean;
+}
+
+/**
+ * One finished run in the away report. "done": its tools did something (`actions`). "answered": it only
+ * replied, or only looked things up. "failed" and "skipped" (a routine that didn't start) say why in `reason`.
+ */
+export interface AwayItem {
+  id: ID;
+  outcome: "done" | "answered" | "failed" | "skipped";
+  source: "you" | "routine" | "trigger" | "bot";
+  title: string;
+  /** Missing once its bot was removed. */
+  botId?: ID;
+  /** Teammates whose part of the work is counted here. */
+  helperBotIds: ID[];
+  threadId?: ID;
+  at: ISODate;
+  actions: AwayAction[];
+  files: { id: ID; botId?: ID; path: string }[];
+  /** What it handed to teammates. */
+  tasks: { id: ID; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
+  reason?: string;
+  /** How many times a routine was skipped. */
+  times: number;
+  /** What the new-routine form starts with, for a job worth repeating. */
+  repeat?: { botId: ID; name: string; instructions: string };
+}
+
+/** A run waiting for a person to say whether a half-run action was done. */
+export interface AwayCheck {
+  runId: ID;
+  botId: ID;
+  threadId: ID;
+  reason: string;
+}
+
+/** What your bots did from `since` until `until`, from the records of their runs, and what waits for you. */
+export interface AwayReport {
+  since: ISODate;
+  until: ISODate;
+  firstVisit: boolean;
+  /** There were more finished runs than one report reads, so the counts are "at least". */
+  more: boolean;
+  /** True totals, also when `done` and `failed` are cut short. */
+  counts: { done: number; answered: number; failed: number };
+  done: AwayItem[];
+  failed: AwayItem[];
+  /** The approvals that waited for you; the store has them. */
+  approvalIds: ID[];
+  checks: AwayCheck[];
+  nextUp: { routineId: ID; botId: ID; name: string; at: ISODate; timezone: string }[];
+}
+
+/** The report as a daily email. `available`: this server can send email. `minute`: of the day in UTC; null while off. */
+export interface DailyEmail {
+  available: boolean;
+  minute: number | null;
+}

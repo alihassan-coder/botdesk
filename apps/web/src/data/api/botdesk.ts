@@ -5,6 +5,8 @@ import {
   type ApiApproval,
   type ApiApprovalRule,
   type ApiApprovalStatus,
+  type ApiAwayReport,
+  type ApiDailyEmail,
   type ApiDecision,
   type ApiDesktop,
   type ApiNewDesktop,
@@ -524,4 +526,18 @@ export const desktopApi = {
   rename: (desktopId: string, name: string) => apiFetch<ApiDesktop>(`/api/v1/desktops/${desktopId}`, { method: "PATCH", body: { name } }),
   /** Unlink: its token stops working at once, and its open turns end. */
   remove: (desktopId: string) => apiFetch<void>(`/api/v1/desktops/${desktopId}`, { method: "DELETE" }),
+};
+
+/** "While you were away": the report on Home, and the same as a daily email. */
+export const awayApi = {
+  report: (orgId: string) => apiFetch<ApiAwayReport>(`/api/v1/orgs/${orgId}/away`),
+  /** You saw the report made at `until`. `done`: put it away now, instead of keeping it for this visit. */
+  seen: (orgId: string, until: string, done: boolean) =>
+    apiFetch<void>(`/api/v1/orgs/${orgId}/away/seen`, { method: "POST", body: { until, done } }),
+  email: (orgId: string) => apiFetch<ApiDailyEmail>(`/api/v1/orgs/${orgId}/away/email`),
+  /** `minute` of the day in UTC; null switches it off. */
+  setEmail: (orgId: string, minute: number | null) =>
+    apiFetch<ApiDailyEmail>(`/api/v1/orgs/${orgId}/away/email`, { method: "PUT", body: { minute } }),
+  /** Public: the link in the email. */
+  unsubscribe: (token: string) => apiFetch<void>(`/api/v1/away/unsubscribe/${encodeURIComponent(token)}`, { method: "POST" }),
 };

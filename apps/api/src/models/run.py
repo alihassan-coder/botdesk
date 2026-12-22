@@ -34,6 +34,8 @@ class Run(IdMixin, CreatedAtMixin, Base):
         # "Is anything still going on in this chat?" and "how many runs does this bot have going?"
         Index("ix_runs_thread_id_status", "thread_id", "status"),
         Index("ix_runs_bot_id_status", "bot_id", "status"),
+        # "While you were away": what finished for this member since they were last here.
+        Index("ix_runs_requester_id_finished_at", "requester_id", "finished_at"),
         # The database's own guard for "one run at a time per chat": at most one running run
         # per thread, even with several API copies. A second one fails to start, and waits.
         Index(

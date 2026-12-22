@@ -57,8 +57,8 @@ class OriginCheck:
         self.allowed = frozenset(allowed)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # Webhook events (ADR 0027) carry no cookie: the secret in their URL is the credential.
-        if scope["type"] == "http" and scope["method"] in UNSAFE_METHODS and not _is_hook(scope):
+        # Webhook events (ADR 0027) and unsubscribe links use no cookie: the secret in their URL is the credential.
+        if scope["type"] == "http" and scope["method"] in UNSAFE_METHODS and not _has_its_own_secret(scope):
             origin = Headers(scope=scope).get("origin")
             if origin is not None and origin not in self.allowed:
                 await JSONResponse({"detail": FROM_ANOTHER_SITE}, status_code=403)(scope, receive, send)
@@ -66,8 +66,8 @@ class OriginCheck:
         await self.app(scope, receive, send)
 
 
-def _is_hook(scope: Scope) -> bool:
-    return str(scope.get("path", "")).startswith("/api/v1/hooks/")
+def _has_its_own_secret(scope: Scope) -> bool:
+    return str(scope.get("path", "")).startswith(("/api/v1/hooks/", "/api/v1/away/unsubscribe/"))
 
 
 DEFAULT_PORTS = {"http": 80, "https": 443}

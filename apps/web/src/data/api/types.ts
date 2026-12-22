@@ -770,3 +770,44 @@ export interface ApiLocalTurn {
   detail: string | null;
   startedAt?: string | null;
 }
+
+/* ---------- While you were away ---------- */
+
+export interface ApiAwayItem {
+  id: string;
+  outcome: "done" | "answered" | "failed" | "skipped";
+  source: "you" | "routine" | "trigger" | "bot";
+  title: string;
+  botId: string | null;
+  helperBotIds: string[];
+  threadId: string | null;
+  at: string;
+  actions: { text: string; count: number; looked: boolean; savedFiles: boolean }[];
+  files: { id: string; botId: string | null; path: string }[];
+  tasks: { id: string; botId: string | null; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
+  reason: string | null;
+  times: number;
+  repeat: { botId: string; name: string; instructions: string } | null;
+}
+
+/** `GET /orgs/{id}/away`: what your bots did since you were last here, from their records. */
+export interface ApiAwayReport {
+  since: string;
+  /** Sent back with `POST …/away/seen`: anything after it is in the next report. */
+  until: string;
+  firstVisit: boolean;
+  more: boolean;
+  counts: { done: number; answered: number; needsYou: number; failed: number };
+  done: ApiAwayItem[];
+  failed: ApiAwayItem[];
+  approvals: ApiApproval[];
+  checks: { runId: string; botId: string; threadId: string; reason: string }[];
+  nextUp: { routineId: string; botId: string; name: string; at: string; timezone: string }[];
+  dailyEmail: ApiDailyEmail;
+}
+
+export interface ApiDailyEmail {
+  available: boolean;
+  /** Minute of the day in UTC; null while it's off. */
+  minute: number | null;
+}

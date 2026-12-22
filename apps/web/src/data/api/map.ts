@@ -1,8 +1,8 @@
-import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, Approval, ApprovalRule, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiApproval, ApiApprovalRule, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiDesktop, ApiFile, ApiLocalTurn, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
+import type { ApiApproval, ApiApprovalRule, ApiAwayItem, ApiAwayReport, ApiTask, ApiBot, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiBotInput, ApiDesktop, ApiFile, ApiLocalTurn, ApiInvitation, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -334,5 +334,33 @@ export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: 
     ...(t.detail ? { detail: t.detail } : (same?.detail ? { detail: same.detail } : {})),
     ...(startedAt ? { startedAt } : {}),
     ...(waitingSince ? { waitingSince } : {}),
+  };
+}
+
+/* ---------- While you were away ---------- */
+
+function toAwayItem(item: ApiAwayItem): AwayItem {
+  return {
+    id: item.id, outcome: item.outcome, source: item.source, title: item.title, helperBotIds: item.helperBotIds,
+    at: asUtc(item.at), times: item.times,
+    actions: item.actions.map(({ text, looked, savedFiles }) => ({ text, looked, savedFiles })),
+    files: item.files.map((f) => ({ id: f.id, path: f.path, ...(f.botId ? { botId: f.botId } : {}) })),
+    tasks: item.tasks.map(({ id, botName, task, status }) => ({ id, botName, task, status })),
+    ...(item.botId ? { botId: item.botId } : {}),
+    ...(item.threadId ? { threadId: item.threadId } : {}),
+    ...(item.reason ? { reason: item.reason } : {}),
+    ...(item.repeat ? { repeat: item.repeat } : {}),
+  };
+}
+
+/** The away report; its approvals go into the store by themselves, so here are only their ids. */
+export function toAwayReport(report: ApiAwayReport): AwayReport {
+  return {
+    since: asUtc(report.since), until: asUtc(report.until), firstVisit: report.firstVisit, more: report.more,
+    counts: { done: report.counts.done, answered: report.counts.answered, failed: report.counts.failed },
+    done: report.done.map(toAwayItem), failed: report.failed.map(toAwayItem),
+    approvalIds: report.approvals.map((a) => a.id),
+    checks: report.checks,
+    nextUp: report.nextUp.map((next) => ({ ...next, at: asUtc(next.at) })),
   };
 }

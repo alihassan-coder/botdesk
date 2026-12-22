@@ -7,6 +7,7 @@ import type {
   AccountConnection,
   Approval,
   ArgsSchema,
+  AwayReport,
   Bot,
   BotFile,
   BotToolPlugin,
@@ -548,3 +549,55 @@ export const desktops: Desktop[] = [
     ],
   },
 ];
+
+/** What the bots did overnight, for the "While you were away" report on Home. */
+export const awayReport: AwayReport = {
+  since: ago(60 * 11),
+  until: ago(0),
+  firstVisit: false,
+  more: false,
+  counts: { done: 4, answered: 1, failed: 1 },
+  done: [
+    {
+      id: "away_1", outcome: "done", source: "routine", title: "Morning triage", botId: "b_inbox", helperBotIds: [], threadId: "t_inbox", at: ago(25),
+      actions: [
+        { text: "Saved inbox-this-week.md", looked: false, savedFiles: true },
+        { text: "Archived 41 emails", looked: false, savedFiles: false },
+        { text: "Drafted 6 emails", looked: false, savedFiles: false },
+        { text: "Looked through email", looked: true, savedFiles: false },
+      ],
+      files: [{ id: "file_3", botId: "b_inbox", path: "reports/inbox-this-week.md" }], tasks: [], times: 1,
+    },
+    {
+      id: "away_2", outcome: "done", source: "you", title: "Find the hot accounts and queue openers for them", botId: "b_chief",
+      helperBotIds: ["b_sales"], threadId: "t_chief", at: ago(94),
+      actions: [{ text: "Drafted 36 emails", looked: false, savedFiles: false }, { text: "Read web pages", looked: true, savedFiles: false }],
+      files: [], tasks: [{ id: "away_task_1", botName: "Sales Outbound", task: "Write an opener for each hot account", status: "done" }], times: 1,
+      repeat: { botId: "b_chief", name: "Find the hot accounts and queue openers for them", instructions: "Find the hot accounts and queue openers for them" },
+    },
+    {
+      id: "away_3", outcome: "done", source: "you", title: "Shortlist this week's candidates", botId: "b_talent", helperBotIds: [], threadId: "t_talent", at: ago(300),
+      actions: [{ text: "Saved candidates-week-45.csv", looked: false, savedFiles: true }, { text: "Read web pages", looked: true, savedFiles: false }],
+      files: [{ id: "file_4", botId: "b_talent", path: "notes/candidates-week-45.csv" }], tasks: [], times: 1,
+      repeat: { botId: "b_talent", name: "Shortlist this week's candidates", instructions: "Shortlist this week's candidates" },
+    },
+    {
+      id: "away_4", outcome: "done", source: "routine", title: "Weekly expenses", botId: "b_expense", helperBotIds: [], threadId: "t_expense", at: ago(400),
+      actions: [{ text: "Saved a file", looked: false, savedFiles: false }], files: [], tasks: [], times: 1,
+    },
+    {
+      id: "away_5", outcome: "answered", source: "you", title: "Is the launch post ready?", botId: "b_sales", helperBotIds: [], threadId: "t_sales", at: ago(120),
+      actions: [], files: [], tasks: [], times: 1,
+    },
+  ],
+  failed: [
+    {
+      id: "away_6", outcome: "failed", source: "you", title: "Check the signup flow on staging", botId: "b_bugs", helperBotIds: [], threadId: "t_bugs", at: ago(600),
+      actions: [{ text: "Read web pages", looked: true, savedFiles: false }], files: [], tasks: [], times: 1,
+      reason: "The staging login expired, so it couldn't get in.",
+    },
+  ],
+  approvalIds: ["a_1", "a_2", "a_3"],
+  checks: [],
+  nextUp: [{ routineId: "r_1", botId: "b_chief", name: "Overnight outbound", at: ago(-60 * 13), timezone: "Asia/Karachi" }],
+};

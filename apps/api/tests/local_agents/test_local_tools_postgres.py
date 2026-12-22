@@ -7,9 +7,9 @@ import json
 import time
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from src.models import Run, RunEvent, Task, ToolExecution
+from src.models import Bot, Run, RunEvent, Task, ToolExecution
 from tests.conftest import Postgres, sign_up
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 from tests.runs.test_runs_postgres import _send, _wait_for_status, use_model
@@ -51,6 +51,9 @@ async def _turn(pg: Postgres, *, level: str) -> Turn:
     body = {"name": "Coder", "modelId": "desktop:claude-code/sonnet", "securityLevel": level}
     bot = (await pg.client.post(f"{org}/bots", json=body)).json()
     assert (await pg.client.post(f"{org}/bots", json={"name": "Sales", "role": "Outreach"})).status_code == 201
+    async with pg.runs.sessionmaker() as db:  # not the desktop, which a bot with no model of its own gets too
+        await db.execute(update(Bot).where(Bot.handle == "sales").values(model_id="openai:gpt-backup"))
+        await db.commit()
     thread = (await pg.client.post(f"{org}/threads/dm", json={"botId": bot["id"]})).json()
     _, token = await ready_desktop(pg.client)
     run_id = await _send(pg.client, f"{org}/threads/{thread['id']}", "Tell people about the launch")

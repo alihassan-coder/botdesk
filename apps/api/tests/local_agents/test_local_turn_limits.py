@@ -193,8 +193,7 @@ async def test_a_question_of_a_local_agent_stays_open_as_long_as_any_bots(desk: 
 
 
 async def test_waits_that_overlap_count_once_and_a_teammates_work_stops_the_clock(desk: Desk) -> None:
-    body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous"}
-    assert (await desk.client.post(f"{desk.org}/bots", json=body)).status_code == 201
+    await desk.sales()
     run_id = await desk.send(await desk.dm(), "Prepare the launch")
     turn = await desk.take_turn()
     await _ask(desk, turn["id"], "r1")

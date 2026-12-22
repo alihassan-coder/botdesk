@@ -11,14 +11,6 @@ from tests.local_agents.conftest import Desk
 from tests.local_agents.test_local_tools import HANDOFF, call
 
 
-async def _with_sales(desk: Desk) -> str:
-    """A teammate that works through the API (`desk.backup` answers for it)."""
-    body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous"}
-    created = await desk.client.post(f"{desk.org}/bots", json=body)
-    assert created.status_code == 201, created.text
-    return str(created.json()["id"])
-
-
 async def test_a_second_message_waits_for_the_turn_and_then_continues_its_session(desk: Desk) -> None:
     thread = await desk.dm()
     first = await desk.send(thread, "Fix the failing test")
@@ -47,10 +39,10 @@ async def test_stopping_the_turn_starts_what_waited_behind_it(desk: Desk) -> Non
     await desk.take_turn()
     second = await desk.send(thread, "No, only the header")
 
-    stopped = await desk.client.post(f"{desk.org}/runs/{first}/stop")
+    stopped = await desk.client.post(f"{desk.org}/runs/{first}/cancel")
     await desk.idle()
 
-    assert stopped.status_code in (200, 204), stopped.text
+    assert stopped.status_code == 200, stopped.text
     assert (await desk.take_turn())["runId"] == str(second)
 
 
@@ -77,7 +69,7 @@ async def test_the_bot_still_works_in_another_chat(desk: Desk) -> None:
 
 async def test_nobody_else_in_the_chat_waits_for_it(desk: Desk) -> None:
     """Neither another bot someone writes to, nor the teammate the turn itself waits for."""
-    sales = await _with_sales(desk)
+    sales = await desk.sales()
     group = await desk.client.post(
         f"{desk.org}/threads/groups", json={"title": "Launch", "botIds": [desk.bot_id, sales]}
     )

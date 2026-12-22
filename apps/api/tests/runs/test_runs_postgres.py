@@ -263,6 +263,18 @@ async def test_a_run_answers_at_its_step_limit_and_says_so(pg: Postgres) -> None
     assert reply["parts"][-1] == stop
     assert (await _events(pg.client, thread))[-1]["data"]["data"] == {"status": "succeeded", "code": "limit"}
 
+    # Continue resumes the checkpoint Postgres kept, and the rest joins the same message.
+    continued = await pg.client.post(f"{org}/runs/{run_id}/continue")
+    assert continued.status_code == 200, continued.text
+    await pg.runs.wait_until_idle()
+    assert (await pg.client.get(f"{org}/runs/{run_id}")).json()["status"] == "succeeded"
+    whole = (await pg.client.get(f"{thread}/messages")).json()[-1]
+    assert whole["id"] == reply["id"]
+    (before,), (after,) = reply["parts"][:-1], whole["parts"]  # one text part each: the notice is gone
+    assert after["text"].startswith(before["text"]) and len(after["text"]) > len(before["text"])
+    events = [event["event"] for event in await _events(pg.client, thread)]
+    assert events.count("run_started") == 1 and events.count("run_resumed") == 1
+
 
 async def test_a_run_that_lost_its_job_is_picked_up_again(pg: Postgres) -> None:
     pg.runs.enabled = False  # saved with no job, as if its job were lost

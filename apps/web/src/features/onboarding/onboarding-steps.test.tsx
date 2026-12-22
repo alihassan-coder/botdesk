@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStoreSnapshot } from "@/data/store";
 import { readOAuthReturn } from "@/lib/connections";
@@ -127,6 +127,23 @@ describe("Step 2: connect an AI with an API key", () => {
 
     renderUI(<BotStep onNext={vi.fn()} onHired={vi.fn()} onLeave={vi.fn()} />);
     expect(await screen.findByText(/Your bot can't answer until you connect an AI/)).toBeInTheDocument();
+  });
+});
+
+describe("When the models don't load", () => {
+  it("offers Try again instead of saying that there's no model", async () => {
+    api.routes["GET /api/v1/orgs/o1/models"] = { status: 503, body: { detail: "Down for a moment." } };
+    await signInOnApi();
+    const { user, unmount } = renderUI(<BotStep onNext={vi.fn()} onHired={vi.fn()} onLeave={vi.fn()} />);
+    await waitFor(() => expect(getStoreSnapshot().modelProblems).toHaveLength(1));
+    expect(screen.queryByText(/Your bot can't answer until you connect an AI/)).not.toBeInTheDocument();
+    unmount();
+
+    renderUI(<KeyStep onNext={vi.fn()} />);
+    api.routes["GET /api/v1/orgs/o1/models"] = modelList({ id: "openai:gpt-6.2-sol", name: "GPT-6.2 Sol", source: "picked" });
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Ready. Your bots answer with GPT-6.2 Sol.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
 });
 

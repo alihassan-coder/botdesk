@@ -18,7 +18,7 @@ from src.model_providers import ModelInfo
 from src.models import Bot, Message, ProviderCredential, Run
 from src.models.desktop import LocalAgentModel
 from src.services.default_model import Choices, DefaultModel, decide
-from src.services.provider_service import ProviderAccess
+from src.services.provider_service import ProviderAccess, server_keys_notice
 from tests.account.test_member_keys import _team
 from tests.account.test_members import _sign_in
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client
@@ -329,14 +329,20 @@ async def test_an_agent_that_bills_an_api_key_isnt_spent_without_being_chosen(wo
     assert (await world.ask()).status == "waiting_desktop"
 
 
+def test_the_notice_says_that_memory_still_uses_the_servers_openai_key() -> None:
+    key = SecretStr("test-openai-key-not-real-1234")
+    notice = server_keys_notice(TEST_SETTINGS.model_copy(update={"openai_api_key": key, "memory_enabled": True}))
+    assert notice and "with MEMORY_ENABLED=true, every organization's memory uses OPENAI_API_KEY" in notice
+
+
 async def test_the_server_doesnt_lend_its_keys_unless_told_to(
     providers: FakeProviders, caplog: pytest.LogCaptureFixture
 ) -> None:
     has_key = TEST_SETTINGS.model_copy(update={"groq_api_key": SecretStr("test-groq-key-not-real-1234")})
     with caplog.at_level(logging.WARNING):
         create_app(has_key)
-    assert "GROQ_API_KEY set on this server, but its organizations can't use it" in caplog.text
-    assert "LEND_SERVER_KEYS=true" in caplog.text
+    assert "GROQ_API_KEY set on this server, but bots can't answer with it" in caplog.text
+    assert "LEND_SERVER_KEYS=true" in caplog.text and "MEMORY_ENABLED" not in caplog.text
     assert "not-real" not in caplog.text
 
     async with api_client(has_key, providers) as (_, client):

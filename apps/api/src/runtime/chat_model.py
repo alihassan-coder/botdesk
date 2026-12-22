@@ -628,7 +628,10 @@ def _model_unavailable_sentence(error: BaseException) -> str:
             "This model isn't part of the provider's free plan. Pick another model in the bot's settings, "
             "or turn on billing with the provider."
         )
-    return "The provider doesn't offer this model any more. Pick another one in the bot's settings."
+    return (
+        "The provider doesn't offer this model any more. Pick another one in the bot's settings or, if it uses the "
+        "default model, in Settings → Models & keys."
+    )
 
 
 def _words_of(error: Exception) -> str:

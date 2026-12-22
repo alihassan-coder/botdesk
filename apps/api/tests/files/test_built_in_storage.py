@@ -9,15 +9,17 @@ from typing import Any
 
 import httpx
 import pytest
-from botdesk_plugin_sdk import ToolContext
+from botdesk_plugin_sdk import NotDone, ToolContext
 from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
 
 from src.api.v1.routes import files as files_routes
 from src.core.errors import BadRequest
 from src.models import FileBlob
 from src.services import file_service, storage_service
+from src.services.browser_tools import BrowserTools
 from src.services.file_tools import FileTools
 from src.storage.cloudinary import CloudinaryStorage
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
@@ -244,3 +246,44 @@ async def test_a_broken_bucket_doesnt_hide_built_in_files_from_bots(
     assert read["text"] == "still here"
     await tools.delete(ctx, path="notes.txt", shared=False)
     assert await diskless.kept() == 0
+
+
+async def test_a_full_storage_refuses_before_reading_the_file(
+    diskless: Diskless, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await diskless.upload("a.bin", b"a" * KB * KB)
+    await diskless.upload("b.bin", b"b" * KB * KB)
+
+    async def read(*_: Any, **__: Any) -> bytes:
+        raise AssertionError("the file was read into memory")
+
+    monkeypatch.setattr(UploadFile, "read", read)
+    refused = await diskless.upload("c.txt", b"c")
+    assert refused.status_code == 400
+    assert "has used its 2 MB" in refused.json()["detail"]
+
+
+async def test_a_full_storage_stops_a_browser_download_before_it_starts(diskless: Diskless) -> None:
+    state = diskless.app.state
+    tools = BrowserTools(None, state.sessionmaker, state.settings, state.vault)
+    ctx = ToolContext(
+        org_id=uuid.UUID(diskless.org.rsplit("/", 1)[1]),
+        bot_id=uuid.UUID(diskless.bot["id"]),
+        run_id=uuid.uuid4(),
+        tool_call_id="call-1",
+        idempotency_key="call-1",
+        logger=logging.getLogger("test"),
+    )
+    assert await tools._largest_download(ctx) == KB * KB
+    await diskless.upload("a.bin", b"a" * KB * KB)
+    await diskless.upload("b.bin", b"b" * KB * KB)
+    with pytest.raises(NotDone, match="has used its 2 MB"):
+        await tools._largest_download(ctx)
+
+
+async def test_the_card_shows_the_smaller_of_the_two_file_limits(diskless: Diskless) -> None:
+    diskless.app.state.settings.file_max_mb, before = 0, diskless.app.state.settings.file_max_mb
+    try:
+        assert (await diskless.storage())["builtIn"]["fileMaxBytes"] == 0
+    finally:
+        diskless.app.state.settings.file_max_mb = before

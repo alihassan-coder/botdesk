@@ -261,4 +261,15 @@ describe("ComputersSettings on the API", () => {
     renderUI(<ComputersSettings />);
     expect(await storage().findByText(/2 KB of earlier files are still kept in BotDesk\. They open as before/)).toBeInTheDocument();
   });
+
+  it("says a file is too big for the built-in storage before sending it", async () => {
+    api.routes["GET /api/v1/orgs/o1/storage"] = {
+      status: 200,
+      body: { provider: "database", s3: null, cloudinary: null, builtIn: { usedBytes: 0, quotaBytes: 100 * 1024 * 1024, fileMaxBytes: 4 * 1024 * 1024 }, localAvailable: false, checkedAt: null },
+    };
+    await signInOnApi();
+    const result = await actions.uploadFile(undefined, new File([new Uint8Array(5 * 1024 * 1024)], "big.zip"));
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("That file is 5.0 MB, and files here can be up to 4.0 MB.") });
+    expect(api.sent.map((s) => s.key)).not.toContain("POST /api/v1/orgs/o1/files");
+  });
 });

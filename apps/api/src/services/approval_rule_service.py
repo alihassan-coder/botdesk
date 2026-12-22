@@ -10,11 +10,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import BadRequest, Forbidden, NotFound
-from src.models import ApprovalRule, Connection, User
+from src.models import ApprovalRule, Connection, Promotion, User
 from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules
@@ -117,13 +117,30 @@ async def remove(
 
 async def for_bot(db: AsyncSession, bot_id: uuid.UUID) -> tuple[RuleRow, ...]:
     """A bot's rules as a run's toolset carries them (one query)."""
+    # Saved by a yes to the bot's question, from the same approval. (A question that a rule ticked by hand on
+    # another card answered points at that rule too, and doesn't make it narrower.)
+    earned = exists().where(
+        Promotion.bot_id == bot_id,
+        Promotion.rule_id == ApprovalRule.id,
+        Promotion.approval_id.is_not_distinct_from(ApprovalRule.approval_id),
+    )
     rows = await db.execute(
-        select(ApprovalRule.id, ApprovalRule.tool_name, ApprovalRule.command_prefix, ApprovalRule.connection_id).where(
-            ApprovalRule.bot_id == bot_id, _STILL_ALLOWS
-        )
+        select(
+            ApprovalRule.id,
+            ApprovalRule.tool_name,
+            ApprovalRule.command_prefix,
+            ApprovalRule.connection_id,
+            earned.label("earned"),
+        ).where(ApprovalRule.bot_id == bot_id, _STILL_ALLOWS)
     )
     return tuple(
-        RuleRow(id=row.id, tool_name=row.tool_name, command_prefix=row.command_prefix, connection_id=row.connection_id)
+        RuleRow(
+            id=row.id,
+            tool_name=row.tool_name,
+            command_prefix=row.command_prefix,
+            connection_id=row.connection_id,
+            earned=row.earned,
+        )
         for row in rows
     )
 

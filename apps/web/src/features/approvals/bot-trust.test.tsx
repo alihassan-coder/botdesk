@@ -17,11 +17,12 @@ describe("the demo's Inbox Manager", () => {
   it("reads in one glance: its question, what it does, what it's earning, what always asks", async () => {
     showBot("b_inbox");
 
-    const [question, labels, archive, send, limits] = await rows();
+    const [question, labels, drafts, archive, send, limits] = await rows();
     expect(screen.getByText("It does one thing by itself, and asks before everything else that leaves BotDesk.")).toBeInTheDocument();
-    expect(question).toHaveTextContent("May I draft an email on ali@acme.dev without asking?");
+    expect(question).toHaveTextContent("May I draft an email on ali@acme.dev without asking, also after I've read an email or a web page?");
     expect(labels).toHaveTextContent(/Add email labels.*you said yes.*By itself since Nov 3/);
-    expect(archive).toHaveTextContent("3 of 5 approved");
+    expect(drafts).toHaveTextContent(/Draft an email.*team@acme.dev.*3 of 5 approved/);
+    expect(archive).toHaveTextContent("It can't earn this. You can choose Always allow when it asks");
     expect(send).toHaveTextContent("It has read outside text first each time");
     expect(send).toHaveTextContent("Always asks");
     expect(limits).toHaveTextContent("Always asks: spending money, deleting for good, sign-ins and access, clicking and typing on websites, and sending after it has read outside text.");

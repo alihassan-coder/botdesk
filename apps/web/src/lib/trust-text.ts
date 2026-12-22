@@ -38,7 +38,9 @@ export function recordLine({ approvedInARow, approvedByYou, last }: ApprovalReco
 export function promotionQuestion(promotion: Promotion): string {
   const { approvals, approvedByYou } = promotion;
   const record = approvedByYou ? `You've approved my last ${approvals} without changing one.` : `My last ${approvals} were approved without a change.`;
-  return `${record} May I ${toDo(promotion)} without asking?`;
+  // Where a yes reaches further than people would guess, the question itself says it.
+  const alsoThen = promotion.stillAsksWhenTainted ? "" : ", also after I've read an email or a web page";
+  return `${record} May I ${toDo(promotion)} without asking${alsoThen}?`;
 }
 
 /** What an answer did: the one sentence that takes the question's place. */

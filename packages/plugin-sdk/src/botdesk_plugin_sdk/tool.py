@@ -117,8 +117,9 @@ class ToolSpec:
     # sara@acme.dev"). Default: the summary.
     done: Callable[[Any], str] | None = None
     # A bot may ask to do this by itself after enough approvals in a row (ADR 0041 §3). Only for a
-    # `write-external` action that is narrow, visible and easy to put right: a label, a draft. Never when a few
-    # harmless calls say nothing about the next one, like a click on a website.
+    # `write-external` action that is narrow, visible and easy to put right: a label, a draft. It then also
+    # runs after the bot has read outside text, so never one that could hide, lose or send something (archiving
+    # an email), nor one where a few harmless calls say nothing about the next (a click on a website).
     earnable: bool = False
 
     def summary(self, args: BaseModel) -> str:

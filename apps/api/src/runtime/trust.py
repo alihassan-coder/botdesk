@@ -3,9 +3,10 @@ decided about it. Pure, no database: decisions in, a streak out, so a table of c
 
 A kind of action is exactly what one approval rule can say (`approval_rules.Kind`), so a promotion
 never means more than the rule it saves. Only tools that say so can be earned (`ToolSpec.earnable`), and
-only the commands in `SAFE_COMMANDS`: the action must be narrow, visible and easy to put right, or a few
-harmless approvals would buy a dangerous one. Five clicks say nothing about "Place order". Anything else a
-person may still always allow by hand.
+only the commands in `SAFE_COMMANDS`, without options that could write or run something else
+(`approval_rules.plain`). An earned label or draft also works after the run has read outside text, so what a
+hostile email could make of it matters: the action can't hide, lose or send anything. Five clicks say
+nothing about "Place order". Anything else a person may still always allow by hand.
 
 Only an approval that a rule could have covered counts: one given in a run that had read outside text says
 nothing about a kind that asks there anyway (ADR 0026 §8), so a bot never makes progress towards something
@@ -37,19 +38,14 @@ from src.runtime.approval_rules import Kind
 AlwaysAsks = Literal["spend", "destructive", "credential", "acts-for-you", "websites", "outside", "not-earned", "never"]
 
 _SCRIPTS = ("test", "lint", "typecheck", "format", "build")
-# Commands a bot can earn, with anything after these words: they test, check or build the project, or only
-# look, and stay on the bot's own computer. None installs, deletes, publishes, pushes or deploys. `make`
-# isn't here because `make test deploy` does both.
+# Commands a bot can earn: the project's own scripts that test, check or build it, on the bot's own computer.
+# Never one that installs, deletes, publishes, pushes or deploys. Checkers run directly (`pytest`, `go vet`)
+# aren't here: too many of their options write files or run any program. Looking (`ls`, `git log`) needs no
+# earning: `computer.inspect` does it without asking.
 SAFE_COMMANDS: frozenset[tuple[str, ...]] = frozenset(
     {
         *((manager, script) for manager in ("npm", "pnpm", "yarn") for script in _SCRIPTS),
         *((manager, "run", script) for manager in ("npm", "pnpm", "yarn") for script in _SCRIPTS),
-        *((checker,) for checker in ("eslint", "tsc", "vitest", "jest", "pytest", "mypy", "ruff")),
-        *(("uv", "run", checker) for checker in ("pytest", "mypy", "ruff")),
-        *(("go", what) for what in ("test", "vet", "build")),
-        *(("cargo", what) for what in ("test", "check", "clippy", "fmt", "build")),
-        *(("git", what) for what in ("status", "log", "diff", "show")),
-        *((looks,) for looks in ("ls", "pwd", "cat", "head", "tail", "wc", "grep", "du", "df")),
     }
 )
 
@@ -137,7 +133,9 @@ def streak(tool: RegisteredTool, kind: Kind, decisions: Iterable[Decision], *, s
             continue
         if decision.status != "approved":
             break
-        if counts(tool, decision.risk, tainted=decision.tainted):
+        if counts(tool, decision.risk, tainted=decision.tainted) and approval_rules.plain(
+            kind.tool_name, decision.args
+        ):
             given.append(decision)
     return Streak(
         approvals=len(given),

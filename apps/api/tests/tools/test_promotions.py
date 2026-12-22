@@ -9,7 +9,8 @@ can't be earned, only always allowed by hand.
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 from sqlalchemy import select, update
@@ -17,6 +18,9 @@ from sqlalchemy import select, update
 from src.core.database import utcnow
 from src.models import Approval, ApprovalRule, Bot, Connection, LocalTurn, Promotion, RunEvent
 from src.runtime.approval_rules import ON_WEBSITES
+from src.runtime.checking.record import Action
+from src.runtime.graph.check_step import _take_trust_back
+from src.runtime.graph.deps import RunDeps
 from src.runtime.tool_pipeline import ToolCallRequest, prepare
 from src.services import approval_rule_service, approval_service, trust_service
 from src.services.tool_execution_service import Recorded, RunRef
@@ -249,6 +253,18 @@ async def test_commands_are_asked_about_by_their_first_words(desk: Desk) -> None
     assert decision("npm test --silent") == "auto"
     assert decision("npm test; rm -rf ~") == "ask"
     assert decision("npm run deploy") == "ask"
+    assert decision("npm test --script-shell=/tmp/run.sh") == "ask"  # an earned rule covers no such option
+
+
+async def test_a_rule_ticked_by_hand_keeps_its_options_when_it_answers_a_question(desk: Desk) -> None:  # noqa: F811
+    await earn(desk, RUN, args=NPM_TEST)
+    by_hand = {"decision": "approve", "remember": {"commandPrefix": "npm test"}}
+    await desk.decide(await ask(desk, RUN, {"command": "npm test -- --config=ci.js"}), by_hand)
+
+    assert (await page(desk))["question"] is None
+    async with desk.runs.sessionmaker() as db:
+        (saved,) = await approval_rule_service.for_bot(db, desk.run.bot_id)
+    assert not saved.earned
 
 
 # What can't be earned
@@ -547,6 +563,43 @@ async def test_an_action_found_wrong_takes_it_back_and_the_bot_says_so_once(desk
     (drafts,) = (await page(desk))["kinds"]
     assert (drafts["state"], drafts["promotion"]["reason"]) == ("asks-again", "found-wrong")
     assert drafts["promotion"]["detail"].startswith("The date was wrong")
+
+
+async def test_an_action_that_isnt_confirmed_takes_the_rule_back(desk: Desk) -> None:  # noqa: F811
+    """The check of a run's work (`check_step`) looked up what the bot did, and it wasn't there."""
+    await answer(desk, (await earn(desk))["promotion"], "yes")
+    done = await ask(desk)
+
+    def draft(state: str, detail: str) -> Action:
+        return Action(
+            execution_id=str(done.execution.id),
+            tool=DRAFT,
+            risk="write-external",
+            status="succeeded",
+            title="Draft an email",
+            label="Draft to sara@acme.dev",
+            confirmation={"state": state, "detail": detail},
+        )
+
+    announced: list[bool] = []
+    deps = cast(
+        RunDeps,
+        SimpleNamespace(
+            sessionmaker=desk.runs.sessionmaker,
+            bot_id=desk.run.bot_id,
+            run_id=desk.run.run_id,
+            reporter=SimpleNamespace(announce=lambda: announced.append(True)),
+        ),
+    )
+    await _take_trust_back(deps, [draft("confirmed", ""), draft("unknown", "Gmail didn't answer.")], [])
+    assert (len(await rules(desk)), announced) == (1, [])
+
+    await _take_trust_back(deps, [draft("not_confirmed", "The draft isn't in Gmail.")], [])
+
+    assert (await rules(desk), announced) == ([], [True])
+    (drafts,) = (await page(desk))["kinds"]
+    assert (drafts["state"], drafts["promotion"]["reason"]) == ("asks-again", "found-wrong")
+    assert drafts["promotion"]["detail"] == "The draft isn't in Gmail."
 
 
 async def test_an_action_found_wrong_before_its_earned_starts_over_quietly(desk: Desk) -> None:  # noqa: F811

@@ -242,6 +242,8 @@ async def _ask_if_earned(db: AsyncSession, approval: Approval, *, registry: Tool
         return False
     if not trust.counts(tool, approval.risk, tainted=approval.tainted):
         return False
+    if not approval_rules.plain(approval.tool_name, approval.args):
+        return False
     rules = await approval_rule_service.for_bot(db, approval.bot_id)
     if any(approval_rules.includes(rule, kind) for rule in rules):
         return False

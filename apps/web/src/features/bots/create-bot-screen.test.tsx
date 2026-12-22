@@ -29,9 +29,9 @@ describe("CreateBotScreen", () => {
 
   it("a template fills the form", async () => {
     const { user } = renderUI(<CreateBotScreen />);
-    await user.click(screen.getByRole("button", { name: "Recruiter" }));
-    expect(screen.getByLabelText("Name")).toHaveValue("Recruiter");
-    expect(screen.getByLabelText("Role")).toHaveValue("Recruiting");
+    await user.click(screen.getByRole("button", { name: "Researcher" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("Researcher");
+    expect(screen.getByLabelText("Role")).toHaveValue("Research");
   });
 
   it("creates the bot with your choices and opens its chat", async () => {

@@ -24,8 +24,9 @@ export function ToolSteps({ steps }: { steps: ToolCallPartData[] }) {
         <TraceLine status={running ? "running" : undefined} className="text-[13px]">
           <TraceIcon>{running ? <Spinner className="size-3.5 motion-reduce:animate-none" /> : <Check className="size-3.5" />}</TraceIcon>
           <TraceTitle>{summary}</TraceTitle>
-          {running && steps.length > 1 && <span className="shrink-0 tabular-nums">· step {steps.length}</span>}
-          {failed && <span className="shrink-0">· {failed}</span>}
+          {/* The space is for screen readers, which run the two together without it. */}
+          {running && steps.length > 1 && <>{" "}<span className="shrink-0 tabular-nums">· step {steps.length}</span></>}
+          {failed && <>{" "}<span className="shrink-0">· {failed}</span></>}
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="flex flex-col gap-2 py-0.5">

@@ -72,7 +72,7 @@ describe("Marketplace on the API", () => {
     await vi.waitFor(() => expect(card("Inbox Zero")).toHaveTextContent("Gmail, which isn't set up on this server yet"));
     unmount();
     around({ models: [] });
-    await actions.loadModels({ refresh: true });
+    await actions.loadModels();
     renderUI(<MarketplaceScreen />);
     await vi.waitFor(() => expect(card("Chief")).toHaveTextContent("Needs: an AI model."));
     expect(screen.getAllByRole("link", { name: "Add a key" })[0]).toHaveAttribute("href", "/settings/models");

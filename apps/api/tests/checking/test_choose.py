@@ -65,7 +65,8 @@ def test_another_companys_ai_checks_first_once_it_may(worker: str, offers: list[
 def test_until_someone_says_yes_its_another_model_of_the_same_company(
     worker: str, offers: list[Offer], expected: str
 ) -> None:
-    for allowed in (None, []):
+    nobody: list[str] = []
+    for allowed in (None, nobody):
         ready = choose_checkers(worker, offers, allowed).ready
         assert [choice.model_id for choice in ready][:1] == [expected]
         assert all(choice.same_company for choice in ready)

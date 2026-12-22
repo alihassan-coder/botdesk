@@ -15,9 +15,9 @@ task a teammate handed it, and today's date.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
-from src.runtime.prompt import SUMMARY_CLOSE, SUMMARY_INTRO, SUMMARY_OPEN, TaskBrief, task_line
+from src.runtime.prompt import SUMMARY_CLOSE, SUMMARY_INTRO, SUMMARY_OPEN, TaskBrief, now_text, task_line
 
 PROMPT_CHARS = 100_000
 INSTRUCTIONS_CHARS = 60_000  # with the date; the bot's own instructions (at most 20,000) are never cut
@@ -72,9 +72,10 @@ def turn_instructions(
     return SEPARATOR.join(part for part in (who, own, memories, summary, task) if part)
 
 
-def dated(instructions: str, now: datetime) -> str:
-    """The instructions with today's date, last. Added when a desktop takes the turn: it may have waited."""
-    return f"{instructions}{SEPARATOR}{_today(now)}"
+def dated(instructions: str, now: datetime, timezone: str | None = None) -> str:
+    """The instructions with today's date where the person asking is, last. Added when a desktop takes the
+    turn: it may have waited."""
+    return f"{instructions}{SEPARATOR}{now_text(now, timezone)}"
 
 
 def taken_over_text(reason: str, done: Sequence[str]) -> str:
@@ -86,12 +87,6 @@ def taken_over_text(reason: str, done: Sequence[str]) -> str:
         "used the tools below. Don't do any of it again: check what you need to, and do what's left.\n"
         f"<already-done>\n{lines}\n</already-done>"
     )
-
-
-def _today(now: datetime) -> str:
-    """`prompt.now_text` replaces this once it's merged: it knows the person's time zone."""
-    utc = now.astimezone(UTC)
-    return f"Today is {utc:%A} {utc.day} {utc:%B %Y}, {utc:%H:%M} in UTC."
 
 
 def _memories(memories: Sequence[str], room: int) -> str:

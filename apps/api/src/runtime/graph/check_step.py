@@ -14,6 +14,7 @@ Safe to run again, as every node: a restart in the middle checks once more.
 
 import logging
 import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -38,7 +39,7 @@ from src.runtime.graph.context import _toolset
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
 from src.runtime.skills import READ_SKILL
-from src.services import pricing, run_service, usage_service
+from src.services import pricing, run_service, trust_service, usage_service
 
 logger = logging.getLogger(__name__)
 
@@ -124,11 +125,13 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
     # A local agent's work isn't sent back by itself: that would be a second turn on someone's plan.
     by_message = is_local_agent_model(state.get("model_id", ""))
     if not worth or bot is None or not bot.checks_enabled:
+        await _take_trust_back(deps, actions, [])
         return {"check": {"state": DONE}, "receipt": seal(Verdict(open=mine, ask_by_message=by_message))}
 
     earlier = [Finding.from_json(finding) for finding in before.get("findings", [])]
     work = _work(state, reply, actions, sources, bot_name, tuple(f for f in earlier if f.by == "checker"))
     looked = await _look(state, deps, work)
+    await _take_trust_back(deps, actions, looked.findings)
     if sent_back:
         verdict = _second_verdict(before, earlier, mine, looked, changed=reply.strip() != before["firstAnswer"].strip())
         return {"check": {"state": DONE}, "receipt": seal(verdict)}
@@ -139,6 +142,28 @@ async def _check(state: RunState, deps: RunDeps) -> RunState:
     if not findings or not _may_fix(state, deps):
         return {"check": {"state": DONE}, "receipt": first}
     return await _send_back(state, deps, findings, looked.checker, first)
+
+
+async def _take_trust_back(deps: RunDeps, actions: Sequence[Action], findings: Sequence[Finding]) -> None:
+    """An action that turned out wrong isn't one the bot may go on doing by itself (ADR 0041 §3): looked up
+    and not what was asked, or the checker says so. Only ever takes trust away, and never costs the reply."""
+    wrong = {finding.action_id: finding.problem for finding in findings if finding.action_id}
+    for action in actions:
+        if action.confirmation and action.confirmation.get("state") == "not_confirmed":
+            wrong[action.execution_id] = str(action.confirmation.get("detail") or "")
+    if not wrong:
+        return
+    try:
+        async with deps.sessionmaker() as db:
+            for execution_id, detail in wrong.items():
+                await trust_service.lost_trust(
+                    db, deps.bot_id, tool_execution_id=uuid.UUID(execution_id), reason="found-wrong", detail=detail
+                )
+            await db.commit()
+    except Exception:
+        logger.exception("Couldn't take back what run %s's actions had earned", deps.run_id)
+        return
+    deps.reporter.announce()
 
 
 # Looking

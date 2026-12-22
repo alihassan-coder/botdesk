@@ -466,6 +466,18 @@ class BotNow:
     own_security_level: SecurityLevel
 
 
+async def time_zone_of(db: AsyncSession, run_id: uuid.UUID) -> str | None:
+    """The time zone a run's "today" is in, as `run_context` works it out: its routine's, else its requester's."""
+    return await db.scalar(
+        select(func.coalesce(Routine.timezone, User.timezone))
+        .select_from(Run)
+        .outerjoin(User, User.id == Run.requester_id)
+        .outerjoin(RoutineRun, RoutineRun.run_id == Run.id)
+        .outerjoin(Routine, Routine.id == RoutineRun.routine_id)
+        .where(Run.id == run_id)
+    )
+
+
 async def bot_now(db: AsyncSession, run_id: uuid.UUID) -> BotNow | None:
     """In one query. None when the run or its bot is gone (the run is being deleted with it)."""
     row = (

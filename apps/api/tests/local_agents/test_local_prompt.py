@@ -130,3 +130,9 @@ def test_todays_date_comes_last() -> None:
     told = dated("You fix bugs.", datetime(2026, 12, 2, 9, 5, tzinfo=UTC))
 
     assert told == "You fix bugs.\n\nToday is Wednesday 2 December 2026, 09:05 in UTC."
+
+
+def test_todays_date_is_the_persons_own() -> None:
+    late = datetime(2026, 12, 2, 21, 5, tzinfo=UTC)
+
+    assert dated("Hi.", late, "Asia/Karachi").endswith("Thursday 3 December 2026, 02:05 in Asia/Karachi.")

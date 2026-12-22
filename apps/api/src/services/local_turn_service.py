@@ -383,7 +383,7 @@ async def turn_out(db: AsyncSession, turn: LocalTurn, settings: Settings) -> Loc
         bot=TurnBotOut(id=turn.bot_id, name=bot.name if bot else "A bot", handle=bot.handle if bot else "bot"),
         agent=turn.agent,
         model=turn.model,
-        instructions=dated(turn.instructions, utcnow()),
+        instructions=dated(turn.instructions, utcnow(), await run_service.time_zone_of(db, turn.run_id)),
         prompt=turn.prompt,
         resume_session_id=turn.resume_session_id,
         security_level=now.security_level if now else "read-only",

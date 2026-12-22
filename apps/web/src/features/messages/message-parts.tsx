@@ -1,5 +1,7 @@
 import type { Message, SlashCommandPart } from "@/data/types";
 import { ApprovalCard } from "@/features/approvals/approval-card";
+import { CheckingLine } from "@/features/receipts/checking-line";
+import { ReceiptPart } from "@/features/receipts/receipt-part";
 import { ComputerTaskPart } from "./computer-task-part";
 import { QuestionPart } from "./question-part";
 import { ReasoningPart } from "./reasoning-part";
@@ -18,7 +20,7 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
   const isStreaming = message.status === "streaming";
   const slashCommand = message.parts.find((p): p is SlashCommandPart => p.type === "slash-command")?.name;
 
-  return message.parts.map((part, index) => {
+  const parts = message.parts.map((part, index) => {
     // Cards can arrive above the text while a reply streams; stable keys keep their state (an open Edit form).
     const key =
       part.type === "approval" ? part.approvalId : part.type === "tool-call" ? part.toolExecutionId : part.type === "handoff" ? part.taskId : `${message.id}-${index}`;
@@ -52,6 +54,8 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
         return <FilePart key={key} part={part} />;
       case "handoff":
         return <HandoffPart key={key} part={part} />;
+      case "receipt":
+        return <ReceiptPart key={key} part={part} message={message} />;
       case "slash-command":
         return null; // for the bot: the text above already shows the command
       default: {
@@ -60,4 +64,6 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
       }
     }
   });
+  if (!isStreaming || !message.checking) return parts;
+  return [...parts, <CheckingLine key="checking" state={message.checking} />];
 }

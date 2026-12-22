@@ -390,6 +390,7 @@ Each SSE message has `id:` (a growing number), `event:` (the kind) and `data:` J
 
 | Kind | `data` |
 |---|---|
+| `reply_check` | `{messageId, botId, state, checker}`: the answer is written and another AI looks at it (`"checking"`), or the bot writes it again to put right what it found (`"fixing"`: the next `message_delta` replaces the words so far) |
 | `message_saved` | `{message}`: the full message, as in the messages list (yours, someone else's, a bot's reply, or a system notice such as "Stopped a chain of bot replies after 3 hops."). `runId` is null for people's messages |
 | `run_started` | `{botId}` |
 | `message_delta` | `{messageId, botId, text}`: the next piece of a reply. `messageId` is the id the saved reply will have |
@@ -671,6 +672,18 @@ A bot with more than 40 tools switched on doesn't send them all with every model
 - **Compaction.** A model call whose tool results add up to more than 100,000 characters sends its older results cut to their first 600 characters, oldest first, with a note saying what was cut (`runtime/compaction.py`); the latest three stay whole, and the run's state keeps everything. A cut result from outside stays inside its `<untrusted-content>` label (the closing tag is put back), and every tool call keeps its answer, as providers require.
 - **Too big for the model.** When the provider refuses a call for its size (longer than the model reads: LangChain's `ContextOverflowError` or the providers' words; or bigger than it takes at once: 413, like Groq's free tier past its per-minute token limit; `request_too_big` in `runtime/chat_model.py`), `ask_model` sends it once more with `compact(tight=True)`: every tool result but the latest cut to 600 characters, the latest to 4,000, with a note saying so. Only that call is lighter; the state keeps everything. Still too big: the run fails with the size message as before. Waiting wouldn't help, so this happens at once. Each later step that is too big is cut again the same way.
 - Tests: `test_plans_and_compaction.py`, `test_request_too_big.py`.
+
+### Receipts and the checker (ADR 0041)
+
+Between a run's last answer and `save_reply` stands one graph node, `check_answer` (`runtime/graph/check_step.py`), with its logic in `runtime/checking/`:
+
+- **Confirming.** After a tool call succeeds, the pipeline runs its `ToolSpec.confirm` when it has one (`runtime/confirming.py`): it reads the thing back, with its own short time limit, and the answer is kept in `tool_executions.confirmation`. It never changes the call's outcome and never makes it run again. A plugin without `confirm` shows "This app has no way to check it".
+- **Sources.** `sources.check_sources` says for each link in the reply whether it was opened or returned by an outside tool in this run, and for each number and quote next to a link whether it's on the page behind **that** link. What the bot wrote, saved or was told is never proof. For a local agent it says nothing: BotDesk doesn't see what it read.
+- **Worth checking** (`record.worth_checking`): the run acted outside BotDesk, saved a file, read several sources, or was started by a routine or trigger. Only then is a model asked.
+- **The checker** (`choose.choose_checkers`): a different model of the company that did the work. Another company's model only when `organizations.checker_companies` names it (nothing sets that column yet, so it never happens). It gets the request, the answer and the records, and no tools. One check, and one more after a fix; if its provider is down, slow or out of budget, the reply is saved with a note that nobody checked it.
+- **A problem** goes back to the bot once (state `check.state = "sent_back"`, with the first answer kept). If the run then fails, runs out of time or is stopped, the first answer is saved with what was found. A local agent's work isn't sent back; its receipt carries the message that asks for it.
+- **The receipt** is the reply's last part (`{"type": "receipt", …}`, shape in `checking/receipt.py`) and `runs.receipt`. Checks are usage records of kind `check`.
+- `bots.checks_enabled` (`checksEnabled`) switches the model off, not BotDesk's own look-ups.
 
 ### The loop's guard rails
 

@@ -229,6 +229,14 @@ export const messages: Message[] = [
       { label: "Parked", detail: "2 replies need your OK", done: false },
     ] },
     { type: "text", text: "Inbox at zero. Two replies need your OK before I send them." },
+    {
+      type: "receipt", disagreement: false, note: null,
+      checker: { name: "GPT", model: "GPT-6.2 Sol", company: "OpenAI", sameCompany: false },
+      rows: [
+        { state: "fixed", title: "Customer count", detail: "GPT found that the first answer said 13 threads, but 12 were labeled. Inbox changed its answer, and GPT doesn't find it any more.", link: null, by: "checker", count: 1, ask: null },
+        { state: "confirmed", title: "Draft saved in Gmail · 5 times", detail: "BotDesk found each one in Gmail's Drafts.", link: null, by: "botdesk", count: 5, ask: null },
+      ],
+    },
   ] },
   { id: "m11", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(20), parts: [{ type: "approval", approvalId: "a_1" }] },
   { id: "m12", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(18), parts: [{ type: "approval", approvalId: "a_2" }] },

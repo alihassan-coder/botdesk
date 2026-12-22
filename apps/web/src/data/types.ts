@@ -103,6 +103,8 @@ export interface Bot {
   spentThisMonthUsd: number;
   /** Off: the bot neither recalls nor saves memories. What it already remembers stays until forgotten. */
   memoryEnabled: boolean;
+  /** Another AI checks its work before the reply is saved (ADR 0041). Missing: on. */
+  checksEnabled?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
 }
@@ -260,7 +262,33 @@ export type MessagePart =
   | RoutineCreatedPart
   | FilePart
   | HandoffPart
-  | SlashCommandPart;
+  | SlashCommandPart
+  | ReceiptPart;
+
+/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up. */
+export type ReceiptState = "not_confirmed" | "fixed" | "confirmed" | "unchecked";
+
+export interface ReceiptRow {
+  state: ReceiptState;
+  title: string;
+  detail: string;
+  link: string | null;
+  by: "botdesk" | "checker";
+  /** How many alike actions this row stands for. */
+  count: number;
+  /** For a local agent's work: the message that asks the bot to put this right. */
+  ask: string | null;
+}
+
+/** Under a reply: what was done, how BotDesk knows, and what another AI found when it looked (null: none did). */
+export interface ReceiptPart {
+  type: "receipt";
+  checker: { name: string; model: string; company: string; sameCompany: boolean } | null;
+  note: string | null;
+  /** The checker still finds something wrong after the bot had its chance to fix it. */
+  disagreement: boolean;
+  rows: ReceiptRow[];
+}
 
 export interface Message {
   id: ID;
@@ -277,6 +305,8 @@ export interface Message {
    * "limit": the run used its steps or its time, so the chat offers to carry on.
    */
   errorCode?: "budget" | "limit";
+  /** While streaming: another AI is looking at the finished answer, or the bot is putting right what it found. */
+  checking?: "checking" | "fixing";
   /** API only: the run that stopped at its limit here, which Continue picks up where it stopped. */
   stoppedRunId?: ID;
   reactions?: { emoji: string; count: number }[];

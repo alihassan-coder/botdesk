@@ -277,7 +277,11 @@ class _Asked:
             return _done(str(decided["message"]), failed=True)
         error = call.error or "Not done."
         ran = call.started_at is not None
-        return _done(tool_pipeline.failure(error).text if ran else error, failed=True)
+        if not ran:
+            return _done(error, failed=True)
+        untrusted = tool_pipeline.reads_outside_text(tools.registry.get(call.tool_name))
+        again = tool_pipeline.failure(error, tool_name=call.tool_name, untrusted=untrusted)
+        return _done(again.text, failed=True)
 
     def _say_finished(self, call: ToolExecution, status: str, why: str | None = None) -> None:
         if is_team_tool(call.tool_name):  # its handoff card is what people see

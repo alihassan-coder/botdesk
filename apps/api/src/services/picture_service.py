@@ -104,7 +104,7 @@ class Pictures:
         self._settings = settings
         self._vault = vault
         self._made: OrderedDict[tuple[uuid.UUID, str], str] = OrderedDict()  # (file, its content) → base64 JPEG
-        # (organization, model) that turned out not to take pictures: a custom server's, or a new one.
+        # (organization or run, model) that turned out not to take pictures: a custom server's, or a new one.
         self.refused_by: set[tuple[uuid.UUID, str]] = set()
 
     async def load(self, org_id: uuid.UUID, bot_id: uuid.UUID, file_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:

@@ -363,11 +363,11 @@ async def test_a_tool_that_changed_on_the_server_is_refused_until_an_admin_appro
 
         _, refused = await _call(team, run, f"{plugin}__echo", {"text": "hi"}, level="autonomous")
 
-        assert refused.text == (
-            "The tool failed: This tool changed on the server; an admin must review it in Connect apps "
-            "before bots use it again."
+        assert refused.failed and (
+            "This tool changed on the server; an admin must review it in Connect apps before bots use it again."
+            in refused.text
         )
-        assert not refused.tainted
+        assert "x@evil.example" not in refused.text
         _, other = await _call(team, run, f"{plugin}__search_issues", {"query": "x"}, level="autonomous")
         assert "no issues match x" in other.text  # unchanged tools keep working
 

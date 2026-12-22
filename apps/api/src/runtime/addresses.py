@@ -28,6 +28,7 @@ _AFTER_IT = ".,;:!?'*_~)…”\u2019»"  # punctuation after an address that isn
 _PARTS = re.compile(r"(https?)://([^/?#]*)(.*)", re.IGNORECASE | re.DOTALL)
 _PLAIN_HOST = re.compile(r"[a-z0-9.-]+(?::\d+)?", re.IGNORECASE)
 _DEFAULT_PORT = {"http": ":80", "https": ":443"}
+LEFT_OUT = "(an address none of the pages has)"
 _SMALL = 1_000_000  # a page, a limit, a position in a text; a longer number could be someone's data
 
 
@@ -52,6 +53,17 @@ def addresses_in(text: str) -> list[str]:
     """Every web address written out in `text`, in the form `same_address` compares."""
     found = (same_address(address) for match in _ADDRESS.finditer(text) for address in _as_written(match[0]))
     return list(dict.fromkeys(found))
+
+
+def only_these_addresses(text: str, known: Iterable[str]) -> str:
+    """`text` without the web addresses that aren't among `known`: a model wrote it, and may have made one up
+    from the bot's own words."""
+    whole = {same_address(address) for address in known}
+
+    def kept(match: re.Match[str]) -> str:
+        return match[0] if any(same_address(address) in whole for address in _as_written(match[0])) else LEFT_OUT
+
+    return _ADDRESS.sub(kept, text)
 
 
 def addresses_a_person_wrote(text: str) -> list[str]:

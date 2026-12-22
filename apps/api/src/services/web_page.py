@@ -1,6 +1,8 @@
 """A public web page as a bot reads it (`web.read`, ADR 0038): its title and its main text as Markdown,
 links kept whole. No browser, no key, no cookies and no sign-in: one GET, and what the site sent.
 
+A site can be hostile, so what it chose to say (a header, a host it sent us on to) is never in an error.
+
 The address can come from anywhere, so the fetch is guarded: only http and https, every connection
 through `GuardedTransport` (no private addresses), redirects followed by hand so each hop meets the
 guard again, and limits on size, redirects and time. trafilatura (Apache-2.0) finds the main text; it
@@ -10,8 +12,10 @@ never fetches anything itself.
 import asyncio
 import codecs
 import re
-from collections.abc import Iterator
+import zlib
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin
@@ -28,11 +32,14 @@ MAX_PDF_BYTES = 20 * 1024 * 1024
 FETCH_SECONDS = 25.0  # every hop together
 EXTRACT_SECONDS = 15.0
 MAX_LINKS = 40  # listed after the text, of those the text doesn't have
+_LINKS_LOOKED_AT = 1_000  # extracting runs in a thread, which no time limit can stop: its work is limited
+_UNPACKED_AT_ONCE = 64 * 1024
 _LINK_WORDS = 80  # characters of a link's text
 
 _TIMEOUT = httpx.Timeout(15.0, connect=10.0)
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; BotDesk; reads a page when a person or a bot asks)",
+    "Accept-Encoding": "gzip",  # the one kind `_unpacked` opens, a little at a time
     "Accept": "text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.8,application/pdf;q=0.8,*/*;q=0.5",
 }
 _HTML = {"text/html", "application/xhtml+xml"}
@@ -74,7 +81,8 @@ async def read(url: str, *, otherwise: str, transport: httpx.AsyncBaseTransport 
             fetched = await _fetch(url, otherwise, transport or GuardedTransport(allow_private=False))
     except UnsafeUrl as error:
         private = "That address is on a private network, which bots can't open."
-        raise NotDone(private if error.message == PRIVATE_NETWORK else error.message) from None
+        nowhere = f"We couldn't find {host}, or the address it leads to. Check the address."
+        raise NotDone(private if error.message == PRIVATE_NETWORK else nowhere) from None
     except (TimeoutError, httpx.TimeoutException):
         raise NotDone(f"{host} took too long to answer. Try again in a moment, or read another page.") from None
     except httpx.HTTPError as error:
@@ -93,9 +101,7 @@ async def read(url: str, *, otherwise: str, transport: httpx.AsyncBaseTransport 
         text = _decoded(fetched.body, fetched.charset).strip()
         page = Page(fetched.url, _file_name(fetched.url), text)
         return _with_note(page, "It's very long: only its first part could be read.") if fetched.cut else page
-    raise NotDone(
-        f"This address is a file ({fetched.content_type}), not a page, text or PDF, so it can't be read here."
-    )
+    raise NotDone("This address is a file, not a page, text or PDF, so it can't be read here.")
 
 
 # Fetching
@@ -117,41 +123,42 @@ async def _fetch(url: str, otherwise: str, transport: httpx.AsyncBaseTransport) 
     async with httpx.AsyncClient(
         transport=transport, follow_redirects=False, trust_env=False, timeout=_TIMEOUT, headers=_HEADERS
     ) as http:
-        for _ in range(MAX_REDIRECTS + 1):
+        for hop in range(MAX_REDIRECTS + 1):
             target = _checked(url)
+            site = "The page it leads to" if hop else target.host
             http.cookies.clear()  # what a hop set never goes along to the next one
             async with http.stream("GET", target) as response:
                 if response.has_redirect_location:
                     url = urljoin(str(target), response.headers["location"])
                     continue
-                if refusal := _refusal(response.status_code, target.host, otherwise):
+                if refusal := _refusal(response.status_code, site, otherwise):
                     raise NotDone(refusal)
                 return await _read_body(response)
-    raise NotDone(f"{_checked(url).host} keeps sending us on to another address, so the page can't be read.")
+    raise NotDone("This address keeps sending us on to another one, so the page can't be read.")
 
 
-def _refusal(status: int, host: str, otherwise: str) -> str | None:
+def _refusal(status: int, site: str, otherwise: str) -> str | None:
     """Why the site didn't give the page, or None when it did."""
     if status < 400:
         return None
     if status in (401, 407):
         return f"This page needs a sign-in ({status}). {otherwise}"
     if status == 403:
-        return f"{host} doesn't show this page to programs, or it needs a sign-in (403). {otherwise}"
+        return f"{site} doesn't open for programs, or it needs a sign-in (403). {otherwise}"
     if status in (404, 410):
         return f"There's no page at this address ({status}). Search for it, or start from the site's first page."
     if status == 429:
-        return f"{host} says it's being asked too often (429). Try again later. {otherwise}"
+        return f"{site} says it's being asked too often (429). Try again later. {otherwise}"
     if status >= 500:
-        return f"{host} has a problem of its own just now ({status}). Try again in a moment, or read another page."
-    return f"{host} didn't give the page ({status}). {otherwise}"
+        return f"{site} has a problem of its own just now ({status}). Try again in a moment, or read another page."
+    return f"{site} didn't give the page ({status}). {otherwise}"
 
 
 async def _read_body(response: httpx.Response) -> _Fetched:
     declared = response.headers.get("content-type", "").split(";")[0].strip().lower()
     body, limit, cut = bytearray(), MAX_PDF_BYTES, False
     kind = ""
-    async for chunk in response.aiter_bytes():
+    async for chunk in _unpacked(response):
         body += chunk
         if not kind and len(body) >= 5:
             kind = _kind(declared, bytes(body[:1024]))
@@ -165,6 +172,29 @@ async def _read_body(response: httpx.Response) -> _Fetched:
     if cut and kind == document_text.PDF:
         raise NotDone(f"This PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB, too large to read here.")
     return _Fetched(str(response.url), kind, response.charset_encoding, bytes(body[:limit]), cut)
+
+
+async def _unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
+    """The body in small pieces, so the reader stops at its limit: a few kilobytes can unpack to gigabytes,
+    and httpx would unpack each chunk whole. Only gzip, once: nothing else was asked for."""
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    if encoding in ("", "identity"):
+        async for chunk in response.aiter_raw():
+            yield chunk
+        return
+    if encoding not in ("gzip", "x-gzip"):
+        raise NotDone("This page is sent packed in a way that can't be opened here. Read another page.")
+    unpack = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)  # gzip
+    try:
+        async for chunk in response.aiter_raw():
+            while chunk:
+                yield unpack.decompress(chunk, _UNPACKED_AT_ONCE)
+                chunk = unpack.unconsumed_tail
+            if unpack.eof:  # what comes after isn't part of the page
+                return
+        yield unpack.flush()
+    except zlib.error:
+        raise NotDone("This page came damaged, so it can't be read. Try again, or read another page.") from None
 
 
 def _kind(declared: str, start: bytes) -> str:
@@ -227,7 +257,7 @@ def _html_page(html: str, url: str, otherwise: str) -> Page:
         raise NotDone(f"This page has nothing in it that reads as text. {otherwise}")
     metadata = trafilatura.extract_metadata(tree, default_url=url)
     has_scripts, asks_for_password = bool(tree.xpath("//script")), bool(tree.xpath('//input[@type="password"]'))
-    links = list(_links(tree, url))
+    links = list(islice(_links(tree, url), _LINKS_LOOKED_AT))
     text = _main_text(tree, url)
     words = len(text.split())
     note = None
@@ -240,7 +270,7 @@ def _html_page(html: str, url: str, otherwise: str) -> Page:
             raise NotDone(f"This page has no text in it. {otherwise}")
         if has_scripts:
             note = f"There's little text in this page: it may need JavaScript to show the rest. {otherwise}"
-    more = [f"- {words}: {address}" for words, address in links if address not in text][:MAX_LINKS]
+    more = list(islice((f"- {said}: {address}" for said, address in links if address not in text), MAX_LINKS))
     if more:
         text = "\n\n".join(filter(None, [text, "Other links on this page:\n" + "\n".join(more)]))
     title = " ".join((metadata.title or tree.findtext(".//title") or "").split())
@@ -266,7 +296,7 @@ def _links(tree: Any, url: str) -> Iterator[tuple[str, str]]:
     """The page's links to other pages, each address once: (its words, the whole address)."""
     base = urljoin(url, next(iter(tree.xpath("//base/@href")), ""))
     seen = {urldefrag(url)[0]}
-    for link in tree.xpath("//a[@href]"):
+    for link in tree.xpath(f"(//a[@href])[position() <= {5 * _LINKS_LOOKED_AT}]"):
         words = " ".join((link.text_content() or link.get("title") or link.get("aria-label") or "").split())
         try:
             address = urldefrag(urljoin(base, link.get("href").strip()))[0].replace(" ", "%20")

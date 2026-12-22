@@ -172,7 +172,9 @@ def _openai_body(model: str, instructions: str, question: str) -> dict[str, Any]
         "model": model,
         "instructions": instructions,
         "input": question,
-        "tools": [{"type": "web_search"}],
+        # From OpenAI's own index only. With live access its model could open an address made up from the
+        # bot's question, and tell that site what's in it (checked 2026-12-22).
+        "tools": [{"type": "web_search", "external_web_access": False}],
         "tool_choice": "required",
         "max_tool_calls": MAX_SEARCHES,
         "reasoning": {"effort": "low"},

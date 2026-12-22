@@ -53,8 +53,9 @@ def can_see(model_id: str) -> bool | None:
 
 
 def shown_to(deps: RunDeps, model_id: str) -> bool:
-    refused = deps.pictures is None or (deps.org_id, model_id) in deps.pictures.refused_by
-    return can_see(model_id) is not False and not refused
+    if deps.pictures is None or can_see(model_id) is False:
+        return False
+    return not deps.pictures.refused_by & {(deps.org_id, model_id), (deps.run_id, model_id)}
 
 
 async def pictures_for(

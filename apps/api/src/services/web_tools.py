@@ -4,12 +4,14 @@ A search goes to a service the organization already chose, in this order:
 
 1. its Brave Search connection (the bot's own choice of account, else the organization's);
 2. the search built into the provider of the bot's model, then of its backup model;
-3. another provider whose key the organization added. Not for a bot on a custom server: that is often
+3. another provider whose key the organization (or the person asking) added, never the server's own key:
+   nobody chose to spend that one here. Not for a bot on a custom server: that is often
    a private model, chosen so nothing goes to a company, so only its backup model says otherwise.
 
 The first that answers wins; when none can, the bot is told why and what fixes it.
 """
 
+import asyncio
 import json
 import logging
 import uuid
@@ -26,11 +28,12 @@ from src.core.config import Settings
 from src.core.database import utcnow
 from src.core.secrets import SecretBox
 from src.model_providers import ProviderError
-from src.model_providers.web_search import WEB_SEARCHERS, Recency, WebAnswer, search_web
+from src.model_providers.web_search import MAX_SEARCHES, WEB_SEARCHERS, Recency, WebAnswer, search_web
 from src.models import Bot, BotTool, Connection, Run
 from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.web import BRAVE_SEARCH
 from src.runtime import toolset
+from src.runtime.addresses import only_these_addresses
 from src.runtime.tool_access import ToolAccessProvider
 from src.services import binding_service, browser_service, pricing, provider_service, usage_service, web_page
 from src.services.credential_vault import CredentialVault
@@ -46,6 +49,8 @@ _ENCODED_CHARS = 10_500
 BRAVE_PLUGIN_ID = BRAVE_SEARCH.partition(".")[0]
 _BRAVE_FRESHNESS = {"any": "", "day": "pd", "week": "pw", "month": "pm", "year": "py"}
 BRAVE_SECONDS = 15.0
+# What a search that was sent costs at least, when its answer never came.
+ONE_SEARCH = WebAnswer(text="", pages=(), searches=1, input_tokens=0, output_tokens=0)
 LINK_YOUR_SOURCES = "If you use any of this, link the page it's from next to it: [its name](its address)."
 
 
@@ -134,7 +139,8 @@ class WebTools:
             ).one()
             own = _provider_of(model_id or self._settings.default_model_id)
             on_custom_server = own.startswith("custom")
-            order = [own, _provider_of(backup_id), *([] if on_custom_server else WEB_SEARCHERS)]
+            chosen = (own, _provider_of(backup_id))
+            order = [*chosen, *([] if on_custom_server else WEB_SEARCHERS)]
             found = []
             for provider_id in dict.fromkeys(order):
                 if provider_id not in WEB_SEARCHERS:
@@ -146,7 +152,7 @@ class WebTools:
                 except ProviderError as error:
                     problems.append(f"{provider_id}: {str(error).rstrip('.')}.")
                     continue
-                if access is not None:
+                if access is not None and (provider_id in chosen or access.source != "env"):
                     found.append(access)
         return found, on_custom_server
 
@@ -156,12 +162,20 @@ class WebTools:
         searcher, now = WEB_SEARCHERS[access.kind], utcnow()
         async with self._sessionmaker() as db:
             budget = await usage_service.check_budget(
-                db, org_id=ctx.org_id, bot_id=ctx.bot_id, estimate_usd=searcher.usd_per_search, now=now
+                db, org_id=ctx.org_id, bot_id=ctx.bot_id, estimate_usd=MAX_SEARCHES * searcher.usd_per_search, now=now
             )
         if budget.stop:
             raise NotDone(budget.stop)
         async with httpx.AsyncClient(transport=self.transport, follow_redirects=False) as http:
-            answer = await search_web(http, searcher, access.api_key, query, recency, now=now)
+            try:
+                answer = await search_web(http, searcher, access.api_key, query, recency, now=now)
+            except asyncio.CancelledError:  # Stop, or the call's time limit: the provider charges for it all the same
+                await asyncio.shield(self._record(ctx, access, ONE_SEARCH, estimated=True))
+                raise
+            except ProviderError as error:
+                if _may_be_charged(error):
+                    await self._record(ctx, access, ONE_SEARCH, estimated=True)
+                raise
         await self._record(ctx, access, answer)
         if not answer.searches:
             raise ProviderError("it answered without searching")
@@ -171,7 +185,9 @@ class WebTools:
         ]
         return _search_result(query, pages, answer=answer.text, searched_with=access.name)
 
-    async def _record(self, ctx: ToolContext, access: ProviderAccess, answer: WebAnswer) -> None:
+    async def _record(
+        self, ctx: ToolContext, access: ProviderAccess, answer: WebAnswer, *, estimated: bool = False
+    ) -> None:
         """The search in the bot's usage and budget: its tokens, and the provider's price per search."""
         searcher = WEB_SEARCHERS[access.kind]
         cost = answer.cost_usd
@@ -192,6 +208,7 @@ class WebTools:
                     input_tokens=answer.input_tokens,
                     output_tokens=answer.output_tokens,
                     cost_usd=cost,
+                    estimated=estimated,
                 )
                 await db.commit()
         except Exception:  # what was found matters more than its bookkeeping
@@ -250,16 +267,31 @@ class WebTools:
         return "Look for the same information on another page, or ask a person to paste it here."
 
 
+def _may_be_charged(error: ProviderError) -> bool:
+    """The provider got the question, and its answer didn't reach us."""
+    cause = error.__cause__
+    never_sent = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
+    return isinstance(cause, httpx.TransportError) and not isinstance(cause, never_sent)
+
+
 def _provider_of(model_id: str) -> str:
     return model_id.partition(":")[0]
 
 
 def _search_result(query: str, pages: list[dict[str, Any]], *, searched_with: str, answer: str = "") -> ToolResult:
-    """The same shape from every service. The addresses are whole: `web.read` takes them as they are."""
+    """The same shape from every service. The addresses are whole: `web.read` takes them as they are. Only the
+    pages' own addresses are in it: the bot may open what a search gives it (ADR 0037), and another model wrote
+    the answer from the bot's words, so an address only that text has could carry them out."""
+    found = [str(page.get("url", "")) for page in pages]
+    answer = only_these_addresses(answer, found)
+    results = [
+        {name: value if name == "url" else only_these_addresses(str(value), found) for name, value in page.items()}
+        for page in pages
+    ]
     return {
         "query": query,
         **({"answer": answer} if answer else {}),
-        "results": pages,
+        "results": results,
         "searched_with": searched_with,
         "note": LINK_YOUR_SOURCES if pages or answer else "Nothing was found. Try other words.",
     }

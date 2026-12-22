@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 from src.core.database import as_utc
 from src.jobs.queue import JobEnv
 from src.jobs.tasks import expire_local_turns
-from src.models import LocalTurn, RunEvent
+from src.models import LocalTurn, RunEvent, ToolExecution
 from src.services import local_turn_service
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import DESKTOP, agent, bearer, report
@@ -158,8 +158,25 @@ async def test_an_agent_that_carries_on_hears_what_its_tool_calls_came_to(desk: 
     await cron(desk, later=timedelta(minutes=61))
 
     prompt = (await desk.take_turn())["prompt"]
-    assert "Don't do any of it again." in prompt
+    assert "Don't repeat any of them without looking first" in prompt
     assert '- demo.send_email {"to": "ali@example.com"' in prompt and prompt.count(": done") == 1
+
+
+async def test_a_call_whose_answer_was_lost_is_unknown_to_the_agent_that_carries_on(desk: Desk) -> None:
+    """The email may be out: the agent has to look before it sends another."""
+    await desk.bot(security_level="autonomous")
+    _, turn, _ = await working(desk, SESSION)
+    body = {"callId": "c1", "name": "demo__send_email", "arguments": EMAIL}
+    await desk.post(turn["id"], "tool-calls", body)
+    async with desk.db() as db:  # the server that sent it died before it saved the answer
+        lost = {"status": "started", "result": None, "finished_at": None}
+        await db.execute(update(ToolExecution).values(**lost))
+        await db.commit()
+
+    await out_of_plan(desk, turn["id"], None)
+    await cron(desk, later=timedelta(minutes=61))
+
+    assert "unknown: it started, and nobody can tell whether it was done" in (await desk.take_turn())["prompt"]
 
 
 async def test_questions_end_when_the_agent_stops_at_its_limit(desk: Desk) -> None:

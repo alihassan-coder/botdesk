@@ -45,7 +45,10 @@ CARRY_ON = {
         "did, then carry on with the request."
     ),
 }
-WITH_TOOLS = "This is what you did with BotDesk's tools, and what came of it. Don't do any of it again."
+WITH_TOOLS = (
+    "These are all your calls to BotDesk's tools so far, with what came of each. Don't repeat any of them without "
+    "looking first: a call that is unknown may have been done."
+)
 _DATE_ROOM = 100
 _NAME_AND_HANDLE = re.compile(r"^(?P<name>.*) \(@(?P<handle>[^()\s]+)\)$")
 

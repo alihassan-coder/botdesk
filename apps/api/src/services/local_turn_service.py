@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from botdesk_plugin_sdk import Egress, RiskClass
-from sqlalchemy import and_, exists, func, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
@@ -337,23 +337,39 @@ async def result_of(db: AsyncSession, run_id: uuid.UUID) -> TurnResult | None:
     )
 
 
-async def already_done(db: AsyncSession, run_id: uuid.UUID, *, own_steps: bool = True) -> list[str]:
-    """What the turn's agent did that mustn't be done twice, oldest first, one line each: its calls to
-    BotDesk's tools with what came of them (a failed one may still have been done) and, for someone who takes
-    over from it, its `own_steps` on the computer. Reads are left out; so is all but the latest of a long list."""
-    kinds = [and_(ToolExecution.tool_call_id.like(f"{BOTDESK_CALL}:%"), ToolExecution.started_at.is_not(None))]
-    if own_steps:
-        kinds.append(ToolExecution.tool_call_id.like(f"{OWN_STEP}:%"))
+async def already_done(db: AsyncSession, run_id: uuid.UUID) -> list[str]:
+    """For whoever takes over from the turn's agent: what it did that mustn't be done twice, oldest first, one
+    line each. Its steps on the computer, and its calls to BotDesk's tools with what came of them (a failed one
+    may still have been done). Reads are left out."""
+    called = and_(ToolExecution.tool_call_id.like(f"{BOTDESK_CALL}:%"), ToolExecution.started_at.is_not(None))
+    stepped = ToolExecution.tool_call_id.like(f"{OWN_STEP}:%")
+    return [
+        _done_line(call, task)
+        for call, task in await _calls(db, run_id, ToolExecution.risk != "read", or_(called, stepped))
+    ]
+
+
+async def record_of_calls(db: AsyncSession, run_id: uuid.UUID) -> list[str]:
+    """For the turn's own agent when it carries on: every call it made to BotDesk's tools, oldest first, with its
+    outcome. Its session has its own steps, but not the answers that never reached it."""
+    ours = ToolExecution.tool_call_id.like(f"{BOTDESK_CALL}:%")
+    return [_done_line(call, task) for call, task in await _calls(db, run_id, ours)]
+
+
+async def _calls(
+    db: AsyncSession, run_id: uuid.UUID, *which: ColumnElement[bool]
+) -> list[tuple[ToolExecution, Task | None]]:
+    """The run's latest `DONE_LINES` calls of these, oldest first, each with the task it handed over."""
     rows = await db.execute(
         select(ToolExecution, Task)
         .outerjoin(
             Task, and_(Task.parent_run_id == ToolExecution.run_id, Task.tool_call_id == ToolExecution.tool_call_id)
         )
-        .where(ToolExecution.run_id == run_id, ToolExecution.risk != "read", or_(*kinds))
+        .where(ToolExecution.run_id == run_id, *which)
         .order_by(ToolExecution.created_at.desc(), ToolExecution.id)
         .limit(DONE_LINES)
     )
-    return [_done_line(call, task) for call, task in reversed(rows.all())]
+    return [(call, task) for call, task in reversed(rows.all())]
 
 
 def _done_line(call: ToolExecution, task: Task | None) -> str:
@@ -368,9 +384,17 @@ def _came_of(call: ToolExecution, task: Task | None) -> str:
         return "the teammate hasn't finished, and stops when you end your reply"
     if task is not None:
         return f"done, with this answer: {(task.result or '')[:DONE_RESULT_CHARS]}" if task.result else task.status
-    if call.status == "succeeded":
-        return "done"
-    return call.error or "it isn't known whether it was done"
+    match call.status:
+        case "succeeded":
+            return "done"
+        case "denied":
+            return "denied, so it wasn't done"
+        case "failed" if call.error:
+            return f"failed: {call.error}"
+        case "waiting_approval" | "ready":
+            return "not done yet"
+        case _:
+            return "unknown: it started, and nobody can tell whether it was done"
 
 
 async def resume_answer(db: AsyncSession, run_id: uuid.UUID) -> dict[str, Any] | None:
@@ -459,7 +483,7 @@ async def _pick_up_again(db: AsyncSession, turn: LocalTurn) -> None:
     limit = turn.state == "queued"  # an interrupted one was cut off; a queued one waited for its plan
     if turn.state == "interrupted":
         await _let_go(db, turn, step_error=CUT_OFF)
-    done = await already_done(db, turn.run_id, own_steps=False)
+    done = await record_of_calls(db, turn.run_id)
     turn.full_prompt = turn.full_prompt or turn.prompt
     if turn.agent_session_id is not None:
         turn.resume_session_id, turn.prompt = turn.agent_session_id, carry_on_prompt("limit" if limit else "lost", done)

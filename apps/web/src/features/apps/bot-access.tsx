@@ -42,7 +42,7 @@ export function BotAccess({ account, appName, onDone }: { account: AccountConnec
       <div>
         <h2 id="bot-access" className="font-medium">Which bots may use {appName}?</h2>
         <p className="text-sm text-pretty text-muted-foreground">
-          {account.ownerKind === "member" ? "They use your account only in your own chats with them. " : ""}Anything risky still waits for approval. You can change this in a bot&apos;s Tools.
+          {account.ownerKind === "member" ? "They use your account only in your own chats with them. " : ""}Each bot keeps to its own security level, so one that asks first still asks. You can change this later in a bot&apos;s Tools.
         </p>
       </div>
       <ul className="flex flex-col divide-y rounded-2xl border">

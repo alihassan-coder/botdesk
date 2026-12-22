@@ -41,7 +41,7 @@ export function AppsScreen() {
         <div className="mx-auto flex max-w-4xl flex-col gap-10 p-4 md:p-8">
           <div>
             <h2 className="text-2xl font-semibold tracking-tight">Connect apps</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Let your bots work in the apps you use. Anything risky, like sending or deleting, waits for your approval.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Let your bots work in the apps you use. What each one may do without asking is its security level, which you set.</p>
           </div>
 
           {isDemo ? (

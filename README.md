@@ -128,7 +128,8 @@ botdesk/
 | `pnpm dev:web` | Run only the web app at http://localhost:3000 |
 | `pnpm dev:api` | Run only the API at http://localhost:8000 (interactive docs at `/api/docs`); applies new migrations first |
 | `pnpm test:web` / `pnpm test:api` | Run the web or API tests |
-| `pnpm test:e2e` | Browser tests of the web app (Playwright) |
+| `pnpm test:e2e` | Browser tests of the web app on demo data (Playwright) |
+| `pnpm test:journeys` | The whole app in a browser, web and API together ([what it needs](docs/frontend/README.md#journeys-the-whole-app)) |
 | `pnpm check` | Type checks, linting and all tests: run this before opening a pull request |
 | `pnpm db:migrate` / `pnpm db:seed` | Update the database schema / add demo data |
 

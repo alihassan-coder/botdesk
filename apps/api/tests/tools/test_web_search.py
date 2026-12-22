@@ -45,6 +45,11 @@ async def _usage(work: BotAtWork) -> list[UsageRecord]:
         return list(await db.scalars(select(UsageRecord)))
 
 
+def _searches(work: BotAtWork) -> list[httpx.Request]:
+    """What was asked of the providers, without BotDesk reading OpenRouter's price list."""
+    return [request for request in work.providers.requests if request.method == "POST"]
+
+
 # With the bot's own AI provider
 
 
@@ -73,8 +78,8 @@ async def test_every_provider_gives_the_same_kind_of_result(kind: str, name: str
         # Whole and word for word in what the bot reads: an address counts as given only like that (ADR 0037).
         assert SOURCE in _success("web.search", found, untrusted=True).text
 
-        [request] = work.providers.requests
-        assert request.method == "POST" and request.url.host == HOSTS[kind]
+        [request] = _searches(work)
+        assert request.url.host == HOSTS[kind]
         [used] = await _usage(work)
         assert (used.provider, used.model_id) == (kind, f"{kind}:{WEB_SEARCHERS[kind].model}")
         assert (used.input_tokens, used.output_tokens, used.kind) == (6000, 200, "model")
@@ -87,11 +92,11 @@ async def test_what_is_asked_of_each_provider() -> None:
     for kind in HOSTS:
         async with a_bot(f"{kind}:any-model", keys=(kind,)) as work:
             await work.call("web.search", query="Acme news", recency="week")
-            [request] = work.providers.requests
+            [request] = _searches(work)
             asked[kind] = json.loads(request.content)
             assert "Acme news" in request.content.decode()
             assert "pages from the past week" in request.content.decode()
-            assert f"test-{kind}-key-not-real-1234" in str(request.headers)
+            assert f"test-{kind}-key-not-real-1234" in " ".join(request.headers.values())
     assert asked["anthropic"]["tools"] == [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}]
     assert asked["openai"]["tools"] == [{"type": "web_search"}] and asked["openai"]["tool_choice"] == "required"
     assert asked["openai"]["store"] is False
@@ -187,9 +192,18 @@ async def test_a_bot_out_of_budget_doesnt_search() -> None:
     async with a_bot("anthropic:claude-sonnet-5-5", keys=("anthropic",)) as work:
         body = {"monthlyBudgetUsd": 1}
         assert (await work.client.patch(f"{work.org}/bots/{work.bot['id']}", json=body)).status_code == 200
-        spent = {"provider": "anthropic", "model_id": "anthropic:x", "input_tokens": 1, "output_tokens": 1}
         async with work.app.state.sessionmaker() as db:
-            usage_service.record(db, org_id=work.ctx.org_id, bot_id=work.ctx.bot_id, run_id=None, cost_usd=1.0, **spent)
+            usage_service.record(
+                db,
+                org_id=work.ctx.org_id,
+                bot_id=work.ctx.bot_id,
+                run_id=None,
+                provider="anthropic",
+                model_id="anthropic:x",
+                input_tokens=1,
+                output_tokens=1,
+                cost_usd=1.0,
+            )
             await db.commit()
         with pytest.raises(NotDone, match="budget"):
             await work.call("web.search", query="Acme")

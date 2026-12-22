@@ -25,6 +25,8 @@ export interface LocalAgentsOptions {
   /** The native folder picker; null when cancelled. */
   pickFolder(current: string): Promise<string | null>;
   openPath(path: string): Promise<void>;
+  /** Keeps the computer from going to sleep by itself, or lets it again. */
+  keepAwake(on: boolean): void;
   /** Every 10 minutes while linked. */
   detectEveryMs?: number;
   runnerTiming?: Partial<RunnerTiming>;
@@ -51,6 +53,8 @@ export class LocalAgents {
   /** The server refused the token: the link was forgotten. */
   private refused = false;
   private detectTimer: NodeJS.Timeout | null = null;
+  /** The computer is kept awake, for a turn. */
+  private awake = false;
   private readonly listeners = new Set<(state: LocalAgentsState) => void>();
 
   constructor(private readonly options: LocalAgentsOptions) {}
@@ -157,6 +161,11 @@ export class LocalAgents {
     return (this.runner?.activeTurns().length ?? 0) > 0 || this.detecting !== null;
   }
 
+  /** The computer woke from sleep: turns that were cut off carry on. */
+  woke(): void {
+    this.runner?.woke();
+  }
+
   /** After a stop() that didn't end in quitting (an update that couldn't install): takes turns again. */
   resume(): void {
     if (this.link && !this.runner) this.whileLinked();
@@ -177,6 +186,11 @@ export class LocalAgents {
   }
 
   private changed(): void {
+    const working = (this.runner?.activeTurns().length ?? 0) > 0;
+    if (working !== this.awake) {
+      this.awake = working;
+      this.options.keepAwake(working);
+    }
     const state = this.state();
     for (const listener of this.listeners) listener(state);
   }
@@ -220,6 +234,7 @@ export class LocalAgents {
     const runner = this.runner;
     this.runner = null;
     await runner?.stop(reason);
+    this.changed();
   }
 
   private clearDetectTimer(): void {

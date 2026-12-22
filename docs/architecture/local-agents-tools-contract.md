@@ -97,13 +97,35 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 
 ## Desktop app
 
-- **One local MCP server per turn** (today's `permission-mcp.ts`, grown): `tools/list` gives the turn's tools, `tools/call` relays and waits. Claude Code's `permission` tool stays. The secret path, the Host check, the Origin check and the 15 s keep-alive stay.
+- **One local MCP server per turn** (`mcp-server.ts`, on one random port), with an address of its own, each with its own secret, for each thing it serves: `botdesk` is Claude Code's `permission` tool, and `botdesk_tools` is the turn's tools. `tools/list` gives the turn's tools, `tools/call` relays and waits. The Host check and the Origin check stay.
 - **Each adapter** adds the server to its agent for this session only, never by changing the member's config files, and never with a secret on a command line.
 - **No second question:** a call to BotDesk's own server is allowed at once by the adapter. BotDesk's server decides it.
 - **No second line:** the adapter doesn't send `step` events for BotDesk's own tools. The server records them.
-- **Waiting:** the app repeats a pending call with the same `callId` until it's done, the agent cancels it (`notifications/cancelled` or a dropped connection → withdraw), or the turn ends. The agent's MCP time limit is raised to the turn's `maxSeconds`.
+- **Waiting:** the app repeats a pending call with the same `callId` until it's done, the agent cancels it (`notifications/cancelled` or a dropped connection → withdraw), or the turn ends.
 - **Old servers:** `404` on `/tools` means a server without this. The turn runs as before, without tools.
 - **Plans:** Claude Code's to-do tools, Codex's plan notification and ACP's `plan` update become `plan` events.
+
+*Built:* what the installed programs made us add.
+
+- **A call never waits longer than its agent allows.** After the agent's limit below, the app answers in words ("Not done yet: … is waiting for a person to approve it in BotDesk. … call `botdesk_wait` with callId …"), and one extra tool, `botdesk_wait {callId}`, waits on. That early answer isn't a withdrawal: the app keeps asking the server meanwhile. Only a cancel, a connection dropped before any answer, or the end of the turn withdraws a call. Cancelling a `botdesk_wait` withdraws nothing.
+- **Quiet calls.** Every 15 s a waiting call gets an SSE comment, and a `notifications/progress` when the agent sent a progress token. Claude Code ends an MCP call after 5 minutes without an answer or progress, and comments don't count, so its permission questions had the same problem. Its idle limit is now off too.
+- **Tools that can't be loaded** (the server keeps failing for three tries): the turn runs without them and a `status` line says so.
+- **A plan for a server that answers `422`** becomes a `status` line with its current step, as before plans.
+
+| Agent | How it gets `botdesk_tools` | A call waits |
+|---|---|---|
+| Claude Code | The temp `--mcp-config` file, with `alwaysLoad` and `timeout` = `maxSeconds`; `--allowedTools mcp__botdesk_tools` | 4 min |
+| Codex | `config: {"mcp_servers.botdesk_tools": {url, default_tools_approval_mode: "approve", tool_timeout_sec: maxSeconds}}` on `thread/start` and `thread/resume` | 4 min |
+| OpenCode 2 | `OPENCODE_CONFIG_CONTENT`: `mcp.servers.botdesk_tools` with `codemode: false`, and `"botdesk_tools_*": "allow"`. Through ACP the tools would only be reachable from Code Mode | 4 min |
+| OpenCode 1 | `mcpServers` in `session/new` and `session/load`, with the same permission | 4 min |
+| Antigravity | `mcpServers` in `session/new` and `session/load`; the app answers its question for these tools | 2 min |
+| Copilot CLI | The same as Antigravity | 20 s |
+
+- An ACP agent that doesn't advertise `mcpCapabilities.http` runs without the tools and a `status` line says so.
+- **Answering an ACP agent's question for it** needs the tool call's title to be exactly one of the turn's tools (`botdesk_tools_<name>` and the like) and its kind to be `other` or absent, because some agents let the model write a command's title. Anything else goes to BotDesk's policy as before.
+- **Fresh instructions in a continued session.** Claude Code keeps a session's first system prompt, so it also gets `--system-prompt-snapshot off` (from 2.1.257 on). Codex keeps the first `developerInstructions` until it compacts, so on `thread/resume` the current ones also come with the prompt. ACP agents always get them with the prompt.
+- **OpenCode's Code Mode is off** (`"execute": "deny"`): it can fetch from the web without a question.
+- **Claude Code's to-do tools** are asked for (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`), and as `TodoWrite` (`CLAUDE_CODE_ENABLE_TASKS=0`), which sends the whole list each time.
 
 ## Waiting and resuming (ADR 0040; built after the parts above)
 
@@ -117,7 +139,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 - A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`.
 - `TurnFinish` gains `limit: {"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | …} | null`, only with `status: "failed"`.
-  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence.
+  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence. *Built:* nor with `isUsingOverage`, where paid usage goes on.
   - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).
 - An app that comes back after losing contact sends `events` for its turn as before. If the turn is `interrupted`, that makes it `working` again and answers `{stop: false}`.
 
@@ -145,6 +167,14 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 - A turn that only waits (an approval, a teammate) doesn't use one of the two working places. At most 6 processes in all.
 - `powerSaveBlocker.start("prevent-app-suspension")` while at least one turn works, and stop after.
 - After sleep (`powerMonitor` `resume`): report the agents, send a heartbeat for each running turn at once, and ask for the next turn.
+
+*Built:*
+
+- **`409` on a question or a tool call** no longer ends the turn by itself: the app first sends a heartbeat. An `interrupted` turn is `working` again after it, and the app asks again with the same id; a turn that's over answers the heartbeat with `409`, and the agent stops.
+- **The turn's time limit counts only time awake.** The server's own limit has to allow for that: a turn that slept must not be expired by `started_at` alone.
+- **`limit.name`** is `session`, `weekly` or `plan` (the agent didn't say which). Codex's comes from the full window's length: up to a day is `session`. ACP agents have no way to say it, so their limits stay failures.
+- **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions to that server. A finish refused with `422` because of its `limit` is sent again without it.
+- **Quitting the app** still finishes its turns as failed ("The BotDesk app was closed on this computer."), as in ADR 0033. Only sleep, a lost connection and a crash leave a turn to be taken up again.
 
 ### Web
 

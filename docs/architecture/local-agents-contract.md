@@ -328,8 +328,10 @@ src/local-agents/
     find-executable.ts PATH + PATHEXT search; login-shell PATH and common install folders on macOS/Linux
     spawn.ts          safe spawn: fixed args, checked values, .cmd/.bat through cmd.exe with quoting, kill the whole tree, timeouts
     json-rpc.ts       newline-delimited JSON-RPC peer (requests, notifications, server→client requests), with or without the "jsonrpc" field
-  permission-mcp.ts   local MCP server on 127.0.0.1 for Claude Code's permission prompt tool
-  runner.ts           the loop: report agents, take turns, stream events, relay permissions, finish
+  mcp-server.ts       the turn's local MCP server on 127.0.0.1: one secret address per endpoint
+  permission-mcp.ts   its endpoint for Claude Code's permission prompt tool
+  bot-tools.ts        its endpoint for the bot's own tools (local-agents-tools-contract.md)
+  runner.ts           the loop: report agents, take turns, stream events, relay permissions and tool calls, finish
   server-api.ts       typed client for the desktop routes (fetch injected)
   link-store.ts       {desktopId, token, apiOrigin}, encrypted with safeStorage in userData
   settings-store.ts   {folder} in userData
@@ -343,12 +345,13 @@ interface AgentAdapter {
   runTurn(turn: TurnInput, io: TurnIO): Promise<TurnResult>;
 }
 interface TurnIO {
-  emit(event: TurnEvent): void;                         // text | step | status
+  emit(event: TurnEvent): void;                         // text | step | status | plan | session
   askPermission(ask: PermissionAsk): Promise<{ decision: "allow" | "deny"; message?: string }>;
+  tools: TurnTools | null;                              // the bot's own tools, which run on the server
   signal: AbortSignal;                                  // stopped by the server, unlinked, quitting or out of time
 }
-interface TurnInput { turn: LocalTurn; folder: string; env: AgentEnv }
-interface TurnResult { status: "succeeded" | "failed" | "cancelled"; reply: string; error?: string; sessionId?: string; usage?: { inputTokens: number; outputTokens: number } }
+interface TurnInput { turn: LocalTurn; folder: string; env: AgentEnv; version: string | null }
+interface TurnResult { status: "succeeded" | "failed" | "cancelled"; reply: string; error?: string; sessionId?: string; usage?: { inputTokens: number; outputTokens: number }; limit?: { resetsAt: string | null; name: string } }
 ```
 
 ### Detection (per agent, all in parallel, on start, on "Check again" and every 10 minutes while linked)
@@ -395,8 +398,8 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 ```
 
 - The prompt is written to **stdin** as text, then stdin is closed.
-- The child gets `MCP_TOOL_TIMEOUT=<maxSeconds*1000>`, so a long approval doesn't time out.
-- The MCP config is `{"mcpServers":{"botdesk":{"type":"http","url":"http://127.0.0.1:<port>/mcp/<random secret>"}}}`.
+- The child gets `MCP_TOOL_TIMEOUT=<maxSeconds*1000>` and `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`, so a long approval doesn't time out.
+- The MCP config is `{"mcpServers":{"botdesk":{"type":"http","url":"http://127.0.0.1:<port>/mcp/<random secret>","timeout":<maxSeconds*1000>}}}`. The bot's own tools are a second server in it, `botdesk_tools`: see the [tools contract](local-agents-tools-contract.md).
 - The permission tool takes `{tool_name, input, tool_use_id?}`. It returns one text content holding JSON: `{"behavior":"allow","updatedInput":<input>}` or `{"behavior":"deny","message":"…"}`.
 - Map `tool_name` to a kind:
   - `Bash`: execute
@@ -426,18 +429,18 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 **ACP agents:**
 
 - `initialize {protocolVersion: 1, clientCapabilities: {fs: {readTextFile: false, writeTextFile: false}, terminal: false}, clientInfo}`.
-- `session/new {cwd, mcpServers: []}`, or `session/load` with a `resumeSessionId` when `loadSession` is supported.
+- `session/new {cwd, mcpServers}`, or `session/load` with a `resumeSessionId` when `loadSession` is supported. `mcpServers` holds the bot's own tools ([tools contract](local-agents-tools-contract.md)), or nothing.
 - `session/set_config_option {sessionId, configId: <the model option's id>, value}` unless the model is `default`.
 - `session/prompt {sessionId, prompt: [{type: "text", text: <instructions + prompt>}]}`.
 - `session/update` notifications:
   - `agent_message_chunk` becomes `text`.
   - `tool_call` and `tool_call_update` become `step` (title, kind, status).
-  - `plan` becomes `status`.
+  - `plan` becomes `plan`.
 - `session/request_permission`: ask the server with the tool call's kind and title. Then pick the first option of kind `allow_once` on allow, or `reject_once` on deny. Never pick `allow_always`. Answer `{outcome: {outcome: "selected", optionId}}`, or `{outcome: {outcome: "cancelled"}}` when the turn is cancelled.
 - Answer unknown client methods (`fs/*`, `terminal/*`) with JSON-RPC error `-32601`.
 - `session/prompt`'s answer `stopReason` ends the turn. `cancelled` means cancelled; the rest succeed.
 - Cancel with the `session/cancel` notification.
-- OpenCode allows everything by default, so start it with `OPENCODE_CONFIG_CONTENT={"permission":{"edit":"ask","bash":"ask","webfetch":"ask"}}`. Check that variable against OpenCode's docs or source first; if it differs, use a temp config file and the variable OpenCode documents.
+- OpenCode allows everything by default, so start it with `OPENCODE_CONFIG_CONTENT={"permission":{"edit":"ask","bash":"ask","webfetch":"ask","execute":"deny"}}` (`execute` is OpenCode 2's Code Mode, whose programs can fetch from the web without a question). Check that variable against OpenCode's docs or source first; if it differs, use a temp config file and the variable OpenCode documents.
 
 **Safety in the app:**
 

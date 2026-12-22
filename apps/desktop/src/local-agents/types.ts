@@ -1,6 +1,6 @@
 /*
  * The words of local agents (GLOSSARY.md: Local agent, Desktop, Local turn) as types, shaped like
- * the desktop routes of the API (docs/architecture/local-agents-contract.md). No Electron here.
+ * the desktop routes of the API (docs/architecture/local-agents-contract.md and local-agents-tools-contract.md). No Electron here.
  */
 
 export const AGENT_IDS = ["claude-code", "codex", "opencode", "antigravity", "copilot"] as const;
@@ -60,10 +60,20 @@ export const STEP_KINDS: readonly StepKind[] = ["read", "edit", "delete", "move"
 
 export type StepStatus = "running" | "succeeded" | "failed";
 
+/** One line of the agent's own plan. */
+export interface PlanStep {
+  text: string;
+  status: "pending" | "in_progress" | "completed";
+}
+
 export type TurnEvent =
   | { type: "text"; text: string }
   | { type: "step"; id: string; title: string; kind: StepKind; status: StepStatus; detail?: string }
-  | { type: "status"; text: string };
+  | { type: "status"; text: string }
+  /** The whole plan each time; no steps clears it. */
+  | { type: "plan"; steps: PlanStep[] }
+  /** The agent's session, as soon as it has one: a turn that's cut off goes on by continuing it. */
+  | { type: "session"; id: string };
 
 /** A local agent's permission question, sent to the server's policy. */
 export interface PermissionAsk {
@@ -89,6 +99,38 @@ export interface PermissionDecision {
   message?: string;
 }
 
+/** One of the bot's own tools, which run on the BotDesk server, as the agent sees it. */
+export interface BotTool {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnly: boolean;
+}
+
+/** The tools a turn may use, and the paragraph about them for the agent. */
+export interface BotTools {
+  tools: BotTool[];
+  instructions: string;
+}
+
+/** One call of a bot's tool. The same `callId` is the same call: asking again never runs it twice. */
+export interface BotToolCall {
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export type WaitingFor = "approval" | "teammate" | "running";
+
+/** What the agent reads when a call is done. */
+export interface BotToolResult {
+  text: string;
+  isError: boolean;
+}
+
+export type BotToolAnswer = ({ status: "done" } & BotToolResult) | { status: "pending"; waitingFor: WaitingFor };
+
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
@@ -96,12 +138,22 @@ export interface Usage {
 
 export type TurnStatus = "succeeded" | "failed" | "cancelled";
 
+/** The person's own plan ran out for now (ADR 0040): the server waits until the reset, then continues the session. */
+export interface PlanLimit {
+  /** ISO 8601; null when the agent doesn't say. */
+  resetsAt: string | null;
+  /** Which of the plan's limits it was. */
+  name: "session" | "weekly" | "plan";
+}
+
 export interface TurnFinish {
   status: TurnStatus;
   reply: string;
   error: string | null;
   sessionId: string | null;
   usage: Usage | null;
+  /** Only with "failed". */
+  limit?: PlanLimit;
 }
 
 /** What the desktop app's server answers for `GET /desktop` and `PUT /desktop/agents` (only what the app reads). */

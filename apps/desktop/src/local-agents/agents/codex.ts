@@ -3,15 +3,21 @@
  * and field names are those of codex-cli 0.159.2, read from `codex app-server generate-ts`:
  * thread/start | thread/resume → turn/start → item/* notifications → turn/completed, and the
  * approval requests item/commandExecution/requestApproval and item/fileChange/requestApproval.
+ * The bot's own tools are an MCP server in the thread's config: for this thread only, so the person's
+ * ~/.codex/config.toml stays as it is, and over stdin, so its secret address is on no command line.
  */
+import { TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
+import { clampTurnSeconds } from "../checks";
+import { startMcpServer } from "../mcp-server";
 import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
-import type { AgentModel, StepKind, StepStatus, TurnEvent, Usage } from "../types";
+import type { AgentModel, PlanLimit, PlanStep, StepKind, StepStatus, TurnEvent, Usage } from "../types";
 import {
   agentResult,
   asString,
   cut,
   DETECT_TIMEOUTS,
   errorMessage,
+  isoTime,
   isRecord,
   lastLine,
   readVersion,
@@ -103,30 +109,38 @@ function capitalize(text: string): string {
 
 /* ---------- A turn ---------- */
 
-async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+async function runTurn({ turn, folder, env }: Omit<TurnInput, "version">, io: TurnIO): Promise<TurnResult> {
   const exe = await env.findExecutable(PROGRAMS);
   if (!exe) return { status: "failed", reply: "", error: "Codex isn't installed on this computer any more." };
   const state = new CodexTurn(io);
+  const mcp = io.tools ? await startMcpServer({ [TOOLS_SERVER]: toolsEndpoint(io.tools) }) : null;
   const program = startRpcProgram(env, { command: exe, args: ["app-server"], env: env.env, cwd: folder }, {
     jsonrpcField: false,
     onNotification: (method, params) => state.notification(method, params),
     onRequest: (method, params, id) => state.request(method, params, id),
   });
   try {
-    return await drive(program, state, { turn, folder, env }, io);
+    return await drive(program, state, { turn, folder, env, toolsUrl: mcp?.urls[TOOLS_SERVER] ?? null }, io);
   } catch (error) {
     if (io.signal.aborted) return { status: "cancelled", reply: state.reply(), ...state.session() };
     const why = lastLine(program.stderrTail()) || errorMessage(error);
     return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session() };
   } finally {
     await program.close();
+    await mcp?.close();
   }
 }
 
-async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+interface DriveInput extends Omit<TurnInput, "version"> {
+  /** The bot's tools' local server; null without tools. */
+  toolsUrl: string | null;
+}
+
+async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env, toolsUrl }: DriveInput, io: TurnIO): Promise<TurnResult> {
   const { peer } = program;
   const signal = io.signal;
   await initialize(peer, env.appVersion, signal);
+  const instructions = withToolInstructions(turn.instructions, io.tools);
   const settings = {
     cwd: folder,
     approvalPolicy: "untrusted",
@@ -135,7 +149,19 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env 
     approvalsReviewer: "user",
     sandbox: turn.securityLevel === "read-only" ? "read-only" : "workspace-write",
     ...(turn.model !== "default" ? { model: turn.model } : {}),
-    ...(turn.instructions.trim() ? { developerInstructions: turn.instructions } : {}),
+    ...(instructions ? { developerInstructions: instructions } : {}),
+    ...(toolsUrl
+      ? {
+          config: {
+            [`mcp_servers.${TOOLS_SERVER}`]: {
+              url: toolsUrl,
+              // BotDesk's server decides these calls: no second question from Codex.
+              default_tools_approval_mode: "approve",
+              tool_timeout_sec: clampTurnSeconds(turn.maxSeconds),
+            },
+          },
+        }
+      : {}),
   };
   let thread: unknown;
   if (turn.resumeSessionId) {
@@ -151,8 +177,12 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env 
   const threadId = isRecord(thread) && isRecord(thread.thread) ? asString(thread.thread.id) : undefined;
   if (!threadId) throw new Error("It didn't start a thread.");
   state.threadId = threadId;
+  io.emit({ type: "session", id: threadId });
 
-  const started = await peer.request("turn/start", { threadId, input: [{ type: "text", text: turn.prompt, text_elements: [] }] }, { timeoutMs: REQUEST_MS, signal });
+  // A continued thread keeps the instructions it began with (until Codex compacts it), so the ones of now,
+  // with today's date and what the bot remembers, come with the prompt.
+  const text = turn.resumeSessionId && instructions ? `Your instructions from BotDesk, as they are now:\n\n${instructions}\n\n---\n\n${turn.prompt}` : turn.prompt;
+  const started = await peer.request("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] }, { timeoutMs: REQUEST_MS, signal });
   const turnId = isRecord(started) && isRecord(started.turn) ? asString(started.turn.id) : undefined;
   if (!turnId) throw new Error("It didn't start the turn.");
   state.turnId = turnId;
@@ -172,12 +202,38 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env 
   if (outcome === null) throw new Error(lastLine(program.stderrTail()) || "It stopped before the turn ended.");
   if (outcome.status === "completed") return { status: "succeeded", reply: state.reply(), ...state.session(), ...(state.usage() ? { usage: state.usage() } : {}) };
   const why = outcome.error ?? state.error ?? (outcome.status === "interrupted" ? "The turn was interrupted." : "The turn failed.");
-  return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session() };
+  const limit = outcome.limitReached || state.limitReached ? await readLimit(peer) : null;
+  return { status: "failed", reply: state.reply(), error: cut(`Codex: ${why}`, 2000), ...state.session(), ...(limit ? { limit } : {}) };
+}
+
+/** The plan's limit that was reached: the full window of the usage, the one that resets last when both are full. */
+async function readLimit(peer: JsonRpcPeer): Promise<PlanLimit> {
+  const unknown: PlanLimit = { resetsAt: null, name: "plan" };
+  let answer: unknown;
+  try {
+    answer = await peer.request("account/rateLimits/read", undefined, { timeoutMs: REQUEST_MS });
+  } catch {
+    return unknown;
+  }
+  if (!isRecord(answer)) return unknown;
+  const full = (usage: unknown) => (isRecord(usage) ? [usage.primary, usage.secondary].filter(isRecord).filter((window) => num(window.usedPercent) >= 100) : []);
+  // The account's own usage first; a model can also have a limit of its own.
+  const windows = [answer.rateLimits, ...(isRecord(answer.rateLimitsByLimitId) ? Object.values(answer.rateLimitsByLimitId) : [])].map(full).find((found) => found.length > 0);
+  const last = windows?.reduce((latest, window) => (num(window.resetsAt) > num(latest.resetsAt) ? window : latest));
+  if (!last) return unknown;
+  const minutes = num(last.windowDurationMins);
+  return { resetsAt: isoTime(last.resetsAt), name: minutes === 0 ? "plan" : minutes <= 24 * 60 ? "session" : "weekly" };
+}
+
+/** Whether a turn's error says the plan is used up. */
+function isUsageLimit(error: unknown): boolean {
+  return isRecord(error) && error.codexErrorInfo === "usageLimitExceeded";
 }
 
 interface Completion {
   status: string;
   error: string | null;
+  limitReached: boolean;
 }
 
 /** What codex app-server said during one turn, turned into BotDesk's events, and its approval requests relayed. */
@@ -185,6 +241,7 @@ class CodexTurn {
   threadId: string | undefined;
   turnId: string | undefined;
   error: string | undefined;
+  limitReached = false;
   private collected = "";
   private lastMessage = "";
   private lastItemId: string | undefined;
@@ -234,13 +291,16 @@ class CodexTurn {
       case "thread/tokenUsage/updated":
         return this.tokenUsage(params);
       case "error":
-        if (params.willRetry !== true && isRecord(params.error)) this.error = asString(params.error.message) ?? this.error;
+        if (params.willRetry !== true && isRecord(params.error)) {
+          this.error = asString(params.error.message) ?? this.error;
+          this.limitReached = isUsageLimit(params.error);
+        }
         return;
       case "turn/completed": {
         if (!isRecord(params.turn)) return;
         const id = asString(params.turn.id);
         if (!id) return;
-        const completion = { status: asString(params.turn.status) ?? "failed", error: isRecord(params.turn.error) ? (asString(params.turn.error.message) ?? null) : null };
+        const completion: Completion = { status: asString(params.turn.status) ?? "failed", error: isRecord(params.turn.error) ? (asString(params.turn.error.message) ?? null) : null, limitReached: isUsageLimit(params.turn.error) };
         this.done.set(id, completion);
         this.waiters.get(id)?.(completion);
         return;
@@ -277,6 +337,8 @@ class CodexTurn {
       if (text) this.lastMessage = text;
       return;
     }
+    // BotDesk's server records its own tools.
+    if (item.type === "mcpToolCall" && item.server === TOOLS_SERVER) return;
     const step = describeItem(item);
     if (!step) return;
     if (item.type === "fileChange") this.files.set(id, filePaths(item));
@@ -286,9 +348,12 @@ class CodexTurn {
 
   private plan(plan: unknown): void {
     if (!Array.isArray(plan)) return;
-    const current = plan.find((entry) => isRecord(entry) && entry.status === "inProgress") ?? plan.find((entry) => isRecord(entry) && entry.status === "pending");
-    const text = isRecord(current) ? asString(current.step) : undefined;
-    if (text) this.emit({ type: "status", text: cut(text, 200) });
+    const steps = plan.flatMap((entry): PlanStep[] => {
+      const text = isRecord(entry) ? asString(entry.step) : undefined;
+      if (!isRecord(entry) || !text) return [];
+      return [{ text, status: entry.status === "completed" ? "completed" : entry.status === "inProgress" ? "in_progress" : "pending" }];
+    });
+    this.emit({ type: "plan", steps });
   }
 
   private tokenUsage(params: Record<string, unknown>): void {

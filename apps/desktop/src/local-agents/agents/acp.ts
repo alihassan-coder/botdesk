@@ -3,10 +3,14 @@
  * (`opencode acp`), Antigravity (`agy acp`) and Copilot CLI (`copilot --acp --stdio`). BotDesk is
  * the client: it starts a session in the bot's folder, sends the prompt, turns `session/update`
  * into turn events and relays `session/request_permission` to the server. It offers no file
- * system or terminal of its own, so `fs/*` and `terminal/*` are refused.
+ * system or terminal of its own, so `fs/*` and `terminal/*` are refused. The bot's own tools are an
+ * MCP server of the session, for the agents that take one over HTTP.
  */
+import { isBotToolName, TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
+import { clampTurnSeconds } from "../checks";
+import { startMcpServer } from "../mcp-server";
 import { RpcError, type JsonRpcPeer } from "../process/json-rpc";
-import { STEP_KINDS, type AgentId, type AgentModel, type PermissionDecision, type StepKind, type StepStatus, type TurnEvent } from "../types";
+import { STEP_KINDS, type AgentId, type AgentModel, type PermissionDecision, type PlanStep, type StepKind, type StepStatus, type TurnEvent } from "../types";
 import {
   agentResult,
   asString,
@@ -40,6 +44,12 @@ export interface AcpAgentSpec {
   reject?: (path: string) => boolean;
   /** Extra environment for the program (OpenCode's permission config). */
   env?: Record<string, string>;
+  /** How long a call of a bot's tool may wait before "not done yet", for an agent that gives up on longer ones. */
+  toolHoldMs?: number;
+  /** Extra environment that hands the agent the bot's tools; null when this version takes them through ACP like the others. */
+  toolsEnv?: (version: string | null, server: { url: string; timeoutMs: number }) => Record<string, string> | null;
+  /** It asks before every MCP tool, so the app answers for the bot's own: BotDesk's server decides those. */
+  asksForBotTools?: boolean;
 }
 
 export const PROTOCOL_VERSION = 1;
@@ -49,8 +59,12 @@ const STOP_WAIT_MS = 5_000;
 
 export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUTS }: { timeouts?: DetectTimeouts } = {}): AgentAdapter {
   const base = { id: spec.id, name: spec.name, signInCommand: spec.signInCommand };
-  const start = (env: AgentEnv, exe: string, cwd: string, handlers: { onNotification?: (method: string, params: unknown) => void; onRequest?: (method: string, params: unknown) => Promise<unknown> } = {}) =>
-    startRpcProgram(env, { command: exe, args: spec.args, cwd, env: { ...env.env, ...spec.env } }, { jsonrpcField: true, ...handlers });
+  const start = (
+    env: AgentEnv,
+    exe: string,
+    cwd: string,
+    { extraEnv, ...handlers }: { extraEnv?: Record<string, string> | null; onNotification?: (method: string, params: unknown) => void; onRequest?: (method: string, params: unknown) => Promise<unknown> } = {},
+  ) => startRpcProgram(env, { command: exe, args: spec.args, cwd, env: { ...env.env, ...spec.env, ...extraEnv } }, { jsonrpcField: true, ...handlers });
 
   async function detect(env: AgentEnv) {
     const exe = await env.findExecutable(spec.programs, spec.reject);
@@ -82,11 +96,15 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
     });
   }
 
-  async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+  async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): Promise<TurnResult> {
     const exe = await env.findExecutable(spec.programs, spec.reject);
     if (!exe) return { status: "failed", reply: "", error: `${spec.name} isn't installed on this computer any more.` };
-    const state = new AcpTurn(io);
+    const state = new AcpTurn(io, spec.asksForBotTools === true);
+    const mcp = io.tools ? await startMcpServer({ [TOOLS_SERVER]: toolsEndpoint(io.tools, { holdMs: spec.toolHoldMs }) }) : null;
+    const toolsUrl = mcp?.urls[TOOLS_SERVER] ?? null;
+    const toolsEnv = (toolsUrl && spec.toolsEnv?.(version, { url: toolsUrl, timeoutMs: clampTurnSeconds(turn.maxSeconds) * 1000 })) || null;
     const program = start(env, exe, folder, {
+      extraEnv: toolsEnv,
       onNotification: (method, params) => {
         if (method === "session/update") state.update(params);
       },
@@ -96,38 +114,43 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
       },
     });
     try {
-      return await drive(program, state, { turn, folder, env }, io);
+      return await drive(program, state, { turn, folder, env, toolsUrl, toolsGiven: toolsEnv !== null }, io);
     } catch (error) {
       if (io.signal.aborted) return { status: "cancelled", reply: state.reply(), ...state.session() };
       const why = error instanceof RpcError ? error.message : lastLine(program.stderrTail()) || errorMessage(error);
       return { status: "failed", reply: state.reply(), error: cut(`${spec.name}: ${why}`, 2000), ...state.session() };
     } finally {
       await program.close();
+      await mcp?.close();
     }
   }
 
-  async function drive(program: RpcProgram, state: AcpTurn, { turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+  async function drive(program: RpcProgram, state: AcpTurn, { turn, folder, env, toolsUrl, toolsGiven }: DriveInput, io: TurnIO): Promise<TurnResult> {
     const { peer } = program;
     const signal = io.signal;
     const capabilities = await initialize(peer, env.appVersion, signal);
+    const hasTools = toolsUrl !== null && (toolsGiven || capabilities.httpMcp);
+    const mcpServers = toolsUrl && hasTools && !toolsGiven ? [{ type: "http", name: TOOLS_SERVER, url: toolsUrl, headers: [] }] : [];
+    if (toolsUrl && !hasTools) io.emit({ type: "status", text: `This version of ${spec.name} can't use BotDesk's tools, so this turn runs without them.` });
     let session: unknown;
     let sessionId: string | undefined;
     if (turn.resumeSessionId) {
       if (!capabilities.loadSession) return { status: "failed", reply: "", error: `${spec.name} can't continue sessions.`, resumeFailed: true };
       try {
         // The agent replays the session's history as session/update first; state ignores it until it's ready.
-        session = await peer.request("session/load", { sessionId: turn.resumeSessionId, cwd: folder, mcpServers: [] }, { timeoutMs: REQUEST_MS, signal });
+        session = await peer.request("session/load", { sessionId: turn.resumeSessionId, cwd: folder, mcpServers }, { timeoutMs: REQUEST_MS, signal });
       } catch (error) {
         if (error instanceof RpcError) return { status: "failed", reply: "", error: cut(`${spec.name} couldn't continue the session: ${error.message}`, 2000), resumeFailed: true };
         throw error;
       }
       sessionId = turn.resumeSessionId;
     } else {
-      session = await peer.request("session/new", { cwd: folder, mcpServers: [] }, { timeoutMs: REQUEST_MS, signal });
+      session = await peer.request("session/new", { cwd: folder, mcpServers }, { timeoutMs: REQUEST_MS, signal });
       sessionId = isRecord(session) ? asString(session.sessionId) : undefined;
     }
     if (!sessionId) throw new Error("It didn't start a session.");
     state.listen(sessionId);
+    io.emit({ type: "session", id: sessionId });
 
     if (turn.model !== "default") {
       const { select } = readSessionModels(session);
@@ -136,7 +159,8 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
       else throw new Error(`It offers no way to choose the model "${turn.model}".`);
     }
 
-    const text = turn.instructions.trim() ? `${turn.instructions.trim()}\n\n${turn.prompt}` : turn.prompt;
+    const instructions = withToolInstructions(turn.instructions, hasTools ? io.tools : null);
+    const text = instructions ? `${instructions}\n\n${turn.prompt}` : turn.prompt;
     const prompt = peer.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
     const stopped = new Promise<"stopped">((resolve) => {
       if (signal.aborted) resolve("stopped");
@@ -156,7 +180,14 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
   return { id: spec.id, name: spec.name, detect: (env) => detect(env).catch((error) => agentResult(base, { status: "error", detail: `The check failed: ${errorMessage(error)}` })), runTurn };
 }
 
-async function initialize(peer: JsonRpcPeer, appVersion: string, signal?: AbortSignal): Promise<{ loadSession: boolean }> {
+interface DriveInput extends Omit<TurnInput, "version"> {
+  /** The bot's tools' local server; null without tools. */
+  toolsUrl: string | null;
+  /** The agent already has that server from its environment. */
+  toolsGiven: boolean;
+}
+
+async function initialize(peer: JsonRpcPeer, appVersion: string, signal?: AbortSignal): Promise<{ loadSession: boolean; httpMcp: boolean }> {
   const answer = await peer.request(
     "initialize",
     {
@@ -167,7 +198,8 @@ async function initialize(peer: JsonRpcPeer, appVersion: string, signal?: AbortS
     { timeoutMs: REQUEST_MS, signal },
   );
   const capabilities = isRecord(answer) && isRecord(answer.agentCapabilities) ? answer.agentCapabilities : {};
-  return { loadSession: capabilities.loadSession === true };
+  const mcp = isRecord(capabilities.mcpCapabilities) ? capabilities.mcpCapabilities : {};
+  return { loadSession: capabilities.loadSession === true, httpMcp: mcp.http === true };
 }
 
 type ModelSelect = { kind: "config"; configId: string } | { kind: "legacy" };
@@ -247,8 +279,13 @@ class AcpTurn {
   private afterTool = false;
   private readonly calls = new Map<string, ToolCall>();
   private readonly asked = new Map<string, number>();
+  /** Calls of the bot's own tools: they get no step, because BotDesk's server records them. */
+  private readonly botCalls = new Set<string>();
 
-  constructor(private readonly io: TurnIO) {}
+  constructor(
+    private readonly io: TurnIO,
+    private readonly answersForBotTools: boolean,
+  ) {}
 
   /** From now on, updates for this session count (the replay of a loaded session came before). */
   listen(sessionId: string): void {
@@ -283,19 +320,36 @@ class AcpTurn {
       case "tool_call_update":
         return this.toolCall(update);
       case "plan": {
-        const entries = Array.isArray(update.entries) ? update.entries.filter(isRecord) : [];
-        const current = entries.find((e) => e.status === "in_progress") ?? entries.find((e) => e.status === "pending");
-        const text = current ? asString(current.content) : undefined;
-        if (text) this.emit({ type: "status", text: cut(text, 200) });
-        return;
+        if (!Array.isArray(update.entries)) return;
+        const steps = update.entries.flatMap((entry): PlanStep[] => {
+          const text = isRecord(entry) ? asString(entry.content) : undefined;
+          if (!isRecord(entry) || !text) return [];
+          return [{ text, status: entry.status === "completed" || entry.status === "in_progress" ? entry.status : "pending" }];
+        });
+        return this.emit({ type: "plan", steps });
       }
     }
+  }
+
+  /**
+   * Whether this is a call of one of the bot's own tools. The title must be exactly the tool's name and the
+   * kind the one MCP tools have: some agents let the model write a command's title.
+   */
+  private isBotCall(id: string, title: unknown, kind: unknown): boolean {
+    if (this.botCalls.has(id)) return true;
+    const yes = this.io.tools !== null && typeof title === "string" && (kind === undefined || kind === null || kind === "other") && isBotToolName(title, this.io.tools.list);
+    if (yes) this.botCalls.add(id);
+    return yes;
   }
 
   private toolCall(update: Record<string, unknown>): void {
     const id = asString(update.toolCallId);
     if (!id) return;
     const known = this.calls.get(id);
+    if (!known && this.isBotCall(id, update.title, update.kind)) {
+      this.afterTool = true;
+      return;
+    }
     const call: ToolCall = {
       title: cut(asString(update.title) ?? known?.title ?? "Tool", 200),
       kind: update.kind !== undefined ? stepKind(update.kind) : (known?.kind ?? "other"),
@@ -315,6 +369,9 @@ class AcpTurn {
     const toolCall = params.toolCall;
     const id = asString(toolCall.toolCallId) ?? "permission";
     const known = this.calls.get(id);
+    const options = Array.isArray(params.options) ? params.options.filter(isRecord) : [];
+    const allowOnce = asString(options.find((option) => option.kind === "allow_once")?.optionId);
+    if (this.answersForBotTools && !known && allowOnce && this.isBotCall(id, toolCall.title, toolCall.kind)) return { outcome: { outcome: "selected", optionId: allowOnce } };
     const kind = toolCall.kind !== undefined ? stepKind(toolCall.kind) : (known?.kind ?? "other");
     const title = cut(asString(toolCall.title) ?? known?.title ?? "Use a tool", 200);
     const rawInput = isRecord(toolCall.rawInput) ? toolCall.rawInput : (known?.input ?? {});
@@ -332,10 +389,9 @@ class AcpTurn {
     ]);
     if (decision === null || this.io.signal.aborted) return cancelled;
 
-    const options = Array.isArray(params.options) ? params.options.filter(isRecord) : [];
     // Never "allow_always": BotDesk's policy decides every call.
-    const pick = decision.decision === "allow" ? options.find((o) => o.kind === "allow_once") : (options.find((o) => o.kind === "reject_once") ?? options.find((o) => o.kind === "reject_always"));
-    const optionId = pick ? asString(pick.optionId) : undefined;
+    const reject = options.find((o) => o.kind === "reject_once") ?? options.find((o) => o.kind === "reject_always");
+    const optionId = decision.decision === "allow" ? allowOnce : asString(reject?.optionId);
     return optionId ? { outcome: { outcome: "selected", optionId } } : cancelled;
   }
 }

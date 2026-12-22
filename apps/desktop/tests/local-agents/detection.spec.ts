@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { AgentAdapter } from "../../src/local-agents/agents/adapter";
-import { createAgentAdapters, OPENCODE_PERMISSIONS } from "../../src/local-agents/agents/registry";
+import { createAgentAdapters } from "../../src/local-agents/agents/registry";
 import { detectAgents } from "../../src/local-agents/detection";
 import { fakeEnv, QUICK, recorder } from "./helpers";
 
@@ -31,16 +31,15 @@ test("every agent is checked at once, and each gets one of the four states", asy
   expect(Date.now() - started).toBeLessThan(15_000);
 });
 
-test("OpenCode is started asking before edits, commands and web fetches, with config files in the bot's folder ignored", async () => {
+test("OpenCode is started asking before edits, commands and web fetches, without Code Mode, and with config files in the bot's folder ignored", async () => {
   const record = recorder();
   const env = fakeEnv({ opencode: { path: "/fake/bin/opencode", fixture: "fake-acp.js" } }, { FAKE_RECORD: record.file });
   await detectAgents(createAgentAdapters({ timeouts: QUICK }), env);
   const started = record.lines().find((l) => l.started);
   record.remove();
-  expect(JSON.parse(String(started?.opencodeConfig))).toEqual({ permission: { edit: "ask", bash: "ask", webfetch: "ask" } });
+  expect(JSON.parse(String(started?.opencodeConfig))).toEqual({ permission: { edit: "ask", bash: "ask", webfetch: "ask", execute: "deny", "botdesk_tools_*": "allow" } });
   // A project opencode.json can give an agent its own permissions, which outrank these: none are read.
   expect(started?.opencodeProjectConfigOff).toBe("1");
-  expect(OPENCODE_PERMISSIONS).toBe(String(started?.opencodeConfig));
 });
 
 test("a check that throws or never ends is an error, and the others still come back", async () => {

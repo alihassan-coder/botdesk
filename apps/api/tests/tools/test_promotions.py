@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select, update
 
 from src.core.database import utcnow
-from src.models import Approval, ApprovalRule, Connection, LocalTurn, Promotion, RunEvent
+from src.models import Approval, ApprovalRule, Bot, Connection, LocalTurn, Promotion, RunEvent
 from src.runtime.approval_rules import ON_WEBSITES
 from src.runtime.tool_pipeline import ToolCallRequest, prepare
 from src.services import approval_rule_service, approval_service, trust_service
@@ -318,6 +318,19 @@ async def test_clicks_on_websites_always_ask(desk: Desk) -> None:  # noqa: F811
     assert (refused.status_code, refused.json()) == (400, {"detail": ON_WEBSITES})
     record = await page(desk)
     assert record["kinds"] == [] and "websites" in record["limits"]
+
+
+async def test_what_always_asks_follows_the_bots_level_and_its_computer(desk: Desk) -> None:  # noqa: F811
+    async def limits(**bot: str) -> list[str]:
+        await change(desk, Bot, desk.run.bot_id, **bot)
+        shown: list[str] = (await page(desk))["limits"]
+        return shown
+
+    fixed = ["spend", "destructive", "credential"]
+    assert await limits(security_level="read-only") == []
+    # At Autonomous a click still asks: a page was read before it.
+    assert await limits(security_level="autonomous") == [*fixed, "websites", "outside"]
+    assert await limits(computer="cloud") == [*fixed, "outside"]  # it has no browser of ours
 
 
 async def test_a_rule_for_clicks_saved_before_that_allows_nothing_and_isnt_shown_as_if_it_did(

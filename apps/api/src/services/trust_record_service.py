@@ -270,13 +270,14 @@ def _order(kind: ActionKindOut) -> tuple[int, float, str, str]:
 
 
 def _limits(level: SecurityLevel, bot: Bot) -> list[AlwaysAsks]:
-    """What asks at this level whatever the bot's record is (ADR 0004, 0026). A bot with its own cloud
-    computer has no browser of ours to click in."""
+    """What asks at this level whatever the bot's record is (ADR 0004, 0026). Clicks on websites do at
+    Autonomous too, since they always come after reading a page. A bot with its own cloud computer has no
+    browser of ours to click in."""
     risks: tuple[Literal["spend", "destructive", "credential"], ...] = ("spend", "destructive", "credential")
     asks: list[AlwaysAsks] = [risk for risk in risks if POLICY[level][risk] == "ask"]
-    if POLICY[level]["write-external"] == "ask" and bot.computer != "cloud":
-        asks.append("websites")
-    return [*asks, "outside"] if asks else []
+    if not asks:
+        return []
+    return [*asks, "outside"] if bot.computer == "cloud" else [*asks, "websites", "outside"]
 
 
 def _kinds_seen(history: History) -> list[Kind]:

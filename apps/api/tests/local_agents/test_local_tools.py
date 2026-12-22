@@ -624,8 +624,8 @@ async def test_the_agent_reads_the_bots_skills(desk: Desk) -> None:
 
 
 async def _with_sales(desk: Desk) -> None:
-    """A teammate that works through the API (the backup stand-in answers for it)."""
-    body = {"name": "Sales", "role": "Outreach", "modelId": BACKUP, "securityLevel": "autonomous"}
+    """A teammate that works through the API (`desk.backup` answers for it)."""
+    body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous"}
     assert (await desk.client.post(f"{desk.org}/bots", json=body)).status_code == 201
 
 

@@ -1,9 +1,11 @@
 // A stand-in for Codex (`codex`): `--version`, `login status`, and `app-server` speaking JSONL
 // with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
 // `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
-// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | fail | hang | ignore-interrupt) and FAKE_RECORD.
+// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | tools | plan | fail | hang |
+// ignore-interrupt), FAKE_TOOL_CALLS (see mcp-client.js) and FAKE_RECORD.
 "use strict";
 const fs = require("node:fs");
+const { useBotTools } = require("./mcp-client.js");
 
 const args = process.argv.slice(2);
 const env = process.env;
@@ -55,6 +57,8 @@ const THREAD = "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11";
 const TURN = "turn-1";
 let threadId = THREAD;
 let onInterrupt = null;
+/** The thread's own config, as thread/start or thread/resume gave it. */
+let threadConfig = {};
 
 const models = [
   { id: "gpt-6.1-terra", model: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", description: "", hidden: false, isDefault: true },
@@ -102,6 +106,24 @@ async function runTurn() {
     message("msg-1", "Moved on.");
     return done("completed");
   }
+  if (scenario === "tools") {
+    const server = threadConfig["mcp_servers.botdesk_tools"];
+    let calls = 0;
+    const text = await useBotTools(server.url, "fake-codex", record, (tool, args) => {
+      const call = { id: `item-bot-${++calls}`, server: "botdesk_tools", tool, arguments: args };
+      notify("item/started", { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("mcpToolCall", { ...call, status: "inProgress" }) });
+      return (_answer, ok) => notify("item/completed", { threadId, turnId: TURN, completedAtMs: Date.now(), item: item("mcpToolCall", { ...call, status: ok ? "completed" : "failed" }) });
+    });
+    message("msg-1", text);
+    return done("completed");
+  }
+  if (scenario === "plan") {
+    const plan = (first, second) => notify("turn/plan/updated", { threadId, turnId: TURN, explanation: null, plan: [{ step: "Read the failing test", status: first }, { step: "Fix the bug", status: second }] });
+    plan("inProgress", "pending");
+    plan("completed", "inProgress");
+    message("msg-1", "Fixed.");
+    return done("completed");
+  }
   if (scenario === "fail") {
     notify("error", { error: { message: "The model is overloaded", codexErrorInfo: null, additionalDetails: null, misalignment: null }, willRetry: false, threadId, turnId: TURN });
     return done("failed", { message: "The model is overloaded", codexErrorInfo: null, additionalDetails: null, misalignment: null });
@@ -132,10 +154,12 @@ function handle(message) {
     case "model/list":
       return params.cursor === "page-2" ? reply({ data: models.slice(2), nextCursor: null }) : reply({ data: models.slice(0, 2), nextCursor: "page-2" });
     case "thread/start":
+      threadConfig = params.config ?? {};
       return reply({ thread: { id: THREAD, sessionId: THREAD, turns: [] }, model: params.model || "gpt-6.1-terra", cwd: params.cwd });
     case "thread/resume":
       if (params.threadId === "gone") return send({ id, error: { code: -32600, message: `no rollout found for thread id ${params.threadId}` } });
       threadId = params.threadId;
+      threadConfig = params.config ?? {};
       return reply({ thread: { id: params.threadId, sessionId: params.threadId, turns: [] }, model: "gpt-6.1-terra", cwd: params.cwd });
     case "turn/start":
       reply({ turn: { id: TURN, items: [], status: "inProgress", error: null } });

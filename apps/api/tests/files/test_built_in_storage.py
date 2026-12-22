@@ -24,7 +24,7 @@ from src.services.file_tools import FileTools
 from src.storage.cloudinary import CloudinaryStorage
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.files.test_storage_cloudinary import SECRET, FakeCloudinary
-from tests.tools.test_file_tools import _pdf
+from tests.support.pdf import a_pdf
 
 SETTINGS = TEST_SETTINGS.model_copy(
     update={"local_files": False, "database_file_max_mb": 1, "database_files_quota_mb": 2, "database_files_total_mb": 3}
@@ -74,7 +74,7 @@ async def test_files_work_with_nothing_set_up(diskless: Diskless) -> None:
     assert (view["provider"], view["localAvailable"]) == ("database", False)
     assert view["builtIn"] == {"usedBytes": 0, "quotaBytes": 2 * KB * KB, "fileMaxBytes": KB * KB}
 
-    report = _pdf("Quarterly numbers")
+    report = a_pdf("Quarterly numbers")
     saved = await diskless.upload("Q3 report.pdf", report, "application/pdf")
     assert saved.status_code == 201, saved.text
     assert saved.json()["available"] is True

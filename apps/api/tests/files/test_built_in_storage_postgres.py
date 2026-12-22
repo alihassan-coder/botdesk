@@ -15,7 +15,7 @@ from src.models import File
 from src.storage import DatabaseStorage, Limits, StorageError
 from src.storage.database import used_bytes
 from tests.conftest import Postgres, _empty_database, pg_settings, postgres_url, sign_up
-from tests.tools.test_file_tools import _pdf
+from tests.support.pdf import a_pdf
 
 LIMITS = Limits(file_mb=1, org_mb=1, total_mb=2)
 
@@ -103,7 +103,7 @@ async def test_attach_a_photo_and_a_pdf_the_bot_reads_it_and_saves_a_report(disk
     attached = []
     for name, data, kind in (
         ("photo.png", b"\x89PNG\r\n\x1a\n", "image/png"),
-        ("q3.pdf", _pdf("Revenue rose"), "application/pdf"),
+        ("q3.pdf", a_pdf("Revenue rose"), "application/pdf"),
     ):
         response = await client.post(
             f"{org}/files", data={"botId": bot["id"], "keepBoth": "true"}, files={"file": (name, data, kind)}

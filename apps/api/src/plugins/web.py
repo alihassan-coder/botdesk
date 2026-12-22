@@ -79,6 +79,7 @@ def manifest(access: WebAccess | None = None) -> PluginManifest:
                 handler=search,
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
                 summarize=lambda args: f'Search the web for "{args.query}"',
             ),
             ToolSpec(
@@ -94,6 +95,7 @@ def manifest(access: WebAccess | None = None) -> PluginManifest:
                 egress="open",  # any address: the bot's words can ride in it (ADR 0037)
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
                 summarize=lambda args: f"Read {args.url}",
             ),
         ),

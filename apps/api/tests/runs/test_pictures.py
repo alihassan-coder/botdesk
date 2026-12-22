@@ -35,7 +35,10 @@ SEES = "openai:gpt-5.5"
 READS_ONLY = "groq:openai/gpt-oss-120b"
 NO_TELLING = "openrouter:deepseek/deepseek-v4"
 SETTINGS = TEST_SETTINGS.model_copy(
-    update={f"{kind}_api_key": SecretStr(FAKE_KEY) for kind in ("openai", "anthropic", "groq", "openrouter")}
+    update={
+        "lend_server_keys": True,
+        **{f"{kind}_api_key": SecretStr(FAKE_KEY) for kind in ("openai", "anthropic", "groq", "openrouter")},
+    }
 )
 NO_IMAGES = {"error": {"message": "No endpoints found that support image input", "code": 404}}
 

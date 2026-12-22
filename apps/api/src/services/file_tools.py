@@ -105,8 +105,7 @@ class FileTools:
             file = await file_service.find_by_path(db, ctx.org_id, None if shared else bot.id, clean)
             if file is None:
                 return None
-            storage = await self._storage(db, ctx.org_id)
-        return await _call(file_service.read(storage, file))
+            return await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
 
     async def _bot(self, db: AsyncSession, ctx: ToolContext) -> Bot:
         bot = await db.get(Bot, ctx.bot_id)

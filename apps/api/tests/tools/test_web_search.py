@@ -16,7 +16,7 @@ from sqlalchemy import select
 from src.model_providers.web_search import WEB_SEARCHERS
 from src.models import Bot, UsageRecord
 from src.runtime import toolset
-from src.runtime.tool_pipeline import _success
+from src.runtime.tool_pipeline import success
 from src.services import usage_service
 from tests.conftest import TEST_SETTINGS
 from tests.support.bot_at_work import BotAtWork, a_bot_at_work
@@ -30,7 +30,7 @@ BRAVE = "api.search.brave.com"
 async def a_bot(model: str, *, backup: str = "", keys: tuple[str, ...] = (), plugins: str = "demo") -> Any:
     """A bot on `model`, on a server with these providers' keys; every provider answers a search."""
     update = {f"{kind}_api_key": KEYS[f"{kind}_api_key"] for kind in keys}
-    settings = TEST_SETTINGS.model_copy(update={**update, "plugins": plugins})
+    settings = TEST_SETTINGS.model_copy(update={**update, "plugins": plugins, "lend_server_keys": True})
     async with a_bot_at_work("Scout", settings) as work:
         body = {"modelId": model, "backupModelId": backup}
         response = await work.client.patch(f"{work.org}/bots/{work.bot['id']}", json=body)
@@ -76,7 +76,7 @@ async def test_every_provider_gives_the_same_kind_of_result(kind: str, name: str
         assert second["url"] == OTHER
         assert all(len(page.get("summary", "")) <= 400 for page in found["results"])
         # Whole and word for word in what the bot reads: an address counts as given only like that (ADR 0037).
-        assert SOURCE in _success("web.search", found, untrusted=True).text
+        assert SOURCE in success("web.search", found, untrusted=True).text
 
         [request] = _searches(work)
         assert request.url.host == HOSTS[kind]

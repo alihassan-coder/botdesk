@@ -295,7 +295,7 @@ async def test_every_bot_reads_a_long_page_part_by_part(reader: BotAtWork) -> No
     while True:
         result = await _read(reader, url="https://acme.com/long", start=start)
         assert result["url"] == "https://acme.com/long" and len(result["text"]) <= READ_CHARS
-        assert "cut from the middle" not in tool_pipeline._success("web.read", result, untrusted=True).text
+        assert "cut from the middle" not in tool_pipeline.success("web.read", result, untrusted=True).text
         parts.append(result["text"])
         if "next_start" not in result:
             break

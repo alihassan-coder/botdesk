@@ -57,7 +57,7 @@ class RunDeps:
     tool_access: ToolAccessProvider | None = None
     # Talking to the organization's MCP servers (ADR 0012). None: MCP tools aren't offered.
     mcp: McpRuntime | None = None
-    # `Run.has_read`: its task may carry what a local agent read on its member's computer (ADR 0042).
+    # `Run.has_read`: its work may hold what a local agent read on its member's computer (ADR 0042).
     has_read: bool = False
     # Reads the pictures a model call shows (ADR 0018). None: models are told about them only.
     pictures: Pictures | None = None

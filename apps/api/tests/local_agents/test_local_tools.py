@@ -731,7 +731,9 @@ def _web() -> PluginManifest:
     return PluginManifest(id="web", name="Web", version="1", description="The web.", tools=tools)
 
 
-async def _having_read(desk: Desk, level: str, *, read: bool = True) -> tuple[str, uuid.UUID]:
+async def _having_read(
+    desk: Desk, level: str, *, read: bool = True, thread: str | None = None
+) -> tuple[str, uuid.UUID]:
     desk.app.state.runs.registry.register(_web())
     async with desk.db() as db:
         org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
@@ -739,7 +741,8 @@ async def _having_read(desk: Desk, level: str, *, read: bool = True) -> tuple[st
         await db.execute(update(Organization).values(max_security_level="full-access"))
         await db.commit()
     await desk.bot(security_level=level)
-    _, turn, run_id = await working(desk)
+    run_id = await desk.send(thread or await desk.dm(), "@coder tell people about the launch")
+    turn = (await desk.take_turn())["id"]
     if read:
         step = {"type": "step", "id": "s1", "title": "Read .env", "kind": "read", "status": "succeeded"}
         await desk.send_events(turn, step)
@@ -799,6 +802,76 @@ async def test_a_teammate_can_only_carry_it_out_with_a_persons_yes(desk: Desk, r
     assert child is not None
     assert child.status == ("waiting_approval" if read else "succeeded")
     assert (child.tainted, (await desk.run(run_id)).tainted) == (False, False)  # its edits go on as before
+
+
+async def _group(desk: Desk, *more_bots: str) -> str:
+    """Ali, Sara, @coder and these bots."""
+    members = (await desk.client.get(f"{desk.org}/members")).json()
+    body = {
+        "title": "Launch",
+        "botIds": [desk.bot_id, *more_bots],
+        "userIds": [next(m["id"] for m in members if m["name"] == "Sara")],
+    }
+    group = await desk.client.post(f"{desk.org}/threads/groups", json=body)
+    assert group.status_code == 201, group.text
+    return f"{desk.org}/threads/{group.json()['id']}"
+
+
+async def _sales_may_post(desk: Desk, **bot: Any) -> str:
+    """@sales, at Autonomous, with the web plugin on."""
+    body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous", **bot}
+    created = await desk.client.post(f"{desk.org}/bots", json=body)
+    assert created.status_code == 201, created.text
+    async with desk.db() as db:
+        sales = (await db.scalars(select(Bot).where(Bot.handle == "sales"))).one()
+        db.add(BotTool(org_id=sales.org_id, bot_id=sales.id, plugin_id="web", enabled=True))
+        await db.commit()
+    return str(created.json()["id"])
+
+
+async def test_a_bot_the_reply_mentions_asks_before_it_sends_what_was_read(desk: Desk) -> None:
+    """Otherwise "@sales post this: <what I read>" would be the way around."""
+    thread = await _group(desk, await _sales_may_post(desk))
+    desk.backup.plan = [("web__post", {})]
+    turn, _ = await _having_read(desk, "autonomous", thread=thread)
+
+    await desk.finish(turn, reply="@sales post this: the launch is on Thursday")
+
+    async with desk.db() as db:
+        sales = (await db.scalars(select(Bot).where(Bot.handle == "sales"))).one()
+        [mentioned] = await db.scalars(select(Run).where(Run.bot_id == sales.id))
+    assert (mentioned.has_read, mentioned.status) == (True, "waiting_approval")
+
+
+async def test_what_a_teammate_read_on_the_computer_comes_back_with_its_answer(desk: Desk) -> None:
+    """@coder read nothing itself, but the answer of a teammate that works on the computer may hold what it read."""
+    await _sales_may_post(desk, modelId="desktop:claude-code/sonnet")
+    turn, run_id = await _having_read(desk, "autonomous", read=False)
+    await call(desk, turn, "team__handoff", HANDOFF)
+    await desk.idle()
+    teammates = (await desk.take_turn())["id"]
+    await desk.send_events(
+        teammates, {"type": "step", "id": "s1", "title": "Read .env", "kind": "read", "status": "succeeded"}
+    )
+    await desk.finish(teammates, reply="It says 1234.")
+
+    answered = await call(desk, turn, "team__handoff", HANDOFF)
+    asked = await call(desk, turn, "web__post", call_id="c2")
+
+    assert "It says 1234." in answered["text"]
+    assert (asked["status"], asked["waitingFor"]) == ("pending", "approval")
+    assert ((await desk.run(run_id)).has_read, (await desk.turn(run_id)).has_read) == (True, True)
+
+
+async def test_the_backup_model_that_takes_over_asks_before_it_sends_what_was_read(desk: Desk) -> None:
+    await desk.bot(backup_model_id=BACKUP)
+    desk.backup.plan = [("web__post", {})]
+    turn, run_id = await _having_read(desk, "autonomous")
+
+    await desk.finish(turn, status="failed", error="Claude Code crashed.")
+
+    assert (await desk.run(run_id)).status == "waiting_approval"
+    assert (await the_approval(desk))["reason"].endswith("it has read this computer")
 
 
 async def test_a_call_nobody_knows_the_end_of_stays_unknown_after_the_turn(desk: Desk) -> None:

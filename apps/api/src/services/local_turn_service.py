@@ -204,6 +204,7 @@ async def hand_over(
         created_at=utcnow(),
     )
     db.add(turn)
+    _share_what_was_read(turn, run)
     await db.flush()
     await _announce(db, turn, desktop.name)
     await notify_desktop(db, desktop.id)
@@ -438,7 +439,15 @@ async def _desktops_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.
     )
     if run is None or turn is None:
         raise NotFound(NOT_FOUND)
+    _share_what_was_read(turn, run)
     return turn, run
+
+
+def _share_what_was_read(turn: LocalTurn, run: Run) -> None:
+    """The turn and its run know the same (ADR 0042): what the agent read goes wherever the run's work goes (the
+    backup model, bots its reply mentions, teammates), and what a teammate read came back into the session."""
+    if turn.has_read != run.has_read:
+        turn.has_read = run.has_read = True
 
 
 async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> tuple[LocalTurn, Run]:
@@ -480,6 +489,7 @@ async def add_events(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID
         words = []
         if isinstance(event, StepEvent):
             await _step(db, turn, event)
+            _share_what_was_read(turn, run)
         elif isinstance(event, StatusEvent):
             turn.detail = event.text[:200]
             await _announce(db, turn)
@@ -643,7 +653,7 @@ async def ask_permission(
     if answer.decision == "allow" and ask.kind == "fetch" and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on
     if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
-        turn.has_read = True
+        turn.has_read = run.has_read = True
     return answer
 
 

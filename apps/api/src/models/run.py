@@ -74,8 +74,8 @@ class Run(IdMixin, CreatedAtMixin, Base):
     steps_used: Mapped[int] = mapped_column(Integer, default=0)
     # Set once a tool returned outside text (an email, a web page): from then on risky calls ask.
     tainted: Mapped[bool] = mapped_column(default=False)
-    # Its task was handed over by a local agent that had read its member's computer, directly or through
-    # another teammate: like that agent, it asks before it sends anything out (ADR 0042).
+    # A local agent read its member's computer in this run, or in one whose work reached this one (a task, a
+    # teammate's answer, an @mention): it asks before it sends anything out (ADR 0042).
     has_read: Mapped[bool] = mapped_column(default=False, server_default=false())
     stop_requested: Mapped[bool] = mapped_column(default=False)
     # Its message was sent with "send now" while a run of the same bot was working (ADR 0022): that

@@ -532,6 +532,17 @@ async def test_the_reply_keeps_each_call_as_a_card_in_the_order_they_were_made(w
     ]
 
 
+def test_a_saved_tool_line_keeps_only_what_the_call_was_about() -> None:
+    """Enough to say "Searched the web for …" after a reload, never what was written or sent."""
+    told = tool_execution_service.telling_args(
+        {"query": " overdue\n invoices ", "body": "Dear Sara, my password is…", "to": "sara@acme.dev", "limit": 5}
+    )
+    assert told == {"query": "overdue invoices"}
+    signed = tool_execution_service.telling_args({"url": "https://me:pw@files.example.com/report.pdf?token=abc#p2"})
+    assert signed == {"url": "https://files.example.com/report.pdf"}
+    assert len(tool_execution_service.telling_args({"title": "x" * 500})["title"]) == 120
+
+
 def odd_plugin(returns: Any) -> PluginManifest:
     """A plugin whose one tool returns whatever it's given (after doing its side effect)."""
 

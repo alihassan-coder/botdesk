@@ -179,7 +179,7 @@ export interface ApprovalPart {
 }
 
 /**
- * A tool the bot used while replying: "Used Send email · done". Shown live from the run's
+ * A tool the bot used while replying: "Searched the inbox for “invoices”". Shown live from the run's
  * events, and saved in the reply (after the call's approval card, if it asked), so a
  * reloaded chat shows the same lines.
  */
@@ -192,10 +192,11 @@ export interface ToolCallPart {
   status: "running" | "succeeded" | "failed" | "denied" | "unknown";
   error?: string;
   /**
-   * Kept for the cloud computer's tools only (`computer.*`), whose cards show them: what it was
-   * asked to do (a command) and what came back (its output, a preview's URL).
+   * What it was asked to do. A cloud computer's tool (`computer.*`) keeps all of it (a command); any other
+   * only what tells a person what it was about: `query`, `url`, `path`, `title`, `name`.
    */
   args?: Record<string, unknown>;
+  /** What came back, for the cloud computer's cards only: a command's output, a preview's URL. */
   result?: unknown;
 }
 

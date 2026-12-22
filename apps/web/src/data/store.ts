@@ -3344,6 +3344,12 @@ const routineActions = {
     }
   },
 
+  /** Fetch the list again: runs start and end elsewhere, and only open chats hear about it. */
+  refreshRoutines(): Promise<void> {
+    if (isDemoMode() || !state.org.id) return Promise.resolve();
+    return loadRoutines(state.org.id);
+  },
+
   /** Run it once now, without moving its schedule. On the API the run happens in its creator's DM. */
   async runRoutineNow(routineId: string): Promise<ActionResult> {
     if (isDemoMode()) {

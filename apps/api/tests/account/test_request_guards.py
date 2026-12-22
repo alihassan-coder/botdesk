@@ -117,3 +117,20 @@ def test_the_apis_own_origin_ignores_a_default_port() -> None:
 
     assert origin_of("https://api.example.com:443/v1") == "https://api.example.com"
     assert origin_of("http://localhost:8000") == "http://localhost:8000"
+
+
+async def test_an_unexpected_error_is_an_answer_the_web_app_can_read(providers: FakeProviders) -> None:
+    """Without the CORS header a browser hides the answer, and people read "Can't reach botdesk"."""
+
+    async def broken() -> None:
+        raise RuntimeError("a mistake of ours")
+
+    web = TEST_SETTINGS.allowed_origins[0]
+    async with api_client(TEST_SETTINGS, providers) as (app, _):
+        app.add_api_route("/api/v1/broken", broken)
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)  # as a real server answers
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as browser:
+            response = await browser.get("/api/v1/broken", headers={"Origin": web})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Something went wrong on our side. Try again in a moment."}
+    assert response.headers["access-control-allow-origin"] == web

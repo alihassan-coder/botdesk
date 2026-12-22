@@ -416,10 +416,18 @@ export function upsertApproval(approvals: Approval[], approval: Approval): Appro
 
 /** Adds the message, or replaces the one with its id in place, so the order stays put. */
 export function upsertMessage(messages: Message[], message: Message): Message[] {
-  return messages.some((m) => m.id === message.id)
-    ? messages.map((m) => (m.id === message.id ? message : m))
-    : [...messages, message];
+  const shown = messages.find((m) => m.id === message.id) ?? messages.find((m) => isBeingSent(m, message));
+  return shown ? messages.map((m) => (m === shown ? message : m)) : [...messages, message];
 }
+
+/** Your own message, shown while it's being sent: the stream can bring the saved one before the
+ *  answer to sending it does, and it must take its place, not stand beside it. */
+function isBeingSent(shown: Message, saved: Message): boolean {
+  return shown.id.startsWith("local-") && shown.status !== "error" && shown.threadId === saved.threadId
+    && saved.author.type === "user" && shown.author.id === saved.author.id && wordsOf(shown) === wordsOf(saved);
+}
+
+const wordsOf = (message: Message) => message.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 /** A chat's row in the list shows its newest message. */
 export function withPreview(threads: Thread[], message: Message): Thread[] {

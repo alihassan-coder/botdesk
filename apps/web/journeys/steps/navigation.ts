@@ -1,13 +1,13 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /** On a phone the sidebar waits behind a button, and a chat fills the screen. */
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
 
-/** The way to each settings page: what you click, in order, after Settings. */
+/** Each settings page, and the place it's under when Settings groups its pages. */
 const SETTINGS_PAGES = {
-  keys: ["Models & keys"],
-  members: ["Members"],
-} as const;
+  keys: { page: /^Models & keys/, place: /^AI\b/ },
+  members: { page: /^(Members|People)/, place: /^Your team/ },
+};
 
 export async function openSidebar(page: Page) {
   if (!isPhone(page)) return;
@@ -19,8 +19,12 @@ export async function openSidebar(page: Page) {
 export async function openSettings(page: Page, which: keyof typeof SETTINGS_PAGES) {
   await openSidebar(page);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  const sections = page.getByRole("navigation", { name: "Settings sections" });
-  for (const label of SETTINGS_PAGES[which]) await sections.getByRole("link", { name: label }).click();
+  const sections = page.getByRole("navigation", { name: /settings/i });
+  const place = sections.getByRole("link", { name: SETTINGS_PAGES[which].place });
+  const link = sections.getByRole("link", { name: SETTINGS_PAGES[which].page });
+  await expect(place.or(link).first()).toBeVisible();
+  if (!(await link.isVisible())) await place.click();
+  await link.click();
 }
 
 /** The sidebar's New button: a bot, or a group. */

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
-from src.core.handles import handle_prefix, make_handle, slugify
+from src.core.handles import NAME_TRIES, handle_prefix, make_handle, slugify
 from src.models import Membership, Organization, User
 from src.models.bot import SecurityLevel
 from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, LEVEL_NAMES, looser_than, strictest_level
@@ -89,22 +89,26 @@ async def create_org(db: AsyncSession, owner: User, *, name: str, slug: str | No
     name = name.strip()
     if not name:
         raise BadRequest("Give the organization a name.")
-    if slug:
-        if await db.scalar(select(Organization.id).where(Organization.slug == slug)):
-            raise Conflict(SLUG_TAKEN)
-    else:
-        base = slugify(name)[:SLUG_ROOM].strip("-")
-        taken = set(await db.scalars(select(Organization.slug).where(Organization.slug.like(handle_prefix(base)))))
-        slug = make_handle(base, taken)
-    org = Organization(name=name, slug=slug)
-    try:
-        async with db.begin_nested():  # two people taking the same address at once: one gets a 409
-            db.add(org)
-            await db.flush()
-    except IntegrityError as error:
-        raise Conflict(SLUG_TAKEN) from error
+    if slug and await db.scalar(select(Organization.id).where(Organization.slug == slug)):
+        raise Conflict(SLUG_TAKEN)
+    for tries_left in reversed(range(NAME_TRIES)):
+        org = Organization(name=name, slug=slug or await _free_slug(db, name))
+        try:
+            async with db.begin_nested():
+                db.add(org)
+                await db.flush()
+            break
+        except IntegrityError as error:  # someone else took the address at the same moment
+            if slug or not tries_left:
+                raise Conflict(SLUG_TAKEN) from error
     db.add(Membership(org_id=org.id, user_id=owner.id, role="owner"))
     return org
+
+
+async def _free_slug(db: AsyncSession, name: str) -> str:
+    base = slugify(name)[:SLUG_ROOM].strip("-")
+    taken = set(await db.scalars(select(Organization.slug).where(Organization.slug.like(handle_prefix(base)))))
+    return make_handle(base, taken)
 
 
 async def orgs_for_user(db: AsyncSession, user: User) -> list[OrgOut]:

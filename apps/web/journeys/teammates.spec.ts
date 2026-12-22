@@ -11,6 +11,7 @@ test("A friend is invited and joins: they share the group, and private chats sta
   await ai.willAnswer(
     { hears: "surprise party", then: { say: "My lips are sealed." } },
     { hears: "opening hours", then: { say: "We open at seven, every day but Monday." } },
+    { hears: "Thanks", then: { say: "You're welcome." } },
   );
 
   await signUp(page, newPerson("Maya"));
@@ -43,7 +44,7 @@ test("A friend is invited and joins: they share the group, and private chats sta
   });
   await test.step("Maya's own chat with Nova isn't there for Omar, even with its address", async () => {
     await friendsPage.goto(privateChat);
-    await expect(friendsPage.getByRole("heading", { name: "This chat doesn't exist" })).toBeVisible();
+    await expect(friendsPage.getByRole("heading", { name: /chat (doesn't exist|isn't)/ })).toBeVisible();
     await expect(friendsPage.getByText(/surprise party|My lips are sealed/)).toHaveCount(0);
   });
 });

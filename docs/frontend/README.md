@@ -114,7 +114,7 @@ NEXT_PUBLIC_API_URL=http://localhost:8000   # run the API with `pnpm dev:api`
 - **Guest mode.** "Explore the demo, no account needed" on /sign-in and /sign-up opens the mock data as Ali in the demo team, in either mode, and never calls the API. `isDemoMode()` is true for guests. A banner on every app page says nothing is saved; "Create an account" signs the guest out and opens /sign-up. It lasts for the browser session (`sessionStorage` `botdesk.guest`), so a reload stays a guest. Entering and leaving both reset the mock store, so real and demo data never mix.
 - **No demo data before the API answers.** In API mode the store starts empty (blank org and user stand-ins, the chat list loading), and that same snapshot is what the server renders and the browser hydrates with (`getServerSnapshot`), so there's no hydration mismatch and no flash of demo chats.
 - **Messages kept on this device.** On the API, the newest 50 messages of the last 20 chats you opened are kept in IndexedDB (`data/message-cache.ts`, database `botdesk-cache`, keyed by person, organization and chat; about 200 KB a chat at most; only saved messages, never one still sending or a reply still being written). They're saved when a chat's page loads and when it closes, and shown at once the next time it opens after a reload, while the API's page is on its way (only if the store has nothing of that chat yet). The page then replaces them, and one kept here that the page doesn't have goes (`shownFromCache`: removed on the server since); if the page fails, they stay on screen. However the session ends (Sign out, an expired session found on load, a password reset, which signs out every device), and switching, joining or creating an organization, everything is cleared; nothing is saved while signing out, so a chat closing meanwhile isn't written back. Every storage call is caught, so a private window or storage turned off just means waiting for the API as before. Never used in the demo. Only `store.ts` uses it; tests swap its methods for a Map (`data/store.cache.api.test.ts`).
-- **Tests and e2e always run in mock mode.** Vitest doesn't load `.env.local`, and the Playwright web server sets `NEXT_PUBLIC_API_URL` to empty for its build. Don't set it there.
+- **Unit tests and `e2e/` always run in mock mode** (`journeys/` uses the real API). Vitest doesn't load `.env.local`, and the Playwright web server sets `NEXT_PUBLIC_API_URL` to empty for its build. Don't set it there.
 - Every page under `(app)/` sits behind `AuthGate` (`features/shell/auth-gate.tsx`). If there is no session, it sends you to `/sign-in?next=<where you were>`. Until you're signed in the page is still rendered, but hidden and inert: with Cache Components, Next prerenders every route segment and its dev check (instant navigation) reports any segment a layout leaves out. So screens must not act (redirect, call the API) before `useAuthStatus()` is `"signed-in"`.
 
 ## Layout by screen size
@@ -150,13 +150,14 @@ Members can change the accent in Settings → Appearance: a preset or any custom
 
 ## Tests
 
-Three layers, cheapest first. Add to each when you add a feature.
+Four layers, cheapest first. Add to each when you add a feature.
 
 | Layer | Where | Tools | Run |
 |---|---|---|---|
 | Logic | `src/lib/*.test.ts`, `src/data/store.test.ts` | Vitest | `pnpm test:web` |
 | UI components | `src/features/**/*.test.tsx` | Vitest + Testing Library in jsdom: render, click and type like a user | `pnpm test:web` |
-| Whole app | `e2e/*.spec.ts` | Playwright in your installed Chrome, 1440px desktop and phone (Pixel 7) | `pnpm test:e2e` |
+| Screens on demo data | `e2e/*.spec.ts` | Playwright in your installed Chrome, 1440px desktop and phone (Pixel 7) | `pnpm test:e2e` |
+| The whole app, web and API together | `journeys/*.spec.ts` | Playwright on the real API, its worker and Postgres, with a stand-in for the AI company | `pnpm test:journeys` |
 
 - Test setup (browser stubs, fresh mock data after every test) is in `src/test/setup.ts`; render helper in `src/test/render.tsx`.
 - Find elements the way a person would: by role and visible text (`getByRole("button", { name: "Approve" })`), not by CSS class.
@@ -164,11 +165,30 @@ Three layers, cheapest first. Add to each when you add a feature.
 - Files ending in `desktop.spec.ts` run in the desktop project; `phone.spec.ts` runs in the phone project.
 - E2E builds the app and serves the production build on :3200, so it never clashes with `pnpm dev:web` on :3000 (change the port with `E2E_PORT`). The first run takes ~1–2 minutes because of the build.
 
+### Journeys: the whole app
+
+Each file in `journeys/` is one person's story, from signing up on. GitHub walks them all on every change (the CI job **The whole app**); when one breaks, the run's summary says which and at what step, and the run's `the-whole-app` artifact has the traces, screenshots and every part's log.
+
+- `playwright.journeys.config.ts` starts the parts: the stand-in AI company, the API (set up like a public server), its worker and `next start`, on ports of their own (`journeys/addresses.ts`).
+- **The stand-in AI company** (`journeys/stand-in-ai/server.mts`) speaks the OpenAI-compatible API a custom server speaks. A journey gets an account there (`ai`) and scripts it: `await ai.willAnswer({ hears: "opening hours", then: { say: "We open at seven." } })`. An answer can also use a tool (`use`), fail (`fail`), take its time (`waitMs`) or stop half way until `ai.carryOn()` (`first`). It's on a private address, so the job sets `ALLOW_PRIVATE_MODEL_URLS`, which is off everywhere else unless a self-hoster turns it on.
+- **Read what a person reads**: roles and visible words. Labels live in the helpers in `journeys/steps/`, so a renamed button is a one-line fix.
+- **Never wait for a number of seconds**: wait for what the person would see. There are no retries, so a journey that breaks now and then has to be fixed.
+- To run them yourself: an empty Postgres database with pgvector, then `NEXT_PUBLIC_API_URL=http://localhost:8300 pnpm build:web` and `JOURNEYS_DATABASE_URL=postgresql://… pnpm test:journeys` (macOS and Linux).
+
+Journeys to add:
+
+- [ ] A reply fails; Try again on it gets the answer.
+- [ ] The receipts under an answer show what the bot read and did.
+- [ ] Setup (`/welcome`) with a pasted provider key, and with your own AI plan through the desktop app: the first bot answers.
+- [ ] Back after a day away: the "While you were away" report says what happened and what waits.
+- [ ] A bot saves a file, and it opens, on a server where nobody set up storage.
+
 Run everything from the repo root:
 
 ```bash
 pnpm test:web      # logic + UI component tests, ~10s
 pnpm test:e2e      # build, then Playwright on :3200
+pnpm test:journeys # the whole app; see Journeys above for what it needs
 pnpm check         # typecheck + lint + unit tests, before pushing
 ```
 

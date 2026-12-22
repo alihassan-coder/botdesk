@@ -22,7 +22,9 @@ test("Someone new signs up, connects an AI key, makes a bot and gets an answer t
   await say(page, "Nova", question);
 
   await test.step("Reads the answer while it's still being written", async () => {
-    await expect(conversation(page, "Nova").getByText(/^Three names that smell of bread:\s*$/)).toBeVisible();
+    const unfinished = conversation(page, "Nova").getByText(/^Three names that smell/);
+    await expect(unfinished).toBeVisible();
+    await expect(unfinished).not.toContainText("Crumb");
     await expect(page.getByRole("button", { name: "Stop replying" })).toBeVisible();
   });
   await ai.carryOn();

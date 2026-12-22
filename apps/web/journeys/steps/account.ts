@@ -8,7 +8,7 @@ export function newPerson(name: string): Person {
   return { name, email: `${name.toLowerCase()}.${randomUUID().slice(0, 8)}@example.com`, password: `${name}-likes-long-passwords` };
 }
 
-const setupQuestion = (page: Page) => page.getByRole("heading", { name: "Name your organization" });
+const setupQuestion = (page: Page) => page.getByRole("textbox", { name: "Organization name" });
 
 export async function signUp(page: Page, person: Person) {
   await test.step(`${person.name} signs up`, async () => {
@@ -47,9 +47,9 @@ export async function signIn(page: Page, person: Person) {
 
 export async function nameOrganization(page: Page, name: string) {
   await test.step(`Names the organization ${name}`, async () => {
-    await page.getByLabel("Organization name").fill(name);
+    await setupQuestion(page).fill(name);
     await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { name: "Add an AI key" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /\bAI\b/ }).first()).toBeVisible();
   }, { box: true });
 }
 

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, union, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -393,6 +393,21 @@ async def resume_answer(
     `task_ids`: the tasks named in its interrupt (all of the run's tasks when None)."""
     if await _has_open_tasks(db, parent_run_id):
         return None
+    named = [] if task_ids is None else [Task.id.in_([uuid.UUID(task_id) for task_id in task_ids])]
+    return await _results(db, Task.parent_run_id == parent_run_id, *named)
+
+
+async def result_of_call(db: AsyncSession, parent_run_id: uuid.UUID, tool_call_id: str) -> dict[str, Any] | None:
+    """What the task handed off by this one call came to, as `resume_answer` lists it; None while it's open.
+    For a local agent (ADR 0036): each of its calls waits for its own task."""
+    task = await db.scalar(select(Task).where(Task.parent_run_id == parent_run_id, Task.tool_call_id == tool_call_id))
+    if task is None or task.status in OPEN_TASK_STATUSES:
+        return None
+    result: dict[str, Any] = (await _results(db, Task.id == task.id))["tasks"][0]
+    return result
+
+
+async def _results(db: AsyncSession, *which: ColumnElement[bool]) -> dict[str, Any]:
     child = aliased(Run)
     query = (
         select(
@@ -403,11 +418,9 @@ async def resume_answer(
         )
         .outerjoin(Bot, Bot.id == Task.to_bot_id)
         .outerjoin(child, child.id == Task.child_run_id)
-        .where(Task.parent_run_id == parent_run_id)
+        .where(*which)
         .order_by(Task.created_at, Task.id)
     )
-    if task_ids is not None:
-        query = query.where(Task.id.in_([uuid.UUID(task_id) for task_id in task_ids]))
     rows = (await db.execute(query)).all()
     return {
         "tasks": [

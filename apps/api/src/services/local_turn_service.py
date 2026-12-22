@@ -15,6 +15,7 @@ runs they're handed and wake the chat (and the desktop, for a new turn).
 """
 
 import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -28,8 +29,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound
-from src.models import Approval, Bot, Desktop, LocalTurn, Run, ToolExecution, User
+from src.models import Approval, Bot, Desktop, LocalTurn, Run, Task, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
+from src.models.task import OPEN_TASK_STATUSES
 from src.runtime import policy
 from src.runtime.local_prompt import TurnContext, TurnLine, dated, local_turn_prompt, turn_instructions
 from src.runtime.plans import plan_part
@@ -272,6 +274,38 @@ async def result_of(db: AsyncSession, run_id: uuid.UUID) -> TurnResult | None:
     return TurnResult(state=row.state, reply=reply, error=row.error, tainted=row.tainted, plan=row.plan or [])
 
 
+async def done_with_tools(db: AsyncSession, run_id: uuid.UUID) -> list[str]:
+    """What the turn's agent did with BotDesk's tools that mustn't be done twice, oldest first, one line each:
+    the call, and what came of it (a failed one may still have been done). Reads are left out."""
+    rows = await db.execute(
+        select(ToolExecution, Task)
+        .outerjoin(
+            Task, and_(Task.parent_run_id == ToolExecution.run_id, Task.tool_call_id == ToolExecution.tool_call_id)
+        )
+        .where(
+            ToolExecution.run_id == run_id,
+            ToolExecution.tool_call_id.like(f"{BOTDESK_CALL}:%"),
+            ToolExecution.risk != "read",
+            ToolExecution.started_at.is_not(None),
+        )
+        .order_by(ToolExecution.created_at, ToolExecution.id)
+    )
+    return [
+        f"{call.tool_name} {json.dumps(call.args, ensure_ascii=False)[:DONE_ARGS_CHARS]}: {_came_of(call, task)}"
+        for call, task in rows
+    ]
+
+
+def _came_of(call: ToolExecution, task: Task | None) -> str:
+    if task is not None and task.status in OPEN_TASK_STATUSES:
+        return "the teammate hasn't finished, and stops when you end your reply"
+    if task is not None:
+        return f"done, with this answer: {(task.result or '')[:DONE_RESULT_CHARS]}" if task.result else task.status
+    if call.status == "succeeded":
+        return "done"
+    return call.error or "it isn't known whether it was done"
+
+
 async def resume_answer(db: AsyncSession, run_id: uuid.UUID) -> dict[str, Any] | None:
     """What a run waiting for its desktop resumes with: how its turn ended. None while it's still open."""
     result = await result_of(db, run_id)
@@ -439,6 +473,9 @@ def _say(db: AsyncSession, turn: LocalTurn, words: list[str]) -> None:
 
 BOTDESK_CALL = "t"  # the prefix of its calls to BotDesk's tools, as `s` is its steps' and `a` its questions'
 PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
+# When a backup model hears what was already done: how much of a call's arguments, and of a teammate's answer.
+DONE_ARGS_CHARS = 500
+DONE_RESULT_CHARS = 2_000
 MAX_TOKENS = 2_147_483_647  # the largest INTEGER Postgres keeps
 
 

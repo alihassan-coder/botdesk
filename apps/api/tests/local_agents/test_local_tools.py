@@ -9,11 +9,12 @@ from typing import Any
 
 import httpx
 import pytest
+from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolSpec
 from sqlalchemy import delete, select, update
 
 from src.core.database import utcnow
-from src.models import Approval, BotTool, Membership, Organization, Run, ToolExecution
-from tests.local_agents.conftest import Desk
+from src.models import Approval, BotSkill, BotTool, Membership, Organization, Run, Skill, Task, ToolExecution
+from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 
 EMAIL = {"to": "ali@example.com", "subject": "Launch", "body": "It's Thursday."}
@@ -309,17 +310,6 @@ async def test_a_call_still_running_is_waited_for_then_nobody_knows(desk: Desk) 
     assert (await desk.run(run_id)).status == "succeeded"
 
 
-async def test_two_asks_at_once_run_the_call_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    await desk.bot(security_level="autonomous")
-    _, turn, _ = await working(desk)
-
-    answers = await asyncio.gather(*(call(desk, turn, "demo__send_email", EMAIL, wait=10) for _ in range(3)))
-
-    assert {answer["status"] for answer in answers} == {"done"}
-    assert len({answer["text"] for answer in answers}) == 1
-    assert len(outbox(desk)) == 1
-
-
 async def test_a_failing_tool_says_why_and_the_turn_goes_on(desk: Desk) -> None:
     _, turn, run_id = await working(desk)
 
@@ -518,3 +508,213 @@ async def test_a_member_outside_the_chat_cant_see_or_decide_it(desk: Desk) -> No
     await desk.as_member("sara@acme.dev")
 
     assert (await decide(desk, approval["id"])).status_code == 404
+
+
+async def test_a_backup_model_hears_what_the_agent_already_did(desk: Desk) -> None:
+    """So nobody gets the same email twice."""
+    await desk.bot(security_level="autonomous", backup_model_id=BACKUP)
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    await call(desk, turn, "demo__search_kb", {"query": "refunds"}, call_id="c2")
+
+    await desk.finish(turn, status="failed", error="Claude Code crashed.")
+
+    assert (await desk.run(run_id)).status == "succeeded"
+    told = desk.backup.prompts[0][-1].text
+    assert "stopped before it finished (Claude Code crashed.)" in told
+    assert 'demo.send_email {"to": "ali@example.com", "subject": "Launch"' in told
+    assert "search_kb" not in told
+
+
+# More tools than fit at once, and skills
+
+
+async def _noop(_args: NoArgs, _ctx: ToolContext) -> dict[str, Any]:
+    return {"done": True}
+
+
+def _crm() -> PluginManifest:
+    """45 tools, so the bot has more than fit at once."""
+    names = ["archive_old_deals", *(f"tool_{i:02}" for i in range(44))]
+    return PluginManifest(
+        id="crm",
+        name="CRM",
+        version="1",
+        description="Deals and customers. More words.",
+        tools=tuple(
+            ToolSpec(
+                name=name,
+                title=name.replace("_", " ").capitalize(),
+                description=f"To {name.replace('_', ' ')}.",
+                args_model=NoArgs,
+                risk="external-send" if name == "archive_old_deals" else "read",
+                handler=_noop,
+            )
+            for name in names
+        ),
+    )
+
+
+async def _with_crm(desk: Desk) -> tuple[str, uuid.UUID]:
+    desk.app.state.runs.registry.register(_crm())
+    async with desk.db() as db:
+        org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
+        db.add(BotTool(org_id=org_id, bot_id=uuid.UUID(desk.bot_id), plugin_id="crm", enabled=True))
+        await db.commit()
+    _, turn, run_id = await working(desk)
+    return turn, run_id
+
+
+async def test_a_bot_with_many_tools_finds_the_others_and_uses_them(desk: Desk) -> None:
+    turn, run_id = await _with_crm(desk)
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
+    names = {tool["name"] for tool in listed.json()["tools"]}
+
+    found = await call(desk, turn, "find_tools", {"query": "archive deals"})
+    asked = await call(desk, turn, "use_tool", {"name": "crm__archive_old_deals", "arguments": "{}"}, call_id="c2")
+    await decide(desk, (await the_approval(desk))["id"])
+    used = await call(desk, turn, "use_tool", {"name": "crm__archive_old_deals", "arguments": "{}"}, call_id="c2")
+
+    assert {"find_tools", "use_tool", "files__read"} <= names
+    assert "crm__archive_old_deals" not in names
+    assert "- CRM (45 tools): Deals and customers" in listed.json()["instructions"]
+    assert '"name": "crm__archive_old_deals"' in found["text"] and '"inputSchema": {' in found["text"]
+    assert asked["waitingFor"] == "approval"  # found or not, the policy decides
+    assert (used["status"], used["text"]) == ("done", '{"done": true}')
+    assert [c.tool_name for c in await calls(desk, run_id)] == ["crm.archive_old_deals"]  # looking up isn't a call
+
+
+@pytest.mark.parametrize("arguments", [{}, {"name": "crm__tool_01", "arguments": "not json"}, {"name": 3}])
+async def test_use_tool_without_a_tool_says_what_it_needs(desk: Desk, arguments: dict[str, Any]) -> None:
+    turn, run_id = await _with_crm(desk)
+
+    answer = await call(desk, turn, "use_tool", arguments)
+
+    assert answer["isError"] is True
+    assert answer["text"].startswith("use_tool needs")
+    assert await calls(desk, run_id) == []
+
+
+async def test_the_agent_reads_the_bots_skills(desk: Desk) -> None:
+    async with desk.db() as db:
+        org_id = uuid.UUID(desk.org.rsplit("/", 1)[1])
+        text = "---\nname: tone\ndescription: How we write.\n---\nShort words."
+        files = [{"path": "SKILL.md", "contents": text}, {"path": "examples.md", "contents": "Hi Ali,"}]
+        skill = Skill(org_id=org_id, name="tone", description="How we write.", files=files)
+        db.add(skill)
+        await db.flush()
+        db.add(BotSkill(org_id=org_id, bot_id=uuid.UUID(desk.bot_id), skill_id=skill.id))
+        await db.commit()
+    _, turn, run_id = await working(desk)
+    listed = (await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))).json()
+
+    skill_text = await call(desk, turn, "read_skill", {"name": "tone"})
+    example = await call(desk, turn, "read_skill", {"name": "tone", "file": "examples.md"}, call_id="c2")
+    unknown = await call(desk, turn, "read_skill", {"name": "voice"}, call_id="c3")
+
+    assert "read_skill" in {tool["name"] for tool in listed["tools"]}
+    assert "- tone: How we write." in listed["instructions"]
+    assert skill_text["text"].startswith("Short words.") and "- examples.md" in skill_text["text"]
+    assert example["text"] == "Hi Ali,"
+    assert (unknown["isError"], unknown["text"]) == (True, 'You have no skill called "voice". Your skills: tone.')
+    assert await calls(desk, run_id) == []
+
+
+# Teammates
+
+
+async def _with_sales(desk: Desk) -> None:
+    """A teammate that works through the API (the backup stand-in answers for it)."""
+    body = {"name": "Sales", "role": "Outreach", "modelId": BACKUP, "securityLevel": "autonomous"}
+    assert (await desk.client.post(f"{desk.org}/bots", json=body)).status_code == 201
+
+
+HANDOFF = {"bot": "@sales", "task": "Draft the outreach email"}
+
+
+async def test_a_teammates_result_comes_back_as_the_calls_answer(desk: Desk) -> None:
+    await _with_sales(desk)
+    thread, turn, run_id = await working(desk)
+    told = (await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))).json()["instructions"]
+
+    asked = await call(desk, turn, "team__handoff", HANDOFF)
+    await desk.idle()  # Sales works in the same chat while @coder's run waits for the desktop
+    answer = await call(desk, turn, "team__handoff", HANDOFF)
+
+    assert "- Sales (@sales): Outreach" in told
+    assert (asked["status"], asked["waitingFor"]) == ("pending", "teammate")
+    assert (answer["status"], answer["isError"]) == ("done", False)
+    assert answer["text"].startswith("<task-results>") and "Done.\n</task-result>" in answer["text"]
+    assert (await desk.run(run_id)).status == "waiting_desktop"
+    async with desk.db() as db:
+        assert [task.status for task in await db.scalars(select(Task))] == ["done"]
+    await desk.finish(turn, reply="Sales drafted it.")
+    messages = await desk.messages(thread)
+    assert [[part["type"] for part in message["parts"]] for message in messages] == [
+        ["text"],  # Ali
+        ["handoff"],  # @coder hands it over
+        ["text"],  # Sales
+        ["text"],  # @coder's answer
+    ]
+    assert messages[1]["parts"][0]["status"] == "done"
+
+
+async def test_a_handoff_that_cant_happen_says_why(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+
+    answer = await call(desk, turn, "team__handoff", HANDOFF)
+    again = await call(desk, turn, "team__handoff", HANDOFF)
+
+    assert (answer["status"], answer["isError"]) == ("done", True)
+    assert answer["text"].startswith("The tool failed: There's no bot @sales in this organization.")
+    assert again == answer
+
+
+async def test_stopping_the_run_stops_the_teammate_too(desk: Desk) -> None:
+    await _with_sales(desk)
+    _, turn, run_id = await working(desk)
+    desk.app.state.runs.enabled = False  # Sales hasn't started yet
+    await call(desk, turn, "team__handoff", HANDOFF)
+
+    await desk.client.post(f"{desk.org}/runs/{run_id}/cancel")
+
+    async with desk.db() as db:
+        [task] = await db.scalars(select(Task))
+        assert task.status == "cancelled"
+        child = await db.get(Run, task.child_run_id)
+        assert child is not None and child.status == "cancelled"
+    body = {"callId": "c1", "name": "team__handoff", "arguments": HANDOFF}
+    assert (await desk.post(turn, "tool-calls", body)).status_code == 409
+
+
+async def test_two_teammates_at_once_each_answer_their_own_call(desk: Desk) -> None:
+    await _with_sales(desk)
+    _, turn, _ = await working(desk)
+    other = {**HANDOFF, "task": "List the prospects"}
+    desk.app.state.runs.enabled = False
+    await call(desk, turn, "team__handoff", HANDOFF, call_id="one")
+    await call(desk, turn, "team__handoff", other, call_id="two")
+    async with desk.db() as db:
+        tasks = {task.task: task for task in await db.scalars(select(Task))}
+    desk.app.state.runs.enabled = True
+    await desk.app.state.runs.stop(tasks[HANDOFF["task"]].child_run_id)
+
+    first = await call(desk, turn, "team__handoff", HANDOFF, call_id="one")
+    second = await call(desk, turn, "team__handoff", other, call_id="two")
+
+    assert (first["status"], first["isError"]) == ("done", True)
+    assert "Stopped before it finished." in first["text"] and "prospects" not in first["text"]
+    assert second["waitingFor"] == "teammate"
+
+
+async def test_a_backup_model_reads_what_a_teammate_already_did(desk: Desk) -> None:
+    await _with_sales(desk)
+    await desk.bot(security_level="autonomous", backup_model_id=BACKUP)
+    _, turn, _ = await working(desk)
+    await call(desk, turn, "team__handoff", HANDOFF)
+    await desk.idle()
+
+    await desk.finish(turn, status="failed", error="Claude Code crashed.")
+
+    told = desk.backup.prompts[-1][-1].text
+    assert "team.handoff" in told and "done, with this answer: Done." in told

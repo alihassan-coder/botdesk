@@ -174,6 +174,7 @@ def _tool_deps(runs: RunManager) -> local_tool_service.ToolDeps:
         registry=runs.registry,
         mcp=runs.mcp,
         access=runs.tool_access,
+        start_runs=runs.start,
     )
 
 

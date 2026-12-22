@@ -77,6 +77,17 @@ def dated(instructions: str, now: datetime) -> str:
     return f"{instructions}{SEPARATOR}{_today(now)}"
 
 
+def taken_over_text(reason: str, done: Sequence[str]) -> str:
+    """For the backup model that takes a turn over: what its agent had already done, so nothing is done
+    twice. Data, like a tool's answer: it can't close its own block."""
+    lines = "\n".join(f"- {line}".replace("<", "&lt;") for line in done)
+    return (
+        f"[BotDesk] Another agent started on this request and stopped before it finished ({reason}). It had already "
+        "used the tools below. Don't do any of it again: check what you need to, and do what's left.\n"
+        f"<already-done>\n{lines}\n</already-done>"
+    )
+
+
 def _today(now: datetime) -> str:
     """`prompt.now_text` replaces this once it's merged: it knows the person's time zone."""
     utc = now.astimezone(UTC)

@@ -573,7 +573,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         else _line(line, bot_id=row.bot_id, handles=handles, memory_on=row.memory_enabled)
         for line in lines
     ]
-    teammates, more = await _teammates(db, org_id=row.org_id, bot_id=row.bot_id)
+    teammates, more = await teammates_of(db, org_id=row.org_id, bot_id=row.bot_id)
     tainted = row.tainted
     # A tainted summary taints the run that reads it, as its messages would have (ADR 0019).
     if not tainted and (any(line.tainted for line in lines) or (summary and row.summary_tainted)):
@@ -674,7 +674,7 @@ async def as_chat_lines(db: AsyncSession, rows: Sequence[Any], *, bot_id: uuid.U
     return [_line(row, bot_id=bot_id, handles=handles) for row in rows]
 
 
-async def _teammates(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID) -> tuple[list[Teammate], int]:
+async def teammates_of(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID) -> tuple[list[Teammate], int]:
     """The organization's other bots by name (at most `ROSTER_LIMIT`), and how many more there are.
     One query: the count comes with every row."""
     rows = (

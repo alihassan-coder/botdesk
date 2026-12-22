@@ -12,9 +12,10 @@ asks never both run it. The tool then runs with no transaction open.
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import cast
+from typing import Any, cast
 
 from botdesk_plugin_sdk import RiskClass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,16 +25,28 @@ from src.core.database import as_utc, utcnow
 from src.models import LocalTurn, Run, ToolExecution
 from src.models.bot import SecurityLevel
 from src.plugins.browser import BROWSER_PLUGIN_ID
+from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import ToolRegistry
-from src.plugins.team import TEAM_PLUGIN_ID
-from src.runtime import local_tools, tool_pipeline, toolset
+from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
+from src.runtime import local_tools, tool_pipeline, tool_search, toolset
 from src.runtime.event_bus import EventBus
+from src.runtime.graph.handoffs import handoff_result
 from src.runtime.policy import looser_than
+from src.runtime.prompt import results_text
 from src.runtime.reporter import RunReporter
+from src.runtime.skills import READ_SKILL, not_found_text, read_text
 from src.runtime.tool_access import ToolAccessProvider
 from src.runtime.tool_pipeline import ExecuteDeps, NeedsAttention, StartedCall, ToolCallRequest, finished_event
+from src.runtime.tool_search import FIND_TOOLS
 from src.schemas.desktop import ToolCallAnswer, ToolCallIn, TurnToolsOut
-from src.services import approval_service, local_turn_service, run_service, tool_execution_service
+from src.services import (
+    approval_service,
+    local_turn_service,
+    run_service,
+    skill_service,
+    task_service,
+    tool_execution_service,
+)
 from src.services.mcp_server_service import McpRuntime
 from src.services.tool_execution_service import Recorded, RunRef
 
@@ -52,16 +65,22 @@ class ToolDeps:
     registry: ToolRegistry
     mcp: McpRuntime
     access: ToolAccessProvider
+    # Defer a new run's job, in the caller's transaction (a handed-off task's child run).
+    start_runs: Callable[[AsyncSession, list[Run]], Awaitable[None]]
 
 
 async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> TurnToolsOut:
     """The tools the turn's agent may use now, and what it's told about them."""
     async with deps.sessionmaker() as db:
         _, run = await local_turn_service.working_turn(db, desktop_id, turn_id)
-        tools = (await _toolset(deps, db, run)).tools()
-    return TurnToolsOut(
-        tools=[local_tools.tool_out(tool) for tool in tools], instructions=local_tools.instructions(tools)
-    )
+        tools = await _toolset(deps, db, run)
+        since = utcnow() - tool_search.MOST_USED_WINDOW
+        most_used = await tool_execution_service.most_used(
+            db, run.bot_id, since=since, limit=tool_search.MOST_USED, exclude_plugins=CORE_PLUGIN_IDS
+        )
+        skills = await skill_service.cards_of_bot(db, run.bot_id)
+        teammates, more = await run_service.teammates_of(db, org_id=run.org_id, bot_id=run.bot_id)
+    return local_tools.turn_tools(tools, most_used=most_used, skills=skills, teammates=teammates, more_teammates=more)
 
 
 async def call(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: ToolCallIn) -> ToolCallAnswer:
@@ -99,13 +118,25 @@ class _Asked:
     reporter: RunReporter
 
     async def next_step(self, body: ToolCallIn) -> ToolCallAnswer | _ToRun:
+        meant = local_tools.unwrapped(body.name, body.arguments)
+        if meant is None:
+            return _done(local_tools.USE_TOOL_NEEDS, failed=True)
+        name, arguments = meant
+        # Looking things up changes nothing and reads only what the bot has: no approval, no record.
+        if name == FIND_TOOLS:
+            tools = await _toolset(self.deps, self.db, self.run)
+            return _done(local_tools.find(tools, str(arguments.get("query", ""))))
+        if name == READ_SKILL:
+            return await self._read_skill(arguments)
         tool_call_id = local_turn_service.botdesk_call_id(body.call_id)
         recorded = await tool_execution_service.find(self.db, self.run.id, tool_call_id)
         if recorded is not None and recorded.execution.status == "waiting_approval":
             return ToolCallAnswer(status="pending", waiting_for="approval")
+        if recorded is not None and _handed_off(recorded.execution):
+            return await self._teammates_answer(recorded.execution)
         tools = await _toolset(self.deps, self.db, self.run)
         if recorded is None:
-            request = ToolCallRequest(id=tool_call_id, name=body.name, args=body.arguments)
+            request = ToolCallRequest(id=tool_call_id, name=name, args=arguments)
             recorded = await self._record(request, tools)
         match recorded.execution.status:
             case "waiting_approval":
@@ -116,6 +147,16 @@ class _Asked:
                 return await self._still_running(recorded.execution, tools)
             case _:
                 return self._how_it_ended(recorded, tools)
+
+    async def _read_skill(self, arguments: dict[str, Any]) -> ToolCallAnswer:
+        """One of the bot's skills (ADR 0025), as the graph's `read_skill` reads it."""
+        name = str(arguments.get("name", "")).strip()
+        file = str(arguments.get("file") or "").strip() or None
+        found = await skill_service.read(self.db, self.run.bot_id, name, file)
+        if found is None:
+            skills = await skill_service.cards_of_bot(self.db, self.run.bot_id)
+            return _done(not_found_text(name, file, [skill.name for skill in skills]), failed=True)
+        return _done(read_text(name, file, found.contents, found.other_files))
 
     async def _record(self, request: ToolCallRequest, tools: toolset.Toolset) -> Recorded:
         """Validate, classify, ask the policy, and save the decision, as the graph's `prepare_call` does."""
@@ -156,6 +197,8 @@ class _Asked:
                 await tool_execution_service.refuse_approved(self.db, call.id, error=refusal, trace=trace)
                 self._say_finished(call, "denied", refusal)
                 return _done(refusal, failed=True)
+        if call.tool_name == HANDOFF_TOOL:
+            return await self._hand_off(call)
         started = await tool_pipeline.start(self.db, self.reporter, call)
         if started is None:
             return ToolCallAnswer(status="pending", waiting_for="running")
@@ -169,6 +212,38 @@ class _Asked:
             connection_ids=tools.connection_ids,
         )
         return _ToRun(started, run_deps)
+
+    async def _hand_off(self, call: ToolExecution) -> ToolCallAnswer:
+        """`team.handoff` (ADR 0014): the task, its child run with its job, and the message with its card, in
+        this transaction. The run goes on waiting for the desktop, so the child may run in the same chat.
+        Every call gets a message of its own: the turn's reply is still being written, and is saved after."""
+        level, _ = await self._level()
+        outcome = await task_service.hand_off(
+            self.db,
+            parent_run_id=self.run.id,
+            tool_call_id=call.tool_call_id,
+            args=HandoffArgs.model_validate(call.args),
+            message_id=uuid.uuid5(self.turn.id, call.tool_call_id),
+            reply_text="",
+            exclude_execution_ids=await tool_execution_service.execution_ids(self.db, self.run.id),
+            level=level,
+            tainted=self.run.tainted,
+            settings=self.deps.settings,
+        )
+        if isinstance(outcome, task_service.Refused):
+            await tool_execution_service.settle(self.db, call.id, error=outcome.message)
+            return _done(tool_pipeline.failure(outcome.message).text, failed=True)
+        if outcome.created and outcome.child is not None:
+            await self.deps.start_runs(self.db, [outcome.child])
+        await tool_execution_service.settle(self.db, call.id, result=handoff_result(outcome.task))
+        return await self._teammates_answer(call)
+
+    async def _teammates_answer(self, call: ToolExecution) -> ToolCallAnswer:
+        """The task's result once its teammate finished, as another bot's output; until then the call waits."""
+        result = await task_service.result_of_call(self.db, self.run.id, call.tool_call_id)
+        if result is None:
+            return ToolCallAnswer(status="pending", waiting_for="teammate")
+        return _done(results_text([result]), failed=result["status"] != "done")
 
     async def _still_running(self, call: ToolExecution, tools: toolset.Toolset) -> ToolCallAnswer:
         """Another request runs it, until its time is up: then that request died (or its server did), and
@@ -201,6 +276,8 @@ class _Asked:
         return _done(tool_pipeline.failure(error).text if ran else error, failed=True)
 
     def _say_finished(self, call: ToolExecution, status: str, why: str | None = None) -> None:
+        if is_team_tool(call.tool_name):  # its handoff card is what people see
+            return
         event = finished_event(call.id, call.tool_name, error=why or call.error, status=status)
         self.reporter.add(self.db, "tool_finished", event)
 
@@ -222,11 +299,15 @@ class _Asked:
 
 async def _toolset(deps: ToolDeps, db: AsyncSession, run: Run) -> toolset.Toolset:
     """The run's tools now, less those a local turn can't use here."""
-    left_out = {TEAM_PLUGIN_ID}
+    tools = await toolset.load(db, deps.registry, run.id, deps.mcp)
     if deps.settings.worker_mode == "separate":
         # A bot's browser lives in the process that opened it, and one bot's calls may reach several.
-        left_out.add(BROWSER_PLUGIN_ID)
-    return (await toolset.load(db, deps.registry, run.id, deps.mcp)).without(left_out)
+        return tools.without({BROWSER_PLUGIN_ID})
+    return tools
+
+
+def _handed_off(call: ToolExecution) -> bool:
+    return call.tool_name == HANDOFF_TOOL and call.status == "succeeded"
 
 
 def _done(text: str, *, failed: bool = False) -> ToolCallAnswer:

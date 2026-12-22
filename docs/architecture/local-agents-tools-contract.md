@@ -1,0 +1,106 @@
+# Local agents tools contract (BotDesk's tools, context and plan in a local turn)
+
+Status: **being built** (2026-12-22). Reasons: [ADR 0036](../adr/0036-local-agents-use-botdesks-tools.md). Extends the [local agents contract](local-agents-contract.md): everything there still holds. JSON is camelCase, routes are under `/api/v1`, errors are `{"detail": "<sentence>"}`. When building changes something here, mark it *Built:* in this file.
+
+## The flow
+
+```
+turn T is working on Ali's PC (desktop token as before)
+  app  GET  /desktop/turns/T/tools ─────────────► the bot's tools + a paragraph about them
+  app  starts its local MCP server for T: http://127.0.0.1:<port>/mcp/<secret>
+  app  starts the agent with that server, for this session only
+  agent calls gmail__send_email ─► local MCP server
+       ─► POST /desktop/turns/T/tool-calls?wait=25 {callId, name, arguments}
+              server: tool pipeline → policy → ask → Approval (Ali sees it, phone too)
+              ◄─ {status: "pending", waitingFor: "approval"}      (the app asks again, same callId)
+       Ali approves → the next ask runs the tool, once ◄─ {status: "done", text, isError}
+  agent reads the answer and goes on
+```
+
+## API for the desktop app (desktop token)
+
+The rules of the turn routes hold: another desktop's turn is `404`, a turn that isn't `working` is `409`.
+
+### `GET /desktop/turns/{id}/tools`
+
+```jsonc
+{
+  "tools": [{
+    "name": "gmail__send_email",       // the name models already get; ^[A-Za-z0-9_-]{1,64}$
+    "title": "Send an email",
+    "description": "…",
+    "inputSchema": { "type": "object" }, // JSON Schema, as the model gets it
+    "readOnly": false                    // the tool's own risk class is `read`
+  }],
+  "instructions": "You also have BotDesk's tools…"  // added to the turn's instructions by the app; "" with no tools
+}
+```
+
+- The tools are the run's toolset now (`runtime.toolset.load`): bindings, connections, the requester's rules. Nothing is offered that the bot couldn't use with an API model.
+- Up to 40 tools go as they are. With more, the list holds the core tools, the most used, and two more: `find_tools {query}` (finds tools and returns their names, descriptions and input schemas) and `use_tool {name, arguments}` (calls one). They use `runtime.tool_search` like on-demand tools (ADR 0024).
+- `read_skill {name, file?}` is there when the bot has skills (ADR 0025).
+- `team__handoff` is there when the bot may hand off: see "Teammates".
+- Left out: `update_plan` (the agent has its own plan, see "Plan").
+
+### `POST /desktop/turns/{id}/tool-calls?wait=0..25`
+
+```jsonc
+// request
+{ "callId": "…",        // ≤ 120, unique in the turn; the same id is the same call
+  "name": "gmail__send_email",
+  "arguments": { } }    // ≤ 200 KB as JSON
+// answer
+{ "status": "done" | "pending",
+  "text": "…",          // what the agent reads, when done: exactly what a model would read
+  "isError": false,     // the call failed, was refused or was denied
+  "waitingFor": null }  // when pending: "approval" | "teammate" | "running"
+```
+
+- The call goes through `tool_pipeline.prepare` → `record` → `execute` with the run's effective level **now** and the run's taint **now**. The tool call id is `t` + a hash of `callId`, like `_call_id` does for questions.
+- **auto:** it runs in this request and the answer is `done`. The request may take as long as the tool's own time limit, whatever `wait` says.
+- **deny / wrong arguments / unknown tool:** `done` with `isError: true` and the pipeline's sentence.
+- **ask:** an Approval with `local_turn_id` set, and `pending` after `wait` seconds without a decision. The first ask after the decision runs the tool. The policy is checked again first (`recheck_after_approval`).
+- **Asked again while it runs** (the app lost the connection): `pending`, `waitingFor: "running"`. A call still `started` longer than its time limit answers `done` with `isError: true`: "It isn't known whether this was done. Check before you try again."
+- An answer with outside text marks the run tainted, before the answer goes out.
+- Events: `tool_started`, `tool_finished`, `approval_requested`, `approval_decided`, as for any bot. The reply keeps its tool lines.
+- These approvals are for BotDesk's own tools, so they behave like any bot's: the usual people may decide them, **Edit** and **Always allow** work, and `ApprovalOut.desktop` is still set. Only the agent's own questions (tool `local.*`) stay approve or deny. Deciding one never resumes the run: it wakes the waiting call.
+- When the turn ends, its open approvals expire, as before. A run that was stopped gets `409`.
+
+### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
+
+`204`. The agent stopped waiting: an approval nobody answered expires at once. A call that is running or done stays as it is. Safe to repeat.
+
+### Plan: a new turn event
+
+```jsonc
+{"type": "plan", "steps": [{"text": "Read the failing test", "status": "pending" | "in_progress" | "completed"}]}  // ≤ 30 steps, text ≤ 200
+```
+
+The whole plan each time. The server keeps it on the turn (`local_turns.plan`, JSON, nullable, a new migration), sends `plan_updated` like the `update_plan` tool does, and gives it to the run when the turn ends, so the reply keeps its checklist. A plan with no steps clears it. An old server answers `422` to an unknown event type: the app then stops sending plans to that server and sends the other events again.
+
+## The bot's context
+
+`LocalTurnOut.instructions` grows from the bot's instructions to what any bot is told, built from the same functions as `runtime/prompt.py`:
+
+1. Who it is and where it is: the bot's name, that people read its final message in a BotDesk chat, the person's name.
+2. Today's date, the time and the time zone.
+3. The bot's instructions.
+4. "Things you remember": the memories recalled for this message (the graph's `recall` has already run).
+5. The chat's summary when there is one, marked as background.
+6. The task line when a teammate handed it this work.
+
+It stays under 60000 characters. The bot's own instructions are never cut.
+
+## Teammates
+
+`team__handoff {bot, task, context?}` creates the task and its child run as ADR 0014 does. The tool call then stays `pending` (`waitingFor: "teammate"`) until the task ends, and answers `done` with the result, wrapped as another bot's output. The parent run stays `waiting_desktop`; the child may run in the same chat meanwhile. Withdrawing the call doesn't cancel the task. The hop and handoff limits hold.
+
+## Desktop app
+
+- **One local MCP server per turn** (today's `permission-mcp.ts`, grown): `tools/list` gives the turn's tools, `tools/call` relays and waits. Claude Code's `permission` tool stays. The secret path, the Host check, the Origin check and the 15 s keep-alive stay.
+- **Each adapter** adds the server to its agent for this session only, never by changing the member's config files, and never with a secret on a command line.
+- **No second question:** a call to BotDesk's own server is allowed at once by the adapter. BotDesk's server decides it.
+- **No second line:** the adapter doesn't send `step` events for BotDesk's own tools. The server records them.
+- **Waiting:** the app repeats a pending call with the same `callId` until it's done, the agent cancels it (`notifications/cancelled` or a dropped connection → withdraw), or the turn ends. The agent's MCP time limit is raised to the turn's `maxSeconds`.
+- **Old servers:** `404` on `/tools` means a server without this. The turn runs as before, without tools.
+- **Plans:** Claude Code's to-do tools, Codex's plan notification and ACP's `plan` update become `plan` events.

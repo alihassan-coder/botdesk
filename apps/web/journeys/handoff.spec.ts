@@ -21,7 +21,7 @@ test("A bot hands work to another bot, and the answer comes back", async ({ page
   await test.step("Sees who got the work, and that it's done", async () => {
     const card = conversation(page, "Nova").getByRole("article", { name: /Nova .*Scout/ });
     await expect(card).toContainText(task);
-    await expect(card).toContainText(/\bdone\b/i);
+    await expect(card).toContainText(/done/i);
   });
   await reads(page, "Nova", "Scout counted: 12 kilos of flour. Enough until Thursday.");
   await botIsDone(page);

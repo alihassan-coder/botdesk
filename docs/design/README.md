@@ -10,6 +10,8 @@ BotDesk's visual identity and UI design, decided here before it is built in `app
 4. **App shell and screens**, built on the tokens
 5. **Landing page** → [landing/plan.md](landing/plan.md) (done: built in `apps/web` at `/`, code in `src/features/site`)
 
+Also here: [proof-and-trust.md](proof-and-trust.md), the look of receipts, second opinions and what a bot has earned (ADR 0041).
+
 Each step is approved by the owner before the next one starts.
 
 ## Rules

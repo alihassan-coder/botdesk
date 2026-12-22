@@ -81,13 +81,21 @@ class RuleRefused(ValueError):
 
 
 @dataclass(frozen=True)
-class RuleRow:
+class Kind:
+    """One kind of action, as narrow as a rule can say it: a tool through one account, or a command
+    tool's commands that start with these words. A rule allows one; trust is earned one at a time
+    (`runtime.trust`)."""
+
+    tool_name: str
+    command_prefix: str | None  # the words, as `shlex.join` writes them; None for a whole tool
+    connection_id: uuid.UUID | None  # the account it acts through (None: the tool has none)
+
+
+@dataclass(frozen=True)
+class RuleRow(Kind):
     """A saved rule, as the pipeline needs it."""
 
     id: uuid.UUID
-    tool_name: str
-    command_prefix: str | None  # the words, as `shlex.join` writes them; None for a whole-tool rule
-    connection_id: uuid.UUID | None  # the account it was saved on (None: the tool had none)
 
 
 @dataclass(frozen=True)
@@ -144,7 +152,7 @@ def _command(tool: RegisteredTool, args: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _still_asks_when_tainted(tool: RegisteredTool) -> bool:
+def still_asks_when_tainted(tool: RegisteredTool) -> bool:
     tainted_risk = effective_risk(tool.spec.risk, egress=tool.spec.egress, tainted=True)
     return not may_allow(tool.spec.risk, tainted_risk, tainted=True)
 
@@ -154,9 +162,21 @@ def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
     if tool.spec.risk not in RULE_RISKS or tool.plugin_id == PLATFORM_PLUGIN_ID:
         return None
     if tool.name not in COMMAND_TOOLS:
-        return Offer(command_prefix=None, still_asks_when_tainted=_still_asks_when_tainted(tool))
-    command = _command(tool, args)
-    words = command_words(command) if command is not None else None
+        return Offer(command_prefix=None, still_asks_when_tainted=still_asks_when_tainted(tool))
+    kind = kind_of(tool.name, args, None)
+    if kind is None:
+        return None
+    return Offer(command_prefix=kind.command_prefix, still_asks_when_tainted=still_asks_when_tainted(tool))
+
+
+def kind_of(tool_name: str, args: Mapping[str, Any], connection_id: uuid.UUID | None) -> Kind | None:
+    """The kind of action a call is: its tool and account, and for a command tool its first words (up
+    to three, never a flag). None for a command no rule could name."""
+    command_arg = COMMAND_TOOLS.get(tool_name)
+    if command_arg is None:
+        return Kind(tool_name, None, connection_id)
+    command = args.get(command_arg)
+    words = command_words(command) if isinstance(command, str) else None
     suggested: list[str] = []
     for word in (words or ())[:SUGGESTED_WORDS]:
         if word.startswith("-"):
@@ -164,7 +184,7 @@ def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
         suggested.append(word)
     if not suggested or prefix_problem(tuple(suggested)) is not None:
         return None
-    return Offer(command_prefix=shlex.join(suggested), still_asks_when_tainted=_still_asks_when_tainted(tool))
+    return Kind(tool_name, shlex.join(suggested), connection_id)
 
 
 def saved_prefix(tool: RegisteredTool, args: Mapping[str, Any], command_prefix: str | None) -> str | None:
@@ -208,7 +228,18 @@ def starts_with(command: Any, prefix: str) -> bool:
     return words[: len(wanted)] == wanted
 
 
-def covers(rule: RuleRow, tool_name: str, args: Mapping[str, Any], connection_id: uuid.UUID | None) -> bool:
+def example_args(kind: Kind) -> dict[str, Any]:
+    """Arguments the kind covers and no narrower than it: a command that is just its words."""
+    command_arg = COMMAND_TOOLS.get(kind.tool_name)
+    return {command_arg: kind.command_prefix} if command_arg else {}
+
+
+def includes(kind: Kind, other: Kind) -> bool:
+    """Whether everything `other` names is named by `kind` too: `npm` includes `npm test`."""
+    return covers(kind, other.tool_name, example_args(other), other.connection_id)
+
+
+def covers(rule: Kind, tool_name: str, args: Mapping[str, Any], connection_id: uuid.UUID | None) -> bool:
     """Whether the rule names this call: its tool, its account, and (for a command tool) the
     words its command starts with, whole words only."""
     if rule.tool_name != tool_name or rule.connection_id != connection_id:

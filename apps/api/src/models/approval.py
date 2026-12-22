@@ -53,6 +53,8 @@ class Approval(IdMixin, CreatedAtMixin, Base):
     status: Mapped[str] = mapped_column(String(10), default="pending")
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None]
+    # What the person who denied it said was wrong, if they did. The bot is told, and the next card says it.
+    note: Mapped[str | None] = mapped_column(Text)
     # Nobody answered in time = no (approvals fail closed). Checked when someone decides.
     expires_at: Mapped[datetime]
     # When the reminder email went (`approval_reminder_hours` after it was asked): one per approval.

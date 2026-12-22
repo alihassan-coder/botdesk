@@ -16,6 +16,7 @@ from src.models.mcp_server import McpServer
 from src.models.memory_key import MemoryKey
 from src.models.oauth_flow import OAuthFlow
 from src.models.organization import Membership, Organization
+from src.models.promotion import Promotion
 from src.models.provider_credential import ProviderCredential
 from src.models.routine import Routine, RoutineRun
 from src.models.run import Run, RunEvent, ToolExecution
@@ -50,6 +51,7 @@ __all__ = [
     "OAuthFlow",
     "Organization",
     "PasswordResetToken",
+    "Promotion",
     "ProviderCredential",
     "Routine",
     "RoutineRun",

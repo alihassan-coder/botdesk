@@ -1,4 +1,4 @@
-"""The default model (ADR 0042): what a bot without a model of its own uses, for whoever asks it.
+"""The default model (ADR 0046): what a bot without a model of its own uses, for whoever asks it.
 
 Decided each time a run starts, so a key added or removed today counts today:
 

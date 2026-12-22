@@ -323,7 +323,7 @@ A **routine** (`routines`, migration `e1c4d7a92b30`) is a saved task a bot repea
 | `GET /api/v1/orgs` | Your organizations |
 | `POST /api/v1/orgs` | `{name, slug?}`: create another organization; you're its owner (201). Without `slug` one is made from the name (`acme`, `acme-2`…, at most 56 characters before the number); a chosen `slug` that's taken is 409 "That address is taken. Try another."; a blank name 400. It starts empty: no bots, no keys, no ceiling, the default level `ask-before-acting`. At most 5 an hour per person (429 "You've created a lot of organizations just now. Try again in 1 hour.", with `Retry-After`) |
 | `GET /api/v1/orgs/{id}` | One organization, with `defaultSecurityLevel` and `maxSecurityLevel` (the ceiling) |
-| `PATCH /api/v1/orgs/{id}` | Rename / change address / set the monthly budget `monthlyBudgetUsd` (null or 0 = no limit) / set `defaultSecurityLevel` / set `maxSecurityLevel` (owner or admin; members 403). See [The security ceiling](#the-security-ceiling) |
+| `PATCH /api/v1/orgs/{id}` | Rename / change address / set the monthly budget `monthlyBudgetUsd` (null or 0 = no limit) / set `defaultSecurityLevel` / set `maxSecurityLevel` / set `defaultModelId` ([The default model](#the-default-model)) (owner or admin; members 403). See [The security ceiling](#the-security-ceiling) |
 | `GET /api/v1/orgs/{id}/members` | People and their roles |
 | `PATCH /api/v1/orgs/{id}/members/{userId}` | Change a role (owners and admins; only owners touch owners) |
 | `DELETE /api/v1/orgs/{id}/members/{userId}` | Remove someone, or leave (your own id). There's always one owner |
@@ -500,7 +500,7 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
 
 ### The default model
 
-[ADR 0042](../adr/0042-the-default-model.md). A bot with an empty `modelId` uses the default model, decided when each run starts, for the person who asked (`services/default_model.py`): the organization's choice if they can use it, else `DEFAULT_MODEL_ID`, else the best model of a provider the organization has a key for (Anthropic, OpenAI, Gemini, OpenRouter, Groq, custom), else of one they have their own key for, else their own local agent. With none of these: the bot's backup model, or the run fails with `no_model`.
+[ADR 0046](../adr/0046-the-default-model.md). A bot with an empty `modelId` uses the default model, decided when each run starts, for the person who asked (`services/default_model.py`): the organization's choice if they can use it, else `DEFAULT_MODEL_ID`, else the best model of a provider the organization has a key for (Anthropic, OpenAI, Gemini, OpenRouter, Groq, custom), else of one they have their own key for, else their own local agent. With none of these: the bot's backup model, or the run fails with `no_model`.
 
 - **Choosing it:** `PATCH /orgs/{id}` `{defaultModelId}` (owners and admins; null lets BotDesk pick; leaving it out keeps it). Its provider must be connected for everyone: a key only you have is 400. Column `organizations.default_model_id`, migration `b4d7f0a92c31`.
 - **Seeing it:** `GET /orgs/{id}/models` has `"default": {"id": "gemini:gemini-helium", "name": "Gemini Helium", "source": "picked"}`, for whoever asks. `source` is `organization` (chosen), `picked` or `your_plan` (your own local agent, since there's no key); null = nothing to use.

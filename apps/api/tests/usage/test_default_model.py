@@ -1,4 +1,4 @@
-"""The default model (ADR 0042): what a bot without a model of its own uses. First the rule on its own,
+"""The default model (ADR 0046): what a bot without a model of its own uses. First the rule on its own,
 then through the API and in real runs with nothing set up but what each test says."""
 
 import logging
@@ -219,6 +219,22 @@ async def test_without_a_key_a_run_goes_to_the_askers_own_plan(world: World) -> 
     await _sign_in(world.client, "sara@acme.dev")
     assert await world.default() is None
     assert (await world.ask()).error_code == "no_model"
+
+
+async def test_a_local_agent_as_the_organizations_default_leaves_the_key_to_those_without_it(world: World) -> None:
+    await ready_desktop(world.client)
+    await world.connect_groq()
+    default = await world.default()
+    assert default and default["id"] == "groq:openai/gpt-oss-120b"  # a plan is never used by itself beside a key
+
+    chosen = await world.client.patch(world.org, json={"defaultModelId": "desktop:claude-code/default"})
+    assert chosen.status_code == 200, chosen.text
+    default = await world.default()
+    assert default == {"id": "desktop:claude-code/default", "name": "Claude Code", "source": "organization"}
+
+    await _sign_in(world.client, "sara@acme.dev")
+    default = await world.default()
+    assert default and default["id"] == "groq:openai/gpt-oss-120b"
 
 
 async def test_an_agent_that_bills_an_api_key_isnt_spent_without_being_chosen(world: World) -> None:

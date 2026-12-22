@@ -898,7 +898,7 @@ const orgActions = {
   },
 
   /**
-   * The model of bots without one of their own (ADR 0042); null lets BotDesk pick. Owners and admins;
+   * The model of bots without one of their own (ADR 0046); null lets BotDesk pick. Owners and admins;
    * the API refuses members. What it means today is read again.
    */
   async setDefaultModel(modelId: string | null): Promise<ActionResult> {

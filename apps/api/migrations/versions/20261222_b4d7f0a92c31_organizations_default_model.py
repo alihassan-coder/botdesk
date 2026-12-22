@@ -1,4 +1,4 @@
-"""`organizations.default_model_id` (ADR 0042): the model its bots use when they have none of their own.
+"""`organizations.default_model_id` (ADR 0046): the model its bots use when they have none of their own.
 Null: BotDesk picks one from the providers that are connected. Safe while the old version runs: it
 doesn't know the column, and it's nullable.
 

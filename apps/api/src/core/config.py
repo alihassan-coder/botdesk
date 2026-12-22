@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # the tests wipe it. Empty = those tests are skipped.
     test_database_url: str = ""
 
-    # Bots (ADR 0042). The model for bots that name none, in organizations that chose none either
+    # Bots (ADR 0046). The model for bots that name none, in organizations that chose none either
     # ("provider:model"), used where its provider is connected. Empty = BotDesk picks the best model
     # of what each organization has connected.
     default_model_id: str = ""

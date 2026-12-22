@@ -1,4 +1,4 @@
-# 0042: Every bot has a model that works for whoever asks
+# 0046: Every bot has a model that works for whoever asks
 
 - Status: accepted (the "models" part of the next-generation build, 2026-12-22)
 - Date: 2026-12-22

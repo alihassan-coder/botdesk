@@ -70,7 +70,7 @@ class ProviderProblem(ApiModel):
 
 
 class DefaultModelOut(ApiModel):
-    """What a bot without a model of its own uses today, when you ask it (ADR 0042)."""
+    """What a bot without a model of its own uses today, when you ask it (ADR 0046)."""
 
     id: str
     name: str

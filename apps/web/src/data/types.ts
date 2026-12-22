@@ -55,7 +55,7 @@ export interface Org {
   historySummaries: boolean;
   /** Messages older than this many days are deleted every night (ADR 0019); null keeps them forever. */
   historyRetentionDays: HistoryRetentionDays | null;
-  /** The model of bots that have none of their own (ADR 0042); null lets BotDesk pick from what's connected. */
+  /** The model of bots that have none of their own (ADR 0046); null lets BotDesk pick from what's connected. */
   defaultModelId: ID | null;
 }
 
@@ -686,7 +686,7 @@ export interface Model {
 }
 
 /**
- * What a bot without a model of its own uses today, when you ask it (ADR 0042). `source`: chosen for
+ * What a bot without a model of its own uses today, when you ask it (ADR 0046). `source`: chosen for
  * the organization, picked by BotDesk from what's connected, or your own AI tool because there's no key.
  */
 export interface DefaultModel {

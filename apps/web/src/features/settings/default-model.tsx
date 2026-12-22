@@ -9,7 +9,7 @@ import { ModelPicker } from "@/features/bots/model-picker";
 const PICKER_ID = "default-model";
 
 /**
- * Settings → Models & keys: the model of every bot that has none of its own (ADR 0042). Owners and
+ * Settings → Models & keys: the model of every bot that has none of its own (ADR 0046). Owners and
  * admins choose it, or let BotDesk pick from what's connected; members see which it is today.
  */
 export function DefaultModelSetting({ canManage }: { canManage: boolean }) {

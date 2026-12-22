@@ -21,7 +21,7 @@ test("Someone makes a routine and runs it now", async ({ page, ai }) => {
   await test.step("Finds the answer in the chat with Nova", async () => {
     await openSidebar(page);
     await page.getByRole("link", { name: /^Nova/ }).click();
-    await reads(page, "Nova", "Routine: Morning numbers");
+    await reads(page, "Nova", /^Routine: Morning numbers$/);
     await reads(page, "Nova", "Yesterday: 212 loaves, 1,480 euros.");
   });
   await test.step("The routine says its last run worked", async () => {

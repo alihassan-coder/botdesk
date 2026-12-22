@@ -291,9 +291,12 @@ jobs:
         env:
           JOURNEYS_DATABASE_URL: postgresql://botdesk:botdesk@localhost:5432/botdesk
 
-      - name: What each part printed last
+      - name: What each part printed last (without the requests that worked)
         if: failure()
-        run: tail -n 80 apps/web/test-results-journeys/logs/*.log
+        run: |
+          for log in apps/web/test-results-journeys/logs/*.log; do
+            echo "== $log"; grep -vE '" 20[0-9] ?|ended with status: Success|Starting job|Periodic job' "$log" | tail -n 120 || true
+          done
 
       # Open a trace.zip on https://trace.playwright.dev to go through the journey click by click.
       - name: Keep the traces, screenshots and logs

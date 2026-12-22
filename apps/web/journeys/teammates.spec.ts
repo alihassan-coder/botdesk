@@ -11,6 +11,7 @@ test("A friend is invited and joins: they share the group, and private chats sta
   await ai.willAnswer(
     { hears: "surprise party", then: { say: "My lips are sealed." } },
     { hears: "opening hours", then: { say: "We open at seven, every day but Monday." } },
+    { hears: "Thanks", then: { say: "You're welcome." } },
   );
 
   await signUp(page, newPerson("Maya"));

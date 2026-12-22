@@ -7,7 +7,6 @@ import { AiAccount } from "./steps/ai";
  */
 export const test = base.extend<{ ai: AiAccount; friendsPage: Page }>({
   // Playwright wants the first argument destructured, even with nothing taken from it.
-  // eslint-disable-next-line no-empty-pattern
   ai: async ({}, provide) => {
     await provide(await AiAccount.open());
   },

@@ -194,15 +194,17 @@ class _Read:
     @classmethod
     def of(cls, records: Sequence[ToolRecord], given: str) -> "_Read":
         read = cls(known={_address(url) for url in _urls(given)}, everything=[given])
-        wrote = {_address(url) for r in records if r.risk != "read" for text in _strings(r.args) for url in _urls(text)}
+        wrote: set[str] = set()  # by the bot so far: seeing its own words again is no source
         for record in records:
             answer = list(_strings(record.result))
             read.everything += [*answer, *(_strings(record.args) if record.risk != "read" else ())]
-            addresses = {_address(url) for text in answer for url in _urls(text)}
+            addresses = {_address(url) for text in answer for url in _urls(text)} - wrote
+            if record.risk != "read":
+                wrote |= {_address(url) for text in _strings(record.args) for url in _urls(text)}
             if record.risk != "read" and record.tool not in _SHOWS_A_PAGE:
                 continue
             if not record.outside:  # its files, its team: someone may have put it there, or the bot itself
-                read.known |= addresses - wrote
+                read.known |= addresses
                 continue
             read.returned |= addresses
             went_to = _own_addresses(record.args) | _own_addresses(record.result)

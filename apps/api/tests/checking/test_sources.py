@@ -92,6 +92,14 @@ def test_a_link_the_bot_wrote_in_an_email_isnt_a_page_it_opened() -> None:
     assert states(check_sources("I sent them https://made-up.dev/x", [sent])) == ["not_seen"]
 
 
+def test_an_email_the_bot_sent_and_reads_back_makes_its_link_no_source() -> None:
+    sent = ToolRecord("gmail.send", "external-send", {"body": "See https://made-up.dev/x"}, {"sent": True})
+    read = ToolRecord("gmail.read_thread", "read", {"id": "1"}, {"body": "See https://made-up.dev/x"}, outside=True)
+    assert states(check_sources("See https://made-up.dev/x", [sent, read])) == ["not_seen"]
+    # What it had found before it wrote about it stays found.
+    assert states(check_sources("See https://made-up.dev/x", [read, sent, read])) == ["returned"]
+
+
 def test_a_link_the_bot_saved_itself_isnt_a_source_when_it_reads_the_file_back() -> None:
     text = "Source: https://made-up.dev/x"
     assert states(check_sources("See https://made-up.dev/x", [saved(text), read_file(text)])) == ["not_seen"]

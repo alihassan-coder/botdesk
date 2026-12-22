@@ -241,14 +241,14 @@ def _reported(raw: AIMessage | None) -> Tokens | None:
 def _finding(problem: Problem, actions: Sequence[Action]) -> Finding:
     about = actions[problem.action - 1].execution_id if 0 < problem.action <= len(actions) else None
     return Finding(
-        title=one_line(problem.title, 60).rstrip(".") or "The answer",
-        problem=mid_sentence(one_line(problem.problem, 240)),
-        evidence=one_line(problem.evidence, 300),
+        title=_short(problem.title, 60).rstrip(".") or "The answer",
+        problem=mid_sentence(_short(problem.problem, 240)),
+        evidence=_short(problem.evidence, 300),
         action_id=about,
     )
 
 
-def one_line(text: str, limit: int) -> str:
+def _short(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -276,16 +276,18 @@ def _holds(problem: Problem, shown: str) -> bool:
 
 
 def check_prompt(work: Work) -> list[BaseMessage]:
-    request = cut(work.request, REQUEST_CHARS)
+    request = _cut(work.request, REQUEST_CHARS)
     if work.earlier:
-        request = f"Earlier in this chat:\n{cut(work.earlier, EARLIER_CHARS, keep_end=True)}\n\nThe request:\n{request}"
+        request = (
+            f"Earlier in this chat:\n{_cut(work.earlier, EARLIER_CHARS, keep_end=True)}\n\nThe request:\n{request}"
+        )
     parts = [
-        tagged("request", request),
-        tagged("instructions", cut(work.instructions, INSTRUCTIONS_CHARS)) if work.instructions.strip() else "",
-        tagged("record", _record(work.actions)),
-        tagged("sources", sources_text(work.sources)),
-        tagged("found_before", _before(work.found_before)) if work.found_before else "",
-        tagged("answer", cut(work.answer, ANSWER_CHARS)),
+        _tagged("request", request),
+        _tagged("instructions", _cut(work.instructions, INSTRUCTIONS_CHARS)) if work.instructions.strip() else "",
+        _tagged("record", _record(work.actions)),
+        _tagged("sources", sources_text(work.sources)),
+        _tagged("found_before", _before(work.found_before)) if work.found_before else "",
+        _tagged("answer", _cut(work.answer, ANSWER_CHARS)),
     ]
     task = f"Today is {work.today}. Check the answer."
     if work.found_before:
@@ -299,11 +301,11 @@ def check_prompt(work: Work) -> list[BaseMessage]:
     ]
 
 
-def tagged(tag: str, text: str) -> str:
+def _tagged(tag: str, text: str) -> str:
     return f"<{tag}>\n{_closed(text)}\n</{tag}>"
 
 
-_TAG = re.compile(r"<(?=\s*/?\s*(?:request|instructions|record|sources|answer|found_before|action)\b)", re.IGNORECASE)
+_TAG = re.compile(r"<(?=\s*/?\s*(?:request|instructions|record|sources|answer|found_before|outside)\b)", re.IGNORECASE)
 
 
 def _closed(text: str) -> str:
@@ -311,7 +313,7 @@ def _closed(text: str) -> str:
     return _TAG.sub("&lt;", text)
 
 
-def cut(text: str, limit: int, *, keep_end: bool = False) -> str:
+def _cut(text: str, limit: int, *, keep_end: bool = False) -> str:
     text = text.strip()
     if len(text) <= limit:
         return text
@@ -335,11 +337,11 @@ def _action_text(number: int, action: Action, *, brief: bool) -> str:
     head = f"{number}. {action.label} ({action.tool}, {how})"
     if brief:
         return f"{head} [details cut]"
-    lines = [head, f"   With: {cut(_readable(action.args), ARGS_CHARS)}"]
+    lines = [head, f"   With: {_cut(_readable(action.args), ARGS_CHARS)}"]
     if action.error:
-        lines.append(f"   Error: {cut(action.error, 500)}")
+        lines.append(f"   Error: {_cut(action.error, 500)}")
     if action.result:
-        said = cut(_readable(action.result), RESULT_CHARS)
+        said = _cut(_readable(action.result), RESULT_CHARS)
         lines.append(f"   Outside text it read: <<<{said}>>>" if action.outside_text else f"   Answer: {said}")
     lines.append(f"   BotDesk looked it up: {looked_up(action)}")
     return "\n".join(lines)

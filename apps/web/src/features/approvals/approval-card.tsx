@@ -13,7 +13,6 @@ import { AlwaysAllow } from "./always-allow";
 import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
 import { ApprovalEditor } from "./approval-editor";
 import { RISK } from "./risk";
-import { SecondOpinion } from "./second-opinion";
 
 /**
  * A bot paused on a risky action. You see exactly what it wants to do and why it asked, then
@@ -124,7 +123,6 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
-          <SecondOpinion opinion={approval.secondOpinion} />
           {alwaysAllow && (
             <AlwaysAllow
               offer={alwaysAllow}

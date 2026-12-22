@@ -389,8 +389,6 @@ export interface Approval {
    * approved or denied, never edited or always allowed.
    */
   desktop?: ApprovalDesktop;
-  /** Another AI held the action against what was asked, and something looks wrong (ADR 0041). It only warns. */
-  secondOpinion?: { sentence: string; checker: string };
 }
 
 /** The desktop and local agent behind an approval: "On Ali's PC · Claude Code". */

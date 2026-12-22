@@ -312,8 +312,6 @@ export interface ApiApproval {
   alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
-  /** Only when another AI finds the action doesn't fit the request (ADR 0041). Older APIs leave it out. */
-  secondOpinion?: { sentence: string; checker: string } | null;
 }
 
 export type ApiDecision = {
@@ -360,8 +358,6 @@ export type ApiRunEvent = {
       data: { toolExecutionId: string; tool: string; status: "succeeded" | "failed" | "denied" | "unknown"; result: unknown; error: string | null };
     }
   | { kind: "approval_requested"; data: { approval: ApiApproval } }
-  /** A second opinion came in and something looks wrong: the same approval, with its `secondOpinion`. */
-  | { kind: "approval_opinion"; data: { approval: ApiApproval } }
   | { kind: "approval_decided"; data: { approval: ApiApproval } }
   /** `after` is missing on older events: read it as "approval". "attention": a person said whether a half-run call was done. */
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }

@@ -37,13 +37,6 @@ class ApprovalDesktop(ApiModel):
     agent_name: str
 
 
-class SecondOpinion(ApiModel):
-    """Another AI held the action against what was asked, and something looks wrong (ADR 0041 §2)."""
-
-    sentence: str  # "you asked for Thursday, but the email says Friday"
-    checker: str  # "GPT"
-
-
 class ApprovalOut(ApiModel):
     """A paused tool call. `args` is what the bot asked for; `finalArgs` what was approved
     (different when someone edited them). `argsSchema` is the tool's JSON Schema, for an edit form.
@@ -71,7 +64,6 @@ class ApprovalOut(ApiModel):
     decided_by: Decider | None
     always_allow: AlwaysAllowOffer | None = None
     desktop: ApprovalDesktop | None = None  # set for a local agent's question
-    second_opinion: SecondOpinion | None = None  # set only when something looks wrong
 
 
 class RememberIn(ApiModel):

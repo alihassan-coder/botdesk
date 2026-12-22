@@ -9,14 +9,16 @@ import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/co
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { actions, useBots, useCurrentUser } from "@/data/store";
-import type { ConnectionOwner, ServerConnector } from "@/data/types";
+import { actions, useBots, useCurrentUser, type ActionResult } from "@/data/store";
+import type { AccountConnection, ConnectionOwner, ServerConnector } from "@/data/types";
 import { accessLabel } from "@/lib/connections";
+import { BotAccess } from "./bot-access";
 
 /**
  * Connect an account on the API: whose it is (you, a bot, the organization), then sign in with
  * the provider (OAuth, the whole tab goes there) or paste an API key. After signing in the tab
- * comes back to `returnTo`, by default the page the dialog was opened on.
+ * comes back to `returnTo`, by default the page the dialog was opened on. A key is connected at once, so
+ * the dialog asks which bots may use it (after a sign-in, the callback page does).
  */
 export function AccountConnectDialog({ connector, onClose, returnTo }: { connector: ServerConnector | null; onClose: () => void; returnTo?: string }) {
   return (
@@ -36,21 +38,38 @@ function ConnectForm({ connector: c, onClose, returnTo }: { connector: ServerCon
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [connected, setConnected] = useState<AccountConnection | null>(null);
   const isKey = c.authType === "api_key";
 
   async function submit() {
     const owner: ConnectionOwner = ownerKind === "bot" ? { kind: "bot", botId } : { kind: ownerKind };
     setBusy(true);
     setError("");
-    const result = isKey
+    const result: ActionResult & { account?: AccountConnection } = isKey
       ? await actions.connectApiKey(c.id, owner, label.trim(), apiKey.trim())
       : await actions.startOAuth(c.id, owner, c.accessLevels.length > 0 ? access : undefined, returnTo);
-    setBusy(false); // after OAuth the tab is leaving; nothing else to do
-    if (!result.ok) return setError(result.error);
-    if (isKey) {
+    if (result.ok && isKey) {
       toast.success(`${c.name} connected`);
-      onClose();
+      if (result.account && bots.length > 0) {
+        await actions.loadToolsOfBots();
+        return setConnected(result.account);
+      }
+      return onClose();
     }
+    setBusy(false); // after OAuth the tab is leaving; nothing else to do
+    if (!result.ok) setError(result.error);
+  }
+
+  if (connected) {
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>{c.name} is connected</DialogTitle>
+          <DialogDescription>{connected.accountLabel}</DialogDescription>
+        </DialogHeader>
+        <BotAccess account={connected} appName={c.name} onDone={onClose} />
+      </>
+    );
   }
 
   return (

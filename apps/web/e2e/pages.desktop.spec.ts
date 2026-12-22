@@ -69,6 +69,7 @@ test("routines can be switched off", async ({ page }) => {
 
 test("connecting a custom MCP server", async ({ page }) => {
   await page.goto("/apps");
+  await page.getByRole("button", { name: /^More apps/ }).click();
   await page.getByRole("button", { name: "Connect Custom MCP server" }).click();
   await page.getByLabel("Server URL").fill("https://mcp.acme.dev/sse");
   await page.getByRole("button", { name: "Connect", exact: true }).click();

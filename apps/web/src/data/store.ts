@@ -3870,13 +3870,13 @@ export const actions = {
   },
 
   /** Connect an account with an API key. The key is sent once and never kept here. */
-  async connectApiKey(connectorId: string, owner: ConnectionOwner, accountLabel: string, apiKey: string): Promise<ActionResult> {
+  async connectApiKey(connectorId: string, owner: ConnectionOwner, accountLabel: string, apiKey: string): Promise<ActionResult & { account?: AccountConnection }> {
     if (isDemoMode()) return { ok: false, error: "Connecting with a key works once botdesk is connected to its API." };
     const orgId = state.org.id;
     try {
       const saved = toAccountConnection(await connectionApi.connectApiKey(orgId, { connectorId, ...ownerFields(owner), accountLabel, apiKey }));
       set((st) => (st.org.id !== orgId ? st : { ...st, accounts: { ...st.accounts, items: [...st.accounts.items.filter((c) => c.id !== saved.id), saved] } }));
-      return { ok: true };
+      return { ok: true, account: saved };
     } catch (error) {
       return failure(error);
     }
@@ -4010,6 +4010,17 @@ export const actions = {
     if (state.org.id !== orgId) return;
     setBotTools(botId, tools ? { status: "ready", plugins: tools.plugins } : { status: "error", plugins: state.botTools[botId]?.plugins ?? [] });
     if (accounts) set((st) => ({ ...st, accounts: { status: "ready", items: accounts.map(toAccountConnection) } }));
+  },
+
+  /** Every bot's Tools at once, to ask which of them may use an app. One that doesn't load is left out. */
+  async loadToolsOfBots(): Promise<void> {
+    const botIds = state.bots.map((b) => b.id);
+    if (isDemoMode()) return void (await Promise.all(botIds.map((id) => actions.loadBotTools(id))));
+    const orgId = state.org.id;
+    const loaded = await Promise.all(botIds.map((id) => connectionApi.botTools(orgId, id).catch(() => null)));
+    if (state.org.id !== orgId) return;
+    const tools = Object.fromEntries(loaded.flatMap((t, i) => (t ? [[botIds[i], { status: "ready" as const, plugins: t.plugins }]] : [])));
+    set((st) => ({ ...st, botTools: { ...st.botTools, ...tools } }));
   },
 
   /** Turn plugins on or off for a bot, or change the account one works through. */
@@ -4727,6 +4738,8 @@ function guessedCallbackUrl(): string {
 /** Accounts connected to connectors that you may see (yours, the bots', the organization's). */
 export const useAccountConnections = () => useStore(useCallback((s: State) => s.accounts, []));
 /** A bot's Tools tab, as last loaded with `actions.loadBotTools`; undefined until then. */
+/** Every bot's Tools that are loaded, by bot id. */
+export const useAllBotTools = () => useStore(useCallback((s: State) => s.botTools, []));
 export const useBotTools = (botId: string) => useStore(useCallback((s: State) => s.botTools[botId], [botId]));
 
 /** Every approval, waiting ones first, then newest first. */

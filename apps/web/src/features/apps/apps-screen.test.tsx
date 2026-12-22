@@ -7,14 +7,20 @@ import { renderUI } from "@/test/render";
 import { apiMe, apiOrg, apiScout, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { AppsScreen } from "./apps-screen";
 
+/** The apps that take more setting up are closed until asked for. */
+async function openMore(user: ReturnType<typeof renderUI>["user"]) {
+  await user.click(await screen.findByRole("button", { name: /^More apps/ }));
+}
 
 describe("Connect apps in the demo", () => {
-  it("shows the demo's connections and lets you connect Gmail", () => {
-    renderUI(<AppsScreen />);
+  it("shows the demo's connections and lets you connect Gmail, with the rest behind More apps", async () => {
+    const { user } = renderUI(<AppsScreen />);
     expect(screen.getByRole("heading", { name: "Connected" })).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "MCP servers" })).getByText(/Connect botdesk to its API to add MCP servers/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeEnabled();
     expect(screen.queryByRole("region", { name: "Your connections" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Official MCP servers" })).not.toBeInTheDocument();
+    await openMore(user);
+    expect(screen.getByRole("region", { name: "Official MCP servers" })).toBeInTheDocument();
   });
 });
 
@@ -46,20 +52,24 @@ describe("Connect apps on the API", () => {
     api.routes["GET /api/v1/orgs/o1/connections"] = { status: 200, body: connections };
   }
 
-  it("lists the server's connectors with their state, and each tool's risk", async () => {
+  it("shows what works first, then what's built in, and the rest under More apps with each tool's risk", async () => {
     serve([notes, demo, gmail], [zaraGmail]);
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    const apps = await screen.findByRole("region", { name: "Apps" });
-    expect(within(within(apps).getByRole("article", { name: "Notes" })).getByText("Built in")).toBeInTheDocument();
-    expect(within(within(apps).getByRole("article", { name: "Gmail" })).getByText("Connected")).toBeInTheDocument();
-    const demoCard = within(apps).getByRole("article", { name: "Demo" });
+    const works = await screen.findByRole("region", { name: "Works right away" });
+    expect(within(within(works).getByRole("article", { name: "Gmail" })).getByText("Connected")).toBeInTheDocument();
+    expect(within(works).queryByRole("article", { name: "Demo" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Built in" })).getByText("Notes")).toBeInTheDocument();
+    await openMore(user);
+    const demoCard = screen.getByRole("article", { name: "Demo" });
     await user.click(within(demoCard).getByRole("button", { name: /What bots can do \(2\)/ }));
     expect(within(demoCard).getByText("Sends outside your org")).toBeInTheDocument();
     // No placeholders for apps the server has no plugin for: the official MCP servers stand in.
     expect(screen.queryByRole("region", { name: "Coming soon" })).not.toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Official MCP servers" })).getByRole("article", { name: "Slack MCP server" })).toBeInTheDocument();
+    // Gmail is built in here, so the official one isn't offered as a second Gmail.
+    expect(screen.queryByRole("article", { name: "Gmail MCP server" })).not.toBeInTheDocument();
   });
 
   it("Connect signs in with the provider: owner and access level go to the API, then the tab leaves for its page", async () => {
@@ -104,7 +114,8 @@ describe("Connect apps on the API", () => {
   it("says when an app isn't set up on this server, with Connect off and a link to the guide", async () => {
     serve([{ ...gmail, setup: "not-configured" }]);
     await signInOnApi();
-    renderUI(<AppsScreen />);
+    const { user } = renderUI(<AppsScreen />);
+    await openMore(user);
 
     const card = await screen.findByRole("article", { name: "Gmail" });
     expect(within(card).getByText("Not set up")).toBeInTheDocument();
@@ -118,14 +129,22 @@ describe("Connect apps on the API", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(await screen.findByRole("button", { name: "Connect Demo" }));
+    await openMore(user);
+    await user.click(screen.getByRole("button", { name: "Connect Demo" }));
     expect(screen.getByText(/public echo service/)).toBeInTheDocument();
     await user.type(screen.getByLabelText("Account name"), "Try");
     await user.type(screen.getByLabelText("API key"), "made-up-key");
     await user.click(screen.getByRole("button", { name: "Connect" }));
 
-    expect(await screen.findByText("Try", { exact: false, selector: "span" })).toBeInTheDocument();
-    expect(api.sent.at(-1)).toEqual({ key: "POST /api/v1/orgs/o1/connections", body: { connectorId: "demo", ownerKind: "member", accountLabel: "Try", apiKey: "made-up-key" } });
+    expect(await screen.findByText("Which bots may use Demo?")).toBeInTheDocument();
+    expect(api.sent.find((r) => r.key === "POST /api/v1/orgs/o1/connections")?.body).toEqual({ connectorId: "demo", ownerKind: "member", accountLabel: "Try", apiKey: "made-up-key" });
+
+    // Asked right there, not in some bot's settings. Your only bot is ticked already.
+    api.routes["PUT /api/v1/orgs/o1/bots/b1/tools"] = { status: 200, body: { plugins: [] } };
+    expect(screen.getByRole("checkbox", { name: /Scout/ })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Let 1 bot use it" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.sent.find((r) => r.key === "PUT /api/v1/orgs/o1/bots/b1/tools")?.body).toEqual({ plugins: [{ pluginId: "demo", enabled: true, connectionId: "c2" }] });
   });
 
   it("connects an account as a bot's own, picked from the bots", async () => {
@@ -135,7 +154,8 @@ describe("Connect apps on the API", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(await screen.findByRole("button", { name: "Connect Demo" }));
+    await openMore(user);
+    await user.click(screen.getByRole("button", { name: "Connect Demo" }));
     await user.click(screen.getByRole("radio", { name: /A bot/ }));
     const whichBot = screen.getByRole("combobox", { name: "Which bot" });
     expect(whichBot).toHaveTextContent("Scout"); // the first bot until you pick another
@@ -146,11 +166,13 @@ describe("Connect apps on the API", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
 
     await vi.waitFor(() =>
-      expect(api.sent.at(-1)).toEqual({
-        key: "POST /api/v1/orgs/o1/connections",
-        body: { connectorId: "demo", ownerKind: "bot", botId: "b2", accountLabel: "Try", apiKey: "made-up-key" },
+      expect(api.sent.find((r) => r.key === "POST /api/v1/orgs/o1/connections")?.body).toEqual({
+        connectorId: "demo", ownerKind: "bot", botId: "b2", accountLabel: "Try", apiKey: "made-up-key",
       }),
     );
+    // A bot's own account is only ever for that bot.
+    expect(await screen.findByRole("checkbox", { name: /Reader/ })).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /Scout/ })).not.toBeInTheDocument();
   });
 
   it("lists your connections, offers Reconnect when one broke, and disconnects after a confirm", async () => {
@@ -177,9 +199,9 @@ describe("Connect apps on the API", () => {
     const { user } = renderUI(<AppsScreen />);
 
     expect(await screen.findByText("Couldn't load the apps.")).toBeInTheDocument();
-    serve([demo]);
+    serve([gmail]);
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("article", { name: "Demo" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Gmail" })).toBeInTheDocument();
   });
 });
 
@@ -211,9 +233,8 @@ describe("MCP servers on Connect apps", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    const section = await screen.findByRole("region", { name: "MCP servers" });
-    expect(await within(section).findByText(/No MCP servers yet. Add one/)).toBeInTheDocument();
-    await user.click(within(section).getByRole("button", { name: "Add server" }));
+    await openMore(user);
+    await user.click(screen.getByRole("button", { name: "Connect Custom MCP server" }));
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Tracker");
     await user.type(within(dialog).getByLabelText("Server URL"), "https://mcp.example.com/mcp");
@@ -227,7 +248,7 @@ describe("MCP servers on Connect apps", () => {
     expect(within(dialog).getByText(/2 tools to review/)).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "Review tools" })).toHaveAttribute("href", "/apps/mcp/m1");
     await user.click(within(dialog).getByRole("button", { name: "Later" }));
-    const row = await within(section).findByRole("listitem", { name: "Tracker" });
+    const row = within(screen.getByRole("region", { name: "MCP servers" })).getByRole("listitem", { name: "Tracker" });
     expect(within(row).getByText(/No tools offered to bots yet/)).toBeInTheDocument();
     expect(within(row).getByText("2 tools to review")).toBeInTheDocument();
     expect(api.sent.find((r) => r.key === "POST /api/v1/orgs/o1/mcp-servers")?.body).toEqual({
@@ -242,7 +263,8 @@ describe("MCP servers on Connect apps", () => {
     await signInOnApi();
     const { user } = renderUI(<AppsScreen />);
 
-    await user.click(await screen.findByRole("button", { name: "Add server" }));
+    await openMore(user);
+    await user.click(screen.getByRole("button", { name: "Connect Custom MCP server" }));
     await user.type(screen.getByLabelText("Name"), "Local");
     await user.type(screen.getByLabelText("Server URL"), "https://127.0.0.1/mcp");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add server" }));

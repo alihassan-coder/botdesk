@@ -1,28 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ConnectorLogo } from "@/components/connector-logo";
 import { Button } from "@/components/ui/button";
-import { actions, useConnections, useConnectors, useIsDemo } from "@/data/store";
+import { actions, useAuthStatus, useConnections, useConnectors, useIsDemo, useMcpServers, useOrg } from "@/data/store";
 import type { Connector } from "@/data/types";
 import { PageHeader } from "@/features/shell/page-header";
 import { ConnectDialog } from "./connect-dialog";
 import { McpServers } from "./mcp-servers";
-import { OfficialMcpServers } from "./official-mcp-servers";
+import { MoreApps } from "./more-apps";
 import { ServerConnectors } from "./server-connectors";
 import { ToolList } from "./tool-list";
 
 /**
- * /apps — what your bots can reach. The demo connects its mock apps. On the API, the server's
- * connectors are listed with your connected accounts. Then the organization's MCP servers, and
- * the official ones each company hosts, ready to connect.
+ * /apps — what your bots can reach: what's connected, then the apps that work the moment you sign in, then
+ * what every bot has already. Everything that takes more setting up, or that we haven't proven, is behind
+ * "More apps". The demo connects its mock apps.
  */
 export function AppsScreen() {
   const isDemo = useIsDemo();
   const connectors = useConnectors();
   const [connecting, setConnecting] = useState<Connector | null>(null);
 
-  const available = connectors.filter((c) => c.available);
+  const signedIn = useAuthStatus() === "signed-in";
+  const orgId = useOrg().id;
+  const mcpServers = useMcpServers();
+  const available = connectors.filter((c) => c.available && c.category !== "mcp");
+  const customMcp = connectors.filter((c) => c.available && c.category === "mcp");
+
+  useEffect(() => {
+    if (!signedIn) return;
+    void actions.loadConnections();
+    void actions.loadMcpServers();
+  }, [signedIn, orgId]);
 
   return (
     <div className="flex h-full flex-col">
@@ -31,26 +41,28 @@ export function AppsScreen() {
         <div className="mx-auto flex max-w-4xl flex-col gap-10 p-4 md:p-8">
           <div>
             <h2 className="text-2xl font-semibold tracking-tight">Connect apps</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Give your bots access to your tools. Every action has a risk level, and risky ones wait for approval.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Let your bots work in the apps you use. Anything risky, like sending or deleting, waits for your approval.</p>
           </div>
 
           {isDemo ? (
             <>
               <Connections connectors={connectors} />
-              <section aria-label="Available">
-                <h3 className="mb-3 text-sm font-semibold">Available</h3>
+              <section aria-label="Works right away">
+                <h3 className="mb-3 text-sm font-semibold">Works right away</h3>
                 <div className="grid gap-3 md:grid-cols-2">
                   {available.map((c) => <ConnectorCard key={c.id} connector={c} onConnect={() => setConnecting(c)} />)}
                 </div>
               </section>
             </>
           ) : (
-            <ServerConnectors />
+            <ServerConnectors part="works" />
           )}
 
-          <McpServers />
+          {(mcpServers.items.length > 0 || mcpServers.status === "error") && <McpServers />}
 
-          <OfficialMcpServers />
+          <MoreApps>
+            {customMcp.map((c) => <ConnectorCard key={c.id} connector={c} onConnect={() => setConnecting(c)} />)}
+          </MoreApps>
         </div>
       </div>
       {isDemo && <ConnectDialog connector={connecting} onClose={() => setConnecting(null)} />}

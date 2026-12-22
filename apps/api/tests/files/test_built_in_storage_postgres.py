@@ -83,8 +83,8 @@ async def _run(client: httpx.AsyncClient, org: str, thread: str, body: dict[str,
     run_id = sent.json()["runIds"][0]
     for _ in range(200):
         status = (await client.get(f"{org}/runs/{run_id}")).json()["status"]
-        if status in ("completed", "failed"):
-            assert status == "completed"
+        if status in ("succeeded", "failed"):
+            assert status == "succeeded"
             return
         await asyncio.sleep(0.05)
     raise AssertionError("the run never finished")

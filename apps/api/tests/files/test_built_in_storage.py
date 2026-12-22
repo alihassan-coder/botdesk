@@ -11,6 +11,8 @@ from fastapi import FastAPI
 from sqlalchemy import func, select
 
 from src.models import FileBlob
+from src.services import storage_service
+from src.storage.cloudinary import CloudinaryStorage
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.files.test_storage_cloudinary import SECRET, FakeCloudinary
 from tests.tools.test_file_tools import _pdf
@@ -140,9 +142,17 @@ async def test_the_whole_server_has_a_limit_too(diskless: Diskless) -> None:
     assert "This server's built-in file storage is full" in refused.json()["detail"]
 
 
-async def test_after_moving_to_your_own_storage_earlier_files_still_open_and_free_space() -> None:
-    providers = FakeProviders()
-    providers.answer("api.cloudinary.com", handler=FakeCloudinary().handle)
+async def test_after_moving_to_your_own_storage_earlier_files_still_open_and_free_space(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    providers, fake = FakeProviders(), FakeCloudinary()
+    providers.answer("api.cloudinary.com", handler=fake.handle)
+    providers.answer("res.cloudinary.com", handler=fake.handle)  # where downloads are handed over
+    # Opening a file doesn't take the app's fake network, so give the storage itself one.
+    network = httpx.MockTransport(providers.handle)
+    monkeypatch.setattr(
+        storage_service, "CloudinaryStorage", lambda *keys, **_: CloudinaryStorage(*keys, transport=network)
+    )
     async with api_client(SETTINGS, providers) as (app, client):
         org, bot = await _org_with_bot(client, "ali@acme.dev")
         here = Diskless(app, client, org, bot)

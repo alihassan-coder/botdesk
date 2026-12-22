@@ -2449,7 +2449,8 @@ const usageActions = {
 
 /** What you fill in to choose storage. An empty secret keeps the saved one (storage that is already S3, or already Cloudinary). */
 export type StorageInput =
-  | { provider: "local" | "database" }
+  | { provider: "local" }
+  | { provider: "database" }
   | { provider: "s3"; s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey: string } }
   | { provider: "cloudinary"; cloudinary: { cloudName: string; apiKey: string; apiSecret: string } };
 

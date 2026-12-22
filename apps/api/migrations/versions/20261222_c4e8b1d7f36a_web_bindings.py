@@ -1,7 +1,7 @@
 """Bots on the web (ADR 0038): the Web plugin switched on for every bot.
 
 Revision ID: c4e8b1d7f36a
-Revises: 7c3e9a1f5d20
+Revises: c4e8a2d7f9b1
 Create Date: 2026-12-22 16:10:00
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c4e8b1d7f36a"
-down_revision: str | Sequence[str] | None = "7c3e9a1f5d20"
+down_revision: str | Sequence[str] | None = "c4e8a2d7f9b1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

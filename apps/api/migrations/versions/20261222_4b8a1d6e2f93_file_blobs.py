@@ -1,7 +1,7 @@
 """file_blobs: the built-in storage's bytes (ADR 0039)
 
 Revision ID: 4b8a1d6e2f93
-Revises: 7c3e9a1f5d20
+Revises: e6b0c4d92f17
 Create Date: 2026-12-22
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "4b8a1d6e2f93"
-down_revision: str | Sequence[str] | None = "7c3e9a1f5d20"
+down_revision: str | Sequence[str] | None = "e6b0c4d92f17"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -3,7 +3,7 @@ answered or took back, and `approvals.note`, what a person said was wrong when t
 Only a new table and an empty column: the version running meanwhile isn't affected.
 
 Revision ID: 9b4e7d2c6a18
-Revises: e6b0c4d92f17
+Revises: 5a9d2e7c4b18
 Create Date: 2026-12-22 12:00:00
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "9b4e7d2c6a18"
-down_revision: str | Sequence[str] | None = "e6b0c4d92f17"
+down_revision: str | Sequence[str] | None = "5a9d2e7c4b18"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

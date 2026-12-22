@@ -3,7 +3,7 @@
 Only nullable columns and one index, so the version still running while this is applied isn't affected.
 
 Revision ID: a4e8c2f6d1b9
-Revises: 7c3e9a1f5d20
+Revises: 4b8a1d6e2f93
 Create Date: 2026-12-22 14:00:00
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a4e8c2f6d1b9"
-down_revision: str | Sequence[str] | None = "7c3e9a1f5d20"
+down_revision: str | Sequence[str] | None = "4b8a1d6e2f93"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

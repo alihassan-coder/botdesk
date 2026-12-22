@@ -5,7 +5,7 @@ which other companies' models may read the organization's work to check it (`org
 empty until an owner or admin has answered).
 
 Revision ID: 5a9d2e7c4b18
-Revises: e6b0c4d92f17
+Revises: c4e8b1d7f36a
 Create Date: 2026-12-22 14:00:00
 
 """
@@ -18,7 +18,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "5a9d2e7c4b18"
-down_revision: str | Sequence[str] | None = "e6b0c4d92f17"
+down_revision: str | Sequence[str] | None = "c4e8b1d7f36a"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

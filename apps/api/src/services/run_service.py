@@ -871,10 +871,17 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
         raise Conflict(CHAT_MOVED_ON, code="send_instead")
     if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
         raise Conflict(TASK_ENDED, code="send_instead")
-    bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()  # its own limit, if any
-    result = await db.execute(
+    await queue_again(db, run, settings=settings)
+
+
+async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> None:
+    """A failed run waits its turn again, with as many steps again (its bot's own limit, or the server's):
+    the runner goes on from its last saved step. Someone who pressed a moment before wins: it's going
+    already, and nothing changes. The caller resumes it and commits."""
+    bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()
+    await db.execute(
         update(Run)
-        .where(Run.id == run.id, Run.status == "failed", Run.error_code == "limit")
+        .where(Run.id == run.id, Run.status == "failed")
         .values(
             status="queued",
             error=None,
@@ -883,11 +890,7 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
             stop_requested=False,
             max_steps=Run.steps_used + func.coalesce(bot_steps, settings.run_max_steps),
         )
-        .returning(Run.id)
     )
-    if result.first() is None:  # someone pressed Continue a moment before: it's going again
-        await db.refresh(run)
-        return
     await db.refresh(run)
 
 

@@ -1,5 +1,5 @@
-"""Handles run requests: look at a run, stop it, continue one that stopped at its limit, or answer one
-that needs attention."""
+"""Handles run requests: look at a run, stop it, continue one that stopped at its limit, try one again,
+or answer one that needs attention."""
 
 import uuid
 
@@ -10,7 +10,7 @@ from src.core.config import Settings
 from src.runtime.runner import RunManager
 from src.runtime.tool_pipeline import finished_event
 from src.schemas.run import ResolveIn, RunOut
-from src.services import run_event_service, run_service
+from src.services import run_event_service, run_retry_service, run_service
 
 
 async def get_run(db: AsyncSession, access: Access, run_id: uuid.UUID) -> RunOut:
@@ -43,6 +43,20 @@ async def continue_run(
     await db.commit()
     runs.bus.announce(run.thread_id)
     return run_service.run_out(run)
+
+
+async def retry_run(
+    db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID, settings: Settings
+) -> RunOut:
+    """Try again, on a run that failed or was stopped: the run that answers now (this one again, or a new
+    one). Anyone in the chat may, like Continue. The run and its job are saved in one transaction."""
+    run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
+    again = await run_retry_service.try_again(db, run, settings=settings)
+    if again.start:
+        await runs.start(db, [again.run])
+    await db.commit()
+    runs.bus.announce(run.thread_id)
+    return run_service.run_out(again.run)
 
 
 async def send_now(db: AsyncSession, access: Access, runs: RunManager, run_id: uuid.UUID) -> RunOut:

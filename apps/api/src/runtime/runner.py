@@ -371,7 +371,7 @@ class RunManager:
             if run is None:
                 return True
             ticket, status = RunTicket.of(run), run.status
-            # Continue (a run that stopped at its limit, queued again): it has used steps already.
+            # Continue or Try again (a run that failed, queued again): it has used steps already.
             continuing = status == "queued" and run.steps_used > 0
             left = status == "queued" and await run_service.left_its_group(db, run)
         if left:  # its bot was taken out of the group after this run was queued: it never starts
@@ -544,7 +544,7 @@ class RunManager:
             # out): a person checks, as after a restart, instead of the run just failing.
             if half_done := await self._unknown_outcome(ticket.id):
                 return Outcome("needs_attention", f"{time_limit_message(ticket.max_seconds)} {half_done}")
-            return Outcome("failed", time_limit_message(ticket.max_seconds))
+            return Outcome("failed", time_limit_message(ticket.max_seconds), code="limit")
         except GraphRecursionError:
             # Only a graph looping by mistake gets here (`recursion_limit` follows the step limit): a limit stop.
             logger.error("Run %s hit LangGraph's recursion limit", ticket.id)

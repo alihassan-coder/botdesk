@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, Uuid, text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, Uuid, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base, CreatedAtMixin, IdMixin
@@ -130,6 +130,9 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
     agent_session_id: Mapped[str | None] = mapped_column(String(200))  # from the finish, to continue next time
     detail: Mapped[str | None] = mapped_column(String(200))  # the last `status` event ("Reading files…")
     steps: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # recorded as tool calls
+    # The agent has read something on the computer (a file, a command's output), in this turn or earlier in
+    # the session it continues: from then on it asks before it opens a web address (ADR 0042).
+    has_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     last_event_at: Mapped[datetime | None]  # moves on every events call, empty heartbeats too

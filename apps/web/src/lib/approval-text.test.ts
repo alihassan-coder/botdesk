@@ -10,6 +10,9 @@ describe("approval wording", () => {
   it("explainReason turns the policy trace into a sentence", () => {
     expect(explainReason("level=Ask before acting · risk=external-send · tainted=no → ask")).toBe("Asked because the bot is set to “Ask before acting”.");
     expect(explainReason("level=Autonomous within limits · risk=external-send · tainted=yes → ask")).toMatch(/read outside content/);
+    expect(explainReason("level=Ask before acting · risk=external-send · tainted=yes → ask · it has read this computer")).toMatch(
+      /has read files or a command’s output on this computer/,
+    );
     expect(explainReason("a rule we don't know")).toBe("a rule we don't know");
   });
 

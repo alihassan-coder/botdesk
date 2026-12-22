@@ -344,13 +344,13 @@ interface AgentAdapter {
   runTurn(turn: TurnInput, io: TurnIO): Promise<TurnResult>;
 }
 interface TurnIO {
-  emit(event: TurnEvent): void;                         // text | step | status | plan
+  emit(event: TurnEvent): void;                         // text | step | status | plan | session
   askPermission(ask: PermissionAsk): Promise<{ decision: "allow" | "deny"; message?: string }>;
   tools: TurnTools | null;                              // the bot's own tools, which run on the server
   signal: AbortSignal;                                  // stopped by the server, unlinked, quitting or out of time
 }
 interface TurnInput { turn: LocalTurn; folder: string; env: AgentEnv; version: string | null }
-interface TurnResult { status: "succeeded" | "failed" | "cancelled"; reply: string; error?: string; sessionId?: string; usage?: { inputTokens: number; outputTokens: number } }
+interface TurnResult { status: "succeeded" | "failed" | "cancelled"; reply: string; error?: string; sessionId?: string; usage?: { inputTokens: number; outputTokens: number }; limit?: { resetsAt: string | null; name: string } }
 ```
 
 ### Detection (per agent, all in parallel, on start, on "Check again" and every 10 minutes while linked)

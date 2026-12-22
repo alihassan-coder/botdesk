@@ -139,7 +139,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 - A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`.
 - `TurnFinish` gains `limit: {"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | …} | null`, only with `status: "failed"`.
-  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence.
+  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence. *Built:* nor with `isUsingOverage`, where paid usage goes on.
   - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).
 - An app that comes back after losing contact sends `events` for its turn as before. If the turn is `interrupted`, that makes it `working` again and answers `{stop: false}`.
 
@@ -157,6 +157,14 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 
 - `powerSaveBlocker.start("prevent-app-suspension")` while at least one turn works, and stop after.
 - After sleep (`powerMonitor` `resume`): report the agents, send a heartbeat for each running turn at once, and ask for the next turn.
+
+*Built:*
+
+- **`409` on a question or a tool call** no longer ends the turn by itself: the app first sends a heartbeat. An `interrupted` turn is `working` again after it, and the app asks again with the same id; a turn that's over answers the heartbeat with `409`, and the agent stops.
+- **The turn's time limit counts only time awake.** The server's own limit has to allow for that: a turn that slept must not be expired by `started_at` alone.
+- **`limit.name`** is `session`, `weekly` or `plan` (the agent didn't say which). Codex's comes from the full window's length: up to a day is `session`. ACP agents have no way to say it, so their limits stay failures.
+- **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions to that server. A finish refused with `422` because of its `limit` is sent again without it.
+- **Quitting the app** still finishes its turns as failed ("The BotDesk app was closed on this computer."), as in ADR 0033. Only sleep, a lost connection and a crash leave a turn to be taken up again.
 
 ### Web
 

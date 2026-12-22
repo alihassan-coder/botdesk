@@ -1,4 +1,5 @@
-import type { Approval, LocalTurn, Message, MessagePart, Thread, ToolCallPart } from "../types";
+import type { Approval, LocalTurn, Message, MessagePart, ReplyWait, Thread, ToolCallPart } from "../types";
+import { addWait, isTurnOpen, waitOf } from "@/lib/local-waits";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
 import type { ApiRun, ApiRunEvent } from "./types";
@@ -38,6 +39,11 @@ import type { ApiRun, ApiRunEvent } from "./types";
  * `local_turn_updated` moves the turn's chip on (queued, working with its last status, ended). The
  * tool's questions are approvals with `desktop` set: their cards show, but the run doesn't pause on
  * them (the desktop waits for the answer, and no `run_resumed` follows).
+ *
+ * A local turn may wait for hours and then carry on (ADR 0040): its plan's limit is reached, or its
+ * computer is away. The run stays `waiting_desktop` and the reply stays unfinished; the chat shows
+ * the wait instead of the work. Each wait that ends is added to the run's `waited`, and the finished
+ * reply takes it, so it can say once what it waited for.
  */
 
 /** A bot reply in progress. Known from the moment you send, so the Stop button can show. */
@@ -55,6 +61,8 @@ export interface ActiveRun {
   status?: "running" | "waiting_approval" | "needs_attention" | "waiting_handoff" | "waiting_desktop";
   /** A `waiting_desktop` run's turn on a member's computer, when known. */
   localTurn?: LocalTurn;
+  /** The waits of its local turn that have ended (ADR 0040), until its reply is saved with them. */
+  waited?: ReplyWait;
   /** Why it needs attention. */
   error?: string;
   /** The Tasks a `waiting_handoff` run waits for, when the stream said (the active-runs list doesn't). */
@@ -99,9 +107,11 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const saved = toMessage(event.data.message);
       const streamed = chat.messages.find((m) => m.id === saved.id || (event.runId !== null && m.id === typingId(event.runId)));
       const merged = streamed ? { ...saved, parts: withToolLines(saved.parts, streamed.parts) } : saved;
-      const message = withKnownTasks(merged, streamed, chat.taskChanges);
+      const message = withKnownWait(withKnownTasks(merged, streamed, chat.taskChanges), waitedBy(chat, run) ?? streamed?.waited);
       const messages = chat.messages.filter((m) => !event.runId || m.id !== typingId(event.runId));
-      return { ...chat, messages: upsertMessage(messages, message), threads: withPreview(chat.threads, message) };
+      // Said once: the run's next message (if it writes one) doesn't repeat it.
+      const runs = run?.waited ? chat.runs.map((r) => (r === run ? { ...r, waited: undefined } : r)) : chat.runs;
+      return { ...chat, runs, messages: upsertMessage(messages, message), threads: withPreview(chat.threads, message) };
     }
 
     case "run_started": {
@@ -191,7 +201,8 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
     case "run_resumed": {
       if (!event.runId || hasEnded(chat, event.runId)) return chat;
       const resumed: ActiveRun = {
-        ...run, id: event.runId, threadId: event.threadId, botId: event.data.botId, status: "running", error: undefined, taskIds: undefined,
+        ...(run && leaveDesktop(run, event.createdAt)),
+        id: event.runId, threadId: event.threadId, botId: event.data.botId, status: "running", error: undefined, taskIds: undefined,
       };
       if (event.data.after === "tasks") {
         // Already applied (a replay): the run may have written words since, so leave it be.
@@ -241,12 +252,12 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       // Already applied (a replay): the turn may have moved on since, so don't move it back.
       if (run?.lastEventId !== undefined && event.id <= run.lastEventId) return chat;
       const turn = toLocalTurn(event.data.turn, run?.localTurn, event.createdAt);
-      if (turn.state !== "queued" && turn.state !== "working") {
+      if (!isTurnOpen(turn.state)) {
         // Ended: the run carries on by itself (it saves the reply, or uses its backup), or its own event ends it.
         if (!run) return chat;
-        return { ...chat, runs: upsertRun(chat.runs, { ...run, localTurn: undefined, status: run.status === "waiting_desktop" ? "running" : run.status }) };
+        return { ...chat, runs: upsertRun(chat.runs, leaveDesktop(run, event.createdAt)) };
       }
-      return waitForDesktop(chat, runId, event.threadId, event.data.botId, turn, event.createdAt);
+      return waitForDesktop(chat, runId, event.threadId, event.data.botId, turn, event.createdAt, event.createdAt);
     }
 
     case "thread_updated": {
@@ -327,8 +338,12 @@ export function withActiveRuns(
     // `replayFrom`), so what it shows is at least as new as the list.
     if (!unfollowed && next.runs.find((r) => r.id === apiRun.id)?.lastEventId !== undefined) continue;
     if (apiRun.status === "waiting_desktop") {
-      const turn = apiRun.localTurn ? toLocalTurn(apiRun.localTurn, undefined, apiRun.startedAt ?? apiRun.createdAt) : undefined;
-      next = waitForDesktop(next, apiRun.id, threadId, apiRun.botId, turn, apiRun.startedAt ?? apiRun.createdAt);
+      const startedAt = apiRun.startedAt ?? apiRun.createdAt;
+      const before = next.runs.find((r) => r.id === apiRun.id)?.localTurn;
+      // Queued: it has been since the run began. Any other wait began at a time the list doesn't say.
+      const since = apiRun.localTurn?.state === "queued" ? startedAt : undefined;
+      const turn = apiRun.localTurn ? toLocalTurn(apiRun.localTurn, before, since) : undefined;
+      next = waitForDesktop(next, apiRun.id, threadId, apiRun.botId, turn, startedAt, turn?.startedAt, apiRun.triggerMessageId ?? undefined);
       continue;
     }
     if (apiRun.status === "waiting_approval" || apiRun.status === "needs_attention" || apiRun.status === "waiting_handoff") {
@@ -339,7 +354,7 @@ export function withActiveRuns(
     const known = next.runs.find((r) => r.id === apiRun.id);
     const queued = apiRun.status === "queued";
     const running: ActiveRun = {
-      ...known, id: apiRun.id, threadId, botId: apiRun.botId, status: undefined, error: undefined,
+      ...(known && leaveDesktop(known)), id: apiRun.id, threadId, botId: apiRun.botId, status: undefined, error: undefined,
       triggerMessageId: apiRun.triggerMessageId ?? known?.triggerMessageId,
       queued: queued || undefined, sendingNow: queued ? known?.sendingNow : undefined,
     };
@@ -529,21 +544,68 @@ function ended(chat: ChatSlice, runId: string | null): string[] | undefined {
 
 /**
  * A run waiting for a member's desktop: the bot is working there, so it shows working (a stand-in
- * reply until its first words) with the turn's chip. Not a pause: the reply keeps streaming.
+ * reply until its first words) with the turn's chip, or what the turn waits for (ADR 0040). Not a
+ * pause: the reply keeps streaming. `at` dates the stand-in; `changedAt` is when the turn came to be
+ * as it is now, when known.
  */
-function waitForDesktop(chat: ChatSlice, runId: string, threadId: string, botId: string, turn: LocalTurn | undefined, at: string): ChatSlice {
+function waitForDesktop(
+  chat: ChatSlice,
+  runId: string,
+  threadId: string,
+  botId: string,
+  turn: LocalTurn | undefined,
+  at: string,
+  changedAt?: string,
+  triggerMessageId?: string,
+): ChatSlice {
   const run = chat.runs.find((r) => r.id === runId);
   const waiting: ActiveRun = {
     ...run, id: runId, threadId, botId, status: "waiting_desktop", error: undefined, queued: undefined, sendingNow: undefined,
-    localTurn: turn ?? run?.localTurn,
+    ...(turn ? withTurn(run, turn, changedAt) : {}),
+    triggerMessageId: triggerMessageId ?? run?.triggerMessageId,
   };
   const runs = upsertRun(chat.runs, waiting);
   if (replyOf({ ...chat, runs }, runId)) return { ...chat, runs };
   const typing: Message = {
-    id: typingId(runId), threadId, author: { type: "bot", id: botId }, parts: [{ type: "text", text: "" }], status: "streaming", createdAt: asUtc(at),
+    id: typingId(runId), threadId, author: { type: "bot", id: botId }, status: "streaming", createdAt: asUtc(at),
+    // Opened in the middle of a wait, its steps so far aren't replayed: the turn's own plan says how far it got.
+    parts: [...(waitOf(turn) && turn?.plan?.length ? [planCard(turn.plan)] : []), { type: "text", text: "" }],
   };
   return { ...chat, runs, messages: [...chat.messages, typing] };
 }
+
+/** The agent's plan as the reply's checklist: the same card `plan_updated` brings. */
+const planCard = (plan: NonNullable<LocalTurn["plan"]>): MessagePart => ({
+  type: "work-log", title: "Plan", items: plan.map(({ step, done }) => ({ label: step, done })),
+});
+
+/**
+ * A run's turn moves on. When that ends a wait (its limit reset, its computer came back, another
+ * model took over), the wait is added to what the run has waited for. Exported for the demo.
+ */
+export function withTurn(run: ActiveRun | undefined, turn: LocalTurn | undefined, at?: string): Pick<ActiveRun, "localTurn" | "waited"> {
+  const before = run?.localTurn;
+  const waitedFor = waitOf(before);
+  if (!before || !waitedFor || waitedFor === waitOf(turn)) return { localTurn: turn, waited: run?.waited };
+  const ms = before.waitingSince && at ? Date.parse(asUtc(at)) - Date.parse(before.waitingSince) : undefined;
+  return { localTurn: turn, waited: addWait(run?.waited, waitedFor, before, ms !== undefined && ms >= 0 ? ms : undefined) };
+}
+
+/** The run's local turn is over: it carries on without the desktop. */
+function leaveDesktop(run: ActiveRun, at?: string): ActiveRun {
+  return { ...run, ...withTurn(run, undefined, at), status: run.status === "waiting_desktop" ? "running" : run.status };
+}
+
+/** What a run waited for, and for whom: the person whose message started it, when the API didn't say. */
+function waitedBy(chat: ChatSlice, run: ActiveRun | undefined): ReplyWait | undefined {
+  if (!run?.waited || run.waited.requesterId) return run?.waited;
+  const asked = chat.messages.find((m) => m.id === run.triggerMessageId)?.author;
+  return asked?.type === "user" ? { ...run.waited, requesterId: asked.id } : run.waited;
+}
+
+/** A reply with what it waited for, unless the API already said. */
+export const withKnownWait = (message: Message, waited: ReplyWait | undefined): Message =>
+  waited && !message.waited && message.author.type === "bot" ? { ...message, waited } : message;
 
 /**
  * A paused run stays active (Stop still works) but isn't typing, so its reply stops "streaming".

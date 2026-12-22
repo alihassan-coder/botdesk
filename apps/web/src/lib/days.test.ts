@@ -61,3 +61,21 @@ describe("startsADay", () => {
     expect(startsADay([], KARACHI)).toEqual([]);
   });
 });
+
+describe("whenWords", () => {
+  const now = Date.parse("2026-12-22T11:30:00Z"); // a Tuesday
+  const when = (iso: string, timeZone = "UTC") => whenWords(iso, now, timeZone);
+
+  it("names the day only when it isn't today", () => {
+    expect(when("2026-12-22T14:00:00Z")).toBe("at 2:00 PM");
+    expect(when("2026-12-23T09:00:00Z")).toBe("tomorrow at 9:00 AM");
+    expect(when("2026-12-21T09:00:00Z")).toBe("yesterday at 9:00 AM");
+    expect(when("2026-12-28T09:00:00Z")).toBe("on Monday at 9:00 AM");
+    // A week away, "on Tuesday" could mean today.
+    expect(when("2026-12-29T09:00:00Z")).toBe("on December 29 at 9:00 AM");
+  });
+
+  it("days are calendar days where the reader is", () => {
+    expect(when("2026-12-22T22:30:00Z", "Asia/Karachi")).toBe("tomorrow at 3:30 AM");
+  });
+});

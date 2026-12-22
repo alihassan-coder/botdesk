@@ -16,6 +16,7 @@ import { EditBotDialog } from "@/features/bots/edit-bot-dialog";
 import { BotBrowser } from "@/features/browser/bot-browser";
 import { BotCloudComputer } from "@/features/computer/bot-cloud-computer";
 import { BotFiles } from "@/features/files/bot-files";
+import { BotWaits } from "@/features/local-turns/bot-waits";
 import { BotMemories } from "@/features/memory/bot-memories";
 import { RemoveBotButton } from "@/features/bots/remove-bot-button";
 import { AlwaysAllowed } from "@/features/approvals/always-allowed";
@@ -57,11 +58,12 @@ function Profile({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col items-start gap-3">
-        <BotAvatar name={bot.name} color={bot.avatarColor} size="lg" />
+        <BotAvatar name={bot.name} color={bot.avatarColor} size="lg" status={bot.status} />
         <div>
           <h2 className="text-lg font-semibold tracking-tight">{bot.name}</h2>
           <p className="text-sm text-muted-foreground">{bot.role} · @{bot.handle}</p>
         </div>
+        <BotWaits bot={bot} />
         {bot.description && <p className="text-sm leading-relaxed">{bot.description}</p>}
         <div className="flex gap-2">
           <EditBotDialog bot={bot} />

@@ -263,6 +263,9 @@ export const runApi = {
     apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/resolve`, { method: "POST", body: { outcome } }),
   /** Continue, on a run that stopped at its limit: it goes on from where it stopped. 409 if the chat moved on. */
   continue: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/continue`, { method: "POST" }),
+  /** Use another model, for a local turn that waits (ADR 0040): another local agent or a provider's model takes the work over. Its requester only. */
+  switchLocalTurn: (orgId: string, runId: string, modelId: string) =>
+    apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/local-turn/switch`, { method: "POST", body: { modelId } }),
   /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
   sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),
 };

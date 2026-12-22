@@ -34,16 +34,19 @@ import { strictestLevel } from "@/lib/security-level";
 import { rememberOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
-import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
+import { firstName } from "@/lib/home";
+import { LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
+import { waitOf, waitedThing } from "@/lib/local-waits";
 import { approvalApi, authApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
 import { ApiError, apiBaseUrl } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMemory, toMembership, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toWebhook, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser } from "./api/map";
-import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
+import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withWaitingApprovals, type ActiveRun } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as mock from "./mock/fixtures";
+import * as waitingDemo from "./mock/waiting-demo";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalRuleList, ApprovalStatus, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
@@ -219,7 +222,7 @@ function seed(): State {
     threads: mock.threads,
     messages: mock.messages,
     threadLoads: {},
-    runs: [],
+    runs: [waitingDemo.run], // MOCK: Talent Scout waits for a Claude limit
     endedRunIds: [],
     taskChanges: {},
     approvals: mock.approvals,
@@ -284,6 +287,7 @@ function apiSeed(): State {
     botsLoading: true,
     threads: [],
     messages: [],
+    runs: [],
     approvals: [],
     approvalHistory: {},
     approvalRules: {},
@@ -1018,11 +1022,23 @@ function followChat(orgId: string, threadId: string, after?: number): () => void
 
 /** How often a chat you left while a bot was replying there is checked. */
 export const LEFT_CHAT_CHECK_MS = 3_000;
+/** A bot that waits (for its plan's limit, for a computer: ADR 0040) may wait for hours: its chat is checked this often. */
+export const WAITING_CHAT_CHECK_MS = 60_000;
 const leftChats = new Set<string>();
+/** When each of them was last checked. */
+const leftChatCheckedAt = new Map<string, number>();
 let leftChatsTimer: ReturnType<typeof setInterval> | undefined;
 
 /** A run that moves on by itself (not one waiting for a person's decision or check). */
 const movesOnItsOwn = (run: ActiveRun) => run.status !== "waiting_approval" && run.status !== "needs_attention";
+
+const isWaitingRun = (run: ActiveRun) => run.status === "waiting_desktop" && waitOf(run.localTurn) !== undefined;
+
+/** Whether it's time to look at a chat you left again: a while after the last look when all its runs only wait. */
+function isCheckDue(threadId: string) {
+  const runs = state.runs.filter((r) => r.threadId === threadId && movesOnItsOwn(r));
+  return !runs.every(isWaitingRun) || Date.now() - (leftChatCheckedAt.get(threadId) ?? 0) >= WAITING_CHAT_CHECK_MS;
+}
 
 /** Check this chat until its runs end, if a bot is still replying there and nothing follows it. */
 function checkWhileAway(threadId: string) {
@@ -1038,6 +1054,7 @@ function stopCheckingLeftChats() {
 
 function stopCheckingWhileAway(threadId: string) {
   leftChats.delete(threadId);
+  leftChatCheckedAt.delete(threadId);
   if (leftChats.size === 0) stopCheckingLeftChats();
 }
 
@@ -1046,7 +1063,8 @@ async function checkLeftChats() {
   const orgId = state.org.id;
   let settled = false;
   await Promise.all(
-    [...leftChats].map(async (threadId) => {
+    [...leftChats].filter(isCheckDue).map(async (threadId) => {
+      leftChatCheckedAt.set(threadId, Date.now());
       const active = await threadApi.activeRuns(orgId, threadId).catch(() => null);
       // Failed (try again next time), another org by now, or opened again meanwhile (its stream has it).
       if (!active || state.org.id !== orgId || !leftChats.has(threadId)) return;
@@ -1121,12 +1139,14 @@ function withRunStatus(st: State): State {
   let changed = false;
   const bots = st.bots.map((bot) => {
     const runs = st.runs.filter((r) => r.botId === bot.id);
-    const next = runStatus(runs);
+    const next = runStatus(runs, st);
     if (next && (bot.status !== next.status || bot.statusText !== next.statusText)) {
       changed = true;
       return { ...bot, ...next };
     }
-    const setByRuns = bot.status === "working" || bot.status === "waiting-approval" || bot.statusText === NEEDS_ATTENTION;
+    const setByRuns =
+      bot.status === "working" || bot.status === "waiting-approval" || bot.statusText === NEEDS_ATTENTION ||
+      (bot.status === "sleeping" && bot.statusText?.startsWith(WAITING_FOR));
     if (!next && setByRuns) {
       changed = true;
       return { ...bot, status: "idle" as const, statusText: undefined };
@@ -1136,8 +1156,13 @@ function withRunStatus(st: State): State {
   return changed ? { ...st, bots } : st;
 }
 
-/** The most urgent of a bot's runs decides how it shows. */
-function runStatus(runs: ActiveRun[]): Pick<Bot, "status" | "statusText"> | undefined {
+/**
+ * The most urgent of a bot's runs decides how it shows. A bot that only waits (ADR 0040) isn't
+ * working and nothing is wrong: it rests, with the grey light, and says what it waits for.
+ */
+function runStatus(all: ActiveRun[], st: State): Pick<Bot, "status" | "statusText"> | undefined {
+  const runs = all.filter((r) => !isWaitingRun(r));
+  if (runs.length === 0 && all.length > 0) return { status: "sleeping", statusText: waitingStatus(all[0], st) };
   if (runs.some((r) => r.status === "needs_attention")) return { status: "error", statusText: NEEDS_ATTENTION };
   if (runs.some((r) => r.status === "waiting_approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
   const running = runs.find((r) => r.status !== "waiting_handoff");
@@ -1147,6 +1172,32 @@ function runStatus(runs: ActiveRun[]): Pick<Bot, "status" | "statusText"> | unde
 }
 
 const WAITING_ON_TEAMMATES = "Waiting on teammates";
+
+/** Marks the "sleeping" status this file set for a wait, so it can be cleared again. */
+const WAITING_FOR = "Waiting for ";
+
+/** "Waiting for your Claude limit". No time in it: this line is kept as it is, and "tomorrow" would go stale. */
+function waitingStatus(run: ActiveRun, st: State): string {
+  const turn = run.localTurn!;
+  return WAITING_FOR + waitedThing(waitOf(turn)!, turn, requesterOf(st, { ...run, requesterId: turn.requesterId }).whose);
+}
+
+/** Whose work something is, as far as this page knows: a local turn runs on their computer and their plan. */
+export interface Requester {
+  isYou: boolean;
+  /** "your", "Sara's"; undefined when it isn't known. */
+  whose?: string;
+}
+
+/** The API's word for it; else whoever wrote the message that started it; else the one person in a DM. */
+function requesterOf(st: State, of: { threadId: string; requesterId?: string; triggerMessageId?: string }): Requester {
+  const asked = st.messages.find((m) => m.id === of.triggerMessageId)?.author;
+  const dm = st.threads.find((t) => t.id === of.threadId && t.kind === "dm");
+  const userId = of.requesterId ?? (asked?.type === "user" ? asked.id : dm?.participants.find((p) => p.type === "user")?.id);
+  if (userId !== undefined && userId === st.currentUserId) return { isYou: true, whose: "your" };
+  const name = firstName(st.users.find((u) => u.id === userId)?.name ?? "");
+  return { isYou: false, whose: name ? `${name}'s` : undefined };
+}
 
 /** A bot working through a local agent: "Waiting for Ali's PC", then "Working in Claude Code". */
 function localTurnStatus(turn?: LocalTurn): string {
@@ -1172,8 +1223,10 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
     ]);
     set((st) => {
       // An update heard on the stream may be newer than the page's cards.
-      const page = Object.values(st.taskChanges).reduce(withTaskChangeIn, apiPage.map(toMessage));
+      const updated = Object.values(st.taskChanges).reduce(withTaskChangeIn, apiPage.map(toMessage));
       if (st.org.id !== orgId) return st;
+      // What a reply waited for was heard on the stream: kept when the API's page doesn't say it.
+      const page = updated.map((m) => withKnownWait(m, st.messages.find((known) => known.id === m.id)?.waited));
       const others = st.messages.filter((m) => m.threadId !== threadId);
       const kept = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
       const loaded = {
@@ -1360,6 +1413,7 @@ const chatActions = {
    * chat's messages and follows its live updates. The mock has everything already.
    */
   openThread(threadId: string): () => void {
+    if (isDemoMode()) startWaitingDemo(threadId);
     if (isDemoMode() || !state.threads.some((t) => t.id === threadId)) return () => {};
     const orgId = state.org.id;
     stopCheckingWhileAway(threadId); // its stream has it again
@@ -1428,6 +1482,23 @@ const chatActions = {
     }
     try {
       await runApi.cancel(state.org.id, runId);
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /**
+   * Use another model, for work that waits for a plan's limit or a computer (ADR 0040): another local
+   * agent, or a connected provider's model, takes it over for this task. The stream says how it goes on.
+   */
+  async switchLocalTurn(runId: string, modelId: string): Promise<ActionResult> {
+    if (isDemoMode()) {
+      switchMockTurn(runId, modelId);
+      return { ok: true };
+    }
+    try {
+      await runApi.switchLocalTurn(state.org.id, runId, modelId);
       return { ok: true };
     } catch (error) {
       return failure(error);
@@ -3506,6 +3577,7 @@ export const actions = {
       ),
     }));
 
+    startWaitingDemo(threadId); // so your message waits behind the reply that waits
     // MOCK: the same rules as the API (lib/mention-routing.ts mirrors services/mention_routing.py).
     const thread = s.threads.find((t) => t.id === threadId);
     if (!thread) return;
@@ -4166,7 +4238,7 @@ function fakeBotReply(threadId: string, reply: BotReply, userText: string) {
   if (!bot) return finishMockReply(threadId, reply, "");
   if (bot.id === chiefDemo.chiefId && chiefDemo.trigger.test(userText)) return playChiefDemo(threadId, reply);
   const full = mockReplyText(threadId, bot.id, userText);
-  if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full);
+  if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full, waitingDemo.demoWaitFor(userText));
   streamMockReply(threadId, bot, full, () => finishMockReply(threadId, reply, full));
 }
 
@@ -4175,9 +4247,9 @@ const setBotStatus = (botId: string, status: Bot["status"], statusText: string) 
 
 /**
  * MOCK ONLY: a bot thinks for a moment, then writes `text` two words at a time. `done` gets the
- * reply's id. `isStopped` ends it early (a person pressed Stop): the words so far stay.
+ * reply's id. `isStopped` ends it early (a person pressed Stop): the words so far stay. `cards` go above the words.
  */
-function streamMockReply(threadId: string, bot: Bot, text: string, done: (messageId: string) => void, isStopped = () => false) {
+function streamMockReply(threadId: string, bot: Bot, text: string, done: (messageId: string) => void, isStopped = () => false, cards: MessagePart[] = []) {
   setBotStatus(bot.id, "working", "Thinking…");
   const words = text.split(" ");
   let i = 0;
@@ -4185,7 +4257,7 @@ function streamMockReply(threadId: string, bot: Bot, text: string, done: (messag
 
   later(() => {
     if (isStopped()) return setBotStatus(bot.id, "idle", "Stopped");
-    const msgId = pushBotMessage(threadId, bot.id, [{ type: "reasoning", text: reasoning, durationSec: 2 }, { type: "text", text: "" }], "streaming");
+    const msgId = pushBotMessage(threadId, bot.id, [{ type: "reasoning", text: reasoning, durationSec: 2 }, ...cards, { type: "text", text: "" }], "streaming");
     every((stop) => {
       const stopped = isStopped();
       i += 2;
@@ -4215,8 +4287,17 @@ function streamMockReply(threadId: string, bot: Bot, text: string, done: (messag
  * writes one combined answer as a new message. It's the API's flow, played on timers.
  */
 
-/** Demo runs still going, by run id: what Stop needs to wind one down. */
-const mockDemoRuns = new Map<string, { threadId: string; reply: BotReply; taskIds: string[] }>();
+interface MockDemoRun {
+  threadId: string;
+  reply: BotReply;
+  taskIds: string[];
+  /** On a computer: the reply it's working on, and the cards to finish it with. */
+  text?: string;
+  cards?: MessagePart[];
+}
+
+/** Demo runs still going, by run id: what Stop needs to wind one down, and another model to take one over. */
+const mockDemoRuns = new Map<string, MockDemoRun>();
 
 function setMockRun(run: ActiveRun | null, runId: string) {
   set((st) => withRunStatus({ ...st, runs: [...st.runs.filter((r) => r.id !== runId), ...(run ? [run] : [])] }));
@@ -4287,27 +4368,94 @@ function localDemoTurn(bot: Bot): LocalTurn | null {
 
 const LOCAL_DEMO_STEPS = ["Reading the request", "Looking through the folder", "Writing notes.md"];
 
-function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: string) {
+function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: string, wait?: waitingDemo.DemoWait) {
   const queued = localDemoTurn(bot)!;
   const runId = `mock-run-${id()}`;
-  const isStopped = () => !mockDemoRuns.has(runId);
-  mockDemoRuns.set(runId, { threadId, reply, taskIds: [] });
-  const waiting = pushBotMessage(threadId, bot.id, [], "streaming");
-  const show = (turn: LocalTurn) => setMockRun({ id: runId, threadId, botId: bot.id, messageId: waiting, status: "waiting_desktop", localTurn: turn }, runId);
-  show(queued);
+  const demo: MockDemoRun = { threadId, reply, taskIds: [], text };
+  mockDemoRuns.set(runId, demo);
+  const messageId = pushBotMessage(threadId, bot.id, [], "streaming");
+  setMockRun({ id: runId, threadId, botId: bot.id, messageId, status: "waiting_desktop", localTurn: queued }, runId);
+  playMockTurn(runId, demo, wait);
+}
 
-  const working: LocalTurn = { ...queued, state: "working", startedAt: now(), waitingSince: undefined };
-  LOCAL_DEMO_STEPS.forEach((detail, i) => later(() => !isStopped() && show({ ...working, detail }), 1_200 + i * 1_600));
-  later(() => {
-    if (isStopped()) return;
-    set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== waiting) }));
-    setMockRun({ id: runId, threadId, botId: bot.id, status: "running" }, runId);
-    streamMockReply(threadId, bot, text, () => {
-      mockDemoRuns.delete(runId);
-      setMockRun(null, runId);
-      finishMockReply(threadId, reply, text);
-    }, isStopped);
-  }, 1_200 + LOCAL_DEMO_STEPS.length * 1_600);
+/** The run's turn moves on, or ends (no turn), as `local_turn_updated` would say. */
+const moveMockTurn = (runId: string, turn: LocalTurn | undefined) =>
+  set((st) => withRunStatus({ ...st, runs: st.runs.map((r) => (r.id === runId ? { ...r, ...withTurn(r, turn, now()) } : r)) }));
+
+/** The run's queued turn is taken, works through its steps (with a wait on the way) and writes its reply. */
+function playMockTurn(runId: string, demo: MockDemoRun, wait?: waitingDemo.DemoWait) {
+  // Stopped, or taken over by another model (which plays under an entry of its own): this one is over.
+  const isLive = () => mockDemoRuns.get(runId) === demo;
+  const move = (change: Partial<LocalTurn>) => {
+    const turn = state.runs.find((r) => r.id === runId)?.localTurn;
+    if (isLive() && turn) moveMockTurn(runId, { ...turn, waitingSince: undefined, waitingReason: undefined, resumeAt: undefined, ...change });
+  };
+  let at = 1_200;
+  LOCAL_DEMO_STEPS.forEach((detail, step) => {
+    // A computer that's off is waited for before anything starts; a limit is reached in the middle.
+    if (wait && step === (wait.reason === "offline" ? 0 : 2)) {
+      later(() => {
+        const knowsReset = wait.reason === "limit" && !wait.unknownReset;
+        move({ ...wait.turn, waitingSince: now(), ...(knowsReset ? { resumeAt: new Date(Date.now() + wait.ms).toISOString() } : {}) });
+      }, at);
+      at += wait.ms;
+    }
+    later(() => move({ state: "working", detail, startedAt: state.runs.find((r) => r.id === runId)?.localTurn?.startedAt ?? now() }), at);
+    at += 1_600;
+  });
+  later(() => isLive() && writeMockReply(runId, demo), at);
+}
+
+/** The turn is over: the reply is written, and says what it waited for. */
+function writeMockReply(runId: string, demo: MockDemoRun) {
+  const { threadId, reply, text = "", cards } = demo;
+  const bot = state.bots.find((b) => b.id === reply.botId);
+  if (!bot) return;
+  moveMockTurn(runId, undefined);
+  const { messageId: unfinished, waited } = state.runs.find((r) => r.id === runId) ?? {};
+  set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== unfinished) }));
+  setMockRun({ id: runId, threadId, botId: bot.id, status: "running" }, runId);
+  streamMockReply(threadId, bot, text, (messageId) => {
+    mockDemoRuns.delete(runId);
+    set((st) => ({ ...st, messages: st.messages.map((m) => (m.id === messageId ? withKnownWait(m, waited) : m)) }));
+    setMockRun(null, runId);
+    finishMockReply(threadId, reply, text);
+  }, () => mockDemoRuns.get(runId) !== demo, cards);
+}
+
+/** MOCK ONLY: Use another model. Another agent on Ali's PC starts on it, or a provider's model writes the reply. */
+function switchMockTurn(runId: string, modelId: string) {
+  const turn = state.runs.find((r) => r.id === runId)?.localTurn;
+  const before = mockDemoRuns.get(runId);
+  if (!turn || !before) return;
+  const demo = { ...before };
+  mockDemoRuns.set(runId, demo);
+  const local = parseLocalModel(modelId);
+  if (!local) return writeMockReply(runId, demo);
+  const { id: turnId, desktopId, desktopName, plan, requesterId } = turn;
+  moveMockTurn(runId, {
+    id: turnId, state: "queued", desktopId, desktopName, plan, requesterId, waitingSince: now(),
+    agent: local.agent, agentName: localAgentName(local.agent), model: local.model,
+  });
+  playMockTurn(runId, demo);
+}
+
+/**
+ * MOCK ONLY: Talent Scout's wait for a Claude limit is in the demo from the start; opening its chat (or
+ * writing there) gives it a real reset time, and it really carries on then. Once: a stopped one stays stopped.
+ */
+function startWaitingDemo(threadId: string) {
+  const { run, runId, answer, finishedPlan } = waitingDemo;
+  if (threadId !== waitingDemo.threadId || mockDemoRuns.has(runId) || !state.runs.some((r) => r.id === runId)) return;
+  const reply: BotReply = { botId: run.botId!, hop: 0, reason: "dm_bot" };
+  const demo: MockDemoRun = { threadId, reply, taskIds: [], text: answer, cards: [finishedPlan] };
+  mockDemoRuns.set(runId, demo);
+  mockQueues.set(threadId, [{ reply, trigger: "" }]);
+  // On the hour, at least one away, as these limits do; and the minute after it the API waits.
+  const resumeAt = new Date(Date.now() + 2 * 3_600_000);
+  resumeAt.setMinutes(1, 0, 0);
+  moveMockTurn(runId, { ...run.localTurn!, waitingSince: new Date(Date.now() - 25 * 60_000).toISOString(), resumeAt: resumeAt.toISOString() });
+  later(() => mockDemoRuns.get(runId) === demo && playMockTurn(runId, demo), resumeAt.getTime() - Date.now());
 }
 
 /** MOCK ONLY: Stop on a demo run. Its open Tasks are cancelled, as the API does when a parent ends first. */
@@ -4315,14 +4463,20 @@ function stopMockRun(runId: string) {
   const run = mockDemoRuns.get(runId);
   if (!run) return;
   mockDemoRuns.delete(runId);
+  const unfinished = state.runs.find((r) => r.id === runId && r.status === "waiting_desktop")?.messageId;
   const chief = state.bots.find((b) => b.id === run.reply.botId);
   for (const taskId of run.taskIds) {
     if (!isTaskOpen(state.taskChanges[taskId]?.status ?? "queued")) continue;
     changeMockTask({ taskId, status: "cancelled", error: `Cancelled: ${chief?.name ?? "the bot"} stopped before it finished.` });
   }
   setMockRun(null, runId);
-  // A reply still waiting for a computer goes with it (nothing was written yet).
-  set((st) => ({ ...st, messages: st.messages.filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId)) }));
+  // A reply still waiting for a computer goes with it, unless it holds something already: that stays, as it is.
+  set((st) => ({
+    ...st,
+    messages: st.messages
+      .filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId))
+      .map((m) => (m.id === unfinished ? { ...m, status: "complete" as const } : m)),
+  }));
   finishMockReply(run.threadId, run.reply, "");
 }
 
@@ -4551,6 +4705,22 @@ export const useReplyLocalTurn = (messageId: string): LocalTurn | null | undefin
       [messageId],
     ),
   );
+
+/** The run writing this reply, while its local turn waits and will carry on by itself (ADR 0040). */
+export const useWaitingRun = (messageId: string): ActiveRun | undefined =>
+  useStore(
+    useCallback((s: State) => s.runs.find((r) => isWaitingRun(r) && (r.messageId === messageId || typingId(r.id) === messageId)), [messageId]),
+  );
+
+/** A bot's runs that wait like that, for its page. */
+export const useBotWaits = (botId: string): ActiveRun[] =>
+  useStore(useCallback((s: State) => s.runs.filter((r) => r.botId === botId && isWaitingRun(r)), [botId]));
+
+/** Whose computer and plan a local turn uses, as far as this page knows. */
+export const useRequester = (of: { threadId: string; requesterId?: string; triggerMessageId?: string }): Requester => {
+  const { threadId, requesterId, triggerMessageId } = of;
+  return useStore(useCallback((s: State) => requesterOf(s, { threadId, requesterId, triggerMessageId }), [threadId, requesterId, triggerMessageId]));
+};
 
 /** Your linked desktops (Settings → Local agents); `actions.loadDesktops` fills them on the API. */
 export const useDesktops = () => useStore(useCallback((s: State) => s.desktops, []));

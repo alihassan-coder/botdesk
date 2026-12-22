@@ -826,6 +826,8 @@ async def save_reply(
         _queued_run(thread, reply, trigger=message, settings=settings, parent=run.id, requester_id=run.requester_id)
         for reply in routing.replies
     ]
+    for mentioned in runs:
+        mentioned.has_read = run.has_read  # the reply may hold what was read (ADR 0042)
     db.add_all(runs)
     notice = None
     if routing.chain_stopped:

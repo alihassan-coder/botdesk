@@ -686,11 +686,14 @@ async def _ready(db: AsyncSession, parent: Run) -> bool:
 
 async def _task_ended(db: AsyncSession, parent: Run, ended: Task, child: Run | None) -> Aftermath:
     """A task of this (locked) parent just ended, however it ended: its card and event; a tainted
-    child taints the parent (in its row: the parent's state learns it from `resume_answer`); and
+    child taints the parent (in its row: the parent's state learns it from `resume_answer`), and one
+    that has read a member's computer (ADR 0042) passes that on, since its answer may hold it; and
     the parent resumes if that was its last open task."""
     await _show(db, ended)
     if child is not None and child.tainted and not parent.tainted:
         await db.execute(update(Run).where(Run.id == parent.id).values(tainted=True))
+    if child is not None and child.has_read and not parent.has_read:
+        await db.execute(update(Run).where(Run.id == parent.id).values(has_read=True))
     return Aftermath(resume=[parent]) if await _ready(db, parent) else Aftermath()
 
 

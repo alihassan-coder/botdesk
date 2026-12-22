@@ -1,0 +1,205 @@
+import { expect, test } from "@playwright/test";
+import type { AgentAdapter } from "../../src/local-agents/agents/adapter";
+import { createAgentAdapters } from "../../src/local-agents/agents/registry";
+import { Runner } from "../../src/local-agents/runner";
+import { createDesktopApi } from "../../src/local-agents/server-api";
+import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
+import { FakeDesktopServer, TOKEN } from "./fake-server";
+import { fakeEnv, localTurn, QUICK, READ_CALENDAR, recorder, SEND_EMAIL, tempFolder } from "./helpers";
+
+/*
+ * The bot's tools in a whole local turn: the fake Claude Code, Codex and Copilot call them through the
+ * app's MCP server, and the fake BotDesk server decides.
+ */
+
+const agent = (id: AgentId, name: string, version: string): DetectedAgent => ({ id, name, version, status: "ready", detail: null, signInCommand: id, usesApiKey: false, models: [{ id: "default", name: "Default" }] });
+const AGENTS = [agent("claude-code", "Claude Code", "2.1.347"), agent("codex", "Codex", "0.159.2"), agent("copilot", "Copilot CLI", "1.0.122"), agent("opencode", "OpenCode", "2.0.18")];
+
+let server: FakeDesktopServer;
+let folder: ReturnType<typeof tempFolder>;
+let record: ReturnType<typeof recorder>;
+let runner: Runner | null = null;
+
+test.beforeEach(async () => {
+  server = await new FakeDesktopServer().start();
+  server.tools = { tools: [SEND_EMAIL, READ_CALENDAR], instructions: "You also have BotDesk's tools." };
+  folder = tempFolder();
+  record = recorder();
+});
+test.afterEach(async () => {
+  await runner?.stop("unlinked");
+  runner = null;
+  await server.stop();
+  folder.remove();
+  record.remove();
+});
+
+interface FakeCall {
+  name: string;
+  arguments?: Record<string, unknown>;
+  cancelAfterMs?: number;
+}
+
+function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapters: Map<AgentId, AgentAdapter> = createAgentAdapters({ timeouts: QUICK })) {
+  runner = new Runner({
+    api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }),
+    adapters,
+    env: fakeEnv(
+      {
+        claude: { path: "/fake/bin/claude", fixture: "fake-claude.js" },
+        codex: { path: "/fake/bin/codex", fixture: "fake-codex.js" },
+        copilot: { path: "/fake/bin/copilot", fixture: "fake-acp.js" },
+        opencode: { path: "/fake/bin/opencode", fixture: "fake-acp.js" },
+      },
+      { FAKE_SCENARIO: "tools", FAKE_RECORD: record.file, FAKE_TOOL_CALLS: JSON.stringify(calls), ...env },
+    ),
+    appVersion: "0.2.1",
+    agents: () => AGENTS,
+    folderFor: async () => folder.dir,
+    onChange: () => undefined,
+    onUnauthorized: () => undefined,
+    timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 500, backoffMinMs: 20, backoffMaxMs: 40, stopGraceMs: 3_000, permissionErrorsMax: 3 },
+    random: () => 1,
+  });
+  runner.start();
+}
+
+const finished = (turnId: string) => expect.poll(() => server.finished.get(turnId), { timeout: 20_000 });
+const EMAIL: FakeCall = { name: "gmail__send_email", arguments: { to: "sara@example.com" } };
+
+for (const id of ["claude-code", "codex", "copilot", "opencode"] as const) {
+  test(`${id}: a tool that needs approval waits for the person, then its result goes back to the agent`, async () => {
+    server.toolCall = (_call, times) => (times < 3 ? { status: "pending", waitingFor: "approval" } : { status: "done", text: "Sent to Sara.", isError: false });
+    startRunner([EMAIL]);
+    server.addTurn(localTurn({ id: "t-1", agent: id }));
+    await finished("t-1").toMatchObject({ status: "succeeded", reply: "Sent to Sara." });
+
+    const asks = server.toolCalls.get("t-1")!;
+    expect(asks).toHaveLength(3);
+    expect(asks[0]).toEqual({ call: { callId: expect.any(String), name: "gmail__send_email", arguments: { to: "sara@example.com" } }, wait: 1 });
+    expect(new Set(asks.map((ask) => ask.call.callId)).size).toBe(1); // one call, asked about three times
+    expect(server.withdrawnCalls.size).toBe(0);
+    expect(server.asks.size).toBe(0); // no second question
+    expect(server.events("t-1").filter((event) => event.type === "step")).toEqual([]); // no second line
+  });
+}
+
+test("what the agent said before a call is in the chat before the call", async () => {
+  let before = "";
+  server.toolCall = (_call, _times, turnId) => {
+    before = server.events(turnId).map((event) => (event.type === "text" ? event.text : "")).join("");
+    return { status: "done", text: "Sent.", isError: false };
+  };
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toBeTruthy();
+  expect(before).toBe("On it.");
+});
+
+test("a call the agent cancels is withdrawn, and the turn goes on", async () => {
+  server.toolCall = (call) => (call.name === "gmail__send_email" ? { status: "pending", waitingFor: "approval" } : { status: "done", text: "Standup at 10.", isError: false });
+  startRunner([{ ...EMAIL, cancelAfterMs: 400 }, { name: "calendar__list_events" }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "Standup at 10." });
+  const [first] = server.toolCalls.get("t-1")!;
+  expect(server.withdrawnCalls.get("t-1")).toEqual([first.call.callId]);
+});
+
+test("stopping the turn while a call waits ends the agent, and the call isn't asked about again", async () => {
+  server.toolCall = () => ({ status: "pending", waitingFor: "approval" });
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await expect.poll(() => server.toolCalls.get("t-1")?.length ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
+  server.stopping.add("t-1"); // the next events, here the empty heartbeat, bring the stop
+  await finished("t-1").toMatchObject({ status: "cancelled" });
+  const asked = server.toolCalls.get("t-1")!.length;
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(server.toolCalls.get("t-1")).toHaveLength(asked);
+});
+
+test("a call to a turn that's over on the server stops the agent", async () => {
+  server.toolCall = () => ({ status: 409, detail: "This turn isn't working any more." });
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await expect.poll(() => server.toolCalls.get("t-1")?.length, { timeout: 15_000 }).toBe(1);
+  await expect.poll(() => runner!.activeTurns().length).toBe(0);
+  expect(server.finished.has("t-1")).toBe(false);
+});
+
+test("two turns at once have their own secrets, and each one's calls reach its own turn", async () => {
+  // Neither is answered until both have called: they really run side by side.
+  server.toolCall = (_call, _times, turnId) => (server.toolCalls.size === 2 ? { status: "done", text: `Sent for ${turnId}.`, isError: false } : { status: "pending", waitingFor: "approval" });
+  startRunner([EMAIL]);
+  for (const id of ["t-1", "t-2"]) server.addTurn(localTurn({ id }));
+  await finished("t-1").toMatchObject({ reply: "Sent for t-1." });
+  await finished("t-2").toMatchObject({ reply: "Sent for t-2." });
+  const configs = record.lines().flatMap((line) => (line.mcpConfig ? [line.mcpConfig as { mcpServers: Record<string, { url: string }> }] : []));
+  expect(configs).toHaveLength(2);
+  const secrets = configs.flatMap(({ mcpServers }) => Object.values(mcpServers).map(({ url }) => url.split("/mcp/")[1]));
+  expect(new Set(secrets).size).toBe(4); // a permission and a tools address for each turn
+});
+
+test("a lost connection asks again with the same call; a server that stays away is told to the agent", async () => {
+  server.toolCall = (call, times) => {
+    if (call.name === "calendar__list_events") return { status: 503, detail: "Busy" };
+    return times === 1 ? { status: 503, detail: "Busy" } : { status: "done", text: "Sent.", isError: false };
+  };
+  startRunner([EMAIL, { name: "calendar__list_events" }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded" });
+  const answers = record.lines().filter((line) => line.toolCall);
+  expect(answers).toEqual([
+    { toolCall: "gmail__send_email", text: "Sent.", isError: false },
+    { toolCall: "calendar__list_events", text: expect.stringContaining("It isn't known whether this was done."), isError: true },
+  ]);
+  const asked = server.toolCalls.get("t-1")!.map(({ call }) => `${call.name} ${call.callId}`);
+  expect(asked).toHaveLength(5);
+  expect(new Set(asked).size).toBe(2);
+});
+
+test("a call the server refuses is told to the agent in its words, once", async () => {
+  server.toolCall = () => ({ status: 422, detail: "The arguments are too long." });
+  startRunner([EMAIL]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "The arguments are too long." });
+  expect(server.toolCalls.get("t-1")).toHaveLength(1);
+});
+
+test("a server from before the tools: the turn runs as it always did", async () => {
+  server.tools = null;
+  startRunner([], { FAKE_SCENARIO: "text" });
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "Hello world" });
+  expect(record.lines()[0]).toMatchObject({ system: "You fix bugs." });
+  expect(server.events("t-1").some((event) => event.type === "status")).toBe(false);
+});
+
+test("tools that can't be loaded don't stop the turn, and the chat says so", async () => {
+  const api = createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch });
+  expect((await api.listTools("t-0")).tools).toEqual([SEND_EMAIL, READ_CALENDAR]);
+  server.tools = { tools: "broken" as never, instructions: "" };
+  startRunner([], { FAKE_SCENARIO: "text" });
+  server.addTurn(localTurn({ id: "t-1" }) as LocalTurn);
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "Hello world" });
+  expect(server.events("t-1")[0]).toEqual({ type: "status", text: "BotDesk's tools couldn't be loaded, so this turn runs without them." });
+});
+
+test("a server that refuses plans is remembered: the next turn doesn't try one", async () => {
+  server.takesPlans = false;
+  const planning: AgentAdapter = {
+    id: "claude-code",
+    name: "Claude Code",
+    detect: async () => AGENTS[0],
+    runTurn: async (_input, io) => {
+      io.emit({ type: "plan", steps: [{ text: "Fix the bug", status: "in_progress" }] });
+      return { status: "succeeded", reply: "ok" };
+    },
+  };
+  startRunner([], {}, new Map([["claude-code", planning]]));
+  for (const id of ["t-1", "t-2"]) {
+    server.addTurn(localTurn({ id }));
+    await finished(id).toBeTruthy();
+    expect(server.events(id)).toEqual([{ type: "status", text: "Fix the bug" }]);
+  }
+  expect(server.refusedPlans).toBe(1);
+});

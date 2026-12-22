@@ -14,7 +14,7 @@ from src.main import create_app
 from src.models import File
 from src.storage import DatabaseStorage, Limits, StorageError
 from src.storage.database import used_bytes
-from tests.conftest import Postgres, pg_settings, sign_up
+from tests.conftest import Postgres, _empty_database, pg_settings, postgres_url, sign_up
 from tests.tools.test_file_tools import _pdf
 
 LIMITS = Limits(file_mb=1, org_mb=1, total_mb=2)
@@ -68,8 +68,10 @@ async def test_two_servers_cant_both_take_the_last_space(database: tuple[AsyncEn
 
 
 @pytest.fixture
-async def diskless(pg: Postgres) -> AsyncIterator[httpx.AsyncClient]:
-    """The app as on Vercel: no disk, nothing set up, bots replying. (`pg` empties the database.)"""
+async def diskless() -> AsyncIterator[httpx.AsyncClient]:
+    """The app as on Vercel: no disk, nothing set up, bots replying. Not beside `pg`'s app, whose
+    worker (with a disk) would take some of its runs."""
+    await _empty_database(postgres_url())
     app = create_app(pg_settings(local_files=False))
     async with (
         app.router.lifespan_context(app),

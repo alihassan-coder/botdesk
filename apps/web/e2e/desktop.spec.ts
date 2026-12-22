@@ -49,9 +49,10 @@ test("sending a message gets a streamed reply from the bot", async ({ page }) =>
 
 test("approving an action updates the card and the approvals count", async ({ page }) => {
   await page.goto("/chat/t_inbox");
-  await page.getByRole("button", { name: "Approve" }).first().click();
+  const card = page.getByRole("group", { name: "Approval: Send reply to Vicky (Globex)" });
+  await card.getByRole("button", { name: "Approve" }).click();
 
-  await expect(page.getByText(/Approved by you/)).toBeVisible();
+  await expect(card.getByText(/Approved by you/)).toBeVisible();
   await expect(page.getByText("Done: Send reply to Vicky (Globex).")).toBeVisible();
   await expect(page.locator("[data-sidebar=sidebar]").getByRole("link", { name: "Approvals, 2 waiting" })).toBeVisible();
 });

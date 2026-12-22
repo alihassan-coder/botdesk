@@ -270,6 +270,8 @@ export interface ApiRun {
   threadId: string;
   triggerMessageId: string | null;
   replyMessageId: string | null;
+  /** The person it works for: only they may continue it or try it again. */
+  requesterId?: string | null;
   status: ApiRunStatus;
   stepsUsed: number;
   maxSteps: number;
@@ -423,7 +425,7 @@ export type ApiRunEvent = {
   createdAt: string;
 } & (
   | { kind: "message_saved"; data: { message: ApiMessage } }
-  | { kind: "run_started"; data: { botId: string } }
+  | { kind: "run_started"; data: { botId: string; requesterId?: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
   /** The answer is written and being checked (ADR 0041); "fixing": the bot writes it again, and its next words replace it. */
   | { kind: "reply_check"; data: { messageId: string; botId: string; state: "checking" | "fixing" } }

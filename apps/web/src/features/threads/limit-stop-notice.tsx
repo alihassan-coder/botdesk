@@ -2,7 +2,7 @@ import { Play } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { actions, useBot, useChatMovedOn, useThread } from "@/data/store";
+import { actions, useBot, useChatMovedOn, useThread, useWhoseRun } from "@/data/store";
 import type { Message } from "@/data/types";
 
 const LIMIT = /reached its (?:time )?limit/i;
@@ -22,11 +22,13 @@ export function stoppedAtLimit(message: Message): boolean {
  * picks the run up where it stopped, every step it took still in mind. When it can't (the chat moved on,
  * a reply from before a reload, the demo) it sends "Continue where you left off." (to the bot by name
  * in a group), which starts a fresh run that reads the chat so far. Once the chat has moved on, a quiet line.
+ * The run works with the rights of the person who asked, so only they get the button.
  */
 export function LimitStopNotice({ message }: { message: Message }) {
   const bot = useBot(message.author.type === "bot" ? message.author.id : undefined);
   const thread = useThread(message.threadId);
   const movedOn = useChatMovedOn(message);
+  const whose = useWhoseRun(message);
   const text = thread?.kind === "group" && bot ? `@${bot.handle} ${CONTINUE}` : CONTINUE;
 
   if (movedOn) return <p className="text-xs text-muted-foreground">Stopped at its limit</p>;
@@ -37,15 +39,17 @@ export function LimitStopNotice({ message }: { message: Message }) {
       <AlertDescription>
         <p>{message.error} Nothing went wrong: a run gets a set number of steps and minutes, and this job needed more.</p>
         <div className="mt-2">
-          <Button
-            size="sm"
-            onClick={async () => {
-              const result = await actions.continueStopped(message, text);
-              if (!result.ok) toast.error(result.error);
-            }}
-          >
-            Continue
-          </Button>
+          {whose ? <p>{whose} asked for this, so only they can continue it.</p> : (
+            <Button
+              size="sm"
+              onClick={async () => {
+                const result = await actions.continueStopped(message, text);
+                if (!result.ok) toast.error(result.error);
+              }}
+            >
+              Continue
+            </Button>
+          )}
         </div>
       </AlertDescription>
     </Alert>

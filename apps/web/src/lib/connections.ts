@@ -1,4 +1,4 @@
-import type { AccountConnection, Bot, BotTools, ConnectionOwner, ServerConnector } from "@/data/types";
+import type { AccountConnection, Bot, BotTools, ConnectionOwner, ServerConnector, User } from "@/data/types";
 import { sitePath } from "./next-path";
 
 /** How a self-hoster sets up Google sign-in (Connect apps links it when a connector isn't set up). */
@@ -96,9 +96,14 @@ export function bindableConnections(accounts: AccountConnection[], connectorId: 
   );
 }
 
-/** The account to suggest for a bot's app: your own first, then the bot's or the organization's. */
-export function accountFor(accounts: AccountConnection[], connectorId: string, botId: string, currentUserId: string): AccountConnection | undefined {
-  const usable = bindableConnections(accounts, connectorId, botId, currentUserId);
+/** The accounts you may give a bot yourself: the organization's is for owners and admins to give (the API refuses members). */
+export function givableConnections(accounts: AccountConnection[], connectorId: string, botId: string, me: Pick<User, "id" | "role">): AccountConnection[] {
+  return bindableConnections(accounts, connectorId, botId, me.id).filter((c) => c.ownerKind !== "org" || me.role !== "member");
+}
+
+/** The account to give a bot for its app: your own first, then the bot's or the organization's. */
+export function accountFor(accounts: AccountConnection[], connectorId: string, botId: string, me: Pick<User, "id" | "role">): AccountConnection | undefined {
+  const usable = givableConnections(accounts, connectorId, botId, me);
   return usable.find((c) => c.ownerKind === "member") ?? usable[0];
 }
 
@@ -132,7 +137,10 @@ export interface BotAccess {
   has: boolean;
   /** It works through another account of the same app now. */
   hasOther: boolean;
-  /** A good guess, so most people only press the button: it's waiting for an account, or it's your only bot. */
+  /**
+   * A good guess, so most people only press the button: your only bot, or one waiting for an account you sign
+   * in to. An app with a key may be on for every bot from the start, which says nothing about who should have it.
+   */
   suggested: boolean;
 }
 
@@ -143,6 +151,7 @@ export function botsForAccount(account: AccountConnection, bots: Bot[], tools: R
     const plugin = tools[bot.id]?.plugins.find((p) => p.pluginId === account.connectorId);
     const has = plugin?.enabled === true && plugin.connectionId === account.id;
     const hasOther = plugin?.enabled === true && plugin.connectionId !== null && !has;
-    return { bot, has, hasOther, suggested: !has && !hasOther && (plugin?.enabled === true || allowed.length === 1) };
+    const waiting = account.authType === "oauth2" && plugin?.enabled === true;
+    return { bot, has, hasOther, suggested: !has && !hasOther && (waiting || allowed.length === 1) };
   });
 }

@@ -47,7 +47,6 @@ const readPage = { doing: "Reading", did: "Read", base: "read" };
 const TOOLS: Record<string, Words> = {
   "web.search": webSearch,
   "brave-search.search": webSearch,
-  "browser.search": webSearch,
   "web.read": words("Reading a web page", "Read a web page", "read a web page", { about: siteAt, short: readPage, many: (n) => `Read ${n} web pages` }),
 
   "gmail.search": words("Searching the inbox", "Searched the inbox", "search the inbox", { about: forQuery, many: (n) => `Searched the inbox ${n} times` }),
@@ -64,6 +63,7 @@ const TOOLS: Record<string, Words> = {
   "gmail.trash": words("Moving an email to the trash", "Moved an email to the trash", "move an email to the trash", { many: (n) => `Moved ${n} emails to the trash` }),
 
   "browser.open": words("Opening a page", "Opened a page", "open a page", { about: siteAt, short: { doing: "Opening", did: "Opened", base: "open" }, many: (n) => `Opened ${n} pages` }),
+  "browser.search": words("Searching on the page", "Searched on the page", "search on the page", { many: (n) => `Searched ${n} times on the page` }),
   "browser.read": words("Reading the page", "Read the page", "read the page", { many: (n) => `Read ${n} pages` }),
   "browser.follow": words("Following a link", "Followed a link", "follow a link", { many: (n) => `Followed ${n} links` }),
   "browser.click": words("Clicking on the page", "Clicked on the page", "click on the page", { many: (n) => `Clicked ${n} times on the page` }),
@@ -98,6 +98,30 @@ const TOOLS: Record<string, Words> = {
   "platform.create_routine": words("Creating a routine", "Created a routine", "create a routine"),
 };
 
+/** Tools that only look, or work in the bot's own files and computer. Every other one changes something people care about. */
+const INSIDE = new Set([
+  "web.search", "web.read", "brave-search.search",
+  "gmail.search", "gmail.read_thread", "gmail.read_attachment", "gmail.list_labels", "gmail.list_drafts",
+  "browser.open", "browser.read", "browser.follow", "browser.search", "browser.back", "browser.screenshot", "browser.download",
+  "computer.run", "computer.inspect", "computer.start_app", "computer.stop_app", "computer.app_logs", "computer.preview", "computer.open",
+  "computer.screenshot", "computer.upload", "computer.download",
+  "files.list", "files.read", "files.save",
+  "platform.list_bots", "platform.get_bot", "platform.list_approvals", "platform.usage",
+]);
+export const staysInside = (tool: string) => INSIDE.has(tool);
+
+/** Small changes that come in long rows (labels, clicks) can share a line, which names them first. */
+const SMALL = new Set(["gmail.add_labels", "gmail.remove_labels", "gmail.archive", "gmail.create_draft", "browser.click", "browser.type", "browser.choose"]);
+
+/**
+ * A step nobody should have to open a line to find out about: it sent, deleted or changed something, or it's a
+ * tool we don't know. Not one that didn't happen, and not a local agent's (its own words say what each step was).
+ */
+export function standsOut({ tool, status }: Pick<ToolCallPart, "tool" | "status">): boolean {
+  if (status === "failed" || status === "denied") return false;
+  return status === "unknown" || !(staysInside(tool) || SMALL.has(tool) || tool.startsWith("local."));
+}
+
 /** The words for one call, with what it was about when we know. */
 function sentence({ tool, args = {} }: Pick<ToolCallPart, "tool" | "args">): Pick<Words, "doing" | "did" | "base"> {
   // A local agent describes its own steps ("Edit src/app.ts"), so its words are used as they are.
@@ -129,13 +153,17 @@ export function stepWords(part: Pick<ToolCallPart, "tool" | "args" | "status">):
 
 /**
  * Several finished steps as one line, about the ones that worked: "Ran 12 commands", or "Searched the
- * inbox and 3 more steps". How many didn't is `failedSteps`' to say.
+ * inbox and 3 more steps". One that changed something is named before those that only looked. How many
+ * didn't work is `failedSteps`' to say.
  */
 export function stepsSummary(parts: Pick<ToolCallPart, "tool" | "args" | "status">[]): string {
   if (parts.length === 1) return stepWords(parts[0]);
   const worked = parts.filter((p) => p.status === "succeeded");
-  if (worked.length === 0) return `Tried ${parts.length} things that didn't work`;
-  const [first] = worked;
+  if (worked.length === 0) {
+    const failed = parts.filter((p) => p.status !== "denied").length;
+    return failed > 0 ? `Tried ${things(failed)} that didn't work` : `Wasn't allowed to do ${things(parts.length)}`;
+  }
+  const first = worked.find((p) => !staysInside(p.tool)) ?? worked[0];
   if (worked.length === 1) return stepWords(first);
   const kind = (tool: string) => TOOLS[tool] ?? tool;
   const many = worked.every((p) => kind(p.tool) === kind(first.tool)) ? TOOLS[first.tool]?.many : undefined;
@@ -143,8 +171,14 @@ export function stepsSummary(parts: Pick<ToolCallPart, "tool" | "args" | "status
   return many ? many(worked.length) : `${stepWords(first)} and ${more} more ${more === 1 ? "step" : "steps"}`;
 }
 
-/** "1 didn't work", next to the summary of the ones that did. "" when there's nothing to add. */
+const things = (n: number) => (n === 1 ? "1 thing" : `${n} things`);
+
+/** "1 didn't work, 2 weren't allowed", next to the summary of the rest. "" when the summary says it all. */
 export function failedSteps(parts: Pick<ToolCallPart, "status">[]): string {
-  const failed = parts.filter((p) => p.status === "failed" || p.status === "denied").length;
-  return failed > 0 && failed < parts.length ? `${failed} didn't work` : "";
+  const count = (status: ToolCallPart["status"]) => parts.filter((p) => p.status === status).length;
+  const [worked, failed, denied] = [count("succeeded"), count("failed"), count("denied")];
+  return [
+    failed > 0 && worked > 0 ? `${failed} didn't work` : "",
+    denied > 0 && worked + failed > 0 ? `${denied} ${denied === 1 ? "wasn't" : "weren't"} allowed` : "",
+  ].filter(Boolean).join(", ");
 }

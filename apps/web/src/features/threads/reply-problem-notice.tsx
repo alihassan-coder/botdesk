@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CircleAlert, Square } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useBot } from "@/data/store";
+import { useBot, useWhoseRun } from "@/data/store";
 import type { Message } from "@/data/types";
 import { replyProblem, type WayOn } from "@/lib/reply-problem";
 import { BudgetStopNotice } from "./budget-stop-notice";
@@ -17,6 +17,7 @@ import { TryAgainButton } from "./try-again-button";
 export function ReplyProblemNotice({ message, movedOn = false }: { message: Message; movedOn?: boolean }) {
   const isBots = message.author.type === "bot";
   const bot = useBot(isBots ? message.author.id : undefined);
+  const whose = useWhoseRun(message);
 
   if (!isBots) return <NotSent message={message} />;
   if (movedOn) return <p className="text-xs text-pretty text-muted-foreground">{message.errorCode === "stopped" ? STOPPED : `This reply didn't finish. ${message.error ?? ""}`}</p>;
@@ -46,7 +47,7 @@ export function ReplyProblemNotice({ message, movedOn = false }: { message: Mess
         <div className="mt-2 flex flex-wrap gap-2">
           {ways.map((way) => {
             if (way === "try-again") return <TryAgainButton key={way} message={message} variant={variant(way)} />;
-            if (way === "change-model") return bot ? <ChangeModelDialog key={way} bot={bot} message={message} variant={variant(way)} /> : null;
+            if (way === "change-model") return bot && !whose ? <ChangeModelDialog key={way} bot={bot} message={message} variant={variant(way)} /> : null;
             const { href, label } = PLACES[way];
             return (
               <Button key={way} asChild size="sm" variant={variant(way)}>

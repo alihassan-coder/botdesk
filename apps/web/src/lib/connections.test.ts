@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountConnection, Bot, BotToolPlugin, BotTools, ServerConnector } from "@/data/types";
-import { accessLabel, bindableConnections, botsForAccount, callbackOutcome, newestAccount, oauthReturnPath, ownerLabel, ownerOf, returnLabel, splitConnectors } from "./connections";
+import { accessLabel, accountFor, bindableConnections, botsForAccount, callbackOutcome, newestAccount, oauthReturnPath, ownerLabel, ownerOf, returnLabel, splitConnectors } from "./connections";
 
 const account = (patch: Partial<AccountConnection>): AccountConnection => ({
   id: "c1", connectorId: "gmail", ownerKind: "member", ownerUserId: "u1", ownerBotId: null, authType: "oauth2",
@@ -63,6 +63,16 @@ describe("connections", () => {
   });
 });
 
+describe("the account a new bot gets", () => {
+  const orgs = account({ id: "org", ownerKind: "org", ownerUserId: null });
+
+  it("is yours first, and the organization's only when you may give it", () => {
+    expect(accountFor([orgs, account({ id: "mine" })], "gmail", "b1", { id: "u1", role: "member" })?.id).toBe("mine");
+    expect(accountFor([orgs], "gmail", "b1", { id: "u1", role: "admin" })?.id).toBe("org");
+    expect(accountFor([orgs], "gmail", "b1", { id: "u1", role: "member" })).toBeUndefined();
+  });
+});
+
 describe("what works first on Connect apps", () => {
   const app = (id: string, patch: Partial<ServerConnector>) => ({ id, name: id, authType: "oauth2", setup: "ready", ...patch }) as ServerConnector;
   const ids = (split: ReturnType<typeof splitConnectors>) => ({ works: split.works.map((c) => c.id), builtIn: split.builtIn.map((c) => c.id), more: split.more.map((c) => c.id) });
@@ -85,6 +95,11 @@ describe("which bots may use a new account", () => {
     const rows = botsForAccount(account({}), [bot("waiting"), bot("off"), bot("busy")], { waiting: gmail(true), off: gmail(false), busy: gmail(true, "c9") });
     expect(suggested(rows)).toEqual(["waiting"]);
     expect(rows.find((r) => r.bot.id === "busy")?.hasOther).toBe(true);
+  });
+
+  it("doesn't guess for an app with a key, which may be on for every bot from the start", () => {
+    const rows = botsForAccount(account({ authType: "api_key" }), [bot("a"), bot("b")], { a: gmail(true), b: gmail(true) });
+    expect(suggested(rows)).toEqual([]);
   });
 
   it("suggests your only bot, and knows when a bot has the account already", () => {

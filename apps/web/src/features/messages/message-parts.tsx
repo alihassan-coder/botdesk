@@ -1,4 +1,5 @@
 import type { Message, MessagePart, SlashCommandPart, ToolCallPart as ToolCallPartData } from "@/data/types";
+import { standsOut } from "@/lib/tool-words";
 import { ApprovalCard } from "@/features/approvals/approval-card";
 import { CheckingLine } from "@/features/receipts/checking-line";
 import { ReceiptPart } from "@/features/receipts/receipt-part";
@@ -13,9 +14,9 @@ import { ToolCallPart, previewOf } from "./tool-call-part";
 import { ToolSteps } from "./tool-steps";
 import { WorkLogPart } from "./work-log-part";
 
-/** A preview's link and a call a person must check stay in view; every other step can fold away with its neighbours. */
+/** A preview's link and a step that changed something (or may have) stay in view; every other step can fold away with its neighbours. */
 const folds = (part: MessagePart | undefined): part is ToolCallPartData =>
-  part?.type === "tool-call" && part.status !== "unknown" && !previewOf(part);
+  part?.type === "tool-call" && !standsOut(part) && !previewOf(part);
 
 /**
  * Turns each part of a message into its card. This switch is the one place that

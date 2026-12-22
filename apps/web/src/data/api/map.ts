@@ -85,9 +85,11 @@ export function toMessage({ id, threadId, author, parts, status, createdAt }: Ap
 }
 
 /** A reply its run wrote when it reached its limit says so in a part of its own: Continue goes on from there. */
-function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId"> {
+function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId" | "requesterId"> {
   const stop = parts.find((part) => part.type === "limit-stop");
-  return stop ? { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId) } : {};
+  if (!stop) return {};
+  const whose = typeof stop.requesterId === "string" ? { requesterId: stop.requesterId } : {};
+  return { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId), ...whose };
 }
 
 /**

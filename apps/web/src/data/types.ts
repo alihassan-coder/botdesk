@@ -320,6 +320,8 @@ export interface Message {
   checking?: "checking" | "fixing";
   /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
+  /** API only: the person that run works for. It acts with their rights, so only they may continue it or try it again. */
+  requesterId?: ID;
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */
   readWhileWorking?: boolean;

@@ -30,8 +30,9 @@ describe("MessageParts", () => {
   it("renders every kind of card", () => {
     renderUI(<MessageParts message={everyPart} isOwn={false} />);
 
-    // Tools the bot used, in one line.
-    expect(screen.getByRole("button", { name: "Used Send email · 1 didn't work" })).toBeInTheDocument();
+    // What the bot did: a tool we don't know stays in view, and so does what didn't work.
+    expect(screen.getByText("Used Send email")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't use Read inbox")).toBeInTheDocument();
     // A send whose outcome is unknown stays in view: it says it may have happened.
     expect(screen.getByText("Tried to send an email. It may have been done")).toBeInTheDocument();
     expect(screen.getByText("Gmail didn't answer in time.")).toBeInTheDocument();
@@ -93,6 +94,13 @@ describe("what a bot did", () => {
     expect(screen.getByText("Read an email")).toBeInTheDocument();
     expect(screen.getByText("Couldn't read an email")).toBeInTheDocument();
     expect(screen.getByText("Gmail was busy.")).toBeInTheDocument();
+  });
+
+  it("an email it sent stays in view between the steps that fold", () => {
+    const steps = [step("x1", "gmail.search"), step("x2", "gmail.read_thread"), step("x3", "gmail.send"), step("x4", "gmail.search"), step("x5", "gmail.read_thread")];
+    renderUI(<MessageParts message={reply(steps)} isOwn={false} />);
+    expect(screen.getByText("Sent an email")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Searched the inbox and 1 more step" })).toHaveLength(2);
   });
 
   it("says what it's doing right now", () => {

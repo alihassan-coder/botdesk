@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failedSteps, stepsSummary, stepWords } from "./tool-words";
+import { failedSteps, standsOut, stepsSummary, stepWords } from "./tool-words";
 
 const step = (tool: string, args?: Record<string, unknown>, status: "running" | "succeeded" | "failed" | "denied" | "unknown" = "succeeded") => ({ tool, args, status });
 
@@ -42,15 +42,29 @@ describe("several steps in one line", () => {
 
   it("says the first and how many more otherwise", () => {
     expect(stepsSummary([step("gmail.search", { query: "invoices" }), step("gmail.read_thread")])).toBe("Searched the inbox for “invoices” and 1 more step");
-    expect(stepsSummary([step("mcp-1.a"), step("mcp-1.b"), step("mcp-1.c")])).toBe("Used A and 2 more steps");
   });
 
   it("is about what worked, and says how many didn't", () => {
     const steps = [step("web.read", {}, "failed"), step("web.search", { query: "CRM" }), step("web.read", {}, "denied")];
     expect(stepsSummary(steps)).toBe("Searched the web for “CRM”");
-    expect(failedSteps(steps)).toBe("2 didn't work");
+    expect(failedSteps(steps)).toBe("1 didn't work, 1 wasn't allowed");
     const none = [step("web.read", {}, "failed"), step("web.read", {}, "failed")];
     expect(stepsSummary(none)).toBe("Tried 2 things that didn't work");
     expect(failedSteps(none)).toBe("");
+    const refused = [step("web.read", {}, "denied"), step("web.read", {}, "denied")];
+    expect(stepsSummary(refused)).toBe("Wasn't allowed to do 2 things");
+    expect(failedSteps(refused)).toBe("");
+    expect([stepsSummary([none[0], refused[0]]), failedSteps([none[0], refused[0]])]).toEqual(["Tried 1 thing that didn't work", "1 wasn't allowed"]);
+  });
+
+  it("names what changed something before what only looked", () => {
+    expect(stepsSummary([step("browser.open"), step("browser.click"), step("browser.read")])).toBe("Clicked on the page and 2 more steps");
+  });
+
+  it("never folds away a step that sent, deleted or changed something, or that we can't tell about", () => {
+    for (const tool of ["gmail.send", "gmail.send_draft", "gmail.trash", "files.delete", "platform.edit_bot", "mcp-1a2b.create_issue"]) expect(standsOut(step(tool))).toBe(true);
+    for (const tool of ["gmail.search", "web.read", "files.save", "computer.run", "platform.list_bots", "local.codex.shell"]) expect(standsOut(step(tool))).toBe(false);
+    expect(standsOut(step("web.read", {}, "unknown"))).toBe(true);
+    expect(standsOut(step("gmail.send", {}, "denied"))).toBe(false); // it didn't happen
   });
 });

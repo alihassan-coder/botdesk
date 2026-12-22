@@ -1524,20 +1524,22 @@ const chatActions = {
 
   /**
    * Try again, on a reply that failed or was stopped: the bot answers the same message. On the API its run
-   * goes on from its last saved step (or starts over), and the message isn't sent twice. When the chat has
-   * moved on, or in the demo, the message is sent again. A message of yours that wasn't sent is sent now.
+   * goes on from its last saved step (or starts over, unless that would do something twice: then it says what
+   * was done), and the message isn't sent twice. When the chat has moved on, or in the demo, the message is
+   * sent again. A message of yours that wasn't sent is sent now.
    */
   async tryAgain(message: Message): Promise<ActionResult> {
     const mine = message.author.type === "user";
     const runId = message.stoppedRunId;
-    if (mine || isDemoMode() || !runId) return askAgain(message);
+    if (mine || isDemoMode()) return askAgain(message);
+    if (!runId) return { ok: false, error: ASK_IN_CHAT };
     const orgId = state.org.id;
     try {
       const run = await runApi.retry(orgId, runId);
       set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...retryReply(st, message, run.id) }) : st));
       return { ok: true };
     } catch (error) {
-      if (error instanceof ApiError && error.code === "send_instead") return askAgain(message);
+      if (error instanceof ApiError && error.code === "send_instead") return askTheSameAgain(orgId, runId, message);
       return failure(error);
     }
   },
@@ -1696,16 +1698,34 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
   }
 }
 
-/** Sends the message a reply was answering once more (or your own that wasn't sent), in place of what failed. */
-function askAgain(failed: Message): ActionResult {
-  const chat = state.messages.filter((m) => m.threadId === failed.threadId);
-  const asked = failed.author.type === "user" ? failed : chat.slice(0, chat.findIndex((m) => m.id === failed.id)).findLast((m) => m.author.type === "user");
+const ASK_IN_CHAT = "Ask again in the chat: what this was answering can't be sent again from here.";
+
+/** The chat moved on, so exactly the message this run was answering is sent once more: only when you wrote it
+ *  yourself (not a routine, another bot or someone else), and it's here to be sent. */
+async function askTheSameAgain(orgId: string, runId: string, failed: Message): Promise<ActionResult> {
+  try {
+    const { triggerMessageId } = await runApi.get(orgId, runId);
+    const asked = state.messages.find((m) => m.id === triggerMessageId);
+    const mine = asked?.author.type === "user" && asked.author.id === state.currentUserId;
+    return mine ? askAgain(failed, asked) : { ok: false, error: ASK_IN_CHAT };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Sends a message once more, in place of what failed: `asked`, or your own that wasn't sent, or (in the demo) the last one before the reply. */
+function askAgain(failed: Message, asked = failed.author.type === "user" ? failed : lastAskedBefore(failed)): ActionResult {
   const text = asked?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n") ?? "";
   const files = asked?.parts.flatMap((p) => (p.type === "file" ? [toAttachment(p)] : [])) ?? [];
   if (!text && files.length === 0) return { ok: false, error: "The message it was answering isn't here any more. Send it again." };
   set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== failed.id) }));
   actions.sendMessage(failed.threadId, text, files);
   return { ok: true };
+}
+
+function lastAskedBefore(reply: Message): Message | undefined {
+  const chat = state.messages.filter((m) => m.threadId === reply.threadId);
+  return chat.slice(0, chat.findIndex((m) => m.id === reply.id)).findLast((m) => m.author.type === "user");
 }
 
 /** A file in a sent message, as something to attach again (sending needs only its id and what the chat shows). */
@@ -3938,9 +3958,10 @@ export const actions = {
    * its own catalogue: the template's instructions and Tools, the instance's default model, and the
    * template's security level or the org's default, whichever is stricter. The demo does the same.
    * So it can start at once, it gets the account you already connected for its app, or a local agent
-   * that's ready on your computer, and a good first message waits in its chat's message box.
+   * that's ready on your computer, and a good first message waits in its chat's message box. `uses`: the
+   * accounts it got; `problem`: why it didn't get one (it's on the team either way).
    */
-  async createBotFromTemplate(templateId: string): Promise<ActionResult & { threadId?: string }> {
+  async createBotFromTemplate(templateId: string): Promise<ActionResult & { threadId?: string; uses?: string[]; problem?: string }> {
     const t = state.templates.items.find((x) => x.id === templateId);
     if (!t) return { ok: false, error: "That bot isn't in the marketplace any more." };
     const localModel = t.needsLocalAgent ? state.models.find((m) => isLocalModel(m.id))?.id : undefined;
@@ -3958,12 +3979,16 @@ export const actions = {
       const bot = toBot(await templateApi.hire(orgId, t.id));
       const opened = await openNewBot(orgId, bot);
       if (opened.threadId) saveDraft(opened.threadId, t.firstMessage);
-      // The bot is hired either way: what couldn't be set here is asked for where it's needed.
-      await Promise.all([
-        ...t.plugins.map((pluginId) => workThroughMyAccount(bot.id, pluginId)),
-        ...(localModel ? [actions.editBot(bot.id, { modelId: localModel })] : []),
+      const [given, model] = await Promise.all([
+        Promise.all(t.plugins.map((pluginId) => workThroughMyAccount(bot.id, pluginId))),
+        localModel ? actions.editBot(bot.id, { modelId: localModel }) : undefined,
       ]);
-      return opened;
+      const uses = given.flatMap((g) => (g.account ? [g.account] : []));
+      return {
+        ...opened,
+        uses: uses.length > 0 ? uses : undefined,
+        problem: given.find((g) => g.error)?.error ?? (model && !model.ok ? model.error : undefined),
+      };
     } catch (error) {
       return failure(error);
     }
@@ -4366,11 +4391,14 @@ async function openNewBot(orgId: string, bot: Bot): Promise<ActionResult & { thr
   }
 }
 
-/** Gives a new bot the account you already connected for one of its apps, so it can start at once. */
-async function workThroughMyAccount(botId: string, pluginId: string): Promise<void> {
+/** Gives a new bot the account you already connected for one of its apps, so it can start at once. Says which, or why not. */
+async function workThroughMyAccount(botId: string, pluginId: string): Promise<{ account?: string; error?: string }> {
   if (state.accounts.status !== "ready") await actions.loadConnections();
-  const account = accountFor(state.accounts.items, pluginId, botId, state.currentUserId);
-  if (account) await actions.setBotTools(botId, [{ pluginId, enabled: true, connectionId: account.id }]);
+  const me = state.users.find((u) => u.id === state.currentUserId);
+  const account = me && accountFor(state.accounts.items, pluginId, botId, me);
+  if (!account) return {};
+  const given = await actions.setBotTools(botId, [{ pluginId, enabled: true, connectionId: account.id }]);
+  return given.ok ? { account: account.accountLabel } : { error: given.error };
 }
 
 /* ---------- Mock timers ---------- */
@@ -4823,6 +4851,13 @@ export const useChatMovedOn = ({ id, threadId }: Pick<Message, "id" | "threadId"
     const index = s.messages.findIndex((m) => m.id === id);
     return index !== -1 && s.messages.some((m, i) => i > index && m.threadId === threadId);
   }, [id, threadId]));
+
+/** The name of the person a reply's run works for, when that isn't you: only they may continue it or try it again. */
+export const useWhoseRun = ({ requesterId }: Pick<Message, "requesterId">): string | undefined =>
+  useStore(useCallback((s: State) => {
+    if (!requesterId || requesterId === s.currentUserId) return undefined;
+    return s.users.find((u) => u.id === requesterId)?.name ?? "The person who asked";
+  }, [requesterId]));
 
 export const useApproval = (id: string) => useStore(useCallback((s: State) => s.approvals.find((a) => a.id === id), [id]));
 /** A bot's record (ADR 0041); undefined until `loadBotTrust` asks for it. */

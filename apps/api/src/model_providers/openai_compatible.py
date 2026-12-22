@@ -3,13 +3,14 @@ servers (Ollama, LM Studio, vLLM). One adapter with a base URL, plus a small per
 which models to keep and how to read their details.
 
 Models come from `GET {base}/models` with `Authorization: Bearer <key>`. Chat goes through
-LangChain's `ChatOpenAI` pointed at the same base URL, so no extra packages are needed.
+LangChain's `ChatOpenAI` pointed at the same base URL, so no extra packages are needed (`openai_chat.py`
+adds what Gemini and OpenRouter need on top).
 """
 
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from langchain_core.language_models import BaseChatModel
@@ -106,6 +107,8 @@ class OpenAICompatibleAdapter:
     # Ask for token counts at the end of a streamed reply (`stream_options.include_usage`), which
     # usage records need. The built-in providers support it; custom servers may refuse the field.
     stream_usage: bool = True
+    # Whose own fields the chat model keeps between a tool call and its result (`openai_chat.py`).
+    keeps_reasoning_of: Literal["gemini", "openrouter"] | None = None
 
     def _base(self, base_url: str | None) -> str:
         base = (self.base_url or base_url or "").rstrip("/")
@@ -127,7 +130,11 @@ class OpenAICompatibleAdapter:
         server's requests through `transport` (see `chat_http_client`)."""
         from langchain_openai import ChatOpenAI  # slow SDK: load on first use
 
-        return ChatOpenAI(
+        from src.model_providers.openai_chat import GeminiChat, OpenRouterChat
+
+        classes = {None: ChatOpenAI, "gemini": GeminiChat, "openrouter": OpenRouterChat}
+        chat_class = classes[self.keeps_reasoning_of]
+        return chat_class(
             model_name=model,
             openai_api_key=SecretStr(api_key or NO_KEY),
             openai_api_base=self._base(base_url),
@@ -140,7 +147,9 @@ class OpenAICompatibleAdapter:
 
 
 OPENAI = OpenAICompatibleAdapter("https://api.openai.com/v1", _openai)
-GEMINI = OpenAICompatibleAdapter("https://generativelanguage.googleapis.com/v1beta/openai", _gemini)
-OPENROUTER = OpenAICompatibleAdapter("https://openrouter.ai/api/v1", _openrouter)
+GEMINI = OpenAICompatibleAdapter(
+    "https://generativelanguage.googleapis.com/v1beta/openai", _gemini, keeps_reasoning_of="gemini"
+)
+OPENROUTER = OpenAICompatibleAdapter("https://openrouter.ai/api/v1", _openrouter, keeps_reasoning_of="openrouter")
 GROQ = OpenAICompatibleAdapter("https://api.groq.com/openai/v1", _groq)
 CUSTOM = OpenAICompatibleAdapter(None, stream_usage=False)

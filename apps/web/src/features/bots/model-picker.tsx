@@ -9,12 +9,11 @@ import { LocalAgentLogo } from "@/components/local-agent-logo";
 import { isLocalModel, localModelLabel, parseLocalModel } from "@/lib/local-agents";
 import { formatContextWindow, groupModels } from "@/lib/models";
 import { cn } from "@/lib/utils";
-
-const ORG_DEFAULT = "Organization default";
+import { useOrgDefaultLabel } from "./org-default";
 
 /**
  * Pick a bot's model from the live lists of the org's connected providers: searchable, grouped by
- * provider. "" means the organization's default model. With nothing connected, it points to
+ * provider. "" means the organization's default model, shown with what that is today. With nothing connected, it points to
  * Settings → Models & keys instead. A model that's gone from the lists still shows by its id.
  * `emptyLabel` names the "" choice when it means something else (a backup model: "No backup").
  *
@@ -26,7 +25,7 @@ export function ModelPicker({
   id,
   value,
   onChange,
-  emptyLabel = ORG_DEFAULT,
+  emptyLabel: namedEmpty,
   describedBy,
   allowLocalAgents = true,
 }: {
@@ -40,6 +39,8 @@ export function ModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const noteId = useId();
+  const orgDefault = useOrgDefaultLabel();
+  const emptyLabel = namedEmpty ?? orgDefault;
   const allModels = useModels();
   const providers = useModelProviders();
   const models = allowLocalAgents ? allModels : allModels.filter((m) => !isLocalModel(m.id));
@@ -52,7 +53,7 @@ export function ModelPicker({
     return (
       <div id={id} className="flex flex-col gap-1.5 rounded-xl border border-dashed px-3 py-2 text-sm text-muted-foreground">
         <p>
-          No model provider is connected yet, so this bot will use the organization default.{" "}
+          There&apos;s no AI model to use yet, so this bot can&apos;t answer.{" "}
           <Link href="/settings/models" className="font-medium text-foreground underline underline-offset-4">Add a key in Models &amp; keys</Link>
         </p>
         {allowLocalAgents && <SetUpLocalAgents />}

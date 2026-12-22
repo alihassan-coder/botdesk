@@ -5,7 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { actions, useTemplateList } from "@/data/store";
+import { actions, useDefaultModel, useModelsLoading, useTemplateList } from "@/data/store";
 import type { Template } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,8 @@ const RECOMMENDED = ["chief", "inbox-zero"];
  */
 export function BotStep({ onNext, onHired, onLeave }: { onNext: () => void; onHired: (threadId: string) => void; onLeave: () => void }) {
   const { status, items: templates } = useTemplateList();
+  const cantAnswer = useDefaultModel() === null;
+  const checking = useModelsLoading();
   const picks = RECOMMENDED.map((id) => templates.find((t) => t.id === id)).filter((t): t is Template => t !== undefined);
   const [hired, setHired] = useState<string[]>([]);
   const [hiring, setHiring] = useState<string | null>(null);
@@ -42,6 +44,13 @@ export function BotStep({ onNext, onHired, onLeave }: { onNext: () => void; onHi
       onSkip={onNext}
       action={<Button onClick={onNext} disabled={hired.length === 0}>Continue</Button>}
     >
+      {cantAnswer && !checking && (
+        <Alert>
+          <AlertDescription>
+            Your bot can&apos;t answer until you connect an AI. You can hire it now and add a key later in Settings → Models &amp; keys.
+          </AlertDescription>
+        </Alert>
+      )}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {status === "loading" && picks.length === 0 && <Skeleton className="h-28 rounded-2xl" aria-label="Loading the marketplace" />}
       {status === "error" && picks.length === 0 && (

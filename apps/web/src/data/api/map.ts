@@ -25,8 +25,8 @@ export function toUser({ id, name, email, handle }: ApiUser, role: ApiRole): Use
  * An org from an older API may lack newer settings. No ceiling sent means no ceiling (the API is what
  * enforces it); no chat history settings mean their defaults (summaries on, messages kept forever).
  */
-export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null }: ApiOrg): Org {
-  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays };
+export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null, defaultModelId = null }: ApiOrg): Org {
+  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays, defaultModelId };
 }
 
 /** An org you belong to, with your role in it (the org switcher's list). */
@@ -150,7 +150,7 @@ export function toUsage(usage: ApiUsage): { summary: UsageSummary; spentByBot: R
 /* ---------- Models & keys ---------- */
 
 /** The API sends null for "not known"; the web app leaves those fields out. */
-export function toModelProvider({ source, keyHint, status, lastVerifiedAt, baseUrl, ...provider }: ApiModelProvider): ModelProvider {
+export function toModelProvider({ source, keyHint, status, lastVerifiedAt, baseUrl, keysPage, ...provider }: ApiModelProvider): ModelProvider {
   return {
     ...provider,
     ...(source ? { source } : {}),
@@ -158,14 +158,16 @@ export function toModelProvider({ source, keyHint, status, lastVerifiedAt, baseU
     ...(status ? { status } : {}),
     ...(lastVerifiedAt ? { lastVerifiedAt: asUtc(lastVerifiedAt) } : {}),
     ...(baseUrl ? { baseUrl } : {}),
+    ...(keysPage ? { keysPage } : {}),
   };
 }
 
-export function toModel({ id, provider, name, contextWindow, pricing }: ApiModel): Model {
+export function toModel({ id, provider, name, contextWindow, pricing, vision }: ApiModel): Model {
   return {
     id, provider, name,
     ...(contextWindow ? { contextWindow } : {}),
     ...(pricing ? { pricing: { inputPerMTok: pricing.inputPerMtok, outputPerMTok: pricing.outputPerMtok } } : {}),
+    ...(typeof vision === "boolean" ? { vision } : {}),
   };
 }
 

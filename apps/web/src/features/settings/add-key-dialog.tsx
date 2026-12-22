@@ -40,7 +40,7 @@ export function AddKeyDialog({ provider, trigger, mine = false }: AddKeyDialogPr
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {isCustom ? "Any server that speaks OpenAI's API: Ollama, LM Studio, vLLM." : provider?.hint}{" "}
+            {isCustom ? "Any server that speaks OpenAI's API: Ollama, LM Studio, vLLM." : provider?.keysPage ? "" : provider?.hint}{" "}
             {mine
               ? "Only you see it, and only your own requests use it. It's encrypted and never shown again in full."
               : "Keys are encrypted and never shown again in full."}
@@ -113,7 +113,7 @@ function KeyForm({ provider, isCustom, mine, onDone }: { provider?: ModelProvide
             <InputGroupInput id="key-value" type={showKey ? "text" : "password"} autoComplete="off" spellCheck={false}
               value={noKey ? "" : apiKey} onChange={(e) => setApiKey(e.target.value)} disabled={noKey}
               placeholder={keyPlaceholder(isCustom, hasSavedKey, urlChanged)}
-              aria-invalid={error !== "" || needsKeyAgain} aria-describedby={hasSavedKey ? "key-value-help" : undefined} />
+              aria-invalid={error !== "" || needsKeyAgain} aria-describedby={hasSavedKey ? "key-value-help" : provider?.keysPage ? "key-value-page" : undefined} />
             <InputGroupAddon align="inline-end">
               <InputGroupButton size="icon-xs" onClick={() => setShowKey((s) => !s)} aria-label={showKey ? "Hide key" : "Show key"}>
                 {showKey ? <EyeOff /> : <Eye />}
@@ -125,6 +125,12 @@ function KeyForm({ provider, isCustom, mine, onDone }: { provider?: ModelProvide
               {urlChanged
                 ? "You changed the URL, so paste the key again. A saved key is never sent to a new address."
                 : `Leave blank to keep the current key (${maskedKey(provider?.keyHint)}). Changing the URL needs the key again.`}
+            </FieldDescription>
+          )}
+          {!isCustom && provider?.keysPage && (
+            <FieldDescription id="key-value-page">
+              Make one at <a href={`https://${provider.keysPage}`} target="_blank" rel="noreferrer">{provider.keysPage}</a>. We send it one
+              short message to be sure it works.
             </FieldDescription>
           )}
           {error && <FieldError>{error}</FieldError>}

@@ -3,7 +3,7 @@
 - Status: accepted (the "models" part of the next-generation build, 2026-12-22)
 - Date: 2026-12-22
 - Changes: [ADR 0019](0019-chat-history-summaries-and-retention.md), which says BotDesk has no organization-wide default model
-- Based on: [ADR 0008](0008-free-and-open-source.md) (people bring their own AI), [ADR 0033](0033-local-agents-through-the-desktop-app.md) (a plan serves only its owner's runs)
+- Based on: [ADR 0008](0008-free-and-open-source.md) (people bring their own AI), [ADR 0033](0033-local-agents-on-the-desktop.md) (a plan serves only its owner's runs)
 
 ## Context
 

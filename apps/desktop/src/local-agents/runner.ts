@@ -544,7 +544,7 @@ function goesOnLater({ reason }: Running): boolean {
  * Calls `done` after `ms` of work, and returns how to cancel it. Time asleep doesn't count, nor does time
  * when `paused` says so: an agent cut off by it goes on with the rest of its time.
  */
-export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now = Date.now, paused = () => false } = {}): () => void {
+export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now = Date.now, paused = () => false }: { tickMs?: number; now?: () => number; paused?: () => boolean } = {}): () => void {
   let left = ms;
   let timer: NodeJS.Timeout;
   const wait = () => {

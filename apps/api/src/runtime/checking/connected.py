@@ -1,0 +1,89 @@
+"""Checkers from the providers a run can reach (its requester's own keys first, then the organization's,
+then the server's), and the bookkeeping of what they cost: a check is its own line in usage."""
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.core.config import Settings
+from src.core.secrets import SecretBox
+from src.runtime.chat_model import ModelPrice, cache_tokens
+from src.runtime.checking.checker import Tokens
+from src.runtime.checking.choose import CheckerChoice, Offer, choose_checkers
+from src.services import pricing, provider_service, usage_service
+from src.services.model_catalog import ModelCatalog
+from src.services.provider_service import ProviderAccess
+
+logger = logging.getLogger(__name__)
+
+LIST_SECONDS = 4.0  # a provider's model list is cached; a slow one isn't worth holding a reply for
+CHECK_USAGE = "check"  # `usage_records.kind`
+
+# (organization, the model that did the work, the run's requester) → who may check it, best first.
+CheckersFor = Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[Sequence[CheckerChoice]]]
+
+
+class ConnectedCheckers:
+    def __init__(
+        self,
+        settings: Settings,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        secrets: SecretBox,
+        catalog: ModelCatalog | None,
+    ) -> None:
+        self._settings = settings
+        self._sessionmaker = sessionmaker
+        self._secrets = secrets
+        self._catalog = catalog
+
+    async def __call__(
+        self, org_id: uuid.UUID, worker_model_id: str, requester_id: uuid.UUID | None
+    ) -> Sequence[CheckerChoice]:
+        async with self._sessionmaker() as db:
+            connected, _ = await provider_service.connections(
+                db, org_id, self._settings, self._secrets, member_id=requester_id
+            )
+        offers = await asyncio.gather(*(self._offer(org_id, access) for access in connected if access.kind != "custom"))
+        return choose_checkers(worker_model_id or self._settings.default_model_id, offers)
+
+    async def _offer(self, org_id: uuid.UUID, access: ProviderAccess) -> Offer:
+        models = None
+        if self._catalog is not None:
+            try:
+                async with asyncio.timeout(LIST_SECONDS):
+                    models = {info.model: info.name for info in await self._catalog.models(org_id, access)}
+            except Exception as error:  # the list is a help, not a must
+                logger.info("Couldn't list %s's models for a check: %s", access.provider_id, type(error).__name__)
+        return Offer(access.provider_id, access.kind, models)
+
+
+async def record_check(
+    db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID, run_id: uuid.UUID, price: ModelPrice, tokens: Tokens
+) -> None:
+    """What one check used, as its own kind of usage. Commits."""
+    read, written = cache_tokens(tokens.usage)
+    usage_service.record(
+        db,
+        org_id=org_id,
+        bot_id=bot_id,
+        run_id=run_id,
+        kind=CHECK_USAGE,
+        provider=price.provider,
+        model_id=price.model_id,
+        input_tokens=tokens.input_tokens,
+        output_tokens=tokens.output_tokens,
+        cache_read_tokens=read,
+        cache_write_tokens=written,
+        cost_usd=pricing.cost_usd(
+            price.pricing,
+            tokens.input_tokens,
+            tokens.output_tokens,
+            cache_read_tokens=read,
+            cache_write_tokens=written,
+        ),
+        estimated=tokens.estimated,
+    )
+    await db.commit()

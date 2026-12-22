@@ -7,6 +7,7 @@ own modules (`build` puts them together, with the diagram):
 - `tool_calls`, `core_tools`, `handoffs`: tool calls through the pipeline, tools answered in the graph,
   tasks handed to teammates;
 - `desktop_turn`: a model step done by a local agent on the requester's computer (ADR 0033);
+- `check_step`: another AI looks at the answer before it's saved, and the reply's receipt (ADR 0041);
 - `reply`, `routing`: the end of a run, and where it goes after each node.
 """
 

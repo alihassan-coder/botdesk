@@ -32,6 +32,8 @@ async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             text=state.get("reply", ""),
             settings=deps.settings,
             extra_parts=cards,
+            receipt=state.get("receipt"),
+            start_mentioned=not state.get("stopped", False),
         )
         await deps.start_runs(db, saved.runs)
         await db.commit()

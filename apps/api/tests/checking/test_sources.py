@@ -181,12 +181,17 @@ def test_a_number_next_to_a_link_is_looked_for_in_what_was_read(shape: str, said
         "Revenue was $9 million last year.\n\nMore at https://acme.dev/pricing",  # not next to the link
         "Here are 3 options from https://acme.dev/pricing",
         "1. The plans: https://acme.dev/pricing",
-        "It changed in 2026 (https://acme.dev/pricing)",  # this year needs no source
         "See https://acme.dev/pricing-2019-v44",  # a number in the address itself
     ],
 )
 def test_numbers_that_need_no_source(reply: str) -> None:
-    assert check_sources(reply, [opened(text="Nothing.")], this_year=2026).claims == ()
+    assert check_sources(reply, [opened(text="Nothing.")]).claims == ()
+
+
+def test_this_year_needs_no_source() -> None:
+    reply = "It changed in 2026 (https://acme.dev/pricing)"
+    assert check_sources(reply, [opened(text="Nothing.")], this_year=2026).not_found == ()
+    assert check_sources(reply, [opened(text="Nothing.")], this_year=2031).not_found != ()
 
 
 def test_numbers_in_a_tools_data_count_as_much_as_in_its_text() -> None:

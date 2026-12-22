@@ -15,6 +15,7 @@ from src.plugins.registry import ToolRegistry
 from src.runtime.chat_model import (
     ModelPrice,
 )
+from src.runtime.checking.choose import Checkers
 from src.runtime.limits import RunLimits
 from src.runtime.memory import MemoryService
 from src.runtime.reporter import RunReporter
@@ -52,6 +53,8 @@ class RunDeps:
     tool_access: ToolAccessProvider | None = None
     # Talking to the organization's MCP servers (ADR 0012). None: MCP tools aren't offered.
     mcp: McpRuntime | None = None
+    # Who may check the work a model did (ADR 0041), best first. None: nobody.
+    checkers: Checkers | None = None
 
     @property
     def run_ref(self) -> RunRef:

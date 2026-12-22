@@ -310,10 +310,9 @@ async def test_editing_a_bot_and_making_routines_always_ask_and_never_for_itself
 
 
 async def test_changes_to_the_team_are_confirmed_by_reading_the_team_back(team: Team) -> None:
-
     await team.client.post(f"{team.org}/bots", json={"name": "Writer"})
     manager = await _manager(team)
-    await team.client.patch(f"{team.org}/bots/{manager}", json={"securityLevel": "full-access"})
+    await _autonomous(team, manager)
     routine = {"handle": "writer", "name": "Daily news", "instructions": "Sum it up.", "cron": "0 9 * * *"}
     team.model.plan = [
         ("platform__create_bot", {"name": "Scout", "role": "Finds things", "instructions": "Look around."}),
@@ -323,6 +322,7 @@ async def test_changes_to_the_team_are_confirmed_by_reading_the_team_back(team: 
         ("platform__delete_bot", {"handle": "scout"}),
     ]
     await team.ask(manager, "Set up the team.")
+    await _approve_all(team)
     async with team.app.state.runs.sessionmaker() as db:
         calls = list(await db.scalars(select(ToolExecution).order_by(ToolExecution.created_at)))
     found = {call.tool_name: (call.confirmation or {}).get("state") for call in calls}

@@ -199,12 +199,12 @@ def _claims(prose: str, records: Sequence[ToolRecord], given: str) -> Iterator[C
     read = [text for record in records for text in _strings(record.result)]
     # What the bot wrote somewhere (the email it sent) may be quoted back; what it searched for may not.
     wrote = [text for record in records if record.risk != "read" for text in _strings(record.args)]
-    haystack = " ".join(_plain(text) for text in (*read, *wrote, given))
+    haystack = " ".join(plain_words(text) for text in (*read, *wrote, given))
     seen: set[tuple[str, str]] = set()
     for quote in _quotes(prose):
         if ("quote", quote) not in seen:
             seen.add(("quote", quote))
-            yield ClaimCheck("quote", quote, _has_passage(haystack, quote))
+            yield ClaimCheck("quote", quote, has_passage(haystack, quote))
     facts = _Numbers.of([*read, *wrote, given])
     for number, url in _numbers_by_links(prose):
         if ("number", number.text) not in seen:
@@ -212,7 +212,7 @@ def _claims(prose: str, records: Sequence[ToolRecord], given: str) -> Iterator[C
             yield ClaimCheck("number", number.text, facts.hold(number), url)
 
 
-def _plain(text: str) -> str:
+def plain_words(text: str) -> str:
     """Words only: case, spacing, quote marks, dashes and Markdown marks don't matter."""
     text = unicodedata.normalize("NFKC", text)
     text = _MD_LINK.sub(lambda match: match.group(1), text)
@@ -237,15 +237,16 @@ def _quotes(prose: str) -> Iterator[str]:
     for _, passage, around in sorted(passages):
         shown = " ".join(passage.split()).strip(' "“”')
         from_somewhere = _SAID.search(around) or _BARE_LINK.search(around)
-        if from_somewhere and len(_plain(shown).split()) >= MIN_QUOTE_WORDS:
+        if from_somewhere and len(plain_words(shown).split()) >= MIN_QUOTE_WORDS:
             yield shown
 
 
-def _has_passage(haystack: str, quote: str) -> bool:
-    """Every piece of the quote (it may leave parts out with "…") is there, in order."""
+def has_passage(haystack: str, quote: str) -> bool:
+    """Every piece of the quote (it may leave parts out with "…") is there, in order. `haystack` as
+    `plain_words` gives it."""
     padded, start = f" {haystack} ", 0
     for piece in _GAP.split(_INSERTED.sub("…", quote)):
-        words = _plain(piece)
+        words = plain_words(piece)
         if not words:
             continue
         at = padded.find(f" {words} ", start)

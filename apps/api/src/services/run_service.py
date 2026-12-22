@@ -708,11 +708,14 @@ async def save_reply(
     text: str,
     settings: Settings,
     extra_parts: list[dict[str, Any]] | None = None,
+    receipt: dict[str, Any] | None = None,
+    start_mentioned: bool = True,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
     tool lines, go before the text), with its `message_saved` event. Bots the reply @mentions
     get queued runs one hop on (ADR 0009); past the hop limit, a system message says the chain
-    stopped instead. The caller commits, then starts `runs`.
+    stopped instead. The caller commits, then starts `runs`. `receipt` (ADR 0041) goes below the text and
+    is kept on the run too. `start_mentioned` False (someone pressed Stop): no bot is started.
 
     Safe to call twice: a saved reply is returned as it is, and starts nothing again."""
     run = await db.get(Run, run_id)
@@ -722,13 +725,17 @@ async def save_reply(
         return SavedReply(message=saved, runs=[], notice=None)
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
-    message = _message(thread, author_type="bot", author_id=run.bot_id, parts=[*(extra_parts or []), text_part(text)])
+    parts = [*(extra_parts or []), text_part(text), *([receipt] if receipt else [])]
+    message = _message(thread, author_type="bot", author_id=run.bot_id, parts=parts)
     message.id = message_id
     db.add(message)
     await db.flush()  # before the run points at it (no ORM relationships to order the writes)
     thread.last_message_at = message.created_at
     run.reply_message_id = message_id
+    run.receipt = receipt
     _message_saved(db, run, message)
+    if not start_mentioned:
+        return SavedReply(message=message, runs=[], notice=None)
 
     routing = route(
         await _chat_bots(db, thread, with_guests=True),

@@ -1,8 +1,9 @@
 """A run as a LangGraph graph (agents-and-plugins.md §4, handoffs ADR 0014):
 
-    load_context → recall ─┬─ (a local agent) desktop_turn ─┬─ it answered ─→ save_reply
+    load_context → recall ─┬─ (a local agent) desktop_turn ─┬─ it answered ─→ check_answer
                            │                                └─ no desktop could ─→ call_model (the backup)
-                           └─ call_model ─┬─ no tool calls ─→ save_reply → remember
+                           └─ call_model ─┬─ no tool calls ─→ check_answer ─→ save_reply → remember
+                                          │                        └─ a real problem, once ─→ call_model
                                           └─ tool calls ─→ prepare_call ─┬─ team.handoff ─→ hand_off ─┐
                                                                          ├─ auto ──→ execute_tool ────┤
                                                                          ├─ ask ───→ approval_gate ───┤
@@ -29,6 +30,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from src.runtime.graph.check_step import CHECK_NODE, check_answer
 from src.runtime.graph.context import load_context, recall
 from src.runtime.graph.core_tools import find_tools, read_skill, update_plan
 from src.runtime.graph.deps import RunDeps
@@ -38,6 +40,7 @@ from src.runtime.graph.model_step import call_model
 from src.runtime.graph.reply import remember, save_reply
 from src.runtime.graph.routing import (
     after_call,
+    after_check,
     after_desktop_turn,
     after_gate,
     after_model,
@@ -71,6 +74,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("update_plan", update_plan)  # visible plans
     graph.add_node("run_reads", run_reads)  # reads asked for together run at the same time
     graph.add_node("desktop_turn", desktop_turn)  # local agents (ADR 0033)
+    graph.add_node(CHECK_NODE, check_answer)  # another AI looks at the work (ADR 0041)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_conditional_edges("recall", after_recall)
@@ -88,6 +92,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_conditional_edges("read_skill", after_call)
     graph.add_conditional_edges("update_plan", after_call)
     graph.add_conditional_edges("run_reads", after_reads)
+    graph.add_conditional_edges(CHECK_NODE, after_check)
     graph.add_edge("save_reply", "remember")
     graph.add_edge("remember", END)
     return graph.compile(checkpointer=checkpointer)

@@ -80,3 +80,10 @@ class RunState(TypedDict, total=False):
     configured_models: list[str]
     # Whether `run_reads` ran the step's next calls together (else they go one at a time). Transient.
     read_together: bool
+    # The check of the answer (ADR 0041; missing in older checkpoints: not checked yet): {"state": sent_back |
+    # done, and while it's sent back "firstAnswer", "findings", "checker", "receipt"}, and the reply's
+    # `receipt` part, if there's anything to say.
+    check: dict[str, Any]
+    receipt: dict[str, Any] | None
+    # Someone pressed Stop after the answer was written: it's saved, but starts no other bot.
+    stopped: bool

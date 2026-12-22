@@ -9,8 +9,7 @@ name: CI
 on:
   pull_request:
   push:
-    # ng/*: the parallel branches of the next-generation build, tested here before they're joined.
-    branches: [main, "ng/*"]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}

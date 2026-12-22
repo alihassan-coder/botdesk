@@ -1,10 +1,12 @@
 import { screen } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadDraft } from "@/lib/drafts";
 import { renderUI } from "@/test/render";
 import { apiScout, apiTemplates, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { MarketplaceScreen } from "./marketplace-screen";
 
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 beforeEach(() => push.mockClear());
@@ -91,6 +93,20 @@ describe("Marketplace on the API", () => {
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/chat/t9"));
     expect(api.sent.find((r) => r.key === "PUT /api/v1/orgs/o1/bots/b9/tools")?.body).toEqual({ plugins: [{ pluginId: "gmail", enabled: true, connectionId: "c1" }] });
     expect(loadDraft("t9")).toBe("Go through my email.");
+    expect(toast.success).toHaveBeenLastCalledWith("Inbox Zero joined your team. Uses ali@acme.dev. Send the first message, or write your own.");
+  });
+
+  it("says why when the bot couldn't be given the account", async () => {
+    around({ accounts: [account] });
+    api.routes["POST /api/v1/orgs/o1/templates/inbox-zero/hire"] = { status: 201, body: { ...apiScout, id: "b9", name: "Inbox Zero" } };
+    api.routes["POST /api/v1/orgs/o1/threads/dm"] = { status: 200, body: { id: "t9", kind: "dm", title: "Inbox Zero", botId: "b9", participants: [], lastMessageAt: "2026-11-18T08:00:00Z", lastMessagePreview: "" } };
+    api.routes["PUT /api/v1/orgs/o1/bots/b9/tools"] = { status: 403, body: { detail: "This account can't be given." } };
+    await signInOnApi();
+    const { user } = renderUI(<MarketplaceScreen />);
+    await vi.waitFor(() => expect(card("Inbox Zero")).toHaveTextContent("Ready to go"));
+    await user.click(screen.getByRole("button", { name: "Hire Inbox Zero" }));
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/chat/t9")); // it's on the team either way
+    expect(toast.warning).toHaveBeenCalledWith("Inbox Zero joined your team, but not everything is set up", { description: "This account can't be given." });
   });
 
   it("hires once however often you click, then opens the bot's chat", async () => {

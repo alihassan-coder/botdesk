@@ -697,6 +697,26 @@ describe("a reply that failed", () => {
     expect(only(words)).toMatchObject({ id: "m2", parts: [{ type: "tool-call" }, { type: "text", text: "Whole" }] });
   });
 
+  it("tried again as a new run, keeps the lines of what was done", () => {
+    const step = event({ kind: "tool_started", data: { toolExecutionId: "x1", tool: "gmail.search", risk: "read", args: {} } });
+    const chat = play(started, step, delta("Half"), cancelled);
+    expect(only(retryReply(chat, chat.messages[0], "r2")).parts).toMatchObject([{ type: "tool-call", toolExecutionId: "x1" }, { type: "text", text: "" }]);
+  });
+
+  it("a step it was in the middle of stops too, and says when it may have been done", () => {
+    const running = (id: string, tool: string) => event({ kind: "tool_started", data: { toolExecutionId: id, tool, risk: "read", args: {} } });
+    for (const end of [cancelled, failedWith()]) {
+      const parts = play(started, running("x1", "gmail.search"), running("x2", "gmail.send"), end).messages[0].parts;
+      expect(parts.filter((p) => p.type === "tool-call")).toMatchObject([{ toolExecutionId: "x1", status: "failed" }, { toolExecutionId: "x2", status: "unknown" }]);
+    }
+  });
+
+  it("knows whose run it was, live and after a reload", () => {
+    const theirs = event({ kind: "run_started", data: { botId: "b1", requesterId: "u2" } });
+    expect(play(theirs, failedWith()).messages[0].requesterId).toBe("u2");
+    expect(play(theirs, cancelled).messages[0].requesterId).toBe("u2");
+  });
+
   it("tried again as a new run, starts clean, and never shows twice when the stream was faster", () => {
     const chat = play(started, delta("Half"), cancelled);
     expect(only(retryReply(chat, chat.messages[0], "r2"))).toMatchObject({ id: "typing-r2", parts: [{ type: "text", text: "" }] });

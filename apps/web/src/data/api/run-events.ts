@@ -1,5 +1,6 @@
 import { REPLY_ERROR_CODES, type Approval, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type Thread, type ToolCallPart } from "../types";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
+import { staysInside } from "@/lib/tool-words";
 import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
 import type { ApiApproval, ApiRun, ApiRunEvent } from "./types";
 
@@ -66,6 +67,8 @@ export interface ActiveRun {
   lastEventId?: number;
   /** The person's message that started it, when known: what Send now acts on (ADR 0022). */
   triggerMessageId?: string;
+  /** The person it works for, when the API said. */
+  requesterId?: string;
   /** It hasn't started yet: its message waits its turn behind the reply being written. */
   queued?: boolean;
   /** Send now was pressed: the bot working in the chat reads its message at its next step. */
@@ -111,6 +114,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       if (!event.runId || hasEnded(chat, event.runId)) return chat; // a replay of a run that has ended
       const started: ActiveRun = {
         ...run, id: event.runId, threadId: event.threadId, botId: event.data.botId, queued: undefined, sendingNow: undefined,
+        ...(event.data.requesterId ? { requesterId: event.data.requesterId } : {}),
       };
       const hasReply = chat.messages.some((m) => m.id === run?.messageId || m.id === typingId(event.runId!));
       const typing: Message = {
@@ -157,7 +161,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const endedRunIds = ended(chat, event.runId);
       const failed = event.runId ? replyOf(chat, event.runId) : undefined;
       if (failed) {
-        const messages = chat.messages.map((m) => (m === failed ? { ...m, status: "error" as const, ...failure(event.data), stoppedRunId: event.runId! } : m));
+        const messages = chat.messages.map((m) => (m === failed ? { ...m, parts: endedSteps(m.parts), status: "error" as const, ...failure(event.data), ...whose(run), stoppedRunId: event.runId! } : m));
         return { ...chat, messages, runs, endedRunIds };
       }
       // The failure is all we heard of this reply (say, it never started): still say so.
@@ -165,7 +169,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       if (!botId || !event.runId) return { ...chat, runs, endedRunIds };
       const notice: Message = {
         id: typingId(event.runId), threadId: event.threadId, author: { type: "bot", id: botId },
-        parts: [], status: "error", ...failure(event.data), stoppedRunId: event.runId, createdAt: asUtc(event.createdAt),
+        parts: [], status: "error", ...failure(event.data), ...whose(run), stoppedRunId: event.runId, createdAt: asUtc(event.createdAt),
       };
       return { ...chat, messages: [...chat.messages, notice], runs, endedRunIds };
     }
@@ -295,7 +299,7 @@ export function withUnansweredRuns(chat: ChatSlice, threadId: string, unanswered
   const notices = missing.map((run): Message => ({
     id: typingId(run.id), threadId, author: { type: "bot", id: run.botId }, parts: [], status: "error",
     ...failure({ error: run.error, code: run.status === "cancelled" ? "stopped" : run.errorCode }),
-    stoppedRunId: run.id, createdAt: asUtc(run.finishedAt!),
+    ...whose(run), stoppedRunId: run.id, createdAt: asUtc(run.finishedAt!),
   }));
   const here = chat.messages.filter((m) => m.threadId === threadId);
   const writing = here.filter((m) => m.status === "streaming");
@@ -390,8 +394,20 @@ export function withActiveRuns(
       next = { ...next, messages: [...next.messages, typing] };
     }
   }
-  return next;
+  const requesters = new Map(apiRuns.map((r) => [r.id, r.requesterId]));
+  const unsaid = (r: ActiveRun) => !r.requesterId && !!requesters.get(r.id);
+  if (!next.runs.some(unsaid)) return next;
+  return { ...next, runs: next.runs.map((r) => (unsaid(r) ? { ...r, ...whose({ requesterId: requesters.get(r.id) }) } : r)) };
 }
+
+/** Whose run it was, for its notice: only they may set it going again. */
+const whose = (run?: { requesterId?: string | null }): Pick<Message, "requesterId"> => (run?.requesterId ? { requesterId: run.requesterId } : {});
+
+/** A run that ended takes no more steps: the one it was in the middle of stops spinning, and says it may have been done if that matters. */
+const endedSteps = (parts: MessagePart[]): MessagePart[] =>
+  parts.map((p): MessagePart =>
+    p.type === "tool-call" && p.status === "running" ? { ...p, status: staysInside(p.tool) ? "failed" : "unknown", error: "Stopped before it finished." } : p,
+  );
 
 /** An event leaves out what's only yours to see (ADR 0041): keep what the API told you, until it says otherwise. */
 function fromEvent(chat: ChatSlice, approval: ApiApproval): Approval {
@@ -455,8 +471,9 @@ function endRun(chat: ChatSlice, runId: string): ChatSlice {
 /** Someone pressed Stop: what was written and done stays, and the reply says it was stopped. A run that hadn't started leaves nothing. */
 function stopReply(chat: ChatSlice, runId: string): ChatSlice {
   const reply = replyOf(chat, runId);
+  const run = chat.runs.find((r) => r.id === runId);
   const messages = chat.messages.map((m) =>
-    m === reply ? { ...m, status: "error" as const, error: undefined, errorCode: "stopped" as const, stoppedRunId: runId } : m,
+    m === reply ? { ...m, parts: endedSteps(m.parts), status: "error" as const, error: undefined, errorCode: "stopped" as const, ...whose(run), stoppedRunId: runId } : m,
   );
   return { ...chat, messages, runs: chat.runs.filter((r) => r.id !== runId), endedRunIds: ended(chat, runId) };
 }
@@ -495,12 +512,12 @@ export function continueStoppedRun(chat: ChatSlice, message: Message, runId: str
 
 /**
  * Try again was pressed on a reply that failed or was stopped, and the API has a run answering its message
- * again: `runId`, the same one (it keeps the steps it took, so their lines stay) or a new one. The notice
- * becomes that run's reply, thinking, until its words arrive.
+ * again: `runId`, the same one or a new one. The notice becomes that run's reply, thinking, until its words
+ * arrive. The lines of what was done so far stay either way: that happened.
  */
 export function retryReply(chat: ChatSlice, message: Message, runId: string): ChatSlice {
   const botId = message.author.type === "bot" ? message.author.id : undefined;
-  const keptCards = runId === message.stoppedRunId ? message.parts.filter((p) => p.type !== "text") : [];
+  const keptCards = message.parts.filter((p) => p.type !== "text");
   const thinking: Message = {
     id: typingId(runId), threadId: message.threadId, author: message.author,
     parts: [...keptCards, { type: "text", text: "" }], status: "streaming", createdAt: message.createdAt,

@@ -27,7 +27,9 @@ export function MarketplaceScreen() {
     const result = await actions.createBotFromTemplate(templateId);
     setHiring(null);
     if (!result.ok) return void toast.error(result.error);
-    toast.success(`${name} joined your team. Send the first message, or write your own.`);
+    const { uses = [], problem } = result;
+    if (problem) toast.warning(`${name} joined your team, but not everything is set up`, { description: problem });
+    else toast.success(`${name} joined your team. ${uses.length > 0 ? `Uses ${uses.join(" and ")}. ` : ""}Send the first message, or write your own.`);
     router.push(`/chat/${result.threadId}`);
   }
 

@@ -7,31 +7,36 @@ Read this first if you are picking up the work. It says what was just built, wha
 The "next generation" release was built in twelve parallel parts, each reviewed by someone who didn't build it, then joined. It is on `main` **before its tests are green**, because the working session ended.
 
 - **The live site still runs the version before it.** [`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`. The first green CI on `main` runs the new migrations on the live database and puts all of this live. Treat the change that turns it green as the release.
-- **First job: get CI green** (next section). Nothing else should land before that.
+- **First jobs: fix the open review findings, then get CI green** (sections 1 and 2). In that order: green means live. Nothing else should land before that.
 
 The direction: the AI plan people already pay for becomes a team that finishes real work while they're away, and whose work they can trust without checking it themselves ([ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md)).
 
-## 1. Get CI green
+## 1. Review findings still open
 
-The last full run was on `cdcf16f`, before the review fixes were joined: 2,391 of 2,435 SQLite tests passed and 44 failed; 1 Postgres test failed. The joined version with the review fixes has **not** had a full run, so expect a few new ones. Known failures and what we know of each:
+- **Blocker: a bot can act again after a check sends its answer back.** `after_check` in `runtime/graph/routing.py` returns to `call_model` with every tool still there, so "fix your words" can send a second email. While `check.state` is `sent_back`, no tool call and no handoff may run. Not started.
+- **Sources:** BotDesk should judge only pages the bot opened and read whole. Half done in the `wip:` commit on `ng/proof` (`runtime/checking/record.py`, `sources.py`), never run.
+- **Receipts:** check that failed and denied actions show, that evidence is escaped, and that ADR 0041 says what isn't built. Asked of the same builder; not confirmed done.
+- **The check step:** its other reader believed they had found three holes in `check_step.py` and was stopped before writing them down. Read that file with fresh eyes.
+- **Web:** Try again and Continue are fixed. Not confirmed: the marketplace dialog's scroll, and what a member (not an owner) sees when a hired bot needs an organization's account.
+- The other findings (server, desktop, search, senses, storage, trust, models, away) have fixes on `main`. Nobody has reviewed those fixes a second time.
 
-| Tests | Cause | Likely fix |
+## 2. Get CI green
+
+The last full run was on `cdcf16f`, before the review fixes: 2,391 of 2,435 SQLite tests passed, 44 failed, and 1 Postgres test failed. What is on `main` now has had **no** full run, only `ruff`; expect some new failures. What we know:
+
+| Tests | Cause | State |
 |---|---|---|
-| `tests/journeys/test_evals_jobs.py` (28) | `settings_for` in `evals/harness.py` builds its own `Settings`, where `stand_in_model` is off, so the scripted model is never reached | Turn `stand_in_model` on there when a `chat_model` is given |
-| `tests/local_agents/test_local_tools.py`: `Plugin 'web' is already registered`, `UNIQUE … bot_tools` (8) | The tests register a pretend plugin called `web`; there is a real one now | Rename the pretend one (`site`), in `_web`, `_having_read`, `_sales_may_post` and the calls |
-| `test_local_tools.py`, `test_one_turn_per_chat.py`, `test_local_turn_limits.py`, `test_local_tools_postgres.py`: a teammate stays `pending` or `waiting_desktop` | **Not confirmed.** The teammate `@sales` is made without a model, and since [ADR 0046](adr/0046-the-default-model.md) such a bot may use the member's own plan, so it waits for the desktop too | Check that first. If so, give `@sales` a model with a key in `_with_sales`; if not, it is a real bug in handoffs |
-| `test_local_tools.py`: `receipt` where `text` was expected (2) | Replies now carry a receipt part | Update the expected parts |
-| `test_one_turn_per_chat.py::test_stopping_the_turn…` | It calls `/runs/{id}/stop`; the route is `/runs/{id}/cancel` | Use `/cancel` |
-| `tests/away/test_away_email.py` | A failed run's email no longer shows the raw provider error | Read what it says now, then update the sentence |
-| `tests/files/test_built_in_storage.py` | The storage view gained `serverFull` | Add it to the expected answer |
-| `tests/checking/test_check_step.py::test_an_invented_link…` | The number check now answers before the link check | May be fixed already by the joined proof commits |
-| `tests/tools/test_file_tools.py::test_saving_and_deleting_are_confirmed…` | Tool names need their plugin: `files.save`, not `save` | Use full names |
+| `tests/journeys/test_evals_jobs.py` (28) | `settings_for` in `evals/harness.py` builds its own `Settings`, where `stand_in_model` is off, so the scripted model is probably never reached | To do: turn it on there when a `chat_model` is given |
+| `tests/local_agents/*` (14, and the Postgres one) | The tests' teammate had no model, so it got the member's own local agent (ADR 0046); a pretend plugin was also called `web` | Fixed in `b4886b3`, not run since |
+| `tests/away/test_away_email.py` | The email no longer shows that error sentence | To do: read what it says now, then update the test |
+| `tests/files/test_built_in_storage.py` | The storage view gained `serverFull` | To do: add it to the expected answer |
+| `tests/checking/test_check_step.py::test_an_invented_link…` | The number check answers before the link check | To do, maybe fixed by later proof commits |
+| `tests/tools/test_file_tools.py::test_saving_and_deleting…` | Tool names need their plugin: `files.save`, not `save` | To do |
+| `apps/web/e2e`, `apps/web/journeys` | Two unclear selectors | Fixed in `380d7b9`, not run since |
 
-The browser tests (`apps/web/e2e`, `apps/web/journeys`) failed for two reasons, both changed since and not run again: the model list also holds "Organization default · stand-in-large", and a second approved card is on the demo page.
+Run `mypy` in `apps/api` and the web's type check too: neither has run on the joined version with the fixes.
 
-Also run `ruff check`, `ruff format --check` and `mypy` in `apps/api`, and take `"ng/*"` and its comment out of the `push` trigger in [`ci.yml`](../.github/workflows/ci.yml) once the `ng/*` branches are no longer used.
-
-## 2. Before it goes live
+## 3. Before it goes live
 
 - **Migrations** are one line after the live head `e6b0c4d92f17`, ending at `9b4e7d2c6a18`. They add tables, nullable columns and one index built without locking.
 - **Self-hosters** who rely on AI keys in the server's environment must set `LEND_SERVER_KEYS=true`, or bots without another key stop answering. Put it at the top of the release notes. The public server has no such keys.
@@ -39,7 +44,7 @@ Also run `ruff check`, `ruff format --check` and `mypy` in `apps/api`, and take 
 - **Nobody has checked:** a real AI provider's key, a real local agent (Claude Code, Codex, OpenCode) in the real desktop app, the new screens in a browser on a phone and in dark mode, or `apps/api/evals` with a real model.
 - **A live gap this release closes:** a local agent that goes on from a stopped or failed turn can open a web address without asking, though that turn had read files ([ADR 0042](adr/0042-a-local-agent-that-read-the-computer-asks-before-the-web.md)). The same fix alone is pull request 14, branch `fix/stopped-turn-leak`. If green takes long, deploy that one first from the commit before this release.
 
-## 3. What was built
+## 4. What was built
 
 | Part | What it gives | Read |
 |---|---|---|
@@ -59,7 +64,7 @@ Decisions made on the way that aren't obvious from the code: only the computer's
 
 Known limit: built-in storage stops taking files at 600 MB for the whole server, and the table doesn't shrink by itself (`VACUUM FULL file_blobs`, ADR 0039).
 
-## 4. Saved, not in this release
+## 5. Saved, not in this release
 
 All on GitHub:
 
@@ -69,10 +74,11 @@ All on GitHub:
 
 After that: a new public home page, smaller photos before upload, `searchesWeb` in Models & keys, roadmap ticks.
 
-## 5. Working on this
+## 6. Working on this
 
 - The owner isn't a developer: plain words and short progress reports.
 - Never run the API or migrations with the `DATABASE_URL` in `apps/api/.env`: it is a live database. Use `TEST_DATABASE_URL`; Postgres tests empty it, so run one at a time.
 - The owner's computer is small (4 cores, 8 GB) and its network slow: run targeted tests there and full runs on GitHub.
+- A full run for a branch: open a pull request (the `ng/*` push trigger is only in the old branches' own `ci.yml`).
 - Sibling folders `botdesk-wt-*` are git worktrees, one per `ng/*` branch. Remove them after checking that nothing in them is unsaved.
 - Waiting on the owner: Claude logo and Anthropic's Commercial Terms; hosting that stays up, needed before about 18 January 2027; an AI key for the 20 jobs.

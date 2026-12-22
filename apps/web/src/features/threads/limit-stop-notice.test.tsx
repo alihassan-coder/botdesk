@@ -60,6 +60,13 @@ describe("a reply stopped at its limit", () => {
 describe("Continue on the API", () => {
   const api = withFakeApi();
 
+  it("is only for the person who asked", async () => {
+    await signInOnApi();
+    renderUI(<LimitStopNotice message={{ ...stopped("t1", "b1", "limit"), stoppedRunId: "r9", requesterId: "u2" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("asked for this, so only they can continue it.");
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  });
+
   it("picks the stopped run up where it stopped, and isn't offered while that run is going", async () => {
     await signInOnApi();
     // As the server gives it after a reload: whole, and still saying it stopped there.

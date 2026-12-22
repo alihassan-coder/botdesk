@@ -9,7 +9,7 @@ import { pluralize } from "@/lib/format";
 
 /**
  * "Which bots may use it?", asked the moment an app is connected, so nobody has to go and find a switch.
- * Ticked already: the bots that were waiting for this app. The bots' Tools are loaded before this shows.
+ * Ticked already: your only bot, or the ones waiting for an app you sign in to (`botsForAccount`). The bots' Tools are loaded before this shows.
  */
 export function BotAccess({ account, appName, onDone }: { account: AccountConnection; appName: string; onDone: () => void }) {
   const rows = botsForAccount(account, useBots(), useAllBotTools());
@@ -45,7 +45,7 @@ export function BotAccess({ account, appName, onDone }: { account: AccountConnec
           {account.ownerKind === "member" ? "They use your account only in your own chats with them. " : ""}Each bot keeps to its own security level, so one that asks first still asks. You can change this later in a bot&apos;s Tools.
         </p>
       </div>
-      <ul className="flex flex-col divide-y rounded-2xl border">
+      <ul className="flex max-h-[50svh] flex-col divide-y overflow-y-auto rounded-2xl border">
         {rows.map(({ bot, has, hasOther }) => {
           const id = `access-${bot.id}`;
           return (

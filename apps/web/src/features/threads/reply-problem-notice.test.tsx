@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, getStoreSnapshot as state, useThreadMessages } from "@/data/store";
 import type { Message } from "@/data/types";
@@ -6,6 +7,8 @@ import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { FakeEventSource } from "@/test/fake-event-source";
 import { renderUI } from "@/test/render";
 import { MessageItem } from "./message-item";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const reply = (patch: Partial<Message>): Message => ({
   id: "m1", threadId: "t_sales", author: { type: "bot", id: "b_sales" }, parts: [], status: "error", createdAt: "2026-12-01T10:00:00Z", ...patch,
@@ -85,9 +88,38 @@ describe("trying again on the API", () => {
     const close = await openChat();
     const { user } = renderUI(<Chat />);
     api.routes["POST /api/v1/orgs/o1/runs/r1/retry"] = { status: 409, body: { detail: "The chat has moved on.", code: "send_instead" } };
+    api.routes["GET /api/v1/orgs/o1/runs/r1"] = { status: 200, body: failed };
     api.routes["POST /api/v1/orgs/o1/threads/t1/messages"] = { status: 201, body: { ...question, id: "q2", runIds: [] } };
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(api.sent.at(-1)).toMatchObject({ key: "POST /api/v1/orgs/o1/threads/t1/messages", body: { text: "What's new?" } }));
     close();
+  });
+
+  it("never sends another message in its place: one this run wasn't answering, or that you didn't write", async () => {
+    const close = await openChat();
+    const { user } = renderUI(<Chat />);
+    api.routes["POST /api/v1/orgs/o1/runs/r1/retry"] = { status: 409, body: { detail: "The chat has moved on.", code: "send_instead" } };
+    api.routes["GET /api/v1/orgs/o1/runs/r1"] = { status: 200, body: { ...failed, triggerMessageId: "a-routine's" } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(expect.stringMatching(/^Ask again in the chat/)));
+    expect(api.sent.some((s) => s.key === "POST /api/v1/orgs/o1/threads/t1/messages")).toBe(false);
+    close();
+  });
+
+  it("says what was already done instead of doing it twice", async () => {
+    const close = await openChat();
+    const { user } = renderUI(<Chat />);
+    api.routes["POST /api/v1/orgs/o1/runs/r1/retry"] = { status: 409, body: { detail: "It already sent an email. Say in the chat what's left to do." } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("It already sent an email. Say in the chat what's left to do."));
+    expect(api.sent.some((s) => s.key === "POST /api/v1/orgs/o1/threads/t1/messages")).toBe(false);
+    close();
+  });
+
+  it("is only for the person who asked: anyone else reads why there's no button", async () => {
+    await signInOnApi();
+    renderUI(<MessageItem message={reply({ threadId: "t1", author: { type: "bot", id: "b1" }, error: "The provider had a problem.", requesterId: "u2" })} isGroup={false} dmBotId="b1" />);
+    expect(screen.getByRole("status")).toHaveTextContent("asked for this, so only they can try it again.");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
 });

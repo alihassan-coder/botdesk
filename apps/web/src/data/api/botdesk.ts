@@ -263,6 +263,7 @@ export const healthApi = {
 };
 
 export const runApi = {
+  get: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}`),
   /** The Stop button: a queued or paused run stops at once, a running one within moments. */
   cancel: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/cancel`, { method: "POST" }),
   /** It was done / It wasn't done, for a run that needs attention: the run then carries on. */
@@ -270,7 +271,8 @@ export const runApi = {
     apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/resolve`, { method: "POST", body: { outcome } }),
   /** Continue, on a run that stopped at its limit: it goes on from where it stopped. 409 if the chat moved on. */
   continue: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/continue`, { method: "POST" }),
-  /** Try again, on a run that failed or was stopped: the run that answers now (this one, or a new one). 409 if the chat moved on. */
+  /** Try again, on a run that failed or was stopped: the run that answers now (this one, or a new one). 409 if the
+   *  chat moved on (code "send_instead"), or if starting over would do again what it already did. */
   retry: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}/retry`, { method: "POST" }),
   /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
   sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),

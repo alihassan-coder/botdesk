@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import {
   actions, useAccountConnections, useAuthStatus, useConnections, useConnectors, useCurrentUser, useIsDemo, useModelProblems, useModels, useModelsLoading, useOrg, useServerConnectors,
 } from "@/data/store";
-import { bindableConnections } from "@/lib/connections";
+import { givableConnections } from "@/lib/connections";
 import { isLocalModel, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import type { TemplateSurroundings } from "@/lib/template-needs";
 
@@ -12,7 +12,7 @@ import type { TemplateSurroundings } from "@/lib/template-needs";
  */
 export function useTemplateSurroundings(): TemplateSurroundings | undefined {
   const isDemo = useIsDemo();
-  const me = useCurrentUser().id;
+  const { id: me, role } = useCurrentUser();
   const orgId = useOrg().id;
   const signedIn = useAuthStatus() === "signed-in";
   const accounts = useAccountConnections();
@@ -33,12 +33,12 @@ export function useTemplateSurroundings(): TemplateSurroundings | undefined {
     const local = models.find((m) => isLocalModel(m.id));
     const connected = isDemo
       ? demoConnections.filter((c) => c.status === "connected").map((c) => c.connectorId)
-      : accounts.items.filter((a) => bindableConnections([a], a.connectorId, "", me).length > 0).map((a) => a.connectorId);
+      : accounts.items.filter((a) => givableConnections([a], a.connectorId, "", { id: me, role }).length > 0).map((a) => a.connectorId);
     return {
       connectedApps: new Set(connected),
       connectableApps: new Set(isDemo ? demoConnectors.map((c) => c.id) : serverConnectors.items.filter((c) => c.setup === "ready").map((c) => c.id)),
       hasModel: models.some((m) => !isLocalModel(m.id)),
       localAgent: local && localAgentName(parseLocalModel(local.id)?.agent ?? ""),
     };
-  }, [isDemo, accounts, serverConnectors, demoConnections, demoConnectors, models, modelsLoading, modelProblems, me]);
+  }, [isDemo, accounts, serverConnectors, demoConnections, demoConnectors, models, modelsLoading, modelProblems, me, role]);
 }

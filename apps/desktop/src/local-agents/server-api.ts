@@ -4,7 +4,7 @@
  * limit, and the token goes only in the Authorization header, never in a URL or a log.
  */
 import { clampTurnSeconds } from "./checks";
-import type { DesktopOut, DetectedAgent, LocalTurn, Link, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "./types";
+import type { BotTool, BotToolAnswer, BotToolCall, BotTools, DesktopOut, DetectedAgent, LocalTurn, Link, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish, WaitingFor } from "./types";
 
 export type Fetch = (input: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
 
@@ -44,10 +44,20 @@ export interface DesktopApi {
   askPermission(turnId: string, ask: PermissionAsk, waitSeconds: number, signal?: AbortSignal): Promise<PermissionAnswer>;
   /** The agent stopped waiting for this question: if nobody answered it, it expires on the server. */
   withdrawPermission(turnId: string, requestId: string): Promise<void>;
+  /** The bot's tools for this turn. A server from before them answers 404. */
+  listTools(turnId: string, signal?: AbortSignal): Promise<BotTools>;
+  /** Makes a call, or asks how it's going: repeats with the same `callId` are the same call. */
+  callTool(turnId: string, call: BotToolCall, waitSeconds: number, signal?: AbortSignal): Promise<BotToolAnswer>;
+  /** The agent stopped waiting for this call: an approval nobody answered expires on the server. */
+  withdrawTool(turnId: string, callId: string): Promise<void>;
   finish(turnId: string, finish: TurnFinish): Promise<void>;
 }
 
 const CALL_MS = 20_000;
+/** Listing tools can mean asking the bot's MCP servers. */
+const LIST_TOOLS_MS = 60_000;
+/** A tool that needs no approval runs inside the request; the slowest (the bot's computer) may take 11 minutes. */
+const TOOL_CALL_MS = 700_000;
 /** Long polls get their wait plus this. */
 const SLACK_MS = 15_000;
 
@@ -113,6 +123,16 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
     async withdrawPermission(turnId, requestId) {
       await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/permissions/${encodeURIComponent(requestId)}/withdraw`, { body: {} });
     },
+    async listTools(turnId, signal) {
+      return parseTools((await call("GET", `/desktop/turns/${encodeURIComponent(turnId)}/tools`, { signal, timeoutMs: LIST_TOOLS_MS })).data);
+    },
+    async callTool(turnId, toolCall, waitSeconds, signal) {
+      const { data } = await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/tool-calls?wait=${wait(waitSeconds)}`, { body: toolCall, signal, timeoutMs: TOOL_CALL_MS });
+      return parseToolAnswer(data);
+    },
+    async withdrawTool(turnId, callId) {
+      await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/tool-calls/${encodeURIComponent(callId)}/withdraw`, { body: {} });
+    },
     async finish(turnId, finish) {
       await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/finish`, { body: finish });
     },
@@ -133,6 +153,34 @@ function parsePermissionAnswer(data: unknown): PermissionAnswer {
   if (decision !== "allow" && decision !== "deny" && decision !== "pending") throw new DesktopApiError(502, "The server's answer to a permission question didn't make sense.");
   const record = data as Record<string, unknown>;
   return { decision, approvalId: typeof record.approvalId === "string" ? record.approvalId : null, message: typeof record.message === "string" ? record.message : null };
+}
+
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The turn's tools; one that isn't shaped like a tool is left out rather than losing the rest. */
+function parseTools(data: unknown): BotTools {
+  if (!isRecord(data) || !Array.isArray(data.tools)) throw new DesktopApiError(502, "The server's list of tools didn't make sense.");
+  const tools = data.tools.flatMap((tool): BotTool[] => {
+    if (!isRecord(tool) || typeof tool.name !== "string" || !TOOL_NAME.test(tool.name)) return [];
+    return [
+      {
+        name: tool.name,
+        title: typeof tool.title === "string" ? tool.title : "",
+        description: typeof tool.description === "string" ? tool.description : "",
+        inputSchema: isRecord(tool.inputSchema) ? { ...tool.inputSchema, type: "object" } : { type: "object" },
+        readOnly: tool.readOnly === true,
+      },
+    ];
+  });
+  return { tools, instructions: typeof data.instructions === "string" ? data.instructions : "" };
+}
+
+const WAITING_FOR: readonly WaitingFor[] = ["approval", "teammate", "running"];
+
+function parseToolAnswer(data: unknown): BotToolAnswer {
+  if (isRecord(data) && data.status === "done") return { status: "done", text: typeof data.text === "string" ? data.text : "", isError: data.isError === true };
+  if (isRecord(data) && data.status === "pending") return { status: "pending", waitingFor: WAITING_FOR.find((what) => what === data.waitingFor) ?? "running" };
+  throw new DesktopApiError(502, "The server's answer to a tool call didn't make sense.");
 }
 
 /** A LocalTurnOut, checked field by field. */

@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { actions, useApprovals, useBots, useCurrentUser, useRoutines, useThreads } from "@/data/store";
 import type { Bot, Thread } from "@/data/types";
+import { AwayReport } from "@/features/home/away-report";
+import { useAwayReport } from "@/features/home/use-away-report";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { formatInZone } from "@/lib/format";
 import { botsWithChats, firstName, greeting, statusWord, upcomingRoutines } from "@/lib/home";
@@ -17,7 +19,8 @@ import { cn } from "@/lib/utils";
 const neverChanges = () => () => {};
 
 /**
- * "/home" on bigger screens: your team at a glance, instead of dropping you into the last chat. Ask a
+ * "/home" on bigger screens: your team at a glance, instead of dropping you into the last chat. First what
+ * your bots did while you were away (what it already lists isn't listed again further down). Ask a
  * bot (or a group) something right here; see what waits for you, which bots are working, and
  * what runs next. Every item opens the chat or page it's about.
  */
@@ -34,8 +37,12 @@ export function HomeDashboard() {
     const shown = bots.map((b) => (asking.has(b.id) && b.status !== "working" ? { ...b, status: "waiting-approval" as const, statusText: undefined } : b));
     return botsWithChats(shown, threads);
   }, [approvals, bots, threads]);
+  const away = useAwayReport();
+  const inReport = new Set(away.report && away.size === "full" ? [...away.report.approvalIds, ...away.report.nextUp.map((n) => n.routineId)] : []);
+  const alsoWaiting = waiting.filter((a) => !inReport.has(a.id));
   const working = bots.filter((b) => b.status === "working").length;
   const next = upcomingRoutines(routines);
+  const comingUp = next.filter((r) => !inReport.has(r.id));
   // The greeting needs the visitor's own clock: read it once hydrated.
   const hour = useSyncExternalStore(neverChanges, () => new Date().getHours(), () => -1);
 
@@ -47,7 +54,10 @@ export function HomeDashboard() {
             {hour < 0 ? "Hello" : greeting(hour)}
             {me?.name ? `, ${firstName(me.name)}` : ""}
           </h1>
-          <p className="text-sm text-muted-foreground">Your team is here. Ask for something, or pick up where a bot needs you.</p>
+          {(!away.report || away.report.firstVisit) && (
+            <p className="text-sm text-muted-foreground">Your team is here. Ask for something, or pick up where a bot needs you.</p>
+          )}
+          <AwayReport className="has-[section]:mt-4" />
         </header>
 
         <AskYourTeam bots={bots} threads={threads} />
@@ -69,13 +79,13 @@ export function HomeDashboard() {
           )}
         </nav>
 
-        {waiting.length > 0 && (
+        {alsoWaiting.length > 0 && (
           <section aria-labelledby="home-waiting" className="flex flex-col gap-2">
             <SectionTitle id="home-waiting" action={<Link href="/approvals" className="text-sm text-muted-foreground hover:text-foreground">See all</Link>}>
               Waiting for you
             </SectionTitle>
             <ul className="flex flex-col divide-y rounded-xl border">
-              {waiting.slice(0, 3).map((approval) => {
+              {alsoWaiting.slice(0, 3).map((approval) => {
                 const bot = bots.find((b) => b.id === approval.botId);
                 return (
                   <li key={approval.id}>
@@ -109,13 +119,13 @@ export function HomeDashboard() {
           </ul>
         </section>
 
-        {next.length > 0 && (
+        {comingUp.length > 0 && (
           <section aria-labelledby="home-next" className="flex flex-col gap-2">
             <SectionTitle id="home-next" action={<Link href="/routines" className="text-sm text-muted-foreground hover:text-foreground">Routines</Link>}>
               Coming up
             </SectionTitle>
             <ul className="flex flex-col divide-y rounded-xl border">
-              {next.map((routine) => {
+              {comingUp.map((routine) => {
                 const bot = bots.find((b) => b.id === routine.botId);
                 return (
                   <li key={routine.id} className="flex items-center gap-3 p-3 text-sm">

@@ -70,7 +70,7 @@ Formatting and linting are automatic: ESLint for the web app; ruff and mypy (str
 
 Every change to logic needs a test. Every bug fix needs a test that would have caught the bug.
 
-- **Web:** Vitest + Testing Library for logic and components (`pnpm test:web`), Playwright for real browser flows (`pnpm test:e2e`).
+- **Web:** Vitest + Testing Library for logic and components (`pnpm test:web`), Playwright for real browser flows on demo data (`pnpm test:e2e`) and for the whole app, web and API together (`pnpm test:journeys`, [how](docs/frontend/README.md#journeys-the-whole-app); GitHub runs both on every pull request).
 - **API:** pytest (`pnpm test:api`). Tests use an in-memory database, so they need no setup and no network, and run on several workers. Tests that need Postgres are marked `postgres` and run one at a time ([backend guide](docs/backend/README.md#running-the-tests)).
 - **Plugin SDK and plugins:** pytest in each package (`pnpm --filter @botdesk/plugin-sdk test`, or `uv run --package botdesk-plugin-demo pytest plugins/demo` from the root).
 

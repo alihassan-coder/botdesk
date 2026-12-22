@@ -150,6 +150,7 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 egress="open",  # any address: the bot's words can ride in it, so after outside text it asks
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
             ),
             ToolSpec(
                 name="read",
@@ -160,6 +161,7 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 handler=read_page,
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
             ),
             ToolSpec(
                 name="follow",
@@ -170,6 +172,7 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 handler=follow,
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
             ),
             ToolSpec(
                 name="search",
@@ -181,6 +184,7 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 egress="open",  # the page decides where the typed words go, so after outside text it asks
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
                 summarize=lambda args: f'Search for "{args.text}"',
             ),
             ToolSpec(
@@ -227,15 +231,20 @@ def manifest(access: BrowserAccess | None = None) -> PluginManifest:
                 handler=back,
                 idempotent=True,
                 untrusted_output=True,
+                gives_addresses=True,
             ),
             ToolSpec(
                 name="screenshot",
                 title="Take a screenshot",
-                description="Save a picture of the page that's open to your files.",
+                description=(
+                    "Look at the page that's open: its picture is saved to your files and, if your model sees "
+                    "pictures, shown to you. For charts, maps and layout; page text is cheaper with browser.read."
+                ),
                 args_model=ScreenshotArgs,
                 risk="write-internal",
                 handler=screenshot,
                 idempotent=True,
+                untrusted_output=True,  # the model sees the page
             ),
             ToolSpec(
                 name="download",

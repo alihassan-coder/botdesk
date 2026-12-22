@@ -339,7 +339,7 @@ describe("smaller actions", () => {
     expect(thread?.kind).toBe("dm");
     const bot = state().bots.find((b) => b.id === thread?.botId);
     expect(bot).toMatchObject({ name: "Inbox Zero", securityLevel: "ask-before-acting", monthlyBudgetUsd: 20 });
-    expect(bot?.instructions).toMatch(/^You keep the team's inbox at zero/);
+    expect(bot?.instructions).toMatch(/^You keep the owner's inbox under control/);
     expect(messagesIn(threadId!)[0].author.type).toBe("bot");
   });
 
@@ -348,7 +348,7 @@ describe("smaller actions", () => {
       const { threadId } = (await actions.createBotFromTemplate(templateId)) as { threadId: string };
       return state().bots.find((b) => b.id === state().threads.find((t) => t.id === threadId)?.botId)?.securityLevel;
     };
-    expect(await level("expense-clerk")).toBe("read-only"); // the template is stricter
+    expect(await level("researcher")).toBe("read-only"); // the template is stricter
     await actions.setDefaultSecurityLevel("read-only");
     expect(await level("chief")).toBe("read-only"); // the organization is stricter
   });

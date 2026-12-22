@@ -125,3 +125,13 @@ async def test_a_clean_history_leaves_the_run_clean(dm: Chat) -> None:
         (True, "Hello!"),
         (False, "How are you?"),
     ]
+
+
+async def test_a_run_knows_the_time_zone_of_the_person_who_asked(dm: Chat) -> None:
+    (first,) = await dm.send("What's on tomorrow?")
+    assert (await dm.context(first)).timezone is None  # no browser has said it yet: UTC
+
+    saved = await dm.client.patch("/api/v1/auth/me", json={"timezone": "Asia/Karachi"})
+    assert saved.json()["user"]["timezone"] == "Asia/Karachi"
+    (second,) = await dm.send("And now?")
+    assert (await dm.context(second)).timezone == "Asia/Karachi"

@@ -1,27 +1,22 @@
-"""Run the evaluations against a real model, from apps/api:
+"""BotDesk's real jobs, run by a real model. From apps/api:
 
-    uv run python -m evals --model groq:openai/gpt-oss-120b [--backup groq:openai/gpt-oss-20b]
-        [--repeat 2] [--pause 20] [--only answers-plainly,looks-it-up] [--key-file path]
+    uv run python -m evals --model anthropic/claude-sonnet-5-5 [--job next-tuesday] [--times 3]
+    uv run python -m evals compare evals/results/<before>.json evals/results/<after>.json
 
-The provider's key comes from its environment variable (GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY,
-GEMINI_API_KEY, OPENROUTER_API_KEY) or from --key-file, and is never printed. Results go to
-evals/results/ as JSON, so two runs (before and after a change) can be compared."""
+The provider's key comes from its environment variable and is never printed. Each job runs in its
+own in-memory database; nothing leaves this computer except the calls to the model's provider.
+Exits 1 when a job didn't pass."""
 
 import argparse
 import asyncio
-import json
+import logging
 import os
-import re
 import sys
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 from pydantic import SecretStr
-
-from evals.cases import CASES
-from evals.runner import Result, run_cases, summary
-from src.core.config import Settings
-from tests.conftest import TEST_SETTINGS
 
 KEY_VARIABLES = {
     "anthropic": "ANTHROPIC_API_KEY",
@@ -33,50 +28,69 @@ KEY_VARIABLES = {
 RESULTS = Path(__file__).with_name("results")
 
 
-def _settings(model: str, backup: str, key_file: str | None) -> Settings:
-    keys: dict[str, SecretStr] = {}
-    for model_id in filter(None, (model, backup)):
-        provider = model_id.split(":", 1)[0]
-        if provider not in KEY_VARIABLES:
-            sys.exit(f"Unknown provider {provider!r}: use one of {', '.join(KEY_VARIABLES)}")
-        key = (
-            Path(key_file).read_text(encoding="utf-8").strip() if key_file else os.environ.get(KEY_VARIABLES[provider])
-        )
-        if not key:
-            sys.exit(f"No key for {provider}: set {KEY_VARIABLES[provider]} or pass --key-file")
-        keys[f"{provider}_api_key"] = SecretStr(key)
-    return TEST_SETTINGS.model_copy(update={**keys, "default_model_id": model})
+def model_id(text: str) -> str:
+    """ "provider/model" or "provider:model" → BotDesk's "provider:model"."""
+    if text.split(":", 1)[0] in KEY_VARIABLES:
+        return text
+    provider, _, model = text.partition("/")
+    if provider not in KEY_VARIABLES or not model:
+        sys.exit(f"Write the model as provider/model, with a provider of: {', '.join(KEY_VARIABLES)}.")
+    return f"{provider}:{model}"
 
 
-def _save(model: str, results: list[Result]) -> Path:
-    RESULTS.mkdir(exist_ok=True)
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    path = RESULTS / f"{stamp}-{re.sub(r'[^\w.-]+', '_', model)}.json"
-    path.write_text(json.dumps([r.as_dict() for r in results], indent=2), encoding="utf-8")
-    return path
+def main(argv: Sequence[str] | None = None) -> None:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Before the app is imported: importing it reads .env, and this process must never see the
+    # app's database.
+    os.environ["ENVIRONMENT"] = "test"
+    os.environ["DATABASE_URL"] = "sqlite+aiosqlite://"
+    os.environ["DATABASE_URL_DIRECT"] = ""
+    sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]  # Windows consoles can't print every character
+    from evals import report
 
+    if argv[:1] == ["compare"]:
+        if len(argv) != 3:
+            sys.exit("Give two result files: python -m evals compare before.json after.json")
+        print(report.compare(Path(argv[1]), Path(argv[2])))
+        return
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="python -m evals", description="BotDesk's real-model evaluations")
-    parser.add_argument("--model", required=True, help="provider:model, as a bot's modelId")
-    parser.add_argument("--backup", default="", help="a backup model, as a bot's backupModelId")
-    parser.add_argument("--repeat", type=int, default=1, help="runs of each case (models vary: 3 is steadier)")
-    parser.add_argument("--pause", type=float, default=0, help="seconds between cases (free tiers: about 20)")
-    parser.add_argument("--only", default="", help="comma-separated case names")
-    parser.add_argument("--key-file", default=None, help="a file holding the provider's key")
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(prog="python -m evals", description="BotDesk's 20 real jobs")
+    parser.add_argument("--model", required=True, help="provider/model")
+    parser.add_argument("--job", action="append", default=[], help="only this job (repeat for more)")
+    parser.add_argument("--times", type=int, default=1, help="runs of each job (models vary: 3 is steadier)")
+    args = parser.parse_args(argv)
 
-    wanted = {name.strip() for name in args.only.split(",") if name.strip()}
-    unknown = wanted - {case.name for case in CASES}
-    if unknown:
-        sys.exit(f"No such case: {', '.join(sorted(unknown))}")
-    cases = [case for case in CASES if not wanted or case.name in wanted]
-    settings = _settings(args.model, args.backup, args.key_file)
-    results = asyncio.run(
-        run_cases(settings, cases, model=args.model, backup=args.backup, repeat=args.repeat, pause=args.pause)
-    )
-    print(summary(results))
-    print(f"Saved to {_save(args.model, results)}")
+    model = model_id(args.model)
+    provider = model.split(":", 1)[0]
+    key = os.environ.get(KEY_VARIABLES[provider])
+    if not key:
+        sys.exit(f"No key for {provider}: set the environment variable {KEY_VARIABLES[provider]} and run this again.")
+
+    from evals.harness import Model, Result, run_job
+    from evals.jobs import jobs
+
+    logging.disable(logging.WARNING)  # the app's own log lines would bury the table
+    today = date.today()
+    every = jobs(today)
+    if unknown := set(args.job) - {job.name for job in every}:
+        sys.exit(f"No such job: {', '.join(sorted(unknown))}. The jobs: {', '.join(job.name for job in every)}")
+    chosen = [job for job in every if not args.job or job.name in args.job]
+    real = Model(model, {f"{provider}_api_key": SecretStr(key)})
+
+    async def run_all() -> list[Result]:
+        results = []
+        for attempt in range(1, args.times + 1):
+            for job in chosen:
+                result = await run_job(job, real, today=today, attempt=attempt)
+                print(f"{'passed' if result.passed else 'FAILED'}  {job.name}  {result.reason[:200]}", flush=True)
+                results.append(result)
+        return results
+
+    results = asyncio.run(run_all())
+    print("\n" + report.table(results))
+    print(f"Saved to {report.save(RESULTS, model, results)}")
+    if not all(r.passed for r in results):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,7 @@ describe("ApprovalCard", () => {
   it("Deny marks it denied", async () => {
     const { user } = renderUI(<ApprovalCard approvalId="a_2" />);
     await user.click(screen.getByRole("button", { name: "Deny" }));
+    await user.click(screen.getByRole("button", { name: "Deny" })); // what was wrong is optional
     expect(await screen.findByText(/Denied by you/)).toBeInTheDocument();
   });
 

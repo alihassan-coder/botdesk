@@ -22,10 +22,13 @@ const ready: DetectedAgent = {
 let server: FakeDesktopServer;
 let folder: ReturnType<typeof tempFolder>;
 let agents: LocalAgents | null = null;
+/** What the app told the computer about sleeping. */
+let awake: boolean[] = [];
 
 test.beforeEach(async () => {
   server = await new FakeDesktopServer().start();
   folder = tempFolder();
+  awake = [];
 });
 test.afterEach(async () => {
   await agents?.stop();
@@ -48,6 +51,7 @@ function localAgents(detect: () => Promise<DetectedAgent>): LocalAgents {
     fetch,
     pickFolder: async () => null,
     openPath: async () => undefined,
+    keepAwake: (on) => awake.push(on),
     runnerTiming: { pollWaitSeconds: 1, batchMs: 20, backoffMinMs: 50, backoffMaxMs: 200 },
   });
   return agents;
@@ -58,6 +62,7 @@ test("after a stop that didn't end in quitting (an update that couldn't install)
   await la.linkTo({ desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, server.url);
   server.addTurn(localTurn({ id: "a-1" }));
   await expect.poll(() => server.finished.get("a-1"), { timeout: 10_000 }).toMatchObject({ status: "succeeded" });
+  await expect.poll(() => awake).toEqual([true, false]); // kept from sleeping only while the turn worked
 
   await la.stop();
   la.resume();

@@ -203,6 +203,27 @@ async def test_a_continued_session_still_knows_what_it_read(desk: Desk) -> None:
     assert (await _fetch(desk, again))["decision"] == "pending"
 
 
+@pytest.mark.parametrize("ended", ["cancelled", "failed"])
+@pytest.mark.parametrize("told", [True, False])
+async def test_what_a_turn_cut_off_in_the_middle_read_is_still_in_the_session(
+    desk: Desk, ended: str, told: bool
+) -> None:
+    """Whether its last steps reached BotDesk or not: the agent knows them, and the next turn goes on from there."""
+    thread, first, _ = await _working(desk)
+    await desk.finish(first["id"], reply="Hello.", sessionId="session-1")
+    await desk.send(thread, "Look at the settings")
+    second = await desk.take_turn()
+    if told:
+        await desk.post(second["id"], "events", _step("read"))
+    await desk.finish(second["id"], status=ended)
+
+    await desk.send(thread, "Now look something up")
+    third = await desk.take_turn()
+
+    assert third["resumeSessionId"] == "session-1"
+    assert (await _fetch(desk, third))["decision"] == "pending"
+
+
 async def test_a_turn_that_ends_expires_its_open_questions(desk: Desk) -> None:
     _, turn, _ = await _working(desk)
     asked = (await desk.post(turn["id"], "permissions", _ask())).json()

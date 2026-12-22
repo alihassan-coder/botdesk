@@ -5,6 +5,7 @@ import type { Message } from "@/data/types";
 import { renderUI } from "@/test/render";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { CONTINUE, LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
+import { MessageItem } from "./message-item";
 
 const stopped = (threadId: string, botId: string, errorCode?: Message["errorCode"]): Message => ({
   id: `m-${threadId}`, threadId, author: { type: "bot", id: botId }, parts: [{ type: "text", text: "Half done" }],
@@ -18,6 +19,23 @@ describe("a reply stopped at its limit", () => {
     expect(stoppedAtLimit(stopped(sales.id, sales.botId!))).toBe(true);
     expect(stoppedAtLimit({ ...stopped(sales.id, sales.botId!), error: "This run reached its time limit of 15 minutes." })).toBe(true);
     expect(stoppedAtLimit({ ...stopped(sales.id, sales.botId!), error: "The model didn't answer." })).toBe(false);
+  });
+
+  it("a whole reply that stopped there offers Continue too, but not while it's going on", () => {
+    const sales = state().threads.find((t) => t.id === "t_sales")!;
+    const answered: Message = { ...stopped(sales.id, sales.botId!, "limit"), status: "complete" };
+    expect(stoppedAtLimit({ ...answered, status: "streaming" })).toBe(false);
+    renderUI(<MessageItem message={answered} isGroup={false} />);
+    expect(screen.getByText("Half done")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+  });
+
+  it("is a quiet line once the chat has moved on", () => {
+    const { messages } = state();
+    const earlier = messages.find((m, i) => m.author.type === "bot" && messages.some((later, j) => j > i && later.threadId === m.threadId))!;
+    renderUI(<LimitStopNotice message={{ ...stopped(earlier.threadId, earlier.author.id, "limit"), id: earlier.id }} />);
+    expect(screen.getByText("Stopped at its limit")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   it("Continue asks the bot to carry on", async () => {
@@ -42,16 +60,30 @@ describe("a reply stopped at its limit", () => {
 describe("Continue on the API", () => {
   const api = withFakeApi();
 
-  it("picks the stopped run up where it stopped, and sends a message only when the chat moved on", async () => {
+  it("is only for the person who asked", async () => {
     await signInOnApi();
-    const reply: Message = { ...stopped("t1", "b1", "limit"), stoppedRunId: "r9" };
+    renderUI(<LimitStopNotice message={{ ...stopped("t1", "b1", "limit"), stoppedRunId: "r9", requesterId: "u2" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("asked for this, so only they can continue it.");
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  });
+
+  it("picks the stopped run up where it stopped, and isn't offered while that run is going", async () => {
+    await signInOnApi();
+    // As the server gives it after a reload: whole, and still saying it stopped there.
+    const reply: Message = { ...stopped("t1", "b1", "limit"), status: "complete", stoppedRunId: "r9" };
     api.routes["POST /api/v1/orgs/o1/runs/r9/continue"] = { status: 200, body: { id: "r9", status: "queued" } };
     const { user } = renderUI(<LimitStopNotice message={reply} />);
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(api.sent.map((s) => s.key)).toContain("POST /api/v1/orgs/o1/runs/r9/continue");
     expect(api.sent.some((s) => s.key === "POST /api/v1/orgs/o1/threads/t1/messages")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  });
 
-    api.routes["POST /api/v1/orgs/o1/runs/r9/continue"] = { status: 409, body: { detail: "The chat has moved on.", code: "send_instead" } };
+  it("sends a message when that run can't go on: the chat moved on, or it broke off after an earlier Continue", async () => {
+    await signInOnApi();
+    const reply: Message = { ...stopped("t1", "b1", "limit"), stoppedRunId: "r10" };
+    const { user } = renderUI(<LimitStopNotice message={reply} />);
+    api.routes["POST /api/v1/orgs/o1/runs/r10/continue"] = { status: 409, body: { detail: "The chat has moved on.", code: "send_instead" } };
     api.routes["POST /api/v1/orgs/o1/threads/t1/messages"] = {
       status: 201,
       body: { id: "m9", threadId: "t1", author: { type: "user", id: "u1" }, parts: [{ type: "text", text: CONTINUE }], status: "complete", createdAt: "2026-11-27T10:01:00Z" },

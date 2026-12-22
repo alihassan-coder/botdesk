@@ -13,8 +13,14 @@ from typing import Any, Protocol
 import httpx
 from langchain_core.language_models import BaseChatModel
 
+from src.model_providers.problems import ProblemCode, problem_code
+
 # Listing models should be quick; a provider that takes longer is treated as down.
 LIST_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
+# The few words that test a key: a model that thinks first may need a while.
+HELLO_TIMEOUT = httpx.Timeout(20.0, connect=4.0)
+HELLO = [{"role": "user", "content": "Say hi."}]
+HELLO_MAX_TOKENS = 16
 
 # Chat replies stream. httpx's read timeout is the longest wait for the *next* bytes, not for the
 # whole reply, so a long answer that keeps streaming is fine, while a server that goes silent for
@@ -45,15 +51,31 @@ class ModelInfo:
     name: str
     context_window: int | None = None
     pricing: Pricing | None = None
+    # Whether it reads images. None: nobody says (a custom server's model).
+    vision: bool | None = None
+    # The account behind the key has to buy credit first. Not offered or picked, but still listed: its
+    # price also counts for a member whose own account did pay.
+    needs_credit: bool = False
 
 
 class ProviderError(Exception):
     """The provider refused (bad key, no access) or couldn't be reached. The message is safe to show:
-    it never contains the key."""
+    it never contains the key. `code` says which refusal it was, when that's clear; `status` is the
+    HTTP status of its answer, when it gave one."""
+
+    def __init__(self, message: str, code: ProblemCode | None = None, status: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
 
 
 class ProviderAdapter(Protocol):
     async def list_models(self, http: httpx.AsyncClient, api_key: str, base_url: str | None) -> list[ModelInfo]: ...
+
+    async def say_hello(self, http: httpx.AsyncClient, api_key: str, base_url: str | None, model: str) -> None:
+        """Ask `model` for a few words, to see that the key may (a list is shown to accounts that
+        can't use any of it: no credit, no access). Raises `ProviderError`."""
+        ...
 
     def chat_model(
         self, model: str, api_key: str, base_url: str | None, *, transport: httpx.AsyncBaseTransport | None = None
@@ -133,14 +155,34 @@ async def get_json(
     params: dict[str, str] | None = None,
 ) -> Any:
     """GET a provider's JSON. Any failure becomes a `ProviderError` whose message is safe to show."""
+    request = http.build_request("GET", url, headers=headers, params=params, timeout=LIST_TIMEOUT)
+    return await _answer_to(http, request, api_key)
+
+
+async def post_json(
+    http: httpx.AsyncClient,
+    url: str,
+    body: dict[str, Any],
+    *,
+    api_key: str,
+    headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout = HELLO_TIMEOUT,  # noqa: ASYNC109 - httpx's own, for each part of the request
+) -> Any:
+    """POST JSON to a provider and read its JSON answer, failing the same way as `get_json`."""
+    request = http.build_request("POST", url, headers=headers, json=body, timeout=timeout)
+    return await _answer_to(http, request, api_key)
+
+
+async def _answer_to(http: httpx.AsyncClient, request: httpx.Request, api_key: str) -> Any:
     try:
-        response = await http.get(url, headers=headers, params=params, timeout=LIST_TIMEOUT)
+        response = await http.send(request)
     except httpx.TimeoutException as error:
         raise ProviderError("it didn't answer in time") from error
     except httpx.HTTPError as error:
         raise ProviderError(f"we couldn't reach it ({type(error).__name__})") from error
     if response.status_code >= 400:
-        raise ProviderError(f"{response.status_code}: {scrub(_error_text(response), api_key)}")
+        said = f"{response.status_code}: {scrub(_error_text(response), api_key)}"
+        raise ProviderError(said, problem_code(response.status_code, response.text), response.status_code)
     try:
         return response.json()
     except ValueError as error:

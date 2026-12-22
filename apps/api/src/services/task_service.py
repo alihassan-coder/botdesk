@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, union, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -42,6 +42,7 @@ from src.services.thread_service import message_out, text_of, text_part
 RESULT_LIMIT = 8000  # characters of the owner's reply kept as the task's result
 PREVIEW_LIMIT = 280  # characters of it on the card
 STOPPED = "Stopped before it finished."
+STOPPED_EARLY = "(It reached its limit before it finished. This is what it had.)"
 LOST_STOP_WINDOW = timedelta(days=1)  # how far back `to_reconcile` looks for children left going
 CHILD_GONE = "Its run is gone (its bot or chat was removed)."
 
@@ -89,13 +90,15 @@ async def hand_off(
     level: str,
     tainted: bool,
     settings: Settings,
+    has_read: bool = False,
 ) -> HandoffResult:
     """Check the handoff and make its task, the child run and the handoff message (or rewrite
     it with the new card), with `message_saved` and `task_updated`. The caller defers the child's
     job (when `created`) and commits. Calling it again for the same call returns the same task.
 
     `level` is the parent's effective security level: the child is never looser (it's kept as the
-    child run's `security_level`). `tainted`: the parent's state says it read outside text."""
+    child run's `security_level`). `tainted`: the parent's state says it read outside text. `has_read`:
+    the parent's local agent has read its member's computer, which the task could carry (ADR 0042)."""
     parent = await _lock_run(db, parent_run_id)
     if parent is None:
         return Refused("This run is gone.")
@@ -120,6 +123,10 @@ async def hand_off(
     thread = await db.get(Thread, parent.thread_id)
     assert thread is not None  # a run's chat goes with it
     message = await _handoff_message(db, parent, thread, message_id)
+    if parent.reply_message_id == message.id:
+        # Continued after its limit, the run hands off from the message that was its reply. That message is
+        # the handoff's now (its task carries the run's taint), so the answer still to come is a new one.
+        parent.reply_message_id = None
     from src.services.run_service import queued_run  # run_service imports this module
 
     now = utcnow()
@@ -134,6 +141,7 @@ async def hand_off(
     )
     child.id = uuid.uuid4()
     child.tainted = parent.tainted or tainted  # taint goes down the chain
+    child.has_read = parent.has_read or has_read
     child.security_level = level  # and the level never loosens
     db.add(child)
     await db.flush()
@@ -326,6 +334,8 @@ async def _end_for_child(
     if status == "succeeded":
         reply = await db.get(Message, child.reply_message_id) if child.reply_message_id else None
         text = text_of(reply.parts) if reply is not None else ""
+        if code == "limit":
+            text = f"{STOPPED_EARLY}\n\n{text}"
         ended = await _change(
             db,
             task_id,
@@ -393,6 +403,21 @@ async def resume_answer(
     `task_ids`: the tasks named in its interrupt (all of the run's tasks when None)."""
     if await _has_open_tasks(db, parent_run_id):
         return None
+    named = [] if task_ids is None else [Task.id.in_([uuid.UUID(task_id) for task_id in task_ids])]
+    return await _results(db, Task.parent_run_id == parent_run_id, *named)
+
+
+async def result_of_call(db: AsyncSession, parent_run_id: uuid.UUID, tool_call_id: str) -> dict[str, Any] | None:
+    """What the task handed off by this one call came to, as `resume_answer` lists it; None while it's open.
+    For a local agent (ADR 0036): each of its calls waits for its own task."""
+    task = await db.scalar(select(Task).where(Task.parent_run_id == parent_run_id, Task.tool_call_id == tool_call_id))
+    if task is None or task.status in OPEN_TASK_STATUSES:
+        return None
+    result: dict[str, Any] = (await _results(db, Task.id == task.id))["tasks"][0]
+    return result
+
+
+async def _results(db: AsyncSession, *which: ColumnElement[bool]) -> dict[str, Any]:
     child = aliased(Run)
     query = (
         select(
@@ -403,11 +428,9 @@ async def resume_answer(
         )
         .outerjoin(Bot, Bot.id == Task.to_bot_id)
         .outerjoin(child, child.id == Task.child_run_id)
-        .where(Task.parent_run_id == parent_run_id)
+        .where(*which)
         .order_by(Task.created_at, Task.id)
     )
-    if task_ids is not None:
-        query = query.where(Task.id.in_([uuid.UUID(task_id) for task_id in task_ids]))
     rows = (await db.execute(query)).all()
     return {
         "tasks": [
@@ -667,11 +690,14 @@ async def _ready(db: AsyncSession, parent: Run) -> bool:
 
 async def _task_ended(db: AsyncSession, parent: Run, ended: Task, child: Run | None) -> Aftermath:
     """A task of this (locked) parent just ended, however it ended: its card and event; a tainted
-    child taints the parent (in its row: the parent's state learns it from `resume_answer`); and
+    child taints the parent (in its row: the parent's state learns it from `resume_answer`), and one
+    that has read a member's computer (ADR 0042) passes that on, since its answer may hold it; and
     the parent resumes if that was its last open task."""
     await _show(db, ended)
     if child is not None and child.tainted and not parent.tainted:
         await db.execute(update(Run).where(Run.id == parent.id).values(tainted=True))
+    if child is not None and child.has_read and not parent.has_read:
+        await db.execute(update(Run).where(Run.id == parent.id).values(has_read=True))
     return Aftermath(resume=[parent]) if await _ready(db, parent) else Aftermath()
 
 

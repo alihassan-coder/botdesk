@@ -20,6 +20,7 @@ from src.services.credential_vault import CredentialVault
 from src.services.email_service import build_email_sender
 from src.services.memory_router import OrgMemory
 from src.services.model_catalog import ModelCatalog
+from src.services.provider_service import server_keys_notice
 
 OUTBOUND_TIMEOUT = httpx.Timeout(10.0, connect=5.0)  # as in main.py
 
@@ -28,6 +29,8 @@ async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
     settings = get_settings()
     secrets = build_secret_box(settings)
+    if notice := server_keys_notice(settings):
+        logging.getLogger(__name__).warning(notice)
     engine = create_engine(settings.sqlalchemy_url)
     sessionmaker = create_sessionmaker(engine)
     allow_private = settings.allow_private_model_urls

@@ -1,4 +1,4 @@
-import type { AccountConnection, ConnectionOwner } from "@/data/types";
+import type { AccountConnection, Bot, BotTools, ConnectionOwner, ServerConnector, User } from "@/data/types";
 import { sitePath } from "./next-path";
 
 /** How a self-hoster sets up Google sign-in (Connect apps links it when a connector isn't set up). */
@@ -94,4 +94,64 @@ export function bindableConnections(accounts: AccountConnection[], connectorId: 
       c.status === "active" &&
       (c.ownerKind === "org" || (c.ownerKind === "bot" && c.ownerBotId === botId) || (c.ownerKind === "member" && c.ownerUserId === currentUserId)),
   );
+}
+
+/** The accounts you may give a bot yourself: the organization's is for owners and admins to give (the API refuses members). */
+export function givableConnections(accounts: AccountConnection[], connectorId: string, botId: string, me: Pick<User, "id" | "role">): AccountConnection[] {
+  return bindableConnections(accounts, connectorId, botId, me.id).filter((c) => c.ownerKind !== "org" || me.role !== "member");
+}
+
+/** The account to give a bot for its app: your own first, then the bot's or the organization's. */
+export function accountFor(accounts: AccountConnection[], connectorId: string, botId: string, me: Pick<User, "id" | "role">): AccountConnection | undefined {
+  const usable = givableConnections(accounts, connectorId, botId, me);
+  return usable.find((c) => c.ownerKind === "member") ?? usable[0];
+}
+
+/**
+ * Connect apps' three groups. `works`: one sign-in and it does its job (or it's connected already);
+ * `builtIn`: nothing to connect; `more`: it needs a key you get elsewhere, isn't set up on this server,
+ * or only pretends (the Demo).
+ */
+export function splitConnectors(connectors: ServerConnector[], accounts: AccountConnection[]) {
+  const connected = new Set(accounts.map((a) => a.connectorId));
+  const groupOf = (c: ServerConnector) => {
+    if (c.id === "demo") return "more";
+    if (c.authType === null) return "builtIn";
+    return connected.has(c.id) || (c.authType === "oauth2" && c.setup === "ready") ? "works" : "more";
+  };
+  const of = (group: ReturnType<typeof groupOf>) => connectors.filter((c) => groupOf(c) === group);
+  return { works: of("works"), builtIn: of("builtIn"), more: of("more") };
+}
+
+/** The account that was just connected: the newest one on that app you can use. */
+export function newestAccount(accounts: AccountConnection[], connectorId: string, currentUserId: string): AccountConnection | undefined {
+  return accounts
+    .filter((a) => a.connectorId === connectorId && a.status === "active" && (a.ownerKind !== "member" || a.ownerUserId === currentUserId))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+}
+
+/** One bot in "Which bots may use it?". */
+export interface BotAccess {
+  bot: Bot;
+  /** It works through this account already. */
+  has: boolean;
+  /** It works through another account of the same app now. */
+  hasOther: boolean;
+  /**
+   * A good guess, so most people only press the button: your only bot, or one waiting for an account you sign
+   * in to. An app with a key may be on for every bot from the start, which says nothing about who should have it.
+   */
+  suggested: boolean;
+}
+
+/** The bots an account may be given to, with what each has now. A bot's own account is only ever for that bot. */
+export function botsForAccount(account: AccountConnection, bots: Bot[], tools: Record<string, BotTools | undefined>): BotAccess[] {
+  const allowed = account.ownerKind === "bot" ? bots.filter((b) => b.id === account.ownerBotId) : bots;
+  return allowed.map((bot) => {
+    const plugin = tools[bot.id]?.plugins.find((p) => p.pluginId === account.connectorId);
+    const has = plugin?.enabled === true && plugin.connectionId === account.id;
+    const hasOther = plugin?.enabled === true && plugin.connectionId !== null && !has;
+    const waiting = account.authType === "oauth2" && plugin?.enabled === true;
+    return { bot, has, hasOther, suggested: !has && !hasOther && (waiting || allowed.length === 1) };
+  });
 }

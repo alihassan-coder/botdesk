@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { DetectedAgent, LocalTurn, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "../../src/local-agents/types";
+import type { BotToolAnswer, BotToolCall, BotTools, DetectedAgent, LocalTurn, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "../../src/local-agents/types";
 
 export const TOKEN = "bdd_" + "f".repeat(43);
 
@@ -21,6 +21,20 @@ export class FakeDesktopServer {
   readonly urls: string[] = [];
   /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
   permission: (ask: PermissionAsk, call: number) => PermissionAnswer | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
+  /** The bot's tools for every turn; null is a server from before them (404). */
+  tools: BotTools | null = null;
+  /** Answers each ask about a tool call (or fails it with a status); `times` counts the asks with the same callId. */
+  toolCall: (call: BotToolCall, times: number, turnId: string) => BotToolAnswer | { status: number; detail: string } = () => ({ status: "done", text: "Done.", isError: false });
+  readonly toolCalls = new Map<string, { call: BotToolCall; wait: number }[]>();
+  /** Tool calls the app withdrew, by turn: their call ids. */
+  readonly withdrawnCalls = new Map<string, string[]>();
+  /** Event types this server is too old for: a batch with one is refused whole (422). */
+  readonly unknownEvents = new Set<TurnEvent["type"]>();
+  refusedBatches = 0;
+  /** A failure with a plan's limit it doesn't know is refused (422). */
+  refusesLimits = false;
+  /** Turns it gave up when it lost contact: only events take one up again, everything else answers 409. */
+  readonly interrupted = new Set<string>();
   /** Turns whose next events call answers {stop: true}. */
   readonly stopping = new Set<string>();
   /** Turns that answer 409 (no longer working). */
@@ -28,6 +42,12 @@ export class FakeDesktopServer {
   unauthorized = false;
   /** The next n calls to `next` fail with 503. */
   failNext = 0;
+  /** The next n batches of events fail with 503. */
+  failEvents = 0;
+  /** The next n withdrawals fail with 503. */
+  failWithdraws = 0;
+  /** The person who asked has left the organization: no tools and no questions for them (409 with this sentence), but the turn goes on. */
+  leftOrganization: string | null = null;
   nextCalls = 0;
 
   private readonly queue: LocalTurn[] = [];
@@ -104,26 +124,64 @@ export class FakeDesktopServer {
       this.taken.push(turn.id);
       return json(200, turn);
     }
+    if (/\/withdraw$/.test(path) && this.failWithdraws > 0) {
+      this.failWithdraws--;
+      return json(503, { detail: "Busy" });
+    }
     const withdraw = path.match(/^\/desktop\/turns\/([^/]+)\/permissions\/([^/]+)\/withdraw$/);
     if (withdraw && request.method === "POST") {
       const [, turnId, requestId] = withdraw;
       this.withdrawn.set(turnId, [...(this.withdrawn.get(turnId) ?? []), decodeURIComponent(requestId)]);
       return json(204);
     }
+    const withdrawCall = path.match(/^\/desktop\/turns\/([^/]+)\/tool-calls\/([^/]+)\/withdraw$/);
+    if (withdrawCall && request.method === "POST") {
+      const [, turnId, callId] = withdrawCall;
+      this.withdrawnCalls.set(turnId, [...(this.withdrawnCalls.get(turnId) ?? []), decodeURIComponent(callId)]);
+      return json(204);
+    }
+    const tools = path.match(/^\/desktop\/turns\/([^/]+)\/(tools|tool-calls)$/);
+    if (tools && this.tools) {
+      const [, turnId, route] = tools;
+      if (this.gone.has(turnId) || this.interrupted.has(turnId)) return json(409, { detail: "This turn isn't working any more." });
+      if (this.leftOrganization) return json(409, { detail: this.leftOrganization });
+      if (route === "tools" && request.method === "GET") return json(200, this.tools);
+      if (route === "tool-calls" && request.method === "POST") {
+        const call = body as BotToolCall;
+        const list = this.toolCalls.get(turnId) ?? [];
+        list.push({ call, wait });
+        this.toolCalls.set(turnId, list);
+        const answer = this.toolCall(call, list.filter((asked) => asked.call.callId === call.callId).length, turnId);
+        if ("detail" in answer) return json(answer.status, { detail: answer.detail });
+        return json(200, answer.status === "done" ? { ...answer, waitingFor: null } : { ...answer, text: "", isError: false });
+      }
+    }
     const match = path.match(/^\/desktop\/turns\/([^/]+)\/(events|permissions|finish)$/);
     if (!match || request.method !== "POST") return json(404, { detail: "Not found" });
     const [, id, what] = match;
     if (what === "finish") {
+      if (this.refusesLimits && (body as TurnFinish).limit) return json(422, { detail: "Unknown limit" });
       if (!this.finished.has(id)) this.finished.set(id, body as TurnFinish);
       return json(204);
     }
     if (this.gone.has(id)) return json(409, { detail: "This turn isn't working any more." });
     if (what === "events") {
+      const { events } = body as { events: TurnEvent[] };
+      if (this.failEvents > 0) {
+        this.failEvents--;
+        return json(503, { detail: "Busy" });
+      }
+      this.interrupted.delete(id);
+      if (events.some((event) => this.unknownEvents.has(event.type))) {
+        this.refusedBatches++;
+        return json(422, { detail: "Input should be 'text', 'step' or 'status'" });
+      }
       const list = this.batches.get(id) ?? [];
-      list.push((body as { events: TurnEvent[] }).events);
+      list.push(events);
       this.batches.set(id, list);
       return json(200, { stop: this.stopping.has(id) });
     }
+    if (this.interrupted.has(id)) return json(409, { detail: "This turn isn't working any more." });
     const asks = this.asks.get(id) ?? [];
     asks.push({ ask: body as PermissionAsk, wait });
     this.asks.set(id, asks);

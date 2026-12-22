@@ -8,7 +8,7 @@ The end-to-end walk through most of this, in one file: `apps/api/tests/journeys/
 
 | Capability | Status | Needs | Tested in |
 |---|---|---|---|
-| Replies in a DM or a group, streamed as it writes | Works | A model key (Settings → Models & keys); without one, a stand-in answers | `tests/runs/`, `tests/chat/` |
+| Replies in a DM or a group, streamed as it writes | Works | A model key (Settings → Models & keys), or your own AI tool through the desktop app | `tests/runs/`, `tests/chat/` |
 | Works in steps: calls tools, reads results, goes on | Works | A model that can use tools | `tests/runs/`, `tests/tools/` |
 | Shows its plan as a checklist and ticks steps off | Works | | `tests/runs/test_plans_and_compaction.py` |
 | Checks its answer against the request before sending | In its instructions; how well depends on the model | | `tests/runs/test_prompt_method.py` |
@@ -25,10 +25,11 @@ The end-to-end walk through most of this, in one file: `apps/api/tests/journeys/
 | A cloud computer: commands, apps, screen | Works against a fake Orgo; **never tried with a real one** | An Orgo key | `tests/computers/` |
 | Gmail: search, read, label, draft, send | Works against a fake Gmail | A Google OAuth app | `tests/apps/` |
 | Any remote MCP server's tools | Works; **never tried with a real OAuth MCP server** | The server's address (and sign-in) | `tests/apps/test_mcp_*.py` |
-| Web search | Works | A Brave Search key | plugin tests |
+| Web search | Works against hand-made answers; **never tried with a real key** | An Anthropic, OpenAI or OpenRouter key, or a Brave Search key (not Gemini or Groq alone) | `tests/tools/test_web_search.py` |
+| Reads web pages and PDFs without a browser | Works | | `tests/tools/test_web_read.py` |
 | Many tools at once: gets the ones a message needs, looks up the rest | Works | | `tests/tools/test_on_demand_tools.py` |
 | Skills: the team's know-how, read when a task matches | Works | | `tests/skills/` |
-| Seeing images | **Not built** (ADR 0018, waiting for a decision) | | |
+| Seeing images: attached in chat, in its files, its screenshots (ADR 0018) | Works against fake providers; **never tried with a real key** | A model that sees pictures (Claude, GPT-4o and later, Gemini, some others) | `tests/runs/test_pictures.py` |
 
 ## Safety
 

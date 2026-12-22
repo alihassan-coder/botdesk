@@ -21,7 +21,7 @@ import { canChangeRole, rolesYouCanGive } from "./roles";
 
 type Role = User["role"];
 
-/** One person in Settings → Members, with their role and (if you may) a way to change or remove them. */
+/** One person in Settings → Your team, with their role and (if you may) a way to change or remove them. */
 export function MemberRow({ member, isMe, yourRole }: { member: User; isMe: boolean; yourRole: Role }) {
   const [saving, startSaving] = useTransition();
   const [confirmingOwner, setConfirmingOwner] = useState(false);

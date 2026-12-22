@@ -1,31 +1,65 @@
-import { Check, Circle, CircleDot } from "lucide-react";
+import { Check, Circle } from "lucide-react";
+import { Spinner } from "@/components/ui/spinner";
+import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { WorkLogPart as WorkLogPartData } from "@/data/types";
+import { cn } from "@/lib/utils";
 import { PartCard } from "./part-card";
 
-/** A checklist of what the bot did ("✓ Inbox → 12 threads labeled"), or its plan as it goes, with the step it's on marked. */
-export function WorkLogPart({ part }: { part: WorkLogPartData }) {
+/**
+ * The bot's plan, ticked off as it goes: how far it is, and the step it's on. Once every step is done it
+ * folds into one line, unless its steps say what came of them ("✓ Inbox → 12 threads labeled").
+ * `isWorking`: the reply is still being written, so the step it's on is moving.
+ */
+export function WorkLogPart({ part, isWorking = false }: { part: WorkLogPartData; isWorking?: boolean }) {
+  const done = part.items.filter((item) => item.done).length;
+  const total = part.items.length;
+
+  if (!isWorking && done === total && !part.items.some((item) => item.detail)) {
+    return (
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>
+          <TraceLine className="text-[13px]">
+            <TraceIcon><Check className="size-3.5" /></TraceIcon>
+            <TraceTitle>{part.title}: all {total} steps done</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <Steps part={part} isWorking={false} />
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    );
+  }
+
   return (
     <PartCard>
-      <h3 className="mb-2 font-medium">{part.title}</h3>
-      <ul className="flex flex-col gap-1.5">
-        {part.items.map((item, i) => (
-          <li key={i} className="flex items-start gap-2">
-            {item.done ? (
-              <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
-            ) : item.active ? (
-              <CircleDot className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
-            ) : (
-              <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            )}
-            <span>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h3 className="min-w-0 font-medium">{part.title}</h3>
+        <p className="shrink-0 text-xs text-muted-foreground tabular-nums">{done} of {total} done</p>
+      </div>
+      <Steps part={part} isWorking={isWorking} />
+    </PartCard>
+  );
+}
+
+function Steps({ part, isWorking }: { part: WorkLogPartData; isWorking: boolean }) {
+  return (
+    <ul className="flex flex-col gap-1.5 text-sm">
+      {part.items.map((item, i) => {
+        const isNow = isWorking && !!item.active && !item.done;
+        return (
+          <li key={i} className="flex items-start gap-2" aria-current={isNow ? "step" : undefined}>
+            <span className="mt-0.5 grid size-4 shrink-0 place-items-center text-muted-foreground" aria-hidden>
+              {item.done ? <Check className="size-4 text-success" /> : isNow ? <Spinner className="size-3.5 text-brand motion-reduce:animate-none" /> : <Circle className="size-3.5" />}
+            </span>
+            <span className={cn("min-w-0", !isNow && !item.detail && "text-muted-foreground")}>
               {/* The icons are decoration; this is what a screen reader says. */}
-              <span className="sr-only">{item.done ? "Done: " : item.active ? "In progress: " : "Not done yet: "}</span>
-              <span className="font-medium">{item.label}</span>
+              <span className="sr-only">{item.done ? "Done: " : isNow ? "In progress: " : "Not done yet: "}</span>
+              <span className={cn((isNow || item.detail) && "font-medium text-foreground")}>{item.label}</span>
               {item.detail && <span className="text-muted-foreground"> → {item.detail}</span>}
             </span>
           </li>
-        ))}
-      </ul>
-    </PartCard>
+        );
+      })}
+    </ul>
   );
 }

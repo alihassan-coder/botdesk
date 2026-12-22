@@ -1,6 +1,7 @@
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { makeHandle } from "@/lib/handle";
 import { useBots, useModel } from "@/data/store";
+import { useOrgDefaultLabel } from "./org-default";
 import type { NewBotInput } from "@/data/store";
 import { BotAvatar } from "./bot-avatar";
 import { securityLabel } from "./security-levels";
@@ -9,6 +10,7 @@ import { securityLabel } from "./security-levels";
 export function BotPreview({ bot }: { bot: NewBotInput }) {
   const bots = useBots();
   const model = useModel(bot.modelId);
+  const orgDefault = useOrgDefaultLabel();
   const name = bot.name.trim() || "Your bot";
   const handle = makeHandle(name, bots.map((b) => b.handle));
 
@@ -33,7 +35,7 @@ export function BotPreview({ bot }: { bot: NewBotInput }) {
 
       <dl className="grid grid-cols-[92px_1fr] gap-x-3 gap-y-1.5 border-t pt-4 text-sm">
         <dt className="text-muted-foreground">Model</dt>
-        <dd>{model?.name ?? (bot.modelId || "Organization default")}</dd>
+        <dd>{model?.name ?? (bot.modelId || orgDefault)}</dd>
         <dt className="text-muted-foreground">Security</dt>
         <dd>{securityLabel(bot.securityLevel)}</dd>
         <dt className="text-muted-foreground">Budget</dt>

@@ -21,17 +21,12 @@ from datetime import UTC, date, datetime
 
 from src.model_providers import Pricing
 
-PRICES_CHECKED = "2026-11-13"
+PRICES_CHECKED = "2026-12-22"
 
 # A model's price over time: `(effective_from, price)` steps, oldest first. None = no price from then.
 PriceSteps = list[tuple[date, Pricing | None]]
 
-# Changes the providers announced, as recorded in docs/ROADMAP.md (checked 2026-11-13 with the rest):
-# Gemini 4 Carbon and Argon double on 2026-12-01; gemini-2.5-pro and gemini-2.5-flash are routed to
-# other models on 2026-12-01 (to 3.8 Flash and 3.5 Flash-Lite), so we stop pricing them rather than
-# guess how the provider bills the switched calls; gemini-3.8-flash doubles on 2027-01-01. Only the
-# doubling and removal the roadmap states are applied; no other price is assumed.
-DECEMBER_2026 = date(2026, 12, 1)
+# A change Google announced: Gemini 3.8 and 3.6 Flash double on 2027-01-01 (aistudio.google.com/docs/pricing).
 JANUARY_2027 = date(2027, 1, 1)
 
 
@@ -54,59 +49,70 @@ PRICE_TABLE: dict[str, dict[str, Pricing | PriceSteps]] = {
         "claude-mythos-5-1": _claude(10.0, 50.0, cache_read_per_mtok=0.25),
         "claude-fable-5": _claude(10.0, 50.0),
         "claude-mythos-5": _claude(10.0, 50.0),
+        "claude-opus-5-6": _claude(4.0, 20.0, cache_read_per_mtok=0.20),
         "claude-opus-5-5": _claude(4.0, 20.0, cache_read_per_mtok=0.20),
         "claude-opus-5": _claude(5.0, 25.0),
         "claude-opus-4-8": _claude(5.0, 25.0),
         "claude-opus-4-7": _claude(5.0, 25.0),
         "claude-opus-4-6": _claude(5.0, 25.0),
         "claude-opus-4-5": _claude(5.0, 25.0),
+        "claude-sonnet-5-6": _claude(2.0, 10.0, cache_read_per_mtok=0.10),
         "claude-sonnet-5-5": _claude(2.0, 10.0, cache_read_per_mtok=0.10),
         "claude-sonnet-5": _claude(2.0, 10.0),
         "claude-sonnet-4-6": _claude(3.0, 15.0),
-        "claude-sonnet-4-5": _claude(3.0, 15.0),
         "claude-haiku-5-5": _claude(0.10, 0.50),  # prompts up to 100K tokens
         "claude-haiku-4-5": _claude(1.0, 5.0),
     },
-    # https://developers.openai.com/api/docs/pricing (formerly platform.openai.com/docs/pricing)
+    # https://developers.openai.com/api/docs/pricing. Prompts up to 272K tokens (longer ones cost more).
+    # Cached input has its own price; from GPT-6.2 on (and 6.1 Terra, 6 Luna), so does writing it.
     "openai": {
-        "gpt-6-astra": Pricing(10.0, 50.0),  # prompts up to 272K tokens
-        "gpt-6.1-sol": Pricing(2.0, 10.0),  # prompts up to 272K tokens
-        "gpt-6.1-terra": Pricing(1.0, 5.0),  # prompts up to 272K tokens
-        "gpt-6-luna": Pricing(0.10, 0.50),  # prompts up to 272K tokens
-        "gpt-5.5": Pricing(5.0, 30.0),  # prompts up to 272K tokens
-        "gpt-5.4": Pricing(2.50, 15.0),  # prompts up to 272K tokens
-        "gpt-5.4-mini": Pricing(0.75, 4.50),
-        "gpt-5.4-nano": Pricing(0.20, 1.25),
-        "gpt-5": Pricing(1.25, 10.0),
-        "gpt-5-mini": Pricing(0.25, 2.0),
-        "gpt-5-nano": Pricing(0.05, 0.40),
-        "gpt-4.1": Pricing(2.0, 8.0),
-        "gpt-4.1-mini": Pricing(0.40, 1.60),
-        "gpt-4o": Pricing(2.50, 10.0),
-        "gpt-4o-mini": Pricing(0.15, 0.60),
-        "o3": Pricing(2.0, 8.0),
+        "gpt-6.3-astra": Pricing(8.0, 40.0, 0.40, 10.0),
+        "gpt-6.2-astra": Pricing(8.0, 40.0, 0.40),
+        "gpt-6.2-sol": Pricing(2.0, 10.0, 0.10, 2.50),
+        "gpt-6.1-sol": Pricing(2.0, 10.0, 0.10),
+        "gpt-6.1-terra": Pricing(1.0, 5.0, 0.05, 1.25),
+        "gpt-6-astra": Pricing(10.0, 50.0, 1.0),
+        "gpt-6-sol": Pricing(2.0, 10.0, 0.20),
+        "gpt-6-luna": Pricing(0.10, 0.50, 0.01, 0.125),
+        "gpt-5.6-sol": Pricing(5.0, 30.0, 0.50),
+        "gpt-5.6-terra": Pricing(2.0, 12.0, 0.20),
+        "gpt-5.6-luna": Pricing(0.20, 1.20, 0.02),
+        "gpt-5.5": Pricing(5.0, 30.0, 0.50),
+        "gpt-5.5-pro": Pricing(30.0, 180.0),
+        "gpt-5.4": Pricing(2.50, 15.0, 0.25),
+        "gpt-5.4-pro": Pricing(30.0, 180.0),
+        "gpt-5.4-mini": Pricing(0.75, 4.50, 0.075),
+        "gpt-5.4-nano": Pricing(0.20, 1.25, 0.02),
+        "gpt-5.2": Pricing(1.75, 14.0, 0.175),
+        "gpt-5.2-pro": Pricing(21.0, 168.0),
+        "gpt-5.1": Pricing(1.25, 10.0, 0.125),
+        # Closing on 2027-01-14.
+        "gpt-4.1": Pricing(2.0, 8.0, 0.50),
+        "gpt-4.1-mini": Pricing(0.40, 1.60, 0.10),
+        "gpt-4o": Pricing(2.50, 10.0, 1.25),
+        "gpt-4o-mini": Pricing(0.15, 0.60, 0.075),
     },
-    # https://ai.google.dev/gemini-api/docs/pricing (now served at aistudio.google.com/docs/pricing)
+    # https://aistudio.google.com/docs/pricing. A free key pays nothing: these are the paid tier's prices.
+    # No price for gemini-2.5-pro and gemini-2.5-flash: Google answers them with newer models.
     "gemini": {
-        "gemini-4-carbon": [(date.min, Pricing(2.0, 10.0)), (DECEMBER_2026, Pricing(4.0, 20.0))],
-        "gemini-4-argon": [(date.min, Pricing(2.0, 10.0)), (DECEMBER_2026, Pricing(4.0, 20.0))],
-        "gemini-4-hydrogen": Pricing(1.50, 7.50),
-        "gemini-3.8-flash": [(date.min, Pricing(0.75, 3.75)), (JANUARY_2027, Pricing(1.50, 7.50))],
-        "gemini-3.5-flash-lite": Pricing(0.30, 2.50),
-        "gemini-3.1-pro-preview": Pricing(2.0, 12.0),  # prompts up to 200K tokens
-        "gemini-3.1-flash-lite": Pricing(0.25, 1.50),  # text, image and video input
-        # Prompts up to 200K. Deprecated: routes to 3.8 Flash from 2026-12-01.
-        "gemini-2.5-pro": [(date.min, Pricing(1.25, 10.0)), (DECEMBER_2026, None)],
-        # Deprecated: routes to 3.5 Flash-Lite from 2026-12-01.
-        "gemini-2.5-flash": [(date.min, Pricing(0.30, 2.50)), (DECEMBER_2026, None)],
-        "gemini-2.5-flash-lite": Pricing(0.10, 0.40),
+        "gemini-4-carbon": Pricing(4.0, 20.0, 0.20),
+        "gemini-4-argon": Pricing(4.0, 20.0, 0.20),  # answered by Carbon since 2026-12-15
+        "gemini-4-neon": Pricing(3.0, 15.0, 0.15),
+        "gemini-4-hydrogen": Pricing(1.50, 7.50, 0.075),
+        "gemini-helium": Pricing(1.50, 7.50, 0.075),
+        "gemini-3.8-flash": [(date.min, Pricing(0.75, 3.75, 0.075)), (JANUARY_2027, Pricing(1.50, 7.50, 0.15))],
+        "gemini-3.6-flash": [(date.min, Pricing(0.75, 3.75, 0.075)), (JANUARY_2027, Pricing(1.50, 7.50, 0.15))],
+        "gemini-3.5-flash-lite": Pricing(0.30, 2.50, 0.03),
+        "gemini-3.1-pro-preview": Pricing(2.0, 12.0, 0.20),  # prompts up to 200K tokens
+        "gemini-3.1-flash-lite": Pricing(0.25, 1.50, 0.025),  # text, image and video input
+        "gemini-3-flash-preview": Pricing(0.50, 3.0, 0.05),
+        "gemini-2.5-flash-lite": Pricing(0.10, 0.40, 0.01),
     },
-    # https://console.groq.com/docs/models (groq.com/pricing links here for per-model prices). The
-    # gpt-oss models cache prompts by themselves, at half the input price for what they read
-    # (https://console.groq.com/docs/prompt-caching); writing costs nothing extra.
+    # https://console.groq.com/docs/models, one page per model. The gpt-oss models cache prompts by
+    # themselves (https://console.groq.com/docs/prompt-caching); writing costs nothing extra.
     "groq": {
-        "openai/gpt-oss-120b": Pricing(0.15, 0.60, cache_read_per_mtok=0.075),
-        "openai/gpt-oss-20b": Pricing(0.075, 0.30, cache_read_per_mtok=0.0375),
+        "openai/gpt-oss-120b": Pricing(0.33, 0.71, 0.17),
+        "openai/gpt-oss-20b": Pricing(0.17, 0.36, 0.09),
         "qwen/qwen3.8-27b": Pricing(0.80, 4.0),
     },
 }

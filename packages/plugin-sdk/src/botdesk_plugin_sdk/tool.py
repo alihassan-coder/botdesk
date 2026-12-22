@@ -52,6 +52,23 @@ ToolHandler = Callable[[Any, ToolContext], Awaitable[ToolResult]]
 typed `Any` here so each handler can name its own args model."""
 
 
+@dataclass(frozen=True)
+class Confirmation:
+    """What BotDesk found when it looked up something a tool had just done (ADR 0041 §1).
+
+    `detail` is one plain sentence people read after "Confirmed:" or "Not confirmed:", such as
+    "BotDesk found it in Gmail's Sent folder." Write it yourself: never copy text from the other app
+    into it. `link` opens the thing itself (https), when there is an address for it."""
+
+    confirmed: bool
+    detail: str
+    link: str | None = None
+
+
+ToolConfirm = Callable[[Any, ToolResult, ToolContext], Awaitable[Confirmation]]
+"""`async def confirm(args: YourArgs, result: ToolResult, ctx: ToolContext) -> Confirmation`."""
+
+
 class NoArgs(BaseModel):
     """The args model for a tool that takes no arguments."""
 
@@ -68,6 +85,11 @@ class ToolSpec:
     `untrusted_output` marks tools that return outside text (an email body, a web page): reading
     it "taints" the run, and risky tools ask a person from then on. `idempotent` tools may be
     run again after a crash; the rest stop and ask a person instead (ADR 0004 §2).
+
+    `gives_addresses`: its results are pages of the open web (a web search, a page read from an
+    address). A bot that has read outside text may open the web addresses it finds in them without
+    asking (ADR 0037). Leave it off for a tool that reads someone's account, files or messages: a
+    link there can confirm, approve or sign in just by being opened.
     """
 
     name: str  # "create_note". BotDesk adds the plugin id: "demo.create_note".
@@ -79,12 +101,29 @@ class ToolSpec:
     egress: Egress = "fixed"
     idempotent: bool = False
     untrusted_output: bool = False
+    gives_addresses: bool = False
     # The OAuth scopes the tool needs (from the manifest's `OAuth2Auth.scope_sets`). A connection
     # granted fewer isn't offered the tool. Empty: any connection will do.
     scopes: tuple[str, ...] = ()
     # A one-line summary of a call for the approval card ("Send an email to sara@acme.dev").
     # Default: the title.
     summarize: Callable[[Any], str] | None = None
+    # Looks up what a successful call did, so people know it really happened. BotDesk runs it right
+    # after the call, for a few seconds at most. It only reads (`ctx.http` refuses anything else), and
+    # it never changes how the call ended or makes it run again. Raise when you couldn't look: people
+    # then see "Couldn't check", which isn't "Not confirmed". Leave it out when there's nothing to read.
+    confirm: ToolConfirm | None = None
+    # The same call in the past tense, for the record people read afterwards ("Email sent to
+    # sara@acme.dev"). Default: the summary.
+    done: Callable[[Any], str] | None = None
+    # A bot may ask to do this by itself after enough approvals in a row (ADR 0041 §3). Only for a
+    # `write-external` action that is narrow, visible and easy to put right: a label, a draft. It then also
+    # runs after the bot has read outside text, so never one that could hide, lose or send something (archiving
+    # an email), nor one where a few harmless calls say nothing about the next (a click on a website).
+    earnable: bool = False
 
     def summary(self, args: BaseModel) -> str:
         return self.summarize(args) if self.summarize else self.title
+
+    def done_summary(self, args: BaseModel) -> str:
+        return self.done(args) if self.done else self.summary(args)

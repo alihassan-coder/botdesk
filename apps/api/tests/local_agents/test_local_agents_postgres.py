@@ -14,6 +14,7 @@ from src.services import run_service
 from tests.conftest import Postgres, sign_up
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 from tests.runs.test_runs_postgres import _send, _wait_for_status
+from tests.support.messages import text_of
 
 
 async def _setup(pg: Postgres) -> tuple[str, str, str]:
@@ -64,7 +65,7 @@ async def test_a_local_turn_end_to_end(pg: Postgres) -> None:
     await pg.runs.wait_until_idle()
     await _wait_for_status(pg.client, org, run_id, "succeeded")
     reply = (await pg.client.get(f"{thread}/messages")).json()[-1]
-    assert reply["parts"][-1]["text"] == "Fixed."
+    assert text_of(reply) == "Fixed."
 
 
 async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:
@@ -83,3 +84,22 @@ async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:
     await _wait_for_status(pg.client, org, run_id, "failed")
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
     assert run["error"] == "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?"
+
+
+async def test_a_message_written_meanwhile_waits_and_starts_when_the_turn_ends(pg: Postgres) -> None:
+    """ADR 0040: one turn per bot and chat, also with real workers and locks."""
+    org, thread, token = await _setup(pg)
+    first = await _send(pg.client, thread, "Fix the failing test")
+    await _wait_for_status(pg.client, org, first, "waiting_desktop")
+    turn = (await _desktop(pg, token, "/turns/next", wait=10)).json()
+
+    second = await _send(pg.client, thread, "And run the linter")
+    await pg.runs.wait_until_idle()
+    await _wait_for_status(pg.client, org, second, "queued")
+    assert (await _desktop(pg, token, "/turns/next")).status_code == 204
+
+    finished = await _desktop(pg, token, f"/turns/{turn['id']}/finish", {"status": "succeeded", "reply": "Fixed."})
+    assert finished.status_code == 204, finished.text
+    await _wait_for_status(pg.client, org, first, "succeeded")
+    taken = await _desktop(pg, token, "/turns/next", wait=20)
+    assert (taken.status_code, taken.json()["runId"]) == (200, second)

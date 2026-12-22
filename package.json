@@ -43,6 +43,7 @@
     "test:web": "pnpm --filter @botdesk/web test",
     "test:api": "pnpm --filter @botdesk/api test",
     "test:e2e": "pnpm --filter @botdesk/web test:e2e",
+    "test:journeys": "pnpm --filter @botdesk/web test:journeys",
     "check": "turbo run typecheck lint && turbo run test --concurrency=1",
     "db:migrate": "pnpm --filter @botdesk/api db:migrate",
     "db:seed": "pnpm --filter @botdesk/api db:seed"

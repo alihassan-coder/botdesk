@@ -27,6 +27,8 @@ SHIPPED_NODES = frozenset(
         "update_plan",
         "run_reads",
         "desktop_turn",
+        "stopped_at_limit",
+        "check_answer",
     }
 )
 

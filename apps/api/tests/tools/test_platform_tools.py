@@ -1,5 +1,6 @@
-"""The Manager's BotDesk tools (ADR 0029), in real runs on SQLite: off for new bots, on for the Manager
-template, and every call made as the person who asked, through the same rules as the web."""
+"""A bot's BotDesk tools (ADR 0029), in real runs on SQLite: off for new bots, on for the Marketplace's
+Chief and any bot someone switches them on for, and every call made as the person who asked, through the
+same rules as the web."""
 
 import json
 import uuid
@@ -12,9 +13,9 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
-from sqlalchemy import update
+from sqlalchemy import select, update
 
-from src.models import Run
+from src.models import Run, ToolExecution
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.models import PlannedModel
 
@@ -63,16 +64,21 @@ async def team() -> AsyncIterator[Team]:
 
 
 async def _manager(team: Team) -> str:
-    hired = await team.client.post(f"{team.org}/templates/manager/hire")
-    assert hired.status_code == 201, hired.text
-    bot_id: str = hired.json()["id"]
+    """A bot called Manager with the BotDesk tools switched on in its Tools tab."""
+    made = await team.client.post(f"{team.org}/bots", json={"name": "Manager", "securityLevel": "ask-before-acting"})
+    assert made.status_code == 201, made.text
+    bot_id: str = made.json()["id"]
+    platform = {"pluginId": "platform", "enabled": True, "connectionId": None}
+    switched = await team.client.put(f"{team.org}/bots/{bot_id}/tools", json={"plugins": [platform]})
+    assert switched.status_code == 200, switched.text
     return bot_id
 
 
-async def test_a_new_bot_doesnt_get_botdesk_tools_but_the_manager_does(team: Team) -> None:
+async def test_a_new_bot_doesnt_get_botdesk_tools_but_chief_does(team: Team) -> None:
     sam = (await team.client.post(f"{team.org}/bots", json={"name": "Sam"})).json()
     assert (await team.tools_of(sam["id"])).get("platform") is False
-    assert (await team.tools_of(await _manager(team)))["platform"] is True
+    chief = (await team.client.post(f"{team.org}/templates/chief/hire")).json()
+    assert (await team.tools_of(chief["id"]))["platform"] is True
 
 
 async def test_the_manager_sees_the_team_as_the_person_who_asked(team: Team) -> None:
@@ -274,7 +280,7 @@ async def test_only_the_person_who_asked_may_approve_what_the_manager_does_for_t
     refused = await team.client.post(f"{team.org}/approvals/{pending['id']}/decide", json={"decision": "approve"})
 
     assert refused.status_code == 403
-    assert refused.json()["detail"] == "Only the person who asked the Manager can decide what it does for them."
+    assert refused.json()["detail"] == "Only the person who asked can decide this: here the bot acts with their rights."
 
 
 async def test_the_managers_actions_are_never_always_allowed(team: Team) -> None:
@@ -307,3 +313,29 @@ async def test_editing_a_bot_and_making_routines_always_ask_and_never_for_itself
     assert await _approve_all(team) == ["Edit @writer", "Create the routine Me again for @manager"]
     _, scheduled = [str(m.content) for m in team.model.prompts[-1] if isinstance(m, ToolMessage)]
     assert "You can't change yourself" in scheduled
+
+
+async def test_changes_to_the_team_are_confirmed_by_reading_the_team_back(team: Team) -> None:
+    await team.client.post(f"{team.org}/bots", json={"name": "Writer"})
+    manager = await _manager(team)
+    await _autonomous(team, manager)
+    routine = {"handle": "writer", "name": "Daily news", "instructions": "Sum it up.", "cron": "0 9 * * *"}
+    team.model.plan = [
+        ("platform__create_bot", {"name": "Scout", "role": "Finds things", "instructions": "Look around."}),
+        ("platform__set_budget", {"handle": "scout", "monthly_usd": 5}),
+        ("platform__switch_tool_off", {"handle": "scout", "tool": "Files"}),
+        ("platform__create_routine", {**routine, "timezone": "UTC"}),
+        ("platform__delete_bot", {"handle": "scout"}),
+    ]
+    await team.ask(manager, "Set up the team.")
+    await _approve_all(team)
+    async with team.app.state.runs.sessionmaker() as db:
+        calls = list(await db.scalars(select(ToolExecution).order_by(ToolExecution.created_at)))
+    found = {call.tool_name: (call.confirmation or {}).get("state") for call in calls}
+    assert found == {
+        "platform.create_bot": "confirmed",
+        "platform.set_budget": "confirmed",
+        "platform.switch_tool_off": "confirmed",
+        "platform.create_routine": "confirmed",
+        "platform.delete_bot": "confirmed",
+    }, [call.error for call in calls]

@@ -18,6 +18,7 @@
     {
       "description": "Search the web. You get titles, addresses and short summaries; open a page with browser.open to read it.",
       "egress": "fixed",
+      "givesAddresses": true,
       "idempotent": true,
       "inputSchema": {
         "properties": {

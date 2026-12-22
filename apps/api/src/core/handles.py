@@ -2,6 +2,9 @@
 
 import re
 
+# How often to look for a free name again when someone else took it between the look and the save.
+NAME_TRIES = 5
+
 
 def slugify(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")

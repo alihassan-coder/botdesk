@@ -3,8 +3,10 @@ import { ApiError, apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
   type ApiApproval,
-  type ApiApprovalRule,
   type ApiApprovalStatus,
+  type ApiAwayReport,
+  type ApiDailyEmail,
+  type ApiBotTrust,
   type ApiDecision,
   type ApiDesktop,
   type ApiNewDesktop,
@@ -51,6 +53,7 @@ import {
   type ApiSkill,
   type ApiSkillDetail,
   type ApiSkillPreview,
+  type ApiRun,
   type ApiRunEvent,
   type ApiSecurityLevel,
   type ApiSentMessage,
@@ -82,7 +85,7 @@ export const authApi = {
   resetPassword: (token: string, password: string) =>
     apiFetch<{ message: string }>("/api/v1/auth/reset-password", { method: "POST", body: { token, password } }),
   /** Change your name or @handle. */
-  updateProfile: (patch: { name?: string; handle?: string }) => apiFetch<ApiMe>("/api/v1/auth/me", { method: "PATCH", body: patch }),
+  updateProfile: (patch: { name?: string; handle?: string; timezone?: string }) => apiFetch<ApiMe>("/api/v1/auth/me", { method: "PATCH", body: patch }),
   /** Keeps you signed in here and signs out your other devices. */
   changePassword: (currentPassword: string, newPassword: string) =>
     apiFetch<{ message: string }>("/api/v1/auth/change-password", { method: "POST", body: { currentPassword, newPassword } }),
@@ -94,7 +97,7 @@ export const orgApi = {
   /**
    * `monthlyBudgetUsd`: null removes the limit. `maxSecurityLevel`: the ceiling for every bot;
    * lowering it below the default lowers the default too. `historyRetentionDays`: null keeps messages
-   * forever (left out, it stays as it is). Owners and admins only.
+   * forever (left out, it stays as it is). `defaultModelId`: null lets BotDesk pick. Owners and admins only.
    */
   update: (
     orgId: string,
@@ -106,6 +109,7 @@ export const orgApi = {
       maxSecurityLevel?: ApiSecurityLevel;
       historySummaries?: boolean;
       historyRetentionDays?: ApiRetentionDays | null;
+      defaultModelId?: string | null;
     },
   ) =>
     apiFetch<ApiOrg>(`/api/v1/orgs/${orgId}`, { method: "PATCH", body: patch }),
@@ -235,11 +239,14 @@ export const approvalApi = {
   /** Decides once: 409 if someone already did (or it expired), 400 if edited args don't fit the tool or the rule to remember can't be saved. */
   decide: (orgId: string, approvalId: string, decision: ApiDecision) =>
     apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}/decide`, { method: "POST", body: decision }),
-  /** A bot's approval rules, "Always allow" (ADR 0026), oldest first. */
-  rules: (orgId: string, botId: string) => apiFetch<ApiApprovalRule[]>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules`),
   /** Owners, admins and whoever saved it: 403 for anyone else, 404 once it's gone. */
   removeRule: (orgId: string, botId: string, ruleId: string) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/approval-rules/${ruleId}`, { method: "DELETE" }),
+  /** A bot's record: what it does by itself, what it's earning, what it always asks for (ADR 0041). */
+  trust: (orgId: string, botId: string) => apiFetch<ApiBotTrust>(`/api/v1/orgs/${orgId}/bots/${botId}/trust`),
+  /** Answer what a bot asks, or give back what it lost ("yes"). Once: 409 if someone did first, or one of these was wrong meanwhile. */
+  answerPromotion: (orgId: string, botId: string, promotionId: string, answer: "yes" | "not-yet" | "never") =>
+    apiFetch<ApiBotTrust>(`/api/v1/orgs/${orgId}/bots/${botId}/trust/${promotionId}`, { method: "POST", body: { answer } }),
 };
 
 export const healthApi = {
@@ -256,6 +263,7 @@ export const healthApi = {
 };
 
 export const runApi = {
+  get: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}`),
   /** The Stop button: a queued or paused run stops at once, a running one within moments. */
   cancel: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/cancel`, { method: "POST" }),
   /** It was done / It wasn't done, for a run that needs attention: the run then carries on. */
@@ -263,6 +271,9 @@ export const runApi = {
     apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/resolve`, { method: "POST", body: { outcome } }),
   /** Continue, on a run that stopped at its limit: it goes on from where it stopped. 409 if the chat moved on. */
   continue: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/continue`, { method: "POST" }),
+  /** Try again, on a run that failed or was stopped: the run that answers now (this one, or a new one). 409 if the
+   *  chat moved on (code "send_instead"), or if starting over would do again what it already did. */
+  retry: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}/retry`, { method: "POST" }),
   /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
   sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),
 };
@@ -524,4 +535,20 @@ export const desktopApi = {
   rename: (desktopId: string, name: string) => apiFetch<ApiDesktop>(`/api/v1/desktops/${desktopId}`, { method: "PATCH", body: { name } }),
   /** Unlink: its token stops working at once, and its open turns end. */
   remove: (desktopId: string) => apiFetch<void>(`/api/v1/desktops/${desktopId}`, { method: "DELETE" }),
+};
+
+/** "While you were away": the report on Home, and the same as a daily email. */
+export const awayApi = {
+  report: (orgId: string) => apiFetch<ApiAwayReport>(`/api/v1/orgs/${orgId}/away`),
+  /** You saw the report made at `until`. `done`: put it away now, instead of keeping it for this visit. */
+  seen: (orgId: string, until: string, done: boolean) =>
+    apiFetch<void>(`/api/v1/orgs/${orgId}/away/seen`, { method: "POST", body: { until, done } }),
+  email: (orgId: string) => apiFetch<ApiDailyEmail>(`/api/v1/orgs/${orgId}/away/email`),
+  /** `minute` of the day in UTC; null switches it off. */
+  setEmail: (orgId: string, minute: number | null) =>
+    apiFetch<ApiDailyEmail>(`/api/v1/orgs/${orgId}/away/email`, { method: "PUT", body: { minute } }),
+  /** Public: the link we sent to an address, to know it's yours. */
+  confirmEmail: (token: string) => apiFetch<void>(`/api/v1/away/confirm/${encodeURIComponent(token)}`, { method: "POST" }),
+  /** Public: the link in the email. */
+  unsubscribe: (token: string) => apiFetch<void>(`/api/v1/away/unsubscribe/${encodeURIComponent(token)}`, { method: "POST" }),
 };

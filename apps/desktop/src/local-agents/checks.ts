@@ -81,6 +81,8 @@ export function botFolder(folder: string, handle: string): string {
 
 /** A turn's time limit: at least a minute, at most a day (a longer timer would fire at once). */
 export const TURN_SECONDS = { min: 60, max: 86_400 } as const;
+/** How long an agent may let a question or a call wait: a person's time doesn't count towards the turn's limit. */
+export const WAIT_MS = TURN_SECONDS.max * 1000;
 
 export function clampTurnSeconds(seconds: number): number {
   return Math.min(TURN_SECONDS.max, Math.max(TURN_SECONDS.min, Math.floor(seconds)));

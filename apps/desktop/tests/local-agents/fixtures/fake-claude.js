@@ -1,9 +1,10 @@
 // A stand-in for Claude Code (`claude`): `--version`, `auth status`, and `-p` with stream-json
 // output that asks BotDesk's permission MCP tool before running a tool. Driven by environment
 // variables: FAKE_CLAUDE_AUTH (plan | api_key | out | garbage | hang), FAKE_SCENARIO (text | tool |
-// fail | crash | hang), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
+// tools | todos | limit | credits | overage | fail | crash | hang), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
 "use strict";
 const fs = require("node:fs");
+const { connectMcp, useBotTools } = require("./mcp-client.js");
 
 const args = process.argv.slice(2);
 const env = process.env;
@@ -33,38 +34,17 @@ function authStatus() {
 
 /** Calls BotDesk's permission tool the way an MCP client would, over Streamable HTTP. */
 async function askPermission(url, toolName, input, toolUseId) {
-  let sessionId;
-  const post = async (message) => {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(sessionId ? { "mcp-session-id": sessionId } : {}) },
-      body: JSON.stringify(message),
-    });
-    sessionId = response.headers.get("mcp-session-id") || sessionId;
-    if (response.status === 202) return null;
-    const text = await response.text();
-    if ((response.headers.get("content-type") || "").includes("text/event-stream")) {
-      const data = text
-        .split("\n")
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim());
-      return JSON.parse(data.at(-1));
-    }
-    return JSON.parse(text);
-  };
-  const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "1" } } });
-  await post({ jsonrpc: "2.0", method: "notifications/initialized" });
-  const list = await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-  record({ mcp: { init: init.result, tools: list.result.tools.map((t) => t.name) } });
-  const call = await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "permission", arguments: { tool_name: toolName, input, tool_use_id: toolUseId } } });
-  return JSON.parse(call.result.content[0].text);
+  const client = await connectMcp(url, "fake-claude");
+  record({ mcp: { init: client.init, tools: (await client.tools()).map((t) => t.name) } });
+  const answer = await client.call("permission", { tool_name: toolName, input, tool_use_id: toolUseId });
+  return JSON.parse(answer.content[0].text);
 }
 
 async function turn() {
   let prompt = "";
   for await (const chunk of process.stdin) prompt += chunk;
   const mcpConfig = JSON.parse(fs.readFileSync(flag("--mcp-config"), "utf8"));
-  record({ args, cwd: process.cwd(), prompt, system: fs.readFileSync(flag("--append-system-prompt-file"), "utf8"), mcpConfig, mcpToolTimeout: env.MCP_TOOL_TIMEOUT });
+  record({ args, cwd: process.cwd(), prompt, system: fs.readFileSync(flag("--append-system-prompt-file"), "utf8"), mcpConfig, mcpToolTimeout: env.MCP_TOOL_TIMEOUT, mcpIdleTimeout: env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, todoTools: env.CLAUDE_CODE_ENABLE_TODO_TOOLS, tasks: env.CLAUDE_CODE_ENABLE_TASKS, resumesByItself: env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN ?? null, fileMentions: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS === "1" ? "off" : "on" });
 
   if (flag("--resume") && env.FAKE_RESUME === "missing") {
     process.stderr.write(`No conversation found with session ID: ${flag("--resume")}\n`);
@@ -98,6 +78,43 @@ async function turn() {
       result({ result: "I wasn't allowed to run the tests." });
     }
     return process.exit(0);
+  }
+  if (scenario === "tools") {
+    delta("On it.");
+    let calls = 0;
+    const text = await useBotTools(mcpConfig.mcpServers.botdesk_tools.url, "fake-claude", record, (name, input) => {
+      const id = `toolu_bot_${++calls}`;
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: `mcp__botdesk_tools__${name}`, input }] } });
+      return (answer, ok) => out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: answer }], is_error: !ok }] } });
+    });
+    delta(text);
+    result({ result: text });
+    return process.exit(0);
+  }
+  if (scenario === "todos") {
+    const todos = (id, list, parent = null) => {
+      out({ type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "tool_use", id, name: "TodoWrite", input: { todos: list } }] } });
+      out({ type: "user", parent_tool_use_id: parent, message: { content: [{ type: "tool_result", tool_use_id: id, content: "Todos have been modified" }] } });
+    };
+    todos("toolu_1", [
+      { content: "Read the failing test", status: "in_progress", activeForm: "Reading the failing test" },
+      { content: "Fix the bug", status: "pending", activeForm: "Fixing the bug" },
+    ]);
+    todos("toolu_sub", [{ content: "A sub-agent's own list", status: "in_progress", activeForm: "x" }], "toolu_task");
+    todos("toolu_2", [
+      { content: "Read the failing test", status: "completed", activeForm: "Reading the failing test" },
+      { content: "Fix the bug", status: "in_progress", activeForm: "Fixing the bug" },
+    ]);
+    result({ result: "Fixed." });
+    return process.exit(0);
+  }
+  if (scenario === "limit" || scenario === "credits" || scenario === "overage") {
+    delta("Halfway there.");
+    const event = (rate_limit_info) => out({ type: "rate_limit_event", rate_limit_info, uuid: "u", session_id: session });
+    event({ status: "allowed_warning", resetsAt: 1797948000, rateLimitType: "seven_day", utilization: 0.9 });
+    event({ status: "rejected", resetsAt: 1797948000, rateLimitType: "five_hour", ...(scenario === "credits" ? { errorCode: "credits_required" } : {}), ...(scenario === "overage" ? { isUsingOverage: true } : {}) });
+    result({ is_error: true, result: scenario === "credits" ? "Usage credits required" : scenario === "overage" ? "API Error: 500" : "You've hit your session limit · resets 7pm" });
+    return process.exit(1);
   }
   if (scenario === "fail") {
     out({ type: "result", subtype: "error_during_execution", is_error: true, session_id: session, result: "Something broke" });

@@ -1,6 +1,6 @@
 """The Platform plugin (ADR 0029), shown as "BotDesk": tools for a bot that looks after the team for
-you (the Manager). A core plugin, but never switched on for a new bot by itself: the Manager template
-has it, and anyone who may edit a bot can switch it on.
+you ("the Manager" below; the Marketplace's Chief). A core plugin, but never switched on for a new bot
+by itself: the Chief template has it, and anyone who may edit a bot can switch it on.
 
 The handlers only check arguments and call `PlatformAccess`, which the app provides
 (`api/platform_tools.py`): every call acts as the person who asked, through the same controllers and
@@ -9,7 +9,7 @@ checks as the web, so a bot can't do for someone what they couldn't do themselve
 
 from typing import Any, Literal, Protocol
 
-from botdesk_plugin_sdk import NoArgs, PluginManifest, ToolContext, ToolResult, ToolSpec
+from botdesk_plugin_sdk import Confirmation, NoArgs, PluginManifest, ToolContext, ToolResult, ToolSpec
 from pydantic import BaseModel, Field
 
 PLATFORM_PLUGIN_ID = "platform"
@@ -187,6 +187,35 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
     async def usage(args: UsageArgs, ctx: ToolContext) -> ToolResult:
         return await platform.usage(ctx, days=args.days)
 
+    # What each change left behind, read back from the team itself (ADR 0041).
+
+    async def confirm_settings(_args: BaseModel, result: ToolResult, ctx: ToolContext) -> Confirmation:
+        wanted = result.get("created") or result.get("updated") or {}
+        bots = (await platform.list_bots(ctx))["bots"]
+        bot = next((bot for bot in bots if bot["handle"] == wanted.get("handle")), None)
+        if bot is None:
+            return Confirmation(False, "The bot isn't on the team.")
+        if any(bot[key] != value for key, value in wanted.items() if key in bot and key != "status"):
+            return Confirmation(False, "The bot doesn't have those settings.")
+        return Confirmation(True, "BotDesk read the bot's settings back.")
+
+    async def confirm_tool_switch(args: ToolSwitchArgs, result: ToolResult, ctx: ToolContext) -> Confirmation:
+        bot = await platform.get_bot(ctx, handle=_handle(args.handle))
+        if result.get("app") in bot["toolsOn" if result.get("on") else "toolsOff"]:
+            return Confirmation(True, "BotDesk read the bot's tools back.")
+        return Confirmation(False, "The bot's tools don't show the change.")
+
+    async def confirm_routine(args: RoutineArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        bot = await platform.get_bot(ctx, handle=_handle(args.handle))
+        if any(r["name"] == args.name and r["cron"] == args.cron for r in bot["routines"]):
+            return Confirmation(True, "BotDesk found it among the bot's routines.")
+        return Confirmation(False, "The bot has no such routine.")
+
+    async def confirm_bot_gone(args: BotArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        if any(bot["handle"] == _handle(args.handle) for bot in (await platform.list_bots(ctx))["bots"]):
+            return Confirmation(False, "The bot is still on the team.")
+        return Confirmation(True, "The bot isn't on the team any more.")
+
     return PluginManifest(
         id=PLATFORM_PLUGIN_ID,
         name="BotDesk",
@@ -245,6 +274,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 risk="write-external",
                 handler=create_bot,
                 summarize=lambda args: f"Create the bot {args.name}",
+                confirm=confirm_settings,
+                done=lambda args: f"Bot created: {args.name}",
             ),
             ToolSpec(
                 name="edit_bot",
@@ -258,6 +289,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=edit_bot,
                 idempotent=True,
                 summarize=lambda args: f"Edit @{_handle(args.handle)}",
+                confirm=confirm_settings,
+                done=lambda args: f"@{_handle(args.handle)} edited",
             ),
             ToolSpec(
                 name="switch_tool_off",
@@ -268,6 +301,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=switch_tool_off,
                 idempotent=True,
                 summarize=lambda args: f"Switch {args.tool} off for @{_handle(args.handle)}",
+                confirm=confirm_tool_switch,
+                done=lambda args: f"{args.tool} switched off for @{_handle(args.handle)}",
             ),
             ToolSpec(
                 name="create_routine",
@@ -280,6 +315,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 risk="credential",
                 handler=create_routine,
                 summarize=lambda args: f"Create the routine {args.name} for @{_handle(args.handle)}",
+                confirm=confirm_routine,
+                done=lambda args: f"Routine created: {args.name}",
             ),
             ToolSpec(
                 name="pause_routine",
@@ -311,6 +348,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=set_security_level,
                 idempotent=True,
                 summarize=lambda args: f"Set @{_handle(args.handle)}'s security level to {args.level}",
+                confirm=confirm_settings,
+                done=lambda args: f"@{_handle(args.handle)}'s security level set to {args.level}",
             ),
             ToolSpec(
                 name="set_budget",
@@ -321,6 +360,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=set_budget,
                 idempotent=True,
                 summarize=lambda args: f"Set @{_handle(args.handle)}'s monthly budget to ${args.monthly_usd}",
+                confirm=confirm_settings,
+                done=lambda args: f"@{_handle(args.handle)}'s monthly budget set to ${args.monthly_usd}",
             ),
             ToolSpec(
                 name="switch_tool_on",
@@ -331,6 +372,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=switch_tool_on,
                 idempotent=True,
                 summarize=lambda args: f"Switch {args.tool} on for @{_handle(args.handle)}",
+                confirm=confirm_tool_switch,
+                done=lambda args: f"{args.tool} switched on for @{_handle(args.handle)}",
             ),
             # Removing (ADR 0029 §3): always asks.
             ToolSpec(
@@ -352,6 +395,8 @@ def manifest(access: PlatformAccess | None = None) -> PluginManifest:
                 handler=delete_bot,
                 idempotent=True,
                 summarize=lambda args: f"Delete the bot @{_handle(args.handle)}",
+                confirm=confirm_bot_gone,
+                done=lambda args: f"Bot @{_handle(args.handle)} deleted",
             ),
         ),
     )

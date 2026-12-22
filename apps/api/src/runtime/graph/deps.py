@@ -15,11 +15,14 @@ from src.plugins.registry import ToolRegistry
 from src.runtime.chat_model import (
     ModelPrice,
 )
+from src.runtime.checking.choose import Checkers
 from src.runtime.limits import RunLimits
 from src.runtime.memory import MemoryService
 from src.runtime.reporter import RunReporter
 from src.runtime.tool_access import ToolAccessProvider
+from src.services.default_model import LocalAgents
 from src.services.mcp_server_service import McpRuntime
+from src.services.picture_service import Pictures
 from src.services.tool_execution_service import RunRef
 
 
@@ -38,6 +41,9 @@ class RunDeps:
     memory: MemoryService
     model_for: Callable[[str], Awaitable[BaseChatModel]]  # model id → chat model (requester's key, else org's)
     price_for: Callable[[str], Awaitable[ModelPrice]]  # model id → its price, for budgets and usage
+    # The model of a bot without one of its own, for the run's requester; None: there's nothing to use.
+    # Which of their own local agents may be it: none after the run's first step (ADR 0033).
+    default_model: Callable[[LocalAgents], Awaitable[str | None]]
     in_background: Callable[[Coroutine[Any, Any, None]], None]
     # Work that must finish even if the run is stopped or the API shuts down (usage records):
     # it runs as its own tracked task, and the run waits for it without being able to cancel it.
@@ -52,6 +58,12 @@ class RunDeps:
     tool_access: ToolAccessProvider | None = None
     # Talking to the organization's MCP servers (ADR 0012). None: MCP tools aren't offered.
     mcp: McpRuntime | None = None
+    # `Run.has_read`: its work may hold what a local agent read on its member's computer (ADR 0042).
+    has_read: bool = False
+    # Reads the pictures a model call shows (ADR 0018). None: models are told about them only.
+    pictures: Pictures | None = None
+    # Who may check the work a model did (ADR 0041), best first. None: nobody.
+    checkers: Checkers | None = None
 
     @property
     def run_ref(self) -> RunRef:

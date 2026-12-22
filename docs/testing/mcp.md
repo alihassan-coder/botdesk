@@ -5,7 +5,7 @@ How to check by hand that a remote MCP server's tools become bot tools only afte
 ## Before you start
 
 - The API and web running against the API (`pnpm dev`), migrated (`cd apps/api && pnpm db:migrate`; the head revision is `d4b8e1f0a372`).
-- A model key (org or instance) if you want a real bot to call the tool; without one, check the tool calls with the stand-in or skip the "asks and taints" step.
+- A model key (org or instance) if you want a real bot to call the tool; without one, check the tool calls with the stand-in (`STAND_IN_MODEL=true`) or skip the "asks and taints" step.
 - Signed in as an **owner or admin**, and a second account that is a **member** of the same organization.
 - An MCP server that speaks **Streamable HTTP over https**. Pick one:
   - **A public one, no key:** DeepWiki's `https://mcp.deepwiki.com/mcp` (tools to read GitHub repos' docs). Any public Streamable HTTP server works.

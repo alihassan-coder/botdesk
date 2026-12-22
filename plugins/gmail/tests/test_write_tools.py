@@ -118,6 +118,13 @@ async def test_trash_spam_and_system_only_labels_are_not_labels_a_bot_changes(la
             await run(gmail(), tool, {"thread_id": "18f0a0", "label_ids": [label]})
 
 
+@pytest.mark.parametrize("label", ["INBOX", "CATEGORY_PROMOTIONS", "CHAT", "label_7"])
+async def test_adding_a_label_never_moves_mail_out_of_sight(label: str) -> None:
+    """A bot may earn adding labels (ADR 0041 §3), so it can't be a way to hide an email."""
+    with pytest.raises(ValidationError, match="only the user's own labels"):
+        await run(gmail(), "add_labels", {"thread_id": "18f0a0", "label_ids": ["Label_7", label]})
+
+
 async def test_archive_removes_the_thread_from_the_inbox() -> None:
     http = gmail()
     http.route("POST", f"{THREAD}/modify", json=fixture("thread_modified"))

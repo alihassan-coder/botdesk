@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createCodexAdapter } from "../../src/local-agents/agents/codex";
-import { fakeEnv, fakeIO, localTurn, QUICK, recorder, tempFolder } from "./helpers";
+import { botTools, fakeEnv, fakeIO, localTurn, QUICK, recorder, tempFolder } from "./helpers";
 
 const codex = { codex: { path: "C:\\fake\\npm\\codex.cmd", fixture: "fake-codex.js" } };
 const adapter = createCodexAdapter({ timeouts: QUICK });
@@ -53,7 +53,7 @@ test.describe("a Codex turn", () => {
 
   test("starts a thread in the bot's folder, streams the reply, and ends with the thread id", async () => {
     const io = fakeIO();
-    const result = await adapter.runTurn({ turn: turn({ model: "gpt-6.1-sol" }), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, io.io);
+    const result = await adapter.runTurn({ turn: turn({ model: "gpt-6.1-sol" }), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, io.io);
 
     expect(result).toEqual({ status: "succeeded", reply: "Hello from Codex", sessionId: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11", usage: { inputTokens: 20, outputTokens: 10 } });
     expect(io.text()).toBe("Hello from Codex");
@@ -65,16 +65,51 @@ test.describe("a Codex turn", () => {
   });
 
   test("read-only gets the read-only sandbox; default model is left out; a session continues with thread/resume", async () => {
-    await adapter.runTurn({ turn: turn({ securityLevel: "read-only", resumeSessionId: "thr-old" }), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, fakeIO().io);
+    await adapter.runTurn({ turn: turn({ securityLevel: "read-only", resumeSessionId: "thr-old" }), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file }) }, fakeIO().io);
     const resume = received("thread/resume")?.params;
     expect(resume).toMatchObject({ threadId: "thr-old", sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer: "user" });
     expect(resume).not.toHaveProperty("model");
     expect(received("thread/start")).toBeUndefined();
   });
 
+  test("a continued thread gets today's instructions with the prompt: it keeps the ones it started with", async () => {
+    await adapter.runTurn({ turn: turn({ resumeSessionId: "thr-old" }), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_RECORD: record.file }) }, fakeIO().io);
+    const [{ text }] = received("turn/start")?.params?.input as { text: string }[];
+    expect(text).toContain("You fix bugs.");
+    expect(text.endsWith(turn().prompt)).toBe(true);
+  });
+
+  test("the bot's tools are an MCP server of this thread only, allowed at once, with no steps of their own", async () => {
+    for (const resumeSessionId of [null, "thr-old"]) {
+      const { tools, calls } = botTools();
+      const io = fakeIO(undefined, tools);
+      const env = fakeEnv(codex, { FAKE_SCENARIO: "tools", FAKE_RECORD: record.file, FAKE_TOOL_CALLS: JSON.stringify([{ name: "gmail__send_email", arguments: { to: "sara@example.com" } }]) });
+      const result = await adapter.runTurn({ turn: turn({ maxSeconds: 600, resumeSessionId }), folder: folder.dir, version: "0.159.2", env }, io.io);
+
+      expect(result).toMatchObject({ status: "succeeded", reply: "Sent." });
+      expect(calls).toEqual([{ callId: expect.any(String), name: "gmail__send_email", arguments: { to: "sara@example.com" } }]);
+      expect(io.steps()).toEqual([]);
+      expect(io.asks).toEqual([]);
+      const params = received(resumeSessionId ? "thread/resume" : "thread/start")?.params;
+      expect(params?.config).toEqual({ "mcp_servers.botdesk_tools": { url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//), default_tools_approval_mode: "approve", tool_timeout_sec: 86_400 } });
+      expect(params?.developerInstructions).toBe("You fix bugs.\n\nYou also have BotDesk's tools.");
+      expect(env.spawned.map((program) => program.args)).toEqual([["app-server"]]); // no secret on the command line
+    }
+  });
+
+  test("its plan is the bot's plan", async () => {
+    const io = fakeIO();
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "plan" }) }, io.io);
+    expect(io.events.filter((event) => event.type === "plan")).toEqual([
+      { type: "plan", steps: [{ text: "Read the failing test", status: "in_progress" }, { text: "Fix the bug", status: "pending" }] },
+      { type: "plan", steps: [{ text: "Read the failing test", status: "completed" }, { text: "Fix the bug", status: "in_progress" }] },
+    ]);
+    expect(io.events.some((event) => event.type === "status")).toBe(false);
+  });
+
   test("approval requests ask BotDesk; allowed command and edit run as steps", async () => {
     const io = fakeIO(() => ({ decision: "allow" }));
-    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "approve", FAKE_RECORD: record.file }) }, io.io);
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "approve", FAKE_RECORD: record.file }) }, io.io);
     expect(io.asks).toEqual([
       { requestId: "item-cmd", tool: "commandExecution", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test", cwd: expect.any(String), reason: null } },
       { requestId: "item-patch", tool: "fileChange", kind: "edit", title: "Edit a file", summary: "src/a.ts", input: { files: ["src/a.ts"], reason: "Fix the bug", grantRoot: null } },
@@ -99,38 +134,55 @@ test.describe("a Codex turn", () => {
           signal?.addEventListener("abort", () => resolve({ decision: "deny", message: "The tool stopped waiting for an answer." }), { once: true });
         }),
     );
-    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "withdraw", FAKE_RECORD: record.file }) }, io.io);
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "withdraw", FAKE_RECORD: record.file }) }, io.io);
     expect(withdrawn?.aborted).toBe(true);
     expect(result).toMatchObject({ status: "succeeded", reply: "Moved on." });
   });
 
   test("token usage sent together with the turn's start still counts", async () => {
     const io = fakeIO();
-    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_BURST: "1" }) }, io.io);
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_BURST: "1" }) }, io.io);
     expect(result).toMatchObject({ status: "succeeded", reply: "Hello from Codex", usage: { inputTokens: 20, outputTokens: 10 } });
   });
 
   test("denied, Codex is told decline and the steps fail", async () => {
     const io = fakeIO(() => ({ decision: "deny", message: "No" }));
-    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "approve", FAKE_RECORD: record.file }) }, io.io);
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "approve", FAKE_RECORD: record.file }) }, io.io);
     expect(record.lines().filter((l) => l.answered).map((a) => a.result)).toEqual([{ decision: "decline" }, { decision: "decline" }]);
     expect(io.steps().filter((s) => s.status === "failed")).toHaveLength(2);
     expect(result).toMatchObject({ status: "succeeded", reply: "I couldn't run the tests." });
   });
 
+  test("its thread is known as soon as it starts, so a turn that's cut off can go on", async () => {
+    const io = fakeIO();
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex) }, io.io);
+    expect(io.events[0]).toEqual({ type: "session", id: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11" });
+  });
+
+  test("a plan's limit comes with the time it resets, the later one when two are full", async () => {
+    const limit = async (usage: string) => {
+      const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "limit", FAKE_CODEX_USAGE: usage }) }, fakeIO().io);
+      expect(result).toMatchObject({ status: "failed", error: "Codex: You've hit your usage limit.", sessionId: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11" });
+      return result.limit;
+    };
+    expect(await limit("session")).toEqual({ resetsAt: "2026-12-22T14:00:00.000Z", name: "session" });
+    expect(await limit("weekly")).toEqual({ resetsAt: "2026-12-25T12:00:00.000Z", name: "weekly" });
+    expect(await limit("unknown")).toEqual({ resetsAt: null, name: "plan" });
+  });
+
   test("a failed turn fails with Codex's error", async () => {
-    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "fail" }) }, fakeIO().io);
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "fail" }) }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", error: "Codex: The model is overloaded" });
   });
 
   test("a thread that's gone is flagged for a fresh start", async () => {
-    const result = await adapter.runTurn({ turn: turn({ resumeSessionId: "gone" }), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "text" }) }, fakeIO().io);
+    const result = await adapter.runTurn({ turn: turn({ resumeSessionId: "gone" }), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "text" }) }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", resumeFailed: true });
   });
 
   test("stopping interrupts the turn", async () => {
     const io = fakeIO();
-    const running = adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "hang", FAKE_RECORD: record.file }) }, io.io);
+    const running = adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "hang", FAKE_RECORD: record.file }) }, io.io);
     await expect.poll(() => io.text()).toBe("Thinking");
     io.abort();
     expect(await running).toMatchObject({ status: "cancelled", sessionId: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11" });
@@ -139,7 +191,7 @@ test.describe("a Codex turn", () => {
 
   test("a Codex that ignores the interrupt is ended anyway", async () => {
     const io = fakeIO();
-    const running = adapter.runTurn({ turn: turn(), folder: folder.dir, env: fakeEnv(codex, { FAKE_SCENARIO: "ignore-interrupt" }) }, io.io);
+    const running = adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "ignore-interrupt" }) }, io.io);
     await expect.poll(() => io.text()).toBe("Thinking");
     const started = Date.now();
     io.abort();

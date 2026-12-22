@@ -1,55 +1,76 @@
-import { Plus } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useEffect, useState } from "react";
+import { Check } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useModelProviders, useModelsLoading } from "@/data/store";
-import { AddKeyDialog } from "@/features/settings/add-key-dialog";
-import { ProviderIcon } from "@/features/settings/provider-icon";
+import { actions, useDefaultModel, useLocalAgentsBridge, useModelProblems, useModelProviders, useModelsLoading } from "@/data/store";
+import type { DefaultModel } from "@/data/types";
+import { isLocalModel } from "@/lib/local-agents";
+import { AiWays, type AiWay } from "./ai-ways";
+import { KeyWay } from "./key-way";
+import { PlanWay } from "./plan-way";
 import { StepFrame } from "./step-frame";
 
 /**
- * Step 2: an AI provider key, with the same dialog as Settings → Models & keys (the API checks
- * the key before saving it). Without one, bots still answer, with a stand-in reply.
+ * Step 2: the AI bots think with, in either of two equal ways: a plan you already have (through the
+ * desktop app) or an API key. Continue unlocks once a bot really has a model to answer with, which
+ * the API says (`useDefaultModel`), so the bot hired next is sure to answer.
  */
 export function KeyStep({ onNext }: { onNext: () => void }) {
-  const providers = useModelProviders().filter((p) => p.kind !== "custom");
+  const ready = useDefaultModel();
+  const didntLoad = useModelProblems().length > 0;
   const loading = useModelsLoading();
-  const anyConnected = providers.some((p) => p.connected);
+  const [chosen, setChosen] = useState<AiWay | null>(null);
+  const suggested = useSuggestedWay();
+  const way = chosen ?? suggested;
+
+  // Back from another tab, where a computer was linked or a key added: look again.
+  useEffect(() => {
+    const look = () => void actions.loadModels();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, []);
 
   return (
     <StepFrame
-      title="Add an AI key"
-      description="Bots think with a model from a provider you already use. Paste one key now; you can add more in Settings → Models & keys."
+      title="Connect an AI"
+      description="Bots think with an AI model that you bring. Pick the one you have; you can add the other later."
       onSkip={onNext}
-      skipLabel="Skip — bots will use a stand-in reply"
-      action={<Button onClick={onNext} disabled={!anyConnected}>Continue</Button>}
+      skipLabel="Skip for now"
+      action={<Button onClick={onNext} disabled={!ready}>Continue</Button>}
     >
-      {loading && providers.length === 0 ? (
-        <Skeleton className="h-48 rounded-2xl" />
-      ) : providers.length === 0 ? (
-        <p className="rounded-2xl border border-dashed p-4 text-sm text-muted-foreground">
-          The providers didn&apos;t load. You can add a key later in Settings → Models & keys.
-        </p>
-      ) : (
-        <ul className="divide-y rounded-2xl border" aria-label="Providers">
-          {providers.map((p) => (
-            <li key={p.id} className="flex items-center gap-3 p-3">
-              <ProviderIcon kind={p.kind} />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{p.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{p.hint}</p>
-              </div>
-              {p.connected ? (
-                <Badge variant="secondary">Connected</Badge>
-              ) : (
-                <AddKeyDialog provider={p} trigger={
-                  <Button size="sm" variant="outline" aria-label={`Add key for ${p.name}`}><Plus /> Add key</Button>
-                } />
-              )}
-            </li>
-          ))}
-        </ul>
+      <AiWays value={way} onChange={setChosen} />
+      {way === "plan" && <PlanWay />}
+      {way === "key" && <KeyWay />}
+      <p role="status" className="flex items-start gap-2 text-sm text-pretty empty:hidden">
+        {ready && (
+          <>
+            <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+            {readyWords(ready)}
+          </>
+        )}
+      </p>
+      {!ready && didntLoad && (
+        <Alert>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            We couldn&apos;t check which models your bots can use.
+            <Button size="sm" variant="outline" disabled={loading} onClick={() => void actions.loadModels({ refresh: true })}>Try again</Button>
+          </AlertDescription>
+        </Alert>
       )}
     </StepFrame>
   );
+}
+
+/** Open the way that's already under way: a connected key, or the desktop app around this page. Otherwise neither. */
+function useSuggestedWay(): AiWay | null {
+  const hasKey = useModelProviders().some((p) => p.connected);
+  const inTheApp = useLocalAgentsBridge().available;
+  if (hasKey) return "key";
+  return inTheApp ? "plan" : null;
+}
+
+function readyWords({ id, name }: DefaultModel): string {
+  return isLocalModel(id)
+    ? `Ready. Your bots answer you with ${name}, while the desktop app is open on your computer.`
+    : `Ready. Your bots answer with ${name}.`;
 }

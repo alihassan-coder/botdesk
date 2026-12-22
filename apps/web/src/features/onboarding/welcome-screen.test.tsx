@@ -83,8 +83,8 @@ describe("WelcomeScreen", () => {
 
     expect(screen.getByText("Step 1 of 4")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue" })); // name unchanged: nothing to save
-    expect(screen.getByRole("heading", { name: "Add an AI key" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Skip — bots will use a stand-in reply" }));
+    expect(screen.getByRole("heading", { name: "Connect an AI" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
     await user.click(screen.getByRole("button", { name: "Hire Chief" }));
     await screen.findByText("Hired");
     await user.click(screen.getByRole("button", { name: "Continue" }));

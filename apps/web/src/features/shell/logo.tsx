@@ -6,7 +6,7 @@ import { LOGO } from "./logo-data";
  * The botdesk logo: the name in Outfit ExtraBold, with an online light on the o.
  * Shapes come from docs/design/logo (generated into logo-data.ts). Letters paint with
  * currentColor so they follow light and dark mode; the light uses the brand colour,
- * so it also follows a custom accent from Settings → Appearance.
+ * so it also follows a custom accent from Settings → You.
  */
 
 type Light = { cx: number; cy: number; r: number; halo: number };

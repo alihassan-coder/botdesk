@@ -64,9 +64,9 @@ export function BotPanel({ state, act }: { state: DemoState; act: Dispatch }) {
             <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
               <div className={cn("tour-fill h-full rounded-full bg-foreground", mine ? "w-[39%]" : "w-[21%]")} />
             </div>
-            <div className="mt-4 text-muted-foreground">Always allowed</div>
+            <div className="mt-4 text-muted-foreground">What it does by itself</div>
             <p className="mt-1 text-[12px] text-muted-foreground">
-              Nothing yet. When you approve one of this bot&apos;s actions, tick Always allow and it shows here.
+              New. It asks before everything that leaves BotDesk.
             </p>
           </div>
         )}

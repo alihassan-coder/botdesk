@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from botdesk_plugin_sdk import ApiKeyAuth, NoArgs, PluginManifest, ToolContext, ToolSpec
+from botdesk_plugin_sdk import ApiKeyAuth, Confirmation, NoArgs, PluginManifest, ToolContext, ToolSpec
 from pydantic import BaseModel, EmailStr, Field
 
 # A public echo service. Only its host and status are used (see `call_api`).
@@ -114,6 +114,23 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
         state.sent.append(email)
         return {"sent": True, "to": str(args.to), "subject": args.subject, "note": "Demo only: nothing was sent."}
 
+    # Each tool that changes something looks it up again (ADR 0041).
+
+    async def confirm_note(args: NoteArgs, _result: dict[str, Any], ctx: ToolContext) -> Confirmation:
+        if {"title": args.title, "body": args.body} in state.notes[str(ctx.org_id)]:
+            return Confirmation(True, "BotDesk found it in the team's notes.")
+        return Confirmation(False, "It isn't in the team's notes.")
+
+    async def confirm_draft(args: EmailArgs, _result: dict[str, Any], _ctx: ToolContext) -> Confirmation:
+        if {"to": str(args.to), "subject": args.subject, "body": args.body} in state.drafts:
+            return Confirmation(True, "BotDesk found it in the demo mailbox's drafts.")
+        return Confirmation(False, "It isn't in the demo mailbox's drafts.")
+
+    async def confirm_sent(_args: EmailArgs, _result: dict[str, Any], ctx: ToolContext) -> Confirmation:
+        if any(email["key"] == ctx.idempotency_key for email in state.sent):
+            return Confirmation(True, "BotDesk found it in the demo mailbox's sent emails.")
+        return Confirmation(False, "It isn't in the demo mailbox's sent emails.")
+
     async def read_inbox(_args: NoArgs, _ctx: ToolContext) -> dict[str, Any]:
         return {"emails": FAKE_INBOX}
 
@@ -160,6 +177,8 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 risk="write-internal",
                 handler=create_note,
                 summarize=lambda args: f"Create a note: {args.title}",
+                confirm=confirm_note,
+                done=lambda args: f"Note created: {args.title}",
             ),
             ToolSpec(
                 name="draft_email",
@@ -169,6 +188,9 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 risk="write-external",
                 handler=draft_email,
                 summarize=email_summary("Draft"),
+                confirm=confirm_draft,
+                done=lambda args: f"Draft saved for {args.to}",
+                earnable=True,
             ),
             ToolSpec(
                 name="send_email",
@@ -178,6 +200,8 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 risk="external-send",
                 handler=send_email,
                 summarize=email_summary("Send"),
+                confirm=confirm_sent,
+                done=lambda args: f"Email sent to {args.to}",
             ),
             ToolSpec(
                 name="read_inbox",

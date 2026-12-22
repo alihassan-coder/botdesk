@@ -1,7 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { startPermissionServer, type PermissionServer } from "../../src/local-agents/permission-mcp";
+import { startMcpServer } from "../../src/local-agents/mcp-server";
+import { permissionEndpoint } from "../../src/local-agents/permission-mcp";
 
-let server: PermissionServer | null = null;
+/** The turn's MCP server with only the permission tool, at `url`. */
+async function startPermissionServer(decide: Parameters<typeof permissionEndpoint>[0], options?: Parameters<typeof startMcpServer>[1]) {
+  const { urls, close } = await startMcpServer({ permission: permissionEndpoint(decide) }, options);
+  return { url: urls.permission, close };
+}
+
+let server: Awaited<ReturnType<typeof startPermissionServer>> | null = null;
 test.afterEach(async () => {
   await server?.close();
   server = null;
@@ -51,6 +58,21 @@ test("a long wait keeps the connection alive, then answers as an event", async (
   expect(text.match(/^: still waiting$/gm)?.length ?? 0).toBeGreaterThan(1);
   const data = JSON.parse(text.split("\n").find((line) => line.startsWith("data:"))!.slice(5));
   expect(JSON.parse(data.result.content[0].text)).toEqual({ behavior: "allow", updatedInput: { file_path: "a.txt" } });
+});
+
+test("a client that asked for progress hears it while it waits: Claude Code gives up on a call without any", async () => {
+  server = await startPermissionServer(() => new Promise((resolve) => setTimeout(() => resolve({ behavior: "deny", message: "no" }), 300)), { keepAliveMs: 50 });
+  const response = await fetch(server.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "permission", arguments: { tool_name: "Write", input: {} }, _meta: { progressToken: 42 } } }),
+  });
+  const messages = (await response.text()).split("\n").flatMap((line) => (line.startsWith("data:") ? [JSON.parse(line.slice(5))] : []));
+  const progress = messages.filter((message) => message.method === "notifications/progress").map((message) => message.params);
+  expect(progress.length).toBeGreaterThan(1);
+  expect(progress.map((params) => params.progress)).toEqual(progress.map((_, index) => index + 1)); // it must always grow
+  expect(progress.every((params) => params.progressToken === 42)).toBe(true);
+  expect(messages.at(-1)).toMatchObject({ id: 9, result: { content: [{ type: "text" }] } });
 });
 
 test("a client that only takes JSON gets JSON; a stopped turn answers deny", async () => {

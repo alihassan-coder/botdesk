@@ -24,6 +24,8 @@ import httpx
 from src.core.errors import AppError
 from src.core.url_guard import check_base_url
 from src.model_providers import ModelInfo, ProviderError, adapter_for
+from src.model_providers.preferred import preferred_model
+from src.model_providers.problems import BAD_KEY
 from src.schemas.provider import ModelListOut, ModelOut, PricingOut, ProviderProblem
 from src.services.provider_service import ProviderAccess
 
@@ -61,6 +63,7 @@ def model_out(provider_id: str, info: ModelInfo) -> ModelOut:
         pricing=PricingOut(input_per_mtok=pricing.input_per_mtok, output_per_mtok=pricing.output_per_mtok)
         if pricing
         else None,
+        vision=info.vision,
     )
 
 
@@ -82,8 +85,8 @@ class ModelCatalog:
         self._cache: dict[tuple[uuid.UUID, str], _Entry] = {}
 
     async def fetch(self, connection: ProviderAccess) -> list[ModelInfo]:
-        """Ask the provider now. This is also how a key is tested. Raises `ProviderError`, or
-        `UnsafeUrl` for a custom server on an address this server may not call."""
+        """Ask the provider now. Raises `ProviderError`, or `UnsafeUrl` for a custom server on an
+        address this server may not call."""
         base_url = connection.base_url
         http = self.http
         if connection.kind == "custom":
@@ -91,6 +94,25 @@ class ModelCatalog:
             if base_url:
                 base_url = await check_base_url(base_url, allow_private=self.allow_private_urls)
         return await adapter_for(connection.kind).list_models(http, connection.api_key, base_url)
+
+    async def check(self, connection: ProviderAccess) -> list[ModelInfo]:
+        """Test a key the way a bot will use it: list the models, then ask the one BotDesk would pick
+        for a few words, since a key without credit still lists them. Only a refused key or an empty
+        account fails the test here (a busy or slow model says nothing about the key). A custom
+        server is only listed: a local model can take minutes to load. Raises what `fetch` does."""
+        models = await self.fetch(connection)
+        model = preferred_model(connection.kind, models)
+        if connection.kind == "custom" or model is None:
+            return models
+        try:
+            await adapter_for(connection.kind).say_hello(
+                self.http, connection.api_key, connection.base_url, model.model
+            )
+        except ProviderError as error:
+            if error.code in BAD_KEY:
+                raise
+            log.info("%s's %s didn't answer while a key was tested: %s", connection.name, model.model, error)
+        return models
 
     async def models(self, org_id: uuid.UUID, connection: ProviderAccess, *, refresh: bool = False) -> list[ModelInfo]:
         fingerprint = _fingerprint(connection)
@@ -133,7 +155,7 @@ class ModelCatalog:
                     raise result
                 errors.append(ProviderProblem(provider=connection.provider_id, message=_problem(connection, result)))
             else:
-                models.extend(model_out(connection.provider_id, info) for info in result)
+                models.extend(model_out(connection.provider_id, info) for info in result if not info.needs_credit)
         return ModelListOut(models=models, errors=errors)
 
 

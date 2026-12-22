@@ -30,7 +30,7 @@ from typing import Any, Literal
 from botdesk_plugin_sdk import ToolContext, ToolResult, ToolSpec, describe_character, hidden_characters
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from botdesk_gmail import api
+from botdesk_gmail import api, confirm
 from botdesk_gmail.markdown import markdown_to_html
 from botdesk_gmail.tools import ID_PATTERN
 
@@ -47,6 +47,10 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _LABEL = re.compile(r"[A-Za-z0-9_-]{1,100}")
 # Trash and spam have their own tool (or none); drafts and sent mail aren't labels Gmail lets anyone set.
 _NOT_LABELS = {"TRASH", "SPAM", "DRAFT", "SENT"}
+# The only system labels a bot may add: none takes mail out of sight. INBOX, or a tab like
+# CATEGORY_PROMOTIONS, moves it. The rest are the user's own (Label_12). So a bot may earn adding labels.
+_ADDABLE = {"STARRED", "IMPORTANT", "UNREAD"}
+_OWN_LABEL = "Label_"
 _MESSAGE_ID = re.compile(r"<[^<>\s]{1,250}>")
 
 
@@ -93,6 +97,25 @@ class LabelArgs(BaseModel):
                 raise ValueError(f"{value!r} isn't a label id. Get ids from gmail.list_labels.")
             if value.upper() in _NOT_LABELS:
                 raise ValueError(f"{value} can't be changed as a label. To move mail to Trash use gmail.trash.")
+        return values
+
+
+class AddLabelArgs(LabelArgs):
+    label_ids: list[str] = Field(
+        min_length=1,
+        max_length=10,
+        description=(
+            "Label ids from gmail.list_labels: the user's own (Label_12), STARRED, IMPORTANT or UNREAD. "
+            "Not INBOX, TRASH, SPAM or a CATEGORY_ tab: adding a label never moves mail."
+        ),
+    )
+
+    @field_validator("label_ids")
+    @classmethod
+    def _never_moves_mail(cls, values: list[str]) -> list[str]:
+        for value in values:
+            if value not in _ADDABLE and not value.startswith(_OWN_LABEL):
+                raise ValueError(f"{value} can't be added: only the user's own labels, STARRED, IMPORTANT and UNREAD.")
         return values
 
 
@@ -167,7 +190,7 @@ async def _modify(ctx: ToolContext, thread_id: str, change: dict[str, list[str]]
     )
 
 
-async def add_labels(args: LabelArgs, ctx: ToolContext) -> ToolResult:
+async def add_labels(args: AddLabelArgs, ctx: ToolContext) -> ToolResult:
     await _modify(ctx, args.thread_id, {"addLabelIds": args.label_ids})
     return {"account": _account(ctx), "threadId": args.thread_id, "added": args.label_ids}
 
@@ -294,17 +317,32 @@ def _mail_summary(draft: bool) -> Any:
     return summarize
 
 
+def _labels_done(verb: str) -> Any:
+    def done(args: LabelArgs) -> str:
+        noun = "Label" if len(args.label_ids) == 1 else "Labels"
+        return f"{noun} {', '.join(args.label_ids)} {verb} an email thread"
+
+    return done
+
+
+def _mail_done(args: MailArgs) -> str:
+    return f"{'Reply' if args.reply_to_thread_id else 'Email'} sent to {recipients_line(args)}"
+
+
 WRITE_TOOLS = (
     ToolSpec(
         name="add_labels",
         title="Add email labels",
         description="Add labels to every message of a Gmail thread (STARRED to star it, IMPORTANT, or the user's own).",
-        args_model=LabelArgs,
+        args_model=AddLabelArgs,
         risk="write-external",
         handler=add_labels,
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Add", "to"),
+        confirm=confirm.labels_added,
+        done=_labels_done("added to"),
+        earnable=True,
     ),
     ToolSpec(
         name="remove_labels",
@@ -316,6 +354,8 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Remove", "from"),
+        confirm=confirm.labels_removed,
+        done=_labels_done("removed from"),
     ),
     ToolSpec(
         name="archive",
@@ -327,6 +367,8 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Archive email thread {args.thread_id}",
+        confirm=confirm.archived,
+        done=lambda _args: "Email thread archived",
     ),
     ToolSpec(
         name="create_draft",
@@ -340,6 +382,9 @@ WRITE_TOOLS = (
         handler=create_draft,
         scopes=(MODIFY_SCOPE,),
         summarize=_mail_summary(draft=True),
+        confirm=confirm.drafted,
+        done=lambda args: f"Draft saved for {recipients_line(args)}",
+        earnable=True,
     ),
     ToolSpec(
         name="send",
@@ -353,6 +398,8 @@ WRITE_TOOLS = (
         handler=send,
         scopes=(MODIFY_SCOPE,),
         summarize=_mail_summary(draft=False),
+        confirm=confirm.sent,
+        done=_mail_done,
     ),
     ToolSpec(
         name="trash",
@@ -364,5 +411,7 @@ WRITE_TOOLS = (
         idempotent=True,
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Move email thread {args.thread_id} to Trash",
+        confirm=confirm.trashed,
+        done=lambda _args: "Email thread moved to Trash",
     ),
 )

@@ -1,6 +1,8 @@
 """How bots work (ADR 0020 §7): every bot gets the working method; a bot with a cloud computer
 also gets the computer's habits."""
 
+import pytest
+
 from src.runtime.prompt import COMPUTER, WORKING_METHOD, build_prompt
 
 
@@ -8,11 +10,28 @@ def system(**options: object) -> str:
     return str(build_prompt(bot_name="Codi", instructions="", memories=[], history=[], **options)[0].content)  # type: ignore[arg-type]
 
 
-def test_every_bot_checks_instead_of_guessing_and_ends_with_evidence() -> None:
-    text = system()
-    assert WORKING_METHOD in text
-    assert "never invent results" in text and "evidence" in text
-    assert "several tool calls in one answer" in text  # independent lookups in one step
+def test_every_bot_gets_the_working_method_and_it_stays_short() -> None:
+    assert WORKING_METHOD in system()
+    assert len(WORKING_METHOD) < 1_100  # read at every step of every run
+
+
+@pytest.mark.parametrize(
+    ("habit", "words"),
+    [
+        ("says what it's about to do", ("first say", "about to do")),
+        ("looks things up instead of guessing", ("guessing", "never invent")),
+        ("shows the plan of a longer job", ("update_plan",)),
+        ("asks for independent lookups in one step", ("together", "tool calls")),
+        ("opens addresses as it was given them (ADR 0037)", ("web address", "exactly")),
+        ("changes its approach when a tool fails", ("fails", "another way")),
+        ("checks before it says it's done", ("before you say", "check")),
+        ("shows evidence, and what isn't done", ("evidence", "isn't done")),
+        ("asks one question at most", ("question", "at most one")),
+    ],
+)
+def test_the_working_method_asks_for(habit: str, words: tuple[str, ...]) -> None:
+    method = WORKING_METHOD.lower()
+    assert all(word in method for word in words), habit
 
 
 def test_only_a_bot_with_a_computer_is_told_how_to_work_on_it() -> None:

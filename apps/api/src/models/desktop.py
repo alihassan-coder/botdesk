@@ -37,6 +37,10 @@ DESKTOP_PROVIDER_NAME = "On your computer"
 LOCAL_MODEL_PATTERN = r"^[A-Za-z0-9._:/@+-]{1,120}$"
 _LOCAL_MODEL = re.compile(LOCAL_MODEL_PATTERN)
 
+# A local agent's own steps and questions are saved as tools of this name ("local.claude-code.Bash");
+# BotDesk's tools it calls (ADR 0036) keep theirs ("gmail.send_email").
+LOCAL_TOOL_PREFIX = "local."
+
 LocalTurnState = Literal["queued", "working", "succeeded", "failed", "cancelled", "expired"]
 OPEN_TURN_STATES = ("queued", "working")
 
@@ -120,7 +124,8 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
     agent: Mapped[str] = mapped_column(String(40))
     model: Mapped[str] = mapped_column(String(120))  # the agent's own model id
     state: Mapped[str] = mapped_column(String(20), default="queued")
-    instructions: Mapped[str] = mapped_column(Text)  # the bot's instructions when the turn was made
+    # What the agent is told first (`runtime.local_prompt.turn_instructions`), from when the turn was made.
+    instructions: Mapped[str] = mapped_column(Text)
     prompt: Mapped[str] = mapped_column(Text)  # what the agent is asked (`runtime.local_prompt`)
     resume_session_id: Mapped[str | None] = mapped_column(String(200))  # the agent session it continues
     # The run's reply message, chosen when the turn is made: streamed text and the saved reply share it.
@@ -129,6 +134,8 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
     error: Mapped[str | None] = mapped_column(String(2000))
     agent_session_id: Mapped[str | None] = mapped_column(String(200))  # from the finish, to continue next time
     detail: Mapped[str | None] = mapped_column(String(200))  # the last `status` event ("Reading files…")
+    # The agent's plan as last shown, in the words of `runtime.plans`: [{"step", "status"}].
+    plan: Mapped[list[dict[str, Any]] | None]
     steps: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # recorded as tool calls
     # The agent has read something on the computer (a file, a command's output), in this turn or earlier in
     # the session it continues: from then on it asks before it opens a web address (ADR 0042).

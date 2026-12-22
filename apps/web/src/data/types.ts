@@ -55,9 +55,11 @@ export interface Org {
   historySummaries: boolean;
   /** Messages older than this many days are deleted every night (ADR 0019); null keeps them forever. */
   historyRetentionDays: HistoryRetentionDays | null;
+  /** The model of bots that have none of their own (ADR 0046); null lets BotDesk pick from what's connected. */
+  defaultModelId: ID | null;
 }
 
-/** How long an organization keeps chat messages, in days (Settings → Organization's Chat history). */
+/** How long an organization keeps chat messages, in days (Settings → Memory & history). */
 export type HistoryRetentionDays = 30 | 90 | 180 | 365;
 
 /** An organization you belong to, with your role in it: what the org switcher lists. */
@@ -103,6 +105,8 @@ export interface Bot {
   spentThisMonthUsd: number;
   /** Off: the bot neither recalls nor saves memories. What it already remembers stays until forgotten. */
   memoryEnabled: boolean;
+  /** Another AI checks its work before the reply is saved (ADR 0041). Missing: on. */
+  checksEnabled?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
 }
@@ -179,7 +183,7 @@ export interface ApprovalPart {
 }
 
 /**
- * A tool the bot used while replying: "Used Send email · done". Shown live from the run's
+ * A tool the bot used while replying: "Searched the inbox for “invoices”". Shown live from the run's
  * events, and saved in the reply (after the call's approval card, if it asked), so a
  * reloaded chat shows the same lines.
  */
@@ -192,10 +196,11 @@ export interface ToolCallPart {
   status: "running" | "succeeded" | "failed" | "denied" | "unknown";
   error?: string;
   /**
-   * Kept for the cloud computer's tools only (`computer.*`), whose cards show them: what it was
-   * asked to do (a command) and what came back (its output, a preview's URL).
+   * What it was asked to do. A cloud computer's tool (`computer.*`) keeps all of it (a command); any other
+   * only what tells a person what it was about: `query`, `url`, `path`, `title`, `name`.
    */
   args?: Record<string, unknown>;
+  /** What came back, for the cloud computer's cards only: a command's output, a preview's URL. */
   result?: unknown;
 }
 
@@ -260,7 +265,44 @@ export type MessagePart =
   | RoutineCreatedPart
   | FilePart
   | HandoffPart
-  | SlashCommandPart;
+  | SlashCommandPart
+  | ReceiptPart;
+
+/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up. */
+export type ReceiptState = "not_confirmed" | "fixed" | "confirmed" | "unchecked";
+
+export interface ReceiptRow {
+  state: ReceiptState;
+  title: string;
+  detail: string;
+  link: string | null;
+  by: "botdesk" | "checker";
+  /** How many alike actions this row stands for. */
+  count: number;
+  /** For a local agent's work: the message that asks the bot to put this right. */
+  ask: string | null;
+}
+
+/** Under a reply: what was done, how BotDesk knows, and what another AI found when it looked (null: none did). */
+export interface ReceiptPart {
+  type: "receipt";
+  checker: { name: string; model: string; company: string; sameCompany: boolean } | null;
+  note: string | null;
+  /** The checker still finds something wrong after the bot had its chance to fix it. */
+  disagreement: boolean;
+  rows: ReceiptRow[];
+}
+
+/**
+ * Why a reply didn't finish, when the chat knows the right way on ("budget": raise it; "limit": carry on;
+ * "no_model": add a key…). The API's codes, plus "stopped": a person pressed Stop. A code the web
+ * doesn't know yet is left out, and the chat offers to try again.
+ */
+export const REPLY_ERROR_CODES = [
+  "budget", "limit", "stopped", "local_agent_unavailable", "no_model", "provider_key_invalid", "provider_no_credit",
+  "provider_rate_limited", "model_unavailable", "context_too_long",
+] as const;
+export type ReplyErrorCode = (typeof REPLY_ERROR_CODES)[number];
 
 export interface Message {
   id: ID;
@@ -272,13 +314,14 @@ export interface Message {
   status?: "streaming" | "complete" | "error";
   /** Why it failed, when `status` is "error": a reply that broke off, or a message that wasn't sent. */
   error?: string;
-  /**
-   * "budget": the bot or the org reached its monthly budget, so the chat offers a way to raise it.
-   * "limit": the run used its steps or its time, so the chat offers to carry on.
-   */
-  errorCode?: "budget" | "limit";
-  /** API only: the run that stopped at its limit here, which Continue picks up where it stopped. */
+  /** Also "limit" on a complete reply: the bot used its steps or its time and answered with what it had. */
+  errorCode?: ReplyErrorCode;
+  /** While streaming: another AI is looking at the finished answer, or the bot is putting right what it found. */
+  checking?: "checking" | "fixing";
+  /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
+  /** API only: the person that run works for. It acts with their rights, so only they may continue it or try it again. */
+  requesterId?: ID;
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */
   readWhileWorking?: boolean;
@@ -359,6 +402,115 @@ export interface Approval {
    * approved or denied, never edited or always allowed.
    */
   desktop?: ApprovalDesktop;
+  /** What the person who denied it said was wrong. The bot reads it too. */
+  note?: string;
+  /** While it waits: what people decided about this kind of action before (ADR 0041). */
+  record?: ApprovalRecord;
+  /** Once decided: what the bot asks you now, your answer, or what the decision took back (ADR 0041). */
+  promotion?: Promotion;
+}
+
+export interface Person {
+  id: ID;
+  name: string;
+}
+
+/** The record behind a waiting card's quiet line: "You've approved 7 of these in a row". */
+export interface ApprovalRecord {
+  approvedInARow: number;
+  /** You approved every one of them. */
+  approvedByYou: boolean;
+  /** The latest decision about this kind of action. `note` and `by` only when it was in this chat. */
+  last?: { status: Exclude<ApprovalStatus, "pending" | "expired">; note?: string; by?: Person };
+}
+
+/**
+ * A Promotion (GLOSSARY.md): a bot asking to do one kind of action by itself, or losing that.
+ * "offered" is a question, "lost" can be given back, "never" can be let go of, each with an answer
+ * from someone who may (`canAnswer`). "accepted" means an approval rule lets it.
+ */
+export interface Promotion {
+  id: ID;
+  botId: ID;
+  status: "offered" | "accepted" | "not-yet" | "never" | "withdrawn" | "lost" | "setback";
+  /** The tool's title, like "Draft an email". */
+  title: string;
+  /** Only commands that start with these words. */
+  commandPrefix?: string;
+  accountLabel?: string;
+  /** How many approvals in a row it asked with. */
+  approvals: number;
+  approvedByYou: boolean;
+  /** Approvals in a row before it brings this up again after "not yet". */
+  asksAgainAfter: number;
+  stillAsksWhenTainted: boolean;
+  /** Why it was taken back ("asked": a person had it ask again), and in someone's words what was wrong. */
+  reason?: "denied" | "edited" | "undone" | "found-wrong" | "asked";
+  detail?: string;
+  settledBy?: Person;
+  settledAt?: ISODate;
+  canAnswer: boolean;
+}
+
+export type PromotionAnswer = "yes" | "not-yet" | "never";
+
+/** Why a kind of action always asks: a fixed limit, or a person's "never". */
+export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
+
+/** Where a bot stands with one kind of action: a tool on one account, or commands that start the same way. */
+export interface ActionKind {
+  key: string;
+  state: "by-itself" | "asks-again" | "on-its-way" | "always-asks";
+  title: string;
+  commandPrefix?: string;
+  accountLabel?: string;
+  /** "by-itself": the approval rule (GLOSSARY.md) that lets it, since when, and who saved it. */
+  since?: ISODate;
+  ruleId?: ID;
+  savedBy?: Person;
+  /** You may have it ask again: owners, admins and whoever saved the rule. */
+  canRemove: boolean;
+  stillAsksWhenTainted: boolean;
+  /** "on-its-way": approvals in a row of those it needs, on how many different days. */
+  approvedInARow: number;
+  approvalsNeeded: number;
+  days: number;
+  daysNeeded: number;
+  why?: AlwaysAsks;
+  /** "asks-again" and a person's "never": what was said, to give back or let go of. */
+  promotion?: Promotion;
+}
+
+export interface LatestDecision {
+  approvalId: ID;
+  threadId: ID;
+  title: string;
+  summary: string;
+  status: Exclude<ApprovalStatus, "pending">;
+  note?: string;
+  by?: Person;
+  decidedAt?: ISODate;
+}
+
+/** A bot's record as an employee (ADR 0041), worked out from its approvals and approval rules. */
+export interface BotTrust {
+  /** The security level that applies now: at "read-only" and "full-access" it never asks. */
+  level: SecurityLevel;
+  /** The one thing it asks you now. */
+  question?: Promotion;
+  kinds: ActionKind[];
+  /** What always asks at this level, whatever its record. */
+  limits: AlwaysAsks[];
+  counts: { approved: number; edited: number; denied: number; expired: number };
+  /** In chats you're in. */
+  latest: LatestDecision[];
+}
+
+/** A bot's record as loaded: the last one stays while a newer one is on its way. */
+export interface BotTrustLoad {
+  loading: boolean;
+  record?: BotTrust;
+  error?: string;
 }
 
 /** The desktop and local agent behind an approval: "On Ali's PC · Claude Code". */
@@ -380,30 +532,6 @@ export interface AlwaysAllowOffer {
 /** Approve and always allow: for a command tool, the words its commands start with. */
 export interface RememberRule {
   commandPrefix?: string;
-}
-
-/** An approval rule (GLOSSARY.md → Approval rule), "Always allow" in the app: what a bot may do without asking. */
-export interface ApprovalRule {
-  id: ID;
-  botId: ID;
-  /** Plugin id + tool name, like "computer.run". */
-  tool: string;
-  /** The tool's title, like "Run a command". */
-  title: string;
-  /** Only commands that start with these words. Absent: the whole tool, with any details. */
-  commandPrefix?: string;
-  /** The account it covers, when the tool works through one. */
-  accountLabel?: string;
-  createdBy?: ID;
-  createdByName?: string;
-  createdAt: ISODate;
-}
-
-/** A bot's approval rules as loaded (API only): `loading` while they're on their way. */
-export interface ApprovalRuleList {
-  loading: boolean;
-  items: ApprovalRule[];
-  error?: string;
 }
 
 /* ---------- Integrations (plugins) ---------- */
@@ -679,6 +807,18 @@ export interface Model {
   contextWindow?: number;
   /** US dollars per million tokens, when the provider says (OpenRouter does). */
   pricing?: { inputPerMTok: number; outputPerMTok: number };
+  /** Whether it reads images; left out when nobody says (custom servers, local agents). */
+  vision?: boolean;
+}
+
+/**
+ * What a bot without a model of its own uses today, when you ask it (ADR 0046). `source`: chosen for
+ * the organization, picked by BotDesk from what's connected, or your own AI tool because there's no key.
+ */
+export interface DefaultModel {
+  id: ID;
+  name: string;
+  source: "organization" | "picked" | "your_plan";
 }
 
 export type ModelProviderKind = "anthropic" | "openai" | "gemini" | "openrouter" | "groq" | "custom";
@@ -700,6 +840,8 @@ export interface ModelProvider {
   status?: "ok" | "invalid";
   lastVerifiedAt?: ISODate;
   baseUrl?: string;
+  /** Where to make a key, without "https://"; left out for a custom server. */
+  keysPage?: string;
 }
 
 /** A connected provider whose model list couldn't be fetched just now. */
@@ -762,8 +904,8 @@ export interface MemoryList {
 
 /* ---------- Files and storage (ADR 0017) ---------- */
 
-/** Where the organization keeps bots' files: on the BotDesk server (Local), its own S3-compatible bucket, or Cloudinary. */
-export type StorageProviderId = "local" | "s3" | "cloudinary";
+/** Where the organization keeps bots' files: on the BotDesk server (Local, or built into its database where it has no disk), its own S3-compatible bucket, or Cloudinary. */
+export type StorageProviderId = "local" | "database" | "s3" | "cloudinary";
 
 /** An S3-compatible bucket as the API shows it: never the keys, only the access key's last 4 characters. */
 export interface S3Storage {
@@ -787,6 +929,8 @@ export interface FileStorage {
   provider: StorageProviderId;
   s3?: S3Storage;
   cloudinary?: CloudinaryStorage;
+  /** The organization's share of the built-in storage, when it uses it or still has files in it. */
+  builtIn?: { usedBytes: number; quotaBytes: number; fileMaxBytes: number; serverFull?: boolean };
   /** Whether this server lets organizations keep files on its own disk (the operator can turn Local off). */
   localAvailable: boolean;
   /** When the S3 bucket last passed its check. */
@@ -1055,10 +1199,12 @@ export interface Template {
   avatarColor: BotAvatarColor;
   /** How careful the job needs it to be: a hired bot starts here or at the org's default, whichever is stricter. */
   securityLevel: SecurityLevel;
-  /** The plugins it works in, by id ("gmail"); hiring switches them on in its Tools. On the API, only ones the server loaded. */
+  /** The apps it works in, by plugin id ("gmail"); hiring switches them on in its Tools. */
   plugins: ID[];
-  /** DEMO: how many teams hired it. The API doesn't count, so it's left out there. */
-  installs?: number;
+  /** A good first thing to ask it: waiting in the message box when its chat opens after hiring. */
+  firstMessage: string;
+  /** It works through a local agent (ADR 0033): hiring it picks one that's ready on your computer. */
+  needsLocalAgent: boolean;
 }
 
 export interface TemplateList {
@@ -1287,4 +1433,75 @@ export interface SlashCommand {
   description: string;
   kind: "app" | "task" | "direct";
   argsHint: string;
+}
+
+/* ---------- While you were away ---------- */
+
+/** Something a run's tools really did, from their records: "Sent 3 emails". `looked`: it only read or searched. */
+export interface AwayAction {
+  text: string;
+  looked: boolean;
+  /** What it saved is in the item's `files`. */
+  savedFiles: boolean;
+}
+
+/**
+ * One finished run in the away report. "done": its tools did something (`actions`). "answered": it only
+ * replied, or only looked things up. "failed" and "skipped" (a routine that didn't start) say why in `reason`.
+ */
+export interface AwayItem {
+  id: ID;
+  outcome: "done" | "answered" | "failed" | "skipped";
+  source: "you" | "routine" | "trigger" | "bot";
+  title: string;
+  /** Missing once its bot was removed. */
+  botId?: ID;
+  /** Teammates whose part of the work is counted here. */
+  helperBotIds: ID[];
+  threadId?: ID;
+  at: ISODate;
+  actions: AwayAction[];
+  files: { id: ID; botId?: ID; path: string }[];
+  /** What it handed to teammates. */
+  tasks: { id: ID; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
+  /** What didn't happen: "1 email wasn't sent", "Nobody approved: Send an email". */
+  problems: string[];
+  reason?: string;
+  /** How many times a routine was skipped. */
+  times: number;
+  /** What the new-routine form starts with, for a job worth repeating. */
+  repeat?: { botId: ID; name: string; instructions: string };
+}
+
+/** A run waiting for a person to say whether a half-run action was done. */
+export interface AwayCheck {
+  runId: ID;
+  botId: ID;
+  threadId: ID;
+  reason: string;
+}
+
+/** What your bots did from `since` until `until`, from the records of their runs, and what waits for you. */
+export interface AwayReport {
+  since: ISODate;
+  until: ISODate;
+  firstVisit: boolean;
+  /** There were more finished runs than one report reads, so the counts are "at least". */
+  more: boolean;
+  /** True totals, also when `done` and `failed` are cut short. */
+  counts: { done: number; answered: number; failed: number };
+  done: AwayItem[];
+  failed: AwayItem[];
+  /** The approvals that waited for you; the store has them. */
+  approvalIds: ID[];
+  checks: AwayCheck[];
+  nextUp: { routineId: ID; botId: ID; name: string; at: ISODate; timezone: string }[];
+}
+
+/** The report as a daily email. `available`: this server can send email. `minute`: of the day in UTC; null while off. */
+export interface DailyEmail {
+  available: boolean;
+  minute: number | null;
+  /** Your address is confirmed (from the link we sent to it): only then does it go out. */
+  confirmed: boolean;
 }

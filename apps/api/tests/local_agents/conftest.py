@@ -63,6 +63,18 @@ class Desk:
             await db.execute(update(Bot).where(Bot.id == uuid.UUID(self.bot_id)).values(**values))
             await db.commit()
 
+    async def sales(self, model: str = BACKUP) -> str:
+        """A teammate, @sales, at Autonomous. By default it works through the API (`backup` answers for it):
+        with no model of its own it would get the desktop too."""
+        body = {"name": "Sales", "role": "Outreach", "securityLevel": "autonomous"}
+        created = await self.client.post(f"{self.org}/bots", json=body)
+        assert created.status_code == 201, created.text
+        sales_id = str(created.json()["id"])
+        async with self.db() as db:
+            await db.execute(update(Bot).where(Bot.id == uuid.UUID(sales_id)).values(model_id=model))
+            await db.commit()
+        return sales_id
+
     async def run(self, run_id: uuid.UUID) -> Run:
         async with self.db() as db:
             run = await db.get(Run, run_id)

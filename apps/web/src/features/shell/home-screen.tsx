@@ -7,13 +7,14 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { PageSkeleton } from "@/components/page-skeletons";
 import { useBots, useBotsLoading, usePendingApprovalCount } from "@/data/store";
+import { AwayReport } from "@/features/home/away-report";
 import { useOnboardingRedirect } from "@/features/onboarding/use-onboarding-redirect";
 import { HomeDashboard } from "./home-dashboard";
 import { BotdeskLockup } from "./logo";
 import { ThreadList } from "./thread-list";
 
 /**
- * "/home" — On phones this is the home screen: the list of your bots and groups. On tablets and
+ * "/home" — Opens with what your bots did while you were away. On phones this is the home screen: the list of your bots and groups. On tablets and
  * desktops the sidebar already shows that list, so home is your team at a glance: ask a bot
  * something, see what waits for you, which bots are working and what runs next.
  */
@@ -42,6 +43,7 @@ export function HomeScreen() {
           <SidebarTrigger aria-label="Menu" />
         </header>
         <div className="flex-1 overflow-y-auto px-2 py-3">
+          <AwayReport compact className="px-2 pb-4" />
           <ThreadList />
         </div>
       </div>

@@ -9,9 +9,16 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@botdesk/characters"],
   cacheComponents: true,
   partialPrefetching: true,
-  // The landing page lived at /about until it moved to /; old links still find it.
+  // The landing page lived at /about until it moved to /, and Settings had ten pages until some were
+  // joined (src/lib/settings-places.ts); old links still find them.
   async redirects() {
-    return [{ source: "/about", destination: "/", permanent: true }];
+    return [
+      { source: "/about", destination: "/", permanent: true },
+      { source: "/settings/profile", destination: "/settings/you", permanent: false },
+      { source: "/settings/appearance", destination: "/settings/you", permanent: false },
+      { source: "/settings/organization", destination: "/settings/team", permanent: false },
+      { source: "/settings/members", destination: "/settings/team", permanent: false },
+    ];
   },
   turbopack: {
     rules: {

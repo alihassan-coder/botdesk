@@ -54,7 +54,7 @@ export function EditBotDialog({ bot }: { bot: Bot }) {
 function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   const [draft, setDraft] = useState<Editable>(() => ({
     name: bot.name, role: bot.role, description: bot.description, avatarColor: bot.avatarColor, instructions: bot.instructions,
-    modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled,
+    modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled, checksEnabled: bot.checksEnabled ?? true,
     maxSteps: bot.maxSteps ?? 0, maxMinutes: bot.maxMinutes ?? 0,
     computer: bot.computer,
   }));
@@ -161,6 +161,13 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
             <FieldDescription>Remembers useful facts from chats and uses them later. Off keeps what it knows, but it stops learning and using it.</FieldDescription>
           </FieldContent>
           <Switch id="edit-bot-memory" checked={draft.memoryEnabled ?? true} onCheckedChange={(on) => update("memoryEnabled", on)} />
+        </Field>
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="edit-bot-checks">Have another AI check its work</FieldLabel>
+            <FieldDescription>Before you get an answer that took real work, a different model looks for mistakes. It can miss things, and it counts towards the budget.</FieldDescription>
+          </FieldContent>
+          <Switch id="edit-bot-checks" checked={draft.checksEnabled ?? true} onCheckedChange={(on) => update("checksEnabled", on)} />
         </Field>
       </FieldGroup>
       {error && <p role="alert" className="text-sm text-pretty text-destructive">{error}</p>}

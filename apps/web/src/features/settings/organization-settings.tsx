@@ -1,30 +1,17 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { pluralize } from "@/lib/format";
 import { finishSlug, slugWhileTyping } from "@/lib/handle";
 import { actions, useBots, useOrg, useUsers } from "@/data/store";
 import { OrgAvatar } from "@/features/shell/org-avatar";
-import { ChatHistory } from "./chat-history";
 import { SettingsSection } from "./settings-shell";
 
-/** Settings → Organization: the org's name and address, what's in it, its chat history settings, and deleting it. */
+/** Settings → Your team, under its people: the org's name and address. */
 export function OrganizationSettings() {
   const org = useOrg();
   const users = useUsers();
@@ -75,36 +62,6 @@ export function OrganizationSettings() {
             <Button type="submit" disabled={!changed || !valid || saving} className="w-fit">{saving ? "Saving…" : "Save changes"}</Button>
           </FieldGroup>
         </form>
-      </SettingsSection>
-
-      <SettingsSection title="Chat history" description="How much of a chat bots read, and how long messages are kept.">
-        <ChatHistory />
-      </SettingsSection>
-
-      <SettingsSection title="People" description="Invite teammates and set what they can do.">
-        <Button asChild variant="outline" className="w-fit">
-          <Link href="/settings/members">Manage members</Link>
-        </Button>
-      </SettingsSection>
-
-      <SettingsSection title="Delete organization" description="Removes every bot, chat, routine, connection and key. This can't be undone.">
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button variant="destructive" className="w-fit">Delete {org.name}</Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete {org.name}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Every bot stops, and every chat, routine, connection and key is deleted for {pluralize(users.length, "person", "people")}. This can&apos;t be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep it</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={() => toast("Deleting an organization arrives with the API. Nothing was deleted.")}>Delete</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
       </SettingsSection>
     </div>
   );

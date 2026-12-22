@@ -6,12 +6,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.jobs.queue import JobEnv
 from src.jobs.tasks import expire_local_turns
-from src.models import LocalTurn
+from src.models import Approval, LocalTurn, Task
 from src.services import run_service
 from tests.local_agents.conftest import BACKUP, Desk
 
@@ -120,3 +120,103 @@ async def test_a_turn_that_ends_before_its_run_has_paused_still_resumes_it(
 
     assert (await desk.run(run_id)).status == "succeeded"
     assert (await desk.messages(thread))[-1]["parts"][-1]["text"] == "Done already."
+
+
+# The clock counts working time only (ADR 0040)
+
+
+async def _working_since(desk: Desk, run_id: uuid.UUID, ago: timedelta) -> None:
+    """Its desktop took the turn that long ago and still calls in."""
+    now = datetime.now(UTC)
+    async with desk.db() as db:
+        taken = {"started_at": now - ago, "created_at": now - ago, "last_event_at": now}
+        await db.execute(update(LocalTurn).where(LocalTurn.run_id == run_id).values(**taken))
+        await db.commit()
+
+
+async def _ask(desk: Desk, turn_id: str, request_id: str = "r1") -> str:
+    question = {"requestId": request_id, "tool": "Bash", "kind": "execute", "title": "Run a command", "input": {}}
+    asked = (await desk.post(turn_id, "permissions", question)).json()
+    assert asked["decision"] == "pending"
+    return str(asked["approvalId"])
+
+
+async def test_a_turn_that_works_for_over_an_hour_is_ended(desk: Desk) -> None:
+    run_id = await desk.send(await desk.dm(), "Fix the failing test")
+    await desk.take_turn()
+
+    await _working_since(desk, run_id, timedelta(minutes=61))
+    await _cron(desk, later=timedelta())
+    assert (await desk.turn(run_id)).state == "working"  # the app stops it at 60 minutes, and says so
+
+    await _working_since(desk, run_id, timedelta(minutes=63))
+    await _cron(desk, later=timedelta())
+    failed = await desk.run(run_id)
+    assert (failed.status, failed.error) == ("failed", "Claude Code on Ali's PC ran past its 60 minutes limit.")
+
+
+async def test_waiting_for_a_persons_answer_doesnt_use_up_the_turns_time(desk: Desk) -> None:
+    """Ali answers after lunch: the work is still there, and his yes counts."""
+    run_id = await desk.send(await desk.dm(), "Fix the failing test")
+    turn = await desk.take_turn()
+    approval_id = await _ask(desk, turn["id"])
+    now = datetime.now(UTC)
+    await _working_since(desk, run_id, timedelta(hours=3))
+    async with desk.db() as db:
+        await db.execute(update(Approval).values(created_at=now - timedelta(hours=2, minutes=50)))
+        await db.commit()
+
+    await _cron(desk, later=timedelta())
+    assert (await desk.turn(run_id)).state == "working"
+
+    decided = await desk.client.post(f"{desk.org}/approvals/{approval_id}/decide", json={"decision": "approve"})
+    assert decided.status_code == 200, decided.text
+    await _cron(desk, later=timedelta())  # ten minutes of work and two hours fifty of waiting
+    assert (await desk.turn(run_id)).state == "working"
+
+    async with desk.db() as db:  # had he answered an hour ago, the agent would have worked for longer than it may
+        await db.execute(update(Approval).values(decided_at=now - timedelta(hours=1)))
+        await db.commit()
+    await _cron(desk, later=timedelta())
+    assert (await desk.turn(run_id)).state == "failed"
+
+
+async def test_a_question_of_a_local_agent_stays_open_as_long_as_any_bots(desk: Desk) -> None:
+    await desk.send(await desk.dm(), "Fix the failing test")
+    await _ask(desk, (await desk.take_turn())["id"])
+
+    async with desk.db() as db:
+        [approval] = await db.scalars(select(Approval))
+    lasts = approval.expires_at - approval.created_at
+    hours = desk.app.state.runs.settings.approval_expiry_hours
+    assert abs(lasts - timedelta(hours=hours)) < timedelta(minutes=1)
+
+
+async def test_waits_that_overlap_count_once_and_a_teammates_work_stops_the_clock(desk: Desk) -> None:
+    await desk.sales()
+    run_id = await desk.send(await desk.dm(), "Prepare the launch")
+    turn = await desk.take_turn()
+    await _ask(desk, turn["id"], "r1")
+    await _ask(desk, turn["id"], "r2")
+    handoff = {"callId": "c1", "name": "team__handoff", "arguments": {"bot": "@sales", "task": "Draft the email"}}
+    assert (await desk.post(turn["id"], "tool-calls", handoff)).status_code == 200
+    await desk.idle()
+    now = datetime.now(UTC)
+
+    async def waits(question_until: timedelta, task_until: timedelta) -> None:
+        """Both questions from two hours ago, the task from an hour and a half ago."""
+        async with desk.db() as db:
+            asked = {"created_at": now - timedelta(hours=2), "decided_at": now - question_until, "status": "denied"}
+            await db.execute(update(Approval).values(**asked))
+            handed = {"created_at": now - timedelta(minutes=90), "finished_at": now - task_until}
+            await db.execute(update(Task).values(**handed))
+            await db.commit()
+
+    await _working_since(desk, run_id, timedelta(hours=2, minutes=30))
+    await waits(timedelta(minutes=60), timedelta(minutes=30))  # worked: 30 minutes before, 30 after
+    await _cron(desk, later=timedelta())
+    assert (await desk.turn(run_id)).state == "working"
+
+    await waits(timedelta(minutes=100), timedelta(minutes=50))  # 30 before, 10 between, 50 after
+    await _cron(desk, later=timedelta())
+    assert (await desk.turn(run_id)).state == "failed"

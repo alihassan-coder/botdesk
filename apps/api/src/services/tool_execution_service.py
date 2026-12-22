@@ -12,6 +12,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import exists, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
@@ -171,6 +172,15 @@ async def finish(
     )
 
 
+async def save_confirmation(db: AsyncSession, execution_id: uuid.UUID, found: dict[str, Any]) -> None:
+    """What looking up a finished call found (`runtime.confirming`). Its status and result stay as they are."""
+    await db.execute(
+        update(ToolExecution)
+        .where(ToolExecution.id == execution_id, ToolExecution.status == "succeeded")
+        .values(confirmation=found)
+    )
+
+
 async def note_unknown_outcome(db: AsyncSession, execution_id: uuid.UUID, *, error: str) -> None:
     """The call failed after it may have done its thing: it stays `started` (never run again
     without a person), with why saved next to it."""
@@ -227,7 +237,7 @@ async def mark_run_tainted(db: AsyncSession, run_id: uuid.UUID) -> None:
 
 
 # How a finished call shows in the reply. Calls in any other state never reach a saved reply.
-_SHOWN_STATUSES = ("succeeded", "failed", "denied")
+_SHOWN_STATUSES = ("succeeded", "failed", "denied", "unknown")
 
 
 async def reply_cards(
@@ -256,6 +266,15 @@ async def reply_cards(
         if execution.status in _SHOWN_STATUSES and not _denied_by_a_person(execution, approval_status):
             cards.append(tool_call_part(execution))
     return cards
+
+
+async def of_run(db: AsyncSession, run_id: uuid.UUID) -> list[ToolExecution]:
+    """A run's tool calls in the order they were made, without the ones the graph handles itself (a handoff:
+    its card and its results are in the chat)."""
+    calls = await db.scalars(
+        select(ToolExecution).where(ToolExecution.run_id == run_id).order_by(ToolExecution.created_at, ToolExecution.id)
+    )
+    return [call for call in calls if not is_team_tool(call.tool_name)]
 
 
 async def execution_ids(db: AsyncSession, run_id: uuid.UUID) -> list[str]:
@@ -309,11 +328,36 @@ def _denied_by_a_person(execution: ToolExecution, approval_status: str | None) -
 # Tools whose saved card keeps what was run and what came back (a command and its output), so
 # the chat still shows them after a reload (ADR 0020). Their results are already cut short.
 _KEEPS_ARGS_AND_RESULT = ("computer.", "local.")  # a local agent's step shows its title and detail
+# What any other tool's line says it was about ("Searched the web for …", "Read plan.md"). Only these, cut
+# short: a message never keeps what a tool was given to write or send.
+_TELLING_ARGS = ("query", "url", "path", "title", "name")
+_TELLING_CHARS = 120
+
+
+def telling_args(args: dict[str, Any]) -> dict[str, str]:
+    """The few arguments that tell a person what a call was about. An address keeps its site and page, not
+    its query, which can carry a token."""
+    told: dict[str, str] = {}
+    for key in _TELLING_ARGS:
+        value = args.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        text = " ".join(value.split())
+        told[key] = (_page_of(text) if key == "url" else text)[:_TELLING_CHARS]
+    return told
+
+
+def _page_of(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.hostname}{parts.path}" if parts.hostname else url.split("?")[0]
+    except ValueError:
+        return url.split("?")[0]
 
 
 def tool_call_part(execution: ToolExecution) -> dict[str, Any]:
-    """A `tool-call` message part. Same fields as the `tool_finished` event the web shows live;
-    a computer tool's also keeps its arguments and its result."""
+    """A `tool-call` message part. Same fields as the `tool_finished` event the web shows live, with what
+    it was about (`telling_args`); a computer tool's keeps all its arguments, and its result."""
     part: dict[str, Any] = {
         "type": "tool-call",
         "toolExecutionId": str(execution.id),
@@ -326,6 +370,8 @@ def tool_call_part(execution: ToolExecution) -> dict[str, Any]:
         part["args"] = execution.args
         if execution.status == "succeeded" and execution.result is not None:
             part["result"] = execution.result
+    elif told := telling_args(execution.args):
+        part["args"] = told
     return part
 
 

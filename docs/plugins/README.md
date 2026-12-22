@@ -39,6 +39,7 @@ Pick what the tool *does*, not how likely it is to go wrong. The [security level
 When in doubt, pick the riskier class. Also set:
 
 - `untrusted_output=True` when the tool returns text written by someone outside (an email body, a web page). It taints the run: every later call above `write-internal` asks a person, even for Autonomous bots.
+- `gives_addresses=True` only when the results are the open web's (a web search, a page read from an address): after outside text the bot may open the addresses in them without asking ([ADR 0037](../adr/0037-opening-addresses-a-bot-was-given.md)). Never for an account's messages, records or files, whose links can act just by being opened.
 - `egress="open"` when the tool can reach any address (a "fetch this URL" tool).
 - `idempotent=True` only when running it twice does no harm. Other tools stop and ask after a crash instead of running again. Pass `ctx.idempotency_key` to services that accept one.
 - `summarize=` a function that returns the line on the approval card ("Send a message to #launch").

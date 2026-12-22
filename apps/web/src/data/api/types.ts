@@ -7,6 +7,8 @@ export interface ApiUser {
   name: string;
   email: string;
   handle: string;
+  /** Your time zone as your browser last said it (null: not yet). Missing for other members and on an older API. */
+  timezone?: string | null;
 }
 
 /** An organization, with the signed-in user's role in it. */
@@ -24,6 +26,8 @@ export interface ApiOrg {
   historySummaries?: boolean;
   /** null = keep messages forever. */
   historyRetentionDays?: ApiRetentionDays | null;
+  /** null (or left out by an older API) = BotDesk picks. */
+  defaultModelId?: string | null;
 }
 
 export type ApiRetentionDays = 30 | 90 | 180 | 365;
@@ -72,8 +76,11 @@ export interface ApiTemplate {
   instructions: string;
   avatarColor: ApiBot["avatarColor"];
   securityLevel: ApiSecurityLevel;
-  /** Plugin ids this server loaded that the template works in. */
+  /** The apps it works in, by plugin id. */
   plugins: string[];
+  /** An older API sends neither of these. */
+  firstMessage?: string;
+  needsLocalAgent?: boolean;
 }
 
 export interface ApiBot {
@@ -94,6 +101,7 @@ export interface ApiBot {
   securityLevel: ApiSecurityLevel;
   monthlyBudgetUsd: number;
   memoryEnabled: boolean;
+  checksEnabled?: boolean;
   /** ADR 0020. Left out by an older API: "browser". */
   computer?: "browser" | "cloud";
   status: "idle" | "working" | "waiting-approval" | "sleeping" | "error";
@@ -103,7 +111,7 @@ export interface ApiBot {
 /** What you send to hire or edit a bot; the API fills in id, handle, status and createdAt. */
 export type ApiBotInput = Pick<
   ApiBot,
-  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "computer" | "maxSteps" | "maxMinutes"
+  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "checksEnabled" | "computer" | "maxSteps" | "maxMinutes"
 >;
 
 /* ---------- Usage and budgets ---------- */
@@ -152,6 +160,8 @@ export interface ApiModelProvider {
   status: "ok" | "invalid" | null;
   lastVerifiedAt: string | null;
   baseUrl: string | null;
+  /** "platform.openai.com/api-keys"; null for custom servers. Left out by an older API. */
+  keysPage?: string | null;
 }
 
 /**
@@ -178,11 +188,15 @@ export interface ApiModel {
   name: string;
   contextWindow: number | null;
   pricing: { inputPerMtok: number; outputPerMtok: number } | null;
+  /** null = nobody says. Left out by an older API. */
+  vision?: boolean | null;
 }
 
 export interface ApiModelList {
   models: ApiModel[];
   errors: { provider: string; message: string }[];
+  /** What a bot without a model of its own uses today, for you; null = nothing to use yet. */
+  default?: { id: string; name: string; source: "organization" | "picked" | "your_plan" } | null;
 }
 
 /* ---------- Chats ---------- */
@@ -256,12 +270,16 @@ export interface ApiRun {
   threadId: string;
   triggerMessageId: string | null;
   replyMessageId: string | null;
+  /** The person it works for: only they may continue it or try it again. */
+  requesterId?: string | null;
   status: ApiRunStatus;
   stepsUsed: number;
   maxSteps: number;
   maxSeconds: number;
   /** Why it failed, or why it needs attention. */
   error: string | null;
+  /** Why it failed, as `run_failed`'s `code`. */
+  errorCode?: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -272,6 +290,8 @@ export interface ApiRun {
 /** A chat's runs, and its newest event id: follow the stream after it and nothing is missed. */
 export interface ApiThreadRuns {
   runs: ApiRun[];
+  /** Its newest runs that failed or were stopped before they answered. An API from before Try again sends none. */
+  unanswered?: ApiRun[];
   /** The chat's newest event when the runs were read. */
   lastEventId: number;
   /** Just before the unfinished runs' first events: following from here replays them. */
@@ -311,6 +331,78 @@ export interface ApiApproval {
   alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
+  /** What the person who denied it said was wrong. */
+  note?: string | null;
+  /** Yours to see (ADR 0041), so events, which everyone in the chat gets, leave these two out. */
+  record?: ApiApprovalRecord | null;
+  promotion?: ApiPromotion | null;
+}
+
+type ApiPerson = { id: string; name: string };
+
+export interface ApiApprovalRecord {
+  approvedInARow: number;
+  approvedByYou: boolean;
+  last: { status: ApiApprovalStatus; note: string | null; decidedBy: ApiPerson | null; decidedAt: string } | null;
+}
+
+/** A bot asking to do one kind of action by itself, or losing that. */
+export interface ApiPromotion {
+  id: string;
+  botId: string;
+  status: "offered" | "accepted" | "not-yet" | "never" | "withdrawn" | "lost" | "setback";
+  tool: string;
+  title: string;
+  commandPrefix: string | null;
+  accountLabel: string | null;
+  approvals: number;
+  approvedByYou: boolean;
+  asksAgainAfter: number;
+  stillAsksWhenTainted: boolean;
+  reason: "denied" | "edited" | "undone" | "found-wrong" | "asked" | null;
+  detail: string | null;
+  settledBy: ApiPerson | null;
+  settledAt: string | null;
+  createdAt: string;
+  canAnswer: boolean;
+}
+
+export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
+
+export interface ApiActionKind {
+  key: string;
+  state: "by-itself" | "asks-again" | "on-its-way" | "always-asks";
+  tool: string;
+  title: string;
+  commandPrefix: string | null;
+  accountLabel: string | null;
+  since: string | null;
+  ruleId: string | null;
+  savedBy: ApiPerson | null;
+  canRemove: boolean;
+  stillAsksWhenTainted: boolean;
+  approvedInARow: number;
+  approvalsNeeded: number;
+  days: number;
+  daysNeeded: number;
+  why: ApiAlwaysAsks | null;
+  counts: ApiDecisionCounts;
+  promotion: ApiPromotion | null;
+}
+
+type ApiDecisionCounts = { approved: number; edited: number; denied: number; expired: number };
+
+/** A bot's record as an employee (`GET /orgs/{id}/bots/{botId}/trust`, ADR 0041). */
+export interface ApiBotTrust {
+  level: ApiBot["securityLevel"];
+  question: ApiPromotion | null;
+  kinds: ApiActionKind[];
+  limits: ApiAlwaysAsks[];
+  counts: ApiDecisionCounts;
+  latest: {
+    approvalId: string; threadId: string; title: string; summary: string; status: ApiApprovalStatus;
+    note: string | null; decidedBy: ApiPerson | null; decidedAt: string | null;
+  }[];
 }
 
 export type ApiDecision = {
@@ -318,20 +410,9 @@ export type ApiDecision = {
   editedArgs?: Record<string, unknown>;
   /** Approve and always allow: for a command tool, the words its commands start with. */
   remember?: { commandPrefix?: string };
+  /** With a denial: what was wrong. */
+  note?: string;
 };
-
-/** One of a bot's approval rules, "Always allow" (`GET /orgs/{id}/bots/{botId}/approval-rules`). */
-export interface ApiApprovalRule {
-  id: string;
-  botId: string;
-  tool: string;
-  title: string;
-  commandPrefix: string | null;
-  connectionId: string | null;
-  accountLabel: string | null;
-  createdBy: { id: string; name: string } | null;
-  createdAt: string;
-}
 
 /**
  * One live update from `GET /threads/{id}/events` (the SSE `data:` line).
@@ -344,11 +425,14 @@ export type ApiRunEvent = {
   createdAt: string;
 } & (
   | { kind: "message_saved"; data: { message: ApiMessage } }
-  | { kind: "run_started"; data: { botId: string } }
+  | { kind: "run_started"; data: { botId: string; requesterId?: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
-  | { kind: "run_finished"; data: { status: "succeeded" | "cancelled" } }
-  /** `code` "budget": the bot or the org reached its monthly budget; "limit": the run used its steps or its time. */
-  | { kind: "run_failed"; data: { status: "failed"; error: string; code?: "budget" | "limit" } }
+  /** The answer is written and being checked (ADR 0041); "fixing": the bot writes it again, and its next words replace it. */
+  | { kind: "reply_check"; data: { messageId: string; botId: string; state: "checking" | "fixing" } }
+  /** `code` "limit": the run used its steps or its time and answered with what it had (its reply holds a `limit-stop` part). */
+  | { kind: "run_finished"; data: { status: "succeeded" | "cancelled"; code?: "limit" } }
+  /** `code`: why, when the web offers a way on (see `ReplyErrorCode`). */
+  | { kind: "run_failed"; data: { status: "failed"; error: string; code?: string } }
   | { kind: "tool_started"; data: { toolExecutionId: string; tool: string; risk: ApiRiskClass; args: Record<string, unknown> } }
   | {
       kind: "tool_finished";
@@ -371,12 +455,14 @@ export type ApiRunEvent = {
   | { kind: "message_read"; data: { messageId: string } }
   /** A local turn was made, taken by the desktop, got a status, or ended (ADR 0033). */
   | { kind: "local_turn_updated"; data: { runId: string; botId: string; turn: ApiLocalTurn } }
+  /** What the bot does by itself changed, or it asks (ADR 0041). Only where to look: who sees a question depends on who asks. */
+  | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
 );
 
 export const RUN_EVENT_KINDS = [
   "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
   "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
-  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated",
+  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated", "trust_updated",
 ] as const satisfies readonly ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */
@@ -391,8 +477,10 @@ export interface ApiS3Storage {
 
 /** GET/PUT /orgs/{id}/storage. */
 export interface ApiStorage {
-  provider: "local" | "s3" | "cloudinary";
+  provider: "local" | "database" | "s3" | "cloudinary";
   s3: ApiS3Storage | null;
+  /** An API from before the built-in storage sends none. */
+  builtIn?: { usedBytes: number; quotaBytes: number; fileMaxBytes: number; serverFull?: boolean } | null;
   /** An API from before Cloudinary sends none. */
   cloudinary?: { cloudName: string; apiKeyHint: string } | null;
   localAvailable: boolean;
@@ -402,6 +490,7 @@ export interface ApiStorage {
 /** What PUT /storage takes. `secretAccessKey` left out keeps the saved one (storage that is already S3). */
 export type ApiStorageInput =
   | { provider: "local" }
+  | { provider: "database" }
   | { provider: "s3"; s3: { endpoint?: string; region: string; bucket: string; prefix?: string; accessKeyId: string; secretAccessKey?: string } }
   | { provider: "cloudinary"; cloudinary: { cloudName: string; apiKey: string; apiSecret?: string } };
 
@@ -769,4 +858,49 @@ export interface ApiLocalTurn {
   model: string;
   detail: string | null;
   startedAt?: string | null;
+}
+
+/* ---------- While you were away ---------- */
+
+export interface ApiAwayItem {
+  id: string;
+  outcome: "done" | "answered" | "failed" | "skipped";
+  source: "you" | "routine" | "trigger" | "bot";
+  title: string;
+  botId: string | null;
+  helperBotIds: string[];
+  threadId: string | null;
+  at: string;
+  actions: { text: string; count: number; looked: boolean; savedFiles: boolean }[];
+  files: { id: string; botId: string | null; path: string }[];
+  tasks: { id: string; botId: string | null; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
+  /** What didn't happen: "1 email wasn't sent". */
+  problems: string[];
+  reason: string | null;
+  times: number;
+  repeat: { botId: string; name: string; instructions: string } | null;
+}
+
+/** `GET /orgs/{id}/away`: what your bots did since you were last here, from their records. */
+export interface ApiAwayReport {
+  since: string;
+  /** Sent back with `POST …/away/seen`: anything after it is in the next report. */
+  until: string;
+  firstVisit: boolean;
+  more: boolean;
+  counts: { done: number; answered: number; needsYou: number; failed: number };
+  done: ApiAwayItem[];
+  failed: ApiAwayItem[];
+  approvals: ApiApproval[];
+  checks: { runId: string; botId: string; threadId: string; reason: string }[];
+  nextUp: { routineId: string; botId: string; name: string; at: string; timezone: string }[];
+  dailyEmail: ApiDailyEmail;
+}
+
+export interface ApiDailyEmail {
+  available: boolean;
+  /** Minute of the day in UTC; null while it's off. */
+  minute: number | null;
+  /** You opened the link we sent to your address; until then nothing goes out. */
+  confirmed: boolean;
 }

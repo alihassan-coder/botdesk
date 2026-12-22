@@ -51,7 +51,8 @@ function Ownership() {
   return <p className="text-xs text-pretty text-muted-foreground">Tool names and logos belong to their owners and only show which tools you have.</p>;
 }
 
-function ThisComputer({ bridge }: { bridge: LocalAgentsBridge }) {
+/** This computer in the desktop app: linking it, its folder and its tools. First-time setup shows it too. */
+export function ThisComputer({ bridge }: { bridge: LocalAgentsBridge }) {
   if (!bridge.available) {
     return (
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border p-4">

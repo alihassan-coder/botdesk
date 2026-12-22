@@ -105,7 +105,10 @@ async def test_a_bad_key_is_refused_with_the_providers_reason_but_not_the_key(
     response = await client.put(f"{org}/providers/openai", json={"apiKey": wrong})
     assert response.status_code == 400
     detail = response.json()["detail"]
-    assert detail.startswith("That key didn't work: 401: Incorrect API key provided")
+    assert detail == (
+        "That key didn't work: OpenAI doesn't accept it. Copy the whole key again from "
+        "platform.openai.com/api-keys, or make a new one there."
+    )
     assert wrong not in detail
     providers_list = (await client.get(f"{org}/providers")).json()
     assert next(p for p in providers_list if p["id"] == "openai")["connected"] is False
@@ -115,7 +118,9 @@ async def test_an_unreachable_provider_is_a_clear_400(client: httpx.AsyncClient)
     org = await _org(client)  # no answer for api.groq.com: the connection is refused
     response = await client.put(f"{org}/providers/groq", json={"apiKey": GROQ_KEY})
     assert response.status_code == 400
-    assert response.json()["detail"] == "That key didn't work: we couldn't reach it (ConnectError)"
+    assert response.json()["detail"] == (
+        "That key didn't work: we couldn't reach it (ConnectError). Try again in a minute."
+    )
 
 
 async def test_only_owners_and_admins_change_keys_but_everyone_sees_providers_and_models(
@@ -187,7 +192,7 @@ async def test_removing_a_key_disconnects_the_provider(client: httpx.AsyncClient
     await _connect_openai(client, providers, org)
     assert (await client.delete(f"{org}/providers/openai")).status_code == 204
     assert (await client.delete(f"{org}/providers/openai")).status_code == 404
-    assert (await client.get(f"{org}/models")).json() == {"models": [], "errors": []}
+    assert (await client.get(f"{org}/models")).json() == {"models": [], "errors": [], "default": None}
     assert (await client.put(f"{org}/providers/nope", json={"apiKey": "x"})).status_code == 404
 
 
@@ -286,8 +291,8 @@ async def test_a_bots_model_must_belong_to_a_connected_provider(
     assert edited.status_code == 200
 
 
-async def test_a_server_key_in_the_environment_counts_as_connected(providers: FakeProviders) -> None:
-    settings = TEST_SETTINGS.model_copy(update={"groq_api_key": SecretStr(GROQ_KEY)})
+async def test_a_key_the_server_lends_counts_as_connected(providers: FakeProviders) -> None:
+    settings = TEST_SETTINGS.model_copy(update={"groq_api_key": SecretStr(GROQ_KEY), "lend_server_keys": True})
     async with api_client(settings, providers) as (_, client):
         org = await _org(client)
         groq = next(p for p in (await client.get(f"{org}/providers")).json() if p["id"] == "groq")

@@ -133,7 +133,7 @@ async def test_an_address_in_mail_asks_unless_a_person_wrote_it_or_the_web_gave_
     """Opening a link from someone's mail can confirm, approve or sign in."""
     confirm = "https://app.example.com/confirm/8841"
     web.net.mail = f"Please confirm: {confirm}"
-    inbox = ("net__inbox", {})
+    inbox: tuple[str, dict[str, Any]] = ("net__inbox", {})
     run = await web.send("Check my mail", inbox, read(confirm))
     assert (run.status, web.net.opened) == ("waiting_approval", [])
     await web.client.post(f"{web.org}/runs/{run.id}/stop")

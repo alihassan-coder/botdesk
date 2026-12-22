@@ -150,7 +150,7 @@ def _shorten_to(entry: dict[str, Any], room: int) -> dict[str, Any]:
         if len(_dumps(short)) <= room:
             return short
     # Still too long: how it ended stays, then as much of what was asked and what came back as fits.
-    kept = {key: short[key] for key in ("tool", "ended", "outside") if key in short}
+    kept: dict[str, Any] = {key: short[key] for key in ("tool", "ended", "outside") if key in short}
     spare = max(room - len(_dumps(kept)) - 24, 0)  # 24: the names of the fields below
     asked = _take(short.get("asked", {}), spare // 3)
     if asked:

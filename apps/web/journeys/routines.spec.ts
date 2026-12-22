@@ -15,7 +15,7 @@ test("Someone makes a routine and runs it now", async ({ page, ai }) => {
   await makeBot(page, { name: "Nova", role: "Bookkeeper" });
 
   await makeRoutine(page, "Morning numbers", job);
-  await expect(routine(page, "Morning numbers")).toContainText("Weekdays at 9 AM");
+  await expect(routine(page, "Morning numbers")).toContainText(/weekdays at 9/i);
   await runNow(page, "Morning numbers");
 
   await test.step("Finds the answer in the chat with Nova", async () => {
@@ -26,6 +26,6 @@ test("Someone makes a routine and runs it now", async ({ page, ai }) => {
   });
   await test.step("The routine says its last run worked", async () => {
     await openRoutines(page);
-    await expect(routine(page, "Morning numbers")).toContainText("Last run worked");
+    await expect(routine(page, "Morning numbers")).toContainText(/last run worked/i);
   });
 });

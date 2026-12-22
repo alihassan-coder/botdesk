@@ -129,6 +129,18 @@ describe("a chat's live updates", () => {
     const saved = event({ kind: "message_saved", runId: null, data: { message: mine } });
     expect(play(saved, saved).messages.map((m) => m.id)).toEqual(["m5"]);
   });
+
+  it("your message is never there twice: the saved one takes the place of the one being sent", () => {
+    const mine = apiMessage("m5", "Hi", { type: "user", id: "u1" }, "2026-11-12T09:00:03Z");
+    const sending: Message = { ...toMessage(mine), id: "local-1", status: undefined };
+    const saved = event({ kind: "message_saved", runId: null, data: { message: mine } });
+    const ids = (messages: Message[]) => applyRunEvent({ ...start, messages }, saved).messages.map((m) => m.id);
+    expect(ids([sending])).toEqual(["m5"]);
+    // Sent twice: only one of them is saved so far. One that failed, or says something else, stays.
+    expect(ids([sending, { ...sending, id: "local-2" }])).toEqual(["m5", "local-2"]);
+    expect(ids([{ ...sending, status: "error" }])).toEqual(["local-1", "m5"]);
+    expect(ids([{ ...sending, parts: [{ type: "text", text: "Hello" }] }])).toEqual(["local-1", "m5"]);
+  });
 });
 
 /* ---------- Tools and approvals ---------- */

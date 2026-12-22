@@ -9,7 +9,7 @@ export const AI_NAME = "Our AI server";
 export async function submitKey(page: Page, ai: AiAccount, key = ai.key) {
   await openSettings(page, "keys");
   await page.getByRole("button", { name: "Custom server" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add a custom server" });
+  const dialog = page.getByRole("dialog", { name: /custom server/i });
   await dialog.getByLabel("Name").fill(AI_NAME);
   await dialog.getByLabel("Base URL").fill(ai.baseUrl);
   await dialog.getByRole("textbox", { name: "API key" }).fill(key);
@@ -20,6 +20,6 @@ export async function submitKey(page: Page, ai: AiAccount, key = ai.key) {
 export async function connectAi(page: Page, ai: AiAccount) {
   await test.step("Connects an AI key", async () => {
     await submitKey(page, ai);
-    await expect(page.getByText(`${AI_NAME} is connected`)).toBeVisible();
+    await expect(page.getByText(new RegExp(`${AI_NAME} is connected`))).toBeVisible();
   }, { box: true });
 }

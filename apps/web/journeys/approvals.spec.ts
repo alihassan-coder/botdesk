@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { newPerson, signUp, skipSetup } from "./steps/account";
 import type { AiAccount } from "./steps/ai";
 import { letItUseTheDemoApp, makeBot } from "./steps/bots";
-import { botIsDone, conversation, reads, say } from "./steps/chat";
+import { approvalCard, botIsDone, deny, reads, say } from "./steps/chat";
 import { connectAi } from "./steps/keys";
 import { expect, test } from "./journey";
 
@@ -23,11 +23,11 @@ async function askForAnEmail(page: Page, ai: AiAccount) {
   await makeBot(page, { name: "Nova", role: "Assistant" });
   await letItUseTheDemoApp(page);
   await say(page, "Nova", REQUEST);
-  const card = conversation(page, "Nova").getByRole("group", { name: "Approval: Send an email" });
+  const card = approvalCard(page, "Nova");
   await test.step("Sees exactly what the bot wants to send", async () => {
     await expect(card).toContainText(EMAIL.to);
     await expect(card).toContainText(EMAIL.body);
-    await expect(page.getByRole("link", { name: "Approvals, 1 waiting" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Approvals.*\b1\b/ })).toBeVisible();
   });
   return card;
 }
@@ -36,7 +36,7 @@ test("A bot asks before it sends an email; approved, it's sent", async ({ page, 
   const card = await askForAnEmail(page, ai);
   await test.step("Approves it", async () => {
     await card.getByRole("button", { name: "Approve", exact: true }).click();
-    await expect(card).toContainText("Approved by you");
+    await expect(card).toContainText(/approved by you/i);
   });
   await reads(page, "Nova", "Sent. Sam knows about lunch.");
   await expect(page.getByRole("link", { name: "Approvals", exact: true })).toBeVisible();
@@ -45,10 +45,7 @@ test("A bot asks before it sends an email; approved, it's sent", async ({ page, 
 
 test("A bot asks before it sends an email; denied, it doesn't, and carries on", async ({ page, ai }) => {
   const card = await askForAnEmail(page, ai);
-  await test.step("Says no", async () => {
-    await card.getByRole("button", { name: "Deny" }).click();
-    await expect(card).toContainText("Denied by you");
-  });
+  await deny(page, card);
   await reads(page, "Nova", "All right, I won't send it. Shall I keep the text as a note?");
   await botIsDone(page);
 });

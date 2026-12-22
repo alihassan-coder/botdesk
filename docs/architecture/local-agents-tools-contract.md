@@ -104,3 +104,43 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 - **Waiting:** the app repeats a pending call with the same `callId` until it's done, the agent cancels it (`notifications/cancelled` or a dropped connection → withdraw), or the turn ends. The agent's MCP time limit is raised to the turn's `maxSeconds`.
 - **Old servers:** `404` on `/tools` means a server without this. The turn runs as before, without tools.
 - **Plans:** Claude Code's to-do tools, Codex's plan notification and ACP's `plan` update become `plan` events.
+
+## Waiting and resuming (ADR 0040; built after the parts above)
+
+### Turn states
+
+`queued → working → succeeded | failed | cancelled`, and now also `working → waiting_limit → queued` and `working → interrupted → working | queued`. Both new states are open (`OPEN_TURN_STATES`), and the run stays `waiting_desktop`.
+
+New columns on `local_turns` (same migration as `plan`, or another): `resume_at` (timestamptz, nullable), `waiting_reason` (String(20), nullable: `limit`, `offline`, `lost`), `attempts` (Integer, default 0, how often it was taken).
+
+### App → server
+
+- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`.
+- `TurnFinish` gains `limit: {"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | …} | null`, only with `status: "failed"`.
+  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence.
+  - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).
+- An app that comes back after losing contact sends `events` for its turn as before. If the turn is `interrupted`, that makes it `working` again and answers `{stop: false}`.
+
+### Server
+
+- **Finish with `limit`:** with a backup model, the backup takes the step (as any failed turn today). Otherwise the turn becomes `waiting_limit` with `resume_at` = the reset time plus one minute (or one hour from now when it isn't known, at most 8 tries). The minute's cron puts it back to `queued` when it's time: `resume_session_id` = its own session, and the prompt becomes "You stopped because your plan's limit was reached. It has reset. Look at what you already did, then carry on with the request." The reply so far and the plan stay.
+- **Nobody took it** (`local_turn_wait_seconds`, 5 minutes): with a backup, as today. Without one it stays `queued` with `waiting_reason: "offline"` until `local_turn_offline_hours` (a new setting, 24), then expires as today.
+- **Contact lost** (`local_turn_lost_seconds`): the turn becomes `interrupted` with `waiting_reason: "lost"`. The same desktop asking for its next turn gets it again, continuing its session. After `local_turn_offline_hours` it fails as today. With a backup model it goes to the backup after 5 minutes, unless it had already changed something.
+- **Never blindly:** a turn with no session that had a step other than a read, or a BotDesk tool call above `write-internal`, isn't started again. It fails with what it had done.
+- **Use another model:** `POST /orgs/{orgId}/runs/{runId}/local-turn/switch {modelId}` by the requester. With another local agent the same turn goes back to `queued` with that agent, no session, and a prompt that lists the steps already done. With an API model the run goes on with it as its backup.
+- **Views:** `LocalTurnView` gains `waitingReason` and `resumeAt`. `local_turn_updated` is sent on each change.
+- **Routines:** a slot whose routine still has an open run is skipped, and the routine shows why.
+
+### Desktop app
+
+- `powerSaveBlocker.start("prevent-app-suspension")` while at least one turn works, and stop after.
+- After sleep (`powerMonitor` `resume`): report the agents, send a heartbeat for each running turn at once, and ask for the next turn.
+
+### Web
+
+- In the chat, instead of the working line:
+  - `limit`: "Your Claude limit resets at 14:00. @writer continues then."
+  - `offline`: "Waiting for Ali's PC. @writer starts when it's back."
+  - `lost`: "Ali's PC went quiet. @writer carries on when it's back."
+  - Buttons: **Use another model** and **Stop**.
+- Times are in the reader's own time zone.

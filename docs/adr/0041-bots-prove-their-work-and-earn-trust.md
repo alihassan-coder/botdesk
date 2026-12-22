@@ -32,10 +32,11 @@ BotDesk is in a rare place to do this. It holds the record of every action and e
 
 ### 3. Earned trust: probation, then promotion
 
-- Trust is kept per bot **and kind of action** ("replying to customers", "filing receipts"), from what people really decided: approved unchanged, approved after an edit, denied, undone, or found wrong by the checker.
-- After enough approvals in a row without a change, the bot asks for a promotion, with its record: "You've approved my last 10 receipts without changing one. May I file these myself?" The person says yes, not yet, or never. Yes saves an approval rule (ADR 0026) with all its fixed limits.
+- Trust is kept per bot **and kind of action** ("labelling emails", "writing drafts", "running `npm test`"), from what people really decided: approved unchanged, approved after an edit, denied, undone, or found wrong by the checker.
+- After enough approvals in a row without a change, the bot asks for a promotion, with its record: "You've approved my last 10 drafts without changing one. May I write these without asking?" The person says yes, not yet, or never. Yes saves an approval rule (ADR 0026) with all its fixed limits.
 - A denial, a correction or a failed check on that kind of action takes the promotion back at once, and says why.
-- BotDesk never promotes a bot by itself. Spending, deleting for good and credentials can never be promoted. Outside text in the run still makes sending ask.
+- BotDesk never promotes a bot by itself. Spending, deleting for good and credentials can never be promoted. Outside text in the run still makes sending ask, and so does an `open` tool after it (ADR 0026 §8). Most replies to customers are written after reading their email, so sending them is never earned; writing the draft is.
+- Only approvals that a rule could have covered count towards a promotion, so a bot never makes progress towards something it can't be given.
 
 ## Why not
 

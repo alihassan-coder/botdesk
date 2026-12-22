@@ -25,6 +25,9 @@ class ProviderOut(ApiModel):
     status: Literal["ok", "invalid"] | None = None
     last_verified_at: datetime | None = None
     base_url: str | None = None
+    # Whether bots can search the web with this provider's key alone (`web.search`, ADR 0038). When no
+    # connected provider can, they need Brave Search in Connect apps.
+    searches_web: bool = False
 
 
 class ProviderKeyIn(ApiModel):

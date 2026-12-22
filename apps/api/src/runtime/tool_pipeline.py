@@ -371,8 +371,8 @@ async def _run_tool(
 
 def _time_limit(tool: RegisteredTool, default: float) -> float:
     """An MCP call (re-check its definition, then call) gets its own limit (ADR 0012 §6); a computer
-    tool may first start the computer, then run a command for up to 5 minutes (ADR 0020); a page or a big
-    PDF on the web takes a while to fetch and read (ADR 0038)."""
+    tool may first start the computer, then run a command for up to 5 minutes (ADR 0020); a web search
+    is a model call of its own (ADR 0038)."""
     if is_mcp_plugin(tool.plugin_id):
         return MCP_CALL_TIMEOUT_SECONDS
     if tool.plugin_id == COMPUTER_PLUGIN_ID:

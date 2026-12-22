@@ -7,6 +7,7 @@ the key in for each call, decrypted only for that call.
 
 import asyncio
 import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -133,8 +134,25 @@ async def get_json(
     params: dict[str, str] | None = None,
 ) -> Any:
     """GET a provider's JSON. Any failure becomes a `ProviderError` whose message is safe to show."""
+    return await _json(http.get(url, headers=headers, params=params, timeout=LIST_TIMEOUT), api_key)
+
+
+async def post_json(
+    http: httpx.AsyncClient,
+    url: str,
+    body: dict[str, Any],
+    *,
+    api_key: str,
+    headers: dict[str, str],
+    timeout: httpx.Timeout,  # noqa: ASYNC109 - httpx's own, for each part of the request
+) -> Any:
+    """POST JSON to a provider and read its JSON answer, failing the same way as `get_json`."""
+    return await _json(http.post(url, headers=headers, json=body, timeout=timeout), api_key)
+
+
+async def _json(request: Awaitable[httpx.Response], api_key: str) -> Any:
     try:
-        response = await http.get(url, headers=headers, params=params, timeout=LIST_TIMEOUT)
+        response = await request
     except httpx.TimeoutException as error:
         raise ProviderError("it didn't answer in time") from error
     except httpx.HTTPError as error:

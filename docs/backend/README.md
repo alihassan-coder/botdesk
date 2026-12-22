@@ -463,7 +463,8 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
 {"id": "openai", "kind": "openai", "name": "OpenAI", "hint": "GPT and o-series models. …",
  "connected": true, "source": "org",          // "org" (saved here), "env" (server's key) or null
  "keyHint": "abcd", "status": "ok",           // last 4 characters; "ok" | "invalid" from the last check
- "lastVerifiedAt": "2026-11-13T10:00:00Z", "baseUrl": null}   // baseUrl: custom servers only
+ "lastVerifiedAt": "2026-11-13T10:00:00Z", "baseUrl": null,   // baseUrl: custom servers only
+ "searchesWeb": true}                         // bots can search the web with this key alone (ADR 0038)
 
 // PUT …/providers/{provider} body: {"apiKey": "…", "baseUrl": "http://…/v1", "label": "Ollama", "noKey": false}  → the provider, as above
 // POST …/providers/{provider}/test → {"ok": false, "error": "That key didn't work: 401: …", "provider": {…}}
@@ -477,6 +478,7 @@ The code: `src/model_providers/` holds one small adapter per provider behind one
 - **Model ids** are `provider:model`; a custom server's are `custom-<id>:<model>`. Only the first colon splits, so Ollama tags (`llama3.2:latest`) and OpenRouter slashes work.
 - **Which key a run uses:** its requester's own key for that provider (built-in providers only), else the org's key, else the server's environment key, else the stand-in model. The key is decrypted inside the run, right before the model is built (`runtime/chat_model.py`, `ModelResolver`).
 - **Bots:** a bot's `modelId` must name a connected provider (org key, env key, or the editor's own key), or the bot isn't saved (400 `"OpenAI isn't connected. Add a key in Settings → Models & keys first."`). The model itself isn't checked against the live list, since lists change; a model that's gone fails its run with "The provider doesn't offer this model any more…".
+- **Reasoning kept between tool calls** (`model_providers/openai_chat.py`): Gemini's thought signatures and OpenRouter's `reasoning_details` go back with the tool call they came with, through checkpoints too. Gemini 3 and later refuse the next step without them. Tested with hand-made responses, not the live API.
 - **Run errors** are rewritten into something to act on: a refused key, a model that can't use tools ("This model can't use tools. Pick another model in the bot's settings."), a missing model, a rate limit. Anything else is shown scrubbed: the exact key the failed request carried (read from the error's request headers) and anything key-shaped become `[key]`.
 - **Editing a custom server:** an empty `apiKey` keeps the saved key while the base URL stays the same. A saved key is never sent to a new address, so a changed `baseUrl` needs the key again or `"noKey": true` (400 otherwise). Two admins saving the first key for the same provider at once end with one key (the second insert hits the unique index and becomes an update), not a 500.
 - **Timeouts:** chat calls connect within 10 s and fail if the provider sends nothing for 60 s (httpx's read timeout is per chunk, so a long streamed answer is fine).
@@ -631,14 +633,16 @@ Slices 6.1-6.3 ([ADR 0011](../adr/0011-gmail-plugin.md), [plugin README](../../p
 
 ### The web (ADR 0038)
 
-A core plugin, `web` (`plugins/web.py`, `services/web_tools.py`), on for every bot (migration `c4e8b1d7f36a` gave it to existing ones) and switched off in the bot's Tools like any app. It needs no browser and no key.
+A core plugin, `web` (`plugins/web.py`, `services/web_tools.py`), on for every bot (migration `c4e8b1d7f36a` gave it to existing ones) and switched off in the bot's Tools like any app. It needs no browser, and no key beyond the AI provider's.
 
 - **`web.read`** (`read`, `open`, untrusted) fetches a public page, PDF or text file and returns `{title, url, date?, text, next_start?, note?}`: the main text as Markdown (trafilatura) with every link whole, then the links the text left out, about 9,000 characters at a time. `services/web_page.py` does the work: GET only, no cookies or sign-in, every hop through `GuardedTransport` (never `ALLOW_PRIVATE_MODEL_URLS`), at most 5 redirects, 3 MB (a longer page is read up to there) or 20 MB for a PDF. A page that needs JavaScript or a sign-in says so, and names `browser.open` only when the bot has a browser.
-- Tests: `tests/tools/test_web_read.py` (`runs.web.transport` is the app's `outbound` network).
+- **`web.search`** (`read`, `fixed`, untrusted) returns `{query, answer?, results: [{title, url, summary?, age?}], searched_with, note}`. It asks the organization's Brave Search connection first, then the search built into the provider of the bot's model, of its backup model, then of any other key the organization added (never for a bot on a custom server); the next one answers when one fails. `model_providers/web_search.py` has one entry per provider (Anthropic, OpenAI, OpenRouter through Exa) with its cheapest model that can search, its price per search, and how to ask and read the answer; Gemini and Groq have none (the ADR says why). Each search is a usage row (kind `model`) with its tokens and price, and stops at the bot's budget. With `web` on, `brave-search.search` isn't offered as well.
+- `GET …/providers` says `searchesWeb` per provider: when no connected one can, bots need Brave Search.
+- Tests: `tests/tools/test_web_read.py`, `tests/tools/test_web_search.py` (`runs.web.transport` is the app's `outbound` network; provider answers are hand-made in `tests/support/web_search_fake.py`). Never tried against a live provider.
 
 ### Brave Search
 
-`plugins/brave-search` lets bots search the web (`brave-search.search`, `read`, untrusted results) with the organization's own Brave Search API key, connected in Connect apps like any API-key app (`X-Subscription-Token`, only to `api.search.brave.com`). Add `brave-search` to `PLUGINS` to load it. Searching without a key isn't offered: search sites challenge automated browsers, and bots never try to get past a challenge.
+`plugins/brave-search` lets bots search the web (`brave-search.search`, `read`, untrusted results) with the organization's own Brave Search API key, connected in Connect apps like any API-key app (`X-Subscription-Token`, only to `api.search.brave.com`). Add `brave-search` to `PLUGINS` to load it. Bots use it through `web.search` (above); without Web they get its own tool. Bots never try to search through a browser: search sites challenge automated ones, and bots never try to get past a challenge.
 
 ### Bindings (a bot's Tools)
 

@@ -213,7 +213,7 @@ async def _session_to_continue(
     /new, or long after, the agent starts a fresh session."""
     row = (
         await db.execute(
-            select(LocalTurn.agent_session_id, Run.trigger_message_id, LocalTurn.has_read)
+            select(LocalTurn.agent_session_id, Run.trigger_message_id)
             .join(Run, Run.id == LocalTurn.run_id)
             .where(
                 LocalTurn.thread_id == run.thread_id,
@@ -233,7 +233,28 @@ async def _session_to_continue(
     trigger = str(row.trigger_message_id)
     if trigger not in {line.message_id for line in history[:-1]}:
         return None, None, False
-    return row.agent_session_id, trigger, row.has_read
+    return row.agent_session_id, trigger, await _any_turn_has_read(db, run, desktop_id, agent)
+
+
+async def _any_turn_has_read(db: AsyncSession, run: Run, desktop_id: uuid.UUID, agent: str) -> bool:
+    """Whether any of this chat's turns with this bot, agent and desktop read something on the computer: what a
+    stopped or failed one read is still in the session. One that was cut off counts as having read: its last
+    steps may never have reached us."""
+    found = await db.scalar(
+        select(LocalTurn.id)
+        .where(
+            LocalTurn.thread_id == run.thread_id,
+            LocalTurn.bot_id == run.bot_id,
+            LocalTurn.agent == agent,
+            LocalTurn.desktop_id == desktop_id,
+            or_(
+                LocalTurn.has_read.is_(True),
+                and_(LocalTurn.started_at.is_not(None), LocalTurn.state.in_(("failed", "cancelled"))),
+            ),
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 @dataclass(frozen=True)

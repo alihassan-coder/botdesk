@@ -6,7 +6,7 @@ import { MemberRow } from "./member-row";
 import { PendingInvitations } from "./pending-invitations";
 import { SettingsSection } from "./settings-shell";
 
-/** Settings → Members: who's in the org, what they can do, and invites still waiting. */
+/** Settings → Your team, first: who's in the org, what they can do, and invites still waiting. */
 export function MembersSettings() {
   const users = useUsers();
   const invitations = useInvitations();

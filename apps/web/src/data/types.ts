@@ -57,7 +57,7 @@ export interface Org {
   historyRetentionDays: HistoryRetentionDays | null;
 }
 
-/** How long an organization keeps chat messages, in days (Settings → Organization's Chat history). */
+/** How long an organization keeps chat messages, in days (Settings → Memory & history). */
 export type HistoryRetentionDays = 30 | 90 | 180 | 365;
 
 /** An organization you belong to, with your role in it: what the org switcher lists. */

@@ -22,7 +22,11 @@ Users of every agent product name plan limits and skipped jobs as their biggest 
 - People see one calm line that says why it waits and until when, with **Use another model** and **Stop**.
 - While a turn is working, the desktop app keeps the computer from going to sleep by itself (Electron's `powerSaveBlocker`).
 
-**Nothing is ever repeated blindly.** A turn goes on only by continuing the agent's own session, which holds what it already did. Without a session to continue, it starts again only if it had done nothing but read. Otherwise it stops and says what it had done.
+- **Only working time counts** towards a turn's hour. Waiting for an approval, a teammate, a plan or a sleeping computer stops the clock. An approval of a local turn lasts as long as any other bot's. When one waits longer than a few minutes, the app ends the agent's process and continues the session once a person has decided.
+- **New messages really wait.** While a bot's local turn in a chat is open, no other run of that bot starts there. When the turn ends, one run answers everything written since.
+- **It doesn't eat someone's plan.** After it has continued twice because of a limit, it asks before it takes a third window: "This has used your Claude limit 3 times. Carry on when it resets?"
+
+**Nothing is ever repeated blindly.** A turn goes on only by continuing the agent's own session, which holds what it already did. Without a session to continue, it starts again only if it had done nothing but read. Otherwise it stops and says what it had done. BotDesk's own record of the tool calls goes into the resumed prompt, with those whose answer never reached the agent marked "done" or "unknown", because the agent's session doesn't have them.
 
 ## Why not
 

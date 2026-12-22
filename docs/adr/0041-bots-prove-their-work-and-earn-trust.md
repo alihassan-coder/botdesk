@@ -19,20 +19,23 @@ BotDesk is in a rare place to do this. It holds the record of every action and e
 ### 1. Proof: BotDesk checks the world, not the bot's words
 
 - A tool can say how to confirm that its action really happened (`ToolSpec.confirm`): after sending an email, read it back from Sent; after saving a file, open it. BotDesk runs it. No model is involved.
-- For answers built on sources, BotDesk checks that each link in the answer was really opened in this run, and that a quoted passage or number is really on that page.
+- For answers built on sources, BotDesk checks that each link in the answer was really opened in this run, and that a quoted passage or number is really on **that** page. What the bot wrote or saved itself is never proof.
 - The reply carries a **receipt**: what was done, how it was confirmed, what couldn't be confirmed. "Not confirmed" is shown as plainly as "confirmed".
 
 ### 2. A second opinion: another company's AI checks the work
 
 - Before work counts as finished, a **checker** reads the request, the answer and the record of what was done, and looks for what's wrong or missing. It can't act, only read.
-- The checker comes from a different company than the AI that did the work, when the organization or the person has one. Otherwise it's a different model of the same company, and the receipt says so.
+- The checker is a different model of the same company until an owner or admin says otherwise, and the receipt says so. A rival company's model finds more, but it also gets to read the work, which can hold people's email and files. So BotDesk asks once, naming the company: "Let GPT (OpenAI) check your bots' work? It will read the request, the answer and what was done." No yes, no sending.
 - If it finds a real problem, the bot gets it back once, fixes it, and is checked again. The person sees the result, with "Fixed after a check by GPT-6.1: the total was wrong" in the receipt. A disagreement that stays is shown, not hidden.
-- The same check runs on an action before a person is asked to approve it. The card says what was checked, so the person decides with a second opinion.
+- Before a person approves an action, the checker compares **the exact action with what the person asked**, never with the pages or emails the bot read: those could tell it what to say. It only ever warns. When it finds nothing, the card says nothing, because "nothing wrong" would push people towards Yes. The card's buttons stay the same.
+- Work done by a local agent isn't sent back by itself: that would be a second turn on someone's plan. The receipt shows the finding with "Ask @writer to fix it".
 - Only when it's worth it: work that acted outside BotDesk, made a file, used several sources or ran while nobody was watching. Small talk is never checked. It can be turned off per bot.
 
 ### 3. Earned trust: probation, then promotion
 
 - Trust is kept per bot **and kind of action** ("labelling emails", "writing drafts", "running `npm test`"), from what people really decided: approved unchanged, approved after an edit, denied, undone, or found wrong by the checker.
+- Only tools that say so can be earned (`ToolSpec.earnable`, off by default): the action must be narrow, visible and easy to put right, like a label or a draft. Clicking and typing on websites never can: five harmless clicks say nothing about "Place order".
+- A denial counts wherever it was given, also when a local agent asked through BotDesk's tools.
 - After enough approvals in a row without a change, the bot asks for a promotion, with its record: "You've approved my last 10 drafts without changing one. May I write these without asking?" The person says yes, not yet, or never. Yes saves an approval rule (ADR 0026) with all its fixed limits.
 - A denial, a correction or a failed check on that kind of action takes the promotion back at once, and says why.
 - BotDesk never promotes a bot by itself. Spending, deleting for good and credentials can never be promoted. Outside text in the run still makes sending ask, and so does an `open` tool after it (ADR 0026 §8). Most replies to customers are written after reading their email, so sending them is never earned; writing the draft is.
@@ -47,7 +50,7 @@ BotDesk is in a rare place to do this. It holds the record of every action and e
 
 ## Consequences
 
-- A checked run costs one or two more model calls. They're recorded as their own line in usage.
+- A checked run costs at most 5 more model calls: the check, one more after a fix, and 3 second opinions. They're recorded as their own line in usage.
 - Tools that can't be confirmed say so. Plugin makers have a reason to add `confirm`.
 - A clean check isn't a guarantee, and the receipt never claims it is.
 - New terms for the glossary: **Receipt**, **Checker**, **Promotion**.

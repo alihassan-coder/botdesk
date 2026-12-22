@@ -19,10 +19,14 @@ export interface BatchCallbacks {
   onGone(): void;
   /** 401: the link is gone. */
   onUnauthorized(): void;
+  /** 422 to a plan: a server from before plans. From here on, a plan is sent as its current step's status line. */
+  onPlansRefused(): void;
 }
 
 const MAX_TEXT = 20_000;
 const MAX_BATCH = 200;
+const MAX_PLAN_STEPS = 30;
+const MAX_PLAN_TEXT = 200;
 /** While the server can't be reached, events wait here; past this, status lines and then old steps go. */
 const MAX_QUEUED = 2_000;
 
@@ -41,7 +45,18 @@ export function sanitizeEvent(event: TurnEvent): TurnEvent[] {
       const step: TurnEvent = { type: "step", id: cut(event.id || "step", 120), title: cut(event.title.trim() || "Tool", 200), kind, status: event.status };
       return [event.detail ? { ...step, detail: cut(event.detail, 2_000) } : step];
     }
+    case "plan": {
+      const steps = event.steps.map((step) => ({ text: cut(step.text.trim(), MAX_PLAN_TEXT), status: step.status })).filter((step) => step.text);
+      return [{ type: "plan", steps: steps.slice(0, MAX_PLAN_STEPS) }];
+    }
   }
+}
+
+/** A plan for a server that doesn't take plans: the step it's on, as a status line. */
+function planAsStatus(event: TurnEvent): TurnEvent[] {
+  if (event.type !== "plan") return [event];
+  const current = event.steps.find((step) => step.status === "in_progress") ?? event.steps.find((step) => step.status === "pending");
+  return current ? [{ type: "status", text: current.text }] : [];
 }
 
 export class EventBatch {
@@ -59,13 +74,17 @@ export class EventBatch {
     private readonly send: (events: TurnEvent[]) => Promise<{ stop: boolean }>,
     private readonly timing: BatchTiming,
     private readonly callbacks: BatchCallbacks,
+    /** Whether the server takes `plan` events. */
+    private takesPlans = true,
   ) {
     this.armHeartbeat();
   }
 
   push(event: TurnEvent): void {
     if (this.closed) return;
-    for (const piece of sanitizeEvent(event)) {
+    for (const piece of this.takesPlans ? sanitizeEvent(event) : sanitizeEvent(event).flatMap(planAsStatus)) {
+      // Each plan is the whole plan: one that hasn't gone out yet is out of date.
+      if (piece.type === "plan") this.pending = this.pending.filter((waiting) => waiting.type !== "plan");
       const last = this.pending.at(-1);
       if (piece.type === "text" && last?.type === "text" && last.text.length + piece.text.length <= MAX_TEXT) {
         this.pending[this.pending.length - 1] = { type: "text", text: last.text + piece.text };
@@ -120,6 +139,12 @@ export class EventBatch {
         if (error instanceof DesktopApiError && error.status === 401) {
           this.pending = [];
           return this.callbacks.onUnauthorized();
+        }
+        if (error instanceof DesktopApiError && error.status === 422 && batch.some((event) => event.type === "plan")) {
+          this.takesPlans = false;
+          this.callbacks.onPlansRefused();
+          this.pending = [...batch, ...this.pending].flatMap(planAsStatus);
+          continue;
         }
         // Not reachable now: put the events back in front, and try again a little later.
         this.pending = [...batch, ...this.pending];

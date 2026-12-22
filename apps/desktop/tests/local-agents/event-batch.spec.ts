@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { EventBatch } from "../../src/local-agents/event-batch";
-import type { TurnEvent } from "../../src/local-agents/types";
+import { DesktopApiError } from "../../src/local-agents/server-api";
+import type { PlanStep, TurnEvent } from "../../src/local-agents/types";
 
 /** A server whose answers wait until the test lets them go. */
 function slowServer() {
@@ -18,7 +19,7 @@ function slowServer() {
   };
 }
 
-const callbacks = { onStop: () => undefined, onGone: () => undefined, onUnauthorized: () => undefined };
+const callbacks = { onStop: () => undefined, onGone: () => undefined, onUnauthorized: () => undefined, onPlansRefused: () => undefined };
 
 test("text that arrives while a batch is on its way reaches the server exactly once", async () => {
   const server = slowServer();
@@ -78,6 +79,46 @@ test("events that couldn't be sent are tried again, in order, without losing new
   batch.push({ type: "text", text: "two" });
   await batch.close();
   expect(sent.flat().map((event) => (event.type === "text" ? event.text : "")).join("")).toBe("one two");
+});
+
+const step = (text: string, status: PlanStep["status"]): PlanStep => ({ text, status });
+
+test("only the newest plan goes out, cut to what the API takes", async () => {
+  const sent: TurnEvent[] = [];
+  const batch = new EventBatch(async (events) => (sent.push(...events), { stop: false }), { batchMs: 60_000, heartbeatMs: 60_000 }, callbacks);
+  batch.push({ type: "plan", steps: [step("Old", "pending")] });
+  batch.push({ type: "text", text: "Hi" });
+  batch.push({ type: "plan", steps: [step("x".repeat(300), "in_progress"), step("  ", "pending"), ...Array.from({ length: 40 }, (_, i) => step(`Step ${i}`, "pending"))] });
+  await batch.close();
+  expect(sent.map((event) => event.type)).toEqual(["text", "plan"]);
+  const plan = sent[1] as Extract<TurnEvent, { type: "plan" }>;
+  expect(plan.steps).toHaveLength(30);
+  expect(plan.steps[0].text.length).toBeLessThanOrEqual(200);
+  expect(plan.steps[1].text).toBe("Step 0");
+});
+
+test("a server from before plans gets the other events again, and the current step as a status line from then on", async () => {
+  const accepted: TurnEvent[][] = [];
+  let calls = 0;
+  let refused = 0;
+  const batch = new EventBatch(
+    async (events) => {
+      calls++;
+      if (events.some((event) => event.type === "plan")) throw new DesktopApiError(422, "Unknown event type");
+      accepted.push(structuredClone(events));
+      return { stop: false };
+    },
+    { batchMs: 60_000, heartbeatMs: 60_000 },
+    { ...callbacks, onPlansRefused: () => refused++ },
+  );
+  batch.push({ type: "text", text: "Looking." });
+  batch.push({ type: "plan", steps: [step("Read the test", "in_progress"), step("Fix the bug", "pending")] });
+  await batch.flush();
+  batch.push({ type: "plan", steps: [step("Read the test", "completed"), step("Fix the bug", "in_progress")] });
+  await batch.close();
+  expect(accepted).toEqual([[{ type: "text", text: "Looking." }, { type: "status", text: "Read the test" }], [{ type: "status", text: "Fix the bug" }]]);
+  expect(calls).toBe(3); // only the first plan was tried
+  expect(refused).toBe(1);
 });
 
 test("closing leaves no timer behind", async () => {

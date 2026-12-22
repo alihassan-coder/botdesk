@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createClaudeCodeAdapter } from "../../src/local-agents/agents/claude-code";
-import { fakeEnv, fakeIO, localTurn, QUICK, recorder, tempFolder } from "./helpers";
+import { botTools, fakeEnv, fakeIO, localTurn, QUICK, recorder, tempFolder } from "./helpers";
 
 const claude = { claude: { path: "/fake/bin/claude", fixture: "fake-claude.js" } };
 const adapter = createClaudeCodeAdapter({ timeouts: QUICK });
@@ -64,7 +64,7 @@ test.describe("a Claude Code turn", () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file });
     const io = fakeIO();
     const turn = localTurn({ model: "sonnet", maxSeconds: 600 });
-    const result = await adapter.runTurn({ turn, folder: folder.dir, env }, io.io);
+    const result = await adapter.runTurn({ turn, folder: folder.dir, version: "2.1.347", env }, io.io);
 
     expect(result).toEqual({ status: "succeeded", reply: "Hello world", sessionId: "sess-1", usage: { inputTokens: 12, outputTokens: 5 } });
     expect(io.text()).toBe("Hello world");
@@ -83,11 +83,14 @@ test.describe("a Claude Code turn", () => {
     expect(seen.mcpConfig.mcpServers.botdesk.type).toBe("http");
     expect(seen.mcpConfig.mcpServers.botdesk.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/[A-Za-z0-9_-]{20,}$/);
     expect(seen.mcpToolTimeout).toBe("600000");
+    // Without tools, only the permission tool is there.
+    expect(Object.keys(seen.mcpConfig.mcpServers)).toEqual(["botdesk"]);
+    expect(seen.args).not.toContain("--allowedTools");
   });
 
   test("default model leaves --model out; read-only runs in plan mode; a session continues with --resume", async () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file });
-    await adapter.runTurn({ turn: localTurn({ securityLevel: "read-only", resumeSessionId: "sess-old" }), folder: folder.dir, env }, fakeIO().io);
+    await adapter.runTurn({ turn: localTurn({ securityLevel: "read-only", resumeSessionId: "sess-old" }), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
     const { args } = record.lines()[0] as { args: string[] };
     expect(args).not.toContain("--model");
     expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "plan"]);
@@ -96,14 +99,14 @@ test.describe("a Claude Code turn", () => {
 
   test("the permission tool's timeout stays within a day, however long the turn says it is", async () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RECORD: record.file });
-    await adapter.runTurn({ turn: localTurn({ maxSeconds: 1e12 }), folder: folder.dir, env }, fakeIO().io);
+    await adapter.runTurn({ turn: localTurn({ maxSeconds: 1e12 }), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
     expect((record.lines()[0] as { mcpToolTimeout: string }).mcpToolTimeout).toBe("86400000");
   });
 
   test("a tool call asks BotDesk through the permission tool; allowed, it runs as a step", async () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "tool", FAKE_RECORD: record.file });
     const io = fakeIO(() => ({ decision: "allow" }));
-    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, env }, io.io);
+    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env }, io.io);
 
     expect(io.asks).toEqual([{ requestId: "toolu_1", tool: "Bash", kind: "execute", title: "Run a command", summary: "npm test", input: { command: "npm test", description: "Run the tests" } }]);
     expect(record.lines().find((l) => l.decision)?.decision).toEqual({ behavior: "allow", updatedInput: { command: "npm test", description: "Run the tests" } });
@@ -118,31 +121,79 @@ test.describe("a Claude Code turn", () => {
   test("denied, Claude Code gets BotDesk's message and the step fails", async () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "tool", FAKE_RECORD: record.file });
     const io = fakeIO(() => ({ decision: "deny", message: "Denied by Ali" }));
-    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, env }, io.io);
+    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env }, io.io);
     expect(record.lines().find((l) => l.decision)?.decision).toEqual({ behavior: "deny", message: "Denied by Ali" });
     expect(io.steps().at(-1)).toMatchObject({ status: "failed", detail: "Denied by Ali" });
     expect(result.status).toBe("succeeded");
   });
 
+  test("a question may wait for the whole turn: Claude Code's 5 minutes for a quiet call are off", async () => {
+    await adapter.runTurn({ turn: localTurn({ maxSeconds: 1800 }), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_RECORD: record.file }) }, fakeIO().io);
+    expect(record.lines()[0]).toMatchObject({ mcpToolTimeout: "1800000", mcpIdleTimeout: "0", mcpConfig: { mcpServers: { botdesk: { timeout: 1_800_000 } } } });
+  });
+
+  test("a continued session gets today's instructions, not the ones it started with", async () => {
+    const seen = async (version: string | null) => {
+      await adapter.runTurn({ turn: localTurn({ resumeSessionId: "sess-old" }), folder: folder.dir, version, env: fakeEnv(claude, { FAKE_RECORD: record.file }) }, fakeIO().io);
+      return (record.lines().at(-1) as { args: string[] }).args;
+    };
+    const args = await seen("2.1.347");
+    expect(args.slice(args.indexOf("--system-prompt-snapshot")).slice(0, 2)).toEqual(["--system-prompt-snapshot", "off"]);
+    // Before 2.1.257 there was no such option (it would be refused), and nothing to switch off.
+    expect(await seen("2.1.256")).not.toContain("--system-prompt-snapshot");
+    expect(await seen(null)).not.toContain("--system-prompt-snapshot");
+  });
+
+  test("the bot's tools come as a second MCP server: allowed at once, told about, and with no steps of their own", async () => {
+    const env = fakeEnv(claude, { FAKE_SCENARIO: "tools", FAKE_RECORD: record.file, FAKE_TOOL_CALLS: JSON.stringify([{ name: "gmail__send_email", arguments: { to: "sara@example.com" } }]) });
+    const { tools, calls } = botTools();
+    const io = fakeIO(undefined, tools);
+    const result = await adapter.runTurn({ turn: localTurn({ maxSeconds: 600 }), folder: folder.dir, version: "2.1.347", env }, io.io);
+
+    expect(result).toMatchObject({ status: "succeeded", reply: "Sent." });
+    expect(calls).toEqual([{ callId: expect.any(String), name: "gmail__send_email", arguments: { to: "sara@example.com" } }]);
+    expect(io.asks).toEqual([]); // BotDesk's server decides, so Claude Code's own question isn't asked
+    expect(io.steps()).toEqual([]); // the server records its own tools
+    const seen = record.lines()[0] as { args: string[]; system: string; mcpConfig: { mcpServers: Record<string, { url: string; alwaysLoad?: boolean; timeout: number }> } };
+    expect(seen.args.slice(seen.args.indexOf("--allowedTools")).slice(0, 2)).toEqual(["--allowedTools", "mcp__botdesk_tools"]);
+    expect(seen.system).toBe("You fix bugs.\n\nYou also have BotDesk's tools.");
+    const { botdesk, botdesk_tools } = seen.mcpConfig.mcpServers;
+    expect(botdesk_tools).toMatchObject({ alwaysLoad: true, timeout: 600_000 });
+    expect(botdesk_tools.url).not.toBe(botdesk.url);
+    for (const { url } of [botdesk, botdesk_tools]) expect(seen.args.join(" ")).not.toContain(url.split("/mcp/")[1]);
+    expect((record.lines().find((l) => l.botTools)?.botTools as { name: string }[]).map((tool) => tool.name)).toEqual(["gmail__send_email", "calendar__list_events", "botdesk_wait"]);
+  });
+
+  test("its to-do list is the bot's plan, whole each time; a sub-agent's list isn't", async () => {
+    const io = fakeIO();
+    await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "todos", FAKE_RECORD: record.file }) }, io.io);
+    expect(io.events).toEqual([
+      { type: "plan", steps: [{ text: "Read the failing test", status: "in_progress" }, { text: "Fix the bug", status: "pending" }] },
+      { type: "plan", steps: [{ text: "Read the failing test", status: "completed" }, { text: "Fix the bug", status: "in_progress" }] },
+    ]);
+    // Newer models only have the to-do list when it's asked for.
+    expect(record.lines()[0]).toMatchObject({ todoTools: "1", tasks: "0" });
+  });
+
   test("an error result fails the turn with Claude Code's words", async () => {
-    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, env: fakeEnv(claude, { FAKE_SCENARIO: "fail" }) }, fakeIO().io);
+    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "fail" }) }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", error: "Claude Code: Something broke", sessionId: "sess-1" });
   });
 
   test("a crash with no result fails with the last line it wrote", async () => {
-    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, env: fakeEnv(claude, { FAKE_SCENARIO: "crash" }) }, fakeIO().io);
+    const result = await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "crash" }) }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", error: "Claude Code: Error: the model is unavailable" });
   });
 
   test("a session that's gone is flagged, so the runner can start a fresh one", async () => {
     const env = fakeEnv(claude, { FAKE_SCENARIO: "text", FAKE_RESUME: "missing" });
-    const result = await adapter.runTurn({ turn: localTurn({ resumeSessionId: "sess-gone" }), folder: folder.dir, env }, fakeIO().io);
+    const result = await adapter.runTurn({ turn: localTurn({ resumeSessionId: "sess-gone" }), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
     expect(result).toMatchObject({ status: "failed", resumeFailed: true });
   });
 
   test("stopping the turn ends Claude Code at once", async () => {
     const io = fakeIO();
-    const running = adapter.runTurn({ turn: localTurn(), folder: folder.dir, env: fakeEnv(claude, { FAKE_SCENARIO: "hang" }) }, io.io);
+    const running = adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "hang" }) }, io.io);
     await expect.poll(() => io.text()).toBe("Working");
     const started = Date.now();
     io.abort();

@@ -1,20 +1,24 @@
 /*
  * Claude Code, driven as `claude -p` with stream-json output (ADR 0033 §6). Its permission prompts
- * go to a local MCP tool (permission-mcp.ts), which asks BotDesk's server. The prompt goes in on
- * stdin and the bot's instructions in a temp file: neither is ever on the command line.
+ * go to a local MCP tool (permission-mcp.ts), which asks BotDesk's server, and the bot's own tools are
+ * a second MCP server beside it (bot-tools.ts). The prompt goes in on stdin, and the bot's instructions
+ * and the MCP servers' secret addresses in temp files: none is ever on the command line.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TOOLS_SERVER, toolsEndpoint, withToolInstructions } from "../bot-tools";
 import { clampTurnSeconds } from "../checks";
+import { startMcpServer, type McpEndpoint } from "../mcp-server";
+import { PERMISSION_SERVER, PERMISSION_TOOL, permissionEndpoint, type PermissionResult } from "../permission-mcp";
 import { readLines } from "../process/lines";
-import { startPermissionServer, type PermissionResult } from "../permission-mcp";
-import type { AgentModel, StepKind, TurnEvent, Usage } from "../types";
+import type { AgentModel, PlanStep, StepKind, TurnEvent, Usage } from "../types";
 import {
   agentResult,
   asString,
   cut,
   DETECT_TIMEOUTS,
   errorMessage,
+  isAtLeast,
   isRecord,
   lastLine,
   parseJsonObject,
@@ -141,14 +145,29 @@ export function describeClaudeTool(name: string, input: Record<string, unknown>)
   }
 }
 
+/** Claude Code's to-do list, sent whole each time. */
+const TODO_TOOL = "TodoWrite";
+
+function readTodos(input: unknown): PlanStep[] {
+  if (!isRecord(input) || !Array.isArray(input.todos)) return [];
+  return input.todos.flatMap((todo): PlanStep[] => {
+    const text = isRecord(todo) ? asString(todo.content) : undefined;
+    if (!isRecord(todo) || !text) return [];
+    return [{ text, status: todo.status === "completed" || todo.status === "in_progress" ? todo.status : "pending" }];
+  });
+}
+
 /* ---------- A turn ---------- */
 
-async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<TurnResult> {
+/** From here on, a resumed session keeps its first system prompt unless `--system-prompt-snapshot off` says no. */
+const PROMPT_SNAPSHOT_SINCE = [2, 1, 257];
+
+async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): Promise<TurnResult> {
   const exe = await env.findExecutable(PROGRAMS);
   if (!exe) return { status: "failed", reply: "", error: "Claude Code isn't installed on this computer any more." };
   return withTempFolder(env.tmpDir, async (temp) => {
     let asked = 0;
-    const permissions = await startPermissionServer(async (request, withdrawn): Promise<PermissionResult> => {
+    const permission = permissionEndpoint(async (request, withdrawn): Promise<PermissionResult> => {
       const tool = describeClaudeTool(request.tool_name, request.input);
       const decision = await io.askPermission({
         requestId: request.tool_use_id ?? `permission-${++asked}`,
@@ -160,25 +179,38 @@ async function runTurn({ turn, folder, env }: TurnInput, io: TurnIO): Promise<Tu
       }, withdrawn);
       return decision.decision === "allow" ? { behavior: "allow", updatedInput: request.input } : { behavior: "deny", message: decision.message ?? "Denied in BotDesk." };
     });
+    const mcp = await startMcpServer<string>({ [PERMISSION_SERVER]: permission, ...(io.tools ? { [TOOLS_SERVER]: toolsEndpoint(io.tools) } : {}) } satisfies Record<string, McpEndpoint>);
     try {
       const mcpConfig = join(temp, "mcp.json");
-      await writeFile(mcpConfig, JSON.stringify({ mcpServers: { botdesk: { type: "http", url: permissions.url } } }), "utf8");
+      // `timeout` covers a whole call and how long it may stay quiet: a person may take a while to answer.
+      const server = (name: string) => ({ type: "http", url: mcp.urls[name], timeout: clampTurnSeconds(turn.maxSeconds) * 1000 });
+      const mcpServers = {
+        [PERMISSION_SERVER]: server(PERMISSION_SERVER),
+        // alwaysLoad: the bot's tools are in front of the model, not behind a tool search. The server sends about 40 at most.
+        ...(io.tools ? { [TOOLS_SERVER]: { ...server(TOOLS_SERVER), alwaysLoad: true } } : {}),
+      };
+      await writeFile(mcpConfig, JSON.stringify({ mcpServers }), "utf8");
       const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
       if (turn.model !== "default") args.push("--model", turn.model);
       args.push("--permission-mode", turn.securityLevel === "read-only" ? "plan" : "default");
-      args.push("--permission-prompt-tool", "mcp__botdesk__permission", "--mcp-config", mcpConfig, "--strict-mcp-config");
+      args.push("--permission-prompt-tool", `mcp__${PERMISSION_SERVER}__${PERMISSION_TOOL}`, "--mcp-config", mcpConfig, "--strict-mcp-config");
+      // BotDesk's own policy decides the bot's tools, so Claude Code doesn't ask about them a second time.
+      if (io.tools) args.push("--allowedTools", `mcp__${TOOLS_SERVER}`);
       // No user, project or local settings files: their allow rules and hooks would act without asking BotDesk,
       // and the agent could write one into its own folder for its next turn. Sign-in isn't a setting: it still works.
       args.push("--setting-sources", "");
-      if (turn.instructions.trim()) {
+      const instructionsText = withToolInstructions(turn.instructions, io.tools);
+      if (instructionsText) {
         const instructions = join(temp, "instructions.md");
-        await writeFile(instructions, turn.instructions, "utf8");
+        await writeFile(instructions, instructionsText, "utf8");
         args.push("--append-system-prompt-file", instructions);
+        // They carry today's date and what the bot remembers, so a continued session needs the new ones.
+        if (isAtLeast(version, PROMPT_SNAPSHOT_SINCE)) args.push("--system-prompt-snapshot", "off");
       }
       if (turn.resumeSessionId) args.push("--resume", turn.resumeSessionId);
       return await runClaude(env, exe, args, folder, turn, io);
     } finally {
-      await permissions.close();
+      await mcp.close();
     }
   });
 }
@@ -188,8 +220,16 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
     command: exe,
     args,
     cwd: folder,
-    // A person may take a while to answer an Approval: the permission tool mustn't time out first.
-    env: { ...env.env, MCP_TOOL_TIMEOUT: String(clampTurnSeconds(turn.maxSeconds) * 1000) },
+    env: {
+      ...env.env,
+      // A person may take a while to answer an Approval: neither the call nor the quiet while it waits may end it first.
+      MCP_TOOL_TIMEOUT: String(clampTurnSeconds(turn.maxSeconds) * 1000),
+      CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",
+      // The to-do list shows in the chat as the bot's plan. Newer models only get it when asked for, and as
+      // TodoWrite (the whole list each time) rather than one Task tool call per line.
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
+      CLAUDE_CODE_ENABLE_TASKS: "0",
+    },
   });
   const stream = new ClaudeStream(io);
   let stderr = "";
@@ -225,6 +265,8 @@ class ClaudeStream {
   private newMessage = false;
   private collected = "";
   private readonly steps = new Map<string, { title: string; kind: StepKind }>();
+  /** Tool calls that get no step: BotDesk's server records its own tools, and a plan shows as the plan. */
+  private readonly quiet = new Set<string>();
 
   constructor(private readonly io: TurnIO) {}
 
@@ -250,7 +292,7 @@ class ClaudeStream {
       case "stream_event":
         return this.streamEvent(message.event);
       case "assistant":
-        return this.contentBlocks(message.message, (block) => this.assistantBlock(block));
+        return this.contentBlocks(message.message, (block) => this.assistantBlock(block, typeof message.parent_tool_use_id === "string"));
       case "user":
         return this.contentBlocks(message.message, (block) => this.toolResult(block));
       case "result":
@@ -285,7 +327,7 @@ class ClaudeStream {
     for (const block of message.content) if (isRecord(block)) each(block);
   }
 
-  private assistantBlock(block: Record<string, unknown>): void {
+  private assistantBlock(block: Record<string, unknown>, fromSubagent: boolean): void {
     if (block.type === "text") {
       // With --include-partial-messages the text came as deltas already.
       if (!this.streamed) {
@@ -298,16 +340,22 @@ class ClaudeStream {
     const id = asString(block.id);
     const name = asString(block.name);
     if (!id || !name) return;
+    this.newMessage = true;
+    if (name === TODO_TOOL || name.startsWith(`mcp__${TOOLS_SERVER}__`)) {
+      this.quiet.add(id);
+      // A sub-agent's list is about its part of the work, not the bot's plan.
+      if (name === TODO_TOOL && !fromSubagent) this.emit({ type: "plan", steps: readTodos(block.input) });
+      return;
+    }
     const tool = describeClaudeTool(name, isRecord(block.input) ? block.input : {});
     this.steps.set(id, { title: tool.stepTitle, kind: tool.kind });
-    this.newMessage = true;
     this.emit({ type: "step", id: cut(id, 120), title: tool.stepTitle, kind: tool.kind, status: "running" });
   }
 
   private toolResult(block: Record<string, unknown>): void {
     if (block.type !== "tool_result") return;
     const id = asString(block.tool_use_id);
-    if (!id) return;
+    if (!id || this.quiet.has(id)) return;
     const step = this.steps.get(id) ?? { title: "Tool", kind: "other" as StepKind };
     const detail = toolResultText(block.content);
     this.emit({ type: "step", id: cut(id, 120), title: step.title, kind: step.kind, status: block.is_error === true ? "failed" : "succeeded", ...(detail ? { detail: cut(detail, 2000) } : {}) });

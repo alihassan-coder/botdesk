@@ -7,6 +7,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { JsonRpcPeer, type PeerOptions } from "../process/json-rpc";
+import type { TurnTools } from "../bot-tools";
 import { delay, runToEnd, type RunningProcess, type RunResult, type SpawnRequest } from "../process/spawn";
 import type { AgentId, AgentModel, DetectedAgent, LocalTurn, PermissionAsk, PermissionDecision, TurnEvent, TurnStatus, Usage } from "../types";
 
@@ -30,6 +31,8 @@ export interface TurnIO {
    * question withdrawn through `withdrawn` (the agent stopped waiting for it).
    */
   askPermission(ask: PermissionAsk, withdrawn?: AbortSignal): Promise<PermissionDecision>;
+  /** The bot's own tools, which run on the BotDesk server; null when it has none here. */
+  tools: TurnTools | null;
   /** Stopped by the server, unlinked, quitting or out of time. */
   signal: AbortSignal;
 }
@@ -39,6 +42,8 @@ export interface TurnInput {
   /** The bot's own folder; it exists. */
   folder: string;
   env: AgentEnv;
+  /** The agent's version from the last check; null when it isn't known. */
+  version: string | null;
 }
 
 export interface TurnResult {
@@ -140,6 +145,17 @@ function withDefault(models: AgentModel[]): AgentModel[] {
 export function parseVersion(output: string): string | null {
   const match = output.match(/\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?/);
   return match ? cut(match[0], 40) : null;
+}
+
+/** Whether a version like "2.1.347" is at least `minimum`; false when it isn't known. */
+export function isAtLeast(version: string | null, minimum: readonly number[]): boolean {
+  const parts = version?.split(/[.+-]/).map(Number) ?? [];
+  if (parts.length === 0 || !Number.isInteger(parts[0])) return false;
+  for (const [index, least] of minimum.entries()) {
+    const part = parts[index] || 0;
+    if (part !== least) return part > least;
+  }
+  return true;
 }
 
 /** Rejects after `ms` with `message`; the promise itself keeps going (callers stop its process). */

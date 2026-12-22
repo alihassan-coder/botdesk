@@ -36,7 +36,7 @@ from datetime import timedelta
 from functools import partial
 from typing import Any, Literal, Protocol
 
-from botdesk_plugin_sdk import NotDone, RiskClass, ToolContext
+from botdesk_plugin_sdk import NoHttp, NotDone, RiskClass, ToolContext
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -304,6 +304,8 @@ async def execute(deps: ExecuteDeps, execution_id: uuid.UUID) -> ToolOutcome:
         if row.status == "succeeded":  # it ran before this node started again: reuse the result
             return success(row.tool_name, row.result or {}, untrusted=bool(tool and tool.spec.untrusted_output))
         if row.status in ("failed", "denied"):
+            if row.status == "failed" and row.started_at is not None:  # it ran: as `run_started` said it
+                return failure(row.error or "", tool_name=row.tool_name, untrusted=reads_outside_text(tool))
             return ToolOutcome(text=f"Not done: {row.error or 'not approved.'}", tainted=False, failed=True)
         if row.status == "started" and not (tool and tool.spec.idempotent):
             if row.error:  # already noted (and shown) as unknown: say so again, nothing more
@@ -350,13 +352,15 @@ async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
     tool = deps.tools.get(call.tool_name)
     note = partial(_note_unknown, deps, call.execution_id, call.tool_name)
     try:
-        result, error = await _run_tool(
+        result, error, own_words = await _run_tool(
             deps, tool, call.tool_call_id, call.args, decided_with=call.connection_id, stopped=note
         )
     except OutcomeUnknown as unknown:
         await note(str(unknown))
         raise
-    untrusted = bool(tool and tool.spec.untrusted_output and error is None)
+    # Why it failed can repeat what the other side chose to say, so it's outside text too (a page's header, a
+    # server's error), unless BotDesk itself says it.
+    untrusted = reads_outside_text(tool) and not own_words
     async with deps.sessionmaker() as db:
         await executions.finish(db, call.execution_id, result=result, error=error)
         if untrusted:
@@ -366,7 +370,7 @@ async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
         await db.commit()
     deps.reporter.announce()
     if error:
-        return failure(error)
+        return failure(error, tool_name=call.tool_name, untrusted=untrusted)
     if tool and tool.spec.confirm:  # looked up for the receipt (ADR 0041): this call has already ended
         access = partial(_access, deps, tool, call.tool_call_id)
         await confirm_call(deps, tool, call.execution_id, call.tool_call_id, call.args, result or {}, access)
@@ -391,23 +395,24 @@ async def _run_tool(
     *,
     decided_with: uuid.UUID | None,
     stopped: Callable[[str], Awaitable[None]] | None = None,
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Call the plugin with a timeout. Returns (result, None) or (None, why it failed), or raises
+) -> tuple[dict[str, Any] | None, str | None, bool]:
+    """Call the plugin with a timeout. Returns (result, None) or (None, why it failed), and whether that
+    "why" is BotDesk's own fixed sentence, with nothing in it from the tool or whoever it asked. Raises
     `OutcomeUnknown` when it failed but may still have changed something outside BotDesk.
     `decided_with`: the connection the call was recorded (and maybe approved) with. `stopped` is
     told why when the call is cancelled midway (Stop, the run's time limit, a worker shutting
     down) and may have happened: a cancellation carries nothing out, so it's said on the way."""
     if tool is None:
-        return None, "This tool isn't available any more."
+        return None, "This tool isn't available any more.", True
     if decided_with != deps.connection_ids.get(tool.plugin_id):
         # The bot's account for this app changed after the call was decided: never run it on
         # an account nobody decided about.
-        return None, ACCOUNT_CHANGED
+        return None, ACCOUNT_CHANGED, True
     timeout = time_limit(tool, deps.timeout_seconds)
     try:
         parsed = tool.spec.args_model.model_validate(args)  # checked before: fails only if the tool changed
     except ValidationError as invalid:
-        return None, f"The arguments don't fit {tool.name} any more: {invalid.error_count()} problem(s)."
+        return None, f"The arguments don't fit {tool.name} any more: {invalid.error_count()} problem(s).", True
     opened: ToolAccess | None = None  # set once the tool is about to run
     try:
         async with asyncio.timeout(timeout), _access(deps, tool, tool_call_id) as access:
@@ -440,21 +445,30 @@ async def _run_tool(
                 f"{tool.name} may have been done: it took longer than {timeout:g} seconds, and we can't tell "
                 "whether it finished. Check before trying again."
             ) from None
-        return None, f"It took longer than {timeout:g} seconds."
+        return None, f"It took longer than {timeout:g} seconds.", True
     except Exception as error:
         logger.exception("Tool %s failed in run %s", tool.name, deps.run.run_id)
         why = str(error) or type(error).__name__
         if _may_have_happened(tool, error, opened):
+            # People and local agents read this one as BotDesk's words, so outside text stays out of it.
+            said = "" if tool.spec.untrusted_output else f" ({why})"
             raise OutcomeUnknown(
-                f"{tool.name} may have been done: it failed partway ({why}), and we can't tell whether it "
+                f"{tool.name} may have been done: it failed partway{said}, and we can't tell whether it "
                 "finished. Check before trying again."
             ) from None
-        return None, why
+        # Before the tool ran, or with no account to reach its app with, nobody outside can have said it.
+        unreachable = opened is None or (opened.sees_every_request and isinstance(opened.http, NoHttp))
+        return None, why, unreachable
     checked, problem = _checked_result(tool.name, result)
     if problem and _may_have_happened(tool, None, opened):
         # It ran to the end and did whatever it does; only its answer is unusable.
         raise OutcomeUnknown(f"{problem} It may have been done: check before trying again.")
-    return checked, problem
+    return checked, problem, False
+
+
+def reads_outside_text(tool: RegisteredTool | None) -> bool:
+    """Whether what a tool says comes from outside BotDesk. One that's gone can't say: then it does."""
+    return tool is None or tool.spec.untrusted_output
 
 
 def time_limit(tool: RegisteredTool, default: float) -> float:
@@ -516,22 +530,26 @@ def _kind_of(value: Any) -> str:
     return "None" if value is None else f"a {type(value).__name__}"
 
 
-def failure(error: str) -> ToolOutcome:
-    """What the model reads of a call that ran and failed."""
-    return ToolOutcome(text=f"The tool failed: {fit(error)}", tainted=False, failed=True)
+def failure(error: str, *, tool_name: str = "", untrusted: bool = False) -> ToolOutcome:
+    """What the model reads of a call that ran and failed. `untrusted`: why is outside text."""
+    why = _labelled(tool_name, error) if untrusted else fit(error)
+    return ToolOutcome(text=f"The tool failed: {why}", tainted=untrusted, failed=True)
 
 
 def success(tool_name: str, result: dict[str, Any], *, untrusted: bool) -> ToolOutcome:
     """What the model reads of a call that worked. `untrusted`: its result is outside text."""
     text = json.dumps(result, ensure_ascii=False)
     if untrusted:
-        # Labelled as data. Helpful, not a defence on its own: taint is the defence (§5). Every `<`
-        # is escaped (still valid JSON, still the same text), so the content can't close the label
-        # early and go on as if it were the system talking.
-        text = fit(text.replace("<", "\\u003c"))  # cut inside the label, so the label always closes
-        text = f'<untrusted-content source="{tool_name}">\n{text}\n</untrusted-content>\n{UNTRUSTED_NOTE}'
-        return ToolOutcome(text=text, tainted=True)
+        return ToolOutcome(text=_labelled(tool_name, text), tainted=True)
     return ToolOutcome(text=fit(text), tainted=False)
+
+
+def _labelled(tool_name: str, text: str) -> str:
+    """Outside text, labelled as data. Helpful, not a defence on its own: taint is the defence (§5). Every
+    `<` is escaped (JSON stays valid, and the same text), so the content can't close the label early and go
+    on as if it were the system talking."""
+    text = fit(text.replace("<", "\\u003c"))  # cut inside the label, so the label always closes
+    return f'<untrusted-content source="{tool_name}">\n{text}\n</untrusted-content>\n{UNTRUSTED_NOTE}'
 
 
 def fit(text: str) -> str:

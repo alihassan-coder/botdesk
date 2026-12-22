@@ -339,7 +339,8 @@ def _action_text(number: int, action: Action, *, brief: bool) -> str:
         return f"{head} [details cut]"
     lines = [head, f"   With: {_cut(_readable(action.args), ARGS_CHARS)}"]
     if action.error:
-        lines.append(f"   Error: {_cut(action.error, 500)}")
+        why = _cut(action.error, 500)
+        lines.append(f"   Error, in outside text: <<<{why}>>>" if action.outside_text else f"   Error: {why}")
     if action.result:
         said = _cut(_readable(action.result), RESULT_CHARS)
         lines.append(f"   Outside text it read: <<<{said}>>>" if action.outside_text else f"   Answer: {said}")

@@ -93,8 +93,9 @@ async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelP
         except ModelCallFailed as failed:
             if failed.no_pictures:
                 logger.info("Run %s: %s doesn't take pictures; asking again without", deps.run_id, model_id)
-                if deps.pictures is not None and can_see(model_id) is None:
-                    deps.pictures.refused_by.add((deps.org_id, model_id))
+                if deps.pictures is not None:  # one known to see refused these: only for this run
+                    whose = deps.org_id if can_see(model_id) is None else deps.run_id
+                    deps.pictures.refused_by.add((whose, model_id))
                 call, asked = replace(call, pictures_refused=True), replace(asked, pictures_refused=True)
             elif failed.too_big and not shrunk:
                 shrunk = True

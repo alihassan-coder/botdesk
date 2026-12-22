@@ -37,11 +37,11 @@ from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up, sq
 
 def test_the_price_table_knows_common_models_and_drops_date_suffixes() -> None:
     assert pricing.table_price("anthropic", "claude-sonnet-5-5") == Pricing(2.0, 10.0, 0.10, 2.50)
-    sonnet_4_5 = pricing.table_price("anthropic", "claude-sonnet-4-5-20250929")
-    assert sonnet_4_5 is not None and (sonnet_4_5.input_per_mtok, sonnet_4_5.output_per_mtok) == (3.0, 15.0)
-    assert pricing.table_price("openai", "gpt-4o-2024-08-06") == Pricing(2.50, 10.0)
-    assert pricing.table_price("gemini", "models/gemini-2.5-flash-lite") == Pricing(0.10, 0.40)
-    assert pricing.table_price("groq", "openai/gpt-oss-120b") == Pricing(0.15, 0.60, cache_read_per_mtok=0.075)
+    sonnet_4_6 = pricing.table_price("anthropic", "claude-sonnet-4-6-20260217")
+    assert sonnet_4_6 is not None and (sonnet_4_6.input_per_mtok, sonnet_4_6.output_per_mtok) == (3.0, 15.0)
+    assert pricing.table_price("openai", "gpt-4o-2024-08-06") == Pricing(2.50, 10.0, 1.25)
+    assert pricing.table_price("gemini", "models/gemini-2.5-flash-lite") == Pricing(0.10, 0.40, 0.01)
+    assert pricing.table_price("groq", "openai/gpt-oss-120b") == Pricing(0.33, 0.71, cache_read_per_mtok=0.17)
 
 
 def test_a_model_missing_from_the_table_has_an_unknown_price() -> None:
@@ -87,9 +87,9 @@ def test_cached_tokens_without_a_cache_price_cost_the_full_input_price() -> None
 
 
 def test_groq_prices_its_cached_tokens_at_half() -> None:
-    # https://console.groq.com/docs/prompt-caching: 50% off cached input on the gpt-oss models.
+    # https://console.groq.com/docs/model/openai/gpt-oss-120b: cached input at about half the price.
     gpt_oss = pricing.table_price("groq", "openai/gpt-oss-120b")
-    assert gpt_oss is not None and gpt_oss.cache_read_per_mtok == pytest.approx(0.075)
+    assert gpt_oss is not None and gpt_oss.cache_read_per_mtok == pytest.approx(0.17)
 
 
 def test_the_estimate_before_a_call_is_small_and_zero_without_a_price() -> None:

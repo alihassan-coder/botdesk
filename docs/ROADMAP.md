@@ -152,7 +152,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 
 ### Later
 - [x] Usage and budgets on the API
-- [x] Model prices (`apps/api/src/services/pricing.py`) are effective-dated, so they switch by themselves: on **2026-12-01** Gemini 4 Carbon and Argon double, and gemini-2.5-pro / 2.5-flash switch models (no price from then); on **2027-01-01** gemini-3.8-flash doubles
+- [x] Model prices (`apps/api/src/services/pricing.py`, last checked 2026-12-22) are effective-dated, so they switch by themselves: on **2027-01-01** gemini-3.8-flash and gemini-3.6-flash double
 - [x] Unread counts in the chat list (per person, marked read when you look at the chat)
 - [x] Manage a group: rename it, add and remove people and bots (its creator, owners and admins)
 - [x] Marketplace templates from the API: one catalogue (`apps/api/src/templates/catalogue.json`, Chief included), hired by the API with the template's instructions, plugins and the stricter of its level and the org's default

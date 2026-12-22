@@ -1,7 +1,7 @@
 """Anthropic, through its own API (not an OpenAI-compatible one), so Claude keeps its native features.
 
 Models: `GET https://api.anthropic.com/v1/models` with `x-api-key` and `anthropic-version`.
-Newest first; each has `display_name` and `max_input_tokens` (the context window).
+Newest first; each has `display_name`, `max_input_tokens` (the context window) and `capabilities`.
 Deprecated and retired models are left out, since they're closed to new bots.
 """
 
@@ -12,6 +12,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import SecretStr
 
 from src.model_providers.base import ModelInfo, get_json
+from src.model_providers.vision import takes_images
 
 API_URL = "https://api.anthropic.com/v1/models"
 API_VERSION = "2023-06-01"
@@ -28,10 +29,12 @@ def _model_info(raw: dict[str, Any]) -> ModelInfo | None:
     if raw.get("lifecycle", "active") != "active" or not raw.get("id"):
         return None
     context = raw.get("max_input_tokens")
+    images = (raw.get("capabilities") or {}).get("image_input") or {}
     return ModelInfo(
         model=str(raw["id"]),
         name=str(raw.get("display_name") or raw["id"]),
         context_window=context if isinstance(context, int) and context > 0 else None,
+        vision=bool(images["supported"]) if "supported" in images else takes_images("anthropic", str(raw["id"])),
     )
 
 

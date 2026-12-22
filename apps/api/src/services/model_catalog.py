@@ -61,6 +61,7 @@ def model_out(provider_id: str, info: ModelInfo) -> ModelOut:
         pricing=PricingOut(input_per_mtok=pricing.input_per_mtok, output_per_mtok=pricing.output_per_mtok)
         if pricing
         else None,
+        vision=info.vision,
     )
 
 

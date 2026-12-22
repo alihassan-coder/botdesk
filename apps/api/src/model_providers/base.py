@@ -45,6 +45,8 @@ class ModelInfo:
     name: str
     context_window: int | None = None
     pricing: Pricing | None = None
+    # Whether it reads images. None: nobody says (a custom server's model).
+    vision: bool | None = None
 
 
 class ProviderError(Exception):

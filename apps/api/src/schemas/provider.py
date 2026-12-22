@@ -58,6 +58,8 @@ class ModelOut(ApiModel):
     name: str
     context_window: int | None = None
     pricing: PricingOut | None = None
+    # Whether it reads images; null when nobody says (custom servers, local agents).
+    vision: bool | None = None
 
 
 class ProviderProblem(ApiModel):

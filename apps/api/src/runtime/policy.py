@@ -12,6 +12,7 @@ from typing import Literal
 from botdesk_plugin_sdk import RISK_CLASSES, Egress, RiskClass
 
 from src.models.bot import SecurityLevel
+from src.runtime.addresses import Source
 
 Decision = Literal["auto", "ask", "deny"]
 
@@ -63,20 +64,33 @@ def looser_than(level: SecurityLevel, ceiling: SecurityLevel) -> bool:
     return LEVELS.index(level) > LEVELS.index(ceiling)
 
 
-def effective_risk(risk: RiskClass, *, egress: Egress, tainted: bool) -> RiskClass:
+def effective_risk(risk: RiskClass, *, egress: Egress, tainted: bool, address: Source | None = None) -> RiskClass:
     """A tool that can reach any address could leak data in the URL, so once the run has read
-    outside text an `open` read is treated as sending something out."""
+    outside text an `open` read is treated as sending something out. Unless all it sends is an `address`
+    the bot was given, word for word (ADR 0037): then it's a read. Only a read: anything that does more
+    with an address still asks."""
+    if risk == "read" and address is not None:
+        return risk
     if tainted and egress == "open" and RISK_CLASSES.index(risk) < RISK_CLASSES.index("external-send"):
         return "external-send"
     return risk
 
 
-def decide(level: SecurityLevel, risk: RiskClass, *, tainted: bool, egress: Egress = "fixed") -> PolicyDecision:
+def decide(
+    level: SecurityLevel,
+    risk: RiskClass,
+    *,
+    tainted: bool,
+    egress: Egress = "fixed",
+    address: Source | None = None,
+) -> PolicyDecision:
     """Look up the table, then apply the stricter-only taint rule (every level but Full access, which
-    the organization's owner chose knowing it acts after outside text too: ADR 0030 §2)."""
-    risk = effective_risk(risk, egress=egress, tainted=tainted)
+    the organization's owner chose knowing it acts after outside text too: ADR 0030 §2). `address`: who
+    gave the addresses the call opens, when it sends nothing else (`addresses.opening`)."""
+    risk = effective_risk(risk, egress=egress, tainted=tainted, address=address)
     decision = POLICY[level][risk]
     if tainted and decision == "auto" and risk not in _TAINT_FREE and level != "full-access":
         decision = "ask"
-    trace = f"level={LEVEL_NAMES[level]} · risk={risk} · tainted={'yes' if tainted else 'no'} → {decision}"
+    said = f"level={LEVEL_NAMES[level]} · risk={risk} · tainted={'yes' if tainted else 'no'}"
+    trace = f"{said}{f' · address={address}' if address else ''} → {decision}"
     return PolicyDecision(decision=decision, risk=risk, trace=trace)

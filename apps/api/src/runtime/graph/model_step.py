@@ -18,6 +18,7 @@ from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.compaction import compact
 from src.runtime.graph.context import (
+    FROM_PERSON,
     _history_lines,
     _models_now,
     _skill_cards,
@@ -117,7 +118,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     # Messages sent with "send now" join only now, after the checks that could end the run.
     taken_before = state.get("taken_message_ids", [])
     news = await _take_new_messages(deps, already=taken_before)
-    turns = [*turns, *(message_to_dict(HumanMessage(content=text)) for text in news.values())]
+    turns = [*turns, *(message_to_dict(_from_person(text)) for text in news.values())]
     # Older tool results are cut short once a run has read a lot (compaction): the state keeps them whole.
     messages = compact([*prompt, *messages_from_dict(turns)])
     call = ModelCall(
@@ -180,6 +181,11 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "security_level": now.security_level,
         "own_security_level": now.own_security_level,
     }
+
+
+def _from_person(text: str) -> HumanMessage:
+    """Marked as a person's own words (never sent to the model): the addresses in it are given (ADR 0037)."""
+    return HumanMessage(content=text, additional_kwargs={FROM_PERSON: True})
 
 
 async def _take_new_messages(deps: RunDeps, *, already: list[str]) -> dict[uuid.UUID, str]:

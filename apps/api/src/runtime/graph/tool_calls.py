@@ -3,6 +3,7 @@ checked again, run at most once, and answered; reads the model asked for togethe
 
 import asyncio
 import uuid
+from dataclasses import replace
 from typing import Any, cast
 
 from botdesk_plugin_sdk import RiskClass
@@ -15,7 +16,7 @@ from langgraph.types import interrupt
 
 from src.plugins.team import HANDOFF_TOOL, is_team_tool
 from src.runtime import loop_guard, tool_pipeline, toolset
-from src.runtime.graph.context import _level_now, _toolset
+from src.runtime.graph.context import _level_now, _openings, _toolset
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.routing import _route_of
 from src.runtime.graph.state import CallState, RunState
@@ -35,7 +36,13 @@ async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     async with deps.sessionmaker() as db:
         level, capped = await _level_now(state, deps, db)
         prepared = tool_pipeline.prepare(
-            tools, request, level=level, tainted=tainted, connections=tools.connections, capped_by_ceiling=capped
+            tools,
+            request,
+            level=level,
+            tainted=tainted,
+            connections=tools.connections,
+            capped_by_ceiling=capped,
+            openings=_openings(state, deps) if tainted else None,
         )
         recorded = await tool_pipeline.record(
             db, deps.run_ref, prepared, tainted=tainted, approval_expiry=deps.approval_expiry
@@ -56,7 +63,7 @@ async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "approvalId": str(recorded.approval.id) if recorded.approval else None,
         "refusal": execution.error,
     }
-    return {"pending_calls": rest, "call": call}
+    return {"pending_calls": rest, "call": call, "given_opened": state.get("given_opened", 0) + prepared.given_opened}
 
 
 async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -69,6 +76,8 @@ async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     tainted = state.get("tainted", False)
     tools = await _toolset(deps)
     reads: list[tuple[dict[str, Any], tool_pipeline.PreparedCall]] = []
+    openings = _openings(state, deps) if tainted else None
+    opened = 0  # of the addresses the run was given, by the calls before this one
     async with deps.sessionmaker() as db:
         level, capped = await _level_now(state, deps, db)
         for pending in state["pending_calls"]:
@@ -76,11 +85,18 @@ async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
                 break
             request = ToolCallRequest(id=pending["id"], name=pending["name"], args=dict(pending.get("args") or {}))
             prepared = tool_pipeline.prepare(
-                tools, request, level=level, tainted=tainted, connections=tools.connections, capped_by_ceiling=capped
+                tools,
+                request,
+                level=level,
+                tainted=tainted,
+                connections=tools.connections,
+                capped_by_ceiling=capped,
+                openings=replace(openings, left=openings.left - opened) if openings else None,
             )
             if prepared.decision != "auto" or prepared.risk != "read" or prepared.tool_name == HANDOFF_TOOL:
                 break
             reads.append((pending, prepared))
+            opened += prepared.given_opened
         if len(reads) < 2:
             return {"read_together": False}
         recorded = [
@@ -113,6 +129,7 @@ async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "failures_in_a_row": failures,
         "tainted": tainted or any(not isinstance(o, BaseException) and o.tainted for o in outcomes),
         "read_together": True,
+        "given_opened": state.get("given_opened", 0) + opened,
     }
 
 

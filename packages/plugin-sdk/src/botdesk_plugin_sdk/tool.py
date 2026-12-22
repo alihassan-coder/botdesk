@@ -68,6 +68,11 @@ class ToolSpec:
     `untrusted_output` marks tools that return outside text (an email body, a web page): reading
     it "taints" the run, and risky tools ask a person from then on. `idempotent` tools may be
     run again after a crash; the rest stop and ask a person instead (ADR 0004 §2).
+
+    `gives_addresses`: its results are pages of the open web (a web search, a page read from an
+    address). A bot that has read outside text may open the web addresses it finds in them without
+    asking (ADR 0037). Leave it off for a tool that reads someone's account, files or messages: a
+    link there can confirm, approve or sign in just by being opened.
     """
 
     name: str  # "create_note". BotDesk adds the plugin id: "demo.create_note".
@@ -79,6 +84,7 @@ class ToolSpec:
     egress: Egress = "fixed"
     idempotent: bool = False
     untrusted_output: bool = False
+    gives_addresses: bool = False
     # The OAuth scopes the tool needs (from the manifest's `OAuth2Auth.scope_sets`). A connection
     # granted fewer isn't offered the tool. Empty: any connection will do.
     scopes: tuple[str, ...] = ()

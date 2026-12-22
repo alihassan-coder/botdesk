@@ -2,6 +2,11 @@
 
 from dataclasses import dataclass
 
+# Web addresses found on the open web that a run may still open without asking once it has read outside text
+# (ADR 0037). Which ones it opens, and in what order, can spell something out to whoever wrote them, so there
+# are only so many; each one after that asks a person. Addresses a person wrote in the chat don't count.
+GIVEN_ADDRESS_LIMIT = 20
+
 
 @dataclass(frozen=True)
 class RunLimits:

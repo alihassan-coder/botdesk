@@ -77,6 +77,9 @@ class RunState(TypedDict, total=False):
     reminded: bool
     # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
     failures_in_a_row: int
+    # Addresses from the open web opened without asking since the run read outside text (ADR 0037; missing in
+    # older checkpoints: 0). Kept here so a pause, a resume or Continue doesn't start the count again.
+    given_opened: int
     # The bot's [model, backup] as last read (missing in older checkpoints): when they change mid-run,
     # the next step takes them; while they don't, a backup that took over keeps the run.
     configured_models: list[str]

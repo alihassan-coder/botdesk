@@ -248,6 +248,8 @@ class ChatLine:
     author: str  # "Sara (@sara)"; empty when the account or bot is gone
     text: str
     message_id: uuid.UUID | None = None
+    # A person wrote it, in this chat: not a routine's or trigger's words, or a task from another bot.
+    from_person: bool = False
 
 
 @dataclass(frozen=True)
@@ -332,6 +334,7 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: b
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
     return ChatLine(
         message_id=line.id,
+        from_person=line.author_type == "user",
         from_this_bot=line.author_type == "bot" and line.author_id == bot_id,
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),

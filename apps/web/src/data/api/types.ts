@@ -777,7 +777,7 @@ export interface ApiLocalTurn {
   detail: string | null;
   startedAt?: string | null;
   /* Waiting and resuming (ADR 0040, local agents tools contract). Older APIs send none of these. */
-  waitingReason?: "limit" | "offline" | "lost" | null;
+  waitingReason?: string | null;
   /** The limit's reset time plus one minute; null when nobody said when it resets. */
   resumeAt?: string | null;
   /** The agent's checklist (ADR 0036). */

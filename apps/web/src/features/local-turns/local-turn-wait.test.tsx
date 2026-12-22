@@ -81,7 +81,8 @@ describe("a reply whose local turn waits", () => {
     const plan = [{ step: "Read", status: "done" }, { step: "Write", status: "pending" }];
     await openChat({ runs: [run({ localTurn: limited({ resumeAt: inMs(-20 * HOUR), plan }) })] });
     renderUI(<Chat />);
-    expect(screen.getByText(/^Your Claude limit reset .*at /)).toHaveTextContent("hasn't started again yet");
+    expect(screen.getByText(/^Your Claude limit reset .*at /)).toBeInTheDocument();
+    expect(screen.getByText(/@scout hasn't started again yet\./)).toBeInTheDocument();
     expect(screen.getByText("1 of 2 steps done and kept.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Plan" })).toBeInTheDocument();
   });
@@ -121,10 +122,11 @@ describe("a reply whose local turn waits", () => {
     expect(await screen.findByRole("menu")).toHaveTextContent("Just for this task.");
     await user.click(await screen.findByRole("menuitem", { name: /Codex/ }));
     await vi.waitFor(() => expect(api.sent.find((r) => r.key === `POST ${RUNS}/switch`)?.body).toEqual({ modelId: "desktop:codex/default" }));
-    expect(screen.getByRole("button", { name: "Use another model" })).toBeDisabled(); // until the work moves on
+    expect(screen.getByRole("button", { name: /Use another model/ })).toBeDisabled(); // until the work moves on
 
     update(turn({ state: "queued", agent: "codex", agentName: "Codex" }));
-    expect(screen.queryByRole("button", { name: "Use another model" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Use another model/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Waiting for Ali's PC" })).toBeInTheDocument();
   });
 
   it("someone else's plan: you see the wait and may stop it, but not spend their plans", async () => {

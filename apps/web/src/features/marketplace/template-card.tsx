@@ -1,60 +1,59 @@
-import { ConnectorLogo } from "@/components/connector-logo";
+import { MessageSquareQuote } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatCount } from "@/lib/format";
 import { strictestLevel } from "@/lib/security-level";
-import { useConnectors, useOrg } from "@/data/store";
+import { templateNeeds, type TemplateSurroundings } from "@/lib/template-needs";
+import { useOrg } from "@/data/store";
 import type { Template } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { securityLabel } from "@/features/bots/security-levels";
+import { TemplateReadiness } from "./template-readiness";
 
 /**
- * One ready-made bot: who it is, what it does, the apps it works in, and Hire. A template that
- * needs more care than your organization's default says the level its bot starts at. The demo
- * also shows how popular it is; the API counts no hires, so there it would be made up.
+ * One ready-made bot: who it is, what it does, something to ask it, whether it can start right now, and
+ * Hire. A template that needs more care than your organization's default says the level its bot starts at.
  */
 export function TemplateCard({
   template,
+  around,
   onHire,
-  demo,
   hiring = false,
   disabled = false,
 }: {
   template: Template;
+  /** What this member's bots have to work with; undefined while it loads. */
+  around: TemplateSurroundings | undefined;
   onHire: () => void;
-  demo: boolean;
   hiring?: boolean;
   disabled?: boolean;
 }) {
-  const connectors = useConnectors();
   const orgDefault = useOrg().defaultSecurityLevel;
   const startsAt = strictestLevel(template.securityLevel, orgDefault);
-  const apps = template.plugins.map((id) => ({ id, name: connectors.find((c) => c.id === id)?.name ?? id }));
 
   return (
-    <article className="group flex flex-col gap-4 rounded-2xl border bg-card p-5 transition-shadow hover:shadow-md">
-      <div className="flex items-start gap-3">
+    <article aria-label={template.name} className="flex flex-col gap-4 rounded-2xl border bg-card p-5">
+      <div className="flex items-center gap-3">
         <BotAvatar name={template.name} color={template.avatarColor} size="lg" />
-        {/* The category sits under the role, not beside the name, so a narrow card keeps the whole name. */}
-        <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-          <h3 className="max-w-full truncate font-semibold tracking-tight">{template.name}</h3>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-semibold tracking-tight">{template.name}</h3>
           <p className="text-sm text-muted-foreground">{template.role}</p>
-          <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{template.category}</span>
         </div>
-      </div>
-
-      <p className="flex-1 text-sm leading-relaxed">{template.description}</p>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
-        {demo && template.installs !== undefined && <span>{formatCount(template.installs)} hires</span>}
-        {apps.map((app) => (
-          <span key={app.id} className="flex items-center gap-1">
-            <ConnectorLogo connectorId={app.id} name={app.name} size="xs" decorative /> {app.name}
-          </span>
-        ))}
-        {startsAt !== orgDefault && <span>Starts at {securityLabel(startsAt)}</span>}
-        <Button size="sm" className="ml-auto" onClick={onHire} disabled={disabled} aria-label={`Hire ${template.name}`}>
+        <Button onClick={onHire} disabled={disabled} aria-label={`Hire ${template.name}`}>
           {hiring ? "Hiring…" : "Hire"}
         </Button>
+      </div>
+
+      <p className="text-sm leading-relaxed text-pretty">{template.description}</p>
+
+      {template.firstMessage && (
+        <p className="flex flex-1 gap-2 rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] leading-relaxed text-pretty text-muted-foreground">
+          <MessageSquareQuote className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span><span className="sr-only">Something to ask it: </span>{template.firstMessage}</span>
+        </p>
+      )}
+
+      <div className="flex min-h-5 flex-col gap-1">
+        {around && <TemplateReadiness template={template} needs={templateNeeds(template, around)} />}
+        {startsAt !== orgDefault && <p className="pl-5.5 text-xs text-muted-foreground">Starts at {securityLabel(startsAt)}</p>}
       </div>
     </article>
   );

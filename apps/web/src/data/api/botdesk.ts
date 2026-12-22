@@ -53,6 +53,7 @@ import {
   type ApiSkill,
   type ApiSkillDetail,
   type ApiSkillPreview,
+  type ApiRun,
   type ApiRunEvent,
   type ApiSecurityLevel,
   type ApiSentMessage,
@@ -265,6 +266,8 @@ export const runApi = {
     apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/resolve`, { method: "POST", body: { outcome } }),
   /** Continue, on a run that stopped at its limit: it goes on from where it stopped. 409 if the chat moved on. */
   continue: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/continue`, { method: "POST" }),
+  /** Try again, on a run that failed or was stopped: the run that answers now (this one, or a new one). 409 if the chat moved on. */
+  retry: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}/retry`, { method: "POST" }),
   /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
   sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),
 };

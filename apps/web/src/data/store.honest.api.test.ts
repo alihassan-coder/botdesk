@@ -36,7 +36,6 @@ describe("the default security level for new bots, on the API", () => {
   it("the marketplace is the API's catalogue, not the demo's", async () => {
     await signInOnApi();
     expect(state().templates).toEqual({ status: "ready", items: apiTemplates.map((t) => ({ ...t })) });
-    expect(state().templates.items.some((t) => t.installs !== undefined)).toBe(false); // no made-up hire counts
   });
 
   it("hiring a template asks the API to make the bot from its catalogue, then opens its DM", async () => {

@@ -28,10 +28,7 @@ export function ServerConnectorCard({
     <article className="flex flex-col gap-3 rounded-2xl border bg-card p-4" aria-label={c.name}>
       <div className="flex items-center gap-3">
         <ConnectorLogo connectorId={c.id} name={c.name} decorative />
-        <div className="min-w-0 flex-1">
-          <p className="font-medium">{c.name}</p>
-          <p className="text-xs text-muted-foreground">Version {c.version}</p>
-        </div>
+        <p className="min-w-0 flex-1 font-medium">{c.name}</p>
         {badge && <Badge variant={badge === "Needs reconnect" ? "destructive" : badge === "Connected" ? "default" : "secondary"}>{badge}</Badge>}
         {c.authType !== null && (
           <Button size="sm" variant={accounts.length > 0 ? "outline" : "default"} disabled={notSetUp} onClick={onConnect} aria-label={`Connect ${c.name}`}>

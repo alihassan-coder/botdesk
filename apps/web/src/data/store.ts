@@ -31,16 +31,17 @@ import { parseSlashCommand } from "@/lib/slash-commands";
 import { HOP_LIMIT, chainStoppedText, routeMessage, type BotReply, type ChatBots } from "@/lib/mention-routing";
 import { previewFromArgs } from "@/lib/args-form";
 import { strictestLevel } from "@/lib/security-level";
-import { rememberOAuthReturn } from "@/lib/connections";
+import { accountFor, rememberOAuthReturn } from "@/lib/connections";
+import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
-import { LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, skillApi, slashCommandApi, webhookApi, runApi, templateApi, threadApi, usageApi, tracingApi, voiceApi } from "./api/botdesk";
-import { ApiError, apiBaseUrl } from "./api/client";
+import { isLocalModel, LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toApprovalRule, toAwayReport, toBot, toBotBrowser, toBotFile, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
-import { applyRunEvent, continueStoppedRun, typingId, upsertApproval, withActiveRuns, withPreview, withWaitingApprovals, type ActiveRun } from "./api/run-events";
+import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, upsertApproval, withActiveRuns, withPreview, withUnansweredRuns, withWaitingApprovals } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
@@ -1203,7 +1204,11 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
         threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
-      return withRunStatus({ ...loaded, ...(active ? withActiveRuns(withCards, threadId, active.runs, active.lastEventId) : withCards) });
+      if (!active) return withRunStatus({ ...loaded, ...withCards });
+      const withRuns = withActiveRuns(withCards, threadId, active.runs, active.lastEventId);
+      // A page that isn't full is the whole chat, so any notice fits in it.
+      const since = page.length === PAGE_SIZE ? page[0].createdAt : undefined;
+      return withRunStatus({ ...loaded, ...withUnansweredRuns(withRuns, threadId, active.unanswered ?? [], since) });
     });
     shownFromCache.delete(threadId);
     cacheMessages(orgId, threadId);
@@ -1480,6 +1485,26 @@ const chatActions = {
     return { ok: true };
   },
 
+  /**
+   * Try again, on a reply that failed or was stopped: the bot answers the same message. On the API its run
+   * goes on from its last saved step (or starts over), and the message isn't sent twice. When the chat has
+   * moved on, or in the demo, the message is sent again. A message of yours that wasn't sent is sent now.
+   */
+  async tryAgain(message: Message): Promise<ActionResult> {
+    const mine = message.author.type === "user";
+    const runId = message.stoppedRunId;
+    if (mine || isDemoMode() || !runId) return askAgain(message);
+    const orgId = state.org.id;
+    try {
+      const run = await runApi.retry(orgId, runId);
+      set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...retryReply(st, message, run.id) }) : st));
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "send_instead") return askAgain(message);
+      return failure(error);
+    }
+  },
+
   /** Whether the server has no worker running, so replies can't start. False when it can't tell. API only. */
   async areBotsPaused(): Promise<boolean> {
     if (isDemoMode()) return false;
@@ -1633,6 +1658,23 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
     }));
   }
 }
+
+/** Sends the message a reply was answering once more (or your own that wasn't sent), in place of what failed. */
+function askAgain(failed: Message): ActionResult {
+  const chat = state.messages.filter((m) => m.threadId === failed.threadId);
+  const asked = failed.author.type === "user" ? failed : chat.slice(0, chat.findIndex((m) => m.id === failed.id)).findLast((m) => m.author.type === "user");
+  const text = asked?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n") ?? "";
+  const files = asked?.parts.flatMap((p) => (p.type === "file" ? [toAttachment(p)] : [])) ?? [];
+  if (!text && files.length === 0) return { ok: false, error: "The message it was answering isn't here any more. Send it again." };
+  set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== failed.id) }));
+  actions.sendMessage(failed.threadId, text, files);
+  return { ok: true };
+}
+
+/** A file in a sent message, as something to attach again (sending needs only its id and what the chat shows). */
+const toAttachment = ({ fileId, botId, path, contentType, sizeBytes }: FilePart): BotFile => ({
+  id: fileId, botId, path, folder: "", contentType, sizeBytes, available: true, createdAt: now(), updatedAt: now(), url: "",
+});
 
 /** What you send: the text (if any), then each attached file, the way the API saves it. */
 function messageParts(text: string, attachments: BotFile[]): MessagePart[] {
@@ -3770,20 +3812,33 @@ export const actions = {
    * Hire a ready-made bot from the marketplace and open its DM. On the API, the API makes it from
    * its own catalogue: the template's instructions and Tools, the instance's default model, and the
    * template's security level or the org's default, whichever is stricter. The demo does the same.
+   * So it can start at once, it gets the account you already connected for its app, or a local agent
+   * that's ready on your computer, and a good first message waits in its chat's message box.
    */
   async createBotFromTemplate(templateId: string): Promise<ActionResult & { threadId?: string }> {
     const t = state.templates.items.find((x) => x.id === templateId);
     if (!t) return { ok: false, error: "That bot isn't in the marketplace any more." };
+    const localModel = t.needsLocalAgent ? state.models.find((m) => isLocalModel(m.id))?.id : undefined;
     if (isDemoMode()) {
-      return actions.createBot({
+      const made = await actions.createBot({
         name: t.name, role: t.role, description: t.description, avatarColor: t.avatarColor, instructions: t.instructions,
-        modelId: "m_claude", securityLevel: strictestLevel(t.securityLevel, state.org.defaultSecurityLevel), computerMode: "own",
+        modelId: localModel ?? "m_claude", securityLevel: strictestLevel(t.securityLevel, state.org.defaultSecurityLevel), computerMode: "own",
         monthlyBudgetUsd: HIRED_BUDGET_USD,
       });
+      if (made.threadId) saveDraft(made.threadId, t.firstMessage);
+      return made;
     }
     const orgId = state.org.id;
     try {
-      return await openNewBot(orgId, toBot(await templateApi.hire(orgId, t.id)));
+      const bot = toBot(await templateApi.hire(orgId, t.id));
+      const opened = await openNewBot(orgId, bot);
+      if (opened.threadId) saveDraft(opened.threadId, t.firstMessage);
+      // The bot is hired either way: what couldn't be set here is asked for where it's needed.
+      await Promise.all([
+        ...t.plugins.map((pluginId) => workThroughMyAccount(bot.id, pluginId)),
+        ...(localModel ? [actions.editBot(bot.id, { modelId: localModel })] : []),
+      ]);
+      return opened;
     } catch (error) {
       return failure(error);
     }
@@ -3936,13 +3991,13 @@ export const actions = {
   },
 
   /** Connect an account with an API key. The key is sent once and never kept here. */
-  async connectApiKey(connectorId: string, owner: ConnectionOwner, accountLabel: string, apiKey: string): Promise<ActionResult> {
+  async connectApiKey(connectorId: string, owner: ConnectionOwner, accountLabel: string, apiKey: string): Promise<ActionResult & { account?: AccountConnection }> {
     if (isDemoMode()) return { ok: false, error: "Connecting with a key works once botdesk is connected to its API." };
     const orgId = state.org.id;
     try {
       const saved = toAccountConnection(await connectionApi.connectApiKey(orgId, { connectorId, ...ownerFields(owner), accountLabel, apiKey }));
       set((st) => (st.org.id !== orgId ? st : { ...st, accounts: { ...st.accounts, items: [...st.accounts.items.filter((c) => c.id !== saved.id), saved] } }));
-      return { ok: true };
+      return { ok: true, account: saved };
     } catch (error) {
       return failure(error);
     }
@@ -4078,6 +4133,17 @@ export const actions = {
     if (accounts) set((st) => ({ ...st, accounts: { status: "ready", items: accounts.map(toAccountConnection) } }));
   },
 
+  /** Every bot's Tools at once, to ask which of them may use an app. One that doesn't load is left out. */
+  async loadToolsOfBots(): Promise<void> {
+    const botIds = state.bots.map((b) => b.id);
+    if (isDemoMode()) return void (await Promise.all(botIds.map((id) => actions.loadBotTools(id))));
+    const orgId = state.org.id;
+    const loaded = await Promise.all(botIds.map((id) => connectionApi.botTools(orgId, id).catch(() => null)));
+    if (state.org.id !== orgId) return;
+    const tools = Object.fromEntries(loaded.flatMap((t, i) => (t ? [[botIds[i], { status: "ready" as const, plugins: t.plugins }]] : [])));
+    set((st) => ({ ...st, botTools: { ...st.botTools, ...tools } }));
+  },
+
   /** Turn plugins on or off for a bot, or change the account one works through. */
   async setBotTools(botId: string, changes: BotToolChange[]): Promise<ActionResult> {
     if (isDemoMode()) {
@@ -4173,6 +4239,13 @@ async function openNewBot(orgId: string, bot: Bot): Promise<ActionResult & { thr
   } catch {
     return { ok: false, error: `${bot.name} is on your team, but their chat didn't open. Reload the page to try again.` };
   }
+}
+
+/** Gives a new bot the account you already connected for one of its apps, so it can start at once. */
+async function workThroughMyAccount(botId: string, pluginId: string): Promise<void> {
+  if (state.accounts.status !== "ready") await actions.loadConnections();
+  const account = accountFor(state.accounts.items, pluginId, botId, state.currentUserId);
+  if (account) await actions.setBotTools(botId, [{ pluginId, enabled: true, connectionId: account.id }]);
 }
 
 /* ---------- Mock timers ---------- */
@@ -4791,6 +4864,8 @@ function guessedCallbackUrl(): string {
 /** Accounts connected to connectors that you may see (yours, the bots', the organization's). */
 export const useAccountConnections = () => useStore(useCallback((s: State) => s.accounts, []));
 /** A bot's Tools tab, as last loaded with `actions.loadBotTools`; undefined until then. */
+/** Every bot's Tools that are loaded, by bot id. */
+export const useAllBotTools = () => useStore(useCallback((s: State) => s.botTools, []));
 export const useBotTools = (botId: string) => useStore(useCallback((s: State) => s.botTools[botId], [botId]));
 
 /** Every approval, waiting ones first, then newest first. */

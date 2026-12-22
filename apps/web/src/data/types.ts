@@ -57,7 +57,7 @@ export interface Org {
   historyRetentionDays: HistoryRetentionDays | null;
 }
 
-/** How long an organization keeps chat messages, in days (Settings → Organization's Chat history). */
+/** How long an organization keeps chat messages, in days (Settings → Memory & history). */
 export type HistoryRetentionDays = 30 | 90 | 180 | 365;
 
 /** An organization you belong to, with your role in it: what the org switcher lists. */
@@ -179,7 +179,7 @@ export interface ApprovalPart {
 }
 
 /**
- * A tool the bot used while replying: "Used Send email · done". Shown live from the run's
+ * A tool the bot used while replying: "Searched the inbox for “invoices”". Shown live from the run's
  * events, and saved in the reply (after the call's approval card, if it asked), so a
  * reloaded chat shows the same lines.
  */
@@ -192,10 +192,11 @@ export interface ToolCallPart {
   status: "running" | "succeeded" | "failed" | "denied" | "unknown";
   error?: string;
   /**
-   * Kept for the cloud computer's tools only (`computer.*`), whose cards show them: what it was
-   * asked to do (a command) and what came back (its output, a preview's URL).
+   * What it was asked to do. A cloud computer's tool (`computer.*`) keeps all of it (a command); any other
+   * only what tells a person what it was about: `query`, `url`, `path`, `title`, `name`.
    */
   args?: Record<string, unknown>;
+  /** What came back, for the cloud computer's cards only: a command's output, a preview's URL. */
   result?: unknown;
 }
 
@@ -262,6 +263,17 @@ export type MessagePart =
   | HandoffPart
   | SlashCommandPart;
 
+/**
+ * Why a reply didn't finish, when the chat knows the right way on ("budget": raise it; "limit": carry on;
+ * "no_model": add a key…). The API's codes, plus "stopped": a person pressed Stop. A code the web
+ * doesn't know yet is left out, and the chat offers to try again.
+ */
+export const REPLY_ERROR_CODES = [
+  "budget", "limit", "stopped", "local_agent_unavailable", "no_model", "provider_key_invalid", "provider_no_credit",
+  "provider_rate_limited", "model_unavailable", "context_too_long",
+] as const;
+export type ReplyErrorCode = (typeof REPLY_ERROR_CODES)[number];
+
 export interface Message {
   id: ID;
   threadId: ID;
@@ -272,12 +284,8 @@ export interface Message {
   status?: "streaming" | "complete" | "error";
   /** Why it failed, when `status` is "error": a reply that broke off, or a message that wasn't sent. */
   error?: string;
-  /**
-   * "budget": the bot or the org reached its monthly budget, so the chat offers a way to raise it.
-   * "limit": the run used its steps or its time, so the chat offers to carry on.
-   */
-  errorCode?: "budget" | "limit";
-  /** API only: the run that stopped at its limit here, which Continue picks up where it stopped. */
+  errorCode?: ReplyErrorCode;
+  /** API only: the run that ended here without an answer. Continue and Try again pick it up. */
   stoppedRunId?: ID;
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */
@@ -1057,10 +1065,12 @@ export interface Template {
   avatarColor: BotAvatarColor;
   /** How careful the job needs it to be: a hired bot starts here or at the org's default, whichever is stricter. */
   securityLevel: SecurityLevel;
-  /** The plugins it works in, by id ("gmail"); hiring switches them on in its Tools. On the API, only ones the server loaded. */
+  /** The apps it works in, by plugin id ("gmail"); hiring switches them on in its Tools. */
   plugins: ID[];
-  /** DEMO: how many teams hired it. The API doesn't count, so it's left out there. */
-  installs?: number;
+  /** A good first thing to ask it: waiting in the message box when its chat opens after hiring. */
+  firstMessage: string;
+  /** It works through a local agent (ADR 0033): hiring it picks one that's ready on your computer. */
+  needsLocalAgent: boolean;
 }
 
 export interface TemplateList {

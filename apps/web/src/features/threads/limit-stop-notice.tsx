@@ -25,7 +25,7 @@ export function LimitStopNotice({ message }: { message: Message }) {
   const text = thread?.kind === "group" && bot ? `@${bot.handle} ${CONTINUE}` : CONTINUE;
 
   return (
-    <Alert className="max-w-[560px]">
+    <Alert role="status" className="max-w-[560px]">
       <Play />
       <AlertTitle>{bot ? `${bot.name} stopped at its limit` : "Stopped at its limit"}</AlertTitle>
       <AlertDescription>

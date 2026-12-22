@@ -72,8 +72,11 @@ export interface ApiTemplate {
   instructions: string;
   avatarColor: ApiBot["avatarColor"];
   securityLevel: ApiSecurityLevel;
-  /** Plugin ids this server loaded that the template works in. */
+  /** The apps it works in, by plugin id. */
   plugins: string[];
+  /** An older API sends neither of these. */
+  firstMessage?: string;
+  needsLocalAgent?: boolean;
 }
 
 export interface ApiBot {
@@ -262,6 +265,8 @@ export interface ApiRun {
   maxSeconds: number;
   /** Why it failed, or why it needs attention. */
   error: string | null;
+  /** Why it failed, as `run_failed`'s `code`. */
+  errorCode?: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -272,6 +277,8 @@ export interface ApiRun {
 /** A chat's runs, and its newest event id: follow the stream after it and nothing is missed. */
 export interface ApiThreadRuns {
   runs: ApiRun[];
+  /** Its newest runs that failed or were stopped before they answered. An API from before Try again sends none. */
+  unanswered?: ApiRun[];
   /** The chat's newest event when the runs were read. */
   lastEventId: number;
   /** Just before the unfinished runs' first events: following from here replays them. */
@@ -347,8 +354,8 @@ export type ApiRunEvent = {
   | { kind: "run_started"; data: { botId: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
   | { kind: "run_finished"; data: { status: "succeeded" | "cancelled" } }
-  /** `code` "budget": the bot or the org reached its monthly budget; "limit": the run used its steps or its time. */
-  | { kind: "run_failed"; data: { status: "failed"; error: string; code?: "budget" | "limit" } }
+  /** `code`: why, when the web offers a way on (see `ReplyErrorCode`). */
+  | { kind: "run_failed"; data: { status: "failed"; error: string; code?: string } }
   | { kind: "tool_started"; data: { toolExecutionId: string; tool: string; risk: ApiRiskClass; args: Record<string, unknown> } }
   | {
       kind: "tool_finished";

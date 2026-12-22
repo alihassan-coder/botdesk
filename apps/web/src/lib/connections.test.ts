@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AccountConnection } from "@/data/types";
-import { accessLabel, bindableConnections, callbackOutcome, oauthReturnPath, ownerLabel, ownerOf, returnLabel } from "./connections";
+import type { AccountConnection, Bot, BotToolPlugin, BotTools, ServerConnector } from "@/data/types";
+import { accessLabel, bindableConnections, botsForAccount, callbackOutcome, newestAccount, oauthReturnPath, ownerLabel, ownerOf, returnLabel, splitConnectors } from "./connections";
 
 const account = (patch: Partial<AccountConnection>): AccountConnection => ({
   id: "c1", connectorId: "gmail", ownerKind: "member", ownerUserId: "u1", ownerBotId: null, authType: "oauth2",
@@ -60,5 +60,44 @@ describe("connections", () => {
       account({ id: "slack", connectorId: "slack" }),
     ];
     expect(bindableConnections(accounts, "gmail", "b1", "u1").map((c) => c.id)).toEqual(["mine", "scouts", "org"]);
+  });
+});
+
+describe("what works first on Connect apps", () => {
+  const app = (id: string, patch: Partial<ServerConnector>) => ({ id, name: id, authType: "oauth2", setup: "ready", ...patch }) as ServerConnector;
+  const ids = (split: ReturnType<typeof splitConnectors>) => ({ works: split.works.map((c) => c.id), builtIn: split.builtIn.map((c) => c.id), more: split.more.map((c) => c.id) });
+
+  it("is what you can just sign in to, or that's connected already; the rest needs more", () => {
+    const apps = [
+      app("gmail", {}), app("drive", { setup: "not-configured" }), app("notes", { authType: null }),
+      app("crm", { authType: "api_key" }), app("tracker", { authType: "api_key" }), app("demo", { authType: "api_key" }),
+    ];
+    expect(ids(splitConnectors(apps, [account({ connectorId: "tracker" })]))).toEqual({ works: ["gmail", "tracker"], builtIn: ["notes"], more: ["drive", "crm", "demo"] });
+  });
+});
+
+describe("which bots may use a new account", () => {
+  const bot = (id: string) => ({ id, name: id }) as Bot;
+  const gmail = (enabled: boolean, connectionId: string | null = null): BotTools => ({ status: "ready", plugins: [{ pluginId: "gmail", enabled, connectionId } as BotToolPlugin] });
+  const suggested = (rows: ReturnType<typeof botsForAccount>) => rows.filter((r) => r.suggested).map((r) => r.bot.id);
+
+  it("suggests the bots that were waiting for one, and leaves those with another account alone", () => {
+    const rows = botsForAccount(account({}), [bot("waiting"), bot("off"), bot("busy")], { waiting: gmail(true), off: gmail(false), busy: gmail(true, "c9") });
+    expect(suggested(rows)).toEqual(["waiting"]);
+    expect(rows.find((r) => r.bot.id === "busy")?.hasOther).toBe(true);
+  });
+
+  it("suggests your only bot, and knows when a bot has the account already", () => {
+    expect(suggested(botsForAccount(account({}), [bot("b1")], {}))).toEqual(["b1"]);
+    expect(botsForAccount(account({}), [bot("b1")], { b1: gmail(true, "c1") })[0]).toMatchObject({ has: true, suggested: false });
+  });
+
+  it("offers a bot's own account to that bot only", () => {
+    expect(botsForAccount(account({ ownerKind: "bot", ownerBotId: "b2" }), [bot("b1"), bot("b2")], {}).map((r) => r.bot.id)).toEqual(["b2"]);
+  });
+
+  it("is about the newest account you may use", () => {
+    const accounts = [account({ id: "old" }), account({ id: "new", createdAt: "2026-12-01T00:00:00Z" }), account({ id: "theirs", ownerUserId: "u2", createdAt: "2026-12-05T00:00:00Z" })];
+    expect(newestAccount(accounts, "gmail", "u1")?.id).toBe("new");
   });
 });

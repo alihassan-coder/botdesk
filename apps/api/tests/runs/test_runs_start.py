@@ -73,7 +73,7 @@ async def test_a_chat_lists_its_unfinished_runs_and_where_its_stream_is(client: 
     thread = f"{org}/threads/{(await client.post(f'{org}/threads/dm', json={'botId': scout['id']})).json()['id']}"
 
     empty = (await client.get(f"{thread}/runs", params={"active": True})).json()
-    assert empty == {"runs": [], "lastEventId": 0, "replayFrom": 0}
+    assert empty == {"runs": [], "lastEventId": 0, "replayFrom": 0, "unanswered": []}
 
     run_id = (await client.post(f"{thread}/messages", json={"text": "Hi"})).json()["runIds"][0]
     active = (await client.get(f"{thread}/runs", params={"active": True})).json()

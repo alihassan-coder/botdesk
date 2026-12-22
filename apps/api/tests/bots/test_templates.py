@@ -13,7 +13,19 @@ from src.services.template_service import HIRED_BUDGET_USD
 from src.templates import TEMPLATES
 from tests.conftest import FakeProviders, api_client, sign_up
 
-FIELDS = {"id", "name", "role", "category", "description", "instructions", "avatarColor", "securityLevel", "plugins"}
+FIELDS = {
+    "id",
+    "name",
+    "role",
+    "category",
+    "description",
+    "instructions",
+    "avatarColor",
+    "securityLevel",
+    "plugins",
+    "firstMessage",
+    "needsLocalAgent",
+}
 # Gmail loaded, as on a server with Google set up.
 WITH_GMAIL = Settings(environment="test", database_url="sqlite+aiosqlite://", plugins="demo,gmail", _env_file=None)
 
@@ -39,30 +51,27 @@ async def test_signed_in_people_list_the_catalogue(client: httpx.AsyncClient) ->
     response = await client.get("/api/v1/templates")
     assert response.status_code == 200, response.text
     listed = response.json()
-    assert [t["id"] for t in listed] == [t.id for t in TEMPLATES]
+    assert [t["id"] for t in listed] == ["chief", "researcher", "coder"]  # no Gmail on this server
     assert all(set(t) == FIELDS for t in listed)
     chief = _by_id(listed, "chief")
     assert chief["name"] == "Chief" and "team.handoff" in chief["instructions"]
+    assert chief["plugins"] == []  # BotDesk's own tools aren't an app to connect
 
 
-async def test_the_list_names_only_the_plugins_this_server_loaded(
-    client: httpx.AsyncClient, gmail_server: httpx.AsyncClient
-) -> None:
-    await sign_up(client)
+async def test_a_template_is_listed_only_where_its_app_is(gmail_server: httpx.AsyncClient) -> None:
     await sign_up(gmail_server)
-    without = _by_id((await client.get("/api/v1/templates")).json(), "inbox-zero")
-    with_gmail = _by_id((await gmail_server.get("/api/v1/templates")).json(), "inbox-zero")
-    assert without["plugins"] == []
-    assert with_gmail["plugins"] == ["gmail"]
+    listed = (await gmail_server.get("/api/v1/templates")).json()
+    assert [t["id"] for t in listed] == [t.id for t in TEMPLATES]
+    assert _by_id(listed, "inbox-zero")["plugins"] == ["gmail"]
 
 
 def test_every_template_is_ready_to_hire() -> None:
-    """Each one gives a bot a real job: a name, a role, instructions, valid choices, unique ids."""
+    """A few, each with a real job: a name, a role, instructions, something good to ask first, valid choices."""
     colors, levels = set(get_args(AvatarColor)), set(get_args(SecurityLevel))
-    assert len({t.id for t in TEMPLATES}) == len(TEMPLATES) >= 7
+    assert len({t.id for t in TEMPLATES}) == len(TEMPLATES) <= 4
     for template in TEMPLATES:
         assert template.name and template.role and template.description and template.category, template.id
-        assert len(template.instructions) > 80, template.id
+        assert len(template.instructions) > 400 and len(template.first_message) > 40, template.id
         assert template.avatar_color in colors and template.security_level in levels, template.id
 
 
@@ -100,7 +109,7 @@ async def test_chief_can_hand_off_once_hired(client: httpx.AsyncClient) -> None:
 @pytest.mark.parametrize(
     ("org_default", "template_id", "starts_at"),
     [
-        ("ask-before-acting", "expense-clerk", "read-only"),  # the template is stricter
+        ("ask-before-acting", "researcher", "read-only"),  # the template is stricter
         ("read-only", "inbox-zero", "read-only"),  # the organization is stricter
         ("autonomous", "inbox-zero", "ask-before-acting"),  # never looser than the template
     ],

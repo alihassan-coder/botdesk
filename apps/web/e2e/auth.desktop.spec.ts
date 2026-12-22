@@ -4,13 +4,13 @@ import { test as signedInTest } from "./fixtures";
 /* Sign in, sign up, password reset and sign out. These start signed out (plain Playwright test). */
 
 test("the app sends you to sign in, then back to the page you wanted", async ({ page }) => {
-  await page.goto("/settings/members");
-  await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings%2Fmembers$/);
+  await page.goto("/settings/usage");
+  await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings%2Fusage$/);
 
   await page.getByLabel("Email").fill("ali@acme.dev");
   await page.getByLabel("Password", { exact: true }).fill("botdesk123");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/settings\/members$/);
+  await expect(page).toHaveURL(/\/settings\/usage$/);
 });
 
 test("a wrong password says so and keeps you on the page", async ({ page }) => {

@@ -82,19 +82,26 @@ test("connecting a custom MCP server", async ({ page }) => {
 });
 
 test.describe("Settings", () => {
-  test("opens on Profile and every section is one click away", async ({ page }) => {
+  test("opens on You, and every page is in one of four places", async ({ page }) => {
     await page.goto("/settings");
-    await expect(page).toHaveURL(/\/settings\/profile$/);
-    for (const [link, heading] of [
-      ["Organization", "Delete organization"],
-      ["Appearance", "Theme"],
-      ["Models & keys", "Models"],
-      ["Security", "What each level allows"],
-      ["Members", "Members"],
-      ["Usage & budgets", "Budgets"],
-      ["Memory", "Memory"],
+    await expect(page).toHaveURL(/\/settings\/you$/);
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    for (const [place, link, heading] of [
+      ["Your team", "People", "Organization"],
+      ["Your team", "Usage & budgets", "Budgets"],
+      ["AI", "Models & keys", "Models"],
+      ["Advanced", "Security", "What each level allows"],
+      ["Advanced", "Memory & history", "Chat history"],
     ]) {
-      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: link }).click();
+      await nav.getByRole("link", { name: new RegExp(`^${place}`) }).click();
+  test("the addresses from before still work", async ({ page }) => {
+    await page.goto("/settings/profile");
+    await expect(page).toHaveURL(/\/settings\/you$/);
+    await page.goto("/settings/organization");
+    await expect(page).toHaveURL(/\/settings\/team$/);
+  });
+
+      await nav.getByRole("list", { name: place }).getByRole("link", { name: link }).click();
       await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     }
   });
@@ -110,7 +117,7 @@ test.describe("Settings", () => {
   });
 
   test("inviting a member", async ({ page }) => {
-    await page.goto("/settings/members");
+    await page.goto("/settings/team");
     await page.getByRole("button", { name: "Invite" }).click();
     await page.getByLabel("Email").fill("zara.ahmed@acme.dev");
     await page.getByRole("button", { name: "Send invite" }).click();
@@ -118,7 +125,7 @@ test.describe("Settings", () => {
   });
 
   test("changing the accent colour repaints the app", async ({ page }) => {
-    await page.goto("/settings/appearance");
+    await page.goto("/settings/you");
     await page.getByRole("radio", { name: "Teal" }).click();
     const brand = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--brand").trim());
     expect(brand).toBe("#0f8f7a");
@@ -132,7 +139,7 @@ test.describe("Settings", () => {
       await page.waitForTimeout(50);
       await page.keyboard.up("ArrowRight");
     };
-    await page.goto("/settings/appearance");
+    await page.goto("/settings/you");
     await page.getByRole("radio", { name: "Light" }).click();
     await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
     await arrowRight();
@@ -163,7 +170,7 @@ test.describe("Settings", () => {
   });
 
   test("a custom accent colour, with readable text on it", async ({ page }) => {
-    await page.goto("/settings/appearance");
+    await page.goto("/settings/you");
     // Under load the colour can be set before the page hydrates, and React then drops it: set it
     // again until the page shows it.
     await expect(async () => {
@@ -178,10 +185,10 @@ test.describe("Settings", () => {
     expect(text).toBe("#000000"); // yellow is light, so text on it turns black
   });
 
-  test("the Settings link opens Profile, and the section links stay in view while scrolling", async ({ page }) => {
+  test("the Settings link opens You, and the section links stay in view while scrolling", async ({ page }) => {
     await page.goto("/chat/t_chief");
     await page.locator("[data-sidebar=sidebar]").getByRole("link", { name: "Settings" }).click();
-    await expect(page).toHaveURL(/\/settings\/profile$/);
+    await expect(page).toHaveURL(/\/settings\/you$/);
 
     await page.goto("/settings/security");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
@@ -190,14 +197,14 @@ test.describe("Settings", () => {
   });
 
   test("renaming the organization updates the sidebar", async ({ page }) => {
-    await page.goto("/settings/organization");
+    await page.goto("/settings/team");
     await page.getByLabel("Name").fill("Acme Inc");
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("button", { name: "Organization: Acme Inc" })).toBeVisible();
   });
 
   test("the organization address can be typed with dashes", async ({ page }) => {
-    await page.goto("/settings/organization");
+    await page.goto("/settings/team");
     const address = page.getByLabel("Address");
     await address.clear();
     await address.pressSequentially("my team-");
@@ -210,7 +217,7 @@ test("the organization menu leads to managing the org", async ({ page }) => {
   await page.goto("/chat/t_chief");
   await page.getByRole("button", { name: "Organization: Acme Labs" }).click();
   await page.getByRole("menuitem", { name: "Manage organization" }).click();
-  await expect(page).toHaveURL(/\/settings\/organization$/);
+  await expect(page).toHaveURL(/\/settings\/team$/);
 });
 
 test("the sidebar collapses to an icon rail and stays that way", async ({ page }) => {

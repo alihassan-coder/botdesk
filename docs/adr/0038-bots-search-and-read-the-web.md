@@ -20,14 +20,14 @@ The first of these that answers:
 
 1. the organization's **Brave Search** connection;
 2. the search built into the **provider of the bot's model**, then of its backup model;
-3. **another provider whose key the organization added**. Not for a bot on a custom server: that is often a private model, chosen so nothing goes to a company.
+3. **another provider whose key the organization added**, never the server's own key: nobody chose to spend that one here. Not for a bot on a custom server: that is often a private model, chosen so nothing goes to a company.
 
 A provider's search is one separate request to its cheapest model that can search, and comes back in the same shape as Brave's: `{query, answer?, results: [{title, url, summary?, age?}], searched_with, note}`.
 
 | Provider | How | Model | Per search, plus tokens |
 |---|---|---|---|
 | Anthropic | Messages API, `web_search_20250305` | `claude-haiku-5-5` | $0.01 |
-| OpenAI | Responses API, `web_search` | `gpt-6-luna` | $0.01 |
+| OpenAI | Responses API, `web_search`, from OpenAI's index only (`external_web_access: false`) | `gpt-6-luna` | $0.01 |
 | OpenRouter | web plugin, engine `exa` | `openai/gpt-6-luna` | $0.007 |
 
 **Why not switch on the provider's own tool inside the bot's own model call?** That saves a request, but:
@@ -45,10 +45,13 @@ Both are `read` and their results are outside text, so they taint the run.
 
 - `web.search` is `fixed`: the query goes to a service the organization chose, never to an address the bot picks. So a second search in a tainted run doesn't ask.
 - `web.read` is `open`: after outside text it asks, unless the address is one the bot was given (ADR 0037). That is why it takes an address and a number, and no words of the bot's own, and why results carry every address whole.
+- **A search gives only its pages' addresses.** The answer is another model's text made from the bot's own query, so an address in it that no page has is taken out: a bot could otherwise turn its own words into a "given" address. For the same reason OpenAI searches its own index only: with live access its model could open an address made up from the query.
+- **A failure is outside text too.** A site can put orders in a header or a host name that an error repeats. `web.read` never repeats what a site chose, and the tool pipeline labels why any `untrusted_output` tool failed and taints the run, except for BotDesk's own fixed sentences (a time-out, no account).
+- **A page can't fill the memory.** `web.read` asks for gzip only, unpacks a little at a time up to its limit, and refuses any other or stacked packing.
 
 ### 4. Money
 
-A search counts in the bot's usage and budget: its tokens and the provider's price per search (OpenRouter states the cost itself). A bot out of budget doesn't search. Searches through Brave are on the organization's Brave plan and aren't counted.
+A search counts in the bot's usage and budget: its tokens and the provider's price per search (OpenRouter states the cost itself). A bot whose budget doesn't have room for the most searches one question can take (3) doesn't search. A search that was sent but whose answer never came (a time-out, Stop) counts as one. Searches through Brave are on the organization's Brave plan and aren't counted.
 
 ## What the providers' terms say (read 2026-12-22; our reading, not legal advice)
 
@@ -64,4 +67,4 @@ A search counts in the bot's usage and budget: its tokens and the provider's pri
 - Existing bots get Web too (a data-only migration). An owner who doesn't want it switches it off per bot.
 - The query leaves for the search service. For a bot that handles private data, that is one more reader of a few words.
 - The answers' shapes come from the providers' docs and installed SDKs. **None of this has been tried against a live provider yet**, and neither has the related fix that keeps Gemini's thought signatures between a tool call and its result (`model_providers/openai_chat.py`): try each once with a real key before promising it.
-- To count as given under ADR 0037, both tools declare `gives_addresses` once that flag is in the plugin SDK.
+- Both tools declare `gives_addresses` (ADR 0037).

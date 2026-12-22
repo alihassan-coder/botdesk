@@ -105,6 +105,48 @@ test("a call the agent cancels is withdrawn, and the turn goes on", async () => 
   expect(server.withdrawnCalls.get("t-1")).toEqual([first.call.callId]);
 });
 
+const RECORD = "[BotDesk] Already done in this turn, don't repeat: gmail__send_email to sara@example.com: succeeded.";
+
+/** The prompts an agent got, and the calls it made, in order. */
+const heard = () =>
+  record.lines().flatMap((line): string[] => {
+    const received = line.received as { method?: string; params?: { prompt?: { text: string }[]; input?: { text: string }[] } } | undefined;
+    const prompt = line.prompt ?? received?.params?.prompt?.[0].text ?? (received?.method === "turn/start" ? received.params?.input?.[0].text : undefined);
+    if (typeof prompt === "string") return [`prompt: ${prompt.includes(RECORD) ? "with the record" : "the request"}`];
+    return line.toolCall ? [`answer: ${String(line.text)}`] : [];
+  });
+
+for (const id of ["claude-code", "codex", "opencode"] as const) {
+  test(`${id}: the app is closed in the middle of a turn that had used a tool; after the restart it reads the record before it acts`, async () => {
+    server.toolCall = (call) => (call.name === "gmail__send_email" ? { status: "done", text: "Sent.", isError: false } : { status: "pending", waitingFor: "approval" });
+    startRunner([EMAIL, { name: "calendar__list_events" }]);
+    server.addTurn(localTurn({ id: "t-1", agent: id }));
+    await expect.poll(() => server.toolCalls.get("t-1")?.at(-1)?.call.name, { timeout: 20_000 }).toBe("calendar__list_events");
+    await runner!.stop("quit");
+    expect(server.finished.has("t-1")).toBe(false);
+    expect(server.withdrawnCalls.size).toBe(0);
+    const session = server.events("t-1").find((event) => event.type === "session")!;
+    expect(heard()).toEqual(["prompt: the request", "answer: Sent."]); // no made-up answer for the call that waited
+
+    server.toolCall = () => ({ status: "done", text: "Standup at 10.", isError: false });
+    startRunner([{ name: "calendar__list_events" }]);
+    server.addTurn(localTurn({ id: "t-1", agent: id, continues: true, resumeSessionId: session.type === "session" ? session.id : null, prompt: `${RECORD}\n\nCarry on.` }));
+    await finished("t-1").toMatchObject({ status: "succeeded", reply: "Standup at 10.", sessionId: session.type === "session" ? session.id : "" });
+    expect(heard().slice(2)).toEqual(["prompt: with the record", "answer: Standup at 10."]);
+  });
+
+  test(`${id}: a long approval ends the agent's process, and the turn is taken again once it's decided`, async () => {
+    server.toolCall = () => ({ status: "pending", waitingFor: "approval", park: true });
+    startRunner([EMAIL]);
+    server.addTurn(localTurn({ id: "t-1", agent: id }));
+    await expect.poll(() => server.events("t-1").at(-1), { timeout: 20_000 }).toEqual({ type: "parked" });
+    await expect.poll(() => runner!.activeTurns().length).toBe(0);
+    expect(server.finished.has("t-1")).toBe(false);
+    expect(server.withdrawnCalls.size).toBe(0); // the person can still decide
+    expect(heard()).toEqual(["prompt: the request"]);
+  });
+}
+
 test("stopping the turn while a call waits ends the agent, and the call isn't asked about again", async () => {
   server.toolCall = () => ({ status: "pending", waitingFor: "approval" });
   startRunner([EMAIL]);

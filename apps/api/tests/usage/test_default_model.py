@@ -34,10 +34,13 @@ def _key(kind: str, *, provider_id: str | None = None, working: bool = True) -> 
 async def _decide(lists: dict[str, Sequence[ModelInfo]] | None = None, **choices: Any) -> DefaultModel | None:
     """`lists`: what each provider answers; one that isn't there can't be read just now."""
 
-    async def models_of(key: ProviderAccess) -> Sequence[ModelInfo] | None:
+    def known_models(key: ProviderAccess) -> Sequence[ModelInfo] | None:
         return (lists or {}).get(key.provider_id)
 
-    return await decide(Choices(**choices), models_of)
+    async def models_of(key: ProviderAccess) -> Sequence[ModelInfo] | None:
+        return known_models(key)
+
+    return await decide(Choices(**choices), models_of, known_models)
 
 
 # The rule
@@ -50,6 +53,14 @@ async def test_the_organizations_choice_comes_first() -> None:
         keys=[_key("anthropic"), _key("groq")],
     )
     assert found == DefaultModel("groq:fast-1", "Fast One", "organization")
+
+
+async def test_a_chosen_model_never_waits_for_the_providers_list() -> None:
+    async def ask(key: ProviderAccess) -> Sequence[ModelInfo] | None:
+        raise AssertionError(f"asked {key.provider_id}")
+
+    found = await decide(Choices(chosen=["groq:fast-1"], keys=[_key("groq")]), ask, lambda _: None)
+    assert found == DefaultModel("groq:fast-1", "fast-1", "organization")
 
 
 async def test_a_choice_whose_key_is_gone_gives_way_to_a_provider_that_has_one() -> None:

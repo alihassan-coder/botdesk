@@ -34,6 +34,7 @@ from src.services.provider_service import ProviderAccess
 PROVIDER_ORDER = ("anthropic", "openai", "gemini", "openrouter", "groq", "custom")
 
 ModelsOf = Callable[[ProviderAccess], Awaitable[Sequence[ModelInfo] | None]]
+KnownModels = Callable[[ProviderAccess], Sequence[ModelInfo] | None]
 
 
 @dataclass(frozen=True)
@@ -55,8 +56,10 @@ class Choices:
     agents: Sequence[LocalAgentModel] = ()  # their ready local agents, best first
 
 
-async def decide(choices: Choices, models_of: ModelsOf) -> DefaultModel | None:
-    """The rule above. `models_of`: a provider's models now, None when it doesn't say."""
+async def decide(choices: Choices, models_of: ModelsOf, known_models: KnownModels) -> DefaultModel | None:
+    """The rule above. `models_of` asks a provider for its models now (None: it doesn't say).
+    `known_models` is what we already know of them: a chosen model needs only its name, and no run
+    should wait for a provider's list for that."""
     connected = {key.provider_id: key for key in (*choices.own_keys, *choices.keys)}
     for model_id in filter(None, choices.chosen):
         if is_local_agent_model(model_id):
@@ -66,7 +69,7 @@ async def decide(choices: Choices, models_of: ModelsOf) -> DefaultModel | None:
             continue
         provider_id, _, model = model_id.partition(":")
         if key := connected.get(provider_id):
-            return DefaultModel(model_id, _name_in(await models_of(key), model), "organization")
+            return DefaultModel(model_id, _name_in(known_models(key), model), "organization")
     for key in (*_best_first(choices.keys), *_best_first(choices.own_keys)):
         if best := preferred_model(key.kind, await models_of(key)):
             return DefaultModel(f"{key.provider_id}:{best.model}", best.name, "picked")
@@ -120,6 +123,9 @@ async def pick(org_id: uuid.UUID, choices: Choices, catalog: ModelCatalog | None
         try:
             return await catalog.models(org_id, key)
         except (ProviderError, AppError):  # down, or an address we may not call: the run will say
-            return catalog.cached(org_id, key.provider_id)
+            return known_models(key)
 
-    return await decide(choices, models_of)
+    def known_models(key: ProviderAccess) -> Sequence[ModelInfo] | None:
+        return catalog.cached(org_id, key.provider_id) if catalog else None
+
+    return await decide(choices, models_of, known_models)

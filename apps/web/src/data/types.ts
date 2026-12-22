@@ -286,8 +286,9 @@ export interface Message {
   status?: "streaming" | "complete" | "error";
   /** Why it failed, when `status` is "error": a reply that broke off, or a message that wasn't sent. */
   error?: string;
+  /** Also "limit" on a complete reply: the bot used its steps or its time and answered with what it had. */
   errorCode?: ReplyErrorCode;
-  /** API only: the run that ended here without an answer. Continue and Try again pick it up. */
+  /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */

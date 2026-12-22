@@ -7,6 +7,8 @@ export interface ApiUser {
   name: string;
   email: string;
   handle: string;
+  /** Your time zone as your browser last said it (null: not yet). Missing for other members and on an older API. */
+  timezone?: string | null;
 }
 
 /** An organization, with the signed-in user's role in it. */
@@ -361,7 +363,8 @@ export type ApiRunEvent = {
   | { kind: "message_saved"; data: { message: ApiMessage } }
   | { kind: "run_started"; data: { botId: string } }
   | { kind: "message_delta"; data: { messageId: string; botId: string; text: string } }
-  | { kind: "run_finished"; data: { status: "succeeded" | "cancelled" } }
+  /** `code` "limit": the run used its steps or its time and answered with what it had (its reply holds a `limit-stop` part). */
+  | { kind: "run_finished"; data: { status: "succeeded" | "cancelled"; code?: "limit" } }
   /** `code`: why, when the web offers a way on (see `ReplyErrorCode`). */
   | { kind: "run_failed"; data: { status: "failed"; error: string; code?: string } }
   | { kind: "tool_started"; data: { toolExecutionId: string; tool: string; risk: ApiRiskClass; args: Record<string, unknown> } }

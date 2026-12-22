@@ -85,9 +85,10 @@ class Run(IdMixin, CreatedAtMixin, Base):
     taken_by_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
     graph_version: Mapped[int] = mapped_column(Integer, default=1)
     error: Mapped[str | None] = mapped_column(Text)
-    # Why it failed, when the web offers a way on: "limit" (its steps or its time: Continue picks it up
-    # where it stopped), "budget", or "local_agent_unavailable" (no desktop of its requester could do its
-    # local turn: a backup model would). Empty for other failures and other runs.
+    # Why it stopped, when the web offers a way on: "limit" (its steps or its time: Continue picks it up
+    # where it stopped; one that answered with what it had has succeeded), "budget", or
+    # "local_agent_unavailable" (no desktop of its requester could do its local turn: a backup model
+    # would). Empty for other failures and other runs.
     error_code: Mapped[str | None] = mapped_column(String(40))
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]

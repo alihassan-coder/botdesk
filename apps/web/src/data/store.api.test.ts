@@ -335,6 +335,31 @@ describe("your profile on the API", () => {
     expect(currentUser()).toMatchObject({ name: "Zara K", handle: "zara-k", role: "owner" });
   });
 
+  describe("your time zone", () => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const signInWith = async (timezone?: string | null) => {
+      routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...me, user: { ...me.user, timezone } } };
+      routes["PATCH /api/v1/auth/me"] = { status: 500, body: { detail: "Broken." } };
+      calls.length = 0;
+      await expect(actions.signIn("zara@example.com", "long-enough")).resolves.toEqual({ ok: true });
+    };
+
+    it("is saved when the API doesn't have this browser's, and a failure is quiet", async () => {
+      await signInWith(null);
+      expect(calls).toContain("PATCH /api/v1/auth/me");
+      await signInWith("Antarctica/Troll");
+      expect(calls).toContain("PATCH /api/v1/auth/me");
+      expect(state().authStatus).toBe("signed-in");
+    });
+
+    it("isn't sent again when it's the same, nor to an older API that doesn't know it", async () => {
+      await signInWith(here);
+      expect(calls).not.toContain("PATCH /api/v1/auth/me");
+      await signInWith(undefined);
+      expect(calls).not.toContain("PATCH /api/v1/auth/me");
+    });
+  });
+
   it("updateCurrentUser explains a taken handle and changes nothing", async () => {
     routes["PATCH /api/v1/auth/me"] = { status: 409, body: { detail: "@omar is taken. Try another." } };
     await expect(actions.updateCurrentUser({ handle: "omar" })).resolves.toEqual({ ok: false, error: "@omar is taken. Try another." });

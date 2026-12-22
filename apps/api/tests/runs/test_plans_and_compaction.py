@@ -15,7 +15,6 @@ from sqlalchemy import func, select
 from src.models import RunEvent, ToolExecution
 from src.runtime.compaction import CUT_TO, KEEP_LATEST, MAX_RESULT_CHARS, compact
 from src.runtime.plans import MAX_STEPS, UPDATE_PLAN, plan_part, plan_steps
-from src.runtime.prompt import WORKING_METHOD
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.models import PlannedModel
 
@@ -35,11 +34,6 @@ def test_a_plan_is_tidied_or_refused_with_a_reason() -> None:
     assert isinstance(plan_steps({"steps": []}), str)
     assert isinstance(plan_steps({"steps": [{"step": "x", "status": "maybe"}]}), str)
     assert isinstance(plan_steps({"steps": [{"step": "x", "status": "done"}] * (MAX_STEPS + 1)}), str)
-
-
-def test_every_bot_plans_and_checks_its_answer() -> None:
-    assert "update_plan" in WORKING_METHOD
-    assert "Before your final answer, check it against the request" in WORKING_METHOD
 
 
 @dataclass

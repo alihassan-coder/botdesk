@@ -14,6 +14,9 @@ class User(IdMixin, CreatedAtMixin, Base):
     name: Mapped[str] = mapped_column(String(120))
     handle: Mapped[str] = mapped_column(String(64), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    # IANA, e.g. "Asia/Karachi": their browser's, kept up to date by the web, so bots know what "today"
+    # and "tomorrow" mean to them. Empty until a browser has said it.
+    timezone: Mapped[str | None] = mapped_column(String(64))
 
 
 class Session(IdMixin, CreatedAtMixin, Base):

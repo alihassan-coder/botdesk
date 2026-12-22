@@ -5,6 +5,7 @@ import logging
 import uuid
 from typing import Any
 
+from langchain_core.messages import AIMessage, ToolMessage, messages_from_dict
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,10 +14,12 @@ from src.models.bot import Bot, SecurityLevel
 from src.models.desktop import is_local_agent_model
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.runtime import tool_search, toolset
+from src.runtime.addresses import GivenAddresses
 from src.runtime.chat_model import NO_MODEL
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import NoModel
 from src.runtime.graph.state import RunState
+from src.runtime.limits import GIVEN_ADDRESS_LIMIT
 from src.runtime.memory import MemoryScope
 from src.runtime.policy import LEVELS, looser_than
 from src.runtime.prompt import (
@@ -25,6 +28,8 @@ from src.runtime.prompt import (
     Teammate,
 )
 from src.runtime.skills import SkillCard
+from src.runtime.tool_pipeline import Openings
+from src.runtime.work_digest import links_of
 from src.services import (
     run_service,
     skill_service,
@@ -32,6 +37,8 @@ from src.services import (
 )
 
 logger = logging.getLogger(__name__)
+
+FROM_PERSON = "from_person"  # marks a turn holding a message a person sent while the run worked
 
 
 async def _toolset(deps: RunDeps) -> toolset.Toolset:
@@ -73,9 +80,31 @@ def _history_lines(state: RunState) -> list[HistoryLine]:
             text=line["text"],
             author_type=line.get("authorType", "user"),
             author=line.get("author", ""),
+            work=line.get("work"),
         )
         for line in state["history"]
     ]
+
+
+def _openings(state: RunState, deps: RunDeps) -> Openings:
+    """The web addresses this run was given, in the order things happened (ADR 0037): by people in this chat,
+    by the open web in the bot's earlier replies and in this run, and how many more of the open web's it may
+    open without asking. Never by another bot, a routine, an event, or a tool that reads an account or files."""
+    given = GivenAddresses(link for line in state["history"] for link in links_of(line.get("work")))
+    for line in state["history"]:
+        if line.get("fromPerson"):  # missing in old checkpoints: nothing is given, so it asks
+            given.by_a_person(str(line["text"]))
+    for turn in messages_from_dict(state.get("turns", [])):
+        if isinstance(turn, AIMessage):
+            for call in turn.tool_calls:
+                given.asked_by_the_bot(call["args"])
+        elif isinstance(turn, ToolMessage):
+            tool = deps.registry.get(turn.name or "")
+            if tool is not None and tool.spec.gives_addresses:
+                given.in_a_result(turn.text)
+        elif turn.additional_kwargs.get(FROM_PERSON):
+            given.by_a_person(turn.text)
+    return Openings(given, left=GIVEN_ADDRESS_LIMIT - state.get("given_opened", 0))
 
 
 async def _level_now(state: RunState, deps: RunDeps, db: AsyncSession) -> tuple[SecurityLevel, bool]:
@@ -156,6 +185,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "teammates": [{"name": m.name, "handle": m.handle, "role": m.role} for m in context.teammates],
         "more_teammates": context.more_teammates,
         "summary": context.summary,
+        "timezone": context.timezone,
         "history": [
             {
                 "fromThisBot": line.from_this_bot,
@@ -163,6 +193,9 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
                 "authorType": line.author_type,
                 "author": line.author,
                 "messageId": str(line.message_id) if line.message_id else "",
+                "fromPerson": line.from_person,
+                # Only its own work: another bot's tools and accounts aren't this one's to use.
+                **({"work": line.work} if line.work and line.from_this_bot else {}),
             }
             for line in context.history
         ],

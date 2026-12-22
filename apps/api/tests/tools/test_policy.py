@@ -7,6 +7,7 @@ from botdesk_plugin_sdk import RISK_CLASSES, RiskClass
 from src.models.bot import SecurityLevel
 from src.plugins.registry import build_registry
 from src.runtime import tool_pipeline
+from src.runtime.addresses import Source
 from src.runtime.policy import Decision, decide, effective_risk, looser_than, strictest_level
 from src.runtime.tool_pipeline import ToolCallRequest
 
@@ -75,6 +76,21 @@ def test_an_open_read_in_a_tainted_run_counts_as_sending_something_out() -> None
     assert effective_risk("read", egress="fixed", tainted=True) == "read"
     assert effective_risk("destructive", egress="open", tainted=True) == "destructive"  # never lowered
     assert decide("autonomous", "read", tainted=True, egress="open").decision == "ask"
+
+
+def test_opening_an_address_the_bot_was_given_stays_a_read_after_outside_text() -> None:
+    """ADR 0037: such an address carries nothing of the bot's own."""
+    sources: tuple[Source, ...] = ("written by a person", "given")
+    for source in sources:
+        result = decide("read-only", "read", tainted=True, egress="open", address=source)
+        assert (result.decision, result.risk) == ("auto", "read")
+        assert result.trace == f"level=Read only · risk=read · tainted=yes · address={source} → auto"
+
+
+@pytest.mark.parametrize("risk", [risk for risk in RISK_CLASSES if risk != "read"])
+def test_a_given_address_never_lowers_a_call_that_does_more_than_read(risk: RiskClass) -> None:
+    with_it = effective_risk(risk, egress="open", tainted=True, address="written by a person")
+    assert with_it == effective_risk(risk, egress="open", tainted=True)
 
 
 def test_the_trace_says_why() -> None:

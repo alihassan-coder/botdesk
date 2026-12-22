@@ -76,6 +76,8 @@ class PluginManifest:
                     "untrustedOutput": tool.untrusted_output,
                     "inputSchema": tool.args_model.model_json_schema(),
                     "scopes": list(tool.scopes),
+                    # Only when declared, so manifests written before it existed stay the same.
+                    **({"givesAddresses": True} if tool.gives_addresses else {}),
                 }
                 for tool in self.tools
             ],

@@ -6,6 +6,7 @@ import type { Message } from "@/data/types";
 import { BotAvatar, MemberAvatar } from "@/features/bots/bot-avatar";
 import { MessageActions } from "@/features/messages/message-actions";
 import { MessageParts } from "@/features/messages/message-parts";
+import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
 import { LocalTurnChip } from "./local-turn-chip";
 import { QueuedNotice } from "./queued-notice";
 import { ReplyProblemNotice } from "./reply-problem-notice";
@@ -36,7 +37,12 @@ export function MessageItem({ message, isGroup, dmBotId, movedOn }: { message: M
         {isThinking && <ThinkingIndicator botId={message.author.id} />}
         {/* Where the work is happening, when a tool on someone's computer is doing it (ADR 0033). */}
         {message.status === "streaming" && <LocalTurnChip messageId={message.id} />}
-        {message.status === "error" && <ReplyProblemNotice message={message} movedOn={movedOn} />}
+        {/* A reply can be whole and still have stopped at its limit: the bot answered with what it had. */}
+        {stoppedAtLimit(message) ? (
+          <LimitStopNotice message={message} />
+        ) : (
+          message.status === "error" && <ReplyProblemNotice message={message} movedOn={movedOn} />
+        )}
         {message.reactions?.length ? (
           <div className="flex gap-1">
             {message.reactions.map((r) => (

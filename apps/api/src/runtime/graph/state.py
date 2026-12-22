@@ -31,11 +31,15 @@ class RunState(TypedDict, total=False):
     guest: bool  # pulled into someone's DM by an @mention (ADR 0009; missing in old checkpoints: no)
     hop: int  # 0 when a person's message started the run (missing in old checkpoints: 0)
     memory_on: bool  # the bot's memory switch when the run started (missing in old checkpoints)
-    # Oldest first, ending with the trigger: {"fromThisBot", "text", "authorType", "author", "messageId"}
-    # (checkpoints saved before speaker labels have only the first two, before local agents no "messageId").
+    # Oldest first, ending with the trigger: {"fromThisBot", "text", "authorType", "author", "messageId",
+    # "fromPerson"}, and "work" with a reply of this bot that used tools (`work_digest`). Checkpoints saved
+    # before speaker labels have only the first two, before local agents no "messageId", before ADR 0037 no
+    # "fromPerson".
     history: list[dict[str, Any]]
     # The chat's summary of messages older than `history` (ADR 0019; missing in old checkpoints: none).
     summary: str | None
+    # Where "today" is for this run, an IANA zone (missing in old checkpoints, or None: UTC).
+    timezone: str | None
     memories: list[str]
     reply_message_id: str
     reply: str  # the text of every model step so far, joined
@@ -73,8 +77,16 @@ class RunState(TypedDict, total=False):
     # `answer_again` for the step that reminded it, `reminded` from then on (missing in older checkpoints: no).
     answer_again: bool
     reminded: bool
+    # Why the run stopped at its limit, once it has answered with what it had (`limit_stop.py`); None again
+    # after Continue (missing in older checkpoints: it didn't).
+    limit_stop: str | None
+    # Its conversation was sent to memory (so a run that is continued doesn't send it twice).
+    remembered: bool
     # Tool calls in a row that failed or were refused, for the loop guard (missing in older checkpoints: 0).
     failures_in_a_row: int
+    # Addresses from the open web opened without asking since the run read outside text (ADR 0037; missing in
+    # older checkpoints: 0). Kept here so a pause, a resume or Continue doesn't start the count again.
+    given_opened: int
     # The bot's [model, backup] as last read (missing in older checkpoints): when they change mid-run,
     # the next step takes them; while they don't, a backup that took over keeps the run.
     configured_models: list[str]

@@ -75,8 +75,7 @@ async def try_again(db: AsyncSession, run: Run, *, settings: Settings) -> Again:
     if await _chat_moved_on(db, run):
         raise Conflict(run_service.CHAT_MOVED_ON, code="send_instead")
     if await _has_steps_to_keep(db, run):
-        await run_service.queue_again(db, run, settings=settings)
-        return Again(run, start=True)
+        return Again(run, start=await run_service.queue_again(db, run, settings=settings))
     if run.trigger_message_id is None:
         raise Conflict(MESSAGE_GONE)
     afresh = _same_work(run, settings)

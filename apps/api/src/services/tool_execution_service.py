@@ -259,6 +259,15 @@ async def reply_cards(
     return cards
 
 
+async def of_run(db: AsyncSession, run_id: uuid.UUID) -> list[ToolExecution]:
+    """A run's tool calls in the order they were made, without the ones the graph handles itself (a handoff:
+    its card and its results are in the chat)."""
+    calls = await db.scalars(
+        select(ToolExecution).where(ToolExecution.run_id == run_id).order_by(ToolExecution.created_at, ToolExecution.id)
+    )
+    return [call for call in calls if not is_team_tool(call.tool_name)]
+
+
 async def execution_ids(db: AsyncSession, run_id: uuid.UUID) -> list[str]:
     """Every tool call this run has recorded so far."""
     return [str(row) for row in await db.scalars(select(ToolExecution.id).where(ToolExecution.run_id == run_id))]

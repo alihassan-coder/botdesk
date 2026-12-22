@@ -82,6 +82,7 @@ def brave_search_plugin() -> PluginManifest:
                 handler=search,
                 idempotent=True,
                 untrusted_output=True,  # text from web pages
+                gives_addresses=True,  # its results are the open web's: the bot may open them (ADR 0037)
                 summarize=lambda args: f'Search the web for "{args.query}"',
             ),
         ),

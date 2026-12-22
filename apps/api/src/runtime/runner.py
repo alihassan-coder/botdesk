@@ -403,7 +403,10 @@ class RunManager:
                 # if the checkpoint is gone: in-memory checkpoints don't survive a restart).
                 snapshot = await self._graph.aget_state(self._config(ticket))
                 await reporter.send("run_resumed", {"botId": str(ticket.bot_id), "after": "limit"})
-                graph_input = None if snapshot.next else {}
+                if any("limit" in paused.value for paused in snapshot.interrupts):
+                    graph_input = Command(resume=True)  # it answered at its limit and waits in `stopped_at_limit`
+                else:
+                    graph_input = None if snapshot.next else {}
             else:
                 await reporter.send("run_started", {"botId": str(ticket.bot_id)})
                 graph_input = {}
@@ -574,6 +577,8 @@ class RunManager:
             return Outcome("failed", SOMETHING_WENT_WRONG)
         if result.interrupts:
             paused_on = result.interrupts[0].value
+            if "limit" in paused_on:  # its answer is saved: done, unless someone presses Continue
+                return Outcome("succeeded", code="limit")
             if "taskIds" in paused_on:
                 return Outcome("waiting_handoff", task_ids=tuple(str(task_id) for task_id in paused_on["taskIds"]))
             if "localTurnId" in paused_on:
@@ -623,7 +628,8 @@ class RunManager:
                         failed["code"] = outcome.code
                     reporter.add(db, "run_failed", failed)
                 else:
-                    reporter.add(db, "run_finished", {"status": outcome.status})
+                    code = {"code": outcome.code} if outcome.code else {}
+                    reporter.add(db, "run_finished", {"status": outcome.status, **code})
                 aftermath = await task_service.run_ended(
                     db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
                 )

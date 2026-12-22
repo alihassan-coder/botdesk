@@ -54,6 +54,11 @@ def after_model(
     return _next_call(state) or ("call_model" if state.get("answer_again") else "save_reply")
 
 
+def after_remember(state: RunState) -> Literal["stopped_at_limit", "__end__"]:
+    """A run that stopped at its limit waits for Continue; any other is done."""
+    return "stopped_at_limit" if state.get("limit_stop") else "__end__"
+
+
 def after_reads(
     state: RunState,
 ) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:

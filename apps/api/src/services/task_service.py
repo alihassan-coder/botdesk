@@ -42,6 +42,7 @@ from src.services.thread_service import message_out, text_of, text_part
 RESULT_LIMIT = 8000  # characters of the owner's reply kept as the task's result
 PREVIEW_LIMIT = 280  # characters of it on the card
 STOPPED = "Stopped before it finished."
+STOPPED_EARLY = "(It reached its limit before it finished. This is what it had.)"
 LOST_STOP_WINDOW = timedelta(days=1)  # how far back `to_reconcile` looks for children left going
 CHILD_GONE = "Its run is gone (its bot or chat was removed)."
 
@@ -329,6 +330,8 @@ async def _end_for_child(
     if status == "succeeded":
         reply = await db.get(Message, child.reply_message_id) if child.reply_message_id else None
         text = text_of(reply.parts) if reply is not None else ""
+        if code == "limit":
+            text = f"{STOPPED_EARLY}\n\n{text}"
         ended = await _change(
             db,
             task_id,

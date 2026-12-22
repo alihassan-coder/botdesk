@@ -39,6 +39,7 @@ from src.models import (
 )
 from src.models.bot import SecurityLevel
 from src.models.desktop import OPEN_TURN_STATES
+from src.models.routine import Routine, RoutineRun
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
@@ -247,6 +248,9 @@ class ChatLine:
     author: str  # "Sara (@sara)"; empty when the account or bot is gone
     text: str
     message_id: uuid.UUID | None = None
+    # A person wrote it, in this chat: not a routine's or trigger's words, or a task from another bot.
+    from_person: bool = False
+    work: dict[str, Any] | None = None  # a bot's reply: the digest of what its tools did (`work_digest`)
 
 
 @dataclass(frozen=True)
@@ -278,6 +282,8 @@ class RunContext:
     own_security_level: str = ""
     # The chat's summary of messages older than `history` (ADR 0019), when summaries are on.
     summary: str | None = None
+    # Where "today" is for this run (IANA): a routine's own zone for its runs, else the requester's.
+    timezone: str | None = None
 
 
 # A routine's trigger is a system message (people see "Routine: {name}") whose `routine-run` part
@@ -329,6 +335,8 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: b
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
     return ChatLine(
         message_id=line.id,
+        from_person=line.author_type == "user",
+        work=line.work,
         from_this_bot=line.author_type == "bot" and line.author_id == bot_id,
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),
@@ -464,7 +472,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     Taint comes only from what the run reads: messages before /new no longer taint it. When the
     history carries taint into a clean run, the run is marked tainted here (one UPDATE);
     the caller commits."""
-    trigger, from_bot, requester = aliased(Message), aliased(Bot), aliased(User)
+    trigger, from_bot, requester, acts_for = aliased(Message), aliased(Bot), aliased(User), aliased(User)
     row = (
         await db.execute(
             select(
@@ -497,6 +505,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
                 Thread.summary_through,
                 Thread.summary_through_id,
                 Thread.summary_tainted,
+                func.coalesce(Routine.timezone, acts_for.timezone).label("timezone"),
             )
             .join(Bot, Bot.id == Run.bot_id)
             .join(Organization, Organization.id == Run.org_id)
@@ -505,6 +514,9 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
             .outerjoin(Task, Task.child_run_id == Run.id)
             .outerjoin(from_bot, from_bot.id == Task.from_bot_id)
             .outerjoin(requester, requester.id == Task.requester_id)
+            .outerjoin(acts_for, acts_for.id == Run.requester_id)
+            .outerjoin(RoutineRun, RoutineRun.run_id == Run.id)
+            .outerjoin(Routine, Routine.id == RoutineRun.routine_id)
             .where(Run.id == run_id)
         )
     ).one()
@@ -602,6 +614,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
         teammates=teammates,
         more_teammates=more,
         summary=summary,
+        timezone=row.timezone,
     )
 
 
@@ -656,6 +669,7 @@ def chat_lines(thread_id: uuid.UUID) -> Select[Any]:
             Message.author_type,
             Message.author_id,
             Message.parts,
+            Message.work,
             User.name.label("user_name"),
             User.handle.label("user_handle"),
             author_bot.name.label("bot_name"),
@@ -700,6 +714,9 @@ class SavedReply:
     notice: Message | None  # "Stopped a chain…", when a mention passed the hop limit
 
 
+LIMIT_STOP_PART = "limit-stop"  # {"runId", "text"}: this reply is what its run had when it reached its limit
+
+
 async def save_reply(
     db: AsyncSession,
     *,
@@ -708,32 +725,50 @@ async def save_reply(
     text: str,
     settings: Settings,
     extra_parts: list[dict[str, Any]] | None = None,
+    work: dict[str, Any] | None = None,
+    limit_stop: str | None = None,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
-    tool lines, go before the text), with its `message_saved` event. Bots the reply @mentions
-    get queued runs one hop on (ADR 0009); past the hop limit, a system message says the chain
-    stopped instead. The caller commits, then starts `runs`.
+    tool lines, go before the text; `work`: the digest of what its tools did), with its
+    `message_saved` event. Bots the reply @mentions get queued runs one hop on (ADR 0009); past the
+    hop limit, a system message says the chain stopped instead. The caller commits, then starts `runs`.
+
+    `limit_stop`: the run stopped at its limit and this is what it had; the message says so (a `limit-stop`
+    part), which is what the chat offers Continue on. A continued run's reply is written into that same
+    message: one run, one reply, so its taint stays with all of it.
 
     Safe to call twice: a saved reply is returned as it is, and starts nothing again."""
     run = await db.get(Run, run_id)
     if run is None:
         raise NotFound("This run doesn't exist.")
-    if run.reply_message_id and (saved := await db.get(Message, run.reply_message_id)):
+    saved = await db.get(Message, run.reply_message_id) if run.reply_message_id else None
+    if saved is not None and not _stopped_there(saved):
         return SavedReply(message=saved, runs=[], notice=None)
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
-    message = _message(thread, author_type="bot", author_id=run.bot_id, parts=[*(extra_parts or []), text_part(text)])
-    message.id = message_id
-    db.add(message)
+    parts = [*(extra_parts or []), text_part(text)]
+    if limit_stop:
+        parts.append({"type": LIMIT_STOP_PART, "runId": str(run.id), "text": limit_stop})
+    new_text = text  # what the bots it mentions haven't seen yet
+    if saved is not None:
+        message, new_text = saved, text.removeprefix(saved.text)
+        message.parts = parts
+    else:
+        message = _message(thread, author_type="bot", author_id=run.bot_id, parts=parts)
+        message.id = message_id
+        db.add(message)
+    if work:
+        message.work = work
     await db.flush()  # before the run points at it (no ORM relationships to order the writes)
-    thread.last_message_at = message.created_at
-    run.reply_message_id = message_id
+    if saved is None:
+        thread.last_message_at = message.created_at
+        run.reply_message_id = message_id
     _message_saved(db, run, message)
 
     routing = route(
         await _chat_bots(db, thread, with_guests=True),
-        text,
-        org_bots=await _org_bots_by_handle(db, org_id=thread.org_id, text=text),
+        new_text,
+        org_bots=await _org_bots_by_handle(db, org_id=thread.org_id, text=new_text),
         hop_limit=settings.bot_hop_limit,
         by_bot=BotAuthor(bot_id=run.bot_id, hop=run.hop, skip=await _handed_by(db, run.id)),
     )
@@ -753,6 +788,10 @@ async def save_reply(
     if notice is not None:
         _message_saved(db, run, notice)
     return SavedReply(message=message, runs=runs, notice=notice)
+
+
+def _stopped_there(message: Message) -> bool:
+    return any(part.get("type") == LIMIT_STOP_PART for part in message.parts)
 
 
 async def _handed_by(db: AsyncSession, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
@@ -784,7 +823,7 @@ async def finish_run(
     db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None, code: str | None = None
 ) -> bool:
     """End a run that is still going. False if it had already ended (say, it was cancelled). `code`: why
-    it failed, when the web offers a way on ("limit", "budget"). The caller commits."""
+    it stopped, when the web offers a way on ("limit", "budget"). The caller commits."""
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(ACTIVE_STATUSES))
@@ -847,22 +886,25 @@ async def send_now(db: AsyncSession, run: Run, *, user_id: uuid.UUID) -> None:
     await db.refresh(run)
 
 
+# With `error_code` "limit": it answered with what it had, or (no answer came, or a call ran out of time) failed.
+STOPPED_AT_LIMIT = ("succeeded", "failed")
+
 CANT_CONTINUE = "Only a run that stopped at its limit can carry on."
 CHAT_MOVED_ON = "The chat has moved on since this run stopped. Send a message to carry on instead."
 TASK_ENDED = "This run was a task for another bot, and that task has ended. Ask again in the chat."
 
 
-async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> None:
+async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> bool:
     """Continue: a run that stopped at its limit goes on from where it stopped, with as many steps
     again (the time limit counts each stretch anyway). Queued again, so it waits its turn like any
     run; the runner sees it has used steps and resumes its checkpoint instead of starting over.
     Only the newest run of its chat (a reply after it would come before the rest of this one), and
     not a handoff's task, whose parent already went on without it (409 with code "send_instead": the web
-    sends a message to carry on). Pressed twice, it's going already: nothing changes. The caller
-    resumes it and commits."""
+    sends a message to carry on). Pressed twice, it's going already: nothing changes, and this returns
+    False. True: the caller starts it and commits."""
     if run.status in ACTIVE_STATUSES and run.steps_used > 0:
-        return  # Continue was pressed already (another tab, another person): it's going again
-    if run.status != "failed" or run.error_code != "limit":
+        return False  # Continue was pressed already (another tab, another person): it's going again
+    if run.status not in STOPPED_AT_LIMIT or run.error_code != "limit":
         raise Conflict(CANT_CONTINUE)
     newer = await db.scalar(
         select(exists().where(Run.thread_id == run.thread_id, Run.created_at > run.created_at, Run.id != run.id))
@@ -871,17 +913,20 @@ async def continue_run(db: AsyncSession, run: Run, *, settings: Settings) -> Non
         raise Conflict(CHAT_MOVED_ON, code="send_instead")
     if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
         raise Conflict(TASK_ENDED, code="send_instead")
-    await queue_again(db, run, settings=settings)
+    return await queue_again(db, run, settings=settings)
 
 
-async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> None:
-    """A failed run waits its turn again, with as many steps again (its bot's own limit, or the server's):
-    the runner goes on from its last saved step. Someone who pressed a moment before wins: it's going
-    already, and nothing changes. The caller resumes it and commits."""
+async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> bool:
+    """A run that failed, or answered at its limit, waits its turn again, with as many steps again (its bot's
+    own limit, or the server's): the runner goes on from its last saved step. True: the caller starts it and
+    commits. False: someone pressed a moment before, so it's going already and nothing changes."""
     bot_steps = select(Bot.max_steps).where(Bot.id == run.bot_id).scalar_subquery()
-    await db.execute(
+    result = await db.execute(
         update(Run)
-        .where(Run.id == run.id, Run.status == "failed")
+        .where(
+            Run.id == run.id,
+            or_(Run.status == "failed", and_(Run.status == "succeeded", Run.error_code == "limit")),
+        )
         .values(
             status="queued",
             error=None,
@@ -890,8 +935,13 @@ async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> None
             stop_requested=False,
             max_steps=Run.steps_used + func.coalesce(bot_steps, settings.run_max_steps),
         )
+        .returning(Run.id)
     )
+    if result.first() is None:  # someone pressed a moment before: it's going again
+        await db.refresh(run)
+        return False
     await db.refresh(run)
+    return True
 
 
 async def pause_run(db: AsyncSession, run_id: uuid.UUID, *, status: str, error: str | None = None) -> bool:

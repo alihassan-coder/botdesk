@@ -39,8 +39,8 @@ class NoModel(RunError):
 
 
 class LimitReached(RunError):
-    """The run used its steps or its time. It fails with `code` "limit", so the web can offer to
-    carry on with a fresh run (Continue)."""
+    """The run used its steps or its time, and its model gave no last answer either (`limit_stop.py`).
+    It fails with `code` "limit", so the web can offer to carry on (Continue)."""
 
     code = "limit"
 

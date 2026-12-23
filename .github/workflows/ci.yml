@@ -342,6 +342,7 @@ jobs:
         run: pnpm --filter @botdesk/web build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8300 # journeys/addresses.ts
+          COMMAND_ARCHIVE_URL: http://127.0.0.1:8398/botdesk-command.tgz
 
       # The desktop app, and the real tools people have, for it to work through: installed on this machine only,
       # with a made-up key and only our stand-in to talk to (journeys/steps/own-tools.ts). Fixed versions, so a new one of theirs can't break

@@ -45,7 +45,7 @@ describe("Add a computer that's always on", () => {
     expect(await screen.findByRole("dialog", { name: "mini-pc is linked" }, { timeout: 5_000 })).toBeInTheDocument();
     expect(screen.getByText("Checking its tools…")).toBeInTheDocument();
     api.routes["GET /api/v1/desktops"] = desktops(mini({ agents: [claudeCode, codex] }), laptop);
-    expect(await screen.findByText(/^Claude Code is ready there\. Bots that use it work there from now on/, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(await screen.findByText(/^Claude Code is ready there\. Bots that use it work there as long as BotDesk runs on it/, undefined, { timeout: 5_000 })).toBeInTheDocument();
     await waitFor(() => expect(api.sent.some(({ key }) => key.startsWith("GET /api/v1/orgs/o1/models"))).toBe(true)); // to pick for a bot
 
     await user.click(screen.getByRole("button", { name: "Done" }));
@@ -92,7 +92,7 @@ describe("Add a computer that's always on", () => {
     await act(() => actions.loadDesktops({ force: true }));
     const row = await screen.findByRole("listitem");
     expect(row).toHaveTextContent("Always on");
-    expect(row).toHaveTextContent("Your bots wait for it. See that it's on, then run botdesk status there.");
+    expect(row).toHaveTextContent("Your bots wait for it. See that it's on, then run ~/.local/bin/botdesk status there.");
   });
 });
 

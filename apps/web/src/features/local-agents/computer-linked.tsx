@@ -16,7 +16,7 @@ export function ComputerLinked({ desktop, onDone }: { desktop: Desktop; onDone: 
         <DialogDescription aria-live="polite">
           {desktop.agents.length === 0 && "Checking its tools…"}
           {ready.length > 0 &&
-            `${new Intl.ListFormat("en").format(ready)} ${ready.length === 1 ? "is" : "are"} ready there. Bots that use ${ready.length === 1 ? "it" : "them"} work there from now on, also while your laptop is closed.`}
+            `${new Intl.ListFormat("en").format(ready)} ${ready.length === 1 ? "is" : "are"} ready there. Bots that use ${ready.length === 1 ? "it" : "them"} work there as long as BotDesk runs on it, also while your laptop is closed. The terminal there says whether it started.`}
           {desktop.agents.length > 0 && ready.length === 0 && "No tool is ready there yet. Sign in to Claude Code, Codex or OpenCode on that computer; it's checked again every 10 minutes."}
         </DialogDescription>
       </DialogHeader>

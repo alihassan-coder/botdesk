@@ -39,7 +39,7 @@ export function ThinkingIndicator({ botId }: { botId: string }) {
       {slow && (
         <p role="status" className="max-w-prose pl-1 text-xs text-pretty text-muted-foreground transition-opacity duration-300 ease-out starting:opacity-0">
           {onComputer
-            ? "This one is taking a while. You can leave this chat, but the computer it runs on has to stay on, with the desktop app open."
+            ? "This one is taking a while. You can leave this chat, but the computer it runs on has to stay on, with BotDesk running."
             : "This one is taking a while. You can leave: the reply will be here when you're back."}
         </p>
       )}

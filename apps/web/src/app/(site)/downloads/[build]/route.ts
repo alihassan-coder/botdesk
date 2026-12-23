@@ -1,6 +1,6 @@
 import { getLatestDesktopRelease } from "@/features/site/latest-release";
 import { LINKS } from "@/features/site/links";
-import { COMMAND_ARCHIVE, fileForSlug } from "@/lib/desktop-release";
+import { COMMAND_ARCHIVE, commandArchive, fileForSlug, LATEST_COMMAND } from "@/lib/desktop-release";
 
 /**
  * `/downloads/<build>` (windows, mac-arm64, mac-x64, linux-appimage, linux-deb): a link that never
@@ -14,8 +14,7 @@ import { COMMAND_ARCHIVE, fileForSlug } from "@/lib/desktop-release";
 export async function GET(_request: Request, { params }: { params: Promise<{ build: string }> }) {
   const { build } = await params;
   if (build === COMMAND_ARCHIVE) {
-    const release = await getLatestDesktopRelease();
-    return Response.redirect(release?.commandUrl ?? `${LINKS.releases}/latest/download/${COMMAND_ARCHIVE}`, 302);
+    return Response.redirect(commandArchive(await getLatestDesktopRelease()) ?? LATEST_COMMAND, 302);
   }
   const file = fileForSlug(await getLatestDesktopRelease(), build);
   return Response.redirect(file?.url ?? LINKS.releases, 302);

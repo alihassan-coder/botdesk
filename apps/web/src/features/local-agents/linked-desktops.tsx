@@ -58,7 +58,7 @@ function DesktopRow({ desktop }: { desktop: Desktop }) {
         {ready.length > 0 && <p className="text-xs text-muted-foreground">{ready.join(", ")}</p>}
         {desktop.alwaysOn && !desktop.online && (
           <p className="mt-1 text-xs text-pretty">
-            Your bots wait for it. See that it&apos;s on, then run <code translate="no" className="font-mono">botdesk status</code> there.
+            Your bots wait for it. See that it&apos;s on, then run <code translate="no" className="font-mono">~/.local/bin/botdesk status</code> there.
           </p>
         )}
       </div>

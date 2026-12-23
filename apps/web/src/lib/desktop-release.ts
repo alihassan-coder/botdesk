@@ -31,6 +31,18 @@ export interface DesktopRelease {
 /** The `botdesk` command's archive, by its name in a release and in its stable link, /downloads/botdesk-command.tgz. */
 export const COMMAND_ARCHIVE = "botdesk-command.tgz";
 
+/** Where GitHub sends for it when its list of releases can't be read. */
+export const LATEST_COMMAND = `https://github.com/alihassan-coder/botdesk/releases/latest/download/${COMMAND_ARCHIVE}`;
+
+/**
+ * Where that archive is: at an address of the server's own (COMMAND_ARCHIVE_URL, which the journeys use), else in
+ * the newest release. Null when that release has none, so nobody is shown a command that can't be fetched.
+ */
+export function commandArchive(release: DesktopRelease | null): string | null {
+  if (process.env.COMMAND_ARCHIVE_URL) return process.env.COMMAND_ARCHIVE_URL;
+  return release ? (release.commandUrl ?? null) : LATEST_COMMAND;
+}
+
 /** Desktop releases carry this tag; the plugin SDK's releases in the same repository don't. */
 const TAG_PREFIX = "desktop-v";
 

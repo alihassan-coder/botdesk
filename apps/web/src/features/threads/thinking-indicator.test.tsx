@@ -30,7 +30,7 @@ describe("a bot that's thinking", () => {
       vi.useFakeTimers();
       renderUI(<ThinkingIndicator botId="b_sales" />);
       act(() => void vi.advanceTimersByTime(45_000));
-      expect(screen.getByText(/the computer it runs on has to stay on, with the desktop app open/)).toBeInTheDocument();
+      expect(screen.getByText(/the computer it runs on has to stay on, with BotDesk running/)).toBeInTheDocument();
     });
   });
 

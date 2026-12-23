@@ -19,7 +19,7 @@ BotDesk is in a rare place to do this. It holds the record of every action and e
 ### 1. Proof: BotDesk checks the world, not the bot's words
 
 - A tool can say how to confirm that its action really happened (`ToolSpec.confirm`): after sending an email, read it back from Sent; after saving a file, open it. BotDesk runs it. No model is involved.
-- For answers built on sources, BotDesk checks that each link in the answer was really opened in this run, and that a quoted passage or number is really on **that** page. It judges passages and numbers only against a page the bot opened and read to its end; about any other (a search result, a long page read in part) it says nothing, for or against. What the bot wrote or saved itself is never proof.
+- For answers built on sources, BotDesk checks that each link in the answer was really opened in this run (by where BotDesk itself went, never by a title or a text on a page), and that a quoted passage or number is really on **that** page. It judges passages and numbers only against a page the bot opened and read to its end; about any other (a search result, a long page read in part) it says nothing, for or against. What the bot wrote or saved itself is never proof.
 - The reply carries a **receipt**: what was done, how it was confirmed, what couldn't be confirmed. "Not confirmed" is shown as plainly as "confirmed", and so is what failed, wasn't allowed, or may not have happened.
 
 ### 2. A second opinion: another company's AI checks the work

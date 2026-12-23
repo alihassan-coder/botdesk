@@ -13,10 +13,13 @@ from langchain_core.messages import (
 )
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models import ToolExecution
 from src.plugins.team import HANDOFF_TOOL, is_team_tool
 from src.runtime import loop_guard, tool_pipeline, toolset
 from src.runtime.graph.context import _level_now, _openings, _toolset
+from src.runtime.graph.correcting import TOO_LATE, is_correcting
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.routing import _route_of
 from src.runtime.graph.state import CallState, RunState
@@ -30,6 +33,9 @@ async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     """Validate, classify, ask the policy, and save the decision. No tool runs here."""
     deps = runtime.context
     first, *rest = state["pending_calls"]
+    if is_correcting(state):  # nothing to record and nobody to ask: it won't be done
+        refused: CallState = {"toolCallId": first["id"], "tool": first["name"], "decision": "deny", "refusal": TOO_LATE}
+        return {"pending_calls": rest, "call": refused}
     tainted = state.get("tainted", False)
     request = ToolCallRequest(id=first["id"], name=first["name"], args=dict(first.get("args") or {}))
     tools = await _toolset(deps)
@@ -73,6 +79,8 @@ async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     most once), and their answers reach the model in the order it asked. Only calls that run without
     asking and only read: anything that asks, writes or sends goes one at a time (`prepare_call`).
     Fewer than two such calls: nothing happens here (`read_together` false) and they go one at a time."""
+    if is_correcting(state):
+        return {"read_together": False}  # `prepare_call` refuses them, one at a time
     deps = runtime.context
     tainted = state.get("tainted", False)
     tools = await _toolset(deps)
@@ -151,6 +159,8 @@ async def recheck_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     person's decision. Safe to run twice: only a call still `ready` is refused."""
     deps = runtime.context
     call = state["call"]
+    if refused := await refuse_while_correcting(state, deps):
+        return {"call": refused}
     async with deps.sessionmaker() as db:
         row = await tool_execution_service.get(db, uuid.UUID(call["executionId"]))
         if row is None or row.status != "ready":
@@ -161,16 +171,34 @@ async def recheck_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         if policy is None:
             return {}
         refusal = tool_pipeline.lowered_ceiling_refusal(level, policy.risk)
-        if not await tool_execution_service.refuse_approved(
-            db, row.id, error=refusal, trace=f" · after approval: {policy.trace}"
-        ):
+        if not await _refuse(db, deps, row, refusal, trace=f" · after approval: {policy.trace}"):
             return {}
-        if not is_team_tool(row.tool_name):
-            event = finished_event(row.id, row.tool_name, error=refusal, status="denied")
-            deps.reporter.add(db, "tool_finished", event)
-        await db.commit()
-    deps.reporter.announce()
     return {"call": {**call, "decision": "denied", "refusal": refusal}}
+
+
+async def _refuse(db: AsyncSession, deps: RunDeps, row: ToolExecution, refusal: str, *, trace: str) -> bool:
+    """`denied`, never run, and its tool line says why. False: the call had moved on already."""
+    if not await tool_execution_service.refuse_approved(db, row.id, error=refusal, trace=trace):
+        return False
+    if not is_team_tool(row.tool_name):
+        event = finished_event(row.id, row.tool_name, error=refusal, status="denied")
+        deps.reporter.add(db, "tool_finished", event)
+    await db.commit()
+    deps.reporter.announce()
+    return True
+
+
+async def refuse_while_correcting(state: RunState, deps: RunDeps) -> CallState | None:
+    """The call, refused, when the answer it belongs to was sent back (`correcting.py`). None: it may go on, or
+    it had begun already, and then its record says what became of it."""
+    call = state["call"]
+    if not is_correcting(state):
+        return None
+    async with deps.sessionmaker() as db:
+        row = await tool_execution_service.get(db, uuid.UUID(call["executionId"]))
+        if row is None or not await _refuse(db, deps, row, TOO_LATE, trace=" · while correcting an answer"):
+            return None
+    return {**call, "decision": "denied", "refusal": TOO_LATE}
 
 
 def _execute_deps(deps: RunDeps, tools: toolset.Toolset) -> tool_pipeline.ExecuteDeps:
@@ -189,6 +217,8 @@ async def execute_tool(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     """Run the tool, at most once (the `tool_executions` record makes sure)."""
     deps = runtime.context
     call = state["call"]
+    if refused := await refuse_while_correcting(state, deps):
+        return {"call": refused}
     tools = await _toolset(deps)
     outcome = await tool_pipeline.execute(_execute_deps(deps, tools), uuid.UUID(call["executionId"]))
     update: RunState = {"call": {**call, "result": outcome.text, "failed": outcome.failed}}

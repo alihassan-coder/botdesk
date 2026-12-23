@@ -1,0 +1,55 @@
+import { existsSync, readFileSync } from "node:fs";
+import { newPerson, signUp, skipSetup } from "./steps/account";
+import { letItUseTheDemoApp, makeBot } from "./steps/bots";
+import { approvalCard, botIsDone, openReceipt, reads, say } from "./steps/chat";
+import { letBotsUseThisComputer, OWN_MODEL } from "./steps/computer";
+import { expect, test } from "./journey";
+
+/*
+ * The AI you already have, as a team: the real desktop app and the real OpenCode, with no AI key in BotDesk
+ * at all. Only the AI company is a stand-in (steps/computer.ts).
+ */
+
+const REQUEST = "Write down when lunch is, then tell Sam";
+const NOTE = "Lunch is at noon on Friday.";
+const EMAIL = { to: "sam@example.com", subject: "Lunch", body: NOTE };
+
+test("A bot does a whole job on your own computer, on your own AI: it asks before a command and before an email", async ({ computer, ai }) => {
+  test.setTimeout(300_000);
+  await ai.willAnswer(
+    { hears: REQUEST, then: { use: "shell", with: { command: `echo "${NOTE}" > lunch.txt && echo "The note is saved"` } } },
+    { hears: "The note is saved", then: { use: "botdesk_tools_demo__send_email", with: EMAIL } },
+    { hears: '"sent": true', then: { say: "Done. The note is in lunch.txt, and Sam knows." } },
+  );
+  const { page } = computer;
+  await signUp(page, newPerson("Maya"));
+  await skipSetup(page);
+  await letBotsUseThisComputer(page);
+  await makeBot(page, { name: "Nova", role: "Assistant", model: OWN_MODEL });
+  await letItUseTheDemoApp(page);
+  await say(page, "Nova", REQUEST);
+
+  const note = computer.file("nova", "lunch.txt");
+  await test.step("Is asked before a command runs on the computer, and allows it", async () => {
+    const command = approvalCard(page, "Nova").filter({ hasText: "lunch.txt" });
+    await expect(command).toBeVisible({ timeout: 90_000 });
+    expect(existsSync(note)).toBe(false); // not before the yes
+    await command.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(command).toContainText(/approved by you/i);
+  });
+  await test.step("Is asked before the email goes out, and approves it", async () => {
+    const email = approvalCard(page, "Nova").filter({ hasText: EMAIL.to });
+    await expect(email).toBeVisible({ timeout: 90_000 });
+    await email.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(email).toContainText(/approved by you/i);
+  });
+  await reads(page, "Nova", "Done. The note is in lunch.txt, and Sam knows.");
+  await botIsDone(page);
+  await test.step("Finds the note in the bot's folder", async () => {
+    expect(readFileSync(note, "utf8").trim()).toBe(NOTE);
+  });
+  await test.step("Opens the receipt: BotDesk found the email itself", async () => {
+    const proof = await openReceipt(page, "Nova", /\b1 confirmed/);
+    await expect(proof).toContainText(EMAIL.to);
+  });
+});

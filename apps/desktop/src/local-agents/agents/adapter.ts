@@ -73,8 +73,10 @@ export interface DetectTimeouts {
   versionMs: number;
   signInMs: number;
   probeMs: number;
+  /** How long to listen for more models, for an agent whose providers list theirs after a session starts. */
+  modelsMs: number;
 }
-export const DETECT_TIMEOUTS: DetectTimeouts = { versionMs: 10_000, signInMs: 15_000, probeMs: 30_000 };
+export const DETECT_TIMEOUTS: DetectTimeouts = { versionMs: 10_000, signInMs: 15_000, probeMs: 30_000, modelsMs: 5_000 };
 
 /** The JSON object in a program's output, even with text around it; null when there's none. */
 export function parseJsonObject(text: string): Record<string, unknown> | null {

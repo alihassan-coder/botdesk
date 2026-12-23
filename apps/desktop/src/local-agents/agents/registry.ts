@@ -35,6 +35,11 @@ function openCodeTools(version: string | null, { url, timeoutMs }: { url: string
   return { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...OPENCODE_CONFIG, mcp: { servers: { [TOOLS_SERVER]: server } } }) };
 }
 
+/** OpenCode 2 before 2.0.25 keeps a session's first model list, so a provider that takes a moment is never in it. */
+function openCodeAdvice(version: string | null): string | null {
+  return isAtLeast(version, [2]) && !isAtLeast(version, [2, 0, 25]) ? "Update OpenCode to see every model you set up in it" : null;
+}
+
 /** Antigravity ends a tool call after 180 s and Copilot after 30 s; ACP has no way to raise that. */
 const ANTIGRAVITY_HOLD_MS = 120_000;
 const COPILOT_HOLD_MS = 20_000;
@@ -52,6 +57,8 @@ export function createAgentAdapters({ timeouts = DETECT_TIMEOUTS }: { timeouts?:
         signInCommand: "opencode auth login",
         env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(OPENCODE_CONFIG), OPENCODE_DISABLE_PROJECT_CONFIG: "1" },
         toolsEnv: openCodeTools,
+        modelsComeLate: true,
+        advice: openCodeAdvice,
       },
       { timeouts },
     ),

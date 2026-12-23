@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { WEB_URL } from "../addresses";
 
 export type Person = { name: string; email: string; password: string };
 
@@ -12,7 +13,7 @@ const setupQuestion = (page: Page) => page.getByRole("textbox", { name: "Organiz
 
 export async function signUp(page: Page, person: Person) {
   await test.step(`${person.name} signs up`, async () => {
-    await page.goto("/sign-up");
+    await page.goto(`${WEB_URL}/sign-up`);
     await fillSignUp(page, person);
     await expect(setupQuestion(page)).toBeVisible();
   }, { box: true });

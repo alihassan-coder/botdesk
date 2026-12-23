@@ -59,6 +59,8 @@ test("signing up with an existing email points you to sign in", async ({ page })
 test("forgot password confirms without revealing who has an account", async ({ page }) => {
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "Forgot password?" }).click();
+  // Until it shows, "Email" is the sign-in page's: Next hides that one, and filling it would then wait for ever.
+  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
   // Under load the field can be filled before the page hydrates, and React then drops the value:
   // fill again until the form has it (the button enables once the address is valid).
   const send = page.getByRole("button", { name: "Send reset link" });

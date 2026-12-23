@@ -20,6 +20,7 @@ from src.core.database import utcnow
 from src.models import Run, ToolExecution
 from src.runtime.graph.build import build_graph
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
+from tests.support.jobs import jobs_held
 from tests.support.models import PlannedModel
 
 
@@ -170,7 +171,8 @@ async def test_try_again_keeps_the_steps_already_taken(world: World) -> None:
 async def test_pressing_twice_starts_it_once(world: World) -> None:
     world.model.breaks_at = [0]
     run_id = await world.send("What time is it?")
-    first, second = await world.retry(run_id), await world.retry(run_id)
+    async with jobs_held(world.app.state.runs):
+        first, second = await world.retry(run_id), await world.retry(run_id)
     assert (first.status_code, second.status_code) == (200, 200)
     await world.app.state.runs.wait_until_idle()
 
@@ -186,10 +188,11 @@ async def test_a_stopped_run_starts_afresh(world: World) -> None:
     (stopped,) = await world.unanswered()
     assert (stopped["id"], stopped["status"]) == (run_id, "cancelled")
 
-    again = (await world.retry(run_id)).json()
-    assert again["id"] != run_id
-    assert again["triggerMessageId"] == stopped["triggerMessageId"]
-    assert (await world.retry(run_id)).json()["id"] == again["id"]  # pressed twice: the same new run
+    async with jobs_held(world.app.state.runs):
+        again = (await world.retry(run_id)).json()
+        assert again["id"] != run_id
+        assert again["triggerMessageId"] == stopped["triggerMessageId"]
+        assert (await world.retry(run_id)).json()["id"] == again["id"]  # pressed twice: the same new run
     await world.app.state.runs.wait_until_idle()
     assert (await world.run(again["id"]))["status"] == "succeeded"
     assert await world.unanswered() == []
@@ -202,8 +205,8 @@ async def test_a_run_tried_again_stays_as_careful_as_it_was(world: World) -> Non
     """A webhook's run starts tainted: started afresh, it must not pass for one with a person's words only."""
     run_id = await world.send("What time is it?")
     await world.stopped(run_id, tainted=True, has_read=True)
-    again = uuid.UUID((await world.retry(run_id)).json()["id"])
-    async with world.app.state.sessionmaker() as db:
+    async with jobs_held(world.app.state.runs), world.app.state.sessionmaker() as db:
+        again = uuid.UUID((await world.retry(run_id)).json()["id"])
         afresh = await db.get(Run, again)
     assert afresh is not None and afresh.id != uuid.UUID(run_id)
     assert (afresh.tainted, afresh.has_read) == (True, True)

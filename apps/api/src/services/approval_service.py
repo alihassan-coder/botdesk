@@ -275,7 +275,7 @@ def _is_agents_own(approval: Approval) -> bool:
 
 
 def _asks_for_what_was_read(approval: Approval) -> bool:
-    """A call that asks only because a local agent has read its member's computer (ADR 0042): that agent's own,
+    """A call that could send out what a local agent read on its member's computer (ADR 0042): that agent's own,
     or a teammate's it handed the work to or mentioned. What may go out is that member's, so only they say yes."""
     return READ_TRACE in approval.reason
 

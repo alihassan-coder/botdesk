@@ -815,7 +815,7 @@ class SavedReply:
 
 
 LIMIT_STOP_PART = (
-    "limit-stop"  # {"runId", "requesterId", "text"}: this reply is what its run had when it reached its limit
+    "limit-stop"  # {"runId", "requesterId", "text", "cantContinue"?}: what its run had when it reached its limit
 )
 
 

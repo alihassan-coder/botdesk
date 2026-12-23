@@ -55,6 +55,10 @@ MAX_COPIES = 99
 LOADED_TOGETHER = 8  # files asked of a storage outside at the same time
 
 
+class NotStored(BadRequest):
+    """The storage didn't say it wrote or deleted the bytes. It may have: only its answer can be lost."""
+
+
 def clean_path(path: str) -> str:
     """`reports/march.csv`, or `BadRequest`. The same rules for people and bots."""
     path = path.strip()
@@ -181,7 +185,7 @@ async def save(
     try:
         await storage.files.put(key, data, content_type=kind)
     except StorageError as error:
-        raise BadRequest(str(error)) from None
+        raise NotStored(str(error)) from None
     if file is not None and file.storage == DATABASE and not replacing:  # moved on: free its space
         await storage_service.database_storage(db, org_id, settings).delete(file.storage_key)
 
@@ -357,7 +361,7 @@ async def delete(
         try:
             await holder.delete(key)
         except StorageError as error:
-            raise BadRequest(str(error)) from None
+            raise NotStored(str(error)) from None
     if with_history:
         await file_history.drop_all(db, storage, org_id=org_id, bot_id=bot_id, path=path, settings=settings)
 

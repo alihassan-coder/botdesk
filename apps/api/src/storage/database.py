@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.rate_limit import Limit, RateLimiter
 from src.models import FileBlob
-from src.storage.base import StorageError, check_key, round_trip
+from src.storage.base import FileGone, StorageError, check_key, round_trip
 
 MB = 1024 * 1024
 # What files held before a bot replaced them (`services/file_history.py`), in every storage. It makes room for
@@ -100,7 +100,7 @@ class DatabaseStorage:
     async def get(self, key: str) -> bytes:
         data = await self._db.scalar(select(FileBlob.data).where(self._this(check_key(key))))
         if data is None:
-            raise StorageError("That file isn't there any more.")
+            raise FileGone()
         return data
 
     async def get_many(self, keys: Sequence[str]) -> dict[str, bytes]:

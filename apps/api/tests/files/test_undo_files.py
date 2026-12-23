@@ -41,7 +41,8 @@ class Desk:
     async def undo(self, tool: str, result: dict[str, Any], **args: Any) -> UndoResult:
         registered = self.work.app.state.runs.registry.get(f"files.{tool}")
         filler = {"save": {"text": ""}, "edit": {"before": "x", "after": ""}, "delete": {}}[tool]
-        came = await registered.spec.undo(registered.spec.args_model(**filler, **args), result, self.work.ctx)
+        ctx = self.work.as_call("undone:undo")
+        came = await registered.spec.undo(registered.spec.args_model(**filler, **args), result, ctx)
         assert isinstance(came, UndoResult)
         return came
 
@@ -217,11 +218,19 @@ async def test_the_shared_folder_has_a_history_of_its_own(diskless: Desk) -> Non
 # How much is kept, and for how long
 
 
-async def test_ten_versions_of_a_file_and_not_more(desk: Desk) -> None:
-    results = [await desk.save("log.md", f"day {day}") for day in range(13)]
-    assert await desk.kept() == await desk.bytes_kept() == 10
-    assert (await desk.undo("save", results[12], path="log.md")).undone is True
-    assert await desk.text("log.md") == "day 11"
+async def test_thirty_versions_of_a_file_and_not_more(desk: Desk) -> None:
+    results = [await desk.save("log.md", f"day {day}") for day in range(33)]
+    assert await desk.kept() == await desk.bytes_kept() == 30
+    for day in range(32, 2, -1):  # an undo keeps what it replaces, and pushes out none of the others
+        assert (await desk.undo("save", results[day], path="log.md")).undone is True
+        assert await desk.text("log.md") == f"day {day - 1}"
+    assert await desk.kept() == await desk.bytes_kept() == 60
+    assert (await desk.undo("save", results[2], path="log.md")).undone is False
+    await desk.save("log.md", "a new day")  # what undos kept makes room, not what a save did
+    assert await desk.kept() == await desk.bytes_kept() == 30
+    async with desk.work.app.state.sessionmaker() as db:
+        kept = list(await db.scalars(select(FileVersion).order_by(FileVersion.created_at)))
+    assert [version.spare for version in kept] == [False] * 30
 
 
 async def test_after_thirty_days_they_go(desk: Desk) -> None:
@@ -256,6 +265,21 @@ async def test_old_versions_make_room_and_never_stop_a_save(where: str) -> None:
         assert full.status_code == 400 and "has used its 2 MB" in full.text
 
 
+@pytest.mark.parametrize("where", ["local", "database"])
+async def test_when_space_is_short_an_undos_own_copy_goes_first(where: str) -> None:
+    """2 MB for everything, and four times 0.4 of it is taken: the first undo has no room for a copy of its own."""
+    limits: dict[str, Any] = {"local_files_quota_mb": 2, "database_files_quota_mb": 2, "local_files": where == "local"}
+    async with a_bot_at_work("Scout", TEST_SETTINGS.model_copy(update=limits)) as work:
+        desk = Desk(work)
+        texts = [letter * (800 * KB // 2) for letter in "abcde"]
+        results = [await desk.save("big.md", text) for text in texts]
+        await desk.upload("a.bin", b"x" * 40 * KB)
+        assert await desk.kept() == 4
+        for result, before in zip(results[:0:-1], texts[-2::-1], strict=True):
+            assert (await desk.undo("save", result, path="big.md")).undone is True
+            assert await desk.text("big.md") == before
+
+
 async def test_a_full_server_takes_the_oldest_of_anyones(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = DISKLESS.model_copy(update={"database_files_total_mb": 1})
     async with a_bot_at_work("Scout", settings) as work:
@@ -273,7 +297,7 @@ async def test_a_full_server_takes_the_oldest_of_anyones(monkeypatch: pytest.Mon
 
 
 async def test_what_cant_be_kept_is_still_saved(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def full(*_: Any) -> bool:
+    async def full(*_: Any, **__: Any) -> None:
         raise StorageError("The storage doesn't answer.")
 
     await desk.upload("plan.md", b"Ali's plan")

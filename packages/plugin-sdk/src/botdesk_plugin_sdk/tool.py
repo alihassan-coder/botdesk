@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,6 +83,8 @@ class UndoResult:
 
 ToolUndo = Callable[[Any, ToolResult, ToolContext], Awaitable[UndoResult]]
 """`async def undo(args: YourArgs, result: ToolResult, ctx: ToolContext) -> UndoResult`."""
+ToolChanged = Callable[[ToolResult], Sequence[tuple[str, ...]]]
+"""`def changed(result: ToolResult) -> list[tuple[str, ...]]`."""
 
 
 class NoArgs(BaseModel):
@@ -135,6 +137,12 @@ class ToolSpec:
     # destroy anything for good, and make it safe to run twice. `ctx.http` may write here. Raise when you
     # couldn't reach the app: people may then try again. Leave it out for what can't be taken back.
     undo: ToolUndo | None = None
+    # Goes with `undo`: the places in the app this call really changed, by what its result says. A place is
+    # named from the whole to the part: `("thread-7",)` is all of a thread, `("thread-7", "INBOX")` its label.
+    # While a later call of the same run at the same place, or around or inside it, isn't undone yet, this one
+    # waits for that. None at all: the call changed nothing (or its result doesn't say), so nobody is offered
+    # an Undo. Leave it out when every call makes something of its own.
+    changed: ToolChanged | None = None
     # The same call in the past tense, for the record people read afterwards ("Email sent to
     # sara@acme.dev"). Default: the summary.
     done: Callable[[Any], str] | None = None

@@ -16,6 +16,10 @@ FILES_PLUGIN_ID = "files"
 MAX_SAVE_CHARS = 500_000
 READ_CHARS = 20_000
 
+# What was there before a save, a change or a delete, as its result notes it (`before`): the id of the version
+# BotDesk kept of it (ADR 0051), or one of these.
+NOTHING, THE_SAME, LOST = "nothing", "the same", "lost"
+
 _PATH = "Where the file is inside the folder, with folders if you like: reports/march.csv."
 _SHARED = "True for the shared folder every bot in the organization can read; false (default) for your own."
 
@@ -91,6 +95,19 @@ class EditArgs(BaseModel):
 class DeleteArgs(BaseModel):
     path: str = Field(min_length=1, max_length=300, description=_PATH)
     shared: bool = Field(default=False, description=_SHARED)
+
+
+def changed(result: ToolResult) -> list[tuple[str, ...]]:
+    """The file a call really changed, unless its result has nothing an undo could go by."""
+    before, path = result.get("before"), result.get("path") or result.get("deleted")
+    if not isinstance(before, str) or before in (THE_SAME, LOST) or not path:
+        return []
+    return [("shared" if result.get("shared") else "own", str(path))]
+
+
+def made(result: ToolResult) -> str | None:
+    """The path of a file that wasn't there before the call: undoing it takes the file away."""
+    return str(result["path"]) if result.get("before") == NOTHING and result.get("path") else None
 
 
 class _Unavailable:
@@ -225,6 +242,7 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 summarize=lambda args: f"Change part of {args.path}",
                 confirm=confirm_edited,
                 undo=undo,
+                changed=changed,
                 done=lambda args: f"{args.path} changed",
             ),
             ToolSpec(
@@ -241,6 +259,7 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 summarize=lambda args: f"Save {args.path}",
                 confirm=confirm_saved,
                 undo=undo,
+                changed=changed,
                 done=lambda args: f"{args.path} saved",
             ),
             ToolSpec(
@@ -254,6 +273,7 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 summarize=lambda args: f"Delete {args.path}",
                 confirm=confirm_deleted,
                 undo=undo,
+                changed=changed,
                 done=lambda args: f"{args.path} deleted",
             ),
         ),

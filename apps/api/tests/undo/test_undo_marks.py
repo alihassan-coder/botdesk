@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.services import undo_marks
-from src.services.undo_marks import Mark, refreshed, shown
+from src.services.undo_marks import Mark, refreshed, shown, touch
 
 NOON = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 
@@ -16,7 +16,14 @@ def done(state: str, *, at: int = 0, by: str = "Ali", detail: str | None = None)
 
 def test_the_newest_hundred_are_offered_first() -> None:
     marks = [Mark(str(n), can_undo=True) for n in range(120)]
-    assert shown(marks) == {"undo": {"actionIds": [str(n) for n in range(119, 19, -1)]}, "undone": None}
+    offer = {"actionIds": [str(n) for n in range(119, 19, -1)], "removes": []}
+    assert shown(marks) == {"undo": offer, "undone": None}
+
+
+def test_the_files_that_would_go_are_named_once_and_only_while_offered() -> None:
+    a, b = Mark("1", can_undo=True, removes="a.md"), Mark("2", can_undo=True, removes="b.md")
+    settled = Mark("3", state="undone", by_id="1", at=NOON)
+    assert shown([a, a, settled, b])["undo"]["removes"] == ["b.md", "a.md"]
 
 
 def test_one_that_failed_is_still_offered_and_isnt_undone() -> None:
@@ -25,7 +32,7 @@ def test_one_that_failed_is_still_offered_and_isnt_undone() -> None:
 
 def test_the_last_one_to_undo_some_is_named() -> None:
     both = shown([done("undone", at=5, by="Sara"), done("undone", at=1), Mark("3", can_undo=True)])
-    assert both["undo"] == {"actionIds": ["3"]}
+    assert both["undo"] == {"actionIds": ["3"], "removes": []}
     assert both["undone"] == {
         "count": 2,
         "by": {"id": "1", "name": "Sara"},
@@ -41,6 +48,12 @@ def test_what_stays_is_said_with_its_own_words_for_one_and_counted_for_more() ->
         0,
         "All 3 stay as they are: they changed since, or can't be put back any more.",
     )
+
+
+def test_places_touch_when_one_is_around_the_other() -> None:
+    thread, inbox, starred = ("t1",), ("t1", "INBOX"), ("t1", "STARRED")
+    assert touch([thread], [inbox]) and touch([inbox], [thread]) and touch([starred, inbox], [inbox])
+    assert not touch([inbox], [starred]) and not touch([inbox], [("t2",)]) and not touch([], [thread])
 
 
 def test_only_rows_that_speak_of_undoing_change() -> None:

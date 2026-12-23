@@ -25,7 +25,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from botdesk_plugin_sdk import show_hidden
-from sqlalchemy import ColumnElement, and_, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -411,8 +411,10 @@ async def _calls(
     db: AsyncSession, run_ids: list[uuid.UUID], registry: ToolRegistry, *, user_id: uuid.UUID
 ) -> dict[uuid.UUID, list[Call]]:
     """Each run's finished tool calls and how they really ended, in the order they happened. Of their results
-    only the two fields that say so are read: a result can be long."""
+    only the two fields that say so are read, as a result can be long; all of it for what can be undone, whose
+    results are short and say what an undo goes by."""
     undoer = aliased(User)
+    undoable = [tool.name for tool in registry.tools() if undo_marks.has_undo(tool)]
     rows = await db.execute(
         select(
             ToolExecution.id,
@@ -421,6 +423,8 @@ async def _calls(
             ToolExecution.undo_by,
             ToolExecution.undo_at,
             undoer.name.label("undone_by"),
+            ToolExecution.connection_id,
+            case((ToolExecution.tool_name.in_(undoable), ToolExecution.result)).label("result"),
             _not_anothers_account(user_id).label("theirs_to_decide"),
             ToolExecution.run_id,
             ToolExecution.tool_name,

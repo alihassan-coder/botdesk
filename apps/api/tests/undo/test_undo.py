@@ -37,7 +37,7 @@ async def test_a_draft_is_undone_from_its_receipt(office: Office) -> None:
     run = await office.run("Write to Sara")
     _, receipt = await office.last()
     (row,) = [row for row in receipt["rows"] if row["title"] == "Draft saved for sara@acme.dev"]
-    assert row["undo"] == {"actionIds": [row["actionId"]]} and row["undone"] is None
+    assert row["undo"] == {"actionIds": [row["actionId"]], "removes": []} and row["undone"] is None
     assert row["actionIds"] == [row["actionId"]]
 
     answered = await office.client.post(f"{office.org}/actions/undo", json=row["undo"])
@@ -161,7 +161,7 @@ async def test_an_account_that_needs_reconnecting_can_be_tried_again(desk: Desk)
     (result,) = (await desk.undone(book))["results"]
     assert result["state"] == "failed" and "needs reconnecting" in result["detail"]
     (row,) = await desk.rows()
-    assert (row["undo"], row["undone"]) == ({"actionIds": [book]}, None)
+    assert (row["undo"], row["undone"]) == ({"actionIds": [book], "removes": []}, None)
 
 
 async def test_what_was_read_on_a_members_computer_is_theirs(desk: Desk) -> None:
@@ -216,7 +216,7 @@ async def test_an_app_thats_down_can_be_tried_again(desk: Desk) -> None:
         "at": None,
     }
     (row,) = await desk.rows()
-    assert (row["undo"], row["undone"], await desk.lines()) == ({"actionIds": [book]}, None, [])
+    assert (row["undo"], row["undone"], await desk.lines()) == ({"actionIds": [book], "removes": []}, None, [])
     desk.shelf.says.clear()
     assert states(await desk.undone(book)) == ["undone"]
     assert await desk.lines() == ["Ali undid: a book put on the shelf"]
@@ -255,7 +255,7 @@ async def test_a_slow_app_and_a_broken_tool_fail_in_plain_words(desk: Desk, monk
 async def test_alike_actions_go_together_newest_first_and_only_some_stay(desk: Desk) -> None:
     ids = await desk.did("one", "two", "three", "four", account=await desk.connect())
     (row,) = await desk.rows()
-    assert (row["count"], row["actionIds"], row["undo"]) == (4, ids, {"actionIds": ids[::-1]})
+    assert (row["count"], row["actionIds"], row["undo"]) == (4, ids, {"actionIds": ids[::-1], "removes": []})
     desk.shelf.says["two"] = 409
     answer = await desk.undone(*ids)
     assert states(answer) == ["undone", "kept", "undone", "undone"]
@@ -426,13 +426,13 @@ async def test_the_away_report_offers_the_same(desk: Desk) -> None:
     await desk.did("three", account=None, call={"tool_name": "demo.create_note"})
     actions = [action for item in (await desk.team.report())["done"] for action in item["actions"]]
     offered = {action["text"]: (action["undo"], action["undone"]) for action in actions}
-    assert offered["Used “Put on the shelf” in Shelf, 2 times"] == ({"actionIds": ids[::-1]}, None)
+    assert offered["Used “Put on the shelf” in Shelf, 2 times"] == ({"actionIds": ids[::-1], "removes": []}, None)
     assert [both for text, both in offered.items() if "Shelf" not in text] == [(None, None)]
 
     answer = await desk.undone(ids[0])
     (item,) = [i for i in (await desk.team.report())["done"] if "Shelf" in i["actions"][0]["text"]]
     (action,) = item["actions"]
-    assert action["undo"] == {"actionIds": [ids[1]]}
+    assert action["undo"] == {"actionIds": [ids[1]], "removes": []}
     assert action["undone"]["count"] == 1 and action["undone"]["by"] == answer["by"]
 
 

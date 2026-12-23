@@ -68,6 +68,7 @@ class Shelf:
             risk="write-external",
             handler=put,
             undo=undo,
+            changed=lambda result: [tuple(str(result["put"]).split("/"))] if result.get("put") else [],
             done=lambda args: f"{args.what} put on the shelf",
         )
         return PluginManifest(
@@ -117,7 +118,7 @@ class Desk:
             row = self.team.call(
                 run_id, tool, "write-external", "succeeded", at=now + timedelta(seconds=at), connection_id=account
             )
-            row.args, row.result = {"what": what}, {"put": what}
+            row.args, row.result, row.finished_at = {"what": what}, {"put": what}, row.created_at
             for name, value in (call or {}).items():
                 setattr(row, name, value)
             rows.append(row)

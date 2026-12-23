@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import BigInteger, ForeignKey, Index, String
+from sqlalchemy import BigInteger, ForeignKey, Index, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base, CreatedAtMixin, IdMixin
@@ -13,7 +13,8 @@ class FileVersion(IdMixin, CreatedAtMixin, Base):
     needed (`services/file_history.py`).
 
     Everything needed to put the file back as it was: `file_id` is the file's id then (messages that carry the
-    file name it), `run_id` and `user_id` who had saved it."""
+    file name it), `run_id` and `user_id` who had saved it. `spare`: no action of a bot goes by it. It's what an
+    undo itself replaced, so it goes first."""
 
     __tablename__ = "file_versions"
     __table_args__ = (
@@ -32,3 +33,4 @@ class FileVersion(IdMixin, CreatedAtMixin, Base):
     sha256: Mapped[str] = mapped_column(String(64))
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    spare: Mapped[bool] = mapped_column(default=False, server_default=false())

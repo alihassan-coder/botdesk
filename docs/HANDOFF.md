@@ -18,8 +18,8 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 - **Self-hosters** who rely on AI keys in the server's environment must set `LEND_SERVER_KEYS=true`, or bots without another key stop answering. Put it at the top of the release notes. The public server has no such keys.
 - **Offline development** needs `STAND_IN_MODEL=true` for the stand-in model.
 - **Checked with the real thing (2026-12-23):** the desktop app's code with OpenCode 2.0 on a free model: it asks before a command, a config file can't switch that off, and a bot's own tool waits for its answer (`BOTDESK_REAL_OPENCODE=1`, `apps/desktop/tests/local-agents/real-opencode.spec.ts`).
-- **Checked on every change:** a whole job through the real desktop app and the real OpenCode, with only the AI company a stand-in (`apps/web/journeys/desktop-app.spec.ts`): it asks before a command and before an email, and the receipt confirms the email.
-- **Nobody has checked:** a real AI provider's key, Claude Code or Codex for real, the installed app (the check above runs the built one), or `apps/api/evals` with a real model.
+- **Checked on every change:** a whole job through the real desktop app and the real Claude Code, Codex and OpenCode, with only the AI company a stand-in (`apps/web/journeys/desktop-app.spec.ts`): it asks before a command and before an email, the receipt confirms the email, a second message goes on in the same session, and a no is a no. Their versions are fixed in `ci.yml`; raise them now and then.
+- **Nobody has checked:** a real AI provider's key, signing in with a real plan and reaching its limit, the installed app (the check above runs the built one), or `apps/api/evals` with a real model.
 - For some seconds of a deploy, an old worker can take a new Continue and start it from nothing (reasoned in review, not seen).
 - A bot made between the migrations and the deploy has no web search until someone switches it on.
 
@@ -71,6 +71,8 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 - **Models & keys says when bots can't search the web** with the keys there are (Gemini or Groq alone), and what fixes it (ADR 0038).
 - **Photos:** one that's too big is sent as a smaller copy instead of being refused (ADR 0039).
 - **What was read on a member's computer reaches no other AI company through a check:** one rule for both kinds of check, `runtime/checking/who_may_check.py`, for the whole chat back to `/new`. The part of it that mattered on the live site went out first, as pull request 17.
+- **Claude Code and Codex, as they really are:** what they do differently from our stand-ins, found by whole jobs in CI, is in the [contract](architecture/local-agents-contract.md). It reaches people with the desktop app 0.3.0.
+- **A Codex before 0.142** still gives up on a tool that waits for an approval, and before 0.154 it runs what it types into an open program without asking. Updating Codex cures both.
 - Never tried for real: undoing with a real Gmail account, a second opinion from a real model.
 - After that: undoing settings, bots and routines a bot changed; a second opinion on what a local agent asks; what a bot remembers or saved in a file doesn't carry the mark "read on a member's computer".
 

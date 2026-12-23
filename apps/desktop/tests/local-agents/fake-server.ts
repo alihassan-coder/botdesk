@@ -22,6 +22,10 @@ export class FakeDesktopServer {
   readonly taken: string[] = [];
   readonly authHeaders: string[] = [];
   readonly urls: string[] = [];
+  /** Link codes that still work; each works once. */
+  readonly linkCodes = new Set<string>();
+  /** What computers said about themselves when they linked with a code. */
+  readonly linked: { name: string; platform: string; appVersion: string }[] = [];
   /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
   permission: (ask: PermissionAsk, call: number) => Answer<PermissionAnswer> | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
   /** The bot's tools for every turn; null is a server from before them (404). */
@@ -91,12 +95,23 @@ export class FakeDesktopServer {
       if (body === undefined) return void response.writeHead(status).end();
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     };
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    if (request.method === "POST" && path === "/desktop/link") {
+      const { code, ...computer } = (await readJson(request)) as { code: string; name: string; platform: string; appVersion: string };
+      if (!this.linkCodes.delete(code)) return json(400, { detail: "This link code doesn't work." });
+      this.linked.push(computer);
+      this.unauthorized = false;
+      return json(201, { desktop: { id: "desk-1", name: computer.name }, token: TOKEN });
+    }
     if (this.unauthorized || request.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { detail: "This desktop isn't linked." });
     const body = await readJson(request);
-    const path = url.pathname.replace(/^\/api\/v1/, "");
     const wait = Number(url.searchParams.get("wait") ?? "0");
 
     if (request.method === "GET" && path === "/desktop") return json(200, { id: "desk-1", name: "Ali's PC" });
+    if (request.method === "DELETE" && path === "/desktop") {
+      this.unauthorized = true;
+      return json(204);
+    }
     if (request.method === "PUT" && path === "/desktop/agents") {
       this.reports.push(body as { appVersion: string; agents: DetectedAgent[] });
       return json(200, { id: "desk-1", name: "Ali's PC" });

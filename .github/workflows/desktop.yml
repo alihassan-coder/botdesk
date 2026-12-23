@@ -2,7 +2,8 @@
 #
 # Push a tag like `desktop-v0.1.0` (the version in apps/desktop/package.json) and this builds the
 # Windows installer (.exe), the macOS disk images (.dmg, Intel and Apple Silicon) and the Linux
-# AppImage and .deb, each on its own system, and publishes them to one GitHub Release for that tag.
+# AppImage and .deb, each on its own system, and publishes them to one GitHub Release for that tag, with
+# the `botdesk` command's archive (ADR 0052) next to them.
 # Installed apps update themselves from it. Run it by hand (Actions → Desktop app → Run workflow)
 # to build the installers without releasing them: they're attached to the run as artifacts.
 #
@@ -59,6 +60,7 @@ jobs:
           - **Windows:** `BotDesk-Setup-<version>.exe`
           - **macOS:** `BotDesk-<version>-arm64.dmg` (Apple Silicon) or `BotDesk-<version>-x64.dmg` (Intel)
           - **Linux:** `BotDesk-<version>-x86_64.AppImage` or `BotDesk-<version>-amd64.deb`
+          - **A computer that's always on, without a window:** `botdesk-command.tgz`. Don't download it by hand: Settings → Local agents shows the one line to run there
 
           Until the app is code-signed, Windows and macOS warn when you open the installer. What to do: [signing and releases](https://github.com/alihassan-coder/botdesk/blob/main/docs/desktop/signing-and-releases.md).
           EOF
@@ -159,9 +161,54 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The same code without a window: one small archive for every system. ci.yml runs it on Linux and macOS.
+  command:
+    name: The command
+    needs: release
+    if: always() && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @botdesk/desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: Pack it
+        run: pnpm --filter @botdesk/desktop run pack:command "$RUNNER_TEMP"
+
+      - name: It starts, and is this version
+        run: |
+          said=$(cd "$(mktemp -d)" && npx -y "$RUNNER_TEMP/botdesk-command.tgz" --version)
+          test "$said" = "$(node -p "require('./apps/desktop/package.json').version")"
+
+      # Without a version in its name: the website sends people to the newest release's.
+      - name: Upload it to the release
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/botdesk-command.tgz" --clobber
+
+      - name: Keep it with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: botdesk-command
+          path: ${{ runner.temp }}/botdesk-command.tgz
+          retention-days: 14
+
   publish:
     name: Publish the release
-    needs: build
+    needs: [build, command]
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-latest
     timeout-minutes: 5

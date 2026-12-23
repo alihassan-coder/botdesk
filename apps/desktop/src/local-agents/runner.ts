@@ -384,7 +384,7 @@ export class Runner {
     const usage = result.usage && Number.isFinite(result.usage.inputTokens) && Number.isFinite(result.usage.outputTokens) ? result.usage : null;
     if (reason === "server") return { status: "cancelled", reply, error: null, sessionId, usage };
     if (reason === "time") return { status: "failed", reply, error: `Stopped after ${duration(turn.maxSeconds)}, the time limit for a turn.`, sessionId, usage };
-    if (reason === "quit") return { status: "failed", reply, error: "The BotDesk app was closed on this computer.", sessionId, usage };
+    if (reason === "quit") return { status: "failed", reply, error: "BotDesk was closed on this computer.", sessionId, usage };
     if (result.status === "failed") return { status: "failed", reply, error: cut(result.error || "The local agent failed.", 2_000), sessionId, usage, ...(result.limit ? { limit: result.limit } : {}) };
     return { status: result.status, reply, error: null, sessionId, usage };
   }

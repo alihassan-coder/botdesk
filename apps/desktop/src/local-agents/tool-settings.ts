@@ -2,7 +2,8 @@
  * Where AI tools keep their settings, hooks, rules and MCP servers, and git's own files. An agent that
  * writes there could let itself, or its next turn, skip BotDesk's questions (an allow rule, a hook, an
  * auto-run workflow). So a permission question that touches one is asked as "other", the riskiest kind,
- * whatever the agent called it. Reading counts too: these places also hold the tools' sign-ins.
+ * whatever the agent called it. Reading counts too: these places also hold the tools' sign-ins, and
+ * BotDesk's own (the command keeps its link in a file).
  */
 import { cut } from "./agents/adapter";
 import type { PermissionAsk } from "./types";
@@ -10,9 +11,9 @@ import type { PermissionAsk } from "./types";
 /** Folders, by name, anywhere in a path. */
 const FOLDERS = [".claude", ".codex", ".opencode", ".gemini", ".copilot", ".vscode", ".git", ".agent", ".agents"];
 /** Files, by name. */
-const FILES = [".mcp.json", ".claude.json", "opencode.json", "opencode.jsonc"];
+const FILES = [".mcp.json", ".claude.json", "opencode.json", "opencode.jsonc", "botdesk-link.json"];
 /** Paths that start like these. */
-const PREFIXES = [".github/copilot-", ".github/copilot/", ".config/opencode/", ".config/opencode"];
+const PREFIXES = [".github/copilot-", ".github/copilot/", ".config/opencode/", ".config/opencode", ".config/botdesk/", ".config/botdesk"];
 
 /** Input fields that name files, folders or commands; written content isn't read. */
 const PATH_KEYS = new Set(["file_path", "filePath", "notebook_path", "path", "paths", "files", "locations", "command", "cmd", "cwd", "grantRoot", "target", "destination", "source", "old_path", "new_path", "uri"]);

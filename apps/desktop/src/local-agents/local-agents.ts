@@ -7,7 +7,7 @@ import { mkdir } from "node:fs/promises";
 import type { AgentAdapter, AgentEnv } from "./agents/adapter";
 import { parseLinkInput } from "./checks";
 import { detectAgents, settleChecks } from "./detection";
-import type { LinkStore } from "./link-store";
+import type { LinkKeeper } from "./link-store";
 import { Runner, type RunnerTiming } from "./runner";
 import { createDesktopApi, DesktopApiError, NetworkError, type Fetch } from "./server-api";
 import type { FolderSettings } from "./settings-store";
@@ -19,7 +19,7 @@ export interface LocalAgentsOptions {
   computerName: string;
   env: AgentEnv & { stopAll(): Promise<void> };
   adapters: Map<AgentId, AgentAdapter>;
-  links: LinkStore;
+  links: LinkKeeper;
   folders: FolderSettings;
   fetch: Fetch;
   /** The native folder picker; null when cancelled. */

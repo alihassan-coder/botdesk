@@ -16,9 +16,18 @@ export interface SecretBox {
   decrypt(data: Buffer): Promise<{ text: string; reEncrypt: boolean }>;
 }
 
+/** Where a link is kept: LinkStore in the app; the command has its own (command/link-file.ts), which the app never loads. */
+export interface LinkKeeper {
+  /** Whether a saved link outlives the program. */
+  readonly secure: boolean;
+  load(): Promise<Link | null>;
+  save(link: Link): Promise<{ persisted: boolean }>;
+  clear(): void;
+}
+
 const FORMAT = 1;
 
-export class LinkStore {
+export class LinkStore implements LinkKeeper {
   private memory: Link | null = null;
   private available = false;
 
@@ -73,7 +82,7 @@ export class LinkStore {
   }
 }
 
-function parseLink(value: unknown): Link | null {
+export function parseLink(value: unknown): Link | null {
   if (typeof value !== "object" || value === null) return null;
   const { desktopId, token, apiOrigin } = value as Record<string, unknown>;
   if (typeof desktopId !== "string" || typeof token !== "string" || typeof apiOrigin !== "string") return null;

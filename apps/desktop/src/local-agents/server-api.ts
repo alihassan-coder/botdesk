@@ -64,10 +64,13 @@ const TOOL_CALL_MS = 700_000;
 /** Long polls get their wait plus this. */
 const SLACK_MS = 15_000;
 
-export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }): DesktopApi {
-  const base = `${link.apiOrigin}/api/v1`;
+export type Call = (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal; timeoutMs?: number }) => Promise<{ status: number; data: unknown }>;
 
-  async function call(method: string, path: string, { body, signal, timeoutMs = CALL_MS }: { body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ status: number; data: unknown }> {
+/** Calls the API of the server at `origin`, with `token` when there is one. Throws DesktopApiError and NetworkError. */
+export function createCaller({ origin, token, fetch }: { origin: string; token: string | null; fetch: Fetch }): Call {
+  const base = `${origin}/api/v1`;
+
+  return async (method, path, { body, signal, timeoutMs = CALL_MS } = {}) => {
     const limit = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, limit]) : limit;
     let response: Awaited<ReturnType<Fetch>>;
@@ -75,7 +78,7 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
     try {
       response = await fetch(`${base}${path}`, {
         method,
-        headers: { authorization: `Bearer ${link.token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { ...(token === null ? {} : { authorization: `Bearer ${token}` }), accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: combined,
       });
@@ -97,8 +100,11 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
       throw new DesktopApiError(response.status, detail.slice(0, 300));
     }
     return { status: response.status, data };
-  }
+  };
+}
 
+export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }): DesktopApi {
+  const call = createCaller({ origin: link.apiOrigin, token: link.token, fetch });
   const wait = (seconds: number) => Math.max(0, Math.min(25, Math.round(seconds)));
 
   return {

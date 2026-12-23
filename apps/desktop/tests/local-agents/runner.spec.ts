@@ -520,7 +520,7 @@ test("quitting the app with a server that doesn't keep sessions finishes a runni
   server.addTurn(localTurn({ id: "t-12" }));
   await expect.poll(() => started).toBe(true);
   await r.stop("quit");
-  expect(server.finished.get("t-12")).toMatchObject({ status: "failed", error: "The BotDesk app was closed on this computer.", reply: "partial" });
+  expect(server.finished.get("t-12")).toMatchObject({ status: "failed", error: "BotDesk was closed on this computer.", reply: "partial" });
 });
 
 /** An adapter that asks one question and replies with the decision it got. */

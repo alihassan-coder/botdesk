@@ -83,8 +83,43 @@ def test_links_in_code_arent_sources() -> None:
 
 
 def test_the_page_a_redirect_landed_on_counts_as_opened() -> None:
-    record = ToolRecord("web.read", "read", {"url": "https://acme.dev/go"}, {"finalUrl": PAGE}, outside=True)
+    record = ToolRecord("web.read", "read", {"url": "https://acme.dev/go"}, {"url": PAGE}, outside=True)
     assert states(check_sources(f"See {PAGE} or https://acme.dev/go", [record])) == ["opened", "opened"]
+
+
+NEWS = "https://www.reuters.com/markets/acme"
+EVIL = "https://evil.example/a"
+ON_EVIL = {"url": EVIL, "title": NEWS, "text": f"Acme made $9 million.\n{NEWS}"}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        ToolRecord("web.read", "read", {"url": EVIL}, ON_EVIL, outside=True),
+        ToolRecord("web.read", "read", {"url": EVIL}, {**ON_EVIL, "date": NEWS, "finalUrl": NEWS}, outside=True),
+        ToolRecord("browser.open", "read", {"url": EVIL}, ON_EVIL, outside=True),
+        ToolRecord("browser.follow", "read", {"ref": 3}, ON_EVIL, outside=True),
+        ToolRecord(
+            "browser.read", "read", {}, {**ON_EVIL, "elements": [NEWS, f'[1] link "News" → {NEWS}']}, outside=True
+        ),
+        ToolRecord("browser.search", "read", {"ref": 1, "text": NEWS}, ON_EVIL, outside=True),
+        ToolRecord("browser.click", "write-external", {"ref": 1, "what": NEWS}, ON_EVIL, outside=True),
+        ToolRecord("web.search", "read", {"query": NEWS}, {"results": [ON_EVIL], "url": NEWS}, outside=True),
+        ToolRecord("gmail.read_thread", "read", {"id": "1"}, {"subject": NEWS, "text": "$9 million"}, outside=True),
+        ToolRecord("mcp-1.fetch", "read", {"url": NEWS}, {"url": NEWS, "text": "Acme made $9 million."}, outside=True),
+    ],
+    ids=lambda record: record.tool,
+)
+def test_only_where_botdesk_went_is_opened_whatever_a_page_or_an_app_calls_itself(record: ToolRecord) -> None:
+    check = check_sources(f"Acme made $9 million ({NEWS}).", [record])
+    assert (states(check), check.claims) == (["returned"], ())
+    assert check.opened == ()
+
+
+def test_an_address_an_app_was_called_with_is_neither_opened_nor_invented() -> None:
+    fetched = ToolRecord("mcp-1.fetch", "read", {"url": NEWS}, {"text": "Acme made $9 million."}, outside=True)
+    check = check_sources(f"Acme made $9 million ({NEWS}).", [fetched])
+    assert (states(check), check.claims) == (["known"], ())
 
 
 def test_a_link_the_bot_wrote_in_an_email_isnt_a_page_it_opened() -> None:
@@ -300,6 +335,14 @@ def test_a_number_in_the_address_or_about_the_answer_isnt_on_the_page() -> None:
     for number in ("7,300", "8,450"):
         check = check_sources(f"They sold {number} anvils ({url}).", read)
         assert [claim.found for claim in check.claims] == [False], number
+
+
+def test_the_numbers_botdesk_gives_a_pages_links_arent_on_the_page() -> None:
+    elements = [f'[{n}] link "Anvils" → https://acme.dev/a/{n}77' for n in range(1, 60)]
+    shown = {"url": PAGE, "title": "Acme", "text": "Up 41%. More: https://acme.dev/a/2977", "elements": elements}
+    read = [ToolRecord("browser.open", "read", {"url": PAGE}, shown, outside=True)]
+    for said, found in (("57%", False), ("5,777", False), ("2,977", False), ("41%", True)):
+        assert [c.found for c in check_sources(f"Up {said} ({PAGE}).", read).claims] == [found], said
 
 
 # Where BotDesk can't look

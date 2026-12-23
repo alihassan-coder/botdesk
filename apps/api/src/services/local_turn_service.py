@@ -160,7 +160,7 @@ async def hand_over(
     assert bot is not None  # a run goes with its bot
     requester = await db.get(User, run.requester_id) if run.requester_id else None
     chat = BotInChat(run.thread_id, run.bot_id)
-    desktop = await ready_desktop(db, requester.id, local.agent, chat) if requester else None
+    desktop = await ready_desktop(db, requester.id, local, chat) if requester else None
     if requester is None or desktop is None:
         who = f"{requester.name} has" if requester else "nobody in particular asked for this run, so there's"
         return NoDesktop(

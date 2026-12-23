@@ -141,9 +141,18 @@ async def add_events(
 
 
 async def ask_permission(
-    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: PermissionAsk, *, wait: int
+    db: AsyncSession,
+    runs: RunManager,
+    desktop: Desktop,
+    turn_id: uuid.UUID,
+    body: PermissionAsk,
+    *,
+    wait: int,
+    hung_up: Callable[[], Awaitable[bool]],
 ) -> PermissionAnswer:
-    """The policy's answer, or the requester's once they decide: `pending` after `wait` seconds without one."""
+    """The policy's answer, or the requester's once they decide: `pending` after `wait` seconds without one.
+    Once the app has `hung_up` this stops looking: an answer that comes then would count as heard, and the agent
+    that goes on has to get it when it asks again (ADR 0040)."""
     thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
     answer = await local_turn_service.ask_permission(db, desktop.id, turn_id, body, runs.settings, tell=runs.tell)
     await db.commit()
@@ -154,6 +163,8 @@ async def ask_permission(
 
     async def look() -> PermissionAnswer | None:
         nonlocal answer
+        if await hung_up():
+            return answer
         async with runs.sessionmaker() as session:
             answer = await local_turn_service.ask_permission(
                 session, desktop.id, turn_id, body, runs.settings, tell=runs.tell

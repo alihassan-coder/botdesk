@@ -145,10 +145,12 @@ async def add_events(turn_id: uuid.UUID, body: EventsIn, desktop: ThisDesktop, d
 
 @desktop_router.post("/turns/{turn_id}/permissions")
 async def ask_permission(
-    turn_id: uuid.UUID, body: PermissionAsk, desktop: ThisDesktop, db: Db, runs: Runs, wait: Wait = 0
+    turn_id: uuid.UUID, body: PermissionAsk, desktop: ThisDesktop, request: Request, db: Db, runs: Runs, wait: Wait = 0
 ) -> PermissionAnswer:
     """May the agent do this? BotDesk's policy answers, or a person: `pending` until they do (ask again)."""
-    return await desktop_controller.ask_permission(db, runs, desktop, turn_id, body, wait=wait)
+    return await desktop_controller.ask_permission(
+        db, runs, desktop, turn_id, body, wait=wait, hung_up=request.is_disconnected
+    )
 
 
 @desktop_router.post("/turns/{turn_id}/permissions/{request_id}/withdraw", status_code=status.HTTP_204_NO_CONTENT)

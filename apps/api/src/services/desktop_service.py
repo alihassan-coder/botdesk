@@ -214,24 +214,26 @@ class BotInChat:
 
 
 async def ready_desktop(
-    db: AsyncSession, user_id: uuid.UUID, agent: str, chat: BotInChat | None = None
+    db: AsyncSession, user_id: uuid.UUID, local: LocalAgentModel, chat: BotInChat | None = None
 ) -> Desktop | None:
-    """The member's computer that takes a turn for `agent`, of those whose last report has it ready:
+    """The member's computer that takes a turn for `local`, of those whose last report has its agent ready and
+    names its model (when none does, of all that have the agent: its error says what to do):
 
     1. the one this bot's last turn for them in this chat ran on, while it's online: the agent's session and
        files are there;
     2. an always-on one that's online, else any other that is;
     3. the one seen last, which the turn waits for."""
-    return await _takes_the_turn(db, await list_mine(db, user_id), agent, chat)
+    return await _takes_the_turn(db, await list_mine(db, user_id), local, chat)
 
 
 async def _takes_the_turn(
-    db: AsyncSession, desktops: list[Desktop], agent: str, chat: BotInChat | None
+    db: AsyncSession, desktops: list[Desktop], local: LocalAgentModel, chat: BotInChat | None
 ) -> Desktop | None:
-    ready = sorted((desktop for desktop in desktops if _reported(desktop, agent)), key=_comes_first)
+    ready = sorted((desktop for desktop in desktops if _reported(desktop, local.agent)), key=_comes_first)
+    ready = [desktop for desktop in ready if _has_model(desktop, local)] or ready
     online = [desktop for desktop in ready if is_online(desktop)]
     if chat is not None and len(online) > 1:
-        ran_on = await _ran_last_on(db, online[0].user_id, agent, chat)
+        ran_on = await _ran_last_on(db, online[0].user_id, local.agent, chat)
         ready = [desktop for desktop in online if desktop.id == ran_on] or ready
     return ready[0] if ready else None
 
@@ -247,6 +249,11 @@ def _comes_first(desktop: Desktop) -> tuple[bool, bool, float]:
 def _reported(desktop: Desktop, agent: str) -> dict[str, Any] | None:
     """The computer's last report of `agent`, if it was ready."""
     return next((a for a in desktop.agents if a.get("id") == agent and a.get("status") == "ready"), None)
+
+
+def _has_model(desktop: Desktop, local: LocalAgentModel) -> bool:
+    models = (_reported(desktop, local.agent) or {}).get("models") or []
+    return local.model == "default" or any(model.get("id") == local.model for model in models)
 
 
 async def _ran_last_on(db: AsyncSession, user_id: uuid.UUID, agent: str, chat: BotInChat) -> uuid.UUID | None:
@@ -276,10 +283,10 @@ async def ready_agents(db: AsyncSession, user_id: uuid.UUID, chat: BotInChat | N
     desktops = await list_mine(db, user_id)
     found: list[tuple[Desktop, ReadyAgent]] = []
     for agent in LOCAL_AGENTS:
-        desktop = await _takes_the_turn(db, desktops, agent, chat)
+        model = LocalAgentModel(agent, "default")
+        desktop = await _takes_the_turn(db, desktops, model, chat)
         reported = _reported(desktop, agent) if desktop else None
         if desktop and reported:
-            model = LocalAgentModel(agent, "default")
             found.append((desktop, ReadyAgent(model, on_a_plan=not reported.get("usesApiKey"))))
     return [ready for _, ready in sorted(found, key=lambda pair: _comes_first(pair[0]))]
 

@@ -130,7 +130,7 @@ describe("While you were away (API)", () => {
     expect(region.getAllByRole("link", { name: /^Job/ })).toHaveLength(4);
     await user.click(region.getByRole("button", { name: "Show 26 more" }));
     expect(region.getAllByRole("link", { name: /^Job/ })).toHaveLength(30);
-    expect(region.getByText("The 30 newest are here. 12 more are in their chats.")).toBeInTheDocument();
+    expect(region.getByText("The newest 30 of 42. The rest are in their chats.")).toBeInTheDocument();
     await user.click(region.getByRole("button", { name: "Show less" }));
     expect(region.getAllByRole("link", { name: /^Job/ })).toHaveLength(4);
   });
@@ -139,7 +139,7 @@ describe("While you were away (API)", () => {
     const body = answer({ done: [job("1"), job("2")] });
     body.counts.done = 9;
     renderUI(<AwayReport />);
-    expect(within(await card()).getByText("The 2 newest are here. 7 more are in their chats.")).toBeInTheDocument();
+    expect(within(await card()).getByText("The newest 2 of 9. The rest are in their chats.")).toBeInTheDocument();
   });
 
   it("folds sooner on phones, so the chats stay within reach", async () => {

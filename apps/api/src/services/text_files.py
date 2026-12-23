@@ -167,12 +167,13 @@ class Search:
                 raise TimeoutError
             end = start + PIECE_CHARS
             hit = self._wanted.search(line, start, end, timeout=left, concurrent=True)
+            found = int(hit.start()) if hit else None
             if end >= len(line):
-                return hit.start() if hit else None
+                return found
             start = end - OVERLAP_CHARS
             # One that begins in the overlap is the next piece's: this one can't see what follows it.
-            if hit and hit.start() < start:
-                return int(hit.start())
+            if found is not None and found < start:
+                return found
 
 
 def _calls_itself(pattern: str) -> bool:

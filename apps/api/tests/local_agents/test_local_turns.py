@@ -56,6 +56,12 @@ async def test_a_run_hands_its_model_step_to_the_requesters_desktop_and_waits(de
         "model",
         "detail",
         "startedAt",
+        "plan",
+        "requesterId",
+        "waitingReason",
+        "waitingSince",
+        "resumeAt",
+        "limitsUsed",
     }
     assert (waiting["status"], waiting["localTurn"]["state"], waiting["localTurn"]["desktopName"]) == (
         "waiting_desktop",
@@ -326,9 +332,9 @@ async def test_a_plan_with_no_steps_clears_it(desk: Desk) -> None:
     assert [part["type"] for part in (await desk.messages(thread))[-1]["parts"]] == ["text"]
 
 
-async def test_an_agents_session_is_refused_until_a_cut_off_turn_can_go_on(desk: Desk) -> None:
+async def test_an_agents_session_is_refused_from_an_app_that_never_gets_a_turn_back(desk: Desk) -> None:
     """An app whose `session` event was accepted closes without ending its turn, counting on getting it back
-    (ADR 0040). This server doesn't give one back yet, so it must not accept it: the app then ends the turn."""
+    (ADR 0040). One that doesn't say which turns it has gets each once, so it must end its turn itself."""
     await desk.send(await desk.dm(), "Fix the failing test")
     turn = await desk.take_turn()
 

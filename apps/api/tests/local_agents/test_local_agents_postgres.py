@@ -140,11 +140,19 @@ async def test_a_turn_waits_for_its_limit_and_an_approval_and_goes_on_with_real_
     await _wait_for_status(pg.client, org, run_id, "succeeded")
 
 
-async def test_two_polls_of_one_desktop_never_take_the_same_turn(pg: Postgres) -> None:
+async def test_a_turn_goes_to_one_of_the_calls_that_wait_for_it(pg: Postgres) -> None:
+    """The app asks again and drops its last call, which the server may still be answering."""
     org, thread, token = await _setup(pg)
+    calls = [asyncio.create_task(_desktop(pg, token, "/turns/next", wait=5, running="")) for _ in range(5)]
+    await asyncio.sleep(0.5)
+
     run_id = await _send(pg.client, thread, "Fix the failing test")
+
+    answers = await asyncio.gather(*calls)
+    assert sorted(answer.status_code for answer in answers) == [200, 204, 204, 204, 204]
+    [taken] = [answer.json() for answer in answers if answer.status_code == 200]
+    # A call from after that still doesn't have it: the app never got the answer, so it's handed out as new.
+    again = (await _desktop(pg, token, "/turns/next", running="")).json()
+    assert (again["id"], again["continues"]) == (taken["id"], False)
+    assert (await _desktop(pg, token, "/turns/next", running=again["id"])).status_code == 204
     await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
-
-    polls = await asyncio.gather(*(_desktop(pg, token, "/turns/next", running="") for _ in range(5)))
-
-    assert sorted(poll.status_code for poll in polls) == [200, 204, 204, 204, 204]

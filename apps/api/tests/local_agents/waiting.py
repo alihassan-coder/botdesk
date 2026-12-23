@@ -52,18 +52,21 @@ async def out_of_plan(desk: Desk, turn_id: str, resets_at: datetime | None = Non
 
 
 async def app_closed(desk: Desk, run_id: uuid.UUID, *, ago: timedelta = MINUTE) -> None:
-    """The app went away (closed, crashed, no power): the last anyone heard of its turn is this long ago."""
+    """The app went away (closed, crashed, no power): the last anyone heard of its turn is this long ago, a
+    minute after it took it."""
     async with desk.db() as db:
-        then = datetime.now(UTC) - ago
-        await db.execute(update(LocalTurn).where(LocalTurn.run_id == run_id).values(last_event_at=then))
+        heard = datetime.now(UTC) - ago
+        times = {"taken_at": heard - MINUTE, "started_at": heard - MINUTE, "last_event_at": heard}
+        await db.execute(update(LocalTurn).where(LocalTurn.run_id == run_id).values(**times))
         await db.commit()
 
 
 async def view(desk: Desk, thread: str) -> dict[str, Any]:
     """The turn as a chat opened now shows it."""
-    [run] = (await desk.client.get(f"{thread}/runs", params={"active": True})).json()["runs"]
-    turn: dict[str, Any] = run["localTurn"]
-    return turn
+    runs = (await desk.client.get(f"{thread}/runs", params={"active": True})).json()["runs"]
+    [turn] = [run["localTurn"] for run in runs if run["localTurn"]]
+    shown: dict[str, Any] = turn
+    return shown
 
 
 async def answer(desk: Desk, *, approve: bool = True) -> None:

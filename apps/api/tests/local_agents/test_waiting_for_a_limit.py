@@ -84,7 +84,10 @@ async def test_a_try_that_only_hears_the_limit_is_still_reached_is_the_same_wait
     since = (await view(desk, thread))["waitingSince"]
 
     for _ in range(3):
-        await cron(desk, later=61 * MINUTE)
+        async with desk.db() as db:  # the hour is over
+            await db.execute(update(LocalTurn).values(resume_at=datetime.now(UTC)))
+            await db.commit()
+        await cron(desk)
         await desk.take_turn(running=[])
         await out_of_plan(desk, turn["id"])
 
@@ -145,7 +148,7 @@ async def test_only_whoever_asked_says_whether_it_carries_on(desk: Desk) -> None
     async with desk.db() as db:  # someone else's request, in a chat Ali sees
         sara = (await desk.client.get(f"{desk.org}/members")).json()
         other = next(m for m in sara if m["email"] != "ali@acme.dev")
-        await db.execute(update(Run).values(requester_id=uuid.UUID(other["userId"])))
+        await db.execute(update(Run).values(requester_id=uuid.UUID(other["id"])))
         await db.commit()
 
     refused = await desk.client.post(f"{desk.org}/runs/{run_id}/local-turn/carry-on")
@@ -283,7 +286,7 @@ async def test_a_question_nobody_answered_by_the_reset_is_waited_for_without_an_
     await answer(desk)
 
     prompt = (await desk.take_turn(running=[]))["prompt"]
-    assert "You asked: Run a command: allowed. Do it if it's still needed" in prompt
+    assert 'You asked: Bash {"command": "pytest"}: allowed. Do it if it\'s still needed' in prompt
     again = {**RUN_TESTS, "requestId": "r9"}
     for _ in range(2):
         assert (await desk.post(turn["id"], "permissions", again)).json()["decision"] == "allow"

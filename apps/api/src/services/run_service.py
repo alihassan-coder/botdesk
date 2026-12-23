@@ -211,7 +211,7 @@ async def read_together(db: AsyncSession, queued: Sequence[Run]) -> list[tuple[R
         .order_by(Message.created_at.desc(), Message.id.desc())
     )
     newest: dict[uuid.UUID, tuple[Run, tuple[datetime, uuid.UUID] | None]] = {}
-    read = []
+    read: list[tuple[Run, Run, uuid.UUID]] = []
     for run, message in rows.all():
         assert run.requester_id is not None  # as asked
         if run.requester_id not in newest:

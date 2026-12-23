@@ -100,10 +100,10 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
 def _limit_wait_goes_on(turn: LocalTurn, stretch: timedelta, now: datetime) -> datetime | None:
     """Since when it has waited for its limit, if it only came back to hear that it's still reached. The wait
     that seemed over goes on, then."""
-    last = (turn.waited or [None])[-1]
-    if last is None or last["reason"] != "limit" or stretch >= REAL_WORK:
+    waited = turn.waited or []
+    if not waited or waited[-1]["reason"] != "limit" or stretch >= REAL_WORK:
         return None
-    turn.waited = (turn.waited or [])[:-1]
+    last, turn.waited = waited[-1], waited[:-1]
     return now - stretch - timedelta(seconds=int(last["seconds"]))
 
 

@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
-from src.core.errors import Conflict, NotFound
+from src.core.errors import Conflict, NotFound, Unprocessable
 from src.models import Approval, Bot, Desktop, LocalTurn, Run, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.runtime import policy
@@ -439,6 +439,9 @@ async def add_events(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID
         await end(db, turn, state="cancelled")
         turn.last_event_at = utcnow()
         return Heard(stop=True)
+    if not turn.can_resume and any(isinstance(event, SessionEvent) for event in events):
+        # An app that doesn't say which turns it has never gets one back: refused, it ends its turn when it closes.
+        raise Unprocessable("This app can't go on with a turn it had, so it keeps no session here.")
     turn.last_event_at = now
     words: list[str] = []
     for event in events:

@@ -271,10 +271,11 @@ describe("local agents (ADR 0033)", () => {
     it("a saved reply may say what it waited for", () => {
       const message = { id: "m1", threadId: "t1", author: { type: "bot" as const, id: "b1" }, parts: [], status: "complete" as const, createdAt: "2026-12-22T14:05:00Z" };
       const wait = { agent: "claude-code", agentName: "Claude Code", desktopName: "Ali's PC" };
-      expect(toMessage({ ...message, waited: { waits: [{ reason: "limit", ...wait }, { reason: "weather", ...wait }], seconds: 7800, requesterId: "u1" } }).waited)
-        .toEqual({ waits: [{ reason: "limit", ...wait }], ms: 7_800_000, requesterId: "u1" });
+      const waited = { type: "waited", waits: [{ reason: "limit", ...wait }, { reason: "weather", ...wait }], seconds: 7800, requesterId: "u1" };
+      const said = toMessage({ ...message, parts: [waited, { type: "text", text: "Done." }] });
+      expect(said.waited).toEqual({ waits: [{ reason: "limit", ...wait }], ms: 7_800_000, requesterId: "u1" });
+      expect(said.parts).toEqual([{ type: "text", text: "Done." }]);
       expect(toMessage(message)).not.toHaveProperty("waited");
-      expect(toMessage({ ...message, waited: null })).not.toHaveProperty("waited");
     });
   });
 

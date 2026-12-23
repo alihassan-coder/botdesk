@@ -204,7 +204,8 @@ async def test_a_risky_call_waits_for_a_person_then_runs_once(desk: Desk) -> Non
     asked = await call(desk, turn, "demo__send_email", EMAIL)
     waiting = await call(desk, turn, "demo__send_email", EMAIL)
 
-    assert asked == waiting == {"status": "pending", "text": "", "isError": False, "waitingFor": "approval"}
+    pending = {"status": "pending", "text": "", "isError": False, "waitingFor": "approval", "park": False}
+    assert asked == waiting == pending
     assert outbox(desk) == []
     approval = await the_approval(desk)
     assert (approval["tool"], approval["summary"]) == ("demo.send_email", "Send an email to ali@example.com: Launch")

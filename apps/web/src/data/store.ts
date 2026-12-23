@@ -5145,6 +5145,21 @@ export const useChatActivity = (threadId: string) =>
     ),
   );
 
+/**
+ * Whether everything going on in the chat is a local agent's work: it can't read a message in the middle, so what
+ * you write now is read when it's done (ADR 0040), and Send now has nothing to offer.
+ */
+export const useReadsWhenDone = (threadId: string) =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const working = s.runs.filter((r) => r.threadId === threadId && !r.queued);
+        return working.length > 0 && working.every((r) => r.status === "waiting_desktop");
+      },
+      [threadId],
+    ),
+  );
+
 export const useThreadMessages = (threadId: string) =>
   useStore(useCallback((s: State) => s.messages.filter((m) => m.threadId === threadId), [threadId]));
 

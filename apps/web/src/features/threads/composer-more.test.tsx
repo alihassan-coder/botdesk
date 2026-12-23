@@ -131,6 +131,20 @@ describe("Composer: while a bot is working (API)", () => {
     await vi.waitFor(() => expect(posted()).toEqual([{ text: "Also cc Omar" }]));
   });
 
+  it("a bot at work on your computer can't read it in the middle: a plain Send, read when it's done", async () => {
+    api.routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = {
+      status: 200, body: { runs: [{ ...working, status: "waiting_desktop" }], lastEventId: 1, replayFrom: 1 },
+    };
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(state().runs.find((r) => r.threadId === "t1")?.status).toBe("waiting_desktop"));
+    const { user } = renderUI(<Composer thread={dm()} />);
+    await user.type(box(), "And run the linter");
+    expect(screen.queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+    expect(screen.getByText("Scout reads what you write now when it's done.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await vi.waitFor(() => expect(posted()).toEqual([{ text: "And run the linter" }]));
+  });
+
   it("the microphone says how to turn voice on when no key reaches a speech model", async () => {
     const { user } = renderUI(<Composer thread={dm()} />);
     await vi.waitFor(() => expect(state().voice.status).toBe("ready"));

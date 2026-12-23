@@ -147,42 +147,96 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 - **OpenCode's Code Mode is off** (`"execute": "deny"`): it can fetch from the web without a question.
 - **Claude Code's to-do tools** are asked for (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`), and as `TodoWrite` (`CLAUDE_CODE_ENABLE_TASKS=0`), which sends the whole list each time.
 
-## Waiting and resuming (ADR 0040; built after the parts above)
+## Waiting and resuming (ADR 0040)
+
+Built. Server: `services/local_turn_waits.py` (the rules), `local_turn_record.py` (what was done), `local_turn_core.py` (clock, waits, locks).
 
 ### Turn states
 
-`queued → working → succeeded | failed | cancelled`, and now also `working → waiting_limit → queued` and `working → interrupted → working | queued`. Both new states are open (`OPEN_TURN_STATES`), and the run stays `waiting_desktop`.
+Open (`OPEN_TURN_STATES`; the run stays `waiting_desktop`): `queued`, `working`, and three that wait. Ended: `succeeded`, `failed`, `cancelled`, `expired`.
 
-New columns on `local_turns` (same migration as `plan`, or another): `resume_at` (timestamptz, nullable), `waiting_reason` (String(20), nullable: `limit`, `offline`, `lost`), `attempts` (Integer, default 0, how often it was taken).
+| State | `waitingReason` | Goes on |
+| --- | --- | --- |
+| `queued` | null, or `offline` once nobody took it for 5 minutes | when its desktop asks |
+| `waiting_limit` | `limit` | by itself, when the limit has reset |
+| `waiting_limit` | `ask` | when its requester says so |
+| `interrupted` | `lost` | when its desktop is heard from |
+| `parked` | `approval` or `teammate` | when the answer is there |
+
+A waiting turn is a row in the database: no worker, connection or job is held. The minute's cron (`expire_local_turns`) and whoever decides something move it on.
 
 ### App → server
 
-- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. The server keeps it as `agent_session_id`. *Built:* until the server hands a cut-off turn out again, it refuses this event (`422`), so the app still ends its turn when it closes.
-- `TurnFinish` gains `limit: {"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | …} | null`, only with `status: "failed"`.
-  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence. *Built:* nor with `isUsingOverage`, where paid usage goes on.
+- `GET /desktop/turns/next?wait=N&running=a,b`: `running` holds the ids of the turns the app has an agent for (empty when none). It tells the server two things: this app understands a turn it's handed again, and a turn of this desktop that isn't in the list has lost its agent. **An app that sends no `running`** (0.2.1 and older) gets each turn once and is never parked; lost contact fails its turn, as before.
+- A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. Only then can the turn go on after its agent has ended.
+- `{"type": "parked"}`, the last event of an agent that ended because it only waited (below). No `finish`.
+- `TurnFinish.limit`: `{"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | "plan"} | null`, only with `status: "failed"`. The app sends it only once every event before it was delivered, so nothing the agent did is missing from the record.
+  - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence. Nor with `isUsingOverage`, where paid usage goes on.
   - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).
-- An app that comes back after losing contact sends `events` for its turn as before. If the turn is `interrupted`, that makes it `working` again and answers `{stop: false}`.
+- Any call about an `interrupted` turn makes it `working` again: the same agent still works on it.
 
-### Server
+### Server → app
 
-- **Finish with `limit`:** with a backup model, the backup takes the step (as any failed turn today). Otherwise the turn becomes `waiting_limit` with `resume_at` = the reset time plus one minute (or one hour from now when it isn't known, at most 8 tries). The minute's cron puts it back to `queued` when it's time: `resume_session_id` = its own session, and the prompt becomes "You stopped because your plan's limit was reached. It has reset. Look at what you already did, then carry on with the request." The reply so far and the plan stay.
-- **Nobody took it** (`local_turn_wait_seconds`, 5 minutes): with a backup, as today. Without one it stays `queued` with `waiting_reason: "offline"` until `local_turn_offline_hours` (a new setting, 24), then expires as today.
-- **Contact lost** (`local_turn_lost_seconds`): the turn becomes `interrupted` with `waiting_reason: "lost"`. The same desktop asking for its next turn gets it again, continuing its session. After `local_turn_offline_hours` it fails as today. With a backup model it goes to the backup after 5 minutes, unless it had already changed something.
-- **The clock:** `local_turn_max_seconds` counts working time. Keep what was used so far (`worked_seconds`) and when the current stretch began; a pending approval, a `team__handoff` or `questions.ask` that waits, and both waiting states stop it. `overdue` uses it instead of `started_at`. Approvals of a local turn use `approval_expiry_hours`.
-  - *Built:* waiting for an approval or a teammate. The server works it out from the approvals' and tasks' own times, so it needs no column of its own; `worked_seconds` comes with the two waiting states.
-- **A long approval:** after 5 minutes of nothing but waiting for a person or a teammate, the server may ask the app to park the turn. `tool-calls` answers `{status: "pending", waitingFor: "approval" | "teammate", park: true}`, `permissions` answers `{decision: "pending", park: true}`. The app parks only when the server has accepted a `session` event and the agent does nothing but wait; otherwise it keeps asking, and may get `park: true` again. It ends the process, then sends `{"type": "parked"}` as the turn's last event, with no `finish`. The turn's state becomes `parked`, with `waiting_reason` `approval` or `teammate`. The decision puts it back to `queued`, and the resumed prompt says what was decided and, for a BotDesk tool, its result.
-- **Taken again:** a turn from `next` has `continues: true` when this same turn was worked on before (limit, parked, lost contact). If its session is gone, the app doesn't start a fresh one: it finishes the turn as failed with a sentence that says so. Missing means false.
-- **Closing the app:** when the server has accepted a `session` event, the app ends the agent and sends no `finish`; the turn becomes `interrupted` through lost contact and is taken again after the restart.
-- **A turn still running** that `next` hands out again (the poll came before the heartbeat) isn't started twice: the app sends a heartbeat for the running one.
-- **One turn per bot and chat:** `claim_run` doesn't start a run while another run of the same bot in the same chat is `waiting_desktop`. When that run ends, the newest queued one starts and answers all the messages since; the others are marked as read by it, as today for messages that arrive while a bot works.
-  - *Built:* the first half. A run queued behind such a turn starts when the turn's run goes on, ends or is stopped, and doesn't hold up the chat's other bots meanwhile. Still to come: today each waiting message gets its own run, one after another, instead of one answer to all.
-- **The record in a resumed prompt:** every BotDesk tool call of the turn with its outcome (`succeeded`, `failed`, `denied`, `unknown` for one that started and never finished), and a line that says not to repeat any of them without looking first.
-- **Limits in a row:** `attempts` counts how often a limit put it back. At the third, it stays `waiting_limit` with `waiting_reason: "ask"` until the requester answers (`POST …/local-turn/carry-on`), or stops it.
-- **`next` checks membership** of the organization again, as the tool routes do.
-- **Never blindly:** a turn with no session that had a step other than a read, or a BotDesk tool call above `write-internal`, isn't started again. It fails with what it had done.
-- **Use another model:** `POST /orgs/{orgId}/runs/{runId}/local-turn/switch {modelId}` by the requester. With another local agent the same turn goes back to `queued` with that agent, no session, and a prompt that lists the steps already done. With an API model the run goes on with it as its backup.
-- **Views:** `LocalTurnView` gains `waitingReason` and `resumeAt`. `local_turn_updated` is sent on each change.
-- **Routines:** a slot whose routine still has an open run is skipped, and the routine shows why.
+- A turn from `next` has `continues: true` when it was worked on before. `resumeSessionId` is then its own session, `prompt` says to carry on and holds the record (below), and `maxSeconds` is what's left of its working time (at least a minute). If the session is gone, the app doesn't start a fresh one: it finishes the turn as failed and says so.
+- `park: true` in an answer that is still pending (`permissions`, `tool-calls`), after 5 minutes (`local_turn_park_seconds`), when the turn has a session and its app sends `running`. The app ends the agent when it does nothing but wait, and sends `parked`; until then it keeps asking.
+
+### The plan's limit
+
+- With a backup model the backup takes the step at once, as for any failed turn. Otherwise the turn waits until the reset time plus one minute.
+- **Reset time unknown** (none sent, or more than 8 days away): `resumeAt` is null in the view, and it tries every hour, for 24 hours.
+- **Told again within a minute of work** that the limit is reached: the same wait goes on. It isn't a new window, and isn't counted.
+- **Asks first** at the third window (`limitsUsed`), and at each one after it: `waitingReason: "ask"`. No answer within `approval_expiry_hours` fails the turn.
+- Without a session, a turn that may have changed something isn't started again: it fails and says so.
+
+### The computer is away
+
+- **Nobody took it** for 5 minutes (`local_turn_wait_seconds`): the backup model takes it. Without one it waits as `offline` for 24 hours (`local_turn_offline_hours`), then expires.
+- **Contact lost** (2 minutes, `local_turn_lost_seconds`): `interrupted`. After 5 minutes the backup takes over, unless the turn may have changed something; after 24 hours it fails.
+- **The agent is gone** (the app was closed, the computer restarted): its app's next `next` gets the turn again, to go on in its session.
+  - If the app was never heard from since it took the turn, no agent had started: it's handed out as new.
+  - Heard from, but without a session: the last steps may never have reached the server, so it isn't started again. It fails and says to check.
+  - A call of the turn that is being made at that moment is waited for first. One whose maker died (still going after 15 minutes) is recorded as `unknown`.
+  - After 8 cut-offs it fails.
+
+### A person or a teammate takes long
+
+- The app ended the agent and sent `parked`. A decision, a teammate's answer, or a question that expired puts the turn back in the queue. If the answer came while the agent was ending, it goes back at once.
+- An approved call to a BotDesk tool is made by the server, without an agent (job `settle_local_turn`; the cron makes up for a lost job), once. The same goes for a turn that waits for its limit. The policy is checked again first.
+
+### Nothing twice
+
+- **The record in the prompt of a turn that goes on:** each call to BotDesk's tools whose answer the agent may not have, with its outcome (done and its result, failed, not allowed, not known), and each question of its own that a person answered meanwhile. The agent's own steps are in its session.
+- **The same call again:** a call that isn't a read, with the same tool and arguments as one made before the agent was ended, is answered from the record once, and says it wasn't made again. Asked for once more, it's a new call.
+- **A question answered while the agent was away** is answered from the record when the agent asks it again: a person isn't asked twice.
+- Taint (`Run.tainted`) and `has_read` are the run's and the turn's, so they outlast every wait. A turn whose agent was cut off counts as having read the computer.
+- `next` checks membership of the organization each time.
+
+### The clock
+
+`local_turn_max_seconds` counts working time over all of a turn's stretches (`worked_seconds`). Waiting for a person, a teammate, a limit or a computer doesn't count.
+
+### Its requester's part
+
+Only the requester (403 for others), and only while the turn waits (409 otherwise):
+
+- `POST /orgs/{orgId}/runs/{runId}/local-turn/carry-on`: one more window. It goes on at the reset, or now when that has passed or isn't known.
+- `POST /orgs/{orgId}/runs/{runId}/local-turn/switch {modelId}`:
+  - the same local agent with another model goes on in its session;
+  - another local agent starts anew with the whole chat and a list of what was done (400 when none of their computers has it ready);
+  - an API model does the rest of the run, and gets the same list (400 when no key reaches it).
+- Stop (`POST …/cancel`) works in every state.
+
+### New messages
+
+- `claim_run` doesn't start a run while another run of the same bot in the same chat is `waiting_desktop`. The chat's other bots don't wait for it.
+- When the turn is over, each person's newest message starts a run that answers all they wrote meanwhile (up to 20). The other runs end `cancelled` with `taken_by_run_id`, and `message_read` is sent for their messages, as with "send now". Kept apart: slash commands, what was written before a `/new`, and what no person wrote (routines, triggers, tasks, other bots).
+- "Send now" can't reach a local agent in the middle of a turn, so the web doesn't offer it then.
+- A routine's slot is skipped while its last run is still open.
+
+### Views
+
+- `LocalTurnView` gains `waitingReason`, `waitingSince`, `resumeAt` (null when nobody said when the limit resets), `limitsUsed`, `requesterId` and `plan`. `local_turn_updated` is sent on each change.
+- A reply that waited for a limit or a computer has a part `{"type": "waited", "waits": [{"reason": "limit" | "offline" | "lost", "agent", "agentName", "desktopName"}], "seconds", "requesterId"}`.
 
 ### Desktop app
 
@@ -200,7 +254,7 @@ New columns on `local_turns` (same migration as `plan`, or another): `resume_at`
 - **Claude Code waits for the prompt of a continued session.** The app switches `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` off for its process: with it, Claude Code goes on with what it was cut off in before it reads the record.
 - **A Claude Code sub-agent's question** counts as work, because the step that started the sub-agent is still running: such a turn keeps its place and isn't parked.
 - **`limit.name`** is `session`, `weekly` or `plan` (the agent didn't say which). Codex's comes from the full window's length: up to a day is `session`. ACP agents have no way to say it, so their limits stay failures.
-- **An older server** answers `422` to a `session` event: the app sends the rest again without it, and no more sessions in that turn (the next one tries again: the server may have been updated). A finish refused with `422` because of its `limit` is sent again without it.
+- **An older server** ignores `running`, and answers `422` to a `session` event: the app sends the rest again without it, and no more sessions in that turn (the next one tries again: the server may have been updated). A finish refused with `422` because of its `limit` is sent again without it.
 - **Quitting the app** with a server that hasn't accepted this turn's `session` event finishes the turn as failed ("The BotDesk app was closed on this computer."), as in ADR 0033.
 
 ### Web

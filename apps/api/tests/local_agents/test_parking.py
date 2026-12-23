@@ -23,7 +23,6 @@ from tests.local_agents.waiting import (
     view,
     working,
 )
-from tests.support.models import PlannedModel
 
 PARKED = {"type": "parked"}
 HANDOFF = {"callId": "h1", "name": "team__handoff", "arguments": {"bot": "@sales", "task": "Draft the email"}}
@@ -60,7 +59,7 @@ async def test_a_question_that_waits_long_ends_the_agent_and_the_yes_reaches_it_
 
     again = await desk.take_turn(running=[])
     assert (again["id"], again["continues"], again["resumeSessionId"]) == (turn["id"], True, "session-1")
-    assert "You asked: Run a command: allowed" in again["prompt"]
+    assert 'You asked: Bash {"command": "pytest"}: allowed' in again["prompt"]
     asked = await desk.post(turn["id"], "permissions", {**RUN_TESTS, "requestId": "r2"})
     assert asked.json()["decision"] == "allow"
     await desk.finish(turn["id"], reply="The tests pass.")
@@ -159,9 +158,6 @@ async def test_an_answer_that_came_while_the_agent_was_ending_isnt_lost(desk: De
 
 
 async def test_a_teammate_that_works_long_ends_the_agent_and_its_answer_wakes_it(desk: Desk) -> None:
-    class Slow(PlannedModel):
-        pass
-
     await desk.sales()
     runs = desk.app.state.runs
     thread, turn, run_id = await working(desk, SESSION)

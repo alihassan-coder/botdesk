@@ -41,12 +41,12 @@ NEW = (
 
 
 def upgrade() -> None:
-    zero = {"nullable": False, "server_default": sa.text("0")}
+    zero = sa.text("0")
     op.add_column("local_turns", sa.Column("can_resume", sa.Boolean(), nullable=False, server_default=sa.false()))
-    op.add_column("local_turns", sa.Column("attempts", sa.Integer(), **zero))
-    op.add_column("local_turns", sa.Column("cut_offs", sa.Integer(), **zero))
-    op.add_column("local_turns", sa.Column("limits_used", sa.Integer(), **zero))
-    op.add_column("local_turns", sa.Column("worked_seconds", sa.Integer(), **zero))
+    op.add_column("local_turns", sa.Column("attempts", sa.Integer(), nullable=False, server_default=zero))
+    op.add_column("local_turns", sa.Column("cut_offs", sa.Integer(), nullable=False, server_default=zero))
+    op.add_column("local_turns", sa.Column("limits_used", sa.Integer(), nullable=False, server_default=zero))
+    op.add_column("local_turns", sa.Column("worked_seconds", sa.Integer(), nullable=False, server_default=zero))
     op.add_column("local_turns", sa.Column("waiting_reason", sa.String(length=20), nullable=True))
     op.add_column("local_turns", sa.Column("waiting_since", sa.DateTime(timezone=True), nullable=True))
     op.add_column("local_turns", sa.Column("resume_at", sa.DateTime(timezone=True), nullable=True))

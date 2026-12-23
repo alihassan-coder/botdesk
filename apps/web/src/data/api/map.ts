@@ -3,7 +3,7 @@ import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchem
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -76,8 +76,8 @@ const KNOWN_PARTS = new Set<MessagePart["type"]>([
   "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "file", "handoff", "slash-command", "receipt",
 ]);
 
-export function toMessage({ id, threadId, author, parts, status, createdAt, waited }: ApiMessage): Message {
-  const wait = toReplyWait(waited);
+export function toMessage({ id, threadId, author, parts, status, createdAt }: ApiMessage): Message {
+  const wait = toReplyWait(parts);
   return {
     id, threadId, status, createdAt: asUtc(createdAt),
     author: author.type === "system" || !author.id ? { type: "system", id: "system" } : { type: author.type, id: author.id },
@@ -87,10 +87,12 @@ export function toMessage({ id, threadId, author, parts, status, createdAt, wait
   };
 }
 
-/** What a saved reply waited for, when the API says; a reason this version doesn't know is left out. */
-function toReplyWait(waited: ApiMessage["waited"]): ReplyWait | undefined {
+/** What a saved reply waited for (ADR 0040), from its own part; a reason this version doesn't know is left out. */
+function toReplyWait(parts: Record<string, unknown>[]): ReplyWait | undefined {
+  const waited = parts.find((part) => part.type === "waited") as ApiWaited | undefined;
   const waits = (waited?.waits ?? []).flatMap(({ reason, agent, agentName, desktopName }): ReplyWait["waits"] =>
-    reason === "limit" || reason === "offline" || reason === "lost" ? [{ reason, agent, agentName, desktopName }] : [],
+    // The computer was removed from the account since: it has no name any more.
+    reason === "limit" || reason === "offline" || reason === "lost" ? [{ reason, agent, agentName, desktopName: desktopName ?? "the computer" }] : [],
   );
   if (!waited || waits.length === 0) return undefined;
   return {

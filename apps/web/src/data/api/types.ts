@@ -228,12 +228,14 @@ export interface ApiMessage {
   parts: Record<string, unknown>[];
   status: "streaming" | "complete" | "error";
   createdAt: string;
-  /** What the reply waited for (ADR 0040). Not in the contract yet: read when present. */
-  waited?: {
-    waits: { reason: string; agent: string; agentName: string; desktopName: string }[];
-    seconds: number | null;
-    requesterId?: string | null;
-  } | null;
+}
+
+/** The `waited` part of a reply (ADR 0040): what its local turn waited for, each once, and how long in all. */
+export interface ApiWaited {
+  type: "waited";
+  waits: { reason: string; agent: string; agentName: string; desktopName: string | null }[];
+  seconds: number | null;
+  requesterId?: string | null;
 }
 
 /** The message you sent, plus one run per bot that will reply. */
@@ -869,9 +871,11 @@ export interface ApiLocalTurn {
   waitingReason?: string | null;
   /** The limit's reset time plus one minute; null when nobody said when it resets. */
   resumeAt?: string | null;
+  /** How many of its plan's limits the turn has met so far. */
+  limitsUsed?: number;
   /** The agent's checklist (ADR 0036). */
   plan?: { step?: string; text?: string; status?: string }[] | null;
-  /** Not in the contract, read when present: since when it waits, and whose plan and computer it uses. */
+  /** Since when it waits, and whose plan and computer it uses. */
   waitingSince?: string | null;
   requesterId?: string | null;
 }

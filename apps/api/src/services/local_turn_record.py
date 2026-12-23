@@ -97,7 +97,11 @@ def _no(row: _Row) -> str:
 
 def _what(call: ToolExecution) -> str:
     title = call.args.get("title")
-    return title if isinstance(title, str) and title else f"{call.tool_name} {_args(call)}"
+    if isinstance(title, str) and title:
+        return title
+    # As its agent calls the tool: "Bash", not "local.claude-code.Bash".
+    name = call.tool_name.split(".", 2)[-1] if call.tool_name.startswith(LOCAL_TOOL_PREFIX) else call.tool_name
+    return f"{name} {_args(call)}"
 
 
 def _args(call: ToolExecution) -> str:

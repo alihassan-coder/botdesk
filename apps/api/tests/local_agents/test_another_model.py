@@ -3,6 +3,7 @@ another agent or an API model hears what was done, and only whoever asked may ch
 
 from datetime import UTC, datetime
 
+from tests.conftest import FakeProviders
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import agent, report
 from tests.local_agents.test_local_tools import outbox
@@ -17,7 +18,8 @@ async def _switch(desk: Desk, run_id: object, model_id: str) -> int:
     return answered.status_code
 
 
-async def test_an_api_model_does_the_rest_and_hears_what_was_done(desk: Desk) -> None:
+async def test_an_api_model_does_the_rest_and_hears_what_was_done(desk: Desk, providers: FakeProviders) -> None:
+    providers.answer("api.openai.com", {"data": [{"id": "gpt-backup", "object": "model"}]})
     await desk.bot(security_level="autonomous")
     thread, turn, run_id = await working(desk, SESSION, EDIT)
     await desk.post(turn["id"], "tool-calls", SEND)
@@ -88,7 +90,7 @@ async def test_someone_else_cant_choose(desk: Desk) -> None:
     members = (await desk.client.get(f"{desk.org}/members")).json()
     sara = next(member for member in members if member["email"] != "ali@acme.dev")
     path = f"{desk.org}/threads/{group.json()['id']}/people"
-    await desk.client.post(path, json={"userIds": [sara["userId"]]})
+    await desk.client.post(path, json={"userIds": [sara["id"]]})
     await desk.as_member(sara["email"])
 
     assert await _switch(desk, run_id, "desktop:claude-code/default") in (403, 404)

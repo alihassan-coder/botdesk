@@ -15,7 +15,7 @@ from src.models import Approval, UsageRecord
 from src.runtime import runner
 from src.runtime.checking.choose import Offer
 from src.runtime.policy import READ_TRACE
-from tests.checking.test_check_step import NOTHING_WRONG, OFFERS, SOLVED, WORKER, WRONG_DAY, Office
+from tests.checking.test_check_step import FINE, NOTHING_WRONG, OFFERS, SOLVED, WORKER, WRONG_DAY, Office
 
 FRIDAY = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Launch", "body": "It's on Friday."})
 THURSDAY = "Tell Sara the launch is on Thursday"
@@ -162,6 +162,36 @@ async def test_what_a_local_agent_read_goes_to_no_other_company_before_its_owner
     assert READ_TRACE in approval.reason
     assert approval.second_opinion["state"] == ("looks_wrong" if asked else "unavailable")
     assert [model for model in office.asked if model != WORKER] == asked
+
+
+@pytest.mark.parametrize(
+    ("offers", "asked", "note"),
+    [
+        (OFFERS, ["anthropic:claude-opus-5-5"], "Claude found nothing wrong."),
+        (OFFERS[1:], [], "GPT wasn't asked to check this: it may hold something read on a member's computer."),
+    ],
+    ids=["both", "only-another"],
+)
+async def test_an_answer_with_what_a_local_agent_read_is_checked_by_no_other_company(
+    office: Office, monkeypatch: pytest.MonkeyPatch, offers: list[Offer], asked: list[str], note: str
+) -> None:
+    """The finished answer holds the same work, and nobody is asked about it at all."""
+    of = runner.RunTicket.of
+    monkeypatch.setattr(runner.RunTicket, "of", lambda run: replace(of(run), has_read=True))
+    await office.client.post(f"{office.org}/checkers", json={"reader": "openai", "allowed": True})
+
+    async def connected(_org: uuid.UUID, _member: uuid.UUID | None) -> list[Offer]:
+        return offers
+
+    office.app.state.runs.connected_checkers.offers = connected
+    office.worker.script = [FRIDAY, "Sent."]
+    office.checker.answers = [NOTHING_WRONG, FINE] if asked else []
+    await office.run("Tell Sara the launch is on Friday")
+    office.asked.clear()  # the second opinion's
+    await office.approve()
+    _, receipt = await office.last()
+    assert [model for model in office.asked if model != WORKER] == asked
+    assert receipt["note"] == note
 
 
 # What it costs

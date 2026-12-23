@@ -165,10 +165,8 @@ async def _ask(deps: "RunDeps", worker_model_id: str, request: Request, approval
 
 
 def _who_may_read(chosen: Chosen, approval: Approval) -> CheckerChoice | None:
-    """The best checker. An action that may hold what a local agent read on its member's computer goes nowhere
-    before that member says yes (ADR 0042): it's only shown to the company whose model wrote it."""
-    has_it = [choice for choice in chosen.ready if choice.reader == chosen.already]
-    return next(iter(has_it if READ_TRACE in approval.reason else chosen.ready), None)
+    """The best checker, for an action that may hold what a local agent read on its member's computer too."""
+    return next(iter((chosen.who_has_read_it() if READ_TRACE in approval.reason else chosen).ready), None)
 
 
 # What people see

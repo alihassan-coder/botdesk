@@ -119,6 +119,11 @@ class Chosen:
     offer: CheckerChoice | None = None  # who could, if an owner or admin said yes; None once anyone answered
     already: str | None = None  # who read the work by doing it; None: we can't tell
 
+    def who_has_read_it(self) -> "Chosen":
+        """For work that may hold what a local agent read on its member's computer: that goes to nobody new before
+        the member says yes (ADR 0042), whoever an owner or admin allowed. So nobody new is offered either."""
+        return Chosen([choice for choice in self.ready if choice.reader == self.already], None, self.already)
+
 
 # (the model that did the work) → who may check it. The run's own organization and requester are in it.
 Checkers = Callable[[str], Awaitable[Chosen]]

@@ -205,6 +205,10 @@ async def _look(state: RunState, deps: RunDeps, work: Work) -> _Looked:
     """Ask the best checker who may read this work, and the next best if its provider turns the call away."""
     chosen = await deps.checkers(state.get("model_id", "")) if deps.checkers else Chosen()
     note: str | None = None
+    if deps.has_read:
+        allowed, chosen = chosen.ready, chosen.who_has_read_it()
+        if allowed and not chosen.ready:
+            note = f"{allowed[0].name} wasn't asked to check this: it may hold something read on a member's computer."
     if chosen.ready:
         await _tell(state, deps, "checking")
     until = time.monotonic() + CHECK_SECONDS

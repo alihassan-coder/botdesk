@@ -61,8 +61,7 @@ async def _turn(pg: Postgres, *, level: str) -> Turn:
     _, token = await ready_desktop(pg.client)
     run_id = await _send(pg.client, f"{org}/threads/{thread['id']}", "Tell people about the launch")
     await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
-    params = {"wait": 10, "running": ""}
-    taken = await pg.client.get(f"{DESKTOP}/turns/next", params=params, headers=bearer(token))
+    taken = await pg.client.get(f"{DESKTOP}/turns/next?wait=10&running=", headers=bearer(token))
     assert taken.status_code == 200, taken.text
     return Turn(pg, org, token, taken.json()["id"], run_id)
 
@@ -158,18 +157,19 @@ async def test_approved_as_the_computer_comes_back_the_call_is_made_once(pg: Pos
         if comes_back == "the same agent":
             await turn.call("demo__send_email", EMAIL, wait=20)
         else:
-            url, params = f"{DESKTOP}/turns/next", {"wait": 20, "running": ""}
-            taken = await pg.client.get(url, params=params, headers=bearer(turn.token))
+            taken = await pg.client.get(f"{DESKTOP}/turns/next?wait=20&running=", headers=bearer(turn.token))
             assert taken.status_code == 200, taken.text
             assert "demo.send_email" in taken.json()["prompt"] and ": done" in taken.json()["prompt"]
 
-    decide = pg.client.post(f"{turn.org}/approvals/{approval_id}/decide", json={"decision": "approve"})
-    decided, *_ = await asyncio.wait_for(
-        asyncio.gather(decide, *(back() for _ in range(3 if "same" in comes_back else 1))), 40
-    )
+    async def decide() -> None:
+        url = f"{turn.org}/approvals/{approval_id}/decide"
+        decided = await pg.client.post(url, json={"decision": "approve"})
+        assert decided.status_code == 200, decided.text
+
+    times = 3 if comes_back == "the same agent" else 1
+    await asyncio.wait_for(asyncio.gather(decide(), *(back() for _ in range(times))), 40)
     await pg.runs.wait_until_idle()
 
-    assert decided.status_code == 200, decided.text
     async with pg.runs.sessionmaker() as db:
         assert [call.status for call in await db.scalars(select(ToolExecution))] == ["succeeded"]
         assert len(list(await db.scalars(select(RunEvent).where(RunEvent.kind == "tool_started")))) == 1

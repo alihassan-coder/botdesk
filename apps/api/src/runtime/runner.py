@@ -292,9 +292,10 @@ class RunManager:
         their computer, on their plan, stops, and what waits for an approval only they could have given. The rest
         goes on: it's the chat's, and the people in it can stop it."""
         async with self.sessionmaker() as db:
-            theirs = {"org_id": org_id, "user_id": user_id, "thread_id": thread_id}
-            going = await local_turn_core.open_turns_of(db, **theirs)
-            going += await approval_service.runs_nobody_can_decide(db, **theirs)
+            going = await local_turn_core.open_turns_of(db, org_id=org_id, user_id=user_id, thread_id=thread_id)
+            going += await approval_service.runs_nobody_can_decide(
+                db, org_id=org_id, user_id=user_id, thread_id=thread_id
+            )
         for run_id in dict.fromkeys(going):
             await self.stop_as_left(run_id)
 

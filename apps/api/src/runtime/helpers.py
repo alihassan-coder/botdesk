@@ -15,7 +15,7 @@ from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.team import TEAM_PLUGIN_ID
 from src.plugins.web import WEB_HELPERS
-from src.runtime.addresses import GivenAddresses, addresses_in, only_these_addresses
+from src.runtime.addresses import GivenAddresses, addresses_in, only_these_addresses, shortened
 from src.runtime.helper_card import HelperStatus, PageRead
 from src.runtime.toolset import Toolset
 
@@ -140,7 +140,7 @@ def report_of(text: str, given: GivenAddresses) -> str:
     person or the open web. One from someone's mail or files, or one it made up, is taken out, so the bot can
     open and pass on every address in it (ADR 0037)."""
     kept = only_these_addresses(text.strip(), [address for address in addresses_in(text) if address in given])
-    return kept if len(kept) <= FINDING_CHARS else kept[: FINDING_CHARS - 1].rstrip() + "…"
+    return shortened(kept, FINDING_CHARS)
 
 
 NOTE = (
@@ -153,24 +153,24 @@ def result_of(findings: Sequence[Finding]) -> dict[str, Any]:
     """What the bot reads, and what the call's record keeps: each helper's finding in the order they were sent
     out, cut so all of them fit in one tool answer."""
     room = _ANSWER_CHARS // max(len(findings), 1)
-    return {"helpers": [_as_result(finding, room) for finding in findings], "note": NOTE}
+    read = {page["url"] for finding in findings for page in finding["pages"]}  # more than there may be room to list
+    return {"helpers": [_as_result(finding, room) for finding in findings], "pages_read": len(read), "note": NOTE}
 
 
 def _as_result(finding: Finding, room: int) -> dict[str, Any]:
     entry: dict[str, Any] = {"looking_for": finding["looking_for"], "status": finding["status"]}
     pages: list[PageRead] = []
     for page in finding["pages"]:
-        if _size([*pages, page]) > _PAGES_CHARS:
-            break
-        pages.append(page)
+        if _size([*pages, page]) <= _PAGES_CHARS:
+            pages.append(page)
     if pages:
         entry["pages"] = pages
     if finding["status"] == "failed":
         return {**entry, "why": finding["why"]}
     left = room - _size(entry) - 40
     found = finding["found"]
-    while (over := _size(found) - left) > 0 and found:  # every "<" and quote takes more room than one character
-        found = found[: -max(over // 2, 1)]
+    while (over := _size(found) - left) > 0 and len(found) > 1:  # a "<" or a quote takes more than one character
+        found = shortened(found, len(found) - max(over // 2, 1))
     return {**entry, "found": found}
 
 

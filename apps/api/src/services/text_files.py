@@ -101,7 +101,8 @@ class Search:
         except regex.error as error:
             raise TextProblem(
                 f"That pattern can't be read: {error}. Correct it, or leave `pattern` out to look for the words as "
-                "they are."
+                "they are.",
+                retry=Retry.other_arguments("query", "pattern"),
             ) from None
 
     def through(self, texts: dict[str, str]) -> "Search":

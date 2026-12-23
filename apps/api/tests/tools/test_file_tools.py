@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from botdesk_plugin_sdk import NotDone, Retry
 
 from src.services import file_service, file_tools, storage_service, text_files
 from src.services.file_tools import ToolFailed
@@ -261,8 +262,9 @@ async def test_a_search_says_what_it_left_out(inbox_manager: BotAtWork, monkeypa
     found = await inbox_manager.call("files.search", query="error")
     assert (len(found["matches"]), found["lines_found"]) == (15, 100)
     assert "85 more lines fit" in found["note"] and "1 files weren't searched" in found["note"]
-    with pytest.raises(Exception, match=r"That pattern can't be read: .*Correct it"):
+    with pytest.raises(NotDone, match=r"That pattern can't be read: .*Correct it") as unreadable:
         await inbox_manager.call("files.search", query="(open", pattern=True)
+    assert unreadable.value.retry == Retry.other_arguments("query", "pattern")
 
 
 def test_a_pattern_that_never_finishes_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:

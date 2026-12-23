@@ -4,11 +4,13 @@ knows, and what the checker found. Pure: from what the run did to the `receipt` 
     {"type": "receipt", "checker": {name, model, company, sameCompany, …} | null, "note": "…" | null,
      "disagreement": bool, "offer": {"reader", "name", "company"} | null,
      "rows": [{"state": not_done | not_confirmed | fixed | confirmed | unchecked, "title", "detail", "link",
-               "by": botdesk | checker, "count", "actionId", "ask"}]}
+               "by": botdesk | checker, "count", "actionId", "actionIds", "ask", "undo", "undone"}]}
 
 `checker`: who looked at the very answer people read. `offer`: another company's AI an owner or admin could let
 check instead (nobody has answered yet). `ask`: the message that asks the bot to put this right, for a local
-agent's work, which isn't sent back by itself.
+agent's work, which isn't sent back by itself. `undo` and `undone` (`services.undo_marks`) are only on a row
+about what the bot did, whose `actionIds` are all its calls, oldest first; when a person undoes some, the saved
+receipt changes with them (`services.undo_service`).
 
 "Confirmed" is only ever BotDesk's own look-up. What a model thinks is "GPT found …", and a check that
 found nothing is a note, never a tick. "Fixed" is only for a problem that a second look at the changed
@@ -20,14 +22,16 @@ escapes them."""
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from src.runtime.checking.checker import Finding
 from src.runtime.checking.choose import CheckerChoice
 from src.runtime.checking.record import Action
 from src.runtime.checking.sources import SourceCheck
+from src.services import undo_marks
 from src.services.tool_execution_service import CHECKED_DONE
+from src.services.undo_marks import Mark
 
 RECEIPT_PART = "receipt"
 
@@ -58,6 +62,7 @@ class Row:
     count: int = 1
     action_id: str | None = None
     ask: str | None = None
+    marks: Sequence[Mark] = ()  # of the calls it's about, oldest first
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -68,8 +73,10 @@ class Row:
             "by": self.by,
             "count": self.count,
             "actionId": self.action_id,
+            "actionIds": [mark.action_id for mark in self.marks] or ([self.action_id] if self.action_id else []),
             # Sent as a person's message when they press the button: it can't call in another bot.
             "ask": _MENTION.sub("", _line(self.ask, DETAIL_CHARS)) if self.ask else None,
+            **(undo_marks.shown(self.marks) if self.marks else {}),
         }
 
 
@@ -187,7 +194,7 @@ def _action_rows(actions: Sequence[Action]) -> Iterable[Row]:
         yield Row("unchecked", what, ON_THEIR_COMPUTER, count=1)
     groups: dict[tuple[str, str, str], list[tuple[Action, Row]]] = {}
     for action in mine:
-        row = _action_row(action)
+        row = replace(_action_row(action), marks=(action.mark or Mark(action.execution_id),))
         groups.setdefault((row.state, action.tool, row.detail), []).append((action, row))
     for (state, _, detail), alike in groups.items():
         few = SEVERAL_ALIKE if state == "confirmed" else 1
@@ -195,7 +202,8 @@ def _action_rows(actions: Sequence[Action]) -> Iterable[Row]:
             yield from (row for _, row in alike)
         else:
             title = f"{alike[0][0].title} · {len(alike)} times"
-            yield Row(alike[0][1].state, title, detail, count=len(alike))
+            marks = [mark for _, row in alike for mark in row.marks]
+            yield Row(alike[0][1].state, title, detail, count=len(alike), marks=marks)
 
 
 def _worked_after(action: Action, later: Sequence[Action]) -> bool:

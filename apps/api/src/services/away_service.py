@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from botdesk_plugin_sdk import show_hidden
 from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from src.core.database import as_utc
 from src.core.errors import NotFound
@@ -56,11 +57,12 @@ from src.schemas.away import (
     AwayRepeat,
     AwayTask,
 )
-from src.services import approval_service, slash_command_service
+from src.services import approval_service, slash_command_service, undo_marks
 from src.services.approval_service import ApprovalView
 from src.services.away_actions import Call, Did, Ended, Problem, describe, describe_problems, succeeded
 from src.services.run_service import ROUTINE_RUN_PART, TRIGGER_EVENT_PART
 from src.services.thread_service import FILE_PART, text_of
+from src.services.undo_marks import Mark
 
 FIRST_LOOK = timedelta(hours=24)
 VISIT = timedelta(hours=1)
@@ -283,7 +285,7 @@ async def _items(
     if not runs:
         return []
     ids = [run.id for run in runs]
-    calls, files = await _calls(db, ids, user_id=user_id), await _files(db, ids, org_id=org_id)
+    calls, files = await _calls(db, ids, registry, user_id=user_id), await _files(db, ids, org_id=org_id)
     tasks = await _tasks(db, ids)
     by_id = {run.id: run for run in runs}
     groups: dict[uuid.UUID, list[Finished]] = {}
@@ -355,7 +357,15 @@ def _item(
         thread_id=root.thread_id,
         at=max(run.finished_at for run in group),
         actions=[
-            AwayAction(text=line.text, count=line.count, looked=line.looked, saved_files=line.saved_files)
+            AwayAction.model_validate(
+                {
+                    "text": line.text,
+                    "count": line.count,
+                    "looked": line.looked,
+                    "saved_files": line.saved_files,
+                    **undo_marks.shown(line.marks),
+                }
+            )
             for line in did
         ],
         problems=[problem.text for problem in problems],
@@ -397,11 +407,21 @@ def _for(part: dict[str, Any], run: Finished) -> bool:
     return str(part.get("toBotId")) == str(run.bot_id)
 
 
-async def _calls(db: AsyncSession, run_ids: list[uuid.UUID], *, user_id: uuid.UUID) -> dict[uuid.UUID, list[Call]]:
+async def _calls(
+    db: AsyncSession, run_ids: list[uuid.UUID], registry: ToolRegistry, *, user_id: uuid.UUID
+) -> dict[uuid.UUID, list[Call]]:
     """Each run's finished tool calls and how they really ended, in the order they happened. Of their results
     only the two fields that say so are read: a result can be long."""
+    undoer = aliased(User)
     rows = await db.execute(
         select(
+            ToolExecution.id,
+            ToolExecution.undo_state,
+            ToolExecution.undo_detail,
+            ToolExecution.undo_by,
+            ToolExecution.undo_at,
+            undoer.name.label("undone_by"),
+            _not_anothers_account(user_id).label("theirs_to_decide"),
             ToolExecution.run_id,
             ToolExecution.tool_name,
             ToolExecution.risk,
@@ -415,8 +435,10 @@ async def _calls(db: AsyncSession, run_ids: list[uuid.UUID], *, user_id: uuid.UU
             Approval.decided_by,
         )
         .outerjoin(Approval, Approval.tool_execution_id == ToolExecution.id)
+        .outerjoin(Connection, Connection.id == ToolExecution.connection_id)
+        .outerjoin(undoer, undoer.id == ToolExecution.undo_by)
         .where(ToolExecution.run_id.in_(run_ids), ToolExecution.status.in_(("succeeded", "failed", "denied")))
-        .order_by(ToolExecution.created_at, ToolExecution.tool_name)
+        .order_by(ToolExecution.created_at, ToolExecution.tool_name, ToolExecution.id)
     )
     calls: dict[uuid.UUID, list[Call]] = {}
     for row in rows:
@@ -427,9 +449,16 @@ async def _calls(db: AsyncSession, run_ids: list[uuid.UUID], *, user_id: uuid.UU
             args_hash=row.args_hash,
             asked=row.asked or "",
             by_the_reader=row.decided_by == user_id,
+            mark=_mark(row, registry),
         )
         calls.setdefault(row.run_id, []).append(call)
     return calls
+
+
+def _mark(row: Any, registry: ToolRegistry) -> Mark:
+    """Offered only to who may do it: the run worked for this member, so only an account can be another's."""
+    worked = bool(row.theirs_to_decide) and _ended(row) == "done"
+    return undo_marks.mark(row, registry.get(row.tool_name), worked=worked, by_name=row.undone_by)
 
 
 def _ended(row: Any) -> Ended:

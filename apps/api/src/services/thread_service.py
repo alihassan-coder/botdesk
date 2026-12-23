@@ -124,7 +124,7 @@ async def _unread_counts(db: AsyncSession, thread_ids: list[uuid.UUID], user_id:
             ThreadParticipant.thread_id.in_(thread_ids),
             ThreadParticipant.participant_type == "user",
             ThreadParticipant.participant_id == user_id,
-            or_(Message.author_type != "user", Message.author_id.is_(None), Message.author_id != user_id),
+            or_(Message.author_id.is_(None), Message.author_id != user_id),  # nor the line about their own Undo
         )
         .group_by(ThreadParticipant.thread_id)
     )

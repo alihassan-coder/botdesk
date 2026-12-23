@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from src.api.v1.routes import (
+    actions,
     approval_rules,
     approvals,
     auth,
@@ -49,6 +50,7 @@ api_router.include_router(computer.provider_router)
 api_router.include_router(threads.router)
 api_router.include_router(runs.router)
 api_router.include_router(approvals.router)
+api_router.include_router(actions.router)
 api_router.include_router(approval_rules.router)
 api_router.include_router(trust.router)
 api_router.include_router(providers.router)

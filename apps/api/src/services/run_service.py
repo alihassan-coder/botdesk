@@ -43,7 +43,7 @@ from src.models.routine import Routine, RoutineRun
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
-from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt
+from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt, undone_text
 from src.schemas.desktop import LocalTurnView
 from src.schemas.run import RunOut
 from src.services import approval_service, push_service, slash_command_service
@@ -408,8 +408,8 @@ def trigger_prompt(parts: list[dict[str, Any]]) -> str | None:
 
 
 def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: bool = True) -> ChatLine:
-    if line.author_type == "system":  # only a run's own trigger gets here: a routine's or a trigger's
-        text = routine_prompt(line.parts) or trigger_prompt(line.parts) or ""
+    if line.author_type == "system":  # a run's own trigger (a routine's or a trigger's), or what a person undid
+        text = routine_prompt(line.parts) or trigger_prompt(line.parts) or undone_text(text_of(line.parts))
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
     return ChatLine(
         message_id=line.id,
@@ -638,9 +638,7 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     )
     query = (
         chat_lines(row.thread_id)
-        # Notices like "Stopped a chain of bot replies" are for people, not part of the conversation;
-        # the one exception is the run's own trigger when a routine started it.
-        .where(or_(Message.author_type != "system", Message.id == row.trigger_id))
+        .where(or_(in_conversation(), Message.id == row.trigger_id))  # a routine's trigger is a system message
         .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(HISTORY_LENGTH + SUMMARY_EVERY if summary else HISTORY_LENGTH)
     )
@@ -710,6 +708,13 @@ async def run_context(db: AsyncSession, run_id: uuid.UUID) -> RunContext:
     )
 
 
+def in_conversation() -> ColumnElement[bool]:
+    """What people and bots wrote, and what a person undid ("Ali undid: …", ADR 0051: the only system message
+    with an author), so no bot builds on what's gone. Notices like "Stopped a chain of bot replies" are for
+    people."""
+    return or_(Message.author_type != "system", Message.author_id.is_not(None))
+
+
 def after_message(at: datetime, message_id: uuid.UUID | None) -> ColumnElement[bool]:
     """Messages written after the one at `at` with id `message_id` (ties on the time go by id, as
     everywhere else). Without the id: by the time alone."""
@@ -749,10 +754,13 @@ def chat_lines(thread_id: uuid.UUID) -> Select[Any]:
     and whether a tainted run wrote it. Add the filters, order and limit."""
     author_bot, reply_of = aliased(Bot), aliased(Run)
     task_of, handed_by = aliased(Task), aliased(Run)
+    undone, done_by = aliased(ToolExecution), aliased(Run)
     written_by_tainted_run = or_(
         exists().where(reply_of.thread_id == thread_id, reply_of.reply_message_id == Message.id, reply_of.tainted),
         # A handoff message carries its run's taint too (ADR 0014).
         exists().where(task_of.message_id == Message.id, handed_by.id == task_of.parent_run_id, handed_by.tainted),
+        # And so does the line that says what was undone: it names what that run did (ADR 0051).
+        exists().where(undone.undo_message_id == Message.id, done_by.id == undone.run_id, done_by.tainted),
     ).label("tainted")
     return (
         select(

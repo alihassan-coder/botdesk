@@ -74,6 +74,8 @@ from src.services import (
     history_service,
     local_turn_service,
     local_turn_waits,
+    push_notices,
+    push_service,
     run_event_service,
     run_service,
     task_service,
@@ -88,6 +90,8 @@ from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
 from src.services.picture_service import Pictures
+from src.services.push_notices import NoticeKind
+from src.services.push_sender import PushSender
 from src.services.tracing_service import Tracers
 from src.services.web_tools import WebTools
 
@@ -173,6 +177,9 @@ class RunManager:
         # Bots on the web (ADR 0038). main.py points its `transport` at the app's outbound network (tests).
         self.pictures = Pictures(sessionmaker, settings, vault)
         self.web = WebTools(sessionmaker, settings, vault, secrets, lambda: self.tool_access)
+        # Notifications on people's phones (ADR 0048). main.py points its `transport` at the app's outbound
+        # network (tests); without it, through the guard against private addresses.
+        self.push = PushSender(settings)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
@@ -251,6 +258,16 @@ class RunManager:
         """This run ended: a parked turn whose agent handed it over may go on."""
         if (turn_id := await local_turn_waits.parked_turn_of_task(db, child_run_id)) is not None:
             await self.settle_local_turn(db, turn_id)
+
+    async def tell(self, db: AsyncSession, kind: NoticeKind, subject_id: uuid.UUID, org_id: uuid.UUID) -> None:
+        """Say on people's phones that this waits for them, or ended (`push_notices` decides who hears it):
+        its job, in `db`'s transaction. None in an organization where nobody switched that on."""
+        if await push_service.anyone_has_one(db, org_id):
+            await self.queue.defer(push_notices.tell_job(kind, subject_id), db=db)
+
+    async def _tell_it_is_stuck(self, db: AsyncSession, run_id: uuid.UUID, org_id: uuid.UUID) -> None:
+        if call := await tool_execution_service.started_call(db, run_id):
+            await self.tell(db, "attention", call.id, org_id)
 
     async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
         """Messages written to the bot while its local turn was open take their turn now, after this one: one run
@@ -394,8 +411,10 @@ class RunManager:
                 reporter = self._reporter(RunTicket.of(run))
                 if run.status == "needs_attention":
                     reporter.add(db, "run_needs_attention", {"status": run.status, "error": run.error})
+                    await self._tell_it_is_stuck(db, run.id, run.org_id)
                 else:
                     reporter.add(db, "run_failed", {"status": "failed", "error": run_service.RESTART_ERROR})
+                    await self.tell(db, "failed", run.id, run.org_id)
             await db.commit()
         # Children that just failed end their tasks, and parents waiting for them resume (and
         # fail: their checkpoints were in memory too).
@@ -713,9 +732,11 @@ class RunManager:
                     view = await approval_service.view_by_id(db, uuid.UUID(outcome.approval_id))
                     approval = approval_service.approval_json(view, self.registry)
                     reporter.add(db, "approval_requested", {"approval": approval})
+                    await self.tell(db, "approval", uuid.UUID(outcome.approval_id), ticket.org_id)
             elif outcome.status == "needs_attention":
                 if await run_service.pause_run(db, ticket.id, status="needs_attention", error=outcome.error):
                     reporter.add(db, "run_needs_attention", {"status": "needs_attention", "error": outcome.error})
+                    await self._tell_it_is_stuck(db, ticket.id, ticket.org_id)
             elif await run_service.finish_run(
                 db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
             ):
@@ -725,9 +746,12 @@ class RunManager:
                     if outcome.code:
                         failed["code"] = outcome.code
                     reporter.add(db, "run_failed", failed)
+                    await self.tell(db, "failed", ticket.id, ticket.org_id)
                 else:
                     code = {"code": outcome.code} if outcome.code else {}
                     reporter.add(db, "run_finished", {"status": outcome.status, **code})
+                    if outcome.status == "succeeded":
+                        await self.tell(db, "finished", ticket.id, ticket.org_id)
                 aftermath = await task_service.run_ended(
                     db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
                 )

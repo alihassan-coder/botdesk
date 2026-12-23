@@ -34,7 +34,6 @@ from src.models import (
     Approval,
     Connection,
     File,
-    LocalTurn,
     Membership,
     Message,
     Routine,
@@ -46,7 +45,6 @@ from src.models import (
 )
 from src.models.routine import RoutineRun
 from src.models.run import really_succeeded
-from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import ToolRegistry
 from src.schemas.away import (
     AwayAction,
@@ -521,26 +519,7 @@ async def _approvals(
 ) -> list[ApprovalView]:
     """The approvals waiting for this member (one another member must decide isn't theirs to see to)."""
     waiting = await approval_service.list_approvals(db, org_id=org_id, user_id=user_id, status="pending")
-    if not waiting:
-        return []
-    # The rules of `approval_service.decide`: a local agent's question is its computer's owner's, and what
-    # the Manager does (`platform`) is up to whoever asked it.
-    of_a_local_agent = Approval.local_turn_id.is_not(None)
-    by_the_manager = Approval.tool_name.startswith(f"{PLATFORM_PLUGIN_ID}.")
-    mine = or_(
-        and_(of_a_local_agent, LocalTurn.requester_id == user_id),
-        and_(~of_a_local_agent, or_(~by_the_manager, Run.requester_id == user_id)),
-    )
-    decidable = set(
-        await db.scalars(
-            select(Approval.id)
-            .join(Run, Run.id == Approval.run_id)
-            .outerjoin(Connection, Connection.id == Approval.connection_id)
-            .outerjoin(LocalTurn, LocalTurn.id == Approval.local_turn_id)
-            .where(Approval.id.in_([view.approval.id for view in waiting]), mine, _not_anothers_account(user_id))
-        )
-    )
-    return [view for view in waiting if view.approval.id in decidable]
+    return [view for view in waiting if await approval_service.may_decide(db, view.approval, user_id)]
 
 
 async def _checks(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID) -> list[AwayCheck]:

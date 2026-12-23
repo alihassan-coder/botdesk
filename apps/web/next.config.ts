@@ -20,6 +20,19 @@ const nextConfig: NextConfig = {
       { source: "/settings/members", destination: "/settings/team", permanent: false },
     ];
   },
+  // The service worker for notifications (ADR 0048): always the newest, and allowed nothing it doesn't need.
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'" },
+        ],
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

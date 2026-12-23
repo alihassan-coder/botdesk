@@ -45,7 +45,7 @@ export function WelcomeScreen() {
   const next = () => setStep((s) => s + 1);
 
   return (
-    <div className="min-h-svh bg-background">
+    <div className="min-h-svh bg-background py-safe">
       <header className="mx-auto flex h-16 w-full max-w-2xl items-center justify-between px-4">
         <BotdeskLockup />
         <Button variant="ghost" size="sm" onClick={finish} className="text-muted-foreground">Skip setup</Button>

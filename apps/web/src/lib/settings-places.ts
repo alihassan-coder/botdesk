@@ -23,7 +23,7 @@ export const SETTINGS_PLACES: SettingsPlace[] = [
     id: "you", label: "You", hint: "Name, password, look",
     pages: [
       { href: "/settings/you", label: "Profile & look", words: "profile name handle password appearance theme dark accent colour" },
-      { href: "/settings/notifications", label: "Notifications", words: "daily email while you were away report" },
+      { href: "/settings/notifications", label: "Notifications", words: "phone push buzz iphone android home screen install daily email while you were away report" },
     ],
   },
   {

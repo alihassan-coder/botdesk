@@ -27,6 +27,9 @@ class Session(IdMixin, CreatedAtMixin, Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     expires_at: Mapped[datetime]
+    # When someone last used BotDesk here, with its page in view: their phone stays quiet meanwhile
+    # (ADR 0048). Empty once they looked away.
+    looked_at: Mapped[datetime | None]
 
 
 class PasswordResetToken(IdMixin, CreatedAtMixin, Base):

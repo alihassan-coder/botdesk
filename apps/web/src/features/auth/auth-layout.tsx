@@ -8,7 +8,7 @@ import { BotdeskLockup, BotdeskMark } from "@/features/shell/logo";
  */
 export function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid min-h-svh lg:grid-cols-[1fr_minmax(0,560px)]">
+    <div className="grid min-h-svh max-lg:py-safe lg:grid-cols-[1fr_minmax(0,560px)]">
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-neutral-950 p-12 text-white lg:flex">
         {/* The logo leads to the landing page, for anyone who wants to read about BotDesk first. */}
         <Link href="/" className="w-fit rounded-md">

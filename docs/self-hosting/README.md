@@ -130,6 +130,10 @@ Notes:
 - Keep `BIND_ADDRESS=127.0.0.1` so ports 3000 and 8000 are not open to the internet next to the proxy.
 - Rate limits count per client address, taken from the `X-Forwarded-For` your proxy adds (Caddy and nginx's `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` both do). The API believes it only from `FORWARDED_ALLOW_IPS`; if that doesn't cover the address your proxy connects from, every visitor shares one allowance. Check with `docker network inspect` (the gateway of the compose network).
 
+## Notifications on phones
+
+Nothing to set up: people switch them on in Settings → Notifications ([ADR 0048](../adr/0048-notifications-on-your-phone.md)). Two things have to be true: BotDesk is served over HTTPS (phones refuse them otherwise), and the server may make outgoing HTTPS requests to the browsers' push services (Google, Apple, Mozilla, Microsoft).
+
 ## Testing over plain http on your LAN
 
 `http://localhost` works out of the box: browsers keep Secure cookies on localhost. Over plain http to another address (`http://192.168.1.20:3000`), they don't, so you can sign up but every page sends you back to sign-in.

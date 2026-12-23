@@ -79,10 +79,36 @@ export const SCREENS: Screen[] = [
   { name: "new-bot", path: "/bots/new" },
   { name: "marketplace", path: "/marketplace" },
   { name: "approvals", path: "/approvals" },
+  { name: "approval-from-phone", path: "/approvals/a_1", whole: true },
+  {
+    name: "approval-settled",
+    path: "/approvals/a_1",
+    first: async (page) => {
+      // Decided, then opened again from the list of decided ones, as a notification tapped late would.
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      await page.getByRole("link", { name: "All approvals" }).click();
+      await page.waitForURL(/\/approvals$/); // or going back would leave the app
+      await page.goBack();
+      await page.getByRole("heading", { name: "Nothing left to do here" }).waitFor();
+    },
+  },
   { name: "routines", path: "/routines" },
   { name: "new-routine", path: "/routines/new" },
   { name: "apps", path: "/apps" },
   { name: "skills", path: "/skills" },
   { name: "files", path: "/files" },
+  {
+    name: "settings-notifications-iphone",
+    path: "/settings/notifications",
+    whole: true,
+    first: async (page) => {
+      // An iPhone's browser: no notifications until BotDesk is on the home screen.
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)" });
+        Reflect.deleteProperty(window, "PushManager");
+      });
+      await page.reload({ waitUntil: "networkidle" });
+    },
+  },
   ...settings.map((name) => ({ name: `settings-${name}`, path: `/settings/${name}`, whole: true as const })),
 ];

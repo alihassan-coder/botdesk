@@ -1555,6 +1555,34 @@ export interface AwayReport {
   nextUp: { routineId: ID; botId: ID; name: string; at: ISODate; timezone: string }[];
 }
 
+/** A phone or browser with notifications on (ADR 0048). */
+export interface PushDevice {
+  id: string;
+  /** "iPhone", "Chrome on Windows". */
+  name: string;
+  addedAt: string;
+  /** The one you're on now. */
+  thisDevice: boolean;
+}
+
+/** What you hear about, on all your devices. */
+export interface PushKinds {
+  /** An action waits for your yes. */
+  approvals: boolean;
+  /** A routine or a long job is done. */
+  finished: boolean;
+  /** A bot can't go on, or couldn't finish. */
+  stuck: boolean;
+}
+
+/** Your notifications: yours in every organization. */
+export interface PushSettings {
+  /** The server's key, which a browser ties its push address to. */
+  publicKey: string;
+  kinds: PushKinds;
+  devices: PushDevice[];
+}
+
 /** The report as a daily email. `available`: this server can send email. `minute`: of the day in UTC; null while off. */
 export interface DailyEmail {
   available: boolean;

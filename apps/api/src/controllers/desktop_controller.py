@@ -125,7 +125,7 @@ async def ask_permission(
 ) -> PermissionAnswer:
     """The policy's answer, or the requester's once they decide: `pending` after `wait` seconds without one."""
     thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
-    answer = await local_turn_service.ask_permission(db, desktop.id, turn_id, body, runs.settings)
+    answer = await local_turn_service.ask_permission(db, desktop.id, turn_id, body, runs.settings, tell=runs.tell)
     await db.commit()
     runs.bus.announce(thread_id)  # a new question is an approval people see now
     await db.close()  # the wait can be long: borrow a connection only for each look
@@ -135,7 +135,9 @@ async def ask_permission(
     async def look() -> PermissionAnswer | None:
         nonlocal answer
         async with runs.sessionmaker() as session:
-            answer = await local_turn_service.ask_permission(session, desktop.id, turn_id, body, runs.settings)
+            answer = await local_turn_service.ask_permission(
+                session, desktop.id, turn_id, body, runs.settings, tell=runs.tell
+            )
             await session.commit()
         return None if answer.decision == "pending" else answer
 

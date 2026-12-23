@@ -64,6 +64,7 @@ from src.services import (
 )
 from src.services import local_turn_core as core
 from src.services.mcp_server_service import McpRuntime
+from src.services.push_notices import Tell
 from src.services.tool_execution_service import Recorded, RunRef
 
 if TYPE_CHECKING:
@@ -92,6 +93,8 @@ class ToolDeps:
     start_runs: Callable[[AsyncSession, list[Run]], Awaitable[None]]
     # Defer the job of a run whose turn ended, in the caller's transaction.
     resume_run: Callable[[AsyncSession, Run], Awaitable[None]]
+    # Say on people's phones that an approval waits, in the caller's transaction (`RunManager.tell`).
+    tell: Tell
 
 
 def tool_deps(runs: "RunManager") -> ToolDeps:
@@ -104,6 +107,7 @@ def tool_deps(runs: "RunManager") -> ToolDeps:
         access=runs.tool_access,
         start_runs=runs.start,
         resume_run=runs.resume,
+        tell=runs.tell,
     )
 
 
@@ -296,6 +300,7 @@ class _Asked:
             view = await approval_service.view_by_id(self.db, recorded.approval.id)
             data = {"approval": approval_service.approval_json(view, tools.registry)}
             self.reporter.add(self.db, "approval_requested", data)
+            await self.deps.tell(self.db, "approval", recorded.approval.id, self.run.org_id)
         elif prepared.decision in ("deny", "invalid"):
             self._say_finished(recorded.execution, "denied" if prepared.decision == "deny" else "failed")
         return recorded

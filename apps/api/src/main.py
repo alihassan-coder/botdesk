@@ -12,7 +12,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
 from src.api.v1.router import api_router
-from src.core.access_log import redact_access_log
+from src.core.access_log import quiet_http_clients, redact_access_log
 from src.core.config import Settings, get_settings
 from src.core.database import Base, create_engine, create_sessionmaker, is_in_memory
 from src.core.errors import AppError, TooManyRequests
@@ -49,6 +49,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     settings = settings or get_settings()
     _show_app_logs()
     redact_access_log()  # no OAuth code or state in uvicorn's access log
+    quiet_http_clients()
     secrets = build_secret_box(settings)  # production stops here without SECRET_KEY
     if notice := server_keys_notice(settings):
         logging.getLogger(__name__).warning(notice)
@@ -90,6 +91,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
                 jobs.runs.computers.transport = outbound
                 # So do the pages bots read (ADR 0038); without it, through the guard against private addresses.
                 jobs.runs.web.transport = outbound
+                # And the browsers' push services (ADR 0048).
+                jobs.runs.push.transport = outbound
                 # Signing in with OAuth apps (ADR 0010 §5): the same plugins and vault as the runs.
                 app.state.oauth = OAuth(settings, app.state.vault, jobs.runs.registry, transport=outbound)
                 # MCP servers' sign-ins come back to the same callback (slice 7.3); read `runs.mcp`

@@ -65,7 +65,7 @@ export function waitedThing(reason: "limit" | "offline" | "lost", turn: WaitedFo
 const RESET_MARGIN_MS = 60_000;
 /** Past its time by this much, "in a moment" would no longer be true. */
 const OVERDUE_MS = 10 * 60_000;
-/** A turn asks before it takes another window of a plan when it met the limit this often (the contract). */
+/** A turn asks before it takes another window of a plan when it met the limit this often, and each time after (the contract). */
 const LIMITS_BEFORE_ASKING = 3;
 
 export interface WaitingWords {
@@ -103,7 +103,7 @@ function reasonWords(turn: LocalTurn, reason: LocalWaitReason, reader: Reader): 
     case "limit":
       return limitWords(turn, bot, reader);
     case "ask":
-      return { title: `This has used ${waitedThing("limit", turn, who)} ${LIMITS_BEFORE_ASKING} times.`, next: askWords(turn, handle, reader) };
+      return { title: `This has used ${waitedThing("limit", turn, who)} ${turn.limitsUsed ?? LIMITS_BEFORE_ASKING} times.`, next: askWords(turn, handle, reader) };
     case "offline":
       return { title: `Waiting for ${turn.desktopName}.`, next: `${bot} ${hasWork ? "carries on" : "starts"} when it's back.` };
     case "lost":

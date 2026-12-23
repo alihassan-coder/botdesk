@@ -77,6 +77,18 @@ describe("a reply whose local turn waits", () => {
     expect(state().bots[0].status).toBe("idle");
   });
 
+  it("the plan's current step rests while the bot waits, and goes on with it", async () => {
+    await openChat();
+    renderUI(<Chat />);
+    const plan = { type: "work-log", title: "Plan", items: [{ label: "Search", done: false, active: true }] };
+    emit("plan_updated", { data: { messageId: "m2", botId: "b1", part: plan } });
+    expect(screen.getByText("Search").closest("li")).toHaveAttribute("aria-current", "step");
+    update(limited());
+    expect(screen.getByText("Search").closest("li")).not.toHaveAttribute("aria-current");
+    update(turn());
+    expect(screen.getByText("Search").closest("li")).toHaveAttribute("aria-current", "step");
+  });
+
   it("opened again the next day, it still says what it waits for, with how far it got", async () => {
     const plan = [{ step: "Read", status: "done" }, { step: "Write", status: "pending" }];
     await openChat({ runs: [run({ localTurn: limited({ resumeAt: inMs(-20 * HOUR), plan }) })] });

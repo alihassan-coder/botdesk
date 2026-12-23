@@ -408,6 +408,7 @@ export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: 
     ...(startedAt ? { startedAt } : {}),
     ...(isWaitReason(t.waitingReason) ? { waitingReason: t.waitingReason } : {}),
     ...(t.state === "waiting_limit" && t.resumeAt ? { resumeAt: asUtc(t.resumeAt) } : {}),
+    ...(t.limitsUsed ? { limitsUsed: t.limitsUsed } : {}),
     ...(plan ? { plan } : {}),
     ...(t.requesterId ? { requesterId: t.requesterId } : {}),
   };

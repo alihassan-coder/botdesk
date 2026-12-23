@@ -61,6 +61,7 @@ describe("the waiting line's words", () => {
   it("after three limits it asks the person whose plan it is, and tells anyone else who decides", () => {
     const ask = turn({ waitingReason: "ask" });
     expect(words(ask, NOON)).toMatchObject({ title: "This has used your Claude limit 3 times.", next: "Carry on when it resets at 2:00 PM?" });
+    expect(words({ ...ask, limitsUsed: 4 }, NOON).title).toBe("This has used your Claude limit 4 times."); // you said Carry on once
     expect(words(ask, "2026-12-22T15:00:00Z").next).toBe("It has reset. Carry on?");
     expect(words({ ...ask, resumeAt: undefined }, NOON).next).toBe("Carry on when it resets?");
     expect(words(ask, NOON, { who: SARA })).toMatchObject({ title: "This has used Sara's Claude limit 3 times.", next: "Sara decides if @writer carries on." });

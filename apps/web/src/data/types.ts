@@ -1397,6 +1397,8 @@ export interface LocalTurn {
   waitingReason?: LocalWaitReason;
   /** `waiting_limit`: when it goes back in the queue. Missing when nobody said when the limit resets: it tries every hour. */
   resumeAt?: ISODate;
+  /** How many of its plan's limits it has met: it asks at the third, and again at each one after. */
+  limitsUsed?: number;
   /** The agent's own checklist, when the API sends it with the turn. */
   plan?: { step: string; done: boolean }[];
   /** Whose computer and plan it uses: the run's requester, when the API says. */

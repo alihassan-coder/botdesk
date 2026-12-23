@@ -252,6 +252,10 @@ class RunManager:
         if await push_service.anyone_has_one(db, org_id):
             await self.queue.defer(push_notices.tell_job(kind, subject_id), db=db)
 
+    async def _tell_it_is_stuck(self, db: AsyncSession, run_id: uuid.UUID, org_id: uuid.UUID) -> None:
+        if call := await tool_execution_service.started_call(db, run_id):
+            await self.tell(db, "attention", call.id, org_id)
+
     async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
         """Messages written to the bot while its local turn was open: their runs take their turn now, after
         this one. The caller commits."""
@@ -384,7 +388,7 @@ class RunManager:
                 reporter = self._reporter(RunTicket.of(run))
                 if run.status == "needs_attention":
                     reporter.add(db, "run_needs_attention", {"status": run.status, "error": run.error})
-                    await self.tell(db, "attention", run.id, run.org_id)
+                    await self._tell_it_is_stuck(db, run.id, run.org_id)
                 else:
                     reporter.add(db, "run_failed", {"status": "failed", "error": run_service.RESTART_ERROR})
                     await self.tell(db, "failed", run.id, run.org_id)
@@ -709,7 +713,7 @@ class RunManager:
             elif outcome.status == "needs_attention":
                 if await run_service.pause_run(db, ticket.id, status="needs_attention", error=outcome.error):
                     reporter.add(db, "run_needs_attention", {"status": "needs_attention", "error": outcome.error})
-                    await self.tell(db, "attention", ticket.id, ticket.org_id)
+                    await self._tell_it_is_stuck(db, ticket.id, ticket.org_id)
             elif await run_service.finish_run(
                 db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
             ):

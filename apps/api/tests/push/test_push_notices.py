@@ -2,14 +2,29 @@
 
 import uuid
 from datetime import timedelta
+from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy import update
+from sqlalchemy.exc import OperationalError
 
 from src.core.database import utcnow
-from src.models import Approval, Connection, Membership, Organization, Thread, ThreadParticipant
+from src.jobs import tasks
+from src.models import (
+    Approval,
+    Connection,
+    Membership,
+    Organization,
+    Run,
+    Thread,
+    ThreadParticipant,
+    ToolExecution,
+)
 from src.models.routine import Routine, RoutineRun
+from src.runtime.policy import READ_TRACE
+from src.services import approval_service, push_notices, run_service
+from tests.conftest import TEST_SETTINGS
 from tests.push.conftest import Phones
 
 LONG_AGO = timedelta(minutes=10)
@@ -35,10 +50,14 @@ async def _long_run(phones: Phones, **extra: object) -> uuid.UUID:
 
 
 async def _took(phones: Phones, run_id: uuid.UUID, since: object) -> None:
-    from src.models import Run
-
     async with phones.team.db() as db:
         await db.execute(update(Run).where(Run.id == run_id).values(created_at=since))
+        await db.commit()
+
+
+async def _ended(phones: Phones, run_id: uuid.UUID, status: str) -> None:
+    async with phones.team.db() as db:
+        await db.execute(update(Run).where(Run.id == run_id).values(status=status, finished_at=utcnow()))
         await db.commit()
 
 
@@ -207,6 +226,34 @@ async def test_only_who_may_decide_is_told(phones: Phones) -> None:
     assert (len(alis.shown), len(saras.shown)) == (2, 1)  # Ali left the chat: nobody else may say yes
 
 
+async def test_what_was_read_on_a_computer_is_asked_of_its_owner_also_in_a_teammates_run(phones: Phones) -> None:
+    """The run Sara's agent handed its work to has no local turn of its own (ADR 0042)."""
+    team = phones.team
+    alis = await phones.switch_on("Ali's phone")
+    await team.sign_in("sara@acme.dev")
+    saras = await phones.switch_on("Sara's phone")
+    group = Thread(id=uuid.uuid4(), org_id=team.org_id, kind="group", title="Launch", created_by=team.ali)
+    people = [
+        ThreadParticipant(thread_id=group.id, participant_type="user", participant_id=user)
+        for user in (team.ali, team.sara)
+    ]
+    await team.add(group, *people)
+    run_id = await team.run(by=team.sara, chat=group.id, status="waiting_approval")
+    approval_id = await team.approval(run_id, group.id)
+    await _set_approval(phones, approval_id, reason=f"risk=external-send → ask · {READ_TRACE}", local_turn_id=None)
+
+    await phones.tell("approval", approval_id)
+
+    assert (len(alis.shown), len(saras.shown)) == (0, 1)
+    async with team.db() as db:
+        reminder = await approval_service.take_reminder(db, approval_id)
+    assert reminder is not None and [email for email, _ in reminder.to] == ["sara@acme.dev"]
+    await team.sign_in("ali@acme.dev")
+    url = f"/api/v1/orgs/{team.org_id}/approvals/{approval_id}/decide"
+    refused = await team.client.post(url, json={"decision": "approve"})
+    assert refused.status_code == 403  # who isn't told can't decide it either
+
+
 async def test_someone_in_several_organizations_hears_which(phones: Phones) -> None:
     phone = await phones.switch_on()
     other = Organization(id=uuid.uuid4(), name="Side project", slug="side")
@@ -293,16 +340,83 @@ async def test_a_bot_that_keeps_failing_says_so_once_an_hour(phones: Phones) -> 
     assert [shown["title"] for shown in phone.shown] == ["Scout couldn't finish"]
 
 
-async def test_a_bot_that_needs_a_check_says_so(phones: Phones) -> None:
+async def test_a_bot_that_needs_a_check_says_so_each_time_it_gets_stuck(phones: Phones) -> None:
     phone = await phones.switch_on()
-    stuck = await phones.team.run(tools=[("gmail.send", "external-send", "started")], status="needs_attention")
+    run_id = await phones.team.run(status="needs_attention")
+    first, second = [
+        phones.team.call(run_id, "gmail.send", "external-send", "started", at=utcnow() + timedelta(seconds=n))
+        for n in range(2)
+    ]
+    await phones.team.add(first)
 
-    await phones.tell("attention", stuck)
-    await phones.tell("attention", await phones.team.run(status="running"))  # answered meanwhile
+    for _ in range(2):
+        await phones.tell("attention", first.id)
 
     (shown,) = phone.shown
     assert shown["title"] == "Scout is stuck"
     assert shown["path"].startswith(f"/chat/{phones.team.alis_chat}")
+
+    async with phones.team.db() as db:
+        await db.execute(update(ToolExecution).where(ToolExecution.id == first.id).values(status="succeeded"))
+        await db.commit()
+    await phones.tell("attention", first.id)  # answered: nothing to say
+    assert len(phone.shown) == 1
+
+    await phones.team.add(second)  # it went on, and got stuck on the next one
+    await phones.tell("attention", second.id)
+    assert len(phone.shown) == 2
+
+
+async def test_a_run_that_goes_on_after_it_ended_is_told_about_again(phones: Phones) -> None:
+    phone = await phones.switch_on()
+    run_id = await _long_run(phones, status="failed", error="The provider is down.")
+    await phones.tell("failed", run_id)
+
+    async with phones.team.db() as db:  # Try again
+        assert await run_service.queue_again(db, await db.get_one(Run, run_id), settings=TEST_SETTINGS)
+        await db.commit()
+    await _ended(phones, run_id, "failed")
+    await phones.tell("failed", run_id)
+    assert [shown["title"] for shown in phone.shown] == ["Scout couldn't finish"] * 2
+
+
+async def test_a_job_that_stopped_at_its_limit_does_not_say_it_is_done(phones: Phones) -> None:
+    phone = await phones.switch_on()
+    run_id = await phones.team.run(ago=timedelta(seconds=5), error_code="limit")
+    await phones.tell("finished", run_id)
+
+    (stopped,) = phone.shown
+    assert (stopped["title"], stopped["body"]) == (
+        "Scout stopped early",
+        "It reached its limit. Press Continue and it goes on",
+    )
+
+    async with phones.team.db() as db:  # Continue
+        assert await run_service.queue_again(db, await db.get_one(Run, run_id), settings=TEST_SETTINGS)
+        await db.commit()
+    await _took(phones, run_id, utcnow() - timedelta(minutes=20))
+    await _ended(phones, run_id, "succeeded")
+    await phones.tell("finished", run_id)
+    assert [shown["title"] for shown in phone.shown] == ["Scout stopped early", "Scout is done"]
+
+
+async def test_a_database_that_does_not_answer_once_loses_nothing(
+    phones: Phones, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = await phones.switch_on()
+    approval_id, tell, failures = await _asks(phones), push_notices.tell, [1]
+
+    async def tell_or_fail(*args: Any, **more: Any) -> push_notices.Told:
+        if failures:
+            failures.pop()
+            raise OperationalError("SELECT 1", {}, Exception("the connection is closed"))
+        return await tell(*args, **more)
+
+    monkeypatch.setattr(push_notices, "tell", tell_or_fail)
+    monkeypatch.setattr(tasks, "TELL_AGAIN_AFTER", (0,))
+    await phones.tell("approval", approval_id)
+
+    assert len(phone.shown) == 1
 
 
 # What they want

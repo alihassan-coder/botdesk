@@ -104,6 +104,13 @@ def test_the_token_names_the_push_services_origin_however_its_address_is_written
         "https://push.example.net/a\nHost: other",
         "https://push.example.net/" + "a" * web_push.MAX_ENDPOINT,
         "https://push.example.net:port/abc",
+        "https://a..com/x",
+        f"https://{'a' * 64}.com/x",
+        "https://xn--/x",
+        "https://xn--a.com/x",
+        "https://[v1.a]/x",
+        "https://[2001:db8::1]/x",
+        "https://localhost/x",
         "",
     ],
 )

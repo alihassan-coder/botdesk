@@ -10,6 +10,7 @@ say no to what can't be one. Whether the address may be reached is `core/url_gua
 import base64
 import json
 import os
+import re
 import struct
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
@@ -27,6 +28,10 @@ AUTH_BYTES = 16
 POINT_BYTES = 65  # an uncompressed P-256 point: 0x04, x, y
 MAX_ENDPOINT = 1024
 TOKEN_LIFE = timedelta(hours=12)  # RFC 8292: 24 hours at most
+# A host as the internet writes one: labels of 1 to 63 letters, digits and hyphens. No `xn--`: no push service
+# has such a name, and one that can't be decoded only fails once it's looked up.
+_LABEL = r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOST = re.compile(rf"(?=.{{1,253}}$)(?:{_LABEL}\.)+{_LABEL}")
 
 
 class BadSubscription(ValueError):
@@ -88,6 +93,8 @@ def check_endpoint(endpoint: str) -> str:
         raise BadSubscription("Not an address.") from error
     plain = endpoint.isascii() and endpoint.isprintable() and " " not in endpoint
     if not plain or len(endpoint) > MAX_ENDPOINT or parts.scheme != "https" or not parts.hostname:
+        raise BadSubscription("Not a push service's address.")
+    if "[" in parts.netloc or not _HOST.fullmatch(parts.hostname):
         raise BadSubscription("Not a push service's address.")
     if port not in (None, 443) or parts.username is not None or parts.password is not None or parts.fragment:
         raise BadSubscription("Not a push service's address.")

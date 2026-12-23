@@ -19,7 +19,7 @@ from src.core.database import utcnow
 from src.core.errors import BadRequest, Conflict, NotFound
 from src.core.secrets import SecretBox, SecretUnreadable, build_secret_box
 from src.core.web_push import BadSubscription
-from src.models import Membership, PushKey, PushSettings, PushSubscription, Session
+from src.models import Membership, PushKey, PushNotice, PushSettings, PushSubscription, Run, Session
 
 log = logging.getLogger(__name__)
 
@@ -188,8 +188,27 @@ async def change_settings(db: AsyncSession, user_id: uuid.UUID, changes: dict[st
     row = (await settings_of(db, [user_id]))[user_id]
     for name, wanted in changes.items():
         setattr(row, name, wanted)
-    db.add(row)
-    await db.flush()
+    if row in db:
+        return
+    try:
+        async with db.begin_nested():
+            db.add(row)
+    except IntegrityError:  # their first two switches, pressed together: the other made the row
+        await db.execute(update(PushSettings).where(PushSettings.user_id == user_id).values(**changes))
+
+
+# Told again
+
+
+async def forget_told(db: AsyncSession, run: Run) -> None:
+    """A run that goes on after it failed or stopped early (Try again, Continue) ends once more: that's news."""
+    await db.execute(
+        delete(PushNotice).where(
+            PushNotice.user_id == run.requester_id,
+            PushNotice.kind.in_(("finished", "failed")),
+            PushNotice.subject_id == run.id,
+        )
+    )
 
 
 # Looking

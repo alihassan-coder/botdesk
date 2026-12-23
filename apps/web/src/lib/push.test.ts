@@ -37,6 +37,13 @@ describe("what it can do", () => {
     expect(pushSupport()).toBe("unsupported");
   });
 
+  it("over plain http it's the address that has to change, not the phone", () => {
+    vi.stubGlobal("isSecureContext", false);
+    restore = browserWithoutPush(IPHONE);
+    expect(pushSupport()).toBe("not-secure");
+    vi.unstubAllGlobals();
+  });
+
   it("says when it was blocked", () => {
     restore = pushBrowser(ANDROID, { permission: "denied" }).restore;
     expect(pushSupport()).toBe("blocked");

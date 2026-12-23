@@ -12,7 +12,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
 from src.api.v1.router import api_router
-from src.core.access_log import redact_access_log
+from src.core.access_log import quiet_http_clients, redact_access_log
 from src.core.config import Settings, get_settings
 from src.core.database import Base, create_engine, create_sessionmaker, is_in_memory
 from src.core.errors import AppError, TooManyRequests
@@ -49,6 +49,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     settings = settings or get_settings()
     _show_app_logs()
     redact_access_log()  # no OAuth code or state in uvicorn's access log
+    quiet_http_clients()
     secrets = build_secret_box(settings)  # production stops here without SECRET_KEY
     if notice := server_keys_notice(settings):
         logging.getLogger(__name__).warning(notice)

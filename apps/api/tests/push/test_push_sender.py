@@ -1,13 +1,16 @@
 """What is asked of a push service, and what each of its answers leads to (ADR 0048)."""
 
 import json
+import logging
 from datetime import timedelta
 
 import httpx
 import pytest
 
+from src.core.access_log import quiet_http_clients
 from src.core.database import utcnow
 from src.core.web_push import decode, new_private_key
+from src.jobs import tasks
 from src.models import PushSubscription
 from src.services.push_sender import PROJECT_URL, PushMessage, PushSender
 from tests.conftest import TEST_SETTINGS
@@ -101,6 +104,7 @@ async def test_a_busy_push_service_is_asked_again_and_then_let_go(phones: Phones
 
     (again,) = phones.queue.jobs
     assert again.run_at is not None and again.run_at - before >= timedelta(seconds=300)
+    assert again.lock is None  # waiting with the person's lock, it would hold up what comes after it
     phones.answer = None
     await phones.run_jobs(later=True)
     assert len(phone.shown) == 1 and phones.queue.jobs == []
@@ -114,6 +118,40 @@ async def test_a_busy_push_service_is_asked_again_and_then_let_go(phones: Phones
         await phones.run_jobs(later=True)
         tries += 1
     assert tries == 4
+
+
+async def test_a_persons_devices_are_sent_to_one_at_a_time(phones: Phones) -> None:
+    """Ten addresses that hardly answer take one place of the worker, not all of them."""
+    for name in ("iPhone", "iPad"):
+        await phones.team.sign_in("ali@acme.dev")
+        await phones.switch_on(name)
+    approval = await phones.team.approval(await phones.team.run(status="waiting_approval"), phones.team.alis_chat)
+
+    await tasks.tell_people(phones.env, kind="approval", subject_id=str(approval))
+
+    assert [job.lock for job in phones.queue.jobs] == [f"push:{phones.team.ali}"] * 2
+
+
+@pytest.mark.parametrize("host", ["a..com", f"{'a' * 64}.com", "xn--", "xn--a.com", "[v1.a]"])
+async def test_an_address_saved_before_it_was_refused_is_given_up(host: str) -> None:
+    sender = PushSender(TEST_SETTINGS)
+    device = _device(Phone("iPhone", address=f"https://{host}/x"))
+
+    delivery = await sender.send(device, HELLO, key=new_private_key(), now=utcnow())
+
+    assert delivery.state in ("gone", "later")  # never an error that ends the job
+
+
+async def test_the_address_is_a_secret_the_logs_never_show(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.NOTSET)
+    quiet_http_clients()
+    phone, sender = Phone("iPhone"), PushSender(TEST_SETTINGS)
+    for status in (201, 403, 503):
+        _answers(sender, status)
+        await sender.send(_device(phone), HELLO, key=new_private_key(), now=utcnow())
+
+    assert phone.address.rpartition("/")[2] not in caplog.text
 
 
 async def test_a_device_that_is_gone_is_forgotten(phones: Phones) -> None:

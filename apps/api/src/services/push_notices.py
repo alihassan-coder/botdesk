@@ -40,11 +40,12 @@ from src.models import (
     Session,
     Thread,
     ThreadParticipant,
+    ToolExecution,
 )
 from src.models.desktop import LOCAL_TOOL_PREFIX
 from src.models.routine import RoutineRun
 from src.plugins.registry import ToolRegistry
-from src.services import approval_service, push_service, tool_execution_service
+from src.services import approval_service, push_service
 from src.services.push_sender import PushMessage
 
 # attention: a tool may have half run, a person has to check. failed: it ended without finishing.
@@ -74,9 +75,21 @@ def tell_again(kind: str, subject_id: str, now: datetime) -> Job:
     return replace(job, args={**job.args, "again": True}, run_at=now + LOOK_AGAIN)
 
 
-def send_job(notice_id: uuid.UUID, device_id: uuid.UUID, attempt: int = 0, *, run_at: datetime | None = None) -> Job:
-    args: JsonArgs = {"notice_id": str(notice_id), "device_id": str(device_id), "attempt": attempt}
-    return Job(SEND_PUSH, args, run_at=run_at)
+def send_job(notice_id: uuid.UUID, device_id: uuid.UUID, user_id: uuid.UUID, attempt: int = 0) -> Job:
+    """One at a time for each person (`lock`): their slow addresses can't take every place a worker has."""
+    args: JsonArgs = {
+        "notice_id": str(notice_id),
+        "device_id": str(device_id),
+        "user_id": str(user_id),
+        "attempt": attempt,
+    }
+    return Job(SEND_PUSH, args, lock=f"push:{user_id}")
+
+
+def send_later(job: Job, run_at: datetime) -> Job:
+    """A job that waits for its time with a lock holds up all behind it. So this has none, and joins the
+    person's line when it's due."""
+    return replace(job, args={**job.args, "joins_line": True}, lock=None, run_at=run_at)
 
 
 @dataclass(frozen=True)
@@ -92,12 +105,13 @@ class Thing:
     waits: bool = False  # it needs an answer: worth telling once they stop looking
     approval: Approval | None = None
     routine: bool = False
+    stopped_early: bool = False  # at its limit, with what it had: Continue goes on
 
     def wanted(self, settings: PushSettings) -> bool:
         match self.kind:
             case "approval":
                 return settings.approvals
-            case "finished":
+            case "finished" if not self.stopped_early:
                 return settings.finished
             case _:
                 return settings.stuck
@@ -107,12 +121,10 @@ async def find(db: AsyncSession, kind: NoticeKind, subject_id: uuid.UUID, now: d
     """None when there's nothing (more) to tell: decided, answered, read, or never worth it."""
     if kind == "approval":
         return await _approval(db, subject_id, now)
-    run = await db.get(Run, subject_id, populate_existing=True)
-    if run is None:
-        return None
     if kind == "attention":
-        return await _needs_a_check(db, run)
-    return await _ended(db, run, kind)
+        return await _needs_a_check(db, subject_id)
+    run = await db.get(Run, subject_id, populate_existing=True)
+    return await _ended(db, run, kind) if run else None
 
 
 async def _approval(db: AsyncSession, approval_id: uuid.UUID, now: datetime) -> Thing | None:
@@ -131,9 +143,11 @@ async def _approval(db: AsyncSession, approval_id: uuid.UUID, now: datetime) -> 
     )
 
 
-async def _needs_a_check(db: AsyncSession, run: Run) -> Thing | None:
-    call = await tool_execution_service.started_call(db, run.id) if run.status == "needs_attention" else None
-    if call is None:
+async def _needs_a_check(db: AsyncSession, call_id: uuid.UUID) -> Thing | None:
+    """The call that may have half run, and not its run: the same run can get stuck again on another one."""
+    call = await db.get(ToolExecution, call_id, populate_existing=True)
+    run = await db.get(Run, call.run_id, populate_existing=True) if call and call.status == "started" else None
+    if call is None or run is None or run.status != "needs_attention":
         return None
     people = await _in_the_chat(db, run)
     if owner := await approval_service.accounts_owner(db, call.connection_id):
@@ -158,7 +172,9 @@ async def _ended(db: AsyncSession, run: Run, kind: NoticeKind) -> Thing | None:
     if run.status != wanted_status or run.parent_run_id is not None or run.finished_at is None:
         return None
     routine_id = await db.scalar(select(RoutineRun.routine_id).where(RoutineRun.run_id == run.id))
-    if kind == "finished" and routine_id is None and run.finished_at - as_utc(run.created_at) < LONG_JOB:
+    stopped_early = kind == "finished" and run.error_code == "limit"
+    quick = run.finished_at - as_utc(run.created_at) < LONG_JOB
+    if kind == "finished" and quick and not stopped_early and routine_id is None:
         return None
     people = await _in_the_chat(db, run, not_read_since=run.finished_at) & {run.requester_id}
     if not people:
@@ -172,6 +188,7 @@ async def _ended(db: AsyncSession, run: Run, kind: NoticeKind) -> Thing | None:
         people=frozenset(people),
         tag=subject if kind == "finished" else f"failed:{run.bot_id}",
         routine=routine_id is not None,
+        stopped_early=stopped_early,
     )
 
 
@@ -221,7 +238,7 @@ async def tell(db: AsyncSession, kind: str, subject_id: uuid.UUID, *, now: datet
             continue
         notice_id = await _mark_told(db, user_id, thing, subject_id, now)
         if notice_id is not None:
-            to_send += [send_job(notice_id, device_id) for device_id in devices[user_id]]
+            to_send += [send_job(notice_id, device_id, user_id) for device_id in devices[user_id]]
     return Told(to_send, look_again=bool(looking) and (thing.waits or not again))
 
 
@@ -319,6 +336,8 @@ async def _words(
             title, said = f"{bot} is stuck", "It can't tell whether an action went through. Have a look"
         case "failed":
             title, said = f"{bot} couldn't finish", "See what happened and what you can do"
+        case _ if thing.stopped_early:
+            title, said = f"{bot} stopped early", "It reached its limit. Press Continue and it goes on"
         case _:
             title, said = f"{bot} is done", "Your routine has finished" if thing.routine else "Your job has finished"
     return PushMessage(title=title, body=" · ".join([said, *where]), path=chat, tag=thing.tag)

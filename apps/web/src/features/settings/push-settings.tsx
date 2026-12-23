@@ -59,8 +59,8 @@ function Push({ push }: { push: PushSettings }) {
   return (
     <div className="flex flex-col gap-8">
       {support === "home-screen-first" ? <HomeScreenSteps /> : <ThisDevice push={push} kind={kind} support={support} onAnswered={look} />}
-      {kind === "android" && !isInstalled() && <InstallOnThisPhone />}
-      {kind === "computer" && !push.devices.some(isPhone) && <AddressForYourPhone />}
+      {kind === "android" && !isInstalled() && support !== "not-secure" && <InstallOnThisPhone />}
+      {kind === "computer" && support !== "not-secure" && !push.devices.some(isPhone) && <AddressForYourPhone />}
       {push.devices.length > 0 && <Kinds kinds={push.kinds} />}
       {others.length > 0 && <OtherDevices devices={others} />}
     </div>
@@ -80,6 +80,7 @@ function usePushSupport() {
 
 const CANNOT: Record<Exclude<PushSupport, "ready" | "home-screen-first" | "blocked">, string> = {
   unsupported: "This browser can't show notifications from a website. Chrome, Edge, Firefox and Safari can, but not in a private window.",
+  "not-secure": "Phones and browsers only allow notifications from a secure address, one that starts with https. Whoever runs this BotDesk can set that up.",
   "desktop-app": "The BotDesk app on this computer tells you by itself while it's running. Your phone is for when you're not here.",
 };
 

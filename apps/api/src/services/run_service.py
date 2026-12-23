@@ -46,7 +46,7 @@ from src.runtime.policy import LEVELS, strictest_level
 from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt
 from src.schemas.desktop import LocalTurnView
 from src.schemas.run import RunOut
-from src.services import approval_service, slash_command_service
+from src.services import approval_service, push_service, slash_command_service
 from src.services.mention_routing import BotAuthor, ChatBots, Reply, route
 from src.services.run_event_service import add_event
 from src.services.thread_service import FILE_PART, FRESH_START, message_out, text_of, text_part
@@ -1011,6 +1011,7 @@ async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> bool
         await db.refresh(run)
         return False
     await db.refresh(run)
+    await push_service.forget_told(db, run)
     return True
 
 

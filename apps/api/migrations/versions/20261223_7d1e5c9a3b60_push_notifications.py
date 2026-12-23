@@ -25,7 +25,10 @@ def _belongs_to(table: str, column: str, other: str) -> sa.ForeignKeyConstraint:
 
 
 def upgrade() -> None:
-    op.add_column("sessions", sa.Column("looked_at", sa.DateTime(timezone=True), nullable=True))
+    # The new tables point at `users` and `sessions`, and `sessions` gets a column: each needs a moment alone with
+    # them. Behind a long query it gives up, instead of making every sign-in wait behind it; then run it again.
+    if op.get_context().dialect.name == "postgresql":
+        op.execute("SET LOCAL lock_timeout = '5s'")
     op.create_table(
         "push_keys",
         sa.Column("id", sa.Integer(), autoincrement=False, nullable=False),
@@ -72,6 +75,7 @@ def upgrade() -> None:
         _belongs_to("push_settings", "user_id", "users"),
         sa.PrimaryKeyConstraint("user_id", name="pk_push_settings"),
     )
+    op.add_column("sessions", sa.Column("looked_at", sa.DateTime(timezone=True), nullable=True))  # last: see above
 
 
 def downgrade() -> None:

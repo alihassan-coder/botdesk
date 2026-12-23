@@ -42,6 +42,7 @@ import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
+import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, upsertApproval, withActiveRuns, withPreview, withUnansweredRuns, withWaitingApprovals } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
@@ -1169,14 +1170,14 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
 }
 
 /* ---------- Unread counts ----------
- * The API counts what you haven't read (`unread` on each chat). The chat you're looking at, in a
- * visible tab, is read: opening it, coming back to the tab and each new message there tell the
- * API. Elsewhere, a new message heard on a stream adds one; `refreshChats` (polled by the shell)
+ * The API counts what you haven't read (`unread` on each chat). The chat you're looking at, on a page
+ * in use (`lib/in-use.ts`), is read: opening it, coming back to it and each new message there tell the
+ * API. Left open on a desk it isn't: then your phone says when a job is done (ADR 0048). Elsewhere, a new message heard on a stream adds one; `refreshChats` (polled by the shell)
  * brings in the rest, since only open chats have a stream.
  */
 let viewedThreadId: string | null = null;
 
-const isLookingAt = (threadId: string) => viewedThreadId === threadId && document.visibilityState === "visible";
+const isLookingAt = (threadId: string) => viewedThreadId === threadId && isInUse();
 
 /** A saved message we haven't counted yet (a replay or your own doesn't count). A streamed reply is
  *  already in the store while it's written, so only a saved copy means it was seen before. While a
@@ -1349,18 +1350,18 @@ async function loadOlderPage(threadId: string): Promise<ActionResult> {
 const chatActions = {
   /**
    * Call when a chat is on screen; call what it returns when it leaves. The chat is marked read
-   * now, whenever the tab becomes visible again, and as messages arrive while you look at it.
+   * now, whenever you come back to it, and as messages arrive while you look at it.
    */
   viewThread(threadId: string): () => void {
     viewedThreadId = threadId;
-    // A chat opened in a background tab isn't read until you look at it (`onVisible`).
-    if (isLookingAt(threadId)) actions.markRead(threadId);
-    const onVisible = () => {
+    const readNow = () => {
       if (isLookingAt(threadId)) actions.markRead(threadId);
     };
-    document.addEventListener("visibilitychange", onVisible);
+    noteUse(); // you opened it. In a background tab this does nothing: it isn't read until you look at it.
+    readNow();
+    const stop = onBackInUse(readNow);
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
       if (viewedThreadId === threadId) viewedThreadId = null;
     };
   },

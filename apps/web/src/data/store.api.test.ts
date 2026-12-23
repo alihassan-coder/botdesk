@@ -843,6 +843,23 @@ describe("chats on the API", () => {
       expect(unreadOf("t1")).toBe(1);
     });
 
+    it("a chat left open on a desk isn't read by nobody: it is once you touch the page again", async () => {
+      routes["POST /api/v1/orgs/o1/threads/t1/read"] = { status: 204 };
+      const reads = () => calls.filter((c) => c === "POST /api/v1/orgs/o1/threads/t1/read").length;
+      const stop = actions.viewThread("t1");
+      actions.openThread("t1");
+      await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+
+      FakeEventSource.last!.emit("message_saved", { runId: "r1", data: { message: message("m7", "Done.", scoutSays, "2026-11-12T09:00:02Z") } });
+      expect([unreadOf("t1"), reads()]).toEqual([1, 1]);
+
+      window.dispatchEvent(new Event("pointermove"));
+      expect([unreadOf("t1"), reads()]).toEqual([0, 2]);
+      now.mockRestore();
+      stop();
+    });
+
     it("refreshChats brings in new counts and chats from the API, except for the chat you're looking at", async () => {
       routes["POST /api/v1/orgs/o1/threads/g1/read"] = { status: 204 };
       const stop = actions.viewThread("g1");

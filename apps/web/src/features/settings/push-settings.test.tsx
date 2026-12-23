@@ -62,6 +62,15 @@ describe("Settings → Notifications: on your phone (API)", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 
+  it("over plain http it sends nobody through the home screen steps for nothing", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    restore = browserWithoutPush(IPHONE);
+    show();
+    expect(await screen.findByText(/only allow notifications from a secure address/)).toBeInTheDocument();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
   it("says how to allow them again when they're blocked, and notices when you did", async () => {
     const browser = pushBrowser(ANDROID, { permission: "denied" });
     restore = browser.restore;

@@ -119,11 +119,13 @@ class Phones:
         await self.run_jobs()
 
     async def run_jobs(self, *, later: bool = False) -> None:
-        """What is due; with `later`, also what waits for its time."""
+        """What is due and all it leads to; with `later`, also what waits for its time now."""
         due = [job for job in self.queue.jobs if later or job.run_at is None]
-        self.queue.jobs = [job for job in self.queue.jobs if job not in due]
-        for job in due:
-            await tasks.JOBS.tasks[job.task].handler(self.env, **job.args)
+        while due:
+            self.queue.jobs = [job for job in self.queue.jobs if job not in due]
+            for job in due:
+                await tasks.JOBS.tasks[job.task].handler(self.env, **job.args)
+            due = [job for job in self.queue.jobs if job.run_at is None]
 
     async def looked(self, user_id: uuid.UUID, ago: timedelta) -> None:
         async with self.team.db() as db:

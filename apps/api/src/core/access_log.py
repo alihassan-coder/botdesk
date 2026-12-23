@@ -1,4 +1,4 @@
-"""Keeps secrets in URLs out of uvicorn's access log.
+"""Keeps secrets in URLs out of the logs: uvicorn's access log, and the HTTP client's.
 
 A provider sends the browser back to `/api/v1/oauth/callback?code=…&state=…`: the code can be
 exchanged for a token (with the verifier) and the state names a sign-in in progress. uvicorn's
@@ -29,6 +29,13 @@ class RedactOAuthCallback(logging.Filter):
             elif prefix := next((p for p in SECRET_PATH_PREFIXES if path.startswith(p)), None):
                 record.args = (*args[:2], f"{prefix}<redacted>", *args[3:])
         return True
+
+
+def quiet_http_clients() -> None:
+    """httpx logs each request it makes with its whole address at INFO. Some addresses are secrets: a phone's
+    push address (ADR 0048) lets anyone who has it send there."""
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def redact_access_log() -> None:

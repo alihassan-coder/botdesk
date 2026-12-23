@@ -9,6 +9,7 @@ import logging
 
 import httpx
 
+from src.core.access_log import quiet_http_clients
 from src.core.config import get_settings
 from src.core.database import create_engine, create_sessionmaker
 from src.core.secrets import build_secret_box
@@ -27,6 +28,7 @@ OUTBOUND_TIMEOUT = httpx.Timeout(10.0, connect=5.0)  # as in main.py
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
+    quiet_http_clients()
     settings = get_settings()
     secrets = build_secret_box(settings)
     if notice := server_keys_notice(settings):

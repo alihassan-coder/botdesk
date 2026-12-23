@@ -201,12 +201,11 @@ async def decide(
     allow (ADR 0026); the rule is checked before anything is decided and saved with the decision.
     `note`: with a denial, what was wrong."""
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
-    await require_may_decide(db, approval.connection_id, user.id)
-    await _require_asker_for_platform(db, approval, registry, user.id)
-    if _is_agents_own(approval):
-        await _require_local_yes_or_no(db, approval, user.id, edited=edited_args is not None, remember=remember)
-    elif _asks_for_what_was_read(approval):
-        await _require_computers_owner(db, approval, user.id)
+    for member, not_yours in await _only_theirs(db, approval):
+        if member != user.id:
+            raise Forbidden(not_yours)
+    if _is_agents_own(approval) and (edited_args is not None or remember is not None):
+        raise BadRequest(LOCAL_ONLY_YES_OR_NO)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
@@ -255,17 +254,24 @@ async def decide(
     return Decided(view=await view_by_id(db, approval.id), expired=False)
 
 
-async def _require_asker_for_platform(
-    db: AsyncSession, approval: Approval, registry: ToolRegistry, user_id: uuid.UUID
-) -> None:
-    """The Manager's BotDesk tools act with the rights of the person who asked (ADR 0029): only they
-    decide them, so nobody else in the chat can approve an action that would run with their rights."""
-    tool = registry.get(approval.tool_name)
-    if tool is None or tool.plugin_id != PLATFORM_PLUGIN_ID:
-        return
-    asker = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
-    if asker != user_id:
-        raise Forbidden(NOT_YOUR_REQUEST)
+async def _only_theirs(db: AsyncSession, approval: Approval) -> list[tuple[uuid.UUID | None, str]]:
+    """Whose yes it needs, when not just anyone's in the chat, and what the others are told. The one place
+    that says so: `decide` refuses by it, and `who_decides` tells people by it.
+
+    - A member's own account: that member (`require_may_decide`).
+    - The Manager's BotDesk tools act with the rights of the person who asked (ADR 0029): that person, so
+      nobody else can approve an action that would run with their rights.
+    - A local agent's question, or what it read on the computer it works on (ADR 0033, 0042): the person the
+      run works for. It works on their computer, and its teammates' runs keep them."""
+    only: list[tuple[uuid.UUID | None, str]] = []
+    if (owner := await accounts_owner(db, approval.connection_id)) is not None:
+        only.append((owner, NOT_YOUR_ACCOUNT))
+    requester = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
+    if approval.tool_name.startswith(f"{PLATFORM_PLUGIN_ID}."):
+        only.append((requester, NOT_YOUR_REQUEST))
+    if _is_agents_own(approval) or _asks_for_what_was_read(approval):
+        only.append((requester, NOT_YOUR_COMPUTER))
+    return only
 
 
 def _is_agents_own(approval: Approval) -> bool:
@@ -278,23 +284,6 @@ def _asks_for_what_was_read(approval: Approval) -> bool:
     """A call that could send out what a local agent read on its member's computer (ADR 0042): that agent's own,
     or a teammate's it handed the work to or mentioned. What may go out is that member's, so only they say yes."""
     return READ_TRACE in approval.reason
-
-
-async def _require_computers_owner(db: AsyncSession, approval: Approval, user_id: uuid.UUID) -> None:
-    """The person the run works for: a local agent works on their computer, and its teammates' runs keep them."""
-    owner = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
-    if owner != user_id:
-        raise Forbidden(NOT_YOUR_COMPUTER)
-
-
-async def _require_local_yes_or_no(
-    db: AsyncSession, approval: Approval, user_id: uuid.UUID, *, edited: bool, remember: RememberIn | None
-) -> None:
-    """A local agent's question (ADR 0033) acts on one member's computer: only they decide it, and only
-    yes or no (its arguments are the agent's own, and no rule can cover what an agent may do there)."""
-    await _require_computers_owner(db, approval, user_id)
-    if edited or remember is not None:
-        raise BadRequest(LOCAL_ONLY_YES_OR_NO)
 
 
 async def require_may_decide(db: AsyncSession, connection_id: uuid.UUID | None, user_id: uuid.UUID) -> None:
@@ -324,16 +313,10 @@ class Person:
 
 async def who_decides(db: AsyncSession, approval: Approval) -> list[Person]:
     """Who to tell that it waits (the reminder email, a phone notification): the person the run acts for,
-    else the others in its chat, and only those who can open and decide it. That's `decide`'s rules: still
-    in the organization and the chat, and where only one member may say yes, that member."""
+    else the others in its chat, and only those who can open and decide it: still in the organization and the
+    chat, and where only one member may say yes (`_only_theirs`), that member."""
     requester = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
-    only: list[uuid.UUID | None] = []
-    if (owner := await accounts_owner(db, approval.connection_id)) is not None:
-        only.append(owner)
-    if approval.tool_name.startswith(f"{PLATFORM_PLUGIN_ID}."):
-        only.append(requester)
-    if _is_agents_own(approval) or _asks_for_what_was_read(approval):
-        only.append(await db.scalar(select(LocalTurn.requester_id).where(LocalTurn.id == approval.local_turn_id)))
+    only = [member for member, _ in await _only_theirs(db, approval)]
     rows = await db.execute(
         select(User.id, User.email, User.name)
         .join(Membership, and_(Membership.user_id == User.id, Membership.org_id == approval.org_id))

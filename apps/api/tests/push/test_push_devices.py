@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from src.core.database import utcnow
-from src.models import PushKey, PushSubscription, Session
+from src.models import PushKey, PushSettings, PushSubscription, Session
 from src.services import push_service
 from tests.push.conftest import Phone, Phones
 
@@ -198,6 +198,22 @@ async def test_a_new_secret_key_makes_a_new_key_and_devices_start_over(phones: P
 
     assert after["publicKey"] != before
     assert after["devices"] == []  # the browser tied them to the old key; the web switches them on again
+
+
+async def test_the_first_two_switches_pressed_together_are_both_saved(
+    phones: Phones, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"{PUSH}/kinds"
+    assert (await phones.team.client.patch(url, json={"finished": False})).status_code == 200
+
+    async def before_the_other(_db: object, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, PushSettings]:
+        return {one: PushSettings(user_id=one, approvals=True, finished=True, stuck=True) for one in user_ids}
+
+    with monkeypatch.context() as pressed_together:
+        pressed_together.setattr(push_service, "settings_of", before_the_other)
+        assert (await phones.team.client.patch(url, json={"stuck": False})).status_code == 200
+
+    assert (await _read(phones))["kinds"] == {"approvals": True, "finished": False, "stuck": False}
 
 
 async def test_looking_is_said_per_device_and_ends_when_they_look_away(phones: Phones) -> None:

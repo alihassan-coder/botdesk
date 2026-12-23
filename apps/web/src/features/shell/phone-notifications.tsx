@@ -2,13 +2,12 @@ import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { actions, useApprovals, useAuthStatus, useCurrentUser, useIsDemo, usePush } from "@/data/store";
+import { isInUse, onBackInUse } from "@/lib/in-use";
 import { deviceKind, isInstalled, onNotificationOpened, pushSupport } from "@/lib/push";
 import "@/lib/install-prompt"; // listens for the browser's offer from the start: it comes once, early
 
 /** How often the server hears that you're using BotDesk, so your phone stays quiet (it forgets after 75 seconds). */
 export const LOOKING_EVERY_MS = 30_000;
-/** No click, key, scroll or touch for this long: a screen left open isn't someone looking at it. */
-export const USED_WITHIN_MS = 60_000;
 const READ_AGAIN_MS = 10 * 60_000;
 const OFFERED_KEY = "botdesk.push.offered";
 
@@ -59,27 +58,23 @@ function useOpenedNotification() {
 function useSayLooking(active: boolean) {
   useEffect(() => {
     if (!active) return;
-    let usedAt = Date.now();
     let saidLooking = false;
     const say = () => {
-      const looking = document.visibilityState === "visible" && Date.now() - usedAt < USED_WITHIN_MS;
+      const looking = isInUse();
       if (looking || saidLooking) void actions.saveLooking(looking);
       saidLooking = looking;
     };
-    const used = () => {
-      usedAt = Date.now();
-      if (!saidLooking) say(); // back at it: said at once, not half a minute later
+    const left = () => {
+      if (document.visibilityState !== "visible") say();
     };
-    const seen = () => (document.visibilityState === "visible" ? used() : say());
     say();
     const timer = setInterval(say, LOOKING_EVERY_MS);
-    const signs = ["pointerdown", "pointermove", "keydown", "wheel", "touchmove"] as const;
-    for (const sign of signs) window.addEventListener(sign, used, { passive: true });
-    document.addEventListener("visibilitychange", seen);
+    const stop = onBackInUse(say); // back at it: said at once, not half a minute later
+    document.addEventListener("visibilitychange", left);
     return () => {
       clearInterval(timer);
-      for (const sign of signs) window.removeEventListener(sign, used);
-      document.removeEventListener("visibilitychange", seen);
+      stop();
+      document.removeEventListener("visibilitychange", left);
     };
   }, [active]);
 }

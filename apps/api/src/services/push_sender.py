@@ -25,8 +25,8 @@ from src.services.push_service import push_box
 
 log = logging.getLogger(__name__)
 
-TIMEOUT = httpx.Timeout(10.0, connect=5.0)
-AT_MOST_SECONDS = 20.0  # all of it: an answer that trickles in counts too
+TIMEOUT = httpx.Timeout(5.0, connect=3.0)
+AT_MOST_SECONDS = 8.0  # all of it: an answer that trickles in counts too
 LONGEST_WAIT = timedelta(hours=1)
 # Who a push service can turn to about a server that has no public address of its own.
 PROJECT_URL = "https://github.com/alihassan-coder/botdesk"
@@ -80,7 +80,7 @@ class PushSender:
         except (HostNotFound, httpx.HTTPError, TimeoutError, OSError) as error:  # this server can be offline
             log.info("The push service %s didn't answer (%s).", service, type(error).__name__)
             return Delivery("later")
-        except (UnsafeUrl, BadSubscription) as error:
+        except (UnsafeUrl, BadSubscription, httpx.InvalidURL, UnicodeError) as error:  # the last: no host's name
             reason = type(error).__name__
             log.warning("A device's push address (%s) can't be used, so it's removed (%s).", service, reason)
             return Delivery("gone")

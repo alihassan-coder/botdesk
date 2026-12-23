@@ -14,9 +14,10 @@ export interface PushAddress {
 
 /**
  * ready: you can switch it on. home-screen-first: an iPhone or iPad gives notifications only to apps on the home
- * screen (iOS 16.4 and newer). blocked: someone said no in the browser's question. desktop-app: it has its own.
+ * screen (iOS 16.4 and newer). not-secure: over plain http no browser allows them, whatever you do on the phone.
+ * blocked: someone said no in the browser's question. desktop-app: it has its own.
  */
-export type PushSupport = "ready" | "home-screen-first" | "blocked" | "unsupported" | "desktop-app";
+export type PushSupport = "ready" | "not-secure" | "home-screen-first" | "blocked" | "unsupported" | "desktop-app";
 
 export type DeviceKind = "iphone" | "android" | "computer";
 
@@ -49,6 +50,7 @@ export function isInstalled(): boolean {
 
 export function pushSupport(): PushSupport {
   if (isDesktop()) return "desktop-app";
+  if (window.isSecureContext === false) return "not-secure";
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   if (!able) return deviceKind() === "iphone" && !isInstalled() ? "home-screen-first" : "unsupported";
   return Notification.permission === "denied" ? "blocked" : "ready";

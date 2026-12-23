@@ -36,6 +36,7 @@ defer it with `queue.defer(Job("name", {...}))`, or give it a `cron` to run on a
 backend guide, "Background jobs".
 """
 
+import asyncio
 import logging
 import math
 import uuid
@@ -43,6 +44,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc, utcnow
@@ -143,23 +145,40 @@ async def remind_approvals(env: JobEnv, timestamp: int) -> None:
             await email_service.send_quietly(env.emails(), message)
 
 
+TELL_AGAIN_AFTER = (1.0, 5.0)  # seconds
+
+
 @JOBS.task(push_notices.TELL_PEOPLE, retry_after_shutdown=True)
 async def tell_people(env: JobEnv, kind: str, subject_id: str, again: bool = False) -> None:
-    """Phone notifications about one thing: who hears it is saved together with the jobs that send it."""
-    now = utcnow()
-    async with env.sessionmaker() as db:
-        told = await push_notices.tell(db, kind, uuid.UUID(subject_id), now=now, again=again)
-        for job in told.to_send:
-            await env.queue.defer(job, db=db)
-        await db.commit()
-    if told.look_again:
-        await env.queue.defer(push_notices.tell_again(kind, subject_id, now))
+    """Phone notifications about one thing: who hears it is saved together with the jobs that send it. When the
+    database doesn't answer nothing was saved, so it's tried again: nobody else would notice it was missed."""
+    for wait in (*TELL_AGAIN_AFTER, None):
+        now = utcnow()
+        try:
+            async with env.sessionmaker() as db:
+                told = await push_notices.tell(db, kind, uuid.UUID(subject_id), now=now, again=again)
+                for job in told.to_send:
+                    await env.queue.defer(job, db=db)
+                if told.look_again:
+                    await env.queue.defer(push_notices.tell_again(kind, subject_id, now), db=db)
+                await db.commit()
+            return
+        except SQLAlchemyError:
+            if wait is None:
+                raise
+            log.warning("Couldn't save who to tell about %s %s: trying again.", kind, subject_id, exc_info=True)
+            await asyncio.sleep(wait)
 
 
 @JOBS.task(push_notices.SEND_PUSH, retry_after_shutdown=True)
-async def send_push(env: JobEnv, notice_id: str, device_id: str, attempt: int) -> None:
+async def send_push(
+    env: JobEnv, notice_id: str, device_id: str, user_id: str, attempt: int, joins_line: bool = False
+) -> None:
     """One notification to one device. Sent twice after a crash, the second only replaces the first there."""
-    now, notice, device = utcnow(), uuid.UUID(notice_id), uuid.UUID(device_id)
+    now, notice, device, person = utcnow(), uuid.UUID(notice_id), uuid.UUID(device_id), uuid.UUID(user_id)
+    if joins_line:  # a later try, due now (`push_notices.send_later`)
+        await env.queue.defer(push_notices.send_job(notice, device, person, attempt))
+        return
     sender = env.runs.push
     async with env.sessionmaker() as db:
         found = await push_notices.ready(db, notice_id=notice, device_id=device, registry=env.runs.registry, now=now)
@@ -173,7 +192,8 @@ async def send_push(env: JobEnv, notice_id: str, device_id: str, attempt: int) -
             await db.commit()
     elif delivery.state == "later" and attempt < len(push_notices.RETRY_AFTER):
         run_at = now + max(push_notices.RETRY_AFTER[attempt], delivery.wait)
-        await env.queue.defer(push_notices.send_job(notice, device, attempt + 1, run_at=run_at))
+        again = push_notices.send_job(notice, device, person, attempt + 1)
+        await env.queue.defer(push_notices.send_later(again, run_at))
 
 
 @JOBS.task("prune_push_notices", cron="29 3 * * *")

@@ -44,7 +44,7 @@ class PushNotice(IdMixin, CreatedAtMixin, Base):
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(20))  # services/push_service.NoticeKind
-    subject_id: Mapped[uuid.UUID]  # the approval, or the run
+    subject_id: Mapped[uuid.UUID]  # the approval, the run, or the call that needs a check
     # What replaces what on the phone: two with the same tag never stand under each other.
     tag: Mapped[str] = mapped_column(String(80))
 

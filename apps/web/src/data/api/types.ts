@@ -483,12 +483,17 @@ export type ApiRunEvent = {
   | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
 );
 
-export const RUN_EVENT_KINDS = [
-  "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
-  "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
-  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated", "trust_updated",
-  "helpers_updated",
-] as const satisfies readonly ApiRunEvent["kind"][];
+/**
+ * Every kind above, once each. The browser hears only the kinds it listens for, and says nothing about the
+ * others: so one that's missing here doesn't compile.
+ */
+const EVERY_KIND: Record<ApiRunEvent["kind"], true> = {
+  message_saved: true, run_started: true, message_delta: true, reply_check: true, run_finished: true, run_failed: true,
+  tool_started: true, tool_finished: true, approval_requested: true, approval_opinion: true, approval_decided: true,
+  run_resumed: true, run_needs_attention: true, task_updated: true, run_waiting_handoff: true, thread_updated: true,
+  message_read: true, plan_updated: true, helpers_updated: true, local_turn_updated: true, trust_updated: true,
+};
+export const RUN_EVENT_KINDS = Object.keys(EVERY_KIND) as ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */
 

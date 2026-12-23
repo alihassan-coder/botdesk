@@ -132,12 +132,13 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
           </>
         )}
       </div>
+      {/* Also beside the form: a warning may come while you edit, and one you've read stays. */}
+      {isPending && <SecondOpinion opinion={approval.secondOpinion} />}
       {isEditing && isPending ? (
         <ApprovalEditor approval={approval} onClose={closeEditor} />
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
-          <SecondOpinion opinion={approval.secondOpinion} />
           <ApprovalRecord approval={approval} />
           {alwaysAllow && !isDenying && (
             <AlwaysAllow

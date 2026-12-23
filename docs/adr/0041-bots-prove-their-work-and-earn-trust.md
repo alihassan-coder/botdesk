@@ -59,7 +59,7 @@ Built: looking actions up (Gmail, files, BotDesk's own settings, the demo), the 
 
 Not built:
 
-- **The question "Let GPT (OpenAI) check your bots' work?"** Nobody can say yes yet, so no other company's model ever checks anything. The rule that chooses one is there and waits for the answer (`organizations.checker_companies`).
+- **The question "Let GPT (OpenAI) check your bots' work?"** Nobody can say yes yet, so no other company's model ever checks anything. Not after a backup model took over from a local agent either: its company was never told what the agent read, but the checker would be (`runtime/checking/who_may_check.py`). The rule that chooses one is there and waits for the answer (`organizations.checker_companies`).
 - **The second opinion before an approval.** Approval cards show no warning from another AI. (On branch `ng/proof-next`.)
 - **A local agent as the checker**, or one that corrects its own answer (above). For a local agent's work the receipt says what was found, with a button that asks for it.
 - **Undo.** There's no undo for what a bot did, so nothing is taken back because of one.

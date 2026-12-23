@@ -4,6 +4,7 @@ else another model of the same company, else nobody."""
 import pytest
 
 from src.runtime.checking.choose import (
+    CHECKERS,
     CheckerChoice,
     Offer,
     choose_checkers,
@@ -23,6 +24,7 @@ OPENROUTER = Offer(
     "openrouter",
     {"anthropic/claude-sonnet-5.6": "Claude Sonnet 5.6", "openai/gpt-6.2-sol": "GPT-6.2 Sol"},
 )
+EVERYTHING = Offer("openrouter", "openrouter", None)
 OWN_SERVER = Offer("custom-1", "custom", {"llama3.2": "llama3.2"})
 
 
@@ -107,10 +109,25 @@ def test_the_offer_names_the_company_and_stops_once_anyone_answered() -> None:
         ("custom-1:llama3.2", [OPENAI]),  # work kept on their own server stays there
         ("desktop:copilot/claude-sonnet-5.5", [ANTHROPIC]),  # GitHub's, whoever made the model
         ("openai:gpt-6.2-sol", [Offer("openai", "openai", {"gpt-image-2": "Images"})]),
+        # Open-weight models: OpenRouter has whoever is free serve them, and not their maker.
+        ("openrouter:openai/gpt-oss-120b", [EVERYTHING]),
+        ("openrouter:openai/gpt-oss-20b:free", [EVERYTHING]),
+        ("openrouter:google/gemma-4-31b-it", [EVERYTHING]),
+        # Someone else's model with a known name in it, or a name we don't know: nobody can say who served it.
+        ("openrouter:acme/claude-gpt-6-gemini-merge", [EVERYTHING]),
+        ("openrouter:openai/something-new", [EVERYTHING]),
+        ("openrouter:openrouter/auto", [EVERYTHING]),
     ],
 )
 def test_else_nobody(worker: str, offers: list[Offer]) -> None:
     assert choose_checkers(worker, offers).ready == []
+
+
+def test_through_openrouter_only_models_their_makers_serve_may_check() -> None:
+    """Else a yes to "OpenAI through OpenRouter" would let a company nobody named read the work."""
+    for model in CHECKERS["openrouter"]:
+        maker = choose_checkers(f"openrouter:{model}", [EVERYTHING]).already
+        assert maker == f"openrouter/{model.partition('/')[0]}"
 
 
 def test_when_a_providers_list_cant_be_read_our_first_choices_are_tried() -> None:

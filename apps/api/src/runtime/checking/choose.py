@@ -117,10 +117,17 @@ class CheckerChoice:
 class Chosen:
     ready: Sequence[CheckerChoice] = ()  # who may check now, best first
     offer: CheckerChoice | None = None  # who could, if an owner or admin said yes; None once anyone answered
+    already: str | None = None  # who read the work by doing it; None: we can't tell
+
+    def who_has_read_it(self) -> "Chosen":
+        """For work that goes to nobody new, whoever an owner or admin allowed (`who_may_check`). So nobody new is
+        offered either."""
+        return Chosen([choice for choice in self.ready if choice.reader == self.already], None, self.already)
 
 
-# (the model that did the work) → who may check it. The run's own organization and requester are in it.
-Checkers = Callable[[str], Awaitable[Chosen]]
+# (the model that did the work, whether it did all of it) → who may check it. The run's own organization and
+# requester are in it.
+Checkers = Callable[[str, bool], Awaitable[Chosen]]
 
 
 def company_of(model_id: str) -> Company | None:
@@ -154,20 +161,31 @@ def reader_name(reader: str) -> str:
     return f"{_READER_NAMES[company]} through OpenRouter" if through else _READER_NAMES[company]
 
 
+# What OpenRouter gets from the maker alone. Models with open weights (gpt-oss, Gemma, Llama and most others) are
+# served by whichever company is free, so their maker may never see the work. A name that isn't here may be one.
+_SERVED_BY_THEIR_MAKER = re.compile(r"anthropic/claude-|openai/(gpt-\d|o\d)|google/gemini-")
+
+
 def _reads_already(worker_model_id: str) -> str | None:
     """Who has read this work already, by doing it. None: we can't tell, so everyone needs a yes."""
     if local := parse_local_agent_model(worker_model_id):
         return _AGENTS_MADE_BY.get(local.agent)
-    return reader_of(worker_model_id.partition(":")[0], _made_by(worker_model_id))
+    provider, _, model = worker_model_id.partition(":")
+    if provider == "openrouter" and not _SERVED_BY_THEIR_MAKER.match(model.lower()):
+        return None
+    return reader_of(provider, _made_by(worker_model_id))
 
 
-def choose_checkers(worker_model_id: str, offers: Sequence[Offer], allowed: Collection[str] | None = None) -> Chosen:
-    """`allowed`: the readers an owner or admin said yes to; None: nobody has answered yet.
+def choose_checkers(
+    worker_model_id: str, offers: Sequence[Offer], allowed: Collection[str] | None = None, *, did_it_all: bool = True
+) -> Chosen:
+    """`allowed`: the readers an owner or admin said yes to; None: nobody has answered yet. `did_it_all`: False when
+    another AI did a part of the work, so the worker's company hasn't read all of it.
 
     Another company's models first (one per provider, in `_PROVIDERS_FIRST`'s order), then the same
     company's, another line of models before another version of the same one. Never the worker itself.
     Custom servers aren't asked: BotDesk can't tell how good or how fast what they serve is."""
-    already = _reads_already(worker_model_id)
+    already = _reads_already(worker_model_id) if did_it_all else None
     others: list[CheckerChoice] = []
     same: list[CheckerChoice] = []
     offered: list[CheckerChoice] = []
@@ -178,7 +196,7 @@ def choose_checkers(worker_model_id: str, offers: Sequence[Offer], allowed: Coll
         same += [choice for choice in ready if choice.same_company]
         offered += [choice for choice in choices if choice not in ready and not choice.same_company][:1]
     same.sort(key=lambda choice: _line(choice.model_id) == _line(worker_model_id))
-    return Chosen([*others, *same], offered[0] if offered and allowed is None else None)
+    return Chosen([*others, *same], offered[0] if offered and allowed is None else None, already)
 
 
 def readers_offered(offers: Sequence[Offer]) -> list[CheckerChoice]:

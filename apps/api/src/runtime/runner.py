@@ -642,7 +642,9 @@ class RunManager:
             mcp=self.mcp,
             has_read=ticket.has_read,
             pictures=self.pictures,
-            checkers=lambda worker_model: self.checkers_for(ticket.org_id, worker_model, ticket.requester_id),
+            checkers=lambda worker_model, did_it_all: self.checkers_for(
+                ticket.org_id, worker_model, did_it_all, ticket.requester_id
+            ),
         )
 
     async def _execute(self, ticket: RunTicket, reporter: RunReporter, graph_input: Any) -> Outcome:

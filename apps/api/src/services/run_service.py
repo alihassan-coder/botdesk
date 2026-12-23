@@ -200,15 +200,18 @@ async def read_together(db: AsyncSession, queued: Sequence[Run]) -> list[tuple[R
     ends, the one that reads its message, the message). The caller tells people, and commits.
 
     Kept apart, each with its own answer: what a person didn't write (a routine, an event, a teammate's task,
-    another bot), a slash command, a run that had begun before, and what was written before a /new."""
+    another bot), a slash command, a run that had begun before, and what was written before a /new. The runs are
+    locked until the caller commits. One that was stopped or started meanwhile, or is just now (`skip_locked`),
+    reads nothing for another."""
     ids = [run.id for run in queued if run.hop == 0 and run.steps_used == 0 and run.security_level is None]
     rows = await db.execute(
         select(Run, Message)
         .join(Message, Message.id == Run.trigger_message_id)
-        .where(Run.id.in_(ids), Run.requester_id.is_not(None), Message.author_type == "user")
-        .where(Message.author_id == Run.requester_id)
+        .where(Run.id.in_(ids), Run.status == "queued", Run.requester_id.is_not(None))
+        .where(Message.author_type == "user", Message.author_id == Run.requester_id)
         .where(~exists().where(Task.child_run_id == Run.id))
         .order_by(Message.created_at.desc(), Message.id.desc())
+        .with_for_update(of=Run, key_share=True, skip_locked=True)
     )
     newest: dict[uuid.UUID, tuple[Run, tuple[datetime, uuid.UUID] | None]] = {}
     read: list[tuple[Run, Run, uuid.UUID]] = []

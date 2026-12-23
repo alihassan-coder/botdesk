@@ -31,8 +31,21 @@ def html(text: str) -> httpx.Response:
     return httpx.Response(200, content=text.encode(), headers={"content-type": "text/html; charset=utf-8"})
 
 
+def a_site(answer: Callable[[httpx.Request], httpx.Response]) -> httpx.MockTransport:
+    """Answers whose body still has to come, as a real site's: httpx reads a made-up answer's `content` at once,
+    and then there's nothing left to stream."""
+
+    def unread(request: httpx.Request) -> httpx.Response:
+        made = answer(request)
+        if not made.is_stream_consumed:
+            return made
+        return httpx.Response(made.status_code, headers=made.headers, stream=httpx.ByteStream(made.content))
+
+    return httpx.MockTransport(unread)
+
+
 async def read(url: str, answer: Callable[[httpx.Request], httpx.Response]) -> web_page.Page:
-    return await web_page.read(url, otherwise=OTHERWISE, transport=httpx.MockTransport(answer))
+    return await web_page.read(url, otherwise=OTHERWISE, transport=a_site(answer))
 
 
 # What a page becomes
@@ -362,7 +375,7 @@ async def reader() -> AsyncIterator[BotAtWork]:
 
 
 def _site(work: BotAtWork, text: str) -> None:
-    work.app.state.runs.web.transport = httpx.MockTransport(lambda _: html(text))
+    work.app.state.runs.web.transport = a_site(lambda _: html(text))
 
 
 async def _read(work: BotAtWork, **args: Any) -> dict[str, Any]:

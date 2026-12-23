@@ -23,7 +23,7 @@ import { BotAccess } from "./bot-access";
 export function AccountConnectDialog({ connector, onClose, returnTo }: { connector: ServerConnector | null; onClose: () => void; returnTo?: string }) {
   return (
     <Dialog open={connector !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>{connector && <ConnectForm key={connector.id} connector={connector} onClose={onClose} returnTo={returnTo} />}</DialogContent>
+      <DialogContent className="max-h-[90svh] overflow-y-auto">{connector && <ConnectForm key={connector.id} connector={connector} onClose={onClose} returnTo={returnTo} />}</DialogContent>
     </Dialog>
   );
 }

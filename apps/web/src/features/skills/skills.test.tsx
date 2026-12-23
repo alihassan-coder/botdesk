@@ -1,6 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { getStoreSnapshot } from "@/data/store";
+import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { renderUI } from "@/test/render";
 import { BotSkills } from "./bot-skills";
 import { SkillsScreen } from "./skills-screen";
@@ -42,5 +43,16 @@ describe("Skills in the demo", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search skills.sh" }), "seo");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/works when BotDesk is connected to its API/)).toBeInTheDocument();
+  });
+});
+
+describe("Skills on a reload", () => {
+  const api = withFakeApi();
+
+  it("load once the session is back: the page is there before it", async () => {
+    api.routes["GET /api/v1/orgs/o1/skills"] = { status: 200, body: [] };
+    renderUI(<SkillsScreen />);
+    await act(signInOnApi);
+    expect(await screen.findByText("No skills yet")).toBeInTheDocument();
   });
 });

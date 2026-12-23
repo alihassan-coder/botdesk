@@ -281,6 +281,6 @@ describe("ComputersSettings on the API", () => {
     await signInOnApi();
     renderUI(<ComputersSettings />);
     expect(await storage().findByText("· 0 B used, this server is full")).toBeInTheDocument();
-    expect(storage().getByText(/no room left/)).toBeInTheDocument();
+    expect(storage().getByText(/no room left, so nothing more can be saved here\. Use your own storage to save more\./)).toBeInTheDocument();
   });
 });

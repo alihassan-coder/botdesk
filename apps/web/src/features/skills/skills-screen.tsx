@@ -5,7 +5,7 @@ import { BookOpen, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { actions, useCurrentUser, useSkills } from "@/data/store";
+import { actions, useAuthStatus, useCurrentUser, useOrg, useSkills } from "@/data/store";
 import { PageHeader } from "@/features/shell/page-header";
 import { NewSkillDialog } from "./new-skill-dialog";
 import { SkillCard } from "./skill-card";
@@ -24,9 +24,12 @@ export function SkillsScreen() {
   const [finding, setFinding] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
 
+  const signedIn = useAuthStatus() === "signed-in";
+  const orgId = useOrg().id;
+
   useEffect(() => {
-    void actions.loadSkills();
-  }, []);
+    if (signedIn) void actions.loadSkills(); // on a reload the page is here before the session is (`AuthGate`)
+  }, [signedIn, orgId]);
 
   return (
     <div className="flex h-full flex-col">

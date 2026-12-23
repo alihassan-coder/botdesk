@@ -471,6 +471,15 @@ async def test_a_corrected_answer_nobody_looked_at_again_isnt_called_fixed_or_fi
     ]
 
 
+async def test_a_problem_called_solved_and_found_again_isnt_fixed(office: Office) -> None:
+    office.worker.script = [SAVE, "It ships on Friday.", "It ships on Friday, I'm sure."]
+    office.checker.answers = [WRONG_DAY, {**WRONG_DAY, "solved": [1]}]
+    await office.run()
+    _, receipt = await office.last()
+    assert rows(receipt, "fixed") == []
+    assert rows(receipt, "not_confirmed") == ["Day: Claude still finds that the day is wrong."]
+
+
 async def test_an_answer_the_bot_kept_isnt_checked_twice(office: Office) -> None:
     office.worker.script = [SAVE, "It ships on Friday.", "It ships on Friday."]
     office.checker.answers = [WRONG_DAY, SOLVED]

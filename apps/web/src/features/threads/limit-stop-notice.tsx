@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { actions, useBot, useChatMovedOn, useIsRunGoing, useThread, useWhoseRun } from "@/data/store";
 import type { Message } from "@/data/types";
 
@@ -31,7 +33,16 @@ export function LimitStopNotice({ message }: { message: Message }) {
   const movedOn = useChatMovedOn(message);
   const goingOn = useIsRunGoing(message.stoppedRunId);
   const whose = useWhoseRun(message);
+  const [busy, setBusy] = useState(false);
   const text = thread?.kind === "group" && bot ? `@${bot.handle} ${CONTINUE}` : CONTINUE;
+
+  // One press at a time: where Continue sends a message, a second press would send it twice.
+  async function goOn() {
+    setBusy(true);
+    const result = await actions.continueStopped(message, text);
+    setBusy(false);
+    if (!result.ok) toast.error(result.error);
+  }
 
   if (goingOn) return null;
   if (movedOn) return <p className="text-xs text-muted-foreground">Stopped at its limit</p>;
@@ -43,14 +54,8 @@ export function LimitStopNotice({ message }: { message: Message }) {
         <p>{message.error} Nothing went wrong: a run gets a set number of steps and minutes, and this job needed more.</p>
         <div className="mt-2">
           {whose ? <p>{whose} asked for this, so only they can continue it.</p> : (
-            <Button
-              size="sm"
-              onClick={async () => {
-                const result = await actions.continueStopped(message, text);
-                if (!result.ok) toast.error(result.error);
-              }}
-            >
-              Continue
+            <Button size="sm" disabled={busy} onClick={() => void goOn()}>
+              {busy && <Spinner />} Continue
             </Button>
           )}
         </div>

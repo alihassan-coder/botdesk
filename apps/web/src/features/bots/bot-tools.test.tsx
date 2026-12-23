@@ -56,6 +56,34 @@ describe("A bot's Tools tab on the API", () => {
     ]);
   });
 
+  describe("for a member, when the organization has an account", () => {
+    const orgs = account({ id: "c3", ownerKind: "org", ownerUserId: null, accountLabel: "team@example.com" });
+    async function openAsMember(connectionId: string | null) {
+      api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, organizations: [{ ...apiOrg, role: "member" }] } };
+      api.routes["GET /api/v1/orgs/o1/members"] = { status: 200, body: [{ ...apiMe.user, role: "member" }] };
+      api.routes["GET /api/v1/orgs/o1/bots/b1/tools"] = { status: 200, body: { plugins: [{ ...gmail, connectionId }] } };
+      api.routes["GET /api/v1/orgs/o1/connections"] = { status: 200, body: [orgs] };
+      const { user } = await open();
+      return { user, card: within(await screen.findByRole("article", { name: "Gmail" })) };
+    }
+
+    it("doesn't offer it, says who can give it, and offers their own instead", async () => {
+      const { user, card } = await openAsMember(null);
+      expect(card.getByText("Only an owner or admin can let Scout use the organization's account (team@example.com).")).toBeInTheDocument();
+      expect(card.getByRole("link", { name: "Connect yours" })).toHaveAttribute("href", "/apps");
+      await user.click(card.getByRole("combobox", { name: "Account" }));
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["No account"]);
+    });
+
+    it("names it when the bot uses it, and says who can change that", async () => {
+      const { card } = await openAsMember("c3");
+      expect(card.getByRole("combobox", { name: "Account" })).toHaveTextContent("team@example.com (organization)");
+      expect(card.getByRole("combobox", { name: "Account" })).toBeDisabled();
+      expect(card.getByText("This is the organization's account, so only an owner or admin can change it.")).toBeInTheDocument();
+      expect(card.queryByRole("link")).not.toBeInTheDocument();
+    });
+  });
+
   it("turning a plugin on, or picking its account, saves only that plugin", async () => {
     api.routes["GET /api/v1/orgs/o1/bots/b1/tools"] = { status: 200, body: { plugins: [plugin({}), gmail] } };
     api.routes["GET /api/v1/orgs/o1/connections"] = { status: 200, body: [account({})] };

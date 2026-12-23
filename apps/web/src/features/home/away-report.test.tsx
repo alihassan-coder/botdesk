@@ -48,6 +48,17 @@ describe("While you were away (demo)", () => {
   });
 });
 
+describe("While you were away, on a reload", () => {
+  const api = withFakeApi();
+
+  it("loads once the session is back: Home is there before it", async () => {
+    api.routes["GET /api/v1/orgs/o1/away"] = { status: 200, body: emptyAwayReport({ done: [job("1")] }) };
+    renderUI(<AwayReport compact />);
+    await act(signInOnApi);
+    expect(await card()).toHaveAccessibleName("While you were away: 1 done");
+  });
+});
+
 describe("While you were away (API)", () => {
   const api = withFakeApi();
   const answer = (change: AwayChange = {}) => {
@@ -119,9 +130,16 @@ describe("While you were away (API)", () => {
     expect(region.getAllByRole("link", { name: /^Job/ })).toHaveLength(4);
     await user.click(region.getByRole("button", { name: "Show 26 more" }));
     expect(region.getAllByRole("link", { name: /^Job/ })).toHaveLength(30);
-    expect(region.getByText("The 30 newest are here. 12 more are in their chats.")).toBeInTheDocument();
+    expect(region.getByText("The newest 30 of 42. The rest are in their chats.")).toBeInTheDocument();
     await user.click(region.getByRole("button", { name: "Show less" }));
     expect(region.getAllByRole("link", { name: /^Job/ })).toHaveLength(4);
+  });
+
+  it("says what isn't listed in a short list too", async () => {
+    const body = answer({ done: [job("1"), job("2")] });
+    body.counts.done = 9;
+    renderUI(<AwayReport />);
+    expect(within(await card()).getByText("The newest 2 of 9. The rest are in their chats.")).toBeInTheDocument();
   });
 
   it("folds sooner on phones, so the chats stay within reach", async () => {

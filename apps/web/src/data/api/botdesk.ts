@@ -65,6 +65,7 @@ import {
   type ApiThreadRuns,
   type ApiTracing,
   type ApiTranscription,
+  type ApiUndoAnswer,
   type ApiVoice,
 } from "./types";
 
@@ -562,6 +563,11 @@ export const pushApi = {
   test: () => apiFetch<void>("/api/v1/push/test", { method: "POST" }),
   /** Someone is using BotDesk here now, so phones stay quiet; or they just looked away. */
   looking: (looking: boolean) => apiFetch<void>("/api/v1/push/looking", { method: "POST", body: { looking }, keepalive: true }),
+};
+
+export const undoApi = {
+  /** Take back what a bot did (ADR 0051): the action ids of one receipt row, or of one line of the away report. */
+  undo: (orgId: string, actionIds: string[]) => apiFetch<ApiUndoAnswer>(`/api/v1/orgs/${orgId}/actions/undo`, { method: "POST", body: { actionIds } }),
 };
 
 export const awayApi = {

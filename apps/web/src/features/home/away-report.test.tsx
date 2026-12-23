@@ -34,10 +34,19 @@ describe("While you were away (demo)", () => {
     for (const group of ["Needs you", "Done", "Didn't work", "Answered", "Next up today"]) expect(region.getByRole("region", { name: group })).toBeInTheDocument();
     const triage = rowOf(region.getByRole("link", { name: "Morning triage" }));
     expect(within(triage.getByRole("list", { name: "What it did" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Saved inbox-this-week.md", "Archived 41 emails", "Drafted 6 emails",
+      expect.stringMatching(/^Saved inbox-this-week\.md/), "Archived 41 emails", expect.stringMatching(/^Drafted 6 emails/),
     ]);
     expect(region.getByText("The staging login expired, so it couldn't get in.")).toBeInTheDocument();
     expect(region.queryByRole("switch")).not.toBeInTheDocument(); // the demo sends no email
+  });
+
+  it("undoes what a bot did, there and then", async () => {
+    const { user } = renderUI(<AwayReport />);
+    const region = within(await card());
+    await user.click(region.getByRole("button", { name: "Undo all 6: Drafted 6 emails" }));
+    expect(await region.findByText(/^Undone by you/)).toBeInTheDocument();
+    expect(region.queryByRole("button", { name: /Drafted 6 emails/ })).not.toBeInTheDocument();
+    expect(region.getByRole("button", { name: "Undo: Saved inbox-this-week.md" })).toBeInTheDocument();
   });
 
   it("Got it leaves what still needs you, and nothing else", async () => {

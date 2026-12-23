@@ -263,7 +263,8 @@ export const messages: Message[] = [
       checker: { name: "GPT", model: "GPT-6.2 Sol", company: "OpenAI", sameCompany: false },
       rows: [
         { state: "fixed", title: "Customer count", detail: "GPT found that the first answer said 13 threads, but 12 were labeled. Inbox changed its answer, and GPT doesn't find it any more.", link: null, by: "checker", count: 1, ask: null },
-        { state: "confirmed", title: "Draft saved in Gmail · 5 times", detail: "BotDesk found each one in Gmail's Drafts.", link: null, by: "botdesk", count: 5, ask: null },
+        { state: "confirmed", title: "Draft saved in Gmail · 5 times", detail: "BotDesk found each one in Gmail's Drafts.", link: null, by: "botdesk", count: 5, ask: null, undo: { actionIds: ["act_draft_1", "act_draft_2", "act_draft_3", "act_draft_4", "act_draft_5"] } },
+        { state: "confirmed", title: "Email thread archived", detail: "It's out of the inbox.", link: null, by: "botdesk", count: 1, ask: null, undone: { count: 1, by: { id: "u_omar", name: "Omar Farooq" }, at: ago(9), detail: null } },
       ],
     },
   ] },
@@ -609,29 +610,29 @@ export const awayReport: AwayReport = {
     {
       id: "away_1", outcome: "done", source: "routine", title: "Morning triage", botId: "b_inbox", helperBotIds: [], threadId: "t_inbox", at: ago(25),
       actions: [
-        { text: "Saved inbox-this-week.md", looked: false, savedFiles: true },
-        { text: "Archived 41 emails", looked: false, savedFiles: false },
-        { text: "Drafted 6 emails", looked: false, savedFiles: false },
-        { text: "Looked through email", looked: true, savedFiles: false },
+        { text: "Saved inbox-this-week.md", count: 1, looked: false, savedFiles: true, undo: { actionIds: ["act_file_1"] } },
+        { text: "Archived 41 emails", count: 41, looked: false, savedFiles: false },
+        { text: "Drafted 6 emails", count: 6, looked: false, savedFiles: false, undo: { actionIds: ["act_away_draft_1", "act_away_draft_2", "act_away_draft_3", "act_away_draft_4", "act_away_draft_5", "act_away_draft_6"] } },
+        { text: "Looked through email", count: 1, looked: true, savedFiles: false },
       ],
       files: [{ id: "file_3", botId: "b_inbox", path: "reports/inbox-this-week.md" }], tasks: [], problems: [], times: 1,
     },
     {
       id: "away_2", outcome: "done", source: "you", title: "Find the hot accounts and queue openers for them", botId: "b_chief",
       helperBotIds: ["b_sales"], threadId: "t_chief", at: ago(94),
-      actions: [{ text: "Drafted 36 emails", looked: false, savedFiles: false }, { text: "Read web pages", looked: true, savedFiles: false }],
+      actions: [{ text: "Drafted 36 emails", count: 36, looked: false, savedFiles: false }, { text: "Read web pages", count: 1, looked: true, savedFiles: false }],
       files: [], tasks: [{ id: "away_task_1", botName: "Sales Outbound", task: "Write an opener for each hot account", status: "done" }], problems: [], times: 1,
       repeat: { botId: "b_chief", name: "Find the hot accounts and queue openers for them", instructions: "Find the hot accounts and queue openers for them" },
     },
     {
       id: "away_3", outcome: "done", source: "you", title: "Shortlist this week's candidates", botId: "b_talent", helperBotIds: [], threadId: "t_talent", at: ago(300),
-      actions: [{ text: "Saved candidates-week-45.csv", looked: false, savedFiles: true }, { text: "Read web pages", looked: true, savedFiles: false }],
+      actions: [{ text: "Saved candidates-week-45.csv", count: 1, looked: false, savedFiles: true }, { text: "Read web pages", count: 1, looked: true, savedFiles: false }],
       files: [{ id: "file_4", botId: "b_talent", path: "notes/candidates-week-45.csv" }], tasks: [], problems: [], times: 1,
       repeat: { botId: "b_talent", name: "Shortlist this week's candidates", instructions: "Shortlist this week's candidates" },
     },
     {
       id: "away_4", outcome: "done", source: "routine", title: "Weekly expenses", botId: "b_expense", helperBotIds: [], threadId: "t_expense", at: ago(400),
-      actions: [{ text: "Saved a file", looked: false, savedFiles: false }], files: [], tasks: [], problems: [], times: 1,
+      actions: [{ text: "Saved a file", count: 1, looked: false, savedFiles: false }], files: [], tasks: [], problems: [], times: 1,
     },
     {
       id: "away_5", outcome: "answered", source: "you", title: "Is the launch post ready?", botId: "b_sales", helperBotIds: [], threadId: "t_sales", at: ago(120),
@@ -641,7 +642,7 @@ export const awayReport: AwayReport = {
   failed: [
     {
       id: "away_6", outcome: "failed", source: "you", title: "Check the signup flow on staging", botId: "b_bugs", helperBotIds: [], threadId: "t_bugs", at: ago(600),
-      actions: [{ text: "Read web pages", looked: true, savedFiles: false }], files: [], tasks: [], problems: [], times: 1,
+      actions: [{ text: "Read web pages", count: 1, looked: true, savedFiles: false }], files: [], tasks: [], problems: [], times: 1,
       reason: "The staging login expired, so it couldn't get in.",
     },
   ],

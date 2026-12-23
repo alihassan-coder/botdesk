@@ -899,6 +899,19 @@ export interface ApiLocalTurn {
 
 /* ---------- While you were away ---------- */
 
+/** What can still be undone of a receipt's row or an away action, and what was (ADR 0051). Left out by an API from before. */
+export interface ApiUndoable {
+  undo?: { actionIds: string[] } | null;
+  undone?: { count: number; by: { id: string; name: string }; at: string; detail: string | null } | null;
+}
+
+/** `POST /orgs/{id}/actions/undo`. */
+export interface ApiUndoAnswer {
+  results: { actionId: string; state: "undone" | "kept" | "failed"; detail: string | null }[];
+  by: { id: string; name: string };
+  at: string;
+}
+
 export interface ApiAwayItem {
   id: string;
   outcome: "done" | "answered" | "failed" | "skipped";
@@ -908,7 +921,7 @@ export interface ApiAwayItem {
   helperBotIds: string[];
   threadId: string | null;
   at: string;
-  actions: { text: string; count: number; looked: boolean; savedFiles: boolean }[];
+  actions: ({ text: string; count: number; looked: boolean; savedFiles: boolean } & ApiUndoable)[];
   files: { id: string; botId: string | null; path: string }[];
   tasks: { id: string; botId: string | null; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
   /** What didn't happen: "1 email wasn't sent". */

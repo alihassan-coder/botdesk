@@ -172,6 +172,8 @@ export interface ApiModelProvider {
   baseUrl: string | null;
   /** "platform.openai.com/api-keys"; null for custom servers. Left out by an older API. */
   keysPage?: string | null;
+  /** Left out by an older API. */
+  searchesWeb?: boolean;
 }
 
 /**

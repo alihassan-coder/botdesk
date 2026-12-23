@@ -914,6 +914,8 @@ export interface ModelProvider {
   baseUrl?: string;
   /** Where to make a key, without "https://"; left out for a custom server. */
   keysPage?: string;
+  /** Bots can search the web with this provider's key alone (ADR 0038). */
+  searchesWeb?: boolean;
 }
 
 /** A connected provider whose model list couldn't be fetched just now. */

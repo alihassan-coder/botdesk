@@ -138,6 +138,7 @@ Also set:
 - When it fails, say whether another try can help: `raise NotDone("Acme is over its limit.", retry=Retry.later(60))`, `Retry.never()` (refused until a person changes something: say what), `Retry.other_arguments("team_id")` or `Retry.after_checking()`. For an answer of the other app, `retry=response.retry` reads it off the status and `Retry-After`; `ctx.http`'s own errors already have one. BotDesk adds the sentence for the model, and never offers a retry of a call that may already have happened. A failure that isn't certain to have changed nothing is a `ToolError`, not a `NotDone`.
 - `summarize=lambda args: f"Send an email to {args.to}"` for a clearer approval card, and `done=lambda args: f"Email sent to {args.to}"` for the record people read afterwards.
 - `confirm=…` when what the tool did can be read back cheaply (one or two requests). See below.
+- `undo=…` when what the tool did can be put back without losing anything. See below.
 - Text that goes out as written (a subject, a message): refuse characters that don't show on the card or reorder the text around it with `hidden_characters(text, layout=True)` (indexes; `describe_character` names one for the error). BotDesk also writes any that reach a card as `[U+202E]` (`show_hidden`).
 
 ## Confirming what a tool did
@@ -164,6 +165,42 @@ async def confirm_sent(args: SendArgs, result: ToolResult, ctx: ToolContext) -> 
 - A tool without `confirm` is fine: its row says that this app has no way to check it.
 
 `botdesk_plugin_sdk.testing.confirm_call(my_plugin(), "send", args, result, ctx)` runs it in a test.
+
+## Undoing what a tool did
+
+A person can undo what a bot did, from its receipt, when the tool says how. The handler returns what it really changed, and `undo` puts back exactly that:
+
+```python
+from botdesk_plugin_sdk import UndoResult
+
+
+async def add_tag(args: TagArgs, ctx: ToolContext) -> ToolResult:
+    before = (await ctx.http.request("GET", f"{API}/contacts/{args.contact_id}")).json()["tags"]
+    await ctx.http.request("PUT", f"{API}/contacts/{args.contact_id}/tags/{args.tag}")
+    return {"contactId": args.contact_id, "tag": args.tag, "added": args.tag not in before}
+
+
+async def undo_add_tag(args: TagArgs, result: ToolResult, ctx: ToolContext) -> UndoResult:
+    if not result.get("added"):
+        return UndoResult(False, "The contact had this tag before, so there's nothing to put back.")
+    response = await ctx.http.request("DELETE", f"{API}/contacts/{args.contact_id}/tags/{args.tag}")
+    if response.status_code == 404:
+        return UndoResult(False, "The contact is gone, so there's nothing to put back.")
+    if not response.ok:
+        raise RuntimeError("Example didn't answer.")  # not undone, and people may try again
+    return UndoResult(True, "The contact doesn't have the tag any more.")
+```
+
+- An undo puts back **what was there before**, not the opposite of the call: removing a tag the contact already had would be a second mistake.
+- It never overwrites a person. When the thing isn't as the call left it, change nothing and return `undone=False` with the reason ("This draft was edited since, so it stays."). It isn't offered again then.
+- It never destroys for good: move a draft to the bin, don't delete it.
+- It must be safe to run twice. After a crash in the middle someone presses Undo again: what is already back is `undone=True`, not an error.
+- Raise when you couldn't reach the app: people see that it wasn't undone and may try again.
+- `ctx` is the call's own (the same connection), and `ctx.http` may write. Only a person starts an undo, never a bot, and it gets a few seconds.
+- `detail` is one plain sentence in your own words. Never put text from the other app in it.
+- No `undo` for what can't be taken back (an email that left, a payment): people then see no button.
+
+`botdesk_plugin_sdk.testing.undo_call(my_plugin(), "add_tag", args, result, ctx)` runs it in a test.
 
 ## Calling another app: auth, egress and `ctx.http` (manifest version 2)
 

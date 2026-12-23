@@ -15,6 +15,7 @@ from typing import Literal
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
 from src.services.mcp_server_service import is_mcp_plugin
+from src.services.undo_marks import Mark
 
 SAVED_FILE = "files.save"
 MAX_TITLE = 80
@@ -27,6 +28,7 @@ class ToolCount:
     tool: str
     risk: str
     count: int
+    marks: tuple[Mark, ...] = ()  # what the reader can undo of it, and what was undone (ADR 0051)
 
 
 type Ended = Literal["done", "failed", "unfit", "not_allowed", "turned_down", "expired"]
@@ -43,6 +45,7 @@ class Call:
     args_hash: str = ""
     asked: str = ""  # what people were asked to approve: "Send an email"
     by_the_reader: bool = False  # the member reading the report turned it down
+    mark: Mark | None = None  # whether the reader can undo it, or somebody has
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class Did:
     count: int
     looked: bool = False  # it only read or searched, or nobody has said what the tool does
     saved_files: bool = False  # its files are listed next to it
+    marks: tuple[Mark, ...] = ()
 
 
 Phrase = tuple[str, str]  # for once, and for more ("{n}" is how many)
@@ -159,29 +163,39 @@ def describe(counts: Iterable[ToolCount], files: list[str], registry: ToolRegist
     """The run's successful calls as a few lines: what it did first, then what it only looked at, each in
     the order it first happened. `files`: the names of the files it saved that are still there."""
     totals: dict[tuple[Phrase, bool], int] = {}
+    marks: dict[tuple[Phrase, bool], tuple[Mark, ...]] = {}
     saves = 0
+    saved: tuple[Mark, ...] = ()
     for used in counts:
         if is_team_tool(used.tool):
             continue  # a handoff is shown as its task
         if used.tool == SAVED_FILE:
             saves += used.count
+            saved += used.marks
             continue
         phrase = _phrase(used, registry)
         key = (phrase, _only_looked(used, phrase, registry) or _nobody_said_what_it_does(used, registry))
         totals[key] = totals.get(key, 0) + used.count
+        marks[key] = marks.get(key, ()) + used.marks
     lines = [
-        Did(text=(once if count == 1 else more).format(n=count), count=count, looked=looked)
+        Did((once if count == 1 else more).format(n=count), count, looked, marks=marks[(once, more), looked])
         for ((once, more), looked), count in totals.items()
     ]
     if saves:
-        lines.insert(0, Did(text=_saved(saves, files), count=saves, saved_files=True))
+        lines.insert(0, Did(text=_saved(saves, files), count=saves, saved_files=True, marks=saved))
     return [line for line in lines if not line.looked] + [line for line in lines if line.looked]
 
 
 def succeeded(calls: Iterable[Call]) -> list[ToolCount]:
     """The calls that did what they were asked, counted by tool, in the order each first happened."""
-    counts = Counter((call.tool, call.risk) for call in calls if call.ended == "done")
-    return [ToolCount(tool, risk, count) for (tool, risk), count in counts.items()]
+    alike: dict[tuple[str, str], list[Call]] = {}
+    for call in calls:
+        if call.ended == "done":
+            alike.setdefault((call.tool, call.risk), []).append(call)
+    return [
+        ToolCount(tool, risk, len(done), marks=tuple(call.mark for call in done if call.mark is not None))
+        for (tool, risk), done in alike.items()
+    ]
 
 
 def describe_problems(calls: Sequence[Call], registry: ToolRegistry) -> list[Problem]:

@@ -69,6 +69,22 @@ ToolConfirm = Callable[[Any, ToolResult, ToolContext], Awaitable[Confirmation]]
 """`async def confirm(args: YourArgs, result: ToolResult, ctx: ToolContext) -> Confirmation`."""
 
 
+@dataclass(frozen=True)
+class UndoResult:
+    """What came of undoing something a tool did (ADR 0051).
+
+    `undone`: it's back the way it was before the call. False: it was left alone, because someone changed
+    it since, or it's gone. `detail` is one plain sentence people read next to it ("This draft was edited
+    since, so it stays."). Write it yourself: never copy text from the other app into it."""
+
+    undone: bool
+    detail: str
+
+
+ToolUndo = Callable[[Any, ToolResult, ToolContext], Awaitable[UndoResult]]
+"""`async def undo(args: YourArgs, result: ToolResult, ctx: ToolContext) -> UndoResult`."""
+
+
 class NoArgs(BaseModel):
     """The args model for a tool that takes no arguments."""
 
@@ -113,6 +129,12 @@ class ToolSpec:
     # it never changes how the call ended or makes it run again. Raise when you couldn't look: people
     # then see "Couldn't check", which isn't "Not confirmed". Leave it out when there's nothing to read.
     confirm: ToolConfirm | None = None
+    # Puts back what a successful call changed, when a person presses Undo (never a bot). `result` is what the
+    # handler returned: let it say what the call really changed, and put back exactly that. Look first whether
+    # the thing is still as the call left it: when it isn't, change nothing and return `undone=False`. Never
+    # destroy anything for good, and make it safe to run twice. `ctx.http` may write here. Raise when you
+    # couldn't reach the app: people may then try again. Leave it out for what can't be taken back.
+    undo: ToolUndo | None = None
     # The same call in the past tense, for the record people read afterwards ("Email sent to
     # sara@acme.dev"). Default: the summary.
     done: Callable[[Any], str] | None = None

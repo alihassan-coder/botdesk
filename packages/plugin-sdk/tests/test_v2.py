@@ -28,10 +28,11 @@ from botdesk_plugin_sdk import (
     ToolSpec,
     TriggerPollResult,
     TriggerSpec,
+    UndoResult,
     manifest_problems,
     validate_manifest,
 )
-from botdesk_plugin_sdk.testing import FakeHttp, call_tool, confirm_call, make_context
+from botdesk_plugin_sdk.testing import FakeHttp, call_tool, confirm_call, make_context, undo_call
 
 
 async def whoami(_args: NoArgs, ctx: ToolContext) -> ToolResult:
@@ -287,6 +288,34 @@ def test_a_confirm_that_would_block_the_server_is_refused() -> None:
 
     problems = manifest_problems(api_key_plugin(tools=(whoami_tool(confirm=blocking),)))
     assert problems == ["tool 'whoami': confirm must be an async function"]
+
+
+# Undoing what a tool did (ADR 0051)
+
+
+async def take_back(_args: NoArgs, result: ToolResult, ctx: ToolContext) -> UndoResult:
+    response = await ctx.http.request("DELETE", f"https://api.example.com/v1/tags/{result['tag']}")
+    return UndoResult(response.ok, "The tag is gone again." if response.ok else "Someone changed it since.")
+
+
+async def test_a_tool_can_put_back_what_it_changed_and_may_write_for_it() -> None:
+    manifest = api_key_plugin(tools=(whoami_tool(risk="write-external", undo=take_back),))
+    http = FakeHttp(manifest)
+    http.route("DELETE", "https://api.example.com/v1/tags/7", json={})
+    came = await undo_call(manifest, "whoami", {}, {"tag": 7}, make_context(http=http))
+    assert came == UndoResult(True, "The tag is gone again.")
+    with pytest.raises(KeyError, match="undone"):
+        await undo_call(api_key_plugin(), "whoami", {}, {})
+
+
+def test_an_undo_that_blocks_the_server_or_has_nothing_to_undo_is_refused() -> None:
+    def blocking(_args: NoArgs, _result: ToolResult, _ctx: ToolContext) -> UndoResult:
+        return UndoResult(True, "Fine.")
+
+    problems = manifest_problems(api_key_plugin(tools=(whoami_tool(risk="write-external", undo=blocking),)))
+    assert problems == ["tool 'whoami': undo must be an async function"]
+    problems = manifest_problems(api_key_plugin(tools=(whoami_tool(risk="read", undo=take_back),)))
+    assert problems == ["tool 'whoami': a read tool changes nothing, so it can't have an undo"]
 
 
 def test_the_past_tense_of_a_call_falls_back_to_its_summary() -> None:

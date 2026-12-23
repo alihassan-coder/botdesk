@@ -243,7 +243,7 @@ async def test_a_broken_bucket_doesnt_hide_built_in_files_from_bots(
     read = await tools.read(ctx, path="notes.txt", shared=False, start=0)
     assert read["text"] == "still here"
     await tools.delete(ctx, path="notes.txt", shared=False)
-    assert await diskless.kept() == 0
+    assert (await diskless.client.get(f"{diskless.org}/files")).json() == []
 
 
 async def test_a_full_storage_refuses_before_reading_the_file(

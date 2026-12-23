@@ -6,15 +6,19 @@ from pydantic import Field
 
 from src.schemas.approval import ApprovalOut
 from src.schemas.common import ApiModel
+from src.schemas.undo import UndoneOut, UndoOfferOut
 
 
 class AwayAction(ApiModel):
-    """Something a run's tools really did, from their records: "Sent 3 emails"."""
+    """Something a run's tools really did, from their records: "Sent 3 emails". `undo`: what the member can
+    still undo of it (null: nothing); `undone`: what somebody undid (ADR 0051), as on a receipt's row."""
 
     text: str
     count: int
     looked: bool  # no proof of work: it only read or searched, or nobody has said what the tool does
     saved_files: bool  # the item's `files` are what it saved
+    undo: UndoOfferOut | None = None
+    undone: UndoneOut | None = None
 
 
 class AwayFile(ApiModel):

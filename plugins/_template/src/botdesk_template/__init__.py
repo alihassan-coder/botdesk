@@ -92,6 +92,8 @@ def template_plugin(outbox: Outbox | None = None) -> PluginManifest:
                 handler=send_message,
                 summarize=summarize_send,  # the line on the approval card
                 confirm=confirm_sent,  # looked up right after the call worked
+                # No `undo=`: a message that left can't be taken back. A tool whose change can be put back
+                # (a label, a draft) gets one: see "Undoing what a tool did" in the SDK's README.
                 done=lambda args: f"Message sent to {args.to}",  # the line on the receipt
             ),
         ),

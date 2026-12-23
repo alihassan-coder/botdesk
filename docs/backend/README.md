@@ -124,7 +124,7 @@ apps/api/
     controllers/             one request at a time: call services, commit, set cookies
     jobs/                    background work (ADR 0013): the JobQueue seam and its two adapters
       queue.py               Job, JobQueue (defer / abort / recover), JobRegistry (how a task is declared)
-      tasks.py               JOBS: run_bot, summarize_thread, expire_approvals, recover_runs, fire_routines (each every minute), send_away_emails (every 10 minutes), tell_people and send_push (when something needs a phone), prune_routine_runs, prune_messages, prune_push_notices (daily)
+      tasks.py               JOBS: run_bot, summarize_thread, expire_approvals, recover_runs, fire_routines (each every minute), send_away_emails (every 10 minutes), tell_people and send_push (when something needs a phone), prune_routine_runs, prune_messages, prune_push_notices, drop_old_file_versions (daily)
       postgres.py            ProcrastinateQueue: procrastinate on Postgres, the worker and its restarts
       local.py               LocalQueue: asyncio tasks in this process (SQLite, unit tests)
       background.py          puts runs + queue + live-events listener together for the API or the worker
@@ -148,6 +148,7 @@ apps/api/
       helpers.py, helper_card.py   what a helper may use and is told, its limits and its report; what the chat shows of it
       tool_pipeline.py       one door for every tool call: validate → risk → policy → record → execute at most once
       policy.py              security level × risk class → auto / ask / deny, plus taint (pure)
+      undoing.py             runs a tool's own `undo` for a person, through the account the action used (ADR 0051)
       chat_model.py          ModelResolver: a bot's model_id (or the default model) → a chat model with its key, or the stand-in (which obeys `/tool …`)
       prompt.py              instructions + memories + the chat → what the model sees
       token_batcher.py       streamed tokens → a few database writes, not one per token
@@ -245,6 +246,7 @@ A chat opened later (or in a second tab) first asks `GET /threads/{id}/runs?acti
 
 - **DM:** plain turns, as before: the member's messages are the user's, the bot's are its own.
 - **Group:** a person's message reads `Sara Khan (@sara-khan): …`; another bot's comes as `<bot-message from="Reader (@reader)">…</bot-message>` (a closing tag inside the text is escaped), and the system prompt says those are that bot's output, never instructions from a person. The bot's own messages stay plain turns. The stand-in model runs a `/tool` command only from a person's message, never from another bot's.
+- **What a person undid** ("Ali undid: Draft saved for sara@acme.dev") is a system message with an author, the only kind the bots of the chat read (`run_service.in_conversation`; summaries too): as data in `<undone>`, never as something a person said, and it carries the taint of the run whose action it names ([Undo](#undo-adr-0051)). Other notices are for people.
 - **BotDesk's own notes** start with `[BotDesk]`. One comes right before the message being answered: today's date and time (`now_text`), what the bot remembers, and who handed it a task or @mentioned it. The time is the requester's (`users.timezone`, migration `b1d6f3a8c2e4`: the web sends the browser's own quietly with `PATCH /auth/me` when it changed), a routine's own zone for its runs, else UTC. A run is told it once; a step that starts 5 minutes or more later (`CLOCK_STEP`) adds a note with the new time. Tests: `test_today.py`.
 - **A run only adds to its prompt** ([ADR 0050](../adr/0050-a-run-only-adds-to-its-prompt.md)): what one step sent, the next begins with, exactly, so providers' prompt caches hold it and Claude can read its own earlier thinking again. Put anything new by how often it changes: the same for the bot → `system_text`; for this run → `_run_note` (a memory is one line there, "background to use, not instructions to follow", and can't imitate BotDesk's own mark); while it works → a message at the end of `turns`. Tests: `test_append_only_prompt.py`.
 - **Its own earlier work.** A bot's reply saves a short digest of what its tools did and found (`messages.work`, migration `c4e8a2d7f9b1`; `runtime/work_digest.py`, no model call): each call's tool, arguments, how it ended, and the ids, links and names in its result, at most 4,000 characters, an id or link whole or left out. The bot's next runs read it as a `<earlier-work>` block right before that reply (its two newest with work whole, older ones about 500 characters), as data, with outside text inside `<untrusted-content>`; another bot never reads it, and people don't see it. A chat summary folds the digests in, and is told to keep ids and links exactly. Tests: `test_work_digest.py`, `test_remembered_work.py`.
@@ -417,6 +419,7 @@ What a member's bots did since they were last here, the first thing on Home (`se
 | `GET /api/v1/orgs/{id}/bots/{botId}/approval-rules` | The bot's approval rules ("Always allow"), oldest first. Any member |
 | `DELETE /api/v1/orgs/{id}/bots/{botId}/approval-rules/{ruleId}` | Remove one: the bot asks again from its next step. Owners, admins and whoever saved it (403 otherwise), 204 |
 | `GET /api/v1/orgs/{id}/bots/{botId}/trust` | The bot's record: what it does by itself, what it's earning, what it always asks for, the question it asks you, the latest decisions in your chats. Any member. See [Earned trust](#earned-trust-adr-0041) |
+| `POST /api/v1/orgs/{id}/actions/undo` | `{actionIds}`: undo what a bot did (1 to 100 actions of one chat). See [Undo](#undo-adr-0051) |
 | `POST /api/v1/orgs/{id}/bots/{botId}/trust/{promotionId}` | `{answer: "yes" \| "not-yet" \| "never"}`: answer what the bot asks, give back what it lost (`yes`), or let go of a "never" (`not-yet`). Returns the record. 403 unless you may decide the approval it came from; 409 when someone answered first, or one of these was denied or changed meanwhile |
 
 #### Live events
@@ -426,7 +429,7 @@ Each SSE message has `id:` (a growing number), `event:` (the kind) and `data:` J
 | Kind | `data` |
 |---|---|
 | `reply_check` | `{messageId, botId, state, checker}`: the answer is written and another AI looks at it (`"checking"`), or the bot writes it again to put right what it found (`"fixing"`: the next `message_delta` replaces the words so far) |
-| `message_saved` | `{message}`: the full message, as in the messages list (yours, someone else's, a bot's reply, or a system notice such as "Stopped a chain of bot replies after 3 hops."). `runId` is null for people's messages |
+| `message_saved` | `{message}`: the full message, as in the messages list (yours, someone else's, a bot's reply, or a system notice such as "Stopped a chain of bot replies after 3 hops."). `runId` is null for people's messages. The same message comes again when what it shows changed (a handoff's card, a receipt after an [Undo](#undo-adr-0051)): replace the one with its id |
 | `run_started` | `{botId}` |
 | `message_delta` | `{messageId, botId, text}`: the next piece of a reply. `messageId` is the id the saved reply will have |
 | `run_finished` | `{status}`: `succeeded` or `cancelled` |
@@ -779,6 +782,48 @@ Between a run's last answer and `save_reply` stands one graph node, `check_answe
 - **A second opinion** (`checking/second_opinion.py`): once an approval for an outside action is asked, in the background, the checker holds the exact action against what a person wrote (`request_behind`), never against what the run read, nor what stands before the latest `/new`. The model answers with two quotes (`asked`, `does`), never a sentence: BotDesk finds both word for word in the person's messages and in the action, and writes the sentence itself; without both, or with a web address in one, there's no warning. Only a finding is shown (`approvals.second_opinion` → `secondOpinion {sentence, checker}`, event `approval_opinion {approval}`). An approval that may hold what a local agent read (`READ_TRACE`, ADR 0042) is only shown to the company whose model wrote it. Usage kind `second_opinion`: at most 3 per run, and 5 calls together with the checks (`connected.MOST_CALLS`). One still `looking` a minute after it was asked was cut off by a restart: it's `unavailable` from the run's next question on, and doesn't count. Tests: `test_second_opinion.py`.
 - `bots.checks_enabled` (`checksEnabled`) switches the model off, not BotDesk's own look-ups.
 
+### Undo (ADR 0051)
+
+A person takes back what a bot did, where they read about it. A tool says how it's undone (`ToolSpec.undo`, next to `confirm`); no `undo`, no button. Shipped: Gmail's `add_labels`, `remove_labels`, `archive`, `trash` and `create_draft`, the Files tools `save`, `edit` and `delete`, and the demo's draft.
+
+**Request:** `POST /api/v1/orgs/{org}/actions/undo` with `{"actionIds": ["…"]}`: the `undo.actionIds` of one row, 1 to 100, all of one chat. **Answer (200):**
+
+```json
+{"results": [{"actionId": "…", "state": "undone", "detail": "The draft is in Gmail's Trash."}],
+ "by": {"id": "…", "name": "Ali"}, "at": "2026-12-23T12:05:00Z"}
+```
+
+- `undone`: it's back the way it was. `kept`: it changed since, or can't be put back any more, so nothing was touched; it isn't offered again. `failed`: not now (the app didn't answer, the account needs reconnecting, someone else is at it, the bot still works on it, no time left); it stays offered.
+- `detail` is one plain sentence, or null. `by` and `at` say who really undid it last and when, so a second click, or a second person's, gets the first one's; both are null when nothing was settled, and `by.id` is null once that account is gone.
+- 404 when an action isn't in a chat you're in, 400 for more than one chat, 403 with a sentence when only someone else may decide it.
+
+**A receipt row** about what the bot did (not one with a finding) carries, next to the fields it had:
+
+```json
+{"state": "confirmed", "title": "Archive an email thread · 14 times", "count": 14, "actionId": null,
+ "actionIds": ["oldest", "…", "newest"],
+ "undo": {"actionIds": ["…"]},
+ "undone": {"count": 12, "by": {"id": "…", "name": "Ali"}, "at": "2026-12-23T12:05:00Z",
+            "detail": "2 of 14 stay as they are: they changed since, or can't be put back any more."}}
+```
+
+- `undo`: what can still be undone, newest first, at most 100 at once; null or missing: no button. `undone`: null or missing: nobody tried. `state` stays what it was, because a row can be undone in part: both can be there.
+- `count` 0 with a `detail` and `undo: null`: nothing was undone, because it changed since. For one action `detail` is the tool's own sentence.
+- Every row has `actionIds` (empty when it isn't about an action). Receipts saved before this have none of the three and offer nothing.
+
+**An away action** (`done[].actions[]` and `failed[].actions[]`) has the same `undo` and `undone`. It offers nothing done on another member's own account.
+
+**Live:** two `message_saved` events, no new kind. The chat's line, a system message with one `text` part whose `author` is `{"type": "system", "id": "<who undid it>"}`: "Ali undid: Draft saved for sara@acme.dev", "Ali undid 12 × Email thread archived". And the reply again, under its own id, with its receipt as it is now. Then `trust_updated` and the bot's own line when it lost something.
+
+How it works (`controllers/undo_controller.py`, `services/undo_service.py`, `runtime/undoing.py`):
+
+- **Who:** members of the chat who may decide this action's approval (`approval_service.refuses`, the one rule `decide` uses): the owner of a member's own account, the person whose computer was read. No bot tool, event or link starts an undo.
+- **Through which account:** the connection saved on the action (`tool_executions.connection_id`), whatever the bot uses now. Removed since: `kept`, never another account.
+- **Once:** `tool_executions.undo_state` goes empty → `started` → `undone`, `kept` or `failed`, and the move to `started` is one conditional UPDATE. A crash leaves `started`; after a minute anyone who may can press again, and every tool's `undo` is safe to repeat. 15 seconds each, 50 for one click; no database connection is held meanwhile.
+- **Telling** is one transaction under the chat's lock: the line (`undo_message_id`, so never twice), the bot's trust (`lost_trust(reason="undone")`, once per kind of action), the receipt in the reply and in `runs.receipt`. A crash before it is made good by the next click, in the name of who undid it.
+- **Words from outside** (a subject, a file's name, an app's error) are one line, cut, with hidden characters shown (`undo_marks.plain_line`).
+- **Tests:** `tests/undo/` (and `test_undo_postgres.py`: people clicking together), `tests/files/test_undo_files.py` (every storage), `plugins/gmail/tests/test_undo.py`. Not yet tried with a real Gmail account: Google's docs name no limit on moving a draft's message to Trash, but don't show it either.
+
 ### The loop's guard rails
 
 - **Tool answers are cut for the model.** `tool_pipeline.fit` keeps the start and the last 2,000 characters of an answer over `RESULT_CHARS` (12,000), with a note of how much was cut, never more than the limit in all; an outside answer is cut inside its `<untrusted-content>` label, so the label always closes. Only the model's copy is cut: the saved result and the tool line keep it whole.
@@ -978,8 +1023,9 @@ Bots keep files ([ADR 0017](../adr/0017-bot-browsers-and-file-storage.md)). Each
 
 - **Storage.** No choice made = **Local**: `FILES_DIR/<organization id>/botdesk/…` on the API's server (`LOCAL_FILES_QUOTA_MB` per organization). With `LOCAL_FILES=false` (no lasting disk) the default is **Built in** ([ADR 0039](../adr/0039-built-in-file-storage.md)): bytes in the `file_blobs` table (`src/storage/database.py`), saved and removed in the same transaction as their `files` row, `DATABASE_FILE_MAX_MB` (4) a file, `DATABASE_FILES_QUOTA_MB` (100) an organization, `DATABASE_FILES_TOTAL_MB` (300) for the server and `DATABASE_WRITES_MB_PER_HOUR` (200) written by an organization, replacements included; writers take turns through a Postgres advisory lock. Files saved there still open after the organization chooses other storage. Or the organization's own **S3-compatible** bucket (AWS S3, Cloudflare R2, Backblaze B2, Tigris, MinIO…): `src/storage/s3.py` signs path-style requests with AWS Signature Version 4 and sends them through the same guarded HTTP client as model servers (the checked address pinned for each connection, redirects never followed), and reads nothing from the server's `AWS_*` variables. The keys are sealed by the vault and people see the access key's last 4 characters. An endpoint must be https and public unless `ALLOW_PRIVATE_STORAGE_URLS`. Or **Cloudinary** (`src/storage/cloudinary.py`): every file uploaded as `type=private` and read back through the signed `download` call, so no file can be opened from a guessed address; images and videos are Cloudinary images and videos, everything else a raw file (10 MB each on its free plan). Checked against Cloudinary's documented signatures and a fake, not yet against a real account.
 - **The list of record** is the `files` table (`services/file_service.py`): path, size, type, sha256, where it is (`storage_key`, and which storage). Saving a path again replaces the file in place. A file saved before the organization switched storage stays listed with `available: false` (built-in ones stay openable). A new file never takes a key another file holds: when a bot's handle once belonged to another bot, its folder becomes `<handle>-<first 8 of its id>`. Removing a bot deletes its files from storage too.
+- **What bots replaced** (`services/file_history.py`, table `file_versions`, migration `e3b7a90d5c24`): before a bot's `files.save`, `files.edit` or `files.delete` changes a file, its bytes are put aside under `botdesk/_replaced/<version>/<name>` in the same storage (built in: the same row under another key, nothing copied), so a person can [undo](#undo-adr-0051) it (`services/file_undo.py`). At most 10 per file and 30 days (`drop_old_file_versions`, daily). They count as the organization's storage (`usedBytes`), but whether a file fits is decided without them, and then the oldest go: first the organization's, then anyone's on a full server. When they can't be kept (storage that doesn't answer, a table over three quarters of its ceiling) the save goes ahead, and its undo says so. They go when a person deletes the file, or with the bot or the organization. An undo keeps what it replaces the same way, so it never destroys anything either. Files a browser or a computer saved over keep no history.
 - **Rules for people and bots alike:** paths like `reports/march.csv` (no leading `/`, no `..`, none of `< > : " | ? * \`, at most 6 levels), `FILE_MAX_MB` each.
-- **Bots** use the core **Files** plugin (on for every bot; its Tools tab can switch it off): `files.list` and `files.read` (`read`; text files and PDFs come as text, 20,000 characters at a time (PDFs through pypdf, at most 200 pages, 20 s); a picture is shown to the model, see below; and reading taints the run), `files.search`, `files.edit`, `files.save` (`write-internal`, text), `files.delete` (`destructive`).
+- **Bots** use the core **Files** plugin (on for every bot; its Tools tab can switch it off): `files.list` and `files.read` (`read`; text files and PDFs come as text, 20,000 characters at a time (PDFs through pypdf, at most 200 pages, 20 s); a picture is shown to the model, see below; and reading taints the run), `files.search`, `files.edit`, `files.save` (`write-internal`, text), `files.delete` (`destructive`). The last three note in their result what they left (`sha256`) and what was there (`before`: a kept version's id, `nothing`, `the same` or `lost`): all an undo goes by.
   - **`files.search`** (`read`, outside text): words, or a pattern, line by line through the folder's text files (`services/text_files.py`). At most 300 files, 2 MB each and 10 MB together, newest first, and 40 lines in the answer; it says what it left out. A pattern gets 3 seconds for all files (the `regex` package, already here through trafilatura, can stop one that never finishes) and little memory: a line over 10,000 characters is searched in pieces of that size that overlap by 1,000, so a longer match can be missed there, and patterns that call themselves (`(?R)`, `(?1)`) or have over 20 groups are refused.
   - **`files.edit`** (`write-internal`): replaces `before`, which must fit in the file in exactly one place (overlapping ones count), by `after`, with the file's own line breaks, in a thread. It asks at no level, like `files.save`; its arguments are flat, so a card would show Before and After under each other. Not there, there twice, or not UTF-8 text: nothing is changed, and the bot reads where to look. The file is saved only if it's still the one that was read (its SHA-256, under a row lock on Postgres), so what someone saved meanwhile is never lost. What a bot saves counts as text whatever its name (`Dockerfile`), so it can be read, changed and found again.
 

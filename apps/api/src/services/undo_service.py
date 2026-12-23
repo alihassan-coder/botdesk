@@ -1,0 +1,246 @@
+"""A person undoes what a bot did (ADR 0051): who may, that it happens once, and what the chat is told.
+
+An undo writes in someone's account, so only a member who is in the chat and may decide this action's approval
+may ask for it (`approval_service.refuses`), and it goes only through the connection the action used. Nothing
+else starts one: no bot, no page, no event that comes twice.
+
+One call moves `undo_state`: empty → started → undone | kept | failed. The move to `started` is a conditional
+update, so of two people who click only one does it. A crash leaves it `started`; after `CLAIMED_FOR` anyone who
+may can press again, and a tool's `undo` is safe to repeat. What the chat is told comes in a transaction of its
+own (`tell`) that finishes whatever an earlier try left unsaid.
+
+Callers own the transactions: `controllers.undo_controller` commits between these steps, so no connection is
+held while an app answers. `runtime.undoing` runs the tool."""
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+
+from sqlalchemy import CursorResult, and_, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.database import utcnow
+from src.core.errors import BadRequest, Forbidden, NotFound
+from src.models import Message, Run, Thread, ThreadParticipant, ToolExecution, User
+from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES, really_succeeded
+from src.plugins.registry import ToolRegistry
+from src.runtime import approval_rules
+from src.runtime.checking.receipt import RECEIPT_PART
+from src.runtime.checking.record import action_of
+from src.services import approval_service, trust_service, undo_marks
+from src.services.run_event_service import add_event, lock_chat
+from src.services.thread_service import message_out, text_part
+from src.services.undo_marks import SOMEONE, Mark, plain_line
+
+CLAIMED_FOR = timedelta(seconds=60)  # longer than one undo may take (`runtime.undoing.SECONDS`)
+LINE_CHARS = 300
+
+NOT_FOUND = "This action isn't in a chat you're in."
+ONE_CHAT = "Undo what was done in one chat at a time."
+STILL_WORKING = "The bot is still working on this. Undo it when it's done."
+NO_UNDO = "This can't be undone."
+BEING_UNDONE = "Someone is undoing this right now."
+
+
+@dataclass(frozen=True)
+class Asked:
+    """One call somebody wants undone. `answer`: what they're told without trying, if so."""
+
+    call: ToolExecution
+    run: Run
+    answer: tuple[str, str] | None = None
+
+
+async def asked_for(
+    db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, action_ids: Sequence[uuid.UUID], registry: ToolRegistry
+) -> list[Asked]:
+    """The calls, newest first. Raises unless this member may undo every one of them."""
+    ids = set(action_ids)
+    rows = (
+        await db.execute(
+            select(ToolExecution, Run)
+            .join(Run, Run.id == ToolExecution.run_id)
+            .join(
+                ThreadParticipant,
+                and_(
+                    ThreadParticipant.thread_id == Run.thread_id,
+                    ThreadParticipant.participant_type == "user",
+                    ThreadParticipant.participant_id == user_id,
+                ),
+            )
+            .where(ToolExecution.id.in_(ids), ToolExecution.org_id == org_id, Run.org_id == org_id)
+            .order_by(ToolExecution.created_at.desc(), ToolExecution.id.desc())
+        )
+    ).all()
+    if len(rows) != len(ids):
+        raise NotFound(NOT_FOUND)
+    if len({run.thread_id for _, run in rows}) > 1:
+        raise BadRequest(ONE_CHAT)
+    # Alike ones are decided alike: a hundred labels are one question, not a hundred.
+    alike = {(run.id, call.tool_name, call.connection_id, call.decision_trace): call for call, run in rows}
+    for call in alike.values():
+        if refusal := await approval_service.refuses(db, call, user_id):
+            raise Forbidden(refusal)
+    return [Asked(call, run, _without_trying(call, run, registry)) for call, run in rows]
+
+
+def _without_trying(call: ToolExecution, run: Run, registry: ToolRegistry) -> tuple[str, str] | None:
+    if not (undo_marks.has_undo(registry.get(call.tool_name)) and really_succeeded(call.status, call.result)):
+        return "kept", NO_UNDO
+    if run.status in (*ACTIVE_STATUSES, *PAUSED_STATUSES):
+        return "failed", STILL_WORKING
+    return None
+
+
+async def claim(db: AsyncSession, call_id: uuid.UUID, *, user_id: uuid.UUID, now: datetime) -> bool:
+    """This member undoes it now. False: somebody has, or is doing it. The caller commits before it starts."""
+    free = or_(
+        ToolExecution.undo_state.is_(None),
+        ToolExecution.undo_state == "failed",
+        and_(ToolExecution.undo_state == "started", ToolExecution.undo_at < now - CLAIMED_FOR),
+    )
+    return await _set(db, call_id, free, undo_state="started", undo_detail=None, undo_by=user_id, undo_at=now)
+
+
+async def settle(
+    db: AsyncSession, call_id: uuid.UUID, *, state: str, detail: str | None, user_id: uuid.UUID, claimed_at: datetime
+) -> None:
+    """What came of it, unless it took so long that someone else took over."""
+    mine = and_(
+        ToolExecution.undo_state == "started", ToolExecution.undo_by == user_id, ToolExecution.undo_at == claimed_at
+    )
+    await _set(db, call_id, mine, undo_state=state, undo_detail=detail, undo_at=utcnow())
+
+
+async def _set(db: AsyncSession, call_id: uuid.UUID, where: Any, **values: Any) -> bool:
+    changed = await db.execute(
+        update(ToolExecution)
+        .where(ToolExecution.id == call_id, where)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    return cast(CursorResult[Any], changed).rowcount == 1
+
+
+# What the chat is told
+
+
+async def tell(
+    db: AsyncSession, *, thread_id: uuid.UUID, action_ids: Sequence[uuid.UUID], registry: ToolRegistry
+) -> list[tuple[ToolExecution, str | None]]:
+    """After trying: one line in the chat for what was undone, the bot's trust, and the receipts as they are
+    now, for everybody who has the chat open. Doing it again says nothing twice. Returns the calls with the
+    name of who undid each. The caller commits, then announces the chat."""
+    await lock_chat(db, thread_id)
+    rows = (
+        await db.execute(
+            select(ToolExecution, Run, User.name)
+            .join(Run, Run.id == ToolExecution.run_id)
+            .outerjoin(User, User.id == ToolExecution.undo_by)
+            .where(ToolExecution.id.in_(action_ids))
+            .order_by(ToolExecution.created_at, ToolExecution.id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    unsaid = [row for row in rows if row[0].undo_state == "undone" and row[0].undo_message_id is None]
+    for undoer in dict.fromkeys(call.undo_by for call, _, _ in unsaid):
+        theirs = [(call, run) for call, run, _ in unsaid if call.undo_by == undoer]
+        name = next(name for call, _, name in unsaid if call.undo_by == undoer)
+        await _say(db, thread_id, [call for call, _ in theirs], undoer, name or SOMEONE, registry)
+        await _take_trust_back(db, theirs, undoer)
+    for run in {run.id: run for _, run, _ in rows}.values():
+        await _refresh_receipt(db, run, registry)
+    await db.flush()
+    return [(call, name) for call, _, name in rows]
+
+
+async def _say(
+    db: AsyncSession,
+    thread_id: uuid.UUID,
+    calls: Sequence[ToolExecution],
+    undoer: uuid.UUID | None,
+    name: str,
+    registry: ToolRegistry,
+) -> None:
+    """One line, "Ali undid: Draft saved for sara@acme.dev". People see a notice; the bots here read it too
+    (`run_service.in_conversation`), so none builds on what's gone. Its `author_id` is who undid it."""
+    thread = await db.get(Thread, thread_id)
+    assert thread is not None  # a run's chat is removed with it
+    message = Message(
+        org_id=thread.org_id,
+        thread_id=thread.id,
+        author_type="system",
+        author_id=undoer,
+        parts=[text_part(undid(name, calls, registry))],
+        status="complete",
+        created_at=utcnow(),
+    )
+    db.add(message)
+    await db.flush()
+    thread.last_message_at = message.created_at
+    for call in calls:
+        call.undo_message_id = message.id
+    _message_saved(db, message, run_id=None)
+
+
+def undid(name: str, calls: Sequence[ToolExecution], registry: ToolRegistry) -> str:
+    """The line in the chat. What was done can hold words from outside: one line, nothing hidden in it."""
+    actions = [action_of(call, registry.get(call.tool_name)) for call in calls]
+    labels = list(dict.fromkeys(action.label for action in actions))
+    titles = list(dict.fromkeys(action.title for action in actions))
+    if len(calls) == 1:
+        what = f": {labels[0]}"
+    elif len(labels) == 1 or len(titles) == 1:
+        what = f" {len(calls)} × {labels[0] if len(labels) == 1 else titles[0]}"  # noqa: RUF001
+    else:
+        what = f" {len(calls)} actions: {', '.join(titles)}"
+    return plain_line(f"{plain_line(name, 80)} undid{what}", LINE_CHARS)
+
+
+async def _take_trust_back(
+    db: AsyncSession, calls: Sequence[tuple[ToolExecution, Run]], undoer: uuid.UUID | None
+) -> None:
+    """It counts as a no to that kind of action (ADR 0041 §3): once for each kind, however many went together."""
+    kinds: dict[tuple[uuid.UUID, str, approval_rules.Kind | None], ToolExecution] = {}
+    for call, run in calls:
+        kind = approval_rules.kind_of(call.tool_name, call.args, call.connection_id)
+        kinds.setdefault((run.bot_id, call.tool_name, kind), call)
+    for (bot_id, _, _), call in kinds.items():
+        await trust_service.lost_trust(db, bot_id, tool_execution_id=call.id, reason="undone", user_id=undoer)
+
+
+async def _refresh_receipt(db: AsyncSession, run: Run, registry: ToolRegistry) -> None:
+    """The receipt under the run's reply, as it is now. Sent out again only when it changed."""
+    message = await db.get(Message, run.reply_message_id, populate_existing=True) if run.reply_message_id else None
+    if run.receipt is None:
+        return
+    marks = await _marks(db, run.id, registry)
+    run.receipt = undo_marks.refreshed(run.receipt, marks)
+    if message is None:  # deleted since (the organization keeps messages for a while only)
+        return
+    parts = [undo_marks.refreshed(p, marks) if p.get("type") == RECEIPT_PART else p for p in message.parts]
+    if parts != message.parts:
+        message.parts = parts
+        _message_saved(db, message, run_id=run.id)
+
+
+async def _marks(db: AsyncSession, run_id: uuid.UUID, registry: ToolRegistry) -> dict[str, Mark]:
+    rows = await db.execute(
+        select(ToolExecution, User.name)
+        .outerjoin(User, User.id == ToolExecution.undo_by)
+        .where(ToolExecution.run_id == run_id, ToolExecution.status == "succeeded", ToolExecution.risk != "read")
+    )
+    return {str(call.id): mark_of(call, registry, name) for call, name in rows}
+
+
+def mark_of(call: ToolExecution, registry: ToolRegistry, name: str | None) -> Mark:
+    worked = really_succeeded(call.status, call.result)
+    return undo_marks.mark(call, registry.get(call.tool_name), worked=worked, by_name=name)
+
+
+def _message_saved(db: AsyncSession, message: Message, *, run_id: uuid.UUID | None) -> None:
+    out = message_out(message).model_dump(mode="json", by_alias=True)
+    data = {"message": out}
+    add_event(db, org_id=message.org_id, thread_id=message.thread_id, run_id=run_id, kind="message_saved", data=data)

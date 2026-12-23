@@ -58,13 +58,12 @@ The checker is chosen as a model id, so the requester's own Codex could check Cl
 
 ## What is built, and what isn't (2026-12-23)
 
-Built: looking actions up (Gmail, files, BotDesk's own settings, the demo), the check of links, passages and numbers, the receipt, a check by a different model of the same company, or of another company once someone said yes to it, one correction of the answer's words, the question "Let GPT (OpenAI) check your bots' work?" (under a chat's newest receipt until an owner or admin answers once, then a switch per company in Settings → Models & keys), the second opinion before an approval, and promotions with everything that takes them back but an undo.
+Built: looking actions up (Gmail, files, BotDesk's own settings, the demo), the check of links, passages and numbers, the receipt, a check by a different model of the same company, or of another company once someone said yes to it, one correction of the answer's words, the question "Let GPT (OpenAI) check your bots' work?" (under a chat's newest receipt until an owner or admin answers once, then a switch per company in Settings → Models & keys), the second opinion before an approval, and promotions with everything that takes them back, an undo too ([ADR 0051](0051-a-person-can-undo-what-a-bot-did.md)).
 
 Not built:
 
 - **A second opinion on what a local agent asks.** Its approvals are asked while its member's coding tool waits, outside the run's own job, so the check would need a job of its own.
 - **A local agent as the checker**, or one that corrects its own answer (above). For a local agent's work the receipt says what was found, with a button that asks for it.
-- **Undo**, so nothing is taken back because of one. Decided in [ADR 0051](0051-a-person-can-undo-what-a-bot-did.md).
 - **Looking actions up in other apps.** MCP servers (Slack, GitHub and the like), websites and the bot's computer have no `confirm`: their rows say "This app has no way to check it".
 - **Quotes without a link**, and pages the bot read only in part: BotDesk says nothing about them.
 

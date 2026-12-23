@@ -28,6 +28,10 @@ from botdesk_gmail.markdown import markdown_to_html
 FIXTURES = Path(__file__).parent / "fixtures"
 USERS_ME = f"{GMAIL_API}/gmail/v1/users/me"
 THREAD = f"{USERS_ME}/threads/18f0a0"
+BEFORE = {
+    "id": "18f0a0",
+    "messages": [{"id": "18f0a1", "labelIds": ["INBOX", "UNREAD"]}, {"id": "18f0a2", "labelIds": ["Label_7"]}],
+}
 
 
 def fixture(name: str) -> Any:
@@ -93,21 +97,32 @@ def test_the_generated_manifest_json_is_up_to_date() -> None:
 
 async def test_add_labels_adds_them_to_the_whole_thread() -> None:
     http = gmail()
+    http.route("GET", THREAD, json=BEFORE)
     http.route("POST", f"{THREAD}/modify", json=fixture("thread_modified"))
 
     result = await run(http, "add_labels", {"thread_id": "18f0a0", "label_ids": ["Label_7", "STARRED"]})
 
-    (request,) = http.requests
+    look, request = http.requests  # what was there first: an undo puts back just that (test_undo.py)
+    assert (look.method, look.params) == ("GET", {"format": "minimal"})
     assert request.json == {"addLabelIds": ["Label_7", "STARRED"]}
-    assert result == {"account": "ali@acme.dev", "threadId": "18f0a0", "added": ["Label_7", "STARRED"]}
+    assert result == {
+        "account": "ali@acme.dev",
+        "threadId": "18f0a0",
+        "added": ["Label_7", "STARRED"],
+        "changed": [
+            {"labels": ["Label_7"], "messages": ["18f0a1"]},
+            {"labels": ["STARRED"], "messages": ["18f0a1", "18f0a2"]},
+        ],
+    }
 
 
 async def test_remove_labels_marks_read_by_removing_unread() -> None:
     http = gmail()
+    http.route("GET", THREAD, json=BEFORE)
     http.route("POST", f"{THREAD}/modify", json=fixture("thread_modified"))
     result = await run(http, "remove_labels", {"thread_id": "18f0a0", "label_ids": ["UNREAD"]})
-    assert http.requests[0].json == {"removeLabelIds": ["UNREAD"]}
-    assert result["removed"] == ["UNREAD"]
+    assert http.requests[1].json == {"removeLabelIds": ["UNREAD"]}
+    assert (result["removed"], result["changed"]) == (["UNREAD"], [{"labels": ["UNREAD"], "messages": ["18f0a1"]}])
 
 
 @pytest.mark.parametrize("label", ["TRASH", "SPAM", "trash", "DRAFT", "SENT", "../x", ""])
@@ -127,10 +142,29 @@ async def test_adding_a_label_never_moves_mail_out_of_sight(label: str) -> None:
 
 async def test_archive_removes_the_thread_from_the_inbox() -> None:
     http = gmail()
+    http.route("GET", THREAD, json=BEFORE)
     http.route("POST", f"{THREAD}/modify", json=fixture("thread_modified"))
     result = await run(http, "archive", {"thread_id": "18f0a0"})
-    assert http.requests[0].json == {"removeLabelIds": ["INBOX"]}
-    assert result == {"account": "ali@acme.dev", "threadId": "18f0a0", "archived": True}
+    assert http.requests[1].json == {"removeLabelIds": ["INBOX"]}
+    assert result == {
+        "account": "ali@acme.dev",
+        "threadId": "18f0a0",
+        "archived": True,
+        "changed": [{"labels": ["INBOX"], "messages": ["18f0a1"]}],
+    }
+
+
+async def test_a_thread_gmail_doesnt_have_is_said_so_and_a_busy_gmail_changes_nothing() -> None:
+    http = gmail()
+    http.route("GET", THREAD, status=404)
+    http.route("POST", f"{THREAD}/modify", status=404)
+    with pytest.raises(GmailError, match="Gmail has no thread 18f0a0"):
+        await run(http, "archive", {"thread_id": "18f0a0"})
+    http = gmail()
+    http.route("GET", THREAD, status=429)
+    with pytest.raises(GmailError, match="limiting"):
+        await run(http, "archive", {"thread_id": "18f0a0"})
+    assert [request.method for request in http.requests] == ["GET"]
 
 
 def test_label_and_archive_summaries_name_the_thread_and_labels() -> None:
@@ -149,11 +183,17 @@ def test_label_and_archive_summaries_name_the_thread_and_labels() -> None:
 
 async def test_trash_moves_the_thread_to_trash() -> None:
     http = gmail()
+    http.route("GET", THREAD, json=BEFORE)
     http.route("POST", f"{THREAD}/trash", json={"id": "18f0a0"})
     result = await run(http, "trash", {"thread_id": "18f0a0"})
-    (request,) = http.requests
+    _, request = http.requests
     assert (request.method, request.url) == ("POST", f"{THREAD}/trash")
-    assert result == {"account": "ali@acme.dev", "threadId": "18f0a0", "trashed": True}
+    assert result == {
+        "account": "ali@acme.dev",
+        "threadId": "18f0a0",
+        "trashed": True,
+        "changed": {"inbox": ["18f0a1"], "others": ["18f0a2"]},
+    }
 
 
 # Send

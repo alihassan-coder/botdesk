@@ -95,6 +95,10 @@ def manifest_problems(manifest: object) -> list[str]:
             problems.append(f"{label}: handler must be an async function")
         if tool.confirm is not None and not inspect.iscoroutinefunction(tool.confirm):
             problems.append(f"{label}: confirm must be an async function")
+        if tool.undo is not None and not inspect.iscoroutinefunction(tool.undo):
+            problems.append(f"{label}: undo must be an async function")
+        if tool.undo is not None and tool.risk == "read":
+            problems.append(f"{label}: a read tool changes nothing, so it can't have an undo")
         problems += _scope_problems(manifest, tool, label)
     return problems
 

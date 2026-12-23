@@ -4,7 +4,7 @@ from importlib.metadata import entry_points
 
 import pytest
 from botdesk_plugin_sdk import ENTRY_POINT_GROUP, validate_manifest
-from botdesk_plugin_sdk.testing import FakeHttp, call_tool, make_context
+from botdesk_plugin_sdk.testing import FakeHttp, call_tool, make_context, undo_call
 from pydantic import ValidationError
 
 from botdesk_demo import DemoState, demo_plugin
@@ -39,6 +39,21 @@ async def test_send_email_only_records_and_keeps_the_idempotency_key() -> None:
     assert state.sent[0]["key"] == "test:c1"
     with pytest.raises(ValidationError):
         await call_tool(demo_plugin(state), "send_email", {"to": "not an email", "subject": "Hi"})
+
+
+async def test_a_draft_can_be_undone_twice_and_an_edited_one_stays() -> None:
+    state = DemoState()
+    plugin = demo_plugin(state)
+    email = {"to": "sara@acme.dev", "subject": "Hi"}
+    result = await call_tool(plugin, "draft_email", email)
+    for _ in range(2):  # again after a crash in the middle
+        assert (await undo_call(plugin, "draft_email", email, result)).undone is True
+    assert (state.drafts, state.trash) == ([], [result["draft"]])
+
+    edited = await call_tool(plugin, "draft_email", {**email, "subject": "Hello"})
+    state.drafts = [{**edited["draft"], "body": "Written by a person"}]
+    assert (await undo_call(plugin, "draft_email", email, edited)).undone is False
+    assert state.drafts[0]["body"] == "Written by a person"
 
 
 async def test_search_finds_topics_by_word() -> None:

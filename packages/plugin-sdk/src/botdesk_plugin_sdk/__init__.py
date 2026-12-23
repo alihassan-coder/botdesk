@@ -36,6 +36,8 @@ from botdesk_plugin_sdk.tool import (
     ToolHandler,
     ToolResult,
     ToolSpec,
+    ToolUndo,
+    UndoResult,
 )
 from botdesk_plugin_sdk.trigger import TriggerEvent, TriggerPoll, TriggerPollResult, TriggerSpec
 from botdesk_plugin_sdk.validation import PluginError, manifest_problems, validate_manifest
@@ -76,10 +78,12 @@ __all__ = [
     "ToolHandler",
     "ToolResult",
     "ToolSpec",
+    "ToolUndo",
     "TriggerEvent",
     "TriggerPoll",
     "TriggerPollResult",
     "TriggerSpec",
+    "UndoResult",
     "describe_character",
     "hidden_characters",
     "manifest_json",

@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from botdesk_plugin_sdk.http import HostNotAllowed, HttpResponse, Params
 from botdesk_plugin_sdk.manifest import PluginManifest
-from botdesk_plugin_sdk.tool import Confirmation, ToolContext, ToolResult
+from botdesk_plugin_sdk.tool import Confirmation, ToolContext, ToolResult, UndoResult
 from botdesk_plugin_sdk.validation import validate_manifest
 
 
@@ -64,6 +64,20 @@ async def confirm_call(
     if tool is None or tool.confirm is None:
         raise KeyError(f"Plugin {manifest.id!r} has no tool called {tool_name!r} that confirms what it did.")
     return await tool.confirm(tool.args_model.model_validate(args), result, ctx or make_context())
+
+
+async def undo_call(
+    manifest: PluginManifest,
+    tool_name: str,
+    args: dict[str, Any],
+    result: ToolResult,
+    ctx: ToolContext | None = None,
+) -> UndoResult:
+    """What the tool's `undo` does about a call that returned `result`. KeyError if it has none."""
+    tool = next((t for t in validate_manifest(manifest).tools if t.name == tool_name), None)
+    if tool is None or tool.undo is None:
+        raise KeyError(f"Plugin {manifest.id!r} has no tool called {tool_name!r} that can be undone.")
+    return await tool.undo(tool.args_model.model_validate(args), result, ctx or make_context())
 
 
 @dataclass(frozen=True)

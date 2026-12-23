@@ -9,7 +9,7 @@ database or storage of its own (see `ToolContext`).
 
 from typing import Any, Protocol
 
-from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec
+from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec, UndoResult
 from pydantic import BaseModel, Field
 
 FILES_PLUGIN_ID = "files"
@@ -34,6 +34,10 @@ class FileAccess(Protocol):
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult: ...
     async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
         """The file as storage has it now, or None when there's no such file."""
+        ...
+
+    async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
+        """Put back what a save, an edit or a delete that returned `result` replaced (ADR 0051)."""
         ...
 
 
@@ -100,6 +104,9 @@ class _Unavailable:
     async def stored(self, *_: Any, **__: Any) -> bytes | None:
         raise RuntimeError("Files aren't available here.")
 
+    async def undo(self, *_: Any, **__: Any) -> UndoResult:
+        raise RuntimeError("Files aren't available here.")
+
 
 def manifest(access: FileAccess | None = None) -> PluginManifest:
     files: FileAccess = access or _Unavailable()
@@ -152,6 +159,9 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
         if await files.stored(ctx, path=args.path, shared=args.shared) is not None:
             return Confirmation(False, "The file is still there.")
         return Confirmation(True, "The file isn't there any more.")
+
+    async def undo(args: SaveArgs | EditArgs | DeleteArgs, result: ToolResult, ctx: ToolContext) -> UndoResult:
+        return await files.undo(ctx, path=args.path, shared=args.shared, result=result)
 
     return PluginManifest(
         id=FILES_PLUGIN_ID,
@@ -214,6 +224,7 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 handler=edit_file,
                 summarize=lambda args: f"Change part of {args.path}",
                 confirm=confirm_edited,
+                undo=undo,
                 done=lambda args: f"{args.path} changed",
             ),
             ToolSpec(
@@ -229,6 +240,7 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 idempotent=True,
                 summarize=lambda args: f"Save {args.path}",
                 confirm=confirm_saved,
+                undo=undo,
                 done=lambda args: f"{args.path} saved",
             ),
             ToolSpec(
@@ -241,6 +253,7 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 idempotent=True,
                 summarize=lambda args: f"Delete {args.path}",
                 confirm=confirm_deleted,
+                undo=undo,
                 done=lambda args: f"{args.path} deleted",
             ),
         ),

@@ -262,7 +262,6 @@ async def _mark_told(
     try:
         async with db.begin_nested():
             db.add(notice)
-            await db.flush()
     except IntegrityError:
         return None
     return notice.id

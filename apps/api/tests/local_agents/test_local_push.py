@@ -30,7 +30,7 @@ async def test_the_owners_phone_says_that_it_asks_once(desk: Desk, providers: Fa
 
     for _ in range(2):  # the app asks again until there's an answer
         assert (await desk.post(turn["id"], "permissions", ask)).json()["decision"] == "pending"
-    await desk.app.state.runs.wait_until_idle()
+        await desk.app.state.runs.wait_until_idle()
 
     (shown,) = phone.shown
     assert (shown["title"], shown["body"]) == ("Coder needs your yes", "Do something on your computer")

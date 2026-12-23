@@ -192,7 +192,7 @@ async def test_only_who_may_decide_is_told(phones: Phones) -> None:
     run_id = await team.run(chat=group.id, status="waiting_approval")
 
     await phones.tell("approval", await team.approval(run_id, group.id, connection_id=account.id))
-    assert (alis.shown, [shown["body"] for shown in saras.shown]) == ([], ["Send an email · Launch"])
+    assert (alis.shown, [shown["body"] for shown in saras.shown]) == ([], ["Send an email · Launch · Ali's team"])
 
     await phones.tell("approval", await team.approval(run_id, group.id))  # any member may: who asked is told
     assert (len(alis.shown), len(saras.shown)) == (1, 1)

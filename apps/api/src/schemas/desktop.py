@@ -1,5 +1,6 @@
 """Desktops, local agents and local turns as JSON (camelCase), for people (session cookie) and for the
-desktop app (its desktop token). Shapes follow docs/architecture/local-agents-contract.md."""
+desktop app and the `botdesk` command (their desktop token). Shapes follow
+docs/architecture/local-agents-contract.md."""
 
 import json
 import re
@@ -70,6 +71,17 @@ class DesktopIn(ApiModel):
         return name.strip()
 
 
+class DesktopLinkIn(DesktopIn):
+    """A computer that's always on links itself with the code its owner made (ADR 0052)."""
+
+    code: str = Field(max_length=200)  # one that can't be right is answered like a wrong one
+
+
+class LinkCodeOut(ApiModel):
+    code: str  # in this answer only
+    expires_at: datetime
+
+
 class DesktopRename(ApiModel):
     name: str = Field(min_length=1, max_length=60)
 
@@ -88,6 +100,7 @@ class DesktopOut(ApiModel):
     last_seen_at: datetime | None  # null until the app first calls in
     created_at: datetime
     token_hint: str
+    always_on: bool  # linked by the `botdesk` command, not the desktop app
     agents: list[LocalAgentOut]
 
 

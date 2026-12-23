@@ -1,9 +1,10 @@
 /*
  * The desktop routes of the BotDesk API (contract, "API for the desktop app"), typed. `fetch` comes
  * in from outside (Electron's net.fetch in the app, a fake server in tests). Every call has a time
- * limit, and the token goes only in the Authorization header, never in a URL or a log.
+ * limit, and the token goes only in the Authorization header, never in a URL, a log or what's sent.
  */
 import { clampTurnSeconds } from "./checks";
+import { withoutToken } from "./hidden-token";
 import type { BotTool, BotToolAnswer, BotToolCall, BotTools, DesktopOut, DetectedAgent, LocalTurn, Link, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish, WaitingFor } from "./types";
 
 export type Fetch = (input: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
@@ -19,7 +20,7 @@ export class DesktopApiError extends Error {
   }
 }
 
-/** The server couldn't be reached, or didn't answer in time. */
+/** The server couldn't be reached, or didn't answer in time: try again later. */
 export class NetworkError extends Error {
   constructor(message: string) {
     super(message);
@@ -64,10 +65,13 @@ const TOOL_CALL_MS = 700_000;
 /** Long polls get their wait plus this. */
 const SLACK_MS = 15_000;
 
-export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }): DesktopApi {
-  const base = `${link.apiOrigin}/api/v1`;
+export type Call = (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal; timeoutMs?: number }) => Promise<{ status: number; data: unknown }>;
 
-  async function call(method: string, path: string, { body, signal, timeoutMs = CALL_MS }: { body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ status: number; data: unknown }> {
+/** Calls the API of the server at `origin`, with `token` when there is one. Throws DesktopApiError and NetworkError. */
+export function createCaller({ origin, token, fetch }: { origin: string; token: string | null; fetch: Fetch }): Call {
+  const base = `${origin}/api/v1`;
+
+  return async (method, path, { body, signal, timeoutMs = CALL_MS } = {}) => {
     const limit = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, limit]) : limit;
     let response: Awaited<ReturnType<Fetch>>;
@@ -75,8 +79,8 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
     try {
       response = await fetch(`${base}${path}`, {
         method,
-        headers: { authorization: `Bearer ${link.token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: { ...(token === null ? {} : { authorization: `Bearer ${token}` }), accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        ...(body === undefined ? {} : { body: withoutToken(JSON.stringify(body), token) }),
         signal: combined,
       });
       text = await response.text();
@@ -93,12 +97,17 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
       }
     }
     if (response.status >= 400) {
-      const detail = isRecord(data) && typeof data.detail === "string" ? data.detail : `The server answered ${response.status}.`;
-      throw new DesktopApiError(response.status, detail.slice(0, 300));
+      const detail = isRecord(data) && typeof data.detail === "string" ? data.detail : null;
+      // BotDesk says why, and then the link is gone. A proxy's or a network's own sign-in page passes.
+      if (response.status === 401 && detail === null) throw new NetworkError("Something in front of the BotDesk server asked for a sign-in.");
+      throw new DesktopApiError(response.status, (detail ?? `The server answered ${response.status}.`).slice(0, 300));
     }
     return { status: response.status, data };
-  }
+  };
+}
 
+export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }): DesktopApi {
+  const call = createCaller({ origin: link.apiOrigin, token: link.token, fetch });
   const wait = (seconds: number) => Math.max(0, Math.min(25, Math.round(seconds)));
 
   return {

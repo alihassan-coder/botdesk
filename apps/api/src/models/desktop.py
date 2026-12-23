@@ -1,7 +1,8 @@
 """Desktops and local turns (ADR 0033).
 
-A **desktop** is a member's computer where the BotDesk desktop app is linked: it reports which **local
-agents** (AI coding tools the member installed and signed in to) are ready, and takes **local turns**.
+A **desktop** is a member's computer linked to BotDesk, by the desktop app or, on one that's always on, by the
+`botdesk` command (ADR 0052): it reports which **local agents** (AI coding tools the member installed and
+signed in to) are ready, and takes **local turns**.
 A local turn is one turn of a run done by a local agent on the requester's desktop; meanwhile the run is
 `waiting_desktop`.
 
@@ -84,10 +85,11 @@ def parse_local_agent_model(model_id: str) -> LocalAgentModel | None:
 
 
 class Desktop(IdMixin, CreatedAtMixin, Base):
-    """A member's computer with the BotDesk desktop app linked. It belongs to a person, not an organization:
-    it serves their runs in every organization they're in. Only its token's SHA-256 is kept; `token_hint` is
-    its last 4 characters, to tell tokens apart. `agents` is the app's last report (`LocalAgentOut` items).
-    Online = seen in the last `ONLINE_SECONDS` (`last_seen_at` moves on every call the app makes)."""
+    """A member's computer linked by the BotDesk desktop app or the `botdesk` command. It belongs to a person,
+    not an organization: it serves their runs in every organization they're in. Only its token's SHA-256 is
+    kept; `token_hint` is its last 4 characters, to tell tokens apart. `agents` is the app's last report
+    (`LocalAgentOut` items). Online = seen in the last `ONLINE_SECONDS` (`last_seen_at` moves on every call the
+    app makes)."""
 
     __tablename__ = "desktops"
 
@@ -99,6 +101,19 @@ class Desktop(IdMixin, CreatedAtMixin, Base):
     token_hint: Mapped[str] = mapped_column(String(8))
     agents: Mapped[list[dict[str, Any]]] = mapped_column(default=list, server_default=text("'[]'"))
     last_seen_at: Mapped[datetime | None]
+    # Linked by the command, on a computer that never sleeps: new chats go there first (ADR 0052).
+    always_on: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class DesktopLinkCode(CreatedAtMixin, Base):
+    """The code with which a member links a computer that's always on (ADR 0052): one open code per person, good
+    for one use until `expires_at`. Only its hash is kept, and using it deletes the row."""
+
+    __tablename__ = "desktop_link_codes"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime]
 
 
 class LocalTurn(IdMixin, CreatedAtMixin, Base):

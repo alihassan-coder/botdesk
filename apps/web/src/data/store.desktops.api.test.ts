@@ -69,6 +69,22 @@ describe("your desktops on the API (ADR 0033)", () => {
     expect(state().desktops.items[0].name).toBe("Ali's PC");
   });
 
+  it("a link code comes as one command to run on the other computer, with the computers there are already", async () => {
+    api.routes["POST /api/v1/desktops/link-code"] = { status: 201, body: { code: "7Q2K-M9XT-4HBW-ZC3R", expiresAt: "2026-12-23T10:10:00Z" } };
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops: [apiDesktop("d1", "ALI-PC"), { ...apiDesktop("d2", "Mini PC"), alwaysOn: true }] } };
+    await signInOnApi();
+
+    await expect(actions.newLinkCode()).resolves.toEqual({
+      ok: true, expiresAt: "2026-12-23T10:10:00Z", before: ["d1", "d2"], reach: "needs-https",
+      command: `npx -y --allow-remote=all ${window.location.origin}/downloads/botdesk-command.tgz link 7Q2K-M9XT-4HBW-ZC3R --start --server http://api.test`,
+    });
+    expect(state().desktops.items.map((d) => d.alwaysOn)).toEqual([false, true]); // the first says nothing about it: an older API
+    expect(JSON.stringify(state())).not.toContain("7Q2K"); // the code is only on the page that asked for it
+
+    api.routes["POST /api/v1/desktops/link-code"] = { status: 409, body: { detail: "You can link 10 computers. Unlink one first." } };
+    await expect(actions.newLinkCode()).resolves.toEqual({ ok: false, error: "You can link 10 computers. Unlink one first." });
+  });
+
   it("signing out in the desktop app unlinks this computer first, so it stops working for you", async () => {
     app.install({ state: { ...unlinkedComputer, linked: true, desktopId: "d1", connection: "online" } });
     api.routes["DELETE /api/v1/desktops/d1"] = { status: 204 };
@@ -112,15 +128,19 @@ describe("your desktops on the API (ADR 0033)", () => {
 describe("your desktops in the demo", () => {
   const app = useFakeDesktopApp();
 
-  it("lists Ali's PC, whose ready tools are in the model list; unlinking it takes them away, and linking needs an account", async () => {
+  it("lists Ali's PC and the mini PC, whose ready tools are in the model list; unlinking them takes them away, and linking needs an account", async () => {
     app.install();
-    expect(state().desktops.items.map((d) => d.name)).toEqual(["Ali's PC"]);
+    expect(state().desktops.items.map((d) => [d.name, d.alwaysOn])).toEqual([["Ali's PC", false], ["Mini PC", true]]);
     expect(state().models.filter((m) => m.provider === "desktop").map((m) => m.name)).toContain("Claude Code · Sonnet");
 
     await expect(actions.linkThisComputer()).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/needs an account/) });
     expect(app.localAgents.link).not.toHaveBeenCalled();
 
+    await expect(actions.newLinkCode()).resolves.toMatchObject({ ok: true, sample: true });
+
     await actions.unlinkDesktop("dk_ali_pc");
+    expect(state().models.filter((m) => m.provider === "desktop").map((m) => m.name)).not.toContain("Codex · Default");
+    await actions.unlinkDesktop("dk_mini_pc");
     expect(state().desktops.items).toEqual([]);
     expect(state().models.some((m) => m.provider === "desktop")).toBe(false);
     expect(app.localAgents.unlink).not.toHaveBeenCalled();

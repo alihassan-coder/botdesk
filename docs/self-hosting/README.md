@@ -24,7 +24,7 @@ Bot runs, approval expiry and other background jobs run inside the `api` service
 - **2 GB RAM, 2 CPUs, 10 GB disk** is comfortable for a small team. Building the images the first time needs more memory (about 3 GB for the web build) and takes several minutes.
 - **The BotDesk repository** (`git clone https://github.com/alihassan-coder/botdesk.git`). The images are built from it on your machine; there are no published images yet.
 - **A domain and HTTPS** for anything beyond trying it on your own machine (see [HTTPS with a reverse proxy](#https-with-a-reverse-proxy)).
-- Optional: a model provider key (Anthropic, OpenAI, …). People can also add their own in **Settings → Models & keys**. Without any key, bots can't answer, unless whoever asks has an AI tool such as Claude Code linked through the desktop app.
+- Optional: a model provider key (Anthropic, OpenAI, …). People can also add their own in **Settings → Models & keys**. Without any key, bots can't answer, unless whoever asks has an AI tool such as Claude Code linked through the desktop app, or on [a computer of their own that's always on](../always-on-computer.md). The command for that one goes to your server's API by itself; it needs https.
 
 ## Quick start (on your own machine)
 

@@ -18,8 +18,9 @@ module.exports = {
   productName: "BotDesk",
   copyright: "Copyright © 2026 BotDesk contributors",
   directories: { output: "release", buildResources: "build" },
-  // The compiled app and its pictures. electron-builder adds the production dependencies (electron-updater).
-  files: ["dist/**/*", "assets/**/*", "package.json"],
+  // The compiled app and its pictures, without the `botdesk` command (its own archive: scripts/pack-command.mjs).
+  // electron-builder adds the production dependencies (electron-updater).
+  files: ["dist/**/*", "!dist/command/**", "assets/**/*", "package.json"],
   artifactName: "${productName}-${version}-${arch}.${ext}",
 
   // Electron's built-in switches (ADR 0031 §4): no running as plain Node.js, no NODE_OPTIONS, no

@@ -41,7 +41,7 @@ describe("ModelsSettings", () => {
 
   it("with nothing connected, says that bots can't answer and the two ways to fix it", async () => {
     for (const id of ["anthropic", "openai", "gemini", "openrouter", "custom-gpu-box"]) await actions.removeProviderKey(id);
-    await actions.unlinkDesktop("dk_ali_pc");
+    for (const id of ["dk_ali_pc", "dk_mini_pc"]) await actions.unlinkDesktop(id);
     renderUI(<ModelsSettings />);
     const setting = within(screen.getByRole("region", { name: "Default model" }));
     expect(setting.getByText(/There's no AI model to use yet, so bots can't answer/)).toBeInTheDocument();

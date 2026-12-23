@@ -24,6 +24,23 @@ export interface DesktopRelease {
   /** The release's page on GitHub, with its notes. */
   notesUrl: string;
   files: DesktopFile[];
+  /** Where the `botdesk` command's archive is (ADR 0052). Releases from before it have none. */
+  commandUrl?: string;
+}
+
+/** The `botdesk` command's archive, by its name in a release and in its stable link, /downloads/botdesk-command.tgz. */
+export const COMMAND_ARCHIVE = "botdesk-command.tgz";
+
+/** Where GitHub sends for it when its list of releases can't be read. */
+export const LATEST_COMMAND = `https://github.com/alihassan-coder/botdesk/releases/latest/download/${COMMAND_ARCHIVE}`;
+
+/**
+ * Where that archive is: at an address of the server's own (COMMAND_ARCHIVE_URL, which the journeys use), else in
+ * the newest release. Null when that release has none, so nobody is shown a command that can't be fetched.
+ */
+export function commandArchive(release: DesktopRelease | null): string | null {
+  if (process.env.COMMAND_ARCHIVE_URL) return process.env.COMMAND_ARCHIVE_URL;
+  return release ? (release.commandUrl ?? null) : LATEST_COMMAND;
 }
 
 /** Desktop releases carry this tag; the plugin SDK's releases in the same repository don't. */
@@ -68,7 +85,11 @@ export function readDesktopRelease(releases: unknown): DesktopRelease | null {
   for (const release of newestFirst) {
     const files = installersIn(release.assets);
     if (files.length === 0) continue;
-    return { version: release.tag_name.slice(TAG_PREFIX.length), publishedAt: release.published_at, notesUrl: release.html_url, files };
+    const command = release.assets.find((each) => each?.name === COMMAND_ARCHIVE);
+    return {
+      version: release.tag_name.slice(TAG_PREFIX.length), publishedAt: release.published_at, notesUrl: release.html_url, files,
+      ...(command ? { commandUrl: command.browser_download_url } : {}),
+    };
   }
   return null;
 }

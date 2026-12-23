@@ -12,17 +12,20 @@ from contextlib import suppress
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
+from src.core.rate_limit import RateLimiter
 from src.models import Desktop, Run, User
 from src.runtime.runner import RunManager
 from src.schemas.desktop import (
     AgentsReportIn,
     DesktopCreatedOut,
     DesktopIn,
+    DesktopLinkIn,
     DesktopListOut,
     DesktopOut,
     DesktopRename,
     EventsIn,
     EventsOut,
+    LinkCodeOut,
     LocalTurnOut,
     PermissionAnswer,
     PermissionAsk,
@@ -31,7 +34,7 @@ from src.schemas.desktop import (
     TurnFinish,
     TurnToolsOut,
 )
-from src.services import desktop_service, local_tool_service, local_turn_service, local_turn_waits
+from src.services import auth_limits, desktop_service, local_tool_service, local_turn_service, local_turn_waits
 
 RECHECK_SECONDS = 3.0  # a waiting call looks again this often, even when nothing woke it
 
@@ -43,6 +46,12 @@ async def link_desktop(db: AsyncSession, user: User, body: DesktopIn) -> Desktop
     await db.commit()
     await db.refresh(desktop)
     return DesktopCreatedOut(desktop=desktop_service.desktop_out(desktop), token=token)
+
+
+async def new_link_code(db: AsyncSession, user: User) -> LinkCodeOut:
+    code, expires_at = await desktop_service.new_link_code(db, user.id)
+    await db.commit()
+    return LinkCodeOut(code=code, expires_at=expires_at)
 
 
 async def list_desktops(db: AsyncSession, user: User) -> DesktopListOut:
@@ -60,13 +69,24 @@ async def rename_desktop(db: AsyncSession, user: User, desktop_id: uuid.UUID, bo
 
 async def unlink_desktop(db: AsyncSession, runs: RunManager, user: User, desktop_id: uuid.UUID) -> None:
     """The desktop goes with its token; the turn it works on fails and those waiting for it are cancelled."""
-    desktop = await desktop_service.get_mine(db, user.id, desktop_id)
+    await unlink_this_desktop(db, runs, await desktop_service.get_mine(db, user.id, desktop_id))
+
+
+# The desktop app, and the `botdesk` command
+
+
+async def link_with_code(db: AsyncSession, body: DesktopLinkIn, *, limiter: RateLimiter, ip: str) -> DesktopCreatedOut:
+    auth_limits.use_link_code(limiter, ip=ip)
+    desktop, token = await desktop_service.link_with_code(db, body.code, body)
+    await db.commit()
+    await db.refresh(desktop)
+    return DesktopCreatedOut(desktop=desktop_service.desktop_out(desktop), token=token)
+
+
+async def unlink_this_desktop(db: AsyncSession, runs: RunManager, desktop: Desktop) -> None:
     resume = await local_turn_service.desktop_unlinked(db, desktop)
     await desktop_service.remove(db, desktop)
     await _resume_and_commit(db, runs, resume)
-
-
-# The desktop app
 
 
 def this_desktop(desktop: Desktop) -> DesktopOut:
@@ -121,9 +141,18 @@ async def add_events(
 
 
 async def ask_permission(
-    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: PermissionAsk, *, wait: int
+    db: AsyncSession,
+    runs: RunManager,
+    desktop: Desktop,
+    turn_id: uuid.UUID,
+    body: PermissionAsk,
+    *,
+    wait: int,
+    hung_up: Callable[[], Awaitable[bool]],
 ) -> PermissionAnswer:
-    """The policy's answer, or the requester's once they decide: `pending` after `wait` seconds without one."""
+    """The policy's answer, or the requester's once they decide: `pending` after `wait` seconds without one.
+    Once the app has `hung_up` this stops looking: an answer that comes then would count as heard, and the agent
+    that goes on has to get it when it asks again (ADR 0040)."""
     thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
     answer = await local_turn_service.ask_permission(db, desktop.id, turn_id, body, runs.settings, tell=runs.tell)
     await db.commit()
@@ -134,6 +163,8 @@ async def ask_permission(
 
     async def look() -> PermissionAnswer | None:
         nonlocal answer
+        if await hung_up():
+            return answer
         async with runs.sessionmaker() as session:
             answer = await local_turn_service.ask_permission(
                 session, desktop.id, turn_id, body, runs.settings, tell=runs.tell

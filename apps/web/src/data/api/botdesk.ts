@@ -11,6 +11,7 @@ import {
   type ApiDecision,
   type ApiDesktop,
   type ApiNewDesktop,
+  type ApiLinkCode,
   type ApiBot,
   type ApiBotInput,
   type ApiBotTools,
@@ -545,6 +546,8 @@ export const desktopApi = {
   /** Link a computer: the token is in this answer only, and goes straight to the desktop app. */
   create: (input: { name: string; platform: string; appVersion: string }) =>
     apiFetch<ApiNewDesktop>("/api/v1/desktops", { method: "POST", body: input }),
+  /** A code that links one always-on computer, for 10 minutes. It ends the one made before it. */
+  linkCode: () => apiFetch<ApiLinkCode>("/api/v1/desktops/link-code", { method: "POST" }),
   rename: (desktopId: string, name: string) => apiFetch<ApiDesktop>(`/api/v1/desktops/${desktopId}`, { method: "PATCH", body: { name } }),
   /** Unlink: its token stops working at once, and its open turns end. */
   remove: (desktopId: string) => apiFetch<void>(`/api/v1/desktops/${desktopId}`, { method: "DELETE" }),

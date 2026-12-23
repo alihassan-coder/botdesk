@@ -144,7 +144,7 @@ async def test_without_a_ready_desktop_the_backup_answers_or_the_run_fails_sayin
     failed = await desk.run(run_id)
     assert (failed.status, failed.error_code) == ("failed", "local_agent_unavailable")
     assert failed.error == (
-        "@coder works through Claude Code on the computer of whoever asks, and Ali has no BotDesk desktop app "
+        "@coder works through Claude Code on the computer of whoever asks, and Ali has no linked computer "
         "with Claude Code ready. Set a backup model in the bot's settings to cover this."
     )
     assert await desk.turns() == []
@@ -225,7 +225,7 @@ async def test_someone_elses_run_never_goes_to_alis_desktop(desk: Desk) -> None:
 
     failed = await desk.run(run_id)
     assert (failed.status, failed.error_code) == ("failed", "local_agent_unavailable")
-    assert failed.error is not None and "Sara has no BotDesk desktop app with Claude Code ready" in failed.error
+    assert failed.error is not None and "Sara has no linked computer with Claude Code ready" in failed.error
     assert (await desk.take()).status_code == 204
 
 

@@ -2,16 +2,18 @@
 in the same agent or, when that's gone, in its session. Wherever the cut came, nothing is done twice, two
 desktops never work on one turn, and an app from before all this keeps working as it did."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import update
 
 from src.models import LocalTurn, ToolExecution
 from tests.local_agents.conftest import BACKUP, Desk
-from tests.local_agents.desktops import ready_desktop
+from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 from tests.local_agents.test_local_tools import calls, outbox
 from tests.local_agents.waiting import (
     EDIT,
@@ -313,6 +315,44 @@ async def test_a_yes_the_agent_heard_before_it_was_cut_off_doesnt_count_twice(de
     again = await desk.post(turn["id"], "permissions", {**RUN_TESTS, "requestId": "r2"})
 
     assert again.json()["decision"] == "pending"
+
+
+async def test_a_yes_that_comes_just_after_the_app_was_closed_is_kept_for_it(desk: Desk) -> None:
+    """The app's question is still being waited for here when the app is killed: nobody hears that answer."""
+    _, turn, run_id = await working(desk, SESSION)
+    await desk.post(turn["id"], "permissions", RUN_TESTS)
+    killed = asyncio.Event()
+
+    async def until_killed(scope: Any, receive: Any, send: Any) -> None:
+        read = False
+
+        async def next_message() -> Any:
+            nonlocal read
+            if read:
+                await killed.wait()
+                return {"type": "http.disconnect"}
+            message = await receive()
+            read = not message.get("more_body")
+            return message
+
+        await desk.app(scope, next_message, send)
+
+    transport = httpx.ASGITransport(app=until_killed)
+    async with httpx.AsyncClient(transport=transport, base_url=desk.client.base_url) as app:
+        url, headers = f"{DESKTOP}/turns/{turn['id']}/permissions", bearer(desk.token)
+        asking = asyncio.create_task(app.post(url, json=RUN_TESTS, params={"wait": 10}, headers=headers))
+        await asyncio.sleep(0.2)
+        killed.set()
+        await answer(desk)
+        await asking
+    await app_closed(desk, run_id)
+    await desk.take_turn(running=[])
+
+    again = await desk.post(turn["id"], "permissions", {**RUN_TESTS, "requestId": "r2"})
+    once_more = await desk.post(turn["id"], "permissions", {**RUN_TESTS, "requestId": "r3"})
+
+    assert again.json()["decision"] == "allow"
+    assert once_more.json()["decision"] == "pending"  # it counts once
 
 
 async def test_an_agent_that_is_cut_off_again_and_again_is_given_up(desk: Desk) -> None:

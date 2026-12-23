@@ -5,8 +5,9 @@ import { useEffect } from "react";
 import { Download, Laptop } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { actions, useAuthStatus, useLocalAgentsBridge, type LocalAgentsBridge } from "@/data/store";
+import { actions, useAuthStatus, useIsDemo, useLocalAgentsBridge, type LocalAgentsBridge } from "@/data/store";
 import { SettingsSection } from "@/features/settings/settings-shell";
+import { AlwaysOnCard } from "./always-on-card";
 import { AppUnreachable } from "./app-unreachable";
 import { AppVersionCard } from "./app-version-card";
 import { LinkedDesktops } from "./linked-desktops";
@@ -17,10 +18,12 @@ import { ThisComputerCard } from "./this-computer-card";
  * Settings → Local agents (ADR 0033): the coding tools on your own computers (Claude Code, Codex…)
  * working for your bots. In a browser it explains them and lists your linked computers; in the
  * desktop app it's about this computer first: link it, its folder, its tools, then the app's version.
+ * Both add a computer that's always on (ADR 0052), once there's a command to run there: `commandReady`.
  */
-export function LocalAgentsSettings() {
+export function LocalAgentsSettings({ commandReady }: { commandReady: boolean }) {
   const bridge = useLocalAgentsBridge();
   const authStatus = useAuthStatus();
+  const canAddAlwaysOn = useIsDemo() || commandReady;
 
   useEffect(() => {
     if (authStatus === "signed-in") void actions.loadDesktops();
@@ -28,7 +31,7 @@ export function LocalAgentsSettings() {
 
   // Rendered on the server, it can't tell a browser from the app yet.
   if (!bridge.known) return <Skeleton className="h-48 rounded-2xl" aria-label="Loading local agents" />;
-  if (!bridge.inDesktopApp) return <InABrowser />;
+  if (!bridge.inDesktopApp) return <InABrowser canAddAlwaysOn={canAddAlwaysOn} />;
 
   return (
     <div className="flex flex-col gap-8">
@@ -37,6 +40,7 @@ export function LocalAgentsSettings() {
       </SettingsSection>
       <SettingsSection title="Your other computers">
         <LinkedDesktops except={bridge.state?.desktopId} empty="No other computers. Open the desktop app on another one to link it." />
+        {canAddAlwaysOn && <AlwaysOnCard />}
       </SettingsSection>
       <SettingsSection title="Desktop app">
         <AppVersionCard appVersion={bridge.appVersion} />
@@ -74,7 +78,7 @@ export function ThisComputer({ bridge }: { bridge: LocalAgentsBridge }) {
   );
 }
 
-function InABrowser() {
+function InABrowser({ canAddAlwaysOn }: { canAddAlwaysOn: boolean }) {
   return (
     <div className="flex flex-col gap-8">
       <SettingsSection title="Local agents" description="Coding tools on your own computer, working for your bots.">
@@ -95,6 +99,7 @@ function InABrowser() {
       </SettingsSection>
       <SettingsSection title="Your computers">
         <LinkedDesktops empty="No computer is linked yet. Open the desktop app and choose Use this computer." />
+        {canAddAlwaysOn && <AlwaysOnCard />}
       </SettingsSection>
       <Ownership />
     </div>

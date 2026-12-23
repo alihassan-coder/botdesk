@@ -566,12 +566,13 @@ export const skills: SkillDetail[] = [
 ];
 
 /**
- * Ali's linked computer (ADR 0033): Claude Code and Codex ready, OpenCode installed but signed out,
- * the others not installed. Its ready tools' models show in the model picker's "On your computer".
+ * Ali's linked computers (ADR 0033): Claude Code and Codex ready, OpenCode installed but signed out,
+ * the others not installed. Their ready tools' models show in the model picker's "On your computer".
+ * The second is a mini PC that's always on (ADR 0052).
  */
 export const desktops: Desktop[] = [
   {
-    id: "dk_ali_pc", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", online: true, lastSeenAt: ago(1), createdAt: ago(60 * 24 * 3),
+    id: "dk_ali_pc", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", alwaysOn: false, online: true, lastSeenAt: ago(1), createdAt: ago(60 * 24 * 3),
     tokenHint: "x9Qa",
     agents: [
       {
@@ -588,6 +589,18 @@ export const desktops: Desktop[] = [
       },
       { id: "antigravity", name: "Antigravity", version: null, status: "not_installed", detail: null, signInCommand: "agy", usesApiKey: false, models: [] },
       { id: "copilot", name: "Copilot CLI", version: null, status: "not_installed", detail: null, signInCommand: "copilot", usesApiKey: false, models: [] },
+    ],
+  },
+  {
+    id: "dk_mini_pc", name: "Mini PC", platform: "linux", appVersion: "0.4.0", alwaysOn: true, online: true, lastSeenAt: ago(0), createdAt: ago(60 * 24 * 5),
+    tokenHint: "m2Kd",
+    agents: [
+      {
+        id: "claude-code", name: "Claude Code", version: "2.1.357", status: "ready", detail: "Signed in with your Claude plan", signInCommand: "claude",
+        usesApiKey: false,
+        models: [{ id: "default", name: "Default" }, { id: "sonnet", name: "Sonnet" }, { id: "opus", name: "Opus" }, { id: "haiku", name: "Haiku" }],
+      },
+      { id: "codex", name: "Codex", version: null, status: "not_installed", detail: null, signInCommand: "codex login", usesApiKey: false, models: [] },
     ],
   },
 ];

@@ -12,7 +12,7 @@ export interface SiteBot {
 }
 
 export const TEAM = {
-  chief: { name: "Chief", role: "Chief of staff", shape: "squircle", color: PALETTE.ultramarine.hex },
+  chief: { name: "Chief", role: "Chief of staff", shape: "star", color: PALETTE.ultramarine.hex },
   researcher: { name: "Researcher", role: "Research", shape: "drop", color: PALETTE.sky.hex },
   sales: { name: "Sales Outbound", role: "Outbound sales", shape: "gem", color: PALETTE.mint.hex },
   inbox: { name: "Inbox Manager", role: "Email triage", shape: "cookie", color: PALETTE.pink.hex },

@@ -16,7 +16,7 @@ Since Claude 5.5 it is more than money. Claude's thinking before a tool call is 
 2. **The time is told once.** When five minutes have passed since, a note at the end tells the new one.
 3. **Old tool results are cut in one go** when a long run passes its budget, not one more at each step.
 4. **Providers that want to be asked are asked** (`model_providers/prompt_cache.py`): Anthropic, and Claude through OpenRouter, get at most three cache marks (the instructions, the settled chat, the end of the prompt); OpenAI gets one key for each bot. A prompt that is sent once (a summary, a check) isn't kept: with Anthropic that costs a quarter more.
-5. **Some changes are meant**: a tool the bot looked up, an edit to the bot while it works, results cut short. For Claude models that seal their thinking, every request says to leave old thinking out in that case instead of refusing.
+5. **Some changes are meant**: a tool the bot looked up, an edit to the bot while it works, results cut short, a picture that leaves the prompt because newer ones came. A sealed thought from before the change is then left out, and the run goes on. Anthropic does that itself when the request says so, and every request to it does. OpenRouter has no way to say it, so BotDesk leaves the thought out itself: with each answer it keeps a hash of the tools and messages it was asked with, and sends the thinking back only while they are the same (`OpenRouterChat`). Other models through OpenRouter always get theirs back: it isn't sealed to the prompt, and Gemini refuses a request without it.
 
 ## Why not
 
@@ -28,5 +28,5 @@ Since Claude 5.5 it is more than money. Claude's thinking before a tool call is 
 
 - A run of ten steps costs about 70% less than without a cache with Claude Sonnet 5.6, 75% when the bot was used minutes before. That is a calculation (`tests/usage/test_prompt_caching.py`), from the providers' prices and an assumed size; Usage shows what really happened.
 - Anything new for the prompt goes where it belongs by how often it changes. `tests/runs/test_append_only_prompt.py` fails when a step doesn't begin with the one before.
-- Each time a bot looks up a tool (`find_tools`), the tool list changes and the next step is paid for in full.
+- Each time a bot looks up a tool (`find_tools`), the tool list changes and the next step is paid for in full. Results cut short, and a picture making room for a newer one, are paid for again from that place on.
 - With summaries turned off, the chat a run reads starts one message later each time, so only the instructions are shared from one message to the next.

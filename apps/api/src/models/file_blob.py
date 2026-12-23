@@ -8,8 +8,8 @@ from src.core.database import Base
 
 class FileBlob(Base):
     """A file's bytes in the built-in storage (ADR 0039), by organization and key. Only
-    `storage/database.py` reads or writes them; `files` stays the list of record, so listing
-    files never loads bytes. Removing the organization removes them."""
+    `storage/database.py` reads or writes them; `files` stays the list of record (and `file_versions`
+    of what bots replaced), so listing files never loads bytes. Removing the organization removes them."""
 
     __tablename__ = "file_blobs"
 

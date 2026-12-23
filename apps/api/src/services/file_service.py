@@ -3,7 +3,8 @@ table that lists them. The bytes go to the organization's storage (`storage_serv
 
 A bot's files live in `botdesk/<bot handle>/`, shared ones in `botdesk/_shared/` (handles only
 hold a-z, 0-9 and "-", so `_shared` can't be a bot's). Both people (uploads) and bots (the
-`files` tools) save through `save`, so the rules are the same for both.
+`files` tools) save through `save`, so the rules are the same for both. What a bot replaces is
+kept for a while, so a person can undo it (`file_undo`, `file_history`).
 """
 
 import asyncio
@@ -21,9 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.errors import AppError, BadRequest, Conflict, NotFound
-from src.models import Bot, File, FileBlob, Thread
+from src.models import Bot, File, FileBlob, FileVersion, Thread
 from src.schemas.file import FileOut
-from src.services import storage_service
+from src.services import file_history, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.storage_service import DATABASE, LOCAL, ROOT, OrgStorage
 from src.storage import FileStorage, StorageError
@@ -153,11 +154,13 @@ async def save(
     user_id: uuid.UUID | None = None,
     keep_both: bool = False,
     instead_of: str | None = None,
+    file_id: uuid.UUID | None = None,
 ) -> File:
     """Write the file to storage and record it. Saving a path again replaces the file (same row,
     same place in storage), unless `keep_both`: then the new one gets a free name next to it
     ("q3 (2).pdf"), as files attached in chat must never change after they're sent. `instead_of`: only
-    if the file there is still the one with this SHA-256. The caller commits."""
+    if the file there is still the one with this SHA-256. `file_id`: the id a new file gets (one that comes
+    back after it was deleted keeps its own). The caller commits."""
     path = clean_path(path)
     _check_size(len(data), settings)
     bot_id = bot.id if bot else None
@@ -183,7 +186,7 @@ async def save(
         await storage_service.database_storage(db, org_id, settings).delete(file.storage_key)
 
     if file is None:
-        file = File(org_id=org_id, bot_id=bot_id, path=path)
+        file = File(id=file_id or uuid.uuid4(), org_id=org_id, bot_id=bot_id, path=path)
         db.add(file)
     file.storage_key, file.storage = key, storage.name
     file.content_type, file.size_bytes = kind, len(data)
@@ -193,6 +196,7 @@ async def save(
         await db.flush()
     except IntegrityError:  # the same path saved by someone else between our read and this write
         raise BadRequest(SAVED_MEANWHILE) from None
+    await file_history.make_room(db, storage, org_id, settings)
     return file
 
 
@@ -231,15 +235,23 @@ def _holder(db: AsyncSession, storage: OrgStorage | None, file: File, settings: 
 
 
 async def remove_orphaned_bytes(db: AsyncSession, org_id: uuid.UUID) -> None:
-    """Delete the organization's built-in bytes that no file points to any more: a removed bot's
+    """Delete the organization's built-in bytes that no file or kept version points to any more: a removed bot's
     (in the same transaction as its rows, also one uploaded while it was being removed), and any
     left by a server of an older version. The caller flushes its deletes first, and commits."""
     listed = exists().where(File.org_id == org_id, File.storage == DATABASE, File.storage_key == FileBlob.storage_key)
-    await db.execute(delete_rows(FileBlob).where(FileBlob.org_id == org_id, ~listed))
+    kept = exists().where(
+        FileVersion.org_id == org_id, FileVersion.storage == DATABASE, FileVersion.storage_key == FileBlob.storage_key
+    )
+    await db.execute(delete_rows(FileBlob).where(FileBlob.org_id == org_id, ~listed, ~kept))
 
 
 async def remove_bytes(
-    db: AsyncSession, files: Sequence[File], org_id: uuid.UUID, *, settings: Settings, vault: CredentialVault
+    db: AsyncSession,
+    files: Sequence[File | FileVersion],
+    org_id: uuid.UUID,
+    *,
+    settings: Settings,
+    vault: CredentialVault,
 ) -> None:
     """After their rows are gone (a bot removed): delete the files from the organization's storage
     where it still holds them (the built-in storage's went with the rows, `remove_orphaned_bytes`).
@@ -332,8 +344,15 @@ async def check_room(
         raise BadRequest(str(error)) from None
 
 
-async def delete(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> None:
-    """Remove it from the list, and from storage when it can be reached. The caller commits."""
+async def delete(
+    db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings, *, with_history: bool = True
+) -> None:
+    """Remove it from the list, and from storage when it can be reached. `with_history`: what it held before a
+    bot replaced it goes too, as when a person deletes it. The caller commits."""
+    if with_history:
+        await file_history.drop_all(
+            db, storage, org_id=file.org_id, bot_id=file.bot_id, path=file.path, settings=settings
+        )
     holder, key = _holder(db, storage, file, settings), file.storage_key
     await db.delete(file)
     await db.flush()  # the list first, its bytes after, as `save` does: two of them never wait for each other

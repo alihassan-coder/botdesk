@@ -21,6 +21,7 @@ from src.schemas.bot_tool import BotToolsIn, BotToolsOut, BotTriggerIn
 from src.services import (
     binding_service,
     bot_service,
+    file_history,
     file_service,
     mcp_server_service,
     provider_service,
@@ -140,7 +141,10 @@ async def delete_bot(
         runs.bus.announce(parent.thread_id)
     for run_id in dict.fromkeys([*aftermath.stop, *going]):
         await runs.stop(run_id)  # announces each run's chat (a task's child works in its parent's)
-    files = await file_service.list_files(db, access.org.id, bot_id)
+    files = [
+        *await file_service.list_files(db, access.org.id, bot_id),
+        *await file_history.of_bot(db, access.org.id, bot_id),
+    ]
     # Its cloud computer's running time is recorded with it; the computer goes after the commit.
     computer_gone = await runs.computers.leaving(db, access.org.id, bot_id)
     await database.take_turns(db)  # before any row lock: see `take_turns`

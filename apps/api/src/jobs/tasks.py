@@ -24,6 +24,7 @@
   at their time, when something happened (`away_service`).
 - `summarize_thread` (deferred when a run ends and enough messages fell out of what runs read):
   the chat's summary is brought up to date (ADR 0019, `runtime.summarizer`).
+- `drop_old_file_versions` (daily): what bots replaced in files over 30 days ago goes (ADR 0051).
 - `prune_messages` (daily): organizations that keep messages for a limited time lose the older
   ones (ADR 0019, `history_service.prune`).
 - `tell_people` (deferred when something needs a person, or a job ends): who hears it on their phone;
@@ -389,6 +390,12 @@ async def summarize_thread(env: JobEnv, thread_id: str, bot_id: str) -> None:
         )
     except Exception as error:  # the description never includes a key
         log.warning("Chat %s: the summary wasn't updated. %s", thread_id, describe_model_error(error))
+
+
+@JOBS.task("drop_old_file_versions", cron="53 3 * * *")
+async def drop_old_file_versions(env: JobEnv, timestamp: int) -> None:
+    if dropped := await env.runs.files.drop_old_versions(datetime.fromtimestamp(timestamp, UTC)):
+        log.info("Files: %d old versions removed.", dropped)
 
 
 @JOBS.task("prune_messages", cron="41 3 * * *")

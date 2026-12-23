@@ -18,6 +18,9 @@ from src.models import FileBlob
 from src.storage.base import StorageError, check_key, round_trip
 
 MB = 1024 * 1024
+# What files held before a bot replaced them (`services/file_history.py`), in every storage. It makes room for
+# files, never the other way round, so it doesn't count when a file wants a place.
+HISTORY = "botdesk/_replaced/"
 _HOUR = 60 * 60
 # Writes are counted in quarter megabytes (at least one a file): replacing a file over and over
 # leaves dead copies in Postgres that no quota sees.
@@ -68,7 +71,7 @@ class DatabaseStorage:
         Callers ask before reading a file into memory; `put` asks again, holding the lock."""
         self._check_file_size(size)
         limits = self._limits
-        others = not_(self._this(replacing)) if replacing else true()
+        others = and_(_NOT_HISTORY, not_(self._this(replacing)) if replacing else true())
         if await self._sum(FileBlob.org_id == self._org_id, others) + size > limits.org_mb * MB:
             raise StorageError(
                 f"This organization has used its {limits.org_mb} MB of built-in file storage. "
@@ -109,6 +112,20 @@ class DatabaseStorage:
     async def delete(self, key: str) -> None:
         await self._db.execute(delete(FileBlob).where(self._this(check_key(key))))
 
+    async def keeps_history(self) -> bool:
+        """Whether the table has space to keep replaced bytes: near its ceiling it hasn't, as what is deleted
+        only makes room again later."""
+        return await _table_bytes(self._db) < self._limits.table_mb * MB * 3 // 4
+
+    async def move(self, key: str, new_key: str) -> bool:
+        """The same bytes under another key, without copying them. False: there are none."""
+        blob = await self._db.get(FileBlob, (self._org_id, check_key(key)))
+        if blob is None:
+            return False
+        blob.storage_key = check_key(new_key)
+        await self._db.flush()
+        return True
+
     async def check(self) -> None:
         await round_trip(self)
 
@@ -116,8 +133,10 @@ class DatabaseStorage:
         return and_(FileBlob.org_id == self._org_id, FileBlob.storage_key == key)
 
     async def _sum(self, *where: ColumnElement[bool]) -> int:
-        total = await self._db.scalar(select(func.coalesce(func.sum(FileBlob.size_bytes), 0)).where(*where))
-        return int(total or 0)
+        return await _bytes(self._db, *where)
+
+
+_NOT_HISTORY = not_(FileBlob.storage_key.startswith(HISTORY, autoescape=True))
 
 
 async def take_turns(db: AsyncSession) -> None:
@@ -130,8 +149,15 @@ async def take_turns(db: AsyncSession) -> None:
 
 async def server_full(db: AsyncSession, limits: Limits) -> bool:
     """No room left on this server, whoever asks: under a megabyte free, or the table too big."""
-    total = await db.scalar(select(func.coalesce(func.sum(FileBlob.size_bytes), 0)))
-    return int(total or 0) > (limits.total_mb - 1) * MB or await _table_bytes(db) > limits.table_mb * MB
+    total = await _bytes(db, _NOT_HISTORY)
+    return total > (limits.total_mb - 1) * MB or await _table_bytes(db) > limits.table_mb * MB
+
+
+async def bytes_over(db: AsyncSession, org_id: uuid.UUID, limits: Limits) -> tuple[int, int]:
+    """How much more there is than the organization may have, and than the server has room for, with what was
+    replaced included."""
+    own, everyone = await _bytes(db, FileBlob.org_id == org_id), await _bytes(db)
+    return own - limits.org_mb * MB, everyone - limits.total_mb * MB
 
 
 async def _table_bytes(db: AsyncSession) -> int:
@@ -141,5 +167,9 @@ async def _table_bytes(db: AsyncSession) -> int:
 
 
 async def used_bytes(db: AsyncSession, org_id: uuid.UUID) -> int:
-    total = await db.scalar(select(func.coalesce(func.sum(FileBlob.size_bytes), 0)).where(FileBlob.org_id == org_id))
+    return await _bytes(db, FileBlob.org_id == org_id)
+
+
+async def _bytes(db: AsyncSession, *where: ColumnElement[bool]) -> int:
+    total = await db.scalar(select(func.coalesce(func.sum(FileBlob.size_bytes), 0)).where(*where))
     return int(total or 0)

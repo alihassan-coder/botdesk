@@ -169,7 +169,7 @@ class RunManager:
         self.memory: MemoryService = memory or NoMemory()
         vault = CredentialVault.from_settings(settings)
         # The Files tools keep files through the same service as people's uploads (ADR 0017).
-        files_access = FileTools(sessionmaker, settings, vault)
+        self.files = FileTools(sessionmaker, settings, vault)
         # Bots' browsers (Local or a cloud provider's) start on first use, on a thread of their own (ADR 0017).
         self.browsers: Browsers | None = Browsers(local_browser_settings(settings))
         browser_access = BrowserTools(self.browsers, sessionmaker, settings, vault)
@@ -191,7 +191,7 @@ class RunManager:
 
         self.registry = registry or build_registry(
             settings.plugin_ids,
-            files_access=files_access,
+            files_access=self.files,
             browser_access=browser_access,
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),

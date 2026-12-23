@@ -11,7 +11,7 @@ from src.models import ComputerProvider, File
 from src.schemas.file import FileOut, StorageIn, StorageOut
 from src.services import bot_service, file_service, storage_service
 from src.services.credential_vault import CredentialVault
-from src.services.storage_service import DATABASE, OrgStorage
+from src.services.storage_service import OrgStorage
 from src.storage import database
 
 
@@ -115,7 +115,7 @@ async def delete(
     db: AsyncSession, access: Access, file_id: uuid.UUID, *, settings: Settings, vault: CredentialVault
 ) -> None:
     file = await file_service.get_file(db, access.org.id, file_id)
-    storage = None if file.storage == DATABASE else await _storage_if_open(db, access, settings, vault)
+    storage = await _storage_if_open(db, access, settings, vault)
     await file_service.delete(db, storage, file, settings)
     await db.commit()
 

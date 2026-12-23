@@ -180,7 +180,7 @@ async def _chat_moved_on(db: AsyncSession, run: Run) -> bool:
     )
 
 
-def _with_descendants(roots: Select[tuple[uuid.UUID]] | list[uuid.UUID]) -> CTE:
+def _with_descendants(roots: Select[uuid.UUID] | list[uuid.UUID]) -> CTE:
     """These runs, and every run they led to: their tasks' and mentions' runs, those runs' own, and so on."""
     root, below = aliased(Run), aliased(Run)  # their own names: the queries around this one read `runs` too
     tree = select(root.id).where(root.id.in_(roots)).cte("run_tree", recursive=True)

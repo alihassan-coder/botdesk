@@ -47,6 +47,7 @@ from src.services import pricing, run_service, trust_service, usage_service
 logger = logging.getLogger(__name__)
 
 CHECK_NODE = "check_answer"
+SAVE_NODE = "save_reply"
 CHECK_SECONDS = 45.0  # for one look, whoever ends up looking
 CHECKERS_ASKED = 2  # the second only when the first's provider turned the call away: one check per answer
 FIX_NEEDS_SECONDS = 60.0  # less left than this and the answer isn't sent back
@@ -93,11 +94,16 @@ async def check_answer(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
 
 async def answer_to_keep(state: RunState, deps: RunDeps, waiting_at: Sequence[str] = ()) -> RunState | None:
     """What brings back an answer that was already written: the one sent back to be corrected, with its receipt,
-    or the one whose check never ended (`waiting_at`: the nodes the run stopped before). None: there's none."""
+    or the one whose check never ended, or that was about to be saved (`waiting_at`: the nodes the run stopped
+    before). None: there's none."""
     if first := _first_answer(state):
         return first
-    if CHECK_NODE in waiting_at and state.get("reply", "").strip():
+    if not state.get("reply", "").strip():
+        return None
+    if CHECK_NODE in waiting_at:
         return await _unchecked(state, deps, note=NOT_CHECKED)
+    if SAVE_NODE in waiting_at:  # checked, and cut off before it was in the chat: as it is, with its receipt
+        return {"check": {"state": DONE}}
     return None
 
 

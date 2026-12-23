@@ -27,7 +27,9 @@ from src.runtime.checking.record import Action
 from src.runtime.checking.sources import SourceCheck
 from src.runtime.graph import check_step
 from src.runtime.graph.context import FROM_PERSON
+from src.runtime.graph.correcting import TOO_LATE
 from src.runtime.prompt import results_text
+from src.services import run_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 
 WORKER = "anthropic:claude-sonnet-5-6"
@@ -308,10 +310,14 @@ ACTS_AGAIN = [
 ]
 
 
-async def _did(office: Office, run_id: uuid.UUID) -> list[str]:
+async def _calls(office: Office, run_id: uuid.UUID) -> list[ToolExecution]:
     async with office.app.state.sessionmaker() as db:
-        calls = select(ToolExecution.tool_name).where(ToolExecution.run_id == run_id)
+        calls = select(ToolExecution).where(ToolExecution.run_id == run_id)
         return list(await db.scalars(calls.order_by(ToolExecution.created_at)))
+
+
+async def _did(office: Office, run_id: uuid.UUID) -> list[str]:
+    return [call.tool_name for call in await _calls(office, run_id)]
 
 
 async def _only_the_first_answer(office: Office, run: Run, did: list[str]) -> None:
@@ -375,6 +381,60 @@ async def test_calls_saved_in_a_checkpoint_dont_run_once_the_answer_was_sent_bac
     await runs._graph.aupdate_state(config, {"pending_calls": waiting}, as_node="call_model")
     await runs.take_turn(run_id)
     await _only_the_first_answer(office, await office.ended(run_id), ["files.save"])
+
+
+async def _let_it_act_while_correcting(office: Office, run_id: uuid.UUID, values: dict[str, Any], node: str) -> None:
+    """Its checkpoint, as a version saved it that let a bot act again once its answer was sent back."""
+    finding = {"title": "Day", "problem": "the day is wrong", "by": "checker", "actionId": None, "key": ""}
+    check = {"state": "sent_back", "firstAnswer": "It ships on Friday.", "findings": [finding], "receipt": None}
+    config = {"configurable": {"thread_id": str(run_id)}}
+    await office.app.state.runs._graph.aupdate_state(config, {**values, "check": check}, as_node=node)
+
+
+async def test_an_approval_that_waited_in_an_older_versions_correction_sends_nothing(office: Office) -> None:
+    office.worker.script = [SEND, "It ships on Thursday."]
+    office.checker.answers = [SOLVED]
+    run = await office.run("Tell Sara the plan")
+    assert run.status == "waiting_approval"
+    await _let_it_act_while_correcting(office, run.id, {}, "prepare_call")
+    async with office.app.state.sessionmaker() as db:
+        await db.execute(update(Run).values(status="running"))
+        await db.commit()
+    await office.app.state.runs.take_turn(run.id)
+    assert (await office.ended(run.id)).status == "waiting_approval"  # as it was left: a person is asked
+    await office.approve()
+    (sent,) = await _calls(office, run.id)
+    assert (sent.tool_name, sent.status, sent.error) == ("demo.send_email", "denied", TOO_LATE)
+    text, receipt = await office.last()
+    assert ((await office.ended(run.id)).status, text) == ("succeeded", "It ships on Thursday.")
+    assert len(rows(receipt, "not_done")) == 1 and rows(receipt, "confirmed") == []
+    assert office.worker.offered[1:] == [[]]
+
+
+@pytest.mark.parametrize("node", ["recheck_call", "prepare_call", "after-the-reads"])
+async def test_a_call_on_its_way_in_an_older_versions_correction_never_runs(office: Office, node: str) -> None:
+    """The server went down between the decision and the call: it starts again at the call itself."""
+    office.worker.script = [SEND, "It ships on Thursday."]
+    office.checker.answers = [SOLVED]
+    run = await office.run("Tell Sara the plan")
+    config = {"configurable": {"thread_id": str(run.id)}}
+    call = (await office.app.state.runs._graph.aget_state(config)).values["call"]
+    async with office.app.state.sessionmaker() as db:
+        await db.execute(update(ToolExecution).values(status="ready"))  # approved just before
+        await db.execute(update(Run).values(status="running"))
+        await db.commit()
+    if node == "after-the-reads":
+        waiting = [{"id": f"c{n}", "name": name, "args": args} for n, (name, args) in enumerate([SAVE, SEND])]
+        await _let_it_act_while_correcting(
+            office, run.id, {"pending_calls": waiting, "read_together": False, "call": {}}, "run_reads"
+        )
+    else:
+        decided = {"call": {**call, "decision": "approved" if node == "recheck_call" else "auto"}}
+        await _let_it_act_while_correcting(office, run.id, decided, node)
+    await office.app.state.runs.take_turn(run.id)
+    assert "succeeded" not in [call.status for call in await _calls(office, run.id)]
+    assert (await office.ended(run.id)).status == "succeeded"
+    assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
 
 
 async def test_messages_sent_while_it_corrects_wait_for_their_own_run(office: Office) -> None:
@@ -529,6 +589,28 @@ async def test_pressing_stop_twice_still_keeps_the_answer(office: Office, monkey
 
     assert (await office.ended(run_id)).status == "cancelled"
     assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
+
+
+async def test_stopping_while_the_checked_answer_is_saved_keeps_it(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save, saving = run_service.save_reply, asyncio.Event()
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        if not saving.is_set():
+            saving.set()
+            await asyncio.sleep(60)
+        return await save(*args, **kwargs)
+
+    monkeypatch.setattr(run_service, "save_reply", slow)
+    office.worker.script = [SAVE, "It ships on Thursday."]
+    run_id = await office.send()
+    await asyncio.wait_for(saving.wait(), 20)
+    run = await office.stop(run_id)
+    text, receipt = await office.last()
+    assert (run.status, text) == ("cancelled", "It ships on Thursday.")
+    assert receipt["note"] == "Claude found nothing wrong."  # the receipt it had: it was checked
+    assert len(office.checker.prompts) == 1
 
 
 async def test_a_check_that_breaks_costs_neither_the_reply_nor_the_receipt(

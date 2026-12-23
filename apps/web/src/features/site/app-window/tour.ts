@@ -32,7 +32,7 @@ export const TOUR: TourStop[] = [
     label: "Run on a schedule",
     icon: Repeat,
     description:
-      "Routines: overnight outbound every Monday at 11 PM, made from a chat; morning triage on weekdays at 7 AM and weekly expenses on Fridays at 5 PM, both recorded by watching you. Each can be switched off, run now, edited or deleted.",
+      "Routines: overnight outbound every Monday at 11 PM, made from a chat; morning triage on weekdays at 7 AM and weekly expenses on Fridays at 5 PM, both written by hand. Each can be switched off, run now, edited or deleted.",
   },
   {
     view: "apps",

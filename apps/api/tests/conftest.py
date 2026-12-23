@@ -50,6 +50,7 @@ TEST_SETTINGS = Settings(
     database_url="sqlite+aiosqlite://",
     # Most tests try approvals on the demo's pretend tools; a real bot gets none (test_bindings.py).
     demo_tools_by_default=True,
+    undo_files=True,
     # Nothing is connected in most tests: bots answer with the stand-in model.
     stand_in_model=True,
     allow_private_model_urls=True,

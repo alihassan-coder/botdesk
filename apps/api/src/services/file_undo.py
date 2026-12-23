@@ -43,10 +43,12 @@ CHANGES = ("files.save", "files.edit", "files.delete")  # the tools whose undo t
 @dataclass(frozen=True)
 class Saved:
     file: File
-    before: str
+    before: str | None  # None: nobody can undo files here (`Settings.undo_files`)
 
     def note(self) -> dict[str, Any]:
         """For the call's result: all an undo goes by, with the file's path."""
+        if self.before is None:
+            return {}
         shared = {"shared": True} if self.file.bot_id is None else {}
         return {"sha256": self.file.sha256, "before": self.before, **shared}
 
@@ -69,6 +71,21 @@ async def save(
     undoing: bool = False,
 ) -> Saved:
     """`file_service.save`, with what was there kept. `file_id`: the id a new file gets, if it's free."""
+    if not (settings.undo_files or undoing):
+        file = await file_service.save(
+            db,
+            storage,
+            org_id=org_id,
+            bot=bot,
+            path=path,
+            data=data,
+            content_type=content_type,
+            settings=settings,
+            run_id=run_id,
+            user_id=user_id,
+            instead_of=instead_of,
+        )
+        return Saved(file, None)
     if storage.name == DATABASE:
         await take_turns(db)  # before any row is locked, as in `file_service.save`
     there = await file_service.find_by_path(
@@ -137,9 +154,12 @@ async def delete(
     aside: Aside,
     *,
     undoing: bool = False,
-) -> str:
-    """`file_service.delete`, with what it held kept: the version's id, or `LOST`. An undo deletes nothing it
-    can't keep: what the bot made would be gone for good."""
+) -> str | None:
+    """`file_service.delete`, with what it held kept: the version's id, or `LOST`; None when nobody can undo files
+    here. An undo deletes nothing it can't keep: what the bot made would be gone for good."""
+    if not (settings.undo_files or undoing):
+        await file_service.delete(db, storage, file, settings)
+        return None
     if file.storage == DATABASE:
         await take_turns(db)  # as `save` does: making room elsewhere may want the same old versions
     there = await file_service.find_by_path(db, file.org_id, file.bot_id, file.path, to_write=True)

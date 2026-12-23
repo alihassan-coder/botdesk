@@ -165,7 +165,7 @@ class FileTools:
             storage = None if file.storage == DATABASE else await self._storage(db, ctx.org_id)
             before = await _call(file_undo.delete(db, storage, file, self._settings, aside))
             await db.commit()
-        return {"deleted": file.path, "before": before, **noted}
+        return {"deleted": file.path, **({"before": before, **noted} if before is not None else {})}
 
     async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
         async with self._replacing(ctx) as (db, aside):

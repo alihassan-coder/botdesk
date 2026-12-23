@@ -328,7 +328,7 @@ jobs:
       - name: Install the packages, Python's and JavaScript's side by side
         run: |
           uv sync --frozen --all-packages & python=$!
-          pnpm install --frozen-lockfile # with Electron: one journey is in the desktop app
+          pnpm install --frozen-lockfile # with Electron: some journeys are in the desktop app
           wait "$python"
 
       - uses: actions/cache@v4
@@ -342,20 +342,26 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8300 # journeys/addresses.ts
 
-      # The desktop app, and the real OpenCode (MIT) for it to work through. A fixed version, so a new one
-      # of theirs can't break our checks overnight; raise it now and then.
-      - name: Get the desktop app and OpenCode ready
+      # The desktop app, and the real tools people have, for it to work through: installed on this machine only,
+      # and never signed in (journeys/steps/own-tools.ts). Fixed versions, so a new one of theirs can't break
+      # our checks overnight; raise them now and then.
+      - name: Get the desktop app and people's own AI tools ready
         run: |
-          pnpm --filter @botdesk/desktop build
-          npm install --prefix "$RUNNER_TEMP/opencode" --no-audit --no-fund @opencode/cli@2.6.7
-          "$RUNNER_TEMP/opencode/node_modules/.bin/opencode" --version
+          pnpm --filter @botdesk/desktop build & app=$!
+          npm install --prefix "$OWN_TOOLS/claude-code" --no-audit --no-fund @anthropic-ai/claude-code@2.1.357 & claude=$!
+          npm install --prefix "$OWN_TOOLS/opencode" --no-audit --no-fund @opencode/cli@2.6.7 & opencode=$!
+          wait "$app"; wait "$claude"; wait "$opencode"
+          "$OWN_TOOLS/claude-code/node_modules/.bin/claude" --version
+          "$OWN_TOOLS/opencode/node_modules/.bin/opencode" --version
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # lets Electron's sandbox start
+        env:
+          OWN_TOOLS: ${{ runner.temp }}/own-tools
 
       - name: Walk the journeys
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" pnpm --filter @botdesk/web test:journeys
         env:
           JOURNEYS_DATABASE_URL: postgresql://botdesk:botdesk@localhost:5432/botdesk
-          JOURNEYS_OPENCODE: ${{ runner.temp }}/opencode/node_modules/.bin
+          JOURNEYS_OWN_TOOLS: ${{ runner.temp }}/own-tools
 
       - name: What each part printed last (without the requests that worked)
         if: failure()

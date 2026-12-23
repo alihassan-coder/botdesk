@@ -1,4 +1,4 @@
-"""The Files plugin (ADR 0017 §4): a bot lists, reads, saves and deletes files in its own folder
+"""The Files plugin (ADR 0017 §4): a bot lists, reads, searches, saves, changes and deletes files in its own folder
 (`botdesk/<its handle>/`) or the organization's shared one (`botdesk/_shared/`).
 
 A core plugin like Team: always loaded, its id reserved, not an app people connect. New bots
@@ -26,7 +26,11 @@ class FileAccess(Protocol):
 
     async def list(self, ctx: ToolContext, *, shared: bool, folder: str) -> ToolResult: ...
     async def read(self, ctx: ToolContext, *, path: str, shared: bool, start: int) -> ToolResult: ...
+    async def search(
+        self, ctx: ToolContext, *, query: str, pattern: bool, match_case: bool, shared: bool, folder: str
+    ) -> ToolResult: ...
     async def save(self, ctx: ToolContext, *, path: str, text: str, shared: bool) -> ToolResult: ...
+    async def edit(self, ctx: ToolContext, *, path: str, before: str, after: str, shared: bool) -> ToolResult: ...
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult: ...
     async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
         """The file as storage has it now, or None when there's no such file."""
@@ -48,9 +52,35 @@ class ReadArgs(BaseModel):
     )
 
 
+class SearchArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=500, description="The words to look for, as they'd stand on one line.")
+    pattern: bool = Field(
+        default=False, description="True when `query` is a regular expression. It's matched line by line."
+    )
+    match_case: bool = Field(default=False, description="True to tell capital letters from small ones.")
+    shared: bool = Field(default=False, description=_SHARED)
+    folder: str = Field(default="", max_length=300, description="Only files in this folder, like reports. Empty: all.")
+
+
 class SaveArgs(BaseModel):
     path: str = Field(min_length=1, max_length=300, description=_PATH)
     text: str = Field(max_length=MAX_SAVE_CHARS, description="The file's whole content, as text.")
+    shared: bool = Field(default=False, description=_SHARED)
+
+
+class EditArgs(BaseModel):
+    """`before` and `after` are what an approval card shows, one under the other."""
+
+    path: str = Field(min_length=1, max_length=300, description=_PATH)
+    before: str = Field(
+        min_length=1,
+        max_length=MAX_SAVE_CHARS,
+        description=(
+            "The part to change, copied exactly from the file with its spaces and line breaks. It must be in the file "
+            "only once: include a line around it if needed."
+        ),
+    )
+    after: str = Field(max_length=MAX_SAVE_CHARS, description="What to put in its place. Empty: take that part out.")
     shared: bool = Field(default=False, description=_SHARED)
 
 
@@ -65,7 +95,7 @@ class _Unavailable:
     async def _refuse(self, *_: Any, **__: Any) -> ToolResult:
         raise RuntimeError("Files aren't available here.")
 
-    list = read = save = delete = _refuse
+    list = read = search = save = edit = delete = _refuse
 
     async def stored(self, *_: Any, **__: Any) -> bytes | None:
         raise RuntimeError("Files aren't available here.")
@@ -80,6 +110,19 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
     async def read_file(args: ReadArgs, ctx: ToolContext) -> ToolResult:
         return await files.read(ctx, path=args.path, shared=args.shared, start=args.start)
 
+    async def search_files(args: SearchArgs, ctx: ToolContext) -> ToolResult:
+        return await files.search(
+            ctx,
+            query=args.query,
+            pattern=args.pattern,
+            match_case=args.match_case,
+            shared=args.shared,
+            folder=args.folder,
+        )
+
+    async def edit_file(args: EditArgs, ctx: ToolContext) -> ToolResult:
+        return await files.edit(ctx, path=args.path, before=args.before, after=args.after, shared=args.shared)
+
     async def save_file(args: SaveArgs, ctx: ToolContext) -> ToolResult:
         return await files.save(ctx, path=args.path, text=args.text, shared=args.shared)
 
@@ -93,6 +136,17 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
         if stored != args.text.encode("utf-8"):
             return Confirmation(False, "The file is there, but it doesn't hold what was saved.")
         return Confirmation(True, "BotDesk read it back and it holds what was saved.")
+
+    async def confirm_edited(args: EditArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        stored = await files.stored(ctx, path=args.path, shared=args.shared)
+        if stored is None:
+            return Confirmation(False, "There's no such file.")
+        text, before, after = (
+            part.replace("\r\n", "\n") for part in (stored.decode("utf-8", errors="replace"), args.before, args.after)
+        )
+        if after not in text or (before in text and before not in after):
+            return Confirmation(False, "The file is there, but it doesn't hold the change.")
+        return Confirmation(True, "BotDesk read it back and the change is there.")
 
     async def confirm_deleted(args: DeleteArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
         if await files.stored(ctx, path=args.path, shared=args.shared) is not None:
@@ -131,6 +185,35 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 handler=read_file,
                 idempotent=True,
                 untrusted_output=True,  # people and web pages put files there
+            ),
+            ToolSpec(
+                name="search",
+                title="Search files",
+                description=(
+                    "Find words, or a pattern, in all text files of your folder (or the shared folder) at once. You "
+                    "get the file, the line's number and text, and `start`: read the file from there with files.read. "
+                    "PDFs aren't searched."
+                ),
+                args_model=SearchArgs,
+                risk="read",
+                handler=search_files,
+                idempotent=True,
+                untrusted_output=True,  # the lines it finds are what people and web pages put there
+            ),
+            ToolSpec(
+                name="edit",
+                title="Change part of a file",
+                description=(
+                    "Change one part of a text file and leave the rest as it is: give the text that stands there now "
+                    "and what to put in its place. Better than saving the whole file again: shorter, and nothing else "
+                    "can get lost."
+                ),
+                args_model=EditArgs,
+                risk="write-internal",
+                handler=edit_file,
+                summarize=lambda args: f"Change part of {args.path}",
+                confirm=confirm_edited,
+                done=lambda args: f"{args.path} changed",
             ),
             ToolSpec(
                 name="save",

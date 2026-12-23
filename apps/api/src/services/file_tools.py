@@ -1,11 +1,13 @@
-"""The Files plugin's `FileAccess` (ADR 0017 §4): what `files.list/read/save/delete` do for a bot.
+"""The Files plugin's `FileAccess` (ADR 0017 §4): what the `files.` tools do for a bot.
 
 Each call opens its own database session and the organization's storage, and goes through
 `file_service`, so bots follow the same rules as people's uploads (paths, sizes, quota).
 """
 
+import asyncio
 import uuid
 from collections.abc import Awaitable
+from dataclasses import asdict
 
 from botdesk_plugin_sdk import ToolContext, ToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -16,10 +18,17 @@ from src.models import Bot, File
 from src.plugins.files import READ_CHARS
 from src.services import document_text, file_service, storage_service
 from src.services.credential_vault import CredentialVault
+from src.services.document_text import is_text
 from src.services.picture_service import PICTURE, is_picture
 from src.services.storage_service import DATABASE, OrgStorage
+from src.services.text_files import Search, replace_once
 
 MAX_LISTED = 200
+# One search: how much it reads at most, the newest files first.
+MAX_SEARCHED = 300
+MAX_SEARCHED_FILE = 2 * 1024 * 1024
+MAX_SEARCHED_BYTES = 10 * 1024 * 1024
+LOAD_SECONDS = 20.0
 
 
 class ToolFailed(Exception):
@@ -37,9 +46,7 @@ class FileTools:
     async def list(self, ctx: ToolContext, *, shared: bool, folder: str) -> ToolResult:
         async with self._sessionmaker() as db:
             bot = await self._bot(db, ctx)
-            files = await file_service.list_files(db, ctx.org_id, None if shared else bot.id)
-        prefix = f"{folder.strip().strip('/')}/" if folder.strip().strip("/") else ""
-        matching = [file for file in files if file.path.startswith(prefix)]
+            matching = await _in_folder(db, ctx.org_id, bot, folder, shared)
         return {
             "folder": file_service.folder_of(None if shared else bot),
             "files": [_entry(file) for file in matching[:MAX_LISTED]],
@@ -69,7 +76,54 @@ class FileTools:
             **({"note": document.note} if document and document.note else {}),
         }
 
+    async def search(
+        self, ctx: ToolContext, *, query: str, pattern: bool, match_case: bool, shared: bool, folder: str
+    ) -> ToolResult:
+        search = Search(query, pattern=pattern, match_case=match_case)
+        async with self._sessionmaker() as db:
+            bot = await self._bot(db, ctx)
+            files = [f for f in await _in_folder(db, ctx.org_id, bot, folder, shared) if is_text(f.content_type)]
+            chosen = _within_reach(files)
+            work = file_service.load_many(db, ctx.org_id, chosen, settings=self._settings, vault=self._vault)
+            try:
+                loaded = await _call(asyncio.wait_for(work, LOAD_SECONDS))
+            except TimeoutError:
+                raise ToolFailed("The files took too long to open. Search one folder at a time.") from None
+        texts = {file.path: loaded[file.id].decode("utf-8", errors="replace") for file in chosen if file.id in loaded}
+        found = await asyncio.to_thread(search.through, texts)
+        return {
+            "matches": [asdict(match) for match in found.matches],
+            "lines_found": found.found,
+            "files_searched": found.searched,
+            **_notes(found, left_out=len(files) - found.searched),
+        }
+
+    async def edit(self, ctx: ToolContext, *, path: str, before: str, after: str, shared: bool) -> ToolResult:
+        async with self._sessionmaker() as db:
+            bot = await self._bot(db, ctx)
+            file = await self._find(db, ctx.org_id, bot, path, shared)
+            if not is_text(file.content_type):
+                raise ToolFailed(f"{file.path} isn't a text file, so a part of it can't be changed.")
+            path, kind, was = file.path, file.content_type, file.sha256
+            data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ToolFailed(
+                f"{path} isn't saved as UTF-8 text, so changing a part could damage the rest. Save a new file instead."
+            ) from None
+        changed, line = replace_once(text, before, after, path=path)
+        file = await self._write(ctx, path, changed, shared=shared, kind=kind, instead_of=was)
+        return {"changed": path, "line": line, **_entry(file)}
+
     async def save(self, ctx: ToolContext, *, path: str, text: str, shared: bool) -> ToolResult:
+        kind = file_service.content_type_of(path)  # what a bot writes is text, whatever its name says
+        file = await self._write(ctx, path, text, shared=shared, kind=kind if is_text(kind) else "text/plain")
+        return {"saved": file.storage_key, **_entry(file)}
+
+    async def _write(
+        self, ctx: ToolContext, path: str, text: str, *, shared: bool, kind: str, instead_of: str | None = None
+    ) -> File:
         async with self._sessionmaker() as db:
             bot = await self._bot(db, ctx)
             storage = await self._storage(db, ctx.org_id)
@@ -81,13 +135,14 @@ class FileTools:
                     bot=None if shared else bot,
                     path=path,
                     data=text.encode("utf-8"),
-                    content_type=None,
+                    content_type=kind,
                     settings=self._settings,
                     run_id=ctx.run_id,
+                    instead_of=instead_of,
                 )
             )
             await db.commit()
-            return {"saved": file.storage_key, **_entry(file)}
+            return file
 
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult:
         async with self._sessionmaker() as db:
@@ -135,6 +190,38 @@ async def _call[T](work: Awaitable[T]) -> T:
         return await work
     except AppError as error:
         raise ToolFailed(error.message) from None
+
+
+async def _in_folder(db: AsyncSession, org_id: uuid.UUID, bot: Bot, folder: str, shared: bool) -> list[File]:
+    files = await file_service.list_files(db, org_id, None if shared else bot.id)
+    name = folder.strip().strip("/")
+    return [file for file in files if file.path.startswith(f"{name}/")] if name else files
+
+
+def _within_reach(files: list[File]) -> list[File]:
+    """Those one search reads: the newest, small enough, and not too much together."""
+    chosen: list[File] = []
+    size = 0
+    for file in sorted(files, key=lambda file: file.updated_at, reverse=True):
+        if file.size_bytes > MAX_SEARCHED_FILE or size + file.size_bytes > MAX_SEARCHED_BYTES:
+            continue
+        size += file.size_bytes
+        chosen.append(file)
+        if len(chosen) == MAX_SEARCHED:
+            break
+    return chosen
+
+
+def _notes(found: Search, *, left_out: int) -> dict[str, str]:
+    """What the bot has to know to read the result right: nothing found isn't always nothing there."""
+    notes = []
+    if found.found > len(found.matches):
+        notes.append(f"{found.found - len(found.matches)} more lines fit: look for something more exact.")
+    if found.out_of_time:
+        notes.append("It took too long and stopped early: use a simpler pattern, or search one folder.")
+    if left_out:
+        notes.append(f"{left_out} files weren't searched (too big, too many, or they couldn't be opened).")
+    return {"note": " ".join(notes)} if notes else {}
 
 
 def _entry(file: File) -> dict[str, str | int]:

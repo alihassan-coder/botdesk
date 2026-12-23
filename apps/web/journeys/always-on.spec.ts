@@ -16,8 +16,8 @@ import { expect, test } from "./journey";
 const GO_ON = "You were stopped in the middle of this request";
 
 const JOBS = {
-  friday: { request: "Write down when Friday's lunch is, then tell Sam", note: "Friday: lunch is at noon.", done: "Friday is in lunch.txt, and Sam knows." },
-  monday: { request: "Now do the same for Monday", note: "Monday: lunch is at one.", done: "Monday is in lunch.txt too, and Sam knows." },
+  friday: { day: "Friday", request: "Write down when Friday's lunch is, then tell Sam", note: "Friday: lunch is at noon.", done: "Friday is in lunch.txt, and Sam knows." },
+  monday: { day: "Monday", request: "Now do the same for Monday", note: "Monday: lunch is at one.", done: "Monday is in lunch.txt too, and Sam knows." },
 };
 
 const HALFWAY: Record<string, { title: string; stops(computer: AlwaysOnComputer): Promise<void> }> = {
@@ -34,13 +34,13 @@ for (const ownTool of OWN_TOOLS.filter(({ name }) => name in HALFWAY)) {
       test.setTimeout(300_000);
       const { tool } = alwaysOn;
       const lunch = alwaysOn.file("nova", "lunch.txt");
-      const willDo = ({ request, note, done }: (typeof JOBS)["friday"]) => {
+      const willDo = ({ day, request, note, done }: (typeof JOBS)["friday"]) => {
         // `>>`: done twice, the note would be there twice.
         const write = tool.runs(`echo "${note}" >> lunch.txt && echo "The note is saved"`);
         return ai.willAnswer(
           { hears: GO_ON, then: write },
           { hears: request, then: write },
-          { hears: "The note is saved", then: { use: tool.botDeskTool("demo__send_email"), with: { to: "sam@example.com", subject: note.split(":")[0], body: note } } },
+          { hears: "The note is saved", then: { use: tool.botDeskTool("demo__send_email"), with: { to: "sam@example.com", subject: day, body: note } } },
           { hears: '"sent": true', then: { say: done } },
         );
       };
@@ -49,8 +49,8 @@ for (const ownTool of OWN_TOOLS.filter(({ name }) => name in HALFWAY)) {
         await expect(card).toBeVisible({ timeout: 90_000 });
         return card;
       };
-      const allowsTheEmail = async (note: string) => {
-        const card = approvalCard(page, "Nova").filter({ hasText: note }).filter({ hasText: "sam@example.com" });
+      const allowsTheEmail = async (day: string) => {
+        const card = approvalCard(page, "Nova").filter({ hasText: "sam@example.com" }).filter({ hasText: day });
         await expect(card).toBeVisible({ timeout: 90_000 });
         await card.getByRole("button", { name: "Approve", exact: true }).click();
         await expect(card).toContainText(/approved by you/i);
@@ -69,7 +69,7 @@ for (const ownTool of OWN_TOOLS.filter(({ name }) => name in HALFWAY)) {
         const card = await asksToWrite(friday.note);
         expect(existsSync(lunch)).toBe(false); // not before the yes
         await card.getByRole("button", { name: "Approve", exact: true }).click();
-        await allowsTheEmail(friday.note);
+        await allowsTheEmail(friday.day);
       });
       await reads(page, "Nova", friday.done);
       await botIsDone(page);
@@ -86,7 +86,7 @@ for (const ownTool of OWN_TOOLS.filter(({ name }) => name in HALFWAY)) {
       });
       await test.step("Started again, it goes on where it was, without asking again", async () => {
         alwaysOn.startsWorking();
-        await allowsTheEmail(monday.note);
+        await allowsTheEmail(monday.day);
       });
       await reads(page, "Nova", monday.done);
       await botIsDone(page);

@@ -177,7 +177,20 @@ test.describe("a Codex turn", () => {
 
   test("what would go on after the turn, or without a question, is off", async () => {
     await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_RECORD: record.file }) }, fakeIO().io);
-    expect(received("thread/start")?.params?.config).toEqual({ "features.goals": false, "features.unified_exec_tty": false });
+    expect(received("thread/start")?.params?.config).toMatchObject({ "features.goals": false, "features.unified_exec_tty": false });
+  });
+
+  test("its web search never opens a page itself, whatever the person's own Codex does; switched off, it stays off", async () => {
+    const asked = { live: "cached", indexed: "cached", cached: "cached", unset: "cached", disabled: "disabled", "": "cached" };
+    for (const [set, used] of Object.entries(asked)) {
+      for (const [method, resumeSessionId] of [["thread/start", null], ["thread/resume", "thr-old"]] as const) {
+        const record = recorder();
+        await adapter.runTurn({ turn: turn({ resumeSessionId }), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_CODEX_WEB: set, FAKE_RECORD: record.file }) }, fakeIO().io);
+        const messages = record.lines().map((l) => l.received as { method?: string; params?: { config?: object } } | undefined);
+        expect(messages.find((m) => m?.method === method)?.params?.config, `${set || "can't say"}, ${method}`).toMatchObject({ web_search: used });
+        record.remove();
+      }
+    }
   });
 
   test("denied, Codex is told decline and the steps fail", async () => {

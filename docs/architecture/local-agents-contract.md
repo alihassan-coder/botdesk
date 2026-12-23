@@ -431,6 +431,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   - **A message sent while it goes on working** (`delivery: "async"`, such as a question) is part of the reply, before its last words.
   - **`thread/resume` repeats the last turn's token usage**, so tokens are counted by turn id.
   - **Off, with the thread's `config`:** `features.goals` (a goal has Codex begin turns by itself), and `features.unified_exec_tty` (a program open for typing is asked about once, and then runs all that's typed into it; known from 0.154 on, ignored before).
+  - **Web search, with `web_search` in the same `config`:** "cached", whatever the person's own Codex has, because "live" opens pages without asking (ADR 0042). `config/read` first says whether they switched it off; then it stays off.
 - **Check every method and field name against the installed version first.** `codex app-server generate-ts --out <dir>` writes the exact types; read them, and don't trust this list over them.
 
 **ACP agents:**

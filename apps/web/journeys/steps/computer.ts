@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -17,6 +18,7 @@ export class Computer {
   private constructor(
     private readonly home: string,
     private readonly app: ElectronApplication,
+    private readonly program: ChildProcess,
     /** The desktop app's window. */
     readonly page: Page,
     /** The AI tool the person has. */
@@ -46,12 +48,13 @@ export class Computer {
         ...tool.setUp(home, ai, programs),
       },
     });
-    for (const out of [app.process().stdout, app.process().stderr]) out?.on("data", (words: Buffer) => console.log(`[desktop app] ${words.toString().trimEnd()}`));
+    const program = app.process(); // asked now: an app that is gone has none
+    for (const out of [program.stdout, program.stderr]) out?.on("data", (words: Buffer) => console.log(`[desktop app] ${words.toString().trimEnd()}`));
     try {
       await app.context().tracing.start({ screenshots: true, snapshots: true });
-      return new Computer(home, app, await app.firstWindow(), tool);
+      return new Computer(home, app, program, await app.firstWindow(), tool);
     } catch (error) {
-      await quit(app);
+      await quit(app, program);
       throw error;
     }
   }
@@ -71,15 +74,17 @@ export class Computer {
       await this.page.screenshot({ path: testInfo.outputPath("desktop.png") }).catch(() => undefined);
       await this.app.context().tracing.stop({ path: testInfo.outputPath("desktop-trace.zip") }).catch(() => undefined);
     }
-    await quit(this.app);
+    await quit(this.app, this.program);
     removeFolder(this.home);
   }
 }
 
-/** Quits the app, the hard way when it doesn't answer. */
-async function quit(app: ElectronApplication) {
-  const closed = await Promise.race([app.close().then(() => true, () => false), new Promise<boolean>((done) => setTimeout(() => done(false), 15_000))]);
-  if (!closed) app.process().kill("SIGKILL");
+/** Quits the app, the hard way when it doesn't answer. After work with Codex it takes about 14 seconds to be gone. */
+async function quit(app: ElectronApplication, program: ChildProcess) {
+  const asked = Date.now();
+  program.once("exit", () => console.log(`[desktop app] gone ${((Date.now() - asked) / 1000).toFixed(1)} seconds after it was asked to quit`));
+  const closed = await Promise.race([app.close().then(() => true, () => false), new Promise<boolean>((done) => setTimeout(() => done(false), 30_000))]);
+  if (!closed && program.exitCode === null && program.signalCode === null) program.kill("SIGKILL");
 }
 
 /** Settings → Local agents: links this computer, and sees the tool it found. */

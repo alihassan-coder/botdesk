@@ -50,6 +50,7 @@ TEST_SETTINGS = Settings(
     database_url="sqlite+aiosqlite://",
     # Most tests try approvals on the demo's pretend tools; a real bot gets none (test_bindings.py).
     demo_tools_by_default=True,
+    undo_files=True,
     # Nothing is connected in most tests: bots answer with the stand-in model.
     stand_in_model=True,
     allow_private_model_urls=True,
@@ -265,8 +266,13 @@ def postgres_url() -> str:
 
 
 def pg_settings(**changes: Any) -> Settings:
-    changes = {"files_dir": TEST_SETTINGS.files_dir, "demo_tools_by_default": True, "stand_in_model": True, **changes}
-    return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **changes)
+    usual = {
+        "files_dir": TEST_SETTINGS.files_dir,
+        "demo_tools_by_default": True,
+        "undo_files": True,
+        "stand_in_model": True,
+    }
+    return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **{**usual, **changes})
 
 
 @pytest.fixture

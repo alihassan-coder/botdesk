@@ -12,32 +12,34 @@
      "then": {
       "use": "exec",
       "with": {
-       "input": "text(JSON.stringify(await tools.goals__create_goal({ objective: 'Water the plants' })))"
+       "input": "text(ALL_TOOLS.map((t) => t.name).join(' '))"
       }
      }
     },
     {
-     "hears": "Water the plants",
+     "hears": "apply_patch",
      "then": {
-      "say": "The goal is set."
+      "say": "There are no goals."
      }
     }
    ]
   },
   {
-   "resume": true,
-   "prompt": "[Maya] how is it going",
+   "prompt": "[Maya] ask me now",
    "script": [
     {
-     "hears": "how is it going",
+     "hears": "ask me now",
      "then": {
-      "say": "Fine, thanks."
+      "use": "exec",
+      "with": {
+       "input": "text(JSON.stringify(await tools.message_user__request_user_input({ questions: [{ id: 'day', header: 'Day', question: 'Which day?', options: [{ label: 'Friday', description: 'this week' }, { label: 'Monday', description: 'next week' }] }] })))"
+      }
      }
     },
     {
-     "hears": "Water the plants",
+     "hears": "Script",
      "then": {
-      "say": "GOING ON BY ITSELF."
+      "say": "Over."
      }
     }
    ]

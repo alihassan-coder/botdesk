@@ -11,9 +11,11 @@
     {
      "hears": "slow email",
      "then": {
-      "use": "exec",
+      "use": "demo__send_email",
       "with": {
-       "input": "text((await tools.mcp__botdesk_tools__demo__send_email({ to: 'sam@example.com', subject: 'Lunch', body: 'x' })).content[0].text)"
+       "to": "sam@example.com",
+       "subject": "Lunch",
+       "body": "x"
       }
      }
     },

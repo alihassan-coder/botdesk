@@ -1,25 +1,26 @@
 import { existsSync, readFileSync } from "node:fs";
 import { newPerson, signUp, skipSetup } from "./steps/account";
 import { letItUseTheDemoApp, makeBot } from "./steps/bots";
-import { approvalCard, botIsDone, openReceipt, reads, say } from "./steps/chat";
+import { approvalCard, botIsDone, deny, openReceipt, reads, say } from "./steps/chat";
 import { letBotsUseThisComputer } from "./steps/computer";
 import { OWN_TOOLS } from "./steps/own-tools";
 import { expect, test } from "./journey";
 
 /*
- * The AI you already have, as a team: the real desktop app and the real tool a person has (Claude Code,
+ * The AI you already have, as a team: the real desktop app and the real tool a person has (Claude Code, Codex,
  * OpenCode), with no AI key in BotDesk at all. Only the AI company is a stand-in (steps/own-tools.ts).
  */
 
 const REQUEST = "Write down when lunch is, then tell Sam";
 const NOTE = "Lunch is at noon on Friday.";
+const THROW_IT_AWAY = "Now throw the note away";
 const EMAIL = { to: "sam@example.com", subject: "Lunch", body: NOTE };
 
 for (const ownTool of OWN_TOOLS) {
-  test.describe(ownTool.name, () => {
+  test.describe(() => {
     test.use({ ownTool });
 
-    test("A bot does a whole job on your own computer, on your own AI: it asks before a command and before an email", async ({ computer, ai }) => {
+    test(`A bot does a whole job on your own computer, on your own ${ownTool.name}: it asks before a command and before an email, and a no is a no`, async ({ computer, ai }) => {
       test.setTimeout(300_000);
       const { page, tool } = computer;
       await ai.willAnswer(
@@ -56,6 +57,21 @@ for (const ownTool of OWN_TOOLS) {
       await test.step("Opens the receipt: BotDesk found the email itself", async () => {
         const proof = await openReceipt(page, "Nova", /\b1 confirmed/);
         await expect(proof).toContainText(EMAIL.to);
+        await page.keyboard.press("Escape");
+      });
+
+      await ai.willAnswer(
+        // A tool that goes on in its own session hears only what's new.
+        { hears: REQUEST, then: { say: "I was told the whole chat again: this isn't the session I was in." } },
+        { hears: THROW_IT_AWAY, then: tool.runs("rm lunch.txt") },
+      );
+      await say(page, "Nova", THROW_IT_AWAY);
+      const removal = approvalCard(page, "Nova").filter({ hasText: "rm lunch.txt" });
+      await expect(removal).toBeVisible({ timeout: 90_000 });
+      await deny(page, removal);
+      await botIsDone(page);
+      await test.step("Finds the note still there", async () => {
+        expect(readFileSync(note, "utf8").trim()).toBe(NOTE);
       });
     });
   });

@@ -29,6 +29,16 @@ export class Computer {
 
   static async start(tool: OwnTool, ai: AiAccount): Promise<Computer> {
     const home = mkdtempSync(join(tmpdir(), "botdesk-journey-"));
+    try {
+      return await Computer.open(tool, ai, home);
+    } catch (error) {
+      removeFolder(home); // nobody has this computer yet, so nobody else can
+      throw error;
+    }
+  }
+
+  private static async open(tool: OwnTool, ai: AiAccount, home: string): Promise<Computer> {
+    const programs = join(TOOLS_FOLDER, tool.folder, "node_modules", ".bin");
     const inherited = Object.entries(process.env).filter(([name, value]) => value !== undefined && !OWNERS_SETTINGS.test(name));
     const app = await _electron.launch({
       executablePath: createRequire(join(DESKTOP, "package.json"))("electron") as string,
@@ -39,13 +49,18 @@ export class Computer {
         USERPROFILE: home,
         BOTDESK_SERVER_URL: WEB_URL,
         BOTDESK_USER_DATA: join(home, "botdesk-app"),
-        BOTDESK_AGENTS_PATH: join(TOOLS_FOLDER, tool.folder, "node_modules", ".bin"),
-        ...tool.setUp(home, ai),
+        BOTDESK_AGENTS_PATH: programs,
+        ...tool.setUp(home, ai, programs),
       },
     });
     for (const out of [app.process().stdout, app.process().stderr]) out?.on("data", (words: Buffer) => console.log(`[desktop app] ${words.toString().trimEnd()}`));
-    await app.context().tracing.start({ screenshots: true, snapshots: true });
-    return new Computer(home, app, await app.firstWindow(), tool);
+    try {
+      await app.context().tracing.start({ screenshots: true, snapshots: true });
+      return new Computer(home, app, await app.firstWindow(), tool);
+    } catch (error) {
+      await quit(app);
+      throw error;
+    }
   }
 
   /** A file in the folder where a bot works on this computer. */
@@ -63,10 +78,19 @@ export class Computer {
       await this.page.screenshot({ path: testInfo.outputPath("desktop.png") }).catch(() => undefined);
       await this.app.context().tracing.stop({ path: testInfo.outputPath("desktop-trace.zip") }).catch(() => undefined);
     }
-    const quit = await Promise.race([this.app.close().then(() => true), new Promise<boolean>((done) => setTimeout(() => done(false), 15_000))]);
-    if (!quit) this.app.process().kill("SIGKILL");
-    rmSync(this.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await quit(this.app);
+    removeFolder(this.home);
   }
+}
+
+/** Quits the app, the hard way when it doesn't answer. */
+async function quit(app: ElectronApplication) {
+  const closed = await Promise.race([app.close().then(() => true, () => false), new Promise<boolean>((done) => setTimeout(() => done(false), 15_000))]);
+  if (!closed) app.process().kill("SIGKILL");
+}
+
+function removeFolder(folder: string) {
+  rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 /** Settings → Local agents: links this computer, and sees the tool it found. */

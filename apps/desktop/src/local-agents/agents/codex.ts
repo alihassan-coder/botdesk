@@ -46,6 +46,8 @@ const OFF = {
   // A program that's open for typing (a shell, Python) is asked about once, and then runs all that's typed into it.
   "features.unified_exec_tty": false,
 };
+/** From here on, Codex knows that last name. Before, all its open programs go: each command is one of its own again. */
+const TTY_SWITCH_SINCE = [0, 154];
 /** From here on, tools can be kept out of the model's JavaScript. Before, Codex refuses a thread that asks for it. */
 const DIRECT_TOOLS_SINCE = [0, 142];
 
@@ -141,6 +143,21 @@ async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): P
   }
 }
 
+/**
+ * Codex's own web search. Set to "live" it opens pages without asking, and an address can carry out what it read on
+ * this computer (ADR 0042). So a bot's turn gets Codex's default: OpenAI's saved copy of the web. For a page as it is
+ * now, the bot has BotDesk's own tools, which ask. Off in the person's own Codex, it stays off.
+ */
+async function webSearch(peer: JsonRpcPeer, folder: string, signal: AbortSignal): Promise<"cached" | "disabled"> {
+  try {
+    const answer = await peer.request("config/read", { cwd: folder }, { timeoutMs: REQUEST_MS, signal });
+    return isRecord(answer) && isRecord(answer.config) && answer.config.web_search === "disabled" ? "disabled" : "cached";
+  } catch (error) {
+    if (error instanceof RpcError) return "cached"; // an older Codex doesn't know the question
+    throw error;
+  }
+}
+
 interface DriveInput extends TurnInput {
   /** The bot's tools' local server; null without tools. */
   toolsUrl: string | null;
@@ -150,6 +167,7 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
   const { peer } = program;
   const signal = io.signal;
   await initialize(peer, env.appVersion, signal);
+  const web = await webSearch(peer, folder, signal);
   const instructions = withToolInstructions(turn.instructions, io.tools);
   const settings = {
     cwd: folder,
@@ -162,6 +180,8 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
     ...(instructions ? { developerInstructions: instructions } : {}),
     config: {
       ...OFF,
+      ...(isAtLeast(version, TTY_SWITCH_SINCE) ? {} : { "features.unified_exec": false }),
+      web_search: web,
       ...(toolsUrl
         ? {
             [`mcp_servers.${TOOLS_SERVER}`]: {

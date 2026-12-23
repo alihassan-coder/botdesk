@@ -99,6 +99,8 @@ def manifest_problems(manifest: object) -> list[str]:
             problems.append(f"{label}: undo must be an async function")
         if tool.undo is not None and tool.risk == "read":
             problems.append(f"{label}: a read tool changes nothing, so it can't have an undo")
+        if tool.changed is not None and tool.undo is None:
+            problems.append(f"{label}: changed only says what an undo puts back, so it needs an undo")
         problems += _scope_problems(manifest, tool, label)
     return problems
 

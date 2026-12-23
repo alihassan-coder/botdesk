@@ -29,8 +29,17 @@ def _belongs_to(column: str, other: str, ondelete: str) -> sa.ForeignKeyConstrai
 def upgrade() -> None:
     # The new table points at tables that are always in use, and `tool_executions` gets columns: each needs a
     # moment alone with them. Behind a long query it gives up, instead of making everybody wait; run it again.
+    # `tool_executions` first, `runs` after: a run that saves a tool's answer takes them in that order too.
     if op.get_context().dialect.name == "postgresql":
         op.execute("SET LOCAL lock_timeout = '5s'")
+    op.add_column("tool_executions", sa.Column("undo_state", sa.String(length=10), nullable=True))
+    op.add_column("tool_executions", sa.Column("undo_detail", sa.Text(), nullable=True))
+    op.add_column("tool_executions", sa.Column("undo_by", sa.Uuid(), nullable=True))
+    op.add_column("tool_executions", sa.Column("undo_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("tool_executions", sa.Column("undo_message_id", sa.Uuid(), nullable=True))
+    said = sa.text("undo_message_id IS NOT NULL")
+    op.create_index(SAID, "tool_executions", ["undo_message_id"], postgresql_where=said, sqlite_where=said)
+
     op.create_table(
         "file_versions",
         sa.Column("org_id", sa.Uuid(), nullable=False),
@@ -44,6 +53,7 @@ def upgrade() -> None:
         sa.Column("sha256", sa.String(length=64), nullable=False),
         sa.Column("run_id", sa.Uuid(), nullable=True),
         sa.Column("user_id", sa.Uuid(), nullable=True),
+        sa.Column("spare", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         _belongs_to("org_id", "organizations", "CASCADE"),
@@ -54,13 +64,6 @@ def upgrade() -> None:
     )
     op.create_index("ix_file_versions_org_id_bot_id_path", "file_versions", ["org_id", "bot_id", "path"])
     op.create_index("ix_file_versions_created_at", "file_versions", ["created_at"])
-    op.add_column("tool_executions", sa.Column("undo_state", sa.String(length=10), nullable=True))
-    op.add_column("tool_executions", sa.Column("undo_detail", sa.Text(), nullable=True))
-    op.add_column("tool_executions", sa.Column("undo_by", sa.Uuid(), nullable=True))
-    op.add_column("tool_executions", sa.Column("undo_at", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("tool_executions", sa.Column("undo_message_id", sa.Uuid(), nullable=True))
-    said = sa.text("undo_message_id IS NOT NULL")
-    op.create_index(SAID, "tool_executions", ["undo_message_id"], postgresql_where=said, sqlite_where=said)
 
 
 def downgrade() -> None:

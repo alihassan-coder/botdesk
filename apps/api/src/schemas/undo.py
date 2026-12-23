@@ -38,9 +38,11 @@ class UndoOut(ApiModel):
 
 
 class UndoOfferOut(ApiModel):
-    """What can still be undone, newest first."""
+    """What can still be undone, newest first. `removes`: the files that would go away, because the bot made
+    them; people are asked first."""
 
     action_ids: list[uuid.UUID]
+    removes: list[str]
 
 
 class UndoneOut(ApiModel):

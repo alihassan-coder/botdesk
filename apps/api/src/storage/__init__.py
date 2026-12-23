@@ -8,9 +8,18 @@
 Adapters know nothing about bots or the `files` table; `services/file_service.py` does.
 """
 
-from src.storage.base import FileStorage, StorageError
+from src.storage.base import FileGone, FileStorage, StorageError
 from src.storage.database import DatabaseStorage, Limits
 from src.storage.local import LocalStorage
 from src.storage.s3 import S3Location, S3Storage
 
-__all__ = ["DatabaseStorage", "FileStorage", "Limits", "LocalStorage", "S3Location", "S3Storage", "StorageError"]
+__all__ = [
+    "DatabaseStorage",
+    "FileGone",
+    "FileStorage",
+    "Limits",
+    "LocalStorage",
+    "S3Location",
+    "S3Storage",
+    "StorageError",
+]

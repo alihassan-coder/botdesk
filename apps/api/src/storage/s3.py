@@ -19,7 +19,7 @@ from urllib.parse import quote
 import httpx
 
 from src.core.url_guard import GuardedTransport, UnsafeUrl
-from src.storage.base import StorageError, check_key, round_trip
+from src.storage.base import FileGone, StorageError, check_key, round_trip
 
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -110,7 +110,7 @@ class S3Storage:
         if response.status_code == 404:
             if "NoSuchBucket" in text:
                 return StorageError(f"There's no bucket {self.location.bucket!r} at {where}. Check the bucket name.")
-            return StorageError("That file isn't there any more.")
+            return FileGone()
         if response.status_code in (401, 403):
             return StorageError(
                 f"{where} refused the keys. Check the access key and secret, "

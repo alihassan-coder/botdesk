@@ -191,6 +191,22 @@ async def undo_add_tag(args: TagArgs, result: ToolResult, ctx: ToolContext) -> U
     return UndoResult(True, "The contact doesn't have the tag any more.")
 ```
 
+Several calls can change the same thing: a label, and then the whole thread to the bin. Undone in the wrong order, the second undo puts back what the first was meant to take away. `changed` tells BotDesk which places a call really changed, from its result, each named from the whole to the part:
+
+```python
+def changed_tag(result: ToolResult) -> list[tuple[str, ...]]:
+    return [(result["contactId"], result["tag"])] if result["added"] else []
+
+
+ToolSpec(name="add_tag", ..., undo=undo_add_tag, changed=changed_tag)
+```
+
+- A call waits while a later one of the same run at the same place, or around or inside it (`(contact,)` is around `(contact, tag)`), can still be undone: "The bot changed this again after that. Undo that first."
+- No places: the call changed nothing, so people see no Undo. That goes for a result that doesn't say, too.
+- Leave `changed` out when each call makes something of its own, which no other tool changes.
+
+What an undo must keep to:
+
 - An undo puts back **what was there before**, not the opposite of the call: removing a tag the contact already had would be a second mistake.
 - It never overwrites a person. When the thing isn't as the call left it, change nothing and return `undone=False` with the reason ("This draft was edited since, so it stays."). It isn't offered again then.
 - It never destroys for good: move a draft to the bin, don't delete it.

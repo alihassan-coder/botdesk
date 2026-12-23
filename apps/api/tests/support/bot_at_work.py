@@ -4,7 +4,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -24,12 +24,17 @@ class BotAtWork:
     ctx: ToolContext
     providers: FakeProviders
 
-    async def call(self, tool: str, **args: Any) -> dict[str, Any]:
-        """The tool's result, or what its handler raised. `tool` is its full name ("files.read")."""
+    async def call(self, tool: str, *, call_id: str | None = None, **args: Any) -> dict[str, Any]:
+        """The tool's result, or what its handler raised. `tool` is its full name ("files.read"). `call_id`: the
+        same one again is the same call, run again after a worker stopped."""
         registered = self.app.state.runs.registry.get(tool)
         assert registered is not None
-        result: dict[str, Any] = await registered.spec.handler(registered.spec.args_model(**args), self.ctx)
+        ctx = self.as_call(call_id or f"call-{uuid.uuid4().hex}")
+        result: dict[str, Any] = await registered.spec.handler(registered.spec.args_model(**args), ctx)
         return result
+
+    def as_call(self, call_id: str) -> ToolContext:
+        return replace(self.ctx, tool_call_id=call_id, idempotency_key=f"{self.ctx.run_id}:{call_id}")
 
 
 @asynccontextmanager

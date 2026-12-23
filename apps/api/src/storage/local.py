@@ -5,7 +5,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from src.storage.base import StorageError, check_key, round_trip
+from src.storage.base import FileGone, StorageError, check_key, round_trip
 
 CLASH = "A file and a folder can't have the same name: {key} clashes with one that's already there."
 
@@ -40,7 +40,7 @@ class LocalStorage:
         try:
             return await asyncio.to_thread(path.read_bytes)
         except FileNotFoundError:
-            raise StorageError("That file isn't there any more.") from None
+            raise FileGone() from None
         except OSError as error:
             raise StorageError(f"BotDesk couldn't read that file on the server ({error.strerror}).") from None
 

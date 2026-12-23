@@ -2,7 +2,8 @@
 // with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
 // `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
 // (chatgpt | apiKey), FAKE_SCENARIO (text | question | helper | approve | withdraw | tools | plan | limit | fail | hang |
-// ignore-interrupt), FAKE_TOOL_CALLS (see mcp-client.js) and FAKE_RECORD.
+// ignore-interrupt), FAKE_CODEX_WEB (disabled | cached | indexed | live | unset), FAKE_TOOL_CALLS (see mcp-client.js) and
+// FAKE_RECORD.
 "use strict";
 const fs = require("node:fs");
 const { useBotTools } = require("./mcp-client.js");
@@ -215,6 +216,9 @@ function handle(message) {
       if (env.FAKE_SCENARIO === "ignore-interrupt") return;
       reply({});
       return onInterrupt?.();
+    case "config/read": // FAKE_CODEX_WEB: how the person set its web search; without it, a Codex that can't say
+      if (!env.FAKE_CODEX_WEB) return send({ id, error: { code: -32601, message: `unknown method ${method}` } });
+      return reply({ config: { model: null, web_search: env.FAKE_CODEX_WEB === "unset" ? null : env.FAKE_CODEX_WEB }, origins: {}, layers: null });
     default:
       return send({ id, error: { code: -32601, message: `unknown method ${method}` } });
   }

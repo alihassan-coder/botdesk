@@ -618,7 +618,7 @@ class RunManager:
         try:
             async with asyncio.timeout(KEEP_ANSWER_SECONDS):
                 snapshot = await self._graph.aget_state(config)
-                kept = answer_to_keep(cast(RunState, snapshot.values), snapshot.next)
+                kept = await answer_to_keep(cast(RunState, snapshot.values), deps, snapshot.next)
                 if kept is None:
                     return False
                 if outcome.status == "failed":

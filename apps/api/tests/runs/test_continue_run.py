@@ -15,7 +15,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
 from sqlalchemy import select, update
 
-from src.models import Message, Run
+from src.models import Message, Run, ToolExecution
 from src.runtime.graph.limit_stop import TOOLS_OFF
 from src.services import run_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
@@ -299,6 +299,27 @@ async def test_when_the_continued_run_breaks_off_a_message_carries_on_instead(wo
             await db.commit()
             refused = await world.client.post(f"{world.org}/runs/{run_id}/continue")
             assert (refused.status_code, refused.json().get("code")) == (409, "send_instead"), (status, code)
+
+
+async def test_a_continued_run_that_sent_an_email_and_broke_off_is_not_carried_on_from_nothing(world: World) -> None:
+    """Its reply was written before the email, so the run a new message starts wouldn't know about it."""
+    run_id = await _stopped_run(world)
+    async with world.app.state.sessionmaker() as db:
+        run = await db.get_one(Run, uuid.UUID(run_id))
+        sent = {"tool_name": "demo__send_email", "risk": "external-send", "status": "succeeded"}
+        db.add(ToolExecution(org_id=run.org_id, run_id=run.id, tool_call_id="call_sent", args={}, args_hash="", **sent))
+        await db.commit()
+        done = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+        assert done.status_code == 200  # its saved step knows
+        await world.app.state.runs.wait_until_idle()
+        await db.refresh(run)
+        run.status, run.error_code = "failed", None
+        await db.commit()
+
+    refused = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+    assert refused.status_code == 409
+    assert refused.json()["detail"].startswith("It already sent a pretend email.")
+    assert refused.json().get("code") != "send_instead"
 
 
 async def test_only_a_run_stopped_at_its_limit_continues_and_only_once(world: World) -> None:

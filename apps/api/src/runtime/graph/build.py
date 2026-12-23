@@ -3,7 +3,7 @@
     load_context → recall ─┬─ (a local agent) desktop_turn ─┬─ it answered ─→ check_answer
                            │                                └─ no desktop could ─→ call_model (the backup)
                            └─ call_model ─┬─ no tool calls ─→ check_answer ─→ save_reply → remember
-                                          │                        └─ a real problem, once ─→ call_model
+                                          │                        └─ a real problem, once ─→ call_model (no tools)
                                           └─ tool calls ─→ prepare_call ─┬─ team.handoff ─→ hand_off ─┐
                                                                          ├─ auto ──→ execute_tool ────┤
                                                                          ├─ ask ───→ approval_gate ───┤

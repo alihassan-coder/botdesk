@@ -9,7 +9,7 @@ export type Screen = {
   /** The whole page, top to bottom, instead of what fits on the screen. */
   whole?: true;
   /** What to open or press first, when the interesting part isn't there right away. */
-  first?: (page: Page) => Promise<void>;
+  first?: (page: Page, look: string) => Promise<void>;
 };
 
 const settings = ["you", "team", "models", "local-agents", "memory", "computers", "security", "usage", "notifications"];
@@ -26,12 +26,22 @@ export const SCREENS: Screen[] = [
   { name: "chat-chief", path: "/chat/t_chief" },
   { name: "chat-code", path: "/chat/t_bugs" },
   { name: "chat-waiting", path: "/chat/t_talent" },
+  { name: "chat-sales", path: "/chat/t_sales" },
+  { name: "chat-expenses", path: "/chat/t_expense" },
+  {
+    name: "receipt",
+    path: "/chat/t_inbox",
+    first: async (page) => {
+      const receipt = page.getByRole("button", { name: /^Checked by/ }).first();
+      await receipt.click();
+      await receipt.evaluate((button) => button.scrollIntoView({ block: "start" }));
+    },
+  },
   {
     name: "bot-details",
     path: "/chat/t_inbox",
-    first: async (page) => {
-      const details = page.getByRole("button", { name: "Details" });
-      if (await details.isVisible()) await details.click();
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click(); // open on a computer
     },
   },
   { name: "new-bot", path: "/bots/new" },

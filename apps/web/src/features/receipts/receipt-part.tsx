@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Minus, RotateCw, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, Minus, RotateCw, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -8,11 +8,15 @@ import { cn } from "@/lib/utils";
 import { receiptLine } from "./receipt-line";
 
 const LOOK: Record<ReceiptState, { icon: LucideIcon; color: string; says: string }> = {
+  not_done: { icon: X, color: "text-working", says: "Not done: " },
   not_confirmed: { icon: TriangleAlert, color: "text-working", says: "Not confirmed: " },
   fixed: { icon: RotateCw, color: "", says: "Fixed: " },
   confirmed: { icon: Check, color: "text-success", says: "Confirmed: " },
   unchecked: { icon: Minus, color: "text-muted-foreground", says: "Can't be checked: " },
 };
+
+/** A person should see these without opening anything: the answer may say something else. */
+const LOOK_AT: ReceiptState[] = ["not_done", "not_confirmed"];
 
 /**
  * What the bot did and how BotDesk knows (ADR 0041), as one quiet line that opens in place. It starts
@@ -23,7 +27,7 @@ export function ReceiptPart({ part, message }: { part: ReceiptPartData; message:
   if (!line) return null;
   if (part.rows.length === 0 && !part.note) return <p className="text-xs text-pretty text-muted-foreground">{line}</p>;
   return (
-    <Collapsible defaultOpen={part.disagreement || part.rows.some((row) => row.state === "not_confirmed")}>
+    <Collapsible defaultOpen={part.disagreement || part.rows.some((row) => LOOK_AT.includes(row.state))}>
       <CollapsibleTrigger className="group flex min-h-11 items-center gap-1 rounded-sm text-left text-xs text-pretty text-muted-foreground hover:text-foreground sm:min-h-6">
         <ChevronRight className="size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden />
         {line}

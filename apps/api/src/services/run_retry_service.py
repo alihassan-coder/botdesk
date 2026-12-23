@@ -85,10 +85,11 @@ async def try_again(
         raise Conflict(ALREADY_ANSWERED)
     if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
         raise Conflict(run_service.TASK_ENDED)
-    goes_on = saved_step and await _has_steps_to_keep(db, run)
-    if not goes_on:  # before "send it again" too: that would repeat what it did just the same
+    moved_on = await _chat_moved_on(db, run)
+    goes_on = saved_step and not moved_on and await _has_steps_to_keep(db, run)
+    if not goes_on:  # sending the message again would repeat what it did just the same
         await refuse_to_repeat(db, run, registry)
-    if await _chat_moved_on(db, run):
+    if moved_on:
         raise Conflict(run_service.CHAT_MOVED_ON, code="send_instead")
     if goes_on:
         return Again(run, start=await run_service.queue_again(db, run, settings=settings))
@@ -98,6 +99,23 @@ async def try_again(
     db.add(afresh)
     await db.flush()
     return Again(afresh, start=True)
+
+
+async def carry_on(
+    db: AsyncSession, run: Run, *, user_id: uuid.UUID, saved_step: bool, registry: ToolRegistry, settings: Settings
+) -> bool:
+    """Continue (`run_service.continue_run`), unless that would do something twice. A message that carries on
+    instead ("send_instead") starts a new run, which knows this one's work from its reply: without a whole
+    reply (it failed or was stopped, maybe after an earlier Continue) it would do that work again."""
+    try:
+        start = await run_service.continue_run(db, run, user_id=user_id, settings=settings)
+    except Conflict as refused:
+        if refused.code == "send_instead" and run.status != "succeeded":
+            await refuse_to_repeat(db, run, registry)
+        raise
+    if start and not saved_step:  # its last step is gone (a restart, on SQLite): it would start from nothing
+        await refuse_to_repeat(db, run, registry)
+    return start
 
 
 async def refuse_to_repeat(db: AsyncSession, run: Run, registry: ToolRegistry) -> None:

@@ -5,7 +5,7 @@ from typing import Any, Literal
 from src.models.desktop import is_local_agent_model
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
-from src.runtime.graph.check_step import SENT_BACK
+from src.runtime.graph.correcting import is_correcting
 from src.runtime.graph.state import RunState
 from src.runtime.plans import UPDATE_PLAN
 from src.runtime.skills import READ_SKILL
@@ -16,9 +16,12 @@ def _next_call(
 ) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads"] | None:
     """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
     (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have). Two or more
-    tool calls in a row go to `run_reads` first, which runs the reads among them at the same time."""
+    tool calls in a row go to `run_reads` first, which runs the reads among them at the same time.
+
+    Never anywhere while the answer is sent back: then the bot corrects its words and nothing else
+    (`correcting.py`), whatever a checkpoint holds."""
     pending = state.get("pending_calls")
-    if not pending:
+    if not pending or is_correcting(state):
         return None
     route = _route_of(pending[0], state)
     if route == "prepare_call" and len(pending) > 1 and _route_of(pending[1], state) == "prepare_call":
@@ -56,8 +59,8 @@ def after_model(
 
 
 def after_check(state: RunState) -> Literal["call_model", "save_reply"]:
-    """The checker found something and the bot gets one chance to fix it (ADR 0041), or it's saved."""
-    return "call_model" if (state.get("check") or {}).get("state") == SENT_BACK else "save_reply"
+    """The checker found something and the bot gets one chance to correct its words (ADR 0041), or it's saved."""
+    return "call_model" if is_correcting(state) else "save_reply"
 
 
 def after_remember(state: RunState) -> Literal["stopped_at_limit", "__end__"]:

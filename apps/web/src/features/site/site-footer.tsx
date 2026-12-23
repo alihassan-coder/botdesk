@@ -59,12 +59,12 @@ export function SiteFooter() {
         <div className="grid gap-x-12 gap-y-14 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <p className="text-[34px] leading-[1.02] font-extrabold tracking-[-0.035em] sm:text-[46px]">
-              Your AI team.
+              Your AI team,
               <br />
-              Always on<span className="text-(--site-online)">.</span>
+              with receipts<span className="text-(--site-online)">.</span>
             </p>
             <p className="mt-5 max-w-[38ch] text-[17px] leading-relaxed text-(--site-muted)">
-              Free and open source. Bring your own AI key and keep your data on your own server.
+              Free and open source, on the AI you already pay for. Run it on your own server if you like.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <TryDemoButton className={CTA.onField.primary} />

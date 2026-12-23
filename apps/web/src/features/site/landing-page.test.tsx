@@ -3,11 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, useCurrentUser, useIsGuest } from "@/data/store";
 import { DESKTOP_RELEASE } from "@/test/desktop-release";
 import { renderUI } from "@/test/render";
-import { ApprovalDemo } from "./approval-demo";
-import { AppsBand } from "./apps-band";
+import { AiPicker } from "./ai-picker";
 import { LandingPage } from "./landing-page";
 import { LINKS } from "./links";
-import { MakerSection } from "./maker-section";
+import { TeamDesk } from "./team-desk";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
@@ -18,19 +17,38 @@ describe("LandingPage", () => {
   it("says what BotDesk is, and every way in goes somewhere real", () => {
     renderUI(<LandingPage release={DESKTOP_RELEASE} />);
 
-    expect(screen.getByRole("heading", { level: 1, name: "Your mind, multiplied." })).toBeInTheDocument();
-    const hero = screen.getByRole("region", { name: "Your mind, multiplied." });
+    const promise = "A team of AI bots that shows its work.";
+    expect(screen.getByRole("heading", { level: 1, name: promise })).toBeInTheDocument();
+    const hero = screen.getByRole("region", { name: promise });
     expect(within(hero).getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
-    expect(within(hero).getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/sign-up");
+    expect(within(hero).getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/sign-up");
 
     const header = screen.getByRole("banner");
     expect(within(header).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
     expect(within(header).getByRole("link", { name: "BotDesk on GitHub" })).toHaveAttribute("href", LINKS.github);
     expect(within(header).getByRole("link", { name: "Download" })).toHaveAttribute("href", "/downloads");
-    const desktop = screen.getByRole("region", { name: "Your whole team, on your desktop." });
-    expect(within(desktop).getByRole("link", { name: "Every system, and how to install it" })).toHaveAttribute("href", "/downloads");
-    expect(screen.getByRole("link", { name: "Read the self-hosting guide" })).toHaveAttribute("href", LINKS.selfHosting);
     for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/|https:\/\/github\.com\/alihassan-coder\/botdesk)/);
+  });
+
+  it("opens on the finished job, with the real receipt and what it couldn't confirm", () => {
+    renderUI(<LandingPage release={DESKTOP_RELEASE} />);
+    const hero = screen.getByRole("region", { name: "A team of AI bots that shows its work." });
+
+    expect(within(hero).getByText("Checked by GPT · 1 confirmed · 1 not confirmed")).toBeInTheDocument();
+    expect(within(hero).getByText("GPT found that neither the invoice nor the agreement says so.")).toBeInTheDocument();
+    expect(within(hero).getByText("Approved by you")).toBeInTheDocument();
+  });
+
+  it("closes with its own receipt, each confirmed line linking to the file that says so", () => {
+    renderUI(<LandingPage release={DESKTOP_RELEASE} />);
+    const close = screen.getByRole("region", { name: "This page shows its work, too." });
+
+    expect(within(close).getByText("5 confirmed · 1 not confirmed · 1 can't be checked")).toBeInTheDocument();
+    expect(within(close).getByRole("link", { name: "Free and open source" })).toHaveAttribute(
+      "href",
+      `${LINKS.github}/blob/main/docs/adr/0008-free-and-open-source.md`,
+    );
+    expect(within(close).getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
   });
 
   it("Try the demo opens the demo team as a guest, then the app", async () => {
@@ -55,58 +73,32 @@ describe("LandingPage", () => {
   });
 });
 
-describe("ApprovalDemo", () => {
-  it("lets you change the email, approve your version, and ask again", async () => {
-    const { user } = renderUI(<ApprovalDemo />);
+describe("TeamDesk", () => {
+  it("puts the bot you name at the desk", async () => {
+    const { user } = renderUI(<TeamDesk />);
+    const name = screen.getByLabelText("Name one of your own");
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    const body = screen.getByLabelText("Body");
-    expect(body).toHaveFocus();
-    await user.clear(body);
-    await user.type(body, "Hi Vicky, Thursday works.");
-    await user.click(screen.getByRole("button", { name: "Approve edited version" }));
-
-    expect(screen.getByText("Edited and approved by you. Inbox Manager sent your version.")).toHaveFocus();
-    expect(screen.getByText("Hi Vicky, Thursday works.")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Ask again" }));
-    expect(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
-  });
-
-  it("says no and sends nothing", async () => {
-    const { user } = renderUI(<ApprovalDemo />);
-    await user.click(screen.getByRole("button", { name: "Deny" }));
-    expect(screen.getByText("Denied by you. Nothing was sent.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-  });
-});
-
-describe("MakerSection", () => {
-  it("shows the bot you name, in the status you pick, as the app would", async () => {
-    const { user } = renderUI(<MakerSection />);
-
-    const name = screen.getByLabelText("Name");
     await user.clear(name);
+    expect(screen.getByText("Your bot")).toBeInTheDocument();
     await user.type(name, "Pizza Orderer");
-    await user.click(screen.getByRole("radio", { name: "Working" }));
+    expect(screen.getByText("Pizza Orderer")).toBeInTheDocument();
 
-    expect(screen.getByRole("img", { name: "Pizza Orderer, working" })).toBeInTheDocument();
-    expect(screen.getByText("Working on 3 tasks")).toBeInTheDocument();
-
-    await user.clear(name);
-    expect(screen.getByRole("img", { name: "Your bot, working" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Another name" }));
+    expect(screen.getByText("Invoice Chaser")).toBeInTheDocument();
   });
 });
 
-describe("AppsBand", () => {
-  it("says what a bot can do in the app you pick", async () => {
-    const { user } = renderUI(<AppsBand />);
+describe("AiPicker", () => {
+  it("says what to do, what it costs and when it works for the AI you have", async () => {
+    const { user } = renderUI(<AiPicker release={DESKTOP_RELEASE} />);
+    expect(screen.getByText("While that computer is on and the BotDesk app is open.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Every system, and how to install it" })).toHaveAttribute("href", "/downloads");
 
-    expect(screen.getByRole("button", { name: "Gmail" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Notion" }));
+    await user.click(screen.getByRole("tab", { name: "An API key" }));
+    expect(screen.getByText("Any time, also with your computer off.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/sign-up");
 
-    expect(screen.getByRole("button", { name: "Notion" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Gmail" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("Search, read and edit pages and databases.")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Nothing yet" }));
+    expect(screen.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
   });
 });

@@ -27,7 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc
-from src.jobs.queue import Job
+from src.jobs.queue import Job, JsonArgs
 from src.models import (
     Approval,
     Bot,
@@ -73,7 +73,7 @@ def tell_again(kind: str, subject_id: str, now: datetime) -> Job:
 
 
 def send_job(notice_id: uuid.UUID, device_id: uuid.UUID, attempt: int = 0, *, run_at: datetime | None = None) -> Job:
-    args = {"notice_id": str(notice_id), "device_id": str(device_id), "attempt": attempt}
+    args: JsonArgs = {"notice_id": str(notice_id), "device_id": str(device_id), "attempt": attempt}
     return Job(SEND_PUSH, args, run_at=run_at)
 
 
@@ -137,7 +137,7 @@ async def _needs_a_check(db: AsyncSession, run: Run) -> Thing | None:
     if owner := await approval_service.accounts_owner(db, call.connection_id):
         people &= {owner}
     elif run.requester_id in people:
-        people = {run.requester_id}
+        people &= {run.requester_id}
     return Thing(
         kind="attention",
         org_id=run.org_id,
@@ -173,7 +173,7 @@ async def _ended(db: AsyncSession, run: Run, kind: NoticeKind) -> Thing | None:
     )
 
 
-async def _in_the_chat(db: AsyncSession, run: Run, *, not_read_since: datetime | None = None) -> set[uuid.UUID | None]:
+async def _in_the_chat(db: AsyncSession, run: Run, *, not_read_since: datetime | None = None) -> set[uuid.UUID]:
     """The people who can open this run's chat."""
     query = (
         select(Membership.user_id)

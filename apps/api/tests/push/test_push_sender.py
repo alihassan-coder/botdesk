@@ -21,10 +21,21 @@ def _device(phone: Phone) -> PushSubscription:
     return PushSubscription(endpoint=given["endpoint"], **given["keys"], name=given["name"])
 
 
+def _answers(sender: PushSender, status: int, headers: dict[str, str] | None = None) -> list[httpx.Request]:
+    """The push service answers this; what it was asked is collected."""
+    asked: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(status, headers=headers)
+
+    sender.transport = httpx.MockTransport(answer)
+    return asked
+
+
 async def test_the_request_is_what_push_services_expect() -> None:
     phone, sender = Phone("iPhone"), PushSender(TEST_SETTINGS)
-    asked: list[httpx.Request] = []
-    sender.transport = httpx.MockTransport(lambda request: (asked.append(request), httpx.Response(201))[1])
+    asked = _answers(sender, 201)
 
     delivery = await sender.send(_device(phone), HELLO, key=new_private_key(), now=utcnow())
 
@@ -53,10 +64,7 @@ async def test_the_request_is_what_push_services_expect() -> None:
 async def test_each_answer_has_its_meaning(status: int, state: str) -> None:
     sender = PushSender(TEST_SETTINGS)
     headers = {"location": "http://169.254.169.254/", "retry-after": "90"}
-    asked: list[httpx.Request] = []
-    sender.transport = httpx.MockTransport(
-        lambda request: (asked.append(request), httpx.Response(status, headers=headers))[1]
-    )
+    asked = _answers(sender, status, headers)
 
     delivery = await sender.send(_device(Phone("iPhone")), HELLO, key=new_private_key(), now=utcnow())
 

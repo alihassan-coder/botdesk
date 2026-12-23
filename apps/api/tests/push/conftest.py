@@ -15,10 +15,12 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
 from src.core.web_push import encode
 from src.jobs import tasks
+from src.jobs.local import LocalQueue
 from src.jobs.queue import Job, JobEnv
 from src.models import PushNotice, Session
 from src.runtime.runner import RunManager
@@ -64,13 +66,14 @@ class Phone:
         self.shown.append(json.loads(plain[:-1]))
 
 
-class RecordedQueue:
+class RecordedQueue(LocalQueue):
     """Keeps the jobs, so a test runs them when it wants."""
 
     def __init__(self) -> None:
+        super().__init__(tasks.JOBS)
         self.jobs: list[Job] = []
 
-    async def defer(self, job: Job, *, db: Any = None) -> None:
+    async def defer(self, job: Job, *, db: AsyncSession | None = None) -> None:
         self.jobs.append(job)
 
 
@@ -91,7 +94,7 @@ class Phones:
     def env(self) -> JobEnv:
         return JobEnv(
             runs=self.runs,
-            queue=self.queue,  # type: ignore[arg-type]  (only `defer`)
+            queue=self.queue,
             sessionmaker=self.runs.sessionmaker,
             settings=TEST_SETTINGS,
         )

@@ -17,6 +17,7 @@ from src.plugins.team import HandoffArgs
 from src.runtime.graph.context import _security_level
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
+from src.runtime.graph.tool_calls import refuse_while_correcting
 from src.runtime.plans import plan_part
 from src.runtime.prompt import (
     results_text,
@@ -35,6 +36,8 @@ async def hand_off(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     `succeeded` returns its result, and the task's idempotency key finds the task."""
     deps = runtime.context
     call = state["call"]
+    if refused := await refuse_while_correcting(state, deps):
+        return {"call": refused}
     execution_id = uuid.UUID(call["executionId"])
     async with deps.sessionmaker() as db:
         row = await tool_execution_service.get(db, execution_id)

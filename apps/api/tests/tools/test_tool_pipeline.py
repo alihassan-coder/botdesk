@@ -729,7 +729,7 @@ async def test_a_send_that_timed_out_may_have_gone_so_a_person_checks_and_it_nev
     world.registry.register(slow_plugin(world.calls))
     risky = await world.record("slow.send", {}, level="autonomous")
     safe = await world.record("slow.lookup", {}, level="autonomous")
-    deps = dataclasses.dataclasses.replace(world.execute_deps(), timeout_seconds=0.05)
+    deps = dataclasses.replace(world.execute_deps(), timeout_seconds=0.05)
 
     with pytest.raises(NeedsAttention, match="may have been done") as stopped:
         await tool_pipeline.execute(deps, risky.execution.id)

@@ -1,0 +1,60 @@
+# Takes pictures of every screen of the demo app (computer and phone, light and dark), for people and
+# agents who want to see a change without running the app. Checks nothing. See apps/web/pictures/README.md.
+name: Pictures
+
+on:
+  workflow_dispatch:
+    inputs:
+      screens:
+        description: "Only screens whose name starts with these words (empty: all)"
+        default: ""
+  push:
+    branches: ["next/*"]
+    paths: ["apps/web/**", "packages/characters/**", ".github/workflows/pictures.yml"]
+
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pictures:
+    name: Pictures
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install JavaScript packages
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - uses: actions/cache@v4
+        with:
+          path: apps/web/.next/cache
+          key: next-demo-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: next-demo-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Take the pictures
+        run: pnpm --filter @botdesk/web pictures
+        env:
+          SCREENS: ${{ inputs.screens }}
+
+      - name: Keep them
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: apps/web/pictures/output/*.png
+          retention-days: 7

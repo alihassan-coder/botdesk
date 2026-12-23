@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:journeys": "playwright test --config playwright.journeys.config.ts"
+    "test:journeys": "playwright test --config playwright.journeys.config.ts",
+    "pictures": "playwright test --config playwright.pictures.config.ts"
   },
   "dependencies": {
     "@botdesk/characters": "workspace:*",

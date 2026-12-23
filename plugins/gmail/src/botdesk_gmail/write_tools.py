@@ -1,7 +1,9 @@
 """The write tools (slice 6.2, ADR 0011 §3): labels, archive, drafts, send and trash.
 
 Each needs `gmail.modify` and makes one change per call, with one request to Gmail that is never
-retried here (the app's `tool_executions` record makes sure a started send isn't run again).
+retried here (the app's `tool_executions` record makes sure a started send isn't run again). The ones
+that change mail that's there look at it first, and return what they really `changed`, message by
+message: that is what `undo.py` puts back.
 
 | Tool | Gmail API | Risk |
 |---|---|---|
@@ -30,7 +32,7 @@ from typing import Any, Literal
 from botdesk_plugin_sdk import ToolContext, ToolResult, ToolSpec, describe_character, hidden_characters
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from botdesk_gmail import api, confirm
+from botdesk_gmail import api, confirm, undo
 from botdesk_gmail.markdown import markdown_to_html
 from botdesk_gmail.tools import ID_PATTERN
 
@@ -190,25 +192,33 @@ async def _modify(ctx: ToolContext, thread_id: str, change: dict[str, list[str]]
     )
 
 
+async def _labels_before(ctx: ToolContext, thread_id: str, *, drafts: bool = False) -> api.Labels:
+    return await api.thread_labels(ctx.http, thread_id, account=_account(ctx), drafts=drafts)
+
+
 async def add_labels(args: AddLabelArgs, ctx: ToolContext) -> ToolResult:
+    changed = undo.adding(await _labels_before(ctx, args.thread_id), args.label_ids)
     await _modify(ctx, args.thread_id, {"addLabelIds": args.label_ids})
-    return {"account": _account(ctx), "threadId": args.thread_id, "added": args.label_ids}
+    return {"account": _account(ctx), "threadId": args.thread_id, "added": args.label_ids, "changed": changed}
 
 
 async def remove_labels(args: LabelArgs, ctx: ToolContext) -> ToolResult:
+    changed = undo.removing(await _labels_before(ctx, args.thread_id), args.label_ids)
     await _modify(ctx, args.thread_id, {"removeLabelIds": args.label_ids})
-    return {"account": _account(ctx), "threadId": args.thread_id, "removed": args.label_ids}
+    return {"account": _account(ctx), "threadId": args.thread_id, "removed": args.label_ids, "changed": changed}
 
 
 async def archive(args: ThreadArgs, ctx: ToolContext) -> ToolResult:
+    changed = undo.removing(await _labels_before(ctx, args.thread_id), ["INBOX"])
     await _modify(ctx, args.thread_id, {"removeLabelIds": ["INBOX"]})
-    return {"account": _account(ctx), "threadId": args.thread_id, "archived": True}
+    return {"account": _account(ctx), "threadId": args.thread_id, "archived": True, "changed": changed}
 
 
 async def trash(args: ThreadArgs, ctx: ToolContext) -> ToolResult:
     thread_id = args.thread_id
+    changed = undo.trashing(await _labels_before(ctx, thread_id, drafts=True))
     await api.post(ctx.http, f"threads/{thread_id}/trash", what=f"thread {thread_id}", account=_account(ctx))
-    return {"account": _account(ctx), "threadId": thread_id, "trashed": True}
+    return {"account": _account(ctx), "threadId": thread_id, "trashed": True, "changed": changed}
 
 
 # Drafts and send
@@ -341,6 +351,7 @@ WRITE_TOOLS = (
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Add", "to"),
         confirm=confirm.labels_added,
+        undo=undo.add_labels,
         done=_labels_done("added to"),
         earnable=True,
     ),
@@ -355,6 +366,7 @@ WRITE_TOOLS = (
         scopes=(MODIFY_SCOPE,),
         summarize=_labels_summary("Remove", "from"),
         confirm=confirm.labels_removed,
+        undo=undo.remove_labels,
         done=_labels_done("removed from"),
     ),
     ToolSpec(
@@ -368,6 +380,7 @@ WRITE_TOOLS = (
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Archive email thread {args.thread_id}",
         confirm=confirm.archived,
+        undo=undo.archive,
         done=lambda _args: "Email thread archived",
     ),
     ToolSpec(
@@ -383,6 +396,7 @@ WRITE_TOOLS = (
         scopes=(MODIFY_SCOPE,),
         summarize=_mail_summary(draft=True),
         confirm=confirm.drafted,
+        undo=undo.create_draft,
         done=lambda args: f"Draft saved for {recipients_line(args)}",
         earnable=True,
     ),
@@ -412,6 +426,7 @@ WRITE_TOOLS = (
         scopes=(MODIFY_SCOPE,),
         summarize=lambda args: f"Move email thread {args.thread_id} to Trash",
         confirm=confirm.trashed,
+        undo=undo.trash,
         done=lambda _args: "Email thread moved to Trash",
     ),
 )

@@ -26,14 +26,7 @@ def _link(ctx: ToolContext, folder: str, message_or_thread_id: str) -> str | Non
 
 
 async def _get(ctx: ToolContext, path: str, *, what: str) -> dict[str, Any] | None:
-    """What Gmail has at `path`, without its content, or None when it has nothing there."""
-    try:
-        found = await api.get(ctx.http, path, what=what, account=_account(ctx), params={"format": "minimal"})
-    except api.GmailError as error:
-        if error.status == 404:
-            return None
-        raise
-    return found if isinstance(found, dict) else {}
+    return await api.find(ctx.http, path, what=what, account=_account(ctx))
 
 
 async def sent(_args: Any, result: ToolResult, ctx: ToolContext) -> Confirmation:

@@ -15,6 +15,10 @@ GMAIL_API = f"https://{GMAIL_HOST}"
 USERS_ME = f"{GMAIL_API}/gmail/v1/users/me"
 
 
+Labels = dict[str, frozenset[str]]
+"""A thread's messages (their ids), each with the labels it has."""
+
+
 class GmailError(ToolError):
     """Gmail said no, or answered something unreadable. The message is safe to show."""
 
@@ -32,6 +36,36 @@ async def post(http: HttpClient, path: str, *, what: str, account: str | None, b
     """POST `body` as JSON to `users/me/{path}`, once (no retry: a send must never happen twice),
     and return the JSON answer."""
     return _answer(await http.request("POST", f"{USERS_ME}/{path}", json=body), what=what, account=account)
+
+
+async def find(http: HttpClient, path: str, *, what: str, account: str | None) -> dict[str, Any] | None:
+    """What Gmail has at `path`, without its content, or None when it has nothing there."""
+    try:
+        found = await get(http, path, what=what, account=account, params={"format": "minimal"})
+    except GmailError as error:
+        if error.status == 404:
+            return None
+        raise
+    return found if isinstance(found, dict) else {}
+
+
+async def thread_labels(http: HttpClient, thread_id: str, *, account: str | None, drafts: bool = False) -> Labels:
+    """The labels on each message of a thread (none: Gmail has no such thread). A reply someone started is only
+    there with `drafts`: Gmail puts no labels on drafts."""
+    thread = await find(http, f"threads/{thread_id}", what=f"thread {thread_id}", account=account)
+    found = {
+        str(message.get("id") or ""): frozenset(message.get("labelIds") or [])
+        for message in (thread or {}).get("messages") or []
+        if isinstance(message, dict)
+    }
+    return {message: labels for message, labels in found.items() if message and (drafts or "DRAFT" not in labels)}
+
+
+async def relabel(http: HttpClient, change: dict[str, list[str]], *, account: str | None) -> None:
+    """Change the labels of the messages in `ids` (at most 1,000). Gmail answers this with nothing."""
+    response = await http.request("POST", f"{USERS_ME}/messages/batchModify", json=change)
+    if not response.ok:
+        raise GmailError(_failure(response, what="those emails", account=account), response.status_code)
 
 
 def _answer(response: HttpResponse, *, what: str, account: str | None) -> Any:

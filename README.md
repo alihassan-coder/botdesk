@@ -5,8 +5,8 @@
   </picture>
 </p>
 
-<p align="center"><strong>Your mind, multiplied.</strong><br>
-Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.</p>
+<p align="center"><strong>A team of AI bots that shows its work.</strong><br>
+They do jobs in your apps, ask before anything risky, and show what was checked. Free and open source, on the AI you already pay for.</p>
 
 <p align="center">
   <a href="https://botdesk-team.vercel.app"><strong>Try it live</strong></a> ·

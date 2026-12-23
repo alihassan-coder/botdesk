@@ -200,9 +200,9 @@ async def commit(db: AsyncSession) -> None:
         await _delete_bytes(storage, key)
 
 
-async def drop_too_many(db: AsyncSession, storage: OrgStorage, version: FileVersion, settings: Settings) -> None:
-    """After a bot saved over a file: of that file's versions, `KEPT_PER_FILE` stay. An undo pushes none out: the
-    next one to go is what the next undo needs."""
+async def drop_too_many(db: AsyncSession, storage: OrgStorage | None, version: FileVersion, settings: Settings) -> None:
+    """After a bot saved over a file or deleted it: `KEPT_PER_FILE` of that file's versions stay. An undo pushes
+    none out: the next one to go is what the next undo needs."""
     await db.flush()
     too_many = await db.scalars(
         select(FileVersion)

@@ -240,6 +240,8 @@ async def delete(
     version = await _keep(db, storage, there, settings, aside, writes=None, undoing=undoing)
     with _writing(aside):
         await file_service.delete(db, storage, there, settings)
+    if version is not None and not undoing:
+        await file_history.drop_too_many(db, storage, version, settings)
     return await _still_kept(db, version)
 
 

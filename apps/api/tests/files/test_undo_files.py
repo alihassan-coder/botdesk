@@ -242,6 +242,14 @@ async def test_thirty_versions_of_a_file_and_not_more(desk: Desk) -> None:
     assert [version.spare for version in kept] == [True] * 29 + [False]
 
 
+async def test_saving_and_deleting_over_and_over_keeps_no_more(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_history, "KEPT_PER_FILE", 3)
+    for day in range(5):
+        await desk.save("log.md", f"day {day}")
+        await desk.work.call("files.delete", path="log.md")
+    assert await desk.kept() == await desk.bytes_kept() == 3
+
+
 async def test_after_thirty_days_they_go(desk: Desk) -> None:
     await desk.save("plan.md", "one")
     result = await desk.save("plan.md", "two")

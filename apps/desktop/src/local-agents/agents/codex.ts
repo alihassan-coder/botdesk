@@ -1,6 +1,6 @@
 /*
  * Codex, driven through `codex app-server` (ADR 0033 §6): JSONL with no "jsonrpc" field. Method
- * and field names are those of codex-cli 0.159.2, read from `codex app-server generate-ts`:
+ * and field names are those of codex-cli 0.159.2 to 0.180.0, read from `codex app-server generate-ts`:
  * thread/start | thread/resume → turn/start → item/* notifications → turn/completed, and the
  * approval requests item/commandExecution/requestApproval and item/fileChange/requestApproval.
  * The bot's own tools are an MCP server in the thread's config: for this thread only, so the person's
@@ -38,6 +38,13 @@ const PROGRAMS = ["codex"];
 const REQUEST_MS = 30_000;
 const STOP_WAIT_MS = 5_000;
 const MAX_MODEL_PAGES = 5;
+/** What Codex offers its model that doesn't fit a bot's turn. */
+const OFF = {
+  // A goal has Codex begin turns by itself: right after this one, where it's cut off, and before a person's next message.
+  "features.goals": false,
+  // A program that's open for typing (a shell, Python) is asked about once, and then runs all that's typed into it.
+  "features.unified_exec_tty": false,
+};
 
 export function createCodexAdapter({ timeouts = DETECT_TIMEOUTS }: { timeouts?: DetectTimeouts } = {}): AgentAdapter {
   return {
@@ -150,18 +157,22 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
     sandbox: turn.securityLevel === "read-only" ? "read-only" : "workspace-write",
     ...(turn.model !== "default" ? { model: turn.model } : {}),
     ...(instructions ? { developerInstructions: instructions } : {}),
-    ...(toolsUrl
-      ? {
-          config: {
+    config: {
+      ...OFF,
+      ...(toolsUrl
+        ? {
             [`mcp_servers.${TOOLS_SERVER}`]: {
               url: toolsUrl,
               // BotDesk's server decides these calls: no second question from Codex.
               default_tools_approval_mode: "approve",
               tool_timeout_sec: WAIT_MS / 1000,
             },
-          },
-        }
-      : {}),
+            // Called from the model's JavaScript ("code mode"), a tool that waits for a person is left behind after
+            // 30 seconds, and the model pays to look again or ends its turn. Called directly, it's waited for.
+            "features.code_mode.direct_only_tool_namespaces": [`mcp__${TOOLS_SERVER}`],
+          }
+        : {}),
+    },
   };
   let thread: unknown;
   if (turn.resumeSessionId) {
@@ -230,6 +241,11 @@ function isUsageLimit(error: unknown): boolean {
   return isRecord(error) && error.codexErrorInfo === "usageLimitExceeded";
 }
 
+interface Tokens {
+  input: number;
+  output: number;
+}
+
 interface Completion {
   status: string;
   error: string | null;
@@ -253,7 +269,8 @@ class CodexTurn {
   private readonly waiters = new Map<string, (completion: Completion) => void>();
   /** Questions waiting for BotDesk, by Codex's request id, so `serverRequest/resolved` can withdraw one. */
   private readonly asking = new Map<string, AbortController>();
-  private tokens: { base: { input: number; output: number }; latest: { input: number; output: number } } | undefined;
+  /** By turn, since a thread's numbers go on from its earlier turns: where the turn began, and where it is. */
+  private readonly tokens = new Map<string, { base: Tokens; latest: Tokens; helper: boolean }>();
 
   constructor(private readonly io: TurnIO) {}
 
@@ -266,8 +283,11 @@ class CodexTurn {
   }
 
   usage(): Usage | undefined {
-    if (!this.tokens) return undefined;
-    return { inputTokens: Math.max(0, this.tokens.latest.input - this.tokens.base.input), outputTokens: Math.max(0, this.tokens.latest.output - this.tokens.base.output) };
+    // Only this turn and its helpers': when a thread continues, Codex first says again what its last turn used.
+    const turns = [...this.tokens].filter(([turnId, { helper }]) => helper || turnId === this.turnId).map(([, tokens]) => tokens);
+    if (turns.length === 0) return undefined;
+    const sum = (of: keyof Tokens) => turns.reduce((all, { base, latest }) => all + Math.max(0, latest[of] - base[of]), 0);
+    return { inputTokens: sum("input"), outputTokens: sum("output") };
   }
 
   completed(turnId: string): Promise<Completion> {
@@ -278,6 +298,11 @@ class CodexTurn {
 
   notification(method: string, params: unknown): void {
     if (!isRecord(params)) return;
+    // Its helpers (sub-agents) work on threads of their own, reported here as well. What they do belongs to this
+    // turn; what they say and plan is for the agent that asked them, not for the chat.
+    const helper = this.threadId !== undefined && typeof params.threadId === "string" && params.threadId !== this.threadId;
+    if (helper && (method === "item/agentMessage/delta" || method === "turn/plan/updated" || method === "error")) return;
+    if (helper && isRecord(params.item) && params.item.type === "agentMessage") return;
     switch (method) {
       // Codex settled one of its questions itself (it timed out, or the turn moved on): it's withdrawn.
       case "serverRequest/resolved":
@@ -291,7 +316,7 @@ class CodexTurn {
       case "turn/plan/updated":
         return this.plan(params.plan);
       case "thread/tokenUsage/updated":
-        return this.tokenUsage(params);
+        return this.tokenUsage(params, helper);
       case "error":
         if (params.willRetry !== true && isRecord(params.error)) {
           this.error = asString(params.error.message) ?? this.error;
@@ -359,16 +384,15 @@ class CodexTurn {
     this.emit({ type: "plan", steps });
   }
 
-  private tokenUsage(params: Record<string, unknown>): void {
-    // Before turn/start's answer is read, an update can only be for the turn just started (a run starts
-    // one): Codex may send both at once, and the answer is read after the lines that came with it.
-    if ((this.turnId !== undefined && params.turnId !== this.turnId) || !isRecord(params.tokenUsage)) return;
-    const read = (value: unknown) => (isRecord(value) ? { input: num(value.inputTokens), output: num(value.outputTokens) } : { input: 0, output: 0 });
+  private tokenUsage(params: Record<string, unknown>, helper: boolean): void {
+    const turnId = asString(params.turnId);
+    if (!turnId || !isRecord(params.tokenUsage)) return;
+    const read = (value: unknown): Tokens => (isRecord(value) ? { input: num(value.inputTokens), output: num(value.outputTokens) } : { input: 0, output: 0 });
     const total = read(params.tokenUsage.total);
     const last = read(params.tokenUsage.last);
-    // The first update of the turn sets the baseline: the thread's total before this turn.
-    this.tokens ??= { base: { input: total.input - last.input, output: total.output - last.output }, latest: total };
-    this.tokens.latest = total;
+    // The first update of a turn sets where it began: the thread's total before it.
+    const base = this.tokens.get(turnId)?.base ?? { input: total.input - last.input, output: total.output - last.output };
+    this.tokens.set(turnId, { base, latest: total, helper });
   }
 
   async request(method: string, params: unknown, id: string | number = ""): Promise<unknown> {

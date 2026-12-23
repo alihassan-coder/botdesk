@@ -81,7 +81,8 @@ class PushSender:
             log.info("The push service %s didn't answer (%s).", service, type(error).__name__)
             return Delivery("later")
         except (UnsafeUrl, BadSubscription) as error:
-            log.warning("A device's push address (%s) can't be used, so it's removed: %s", service, type(error).__name__)
+            reason = type(error).__name__
+            log.warning("A device's push address (%s) can't be used, so it's removed (%s).", service, reason)
             return Delivery("gone")
         if status in (404, 410):
             return Delivery("gone")

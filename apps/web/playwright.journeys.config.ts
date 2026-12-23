@@ -11,7 +11,11 @@ import { API_URL, STAND_IN_AI_URL, WEB_URL } from "./journeys/addresses";
  * On your machine: an empty Postgres database (with pgvector) in JOURNEYS_DATABASE_URL, and a web
  * build that calls this API: `NEXT_PUBLIC_API_URL=http://localhost:8300 pnpm build`.
  * What each part printed is in test-results-journeys/logs.
+ *
+ * The desktop app's journey also needs that app built (`pnpm --filter @botdesk/desktop build`) and a
+ * folder with the real `opencode` in it, in JOURNEYS_OPENCODE. Without it, that journey isn't walked.
  */
+const DESKTOP_APP = /desktop-app\.spec\.ts/;
 const port = (url: string) => new URL(url).port;
 const RESULTS = "test-results-journeys";
 const LOGS = `${RESULTS}/logs`;
@@ -63,8 +67,9 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [
-    { name: "computer", use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
+    { name: "computer", testIgnore: DESKTOP_APP, use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
     { name: "phone", testMatch: /first-answer\.spec\.ts/, use: { ...devices["Pixel 7"], channel: "chrome" } },
+    ...(process.env.JOURNEYS_OPENCODE ? [{ name: "desktop app", testMatch: DESKTOP_APP }] : []),
   ],
   // Started in this order, each once the one before it answers.
   webServer: [

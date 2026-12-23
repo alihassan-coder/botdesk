@@ -28,6 +28,7 @@ from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
+from src.plugins.web import WEB_HELPERS
 from src.runtime import local_tools, tool_pipeline, tool_search, toolset
 from src.runtime.event_bus import EventBus
 from src.runtime.graph.handoffs import handoff_result
@@ -304,6 +305,7 @@ class _Asked:
 async def _toolset(deps: ToolDeps, db: AsyncSession, run: Run) -> toolset.Toolset:
     """The run's tools now, less those a local turn can't use here."""
     tools = await toolset.load(db, deps.registry, run.id, deps.mcp)
+    tools = tools.only(lambda tool: tool.name != WEB_HELPERS)  # these agents have helpers of their own (ADR 0047)
     if deps.settings.worker_mode == "separate":
         # A bot's browser lives in the process that opened it, and one bot's calls may reach several.
         return tools.without({BROWSER_PLUGIN_ID})

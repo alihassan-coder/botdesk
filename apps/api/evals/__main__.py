@@ -54,7 +54,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(report.compare(Path(argv[1]), Path(argv[2])))
         return
 
-    parser = argparse.ArgumentParser(prog="python -m evals", description="BotDesk's 20 real jobs")
+    parser = argparse.ArgumentParser(prog="python -m evals", description="BotDesk's real jobs")
     parser.add_argument("--model", required=True, help="provider/model")
     parser.add_argument("--job", action="append", default=[], help="only this job (repeat for more)")
     parser.add_argument("--times", type=int, default=1, help="runs of each job (models vary: 3 is steadier)")

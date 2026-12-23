@@ -5,6 +5,7 @@
                            └─ call_model ─┬─ no tool calls ─→ check_answer ─→ save_reply → remember
                                           │                        └─ a real problem, once ─→ call_model
                                           └─ tool calls ─→ prepare_call ─┬─ team.handoff ─→ hand_off ─┐
+                                  (web.helpers) start_helpers ⇉ helper ⇉ helpers_done ───┤
                                                                          ├─ auto ──→ execute_tool ────┤
                                                                          ├─ ask ───→ approval_gate ───┤
                                                                          └─ deny ─────────────────────┤
@@ -16,7 +17,8 @@
                         stopped_at_limit ─(Continue)→ call_model
 
 Tool calls are handled one at a time (ADR 0004 §7), except reads the model asked for together:
-`run_reads` runs those at the same time first (`tool_calls.py`). A step that handed off tasks ends with the
+`run_reads` runs those at the same time first (`tool_calls.py`). Helpers (ADR 0047) are one step of the
+graph each, side by side, so each one's finding is saved as it ends. A step that handed off tasks ends with the
 run paused in `wait_for_tasks` (an `interrupt`, like `approval_gate`) until every task has ended;
 then the model reads their results and goes on, writing a new message. The checkpointer saves the state after
 every node, keyed by the run id. Each node is safe to run twice (§4.1): when a paused run
@@ -38,6 +40,7 @@ from src.runtime.graph.core_tools import find_tools, read_skill, update_plan
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.desktop_turn import desktop_turn
 from src.runtime.graph.handoffs import hand_off, save_progress, wait_for_tasks
+from src.runtime.graph.helpers import helper, helpers_done, start_helpers
 from src.runtime.graph.limit_stop import stopped_at_limit
 from src.runtime.graph.model_step import call_model
 from src.runtime.graph.reply import remember, save_reply
@@ -52,9 +55,11 @@ from src.runtime.graph.routing import (
     after_recall,
     after_recheck,
     after_remember,
+    to_helpers,
 )
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_calls import approval_gate, execute_tool, finish_call, prepare_call, recheck_call, run_reads
+from src.runtime.helpers import HelperJob
 
 
 def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[RunState, RunDeps, RunState, RunState]:
@@ -80,6 +85,9 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("desktop_turn", desktop_turn)  # local agents (ADR 0033)
     graph.add_node("stopped_at_limit", stopped_at_limit)  # answered at its limit: waits for Continue
     graph.add_node(CHECK_NODE, check_answer)  # another AI looks at the work (ADR 0041)
+    graph.add_node("start_helpers", start_helpers)  # helpers (ADR 0047)
+    graph.add_node("helper", helper, input_schema=HelperJob)
+    graph.add_node("helpers_done", helpers_done)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_conditional_edges("recall", after_recall)
@@ -90,6 +98,9 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_conditional_edges("recheck_call", after_recheck)
     graph.add_edge("execute_tool", "finish_call")
     graph.add_edge("hand_off", "finish_call")
+    graph.add_conditional_edges("start_helpers", to_helpers, ["helper", "finish_call"])
+    graph.add_edge("helper", "helpers_done")
+    graph.add_edge("helpers_done", "finish_call")
     graph.add_edge("save_progress", "wait_for_tasks")
     graph.add_edge("wait_for_tasks", "call_model")
     graph.add_conditional_edges("finish_call", after_call)

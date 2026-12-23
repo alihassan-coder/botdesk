@@ -1,6 +1,6 @@
-# The 20 real jobs
+# The real jobs
 
-Twenty everyday tasks a bot must do correctly, run by a real model and scored by code. Run them before each release, and before and after any change to the runtime or the prompt.
+Twenty-two everyday tasks a bot must do correctly, run by a real model and scored by code. Run them before each release, and before and after any change to the runtime or the prompt.
 
 ## Run them
 
@@ -13,11 +13,11 @@ uv run python -m evals --model openai/gpt-6-luna --job next-tuesday --job asks-f
 uv run python -m evals compare evals/results/<before>.json evals/results/<after>.json
 ```
 
-You get a line per job as it finishes, then a table (passed or failed with the reason, steps, tokens, cost, time) and "18 of 20 passed". The same goes to `evals/results/` as JSON (not committed). `compare` lists what got worse and better. The command exits 1 when a job didn't pass.
+You get a line per job as it finishes, then a table (passed or failed with the reason, steps, tokens, cost, time) and "20 of 22 passed". The same goes to `evals/results/` as JSON (not committed). `compare` lists what got worse and better. The command exits 1 when a job didn't pass.
 
 - Each job gets a fresh organization in an in-memory database. It never reads the app's database, and nothing is sent anywhere except to the model's provider.
 - Runs, tools, policy, approvals, handoffs, limits and Files are the real ones. Gmail, the calendar and the web are a pretend world (`evals/world.py`). A scripted person approves what the job allows and denies the rest.
-- The pretend Gmail is the real plugin's tools with other handlers, so it can't drift. There's no calendar plugin yet, and `web.search` / `web.read` are our guess at a plain pair: when real ones land, copy their names and schemas.
+- The pretend Gmail is the real plugin's tools with other handlers, so it can't drift. There's no calendar plugin yet, and the web's `search` and `read` are a plain pair close to the real ones. `web.helpers` is the real tool, reading that pretend web: one job must send out helpers and one must not, since they cost money ([ADR 0047](../adr/0047-helpers-that-read-at-the-same-time.md)).
 - Memory isn't tested: it needs Postgres.
 
 ## What it costs

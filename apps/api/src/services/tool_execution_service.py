@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import utcnow
 from src.models import Approval, Run, ToolExecution
 from src.plugins.team import is_team_tool
+from src.plugins.web import WEB_HELPERS
+from src.runtime.helper_card import helpers_part
 
 # What a run reads when it carries on after a person checked a call that may have been done.
 CHECKED_DONE = "A person checked: it was done."
@@ -55,6 +57,7 @@ class NewCall:
     trace: str
     error: str | None = None
     connection_id: uuid.UUID | None = None  # the account it works on (and its approval asks about)
+    helper_of: uuid.UUID | None = None  # the call whose helper makes it (ADR 0047)
 
 
 @dataclass(frozen=True)
@@ -108,6 +111,7 @@ async def record_call(db: AsyncSession, run: RunRef, call: NewCall, approval: Ap
         args_hash=args_hash(call.args),
         error=call.error,
         connection_id=call.connection_id,
+        helper_of=call.helper_of,
         created_at=now,
         finished_at=now if call.decision in ("deny", "invalid") else None,
     )
@@ -249,17 +253,21 @@ async def reply_cards(
 
     Leaves out `exclude_execution_ids` (cards already shown in an earlier message of the run, when
     it paused for handed-off tasks) and core tools like `team.handoff`, whose handoff card is what
-    people see (ADR 0014)."""
+    people see (ADR 0014). Helpers (ADR 0047) are one card, without a line for each thing they looked up."""
     rows = await db.execute(
         select(ToolExecution, Approval.id, Approval.status)
         .outerjoin(Approval, Approval.tool_execution_id == ToolExecution.id)
-        .where(ToolExecution.run_id == run_id)
+        .where(ToolExecution.run_id == run_id, ToolExecution.helper_of.is_(None))
         .order_by(ToolExecution.created_at, ToolExecution.id)
     )
     excluded = set(exclude_execution_ids)
     cards: list[dict[str, Any]] = []
     for execution, approval_id, approval_status in rows:
         if str(execution.id) in excluded or is_team_tool(execution.tool_name):
+            continue
+        if execution.tool_name == WEB_HELPERS and execution.decision == "auto":
+            if execution.result:  # none when they weren't sent out: that's between the bot and BotDesk
+                cards.append(helpers_part(execution.id, execution.result))
             continue
         if approval_id:
             cards.append({"type": "approval", "approvalId": str(approval_id)})
@@ -269,10 +277,12 @@ async def reply_cards(
 
 
 async def of_run(db: AsyncSession, run_id: uuid.UUID) -> list[ToolExecution]:
-    """A run's tool calls in the order they were made, without the ones the graph handles itself (a handoff:
-    its card and its results are in the chat)."""
+    """A run's own tool calls in the order they were made, without handoffs (their card and their results are in
+    the chat) and without what its helpers looked up (what they found is their call's result)."""
     calls = await db.scalars(
-        select(ToolExecution).where(ToolExecution.run_id == run_id).order_by(ToolExecution.created_at, ToolExecution.id)
+        select(ToolExecution)
+        .where(ToolExecution.run_id == run_id, ToolExecution.helper_of.is_(None))
+        .order_by(ToolExecution.created_at, ToolExecution.id)
     )
     return [call for call in calls if not is_team_tool(call.tool_name)]
 
@@ -298,6 +308,20 @@ async def settle(
             started_at=func.coalesce(ToolExecution.started_at, now),
             finished_at=now,
         )
+    )
+
+
+async def close_helper_calls(db: AsyncSession, run_id: uuid.UUID, *, id_starts: str, error: str) -> None:
+    """The lookups of a helper that ended before they did (`id_starts`: its call ids'). They only read, so
+    nobody needs to find out whether they happened."""
+    await db.execute(
+        update(ToolExecution)
+        .where(
+            ToolExecution.run_id == run_id,
+            ToolExecution.tool_call_id.startswith(id_starts, autoescape=True),
+            ToolExecution.status.in_(("ready", "started")),
+        )
+        .values(status="failed", error=error, finished_at=utcnow())
     )
 
 

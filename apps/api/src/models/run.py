@@ -152,6 +152,9 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     finished_at: Mapped[datetime | None]
     # The account the call worked on (ADR 0010 §9), when its plugin has one.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
+    # A helper's lookup (ADR 0047): the `web.helpers` call that sent the helper out. Empty: the bot's own call.
+    # Not a foreign key: both rows go with their run, and one would search the table for each row deleted.
+    helper_of: Mapped[uuid.UUID | None]
 
 
 def really_succeeded(status: str, result: Mapping[str, Any] | None) -> bool:

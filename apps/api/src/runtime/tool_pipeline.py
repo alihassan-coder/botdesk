@@ -251,9 +251,11 @@ async def record(
     tainted: bool,
     approval_expiry: timedelta,
     local_turn_id: uuid.UUID | None = None,
+    helper_of: uuid.UUID | None = None,
 ) -> Recorded:
     """Save the decision (and the approval, when the policy asks). Safe to call twice.
-    `local_turn_id`: the local turn whose agent makes the call (ADR 0036)."""
+    `local_turn_id`: the local turn whose agent makes the call (ADR 0036). `helper_of`: the `web.helpers`
+    call whose helper makes it (ADR 0047)."""
     draft = None
     if call.decision == "ask" and call.tool:
         draft = ApprovalDraft(
@@ -272,6 +274,7 @@ async def record(
         trace=call.trace,
         error=call.refusal,
         connection_id=call.connection.id if call.connection else None,
+        helper_of=helper_of,
     )
     return await executions.record_call(db, run, new, draft)
 

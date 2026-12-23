@@ -2,8 +2,11 @@
 
 from typing import Any, Literal
 
+from langgraph.types import Send
+
 from src.models.desktop import is_local_agent_model
 from src.plugins.team import HANDOFF_TOOL
+from src.plugins.web import WEB_HELPERS
 from src.runtime import tool_search
 from src.runtime.graph.check_step import SENT_BACK
 from src.runtime.graph.state import RunState
@@ -71,10 +74,18 @@ def after_reads(
     return after_call(state) if state.get("read_together") else "prepare_call"
 
 
-def after_prepare(state: RunState) -> Literal["hand_off", "execute_tool", "approval_gate", "finish_call"]:
+def _runs_in(state: RunState) -> Literal["hand_off", "start_helpers", "execute_tool"]:
+    """The node that does the call: two tools are the graph's own."""
+    tool = state["call"].get("tool")
+    return "hand_off" if tool == HANDOFF_TOOL else "start_helpers" if tool == WEB_HELPERS else "execute_tool"
+
+
+def after_prepare(
+    state: RunState,
+) -> Literal["hand_off", "start_helpers", "execute_tool", "approval_gate", "finish_call"]:
     decision = state["call"]["decision"]
     if decision == "auto":
-        return "hand_off" if state["call"].get("tool") == HANDOFF_TOOL else "execute_tool"
+        return _runs_in(state)
     if decision == "ask":
         return "approval_gate"
     return "finish_call"
@@ -84,10 +95,14 @@ def after_gate(state: RunState) -> Literal["recheck_call", "finish_call"]:
     return "recheck_call" if state["call"]["decision"] == "approved" else "finish_call"
 
 
-def after_recheck(state: RunState) -> Literal["hand_off", "execute_tool", "finish_call"]:
-    if state["call"]["decision"] != "approved":
-        return "finish_call"
-    return "hand_off" if state["call"].get("tool") == HANDOFF_TOOL else "execute_tool"
+def after_recheck(state: RunState) -> Literal["hand_off", "start_helpers", "execute_tool", "finish_call"]:
+    return _runs_in(state) if state["call"]["decision"] == "approved" else "finish_call"
+
+
+def to_helpers(state: RunState) -> list[Send] | Literal["finish_call"]:
+    """Each helper gets a step of its own, and they run at the same time (ADR 0047). None to send out: the
+    call was refused, and the bot is told why."""
+    return [Send("helper", job) for job in state.get("helper_jobs") or []] or "finish_call"
 
 
 def after_call(

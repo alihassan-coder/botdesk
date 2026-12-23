@@ -15,6 +15,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from src.plugins.team import HANDOFF_TOOL, is_team_tool
+from src.plugins.web import WEB_HELPERS
 from src.runtime import loop_guard, tool_pipeline, toolset
 from src.runtime.graph.context import _level_now, _openings, _toolset
 from src.runtime.graph.deps import RunDeps
@@ -24,6 +25,8 @@ from src.runtime.tool_pipeline import ToolCallRequest, finished_event
 from src.services import (
     tool_execution_service,
 )
+
+_THE_GRAPHS_OWN = (HANDOFF_TOOL, WEB_HELPERS)  # tools with nodes of their own
 
 
 async def prepare_call(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -95,7 +98,7 @@ async def run_reads(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
                 has_read=deps.has_read,
                 openings=replace(openings, left=openings.left - opened) if openings else None,
             )
-            if prepared.decision != "auto" or prepared.risk != "read" or prepared.tool_name == HANDOFF_TOOL:
+            if prepared.decision != "auto" or prepared.risk != "read" or prepared.tool_name in _THE_GRAPHS_OWN:
                 break
             reads.append((pending, prepared))
             opened += prepared.given_opened

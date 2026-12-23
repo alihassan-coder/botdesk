@@ -200,15 +200,18 @@ async def read_together(db: AsyncSession, queued: Sequence[Run]) -> list[tuple[R
     ends, the one that reads its message, the message). The caller tells people, and commits.
 
     Kept apart, each with its own answer: what a person didn't write (a routine, an event, a teammate's task,
-    another bot), a slash command, a run that had begun before, and what was written before a /new."""
+    another bot), a slash command, a run that had begun before, and what was written before a /new. The runs are
+    locked until the caller commits. One that was stopped or started meanwhile, or is just now (`skip_locked`),
+    reads nothing for another."""
     ids = [run.id for run in queued if run.hop == 0 and run.steps_used == 0 and run.security_level is None]
     rows = await db.execute(
         select(Run, Message)
         .join(Message, Message.id == Run.trigger_message_id)
-        .where(Run.id.in_(ids), Run.requester_id.is_not(None), Message.author_type == "user")
-        .where(Message.author_id == Run.requester_id)
+        .where(Run.id.in_(ids), Run.status == "queued", Run.requester_id.is_not(None))
+        .where(Message.author_type == "user", Message.author_id == Run.requester_id)
         .where(~exists().where(Task.child_run_id == Run.id))
         .order_by(Message.created_at.desc(), Message.id.desc())
+        .with_for_update(of=Run, key_share=True, skip_locked=True)
     )
     newest: dict[uuid.UUID, tuple[Run, tuple[datetime, uuid.UUID] | None]] = {}
     read: list[tuple[Run, Run, uuid.UUID]] = []
@@ -1157,12 +1160,14 @@ async def resolve_attention(db: AsyncSession, run: Run, *, user_id: uuid.UUID, d
     return settled
 
 
-async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stopping", "nothing"]:
-    """Stop button. A queued or paused run is cancelled on the spot ("cancelled"); a running one gets a "stop
-    requested" flag that it checks between steps ("stopping"). Pressed again, or on a run that ended: "nothing"
-    (it's stopping already). The caller commits."""
-    if await cancel_if_not_running(db, run.id):
-        return "cancelled"
+async def request_stop(
+    db: AsyncSession, run: Run, *, why: str | None = None
+) -> Literal["ended", "stopping", "nothing"]:
+    """Stop button. A queued or paused run ends on the spot ("ended"): cancelled, or failed with `why` when it
+    wasn't a person who stopped it. A running one gets a "stop requested" flag that it checks between steps
+    ("stopping"). Pressed again, or on a run that ended: "nothing" (it's stopping already). The caller commits."""
+    if await end_if_not_running(db, run.id, why=why):
+        return "ended"
     first = await db.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == "running", Run.stop_requested.is_(False))
@@ -1172,11 +1177,12 @@ async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stop
     return "stopping" if first.first() is not None else "nothing"
 
 
-async def cancel_if_not_running(db: AsyncSession, run_id: uuid.UUID) -> bool:
+async def end_if_not_running(db: AsyncSession, run_id: uuid.UUID, *, why: str | None) -> bool:
+    how = {"status": "failed", "error": why} if why else {"status": "cancelled"}
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(("queued", *PAUSED_STATUSES)))
-        .values(status="cancelled", finished_at=utcnow())
+        .values(**how, finished_at=utcnow())
         .returning(Run.id)
     )
     return result.first() is not None

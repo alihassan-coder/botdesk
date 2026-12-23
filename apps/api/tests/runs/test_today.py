@@ -7,7 +7,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from src.runtime.chat_model import StandInModel
-from src.runtime.prompt import HistoryLine, build_prompt, later_text, now_text
+from src.runtime.prompt import MEMORIES_INTRO, HistoryLine, build_prompt, later_text, now_text
 
 NOW = datetime(2026, 12, 22, 10, 40, 31, tzinfo=UTC)
 
@@ -45,7 +45,7 @@ def test_the_time_and_memories_come_right_before_the_message_so_the_rest_stays_c
     assert "Be kind." in system and "Likes tea" not in system and "Today is" not in system
     assert "We met." in summary
     assert chat == ["Hi", "Hello!"]
-    assert note == f"[BotDesk] {now_text(NOW, None)}\n\nThings you remember:\n- Likes tea"
+    assert note == f"[BotDesk] {now_text(NOW, None)}\n\n{MEMORIES_INTRO}\n- Likes tea"
     assert message == "What day is it?"
 
 

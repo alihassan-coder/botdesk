@@ -24,7 +24,8 @@ Users of every agent product name plan limits and skipped jobs as their biggest 
 
 - **Only working time counts** towards a turn's hour. Waiting for an approval, a teammate, a plan or a sleeping computer stops the clock. An approval of a local turn lasts as long as any other bot's. When one waits longer than a few minutes, the app ends the agent's process and continues the session once a person has decided.
 - **New messages really wait.** While a bot's local turn in a chat is open, no other run of that bot starts there. When the turn ends, one run answers everything written since.
-- **It doesn't eat someone's plan.** After it has continued twice because of a limit, it asks before it takes a third window: "This has used your Claude limit 3 times. Carry on when it resets?"
+- **It doesn't eat someone's plan.** After it has continued twice because of a limit, it asks before it takes a third window: "This has used your Claude limit 3 times. Carry on when it resets?" An agent that only hears again and again that the limit is still reached is started less and less often, at most once an hour.
+- **It works for someone who is there.** When whoever asked leaves the chat or the organization, their open turns there stop, and the chat says why. No other model carries on in their name.
 
 **Nothing is ever repeated blindly.** A turn goes on only by continuing the agent's own session, which holds what it already did.
 

@@ -9,13 +9,15 @@ Kept apart from `openai_compatible.py` because the OpenAI SDK takes seconds to i
 first time a run talks to one of these models, not when the API starts.
 """
 
+import hashlib
+import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 import openai
 from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
 
@@ -115,9 +117,17 @@ class GeminiChat(_KeepsReasoning):
 class OpenRouterChat(_KeepsReasoning):
     """OpenRouter sends any model's thinking as `reasoning_details` and wants it back unchanged with
     tool results; its Gemini models refuse the request without it.
-    https://openrouter.ai/docs/guides/best-practices/reasoning-tokens"""
+    https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
+
+    Claude is the other way round: its thinking is sealed to the very tools and messages it was written after,
+    and it refuses the request when one of them changed since (`anthropic.py`). OpenRouter has no word for
+    "then leave it out", so that's done here: each answer that streams in keeps a hash of what it was asked."""
 
     _kept_as: str = "openrouter_reasoning"
+
+    @property
+    def _is_claude(self) -> bool:
+        return self.model_name.startswith("anthropic/")
 
     def _kept(self, message: Mapping[str, Any]) -> list[dict[str, Any]]:
         return [{"model": self.model_name, "detail": detail} for detail in message.get("reasoning_details") or []]
@@ -127,19 +137,50 @@ class OpenRouterChat(_KeepsReasoning):
         if details := _joined(entry["detail"] for entry in kept if entry["model"] == self.model_name):
             sent["reasoning_details"] = details
 
+    async def _astream(
+        self, messages: list[BaseMessage], stop: list[str] | None = None, *args: Any, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        asked = ""
+        if self._is_claude:
+            payload = self._get_request_payload(messages, stop=stop, **kwargs)
+            *_, asked = _hashes(payload.get("tools"), payload["messages"])
+        async for chunk in super()._astream(messages, stop, *args, **kwargs):
+            for entry in chunk.message.additional_kwargs.get(self._kept_as, []):
+                entry["asked"] = asked
+            yield chunk
+
+    def _leave_out_what_no_longer_fits(self, messages: Sequence[BaseMessage], payload: dict[str, Any]) -> None:
+        before = _hashes(payload.get("tools"), payload["messages"])
+        for message, sent, asked in zip(messages, payload["messages"], before, strict=False):
+            kept = message.additional_kwargs.get(self._kept_as) or []
+            if any(entry.get("asked") != asked for entry in kept):
+                sent.pop("reasoning_details", None)
+
     def _get_request_payload(
         self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any
     ) -> dict[str, Any]:
         """Claude keeps a prompt only when asked, here too (on instructions and people's messages); the other
         models do it by themselves."""
         messages = self._convert_input(input_).to_messages()
-        keep = self.model_name.startswith("anthropic/") and has_cache_points(messages)
+        keep = self._is_claude and has_cache_points(messages)
         if keep:
             messages = with_cache_control(messages, on_replies=False)
         payload = super()._get_request_payload(messages, stop=stop, **kwargs)
+        if self._is_claude:
+            self._leave_out_what_no_longer_fits(messages, payload)
         if keep:  # not a field of OpenAI's, so its client takes it apart from the others
             payload["extra_body"] = {"cache_control": dict(CACHE_CONTROL), **(payload.get("extra_body") or {})}
         return payload
+
+
+def _hashes(tools: Any, messages: Iterable[dict[str, Any]]) -> Iterator[str]:
+    """What stands before each of `messages`, the tools first, as a hash; and last, one of it all. Each message is
+    read only after its hash was given out, so whoever asks may still change it."""
+    seen = hashlib.sha256(json.dumps(tools, sort_keys=True).encode())
+    for message in messages:
+        yield seen.hexdigest()
+        seen.update(json.dumps(message, sort_keys=True).encode())
+    yield seen.hexdigest()
 
 
 def _joined(pieces: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

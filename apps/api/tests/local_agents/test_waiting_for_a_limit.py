@@ -107,6 +107,37 @@ async def test_a_try_that_only_hears_the_limit_is_still_reached_is_the_same_wait
     assert (failed.status, failed.error) == ("failed", "Claude Code's limit was still reached 25 hours later.")
 
 
+async def test_a_reset_that_is_always_past_is_tried_less_and_less_often(desk: Desk) -> None:
+    """An agent whose clock (or answer) is wrong: not a new process on Ali's PC every five minutes for a week."""
+    thread, turn, run_id = await working(desk, SESSION)
+    tried_after = []
+    for _ in range(6):
+        await out_of_plan(desk, turn["id"], datetime.now(UTC) - HOUR)
+        waits = await desk.turn(run_id)
+        assert waits.resume_at is not None
+        minutes = round((as_utc(waits.resume_at) - datetime.now(UTC)) / MINUTE)
+        tried_after.append(minutes)
+        await cron(desk, later=(minutes + 1) * MINUTE)
+        await desk.take_turn(running=[])
+
+    assert tried_after == [1, 5, 15, 60, 60, 60]
+    assert (await desk.turn(run_id)).limits_used == 1
+    await desk.finish(turn["id"], reply="Done after all.")
+    [waited] = [part for part in (await desk.messages(thread))[-1]["parts"] if part["type"] == "waited"]
+    assert [wait["reason"] for wait in waited["waits"]] == ["limit"]
+    assert round(waited["seconds"] / 60) == sum(tried_after) + len(tried_after)  # one wait, all of its time
+
+
+async def test_an_app_that_cant_go_on_with_a_turn_fails_it_at_the_limit_as_before(desk: Desk) -> None:
+    run_id = await desk.send(await desk.dm(), "Fix the failing test")
+    turn = await desk.take_turn()  # 0.2.1: it would never get the turn again
+
+    await out_of_plan(desk, turn["id"], datetime.now(UTC) + HOUR)
+
+    failed = await desk.run(run_id)
+    assert (failed.status, failed.error) == ("failed", "You've hit your limit.")
+
+
 async def _use_up_windows(desk: Desk, turn_id: str, windows: int) -> None:
     """Each time it works for ten minutes, then the plan is used up."""
     for used in range(1, windows + 1):

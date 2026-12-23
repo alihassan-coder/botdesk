@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict
-from src.models import Approval, Bot, Desktop, LocalTurn, Membership, Run, Task, ToolExecution
+from src.models import Approval, Bot, Desktop, LocalTurn, Run, Task, ToolExecution
 from src.models.desktop import LOCAL_AGENTS, OPEN_TURN_STATES, LocalAgentModel, parse_local_agent_model
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.local_prompt import SEPARATOR, taken_over_text
@@ -46,18 +46,14 @@ UNKNOWN_RESET_GIVES_UP = timedelta(hours=24)
 LONGEST_LIMIT = timedelta(days=8)
 # An agent told to wait again before it worked this long never got a new window: the same wait goes on.
 REAL_WORK = timedelta(minutes=1)
-SAME_LIMIT_RETRY = timedelta(minutes=5)
+# How long it then waits before the next try: each time longer, and at the end every hour.
+SAME_LIMIT_RETRIES = (timedelta(minutes=5), timedelta(minutes=15), timedelta(hours=1))
 LIMITS_BEFORE_ASKING = 3  # it goes on by itself after two; at the third it asks first
 # No tool may run longer. A call that says it's being made since before that isn't: whoever made it died.
 LONGEST_CALL = timedelta(minutes=15)
 MAX_CUT_OFFS = 8  # an agent (or its computer) that dies this often won't finish
 
 NOT_WAITING = "This isn't waiting any more."
-REQUESTER_IS_A_MEMBER = exists().where(
-    Membership.org_id == LocalTurn.org_id, Membership.user_id == LocalTurn.requester_id
-)
-
-
 _HAS_BACKUP: ColumnElement[bool] = exists().where(Bot.id == LocalTurn.bot_id, Bot.backup_model_id != "")
 
 
@@ -80,7 +76,7 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
     stretch = await core.stop_the_clock(db, turn, now)
     await core.end_steps(db, turn, error=core.CUT_OFF)
     same_wait = _limit_wait_goes_on(turn, stretch, now)
-    since = same_wait or now
+    since, again = same_wait or (now, 0)
     resets_at = as_utc(limit.resets_at) if limit.resets_at else None
     if resets_at is not None and resets_at > now + LONGEST_LIMIT:
         resets_at = None
@@ -89,7 +85,7 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
     if same_wait is None:
         turn.limits_used += 1
     turn.state, turn.resets_at = "waiting_limit", resets_at
-    soonest = now + (SAME_LIMIT_RETRY if same_wait else RESET_MARGIN)
+    soonest = now + (SAME_LIMIT_RETRIES[min(again, len(SAME_LIMIT_RETRIES)) - 1] if again else RESET_MARGIN)
     turn.resume_at = max(resets_at + RESET_MARGIN, soonest) if resets_at else now + UNKNOWN_RESET_RETRY
     asks = same_wait is None and turn.limits_used >= LIMITS_BEFORE_ASKING
     turn.waiting_reason, turn.waiting_since = "ask" if asks else "limit", since
@@ -97,14 +93,16 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
     return None
 
 
-def _limit_wait_goes_on(turn: LocalTurn, stretch: timedelta, now: datetime) -> datetime | None:
-    """Since when it has waited for its limit, if it only came back to hear that it's still reached. The wait
-    that seemed over goes on, then."""
-    waited = turn.waited or []
+def _limit_wait_goes_on(turn: LocalTurn, stretch: timedelta, now: datetime) -> tuple[datetime, int] | None:
+    """Since when it has waited for its limit, if it only came back to hear that it's still reached, and how
+    often it has by now. The wait that seemed over goes on, then: of its earlier end only that count is kept."""
+    waited = list(turn.waited or [])
     if not waited or waited[-1]["reason"] != "limit" or stretch >= REAL_WORK:
         return None
-    last, turn.waited = waited[-1], waited[:-1]
-    return now - stretch - timedelta(seconds=int(last["seconds"]))
+    last = waited.pop()
+    again = 1 + (int(waited.pop()["again"]) if waited and "again" in waited[-1] else 0)
+    turn.waited = [*waited, {**last, "seconds": 0, "again": again}]
+    return now - stretch - timedelta(seconds=int(last["seconds"])), again
 
 
 def _whole_hours(waited: timedelta) -> int:
@@ -130,7 +128,10 @@ async def park(db: AsyncSession, turn: LocalTurn, now: datetime) -> None:
 
 
 async def _wait_parked(db: AsyncSession, turn: LocalTurn, now: datetime) -> None:
-    reason = "approval" if await record.pending_question(db, turn) else "teammate"
+    if await record.pending_question(db, turn):
+        reason = "approval"
+    else:
+        reason = "teammate" if await record.open_task(db, turn) else "call"
     if turn.state == "parked" and turn.waiting_reason == reason:
         return
     turn.state, turn.resume_at = "parked", None
@@ -147,10 +148,20 @@ async def parked_turn_of_task(db: AsyncSession, child_run_id: uuid.UUID) -> uuid
     )
 
 
+# Nobody asks for what was decided meanwhile: its agent ended, or its computer is quiet.
+WITHOUT_AN_AGENT = ("parked", "waiting_limit", "interrupted")
+
+
 async def has_no_agent(db: AsyncSession, turn_id: uuid.UUID) -> bool:
     """The turn waits with no agent that would ask for what was decided (`local_tool_service.settle` does)."""
     state = await db.scalar(select(LocalTurn.state).where(LocalTurn.id == turn_id))
-    return state in ("parked", "waiting_limit")
+    return state in WITHOUT_AN_AGENT
+
+
+async def waits_for_its_call(db: AsyncSession, turn: LocalTurn, now: datetime) -> None:
+    """An approved call is about to be made for it: with nothing else to wait for, that's what people see."""
+    if turn.state == "parked":
+        await _wait_parked(db, turn, now)
 
 
 async def settled(db: AsyncSession, turn: LocalTurn, now: datetime) -> None:
@@ -202,7 +213,8 @@ class Moved:
     """What `move_on` leaves to its caller."""
 
     resume: Run | None = None  # the turn ended: its run goes on
-    settle: bool = False  # nothing keeps a parked turn, except perhaps an approved call still to be made
+    settle: bool = False  # it has no agent (any more), and perhaps an approved call still to be made
+    left: uuid.UUID | None = None  # whoever asked for this run left its chat, and it wasn't stopped: stop it
 
 
 NOTHING = Moved()
@@ -210,7 +222,7 @@ NOTHING = Moved()
 
 async def due(db: AsyncSession, settings: Settings, now: datetime) -> list[uuid.UUID]:
     """Open turns that may have to move on: nobody took them in time, their desktop went quiet, they worked too
-    long, or what they waited for may be there. `move_on` looks again, under their locks."""
+    long, what they waited for may be there, or whoever asked left. `move_on` looks again, under their locks."""
     turn = LocalTurn
     offline = now - timedelta(hours=settings.local_turn_offline_hours)
     not_taken = now - timedelta(seconds=settings.local_turn_wait_seconds)
@@ -254,6 +266,7 @@ async def due(db: AsyncSession, settings: Settings, now: datetime) -> list[uuid.
                     ),
                 ),
                 and_(turn.state == "parked", ~asks, ~has_handed_off),
+                and_(turn.state.in_(OPEN_TURN_STATES), ~core.REQUESTER_IS_THERE),
             )
         )
         .order_by(turn.created_at)
@@ -268,20 +281,25 @@ async def move_on(db: AsyncSession, turn_id: uuid.UUID, settings: Settings, now:
     if found is None:
         return NOTHING
     turn, run = found
-    match turn.state:
+    if turn.state in OPEN_TURN_STATES and not await core.requester_is_there(db, turn):
+        return Moved(left=run.id)
+    was = turn.state
+    match was:
         case "queued":
             ended = await _not_taken(db, turn, settings, now)
         case "working":
-            ended = await _still_working(db, turn, settings, now)
+            ended = await _still_working(db, turn, run, settings, now)
         case "interrupted":
-            ended = await _still_away(db, turn, settings, now)
+            ended = await _still_away(db, turn, run, settings, now)
         case "waiting_limit":
             ended = await _limit_over(db, turn, settings, now)
         case "parked":
             return Moved(settle=True)
         case _:
             return NOTHING
-    return Moved(resume=run if ended and run.status == "waiting_desktop" else None)
+    if ended:
+        return Moved(resume=run if run.status == "waiting_desktop" else None)
+    return Moved(settle=was == "working" and turn.state == "interrupted")
 
 
 async def _not_taken(db: AsyncSession, turn: LocalTurn, settings: Settings, now: datetime) -> bool:
@@ -308,7 +326,7 @@ async def _expire(db: AsyncSession, turn: LocalTurn, error: str) -> bool:
     return True
 
 
-async def _still_working(db: AsyncSession, turn: LocalTurn, settings: Settings, now: datetime) -> bool:
+async def _still_working(db: AsyncSession, turn: LocalTurn, run: Run, settings: Settings, now: datetime) -> bool:
     agent, desktop = _names(turn, await core.desktop_name_of(db, turn.desktop_id))
     if core.last_heard(turn) > now - timedelta(seconds=settings.local_turn_lost_seconds):
         if await core.worked_for(db, turn, now) < core.most_work(settings):
@@ -317,6 +335,7 @@ async def _still_working(db: AsyncSession, turn: LocalTurn, settings: Settings, 
         await core.end(db, turn, state="failed", error=f"{agent} on {desktop} ran past its {limit} limit.")
         return True
     if not turn.can_resume:  # an app that wouldn't know the turn if it got it again
+        _may_have_read(turn, run)
         await core.end(db, turn, state="failed", error=f"Lost contact with {desktop}.")
         return True
     heard = core.last_heard(turn)
@@ -327,7 +346,13 @@ async def _still_working(db: AsyncSession, turn: LocalTurn, settings: Settings, 
     return False
 
 
-async def _still_away(db: AsyncSession, turn: LocalTurn, settings: Settings, now: datetime) -> bool:
+def _may_have_read(turn: LocalTurn, run: Run) -> None:
+    """Contact with its agent was lost, so its last steps may never have reached us: whoever goes on, in its
+    session or without, may hold what it read on the computer (ADR 0042)."""
+    turn.has_read = run.has_read = True
+
+
+async def _still_away(db: AsyncSession, turn: LocalTurn, run: Run, settings: Settings, now: datetime) -> bool:
     """Contact was lost in the middle: the backup model takes over soon, unless something had been changed. Else
     the turn waits for its desktop, up to a day."""
     since = as_utc(turn.waiting_since or core.last_heard(turn))
@@ -336,7 +361,7 @@ async def _still_away(db: AsyncSession, turn: LocalTurn, settings: Settings, now
     if not too_long and not (soon and await _backup_may_take_it(db, turn)):
         return False
     _, desktop = _names(turn, await core.desktop_name_of(db, turn.desktop_id))
-    turn.has_read = True
+    _may_have_read(turn, run)
     await core.end(db, turn, state="failed", error=f"Lost contact with {desktop}.")
     return True
 
@@ -388,8 +413,8 @@ async def take_next(
     db: AsyncSession, desktop_id: uuid.UUID, *, running: Collection[uuid.UUID] | None, asked_at: datetime
 ) -> Taken | None:
     """The oldest turn this desktop can work on, now `working`; or one that had to be dealt with first (ask
-    again). Not those of an organization its owner has left: a turn carries the bot's instructions, memories
-    and chat. Two calls never take the same turn.
+    again). Not those of a chat or an organization its owner has left: a turn carries the bot's instructions,
+    memories and chat. Two calls never take the same turn.
 
     `running`: the turns the app still runs an agent for, from an app that knows a turn may be handed to it
     again. A turn of this desktop that was `working` and isn't among them has lost its agent (the app was
@@ -407,7 +432,7 @@ async def take_next(
         mine = and_(LocalTurn.id.not_in(running), or_(queued, gone))
     ids = await db.scalars(
         select(LocalTurn.id)
-        .where(LocalTurn.desktop_id == desktop_id, mine, REQUESTER_IS_A_MEMBER)
+        .where(LocalTurn.desktop_id == desktop_id, mine, core.REQUESTER_IS_THERE)
         .order_by(LocalTurn.created_at, LocalTurn.id)
         .limit(5)
     )
@@ -416,6 +441,8 @@ async def take_next(
         if found is None:
             continue
         turn, run = found
+        if turn.desktop_id != desktop_id:  # it was given to another agent, on another computer, meanwhile
+            continue
         if turn.state in ("working", "interrupted"):
             if running is None or not turn.can_resume or core.last_heard(turn) >= asked_at:
                 continue
@@ -450,7 +477,7 @@ async def _take_cut_off(db: AsyncSession, turn: LocalTurn, run: Run) -> Taken | 
         return None  # one of its calls is being made right now: ask again in a moment
     if turn.state == "working":
         await core.stop_the_clock(db, turn, heard)
-    turn.has_read = run.has_read = True
+    _may_have_read(turn, run)
     turn.cut_offs += 1
     await core.end_steps(db, turn, error=core.CUT_OFF)
     agent, desktop = _names(turn, await core.desktop_name_of(db, turn.desktop_id))
@@ -493,6 +520,8 @@ async def switch(db: AsyncSession, run: Run, *, model_id: str, now: datetime) ->
     session. Another local agent starts anew, told what was done. For an API model the turn ends, and the run
     goes on with it (returned, to resume)."""
     turn = await _waiting_turn(db, run)
+    if turn.state == "interrupted":
+        _may_have_read(turn, run)
     local = parse_local_agent_model(model_id)
     if local is None:
         turn.switched_to = model_id

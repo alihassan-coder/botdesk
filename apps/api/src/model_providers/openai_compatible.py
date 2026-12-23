@@ -158,10 +158,17 @@ class OpenAICompatibleAdapter:
         await post_json(http, url, body, api_key=api_key, headers=_bearer(api_key))
 
     def chat_model(
-        self, model: str, api_key: str, base_url: str | None, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        model: str,
+        api_key: str,
+        base_url: str | None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        max_output: int | None = None,
     ) -> BaseChatModel:
         """Our own HTTP clients: they never follow redirects, time out, and send a custom
-        server's requests through `transport` (see `chat_http_client`)."""
+        server's requests through `transport` (see `chat_http_client`). `max_output` is unused:
+        these APIs let a model write as much as it can."""
         from langchain_openai import ChatOpenAI  # slow SDK: load on first use
 
         from src.model_providers.openai_chat import GeminiChat, OpenAIChat, OpenRouterChat

@@ -12,8 +12,8 @@ from src.model_providers.smaller import smaller_model
 from src.plugins.registry import build_registry
 from src.plugins.web import HelpersArgs
 from src.runtime import tool_pipeline
-from src.runtime.addresses import LEFT_OUT, GivenAddresses
-from src.runtime.helper_card import helpers_part
+from src.runtime.addresses import LEFT_OUT, GivenAddresses, addresses_in
+from src.runtime.helper_card import LiveHelper, PageRead, helpers_part
 from src.runtime.helpers import (
     FINDING_CHARS,
     HELPERS_PER_RUN,
@@ -134,6 +134,51 @@ def test_nothing_can_be_spelled_out_in_what_follows_an_address() -> None:
     bots = GivenAddresses()
     bots.in_a_result(report)
     assert PAGE in bots and PAGE + coded not in bots
+
+
+def test_a_long_report_is_cut_before_an_address_that_doesnt_fit() -> None:
+    """Half an address is a dead link, and the bot could still pass it on as one it was given."""
+    long = f"{PAGE}/{'uk/' * 40}"
+    given = GivenAddresses([PAGE, long])
+    for before in range(FINDING_CHARS - 200, FINDING_CHARS + 1, 7):
+        report = report_of(f"{PAGE} {'x' * before} [Xero]({long}) and more {'y' * 200}", given)
+        assert len(report) <= FINDING_CHARS and report.endswith("…")
+        assert {address.rstrip("…)") for address in addresses_in(report)} <= {PAGE, long}
+        assert not report.endswith("(…")
+
+
+def test_what_the_bot_reads_of_it_is_cut_the_same_way() -> None:
+    links = [f"https://a.example/{n}/pricing-for-a-small-bakery" for n in range(60)]
+    found = " ".join(f'"£{n}" <b>[tool]({link})</b>' for n, link in enumerate(links))
+    result = result_of([finding(n, found=found) for n in range(4)])
+    for helper in result["helpers"]:
+        assert helper["found"].endswith("…") and len(helper["found"]) < len(found)
+        assert {address.rstrip("…)") for address in addresses_in(helper["found"])} <= set(links)
+
+
+def test_a_page_without_a_title_is_called_by_its_address_but_never_half_of_one() -> None:
+    live = LiveHelper(0, "Xero: price")
+    live.read("", f"{PAGE}/{'uk/' * 60}")
+    assert live.pages[0]["title"].startswith("xero.example/pricing/uk/") and live.pages[0]["title"].endswith("…")
+    assert addresses_in(live.pages[0]["title"]) == []
+
+
+def test_the_record_skips_a_page_that_doesnt_fit_and_keeps_how_many_were_read() -> None:
+    def pages(n: int) -> list[PageRead]:
+        long = PageRead(title="Terms", url=f"https://tool{n}.example/{'long' * 300}")
+        both_read = PageRead(title="A comparison", url="https://news.example/compared")
+        own = [PageRead(title=f"Page {p} " * 8, url=f"https://tool{n}.example/{p}") for p in range(8)]
+        return [long, both_read, *own]
+
+    result = result_of([finding(n, pages=pages(n)) for n in range(4)])
+    listed = [[page["url"] for page in helper["pages"]] for helper in result["helpers"]]
+    assert all("https://news.example/compared" in urls and len(urls) > 3 for urls in listed)
+    assert helpers_part(uuid.uuid4(), result)["pagesRead"] == 37  # nine of each one's own, and the one they share
+
+
+def test_a_card_saved_before_pages_were_counted_still_shows() -> None:
+    old = {"helpers": [{"looking_for": "Xero", "status": "done", "found": "£16"}]}
+    assert "pagesRead" not in helpers_part(uuid.uuid4(), old)
 
 
 def test_four_long_reports_all_reach_the_bot_whole_enough() -> None:

@@ -6,16 +6,25 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, or_, select, text, update
+from sqlalchemy import and_, exists, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
-from src.models import Approval, Desktop, LocalTurn, Run, Task, ToolExecution
+from src.models import (
+    Approval,
+    Desktop,
+    LocalTurn,
+    Membership,
+    Run,
+    Task,
+    ThreadParticipant,
+    ToolExecution,
+)
 from src.models.desktop import LOCAL_AGENTS, OPEN_TURN_STATES
 from src.runtime.tool_pipeline import finished_event
 from src.schemas.desktop import LocalTurnView
-from src.services import approval_service
+from src.services import approval_service, thread_service
 from src.services.run_event_service import RUN_EVENTS_CHANNEL, add_event
 
 TURN_UPDATED = "local_turn_updated"
@@ -27,6 +36,7 @@ ENDED_STEP = "The turn ended before this step did."
 CUT_OFF = "Cut off before it finished."
 NOT_KNOWN = "It isn't known whether this was done. Check before you try again."
 ENDED_CALL = "The turn ended before this was done, so it wasn't done."
+REQUESTER_LEFT = "Whoever asked for this isn't in this chat any more, so it stopped."
 
 
 # What people see of a turn
@@ -79,12 +89,42 @@ async def who_waits(db: AsyncSession, turn_id: uuid.UUID) -> list[uuid.UUID]:
     return [key for key in row if key is not None] if row else []
 
 
-# Locks: the run's row first, then the turn's
+# Whom it works for: on their computer, with their plan and in their name, so only while they're in its chat
+
+REQUESTER_IS_THERE = exists().where(
+    ThreadParticipant.thread_id == LocalTurn.thread_id,
+    ThreadParticipant.participant_type == "user",
+    ThreadParticipant.participant_id == LocalTurn.requester_id,
+    Membership.org_id == LocalTurn.org_id,
+    Membership.user_id == LocalTurn.requester_id,
+)
+
+
+async def requester_is_there(db: AsyncSession, turn: LocalTurn) -> bool:
+    """Whether whoever the turn is for is still in its chat, and in its organization: leaving stops their turns
+    (`RunManager.requester_left`), and one that was missed does nothing more in their name."""
+    return turn.requester_id is not None and await thread_service.can_follow(db, turn.thread_id, turn.requester_id)
+
+
+async def open_turns_of(
+    db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, thread_id: uuid.UUID | None
+) -> list[uuid.UUID]:
+    """The runs whose open turns are this member's, in one chat or (None) in all of the organization's."""
+    query = select(LocalTurn.run_id).where(
+        LocalTurn.org_id == org_id, LocalTurn.requester_id == user_id, LocalTurn.state.in_(OPEN_TURN_STATES)
+    )
+    if thread_id is not None:
+        query = query.where(LocalTurn.thread_id == thread_id)
+    return list(await db.scalars(query.order_by(LocalTurn.created_at, LocalTurn.id)))
+
+
+# Locks: the run's row first, then the turn's. `key_share`: whoever saves an event of the run meanwhile (a decision)
+# holds the chat's lock already, and only needs the run to exist. Waiting for that would be a deadlock.
 
 
 async def lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:
     return await db.scalar(
-        select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
+        select(Run).where(Run.id == run_id).with_for_update(key_share=True).execution_options(populate_existing=True)
     )
 
 

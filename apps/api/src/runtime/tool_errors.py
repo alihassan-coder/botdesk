@@ -37,6 +37,12 @@ _CANT_TELL = (
     "It isn't clear whether another try can help: try once more at most, then go another way or say what's missing."
 )
 
+# A call that BotDesk itself never got to the end of, twice (`tool_pipeline.MAX_ATTEMPTS`).
+UNFINISHED_NOTE = (
+    f"{OWN_NOTE} Don't make the same call again: ask for less at a time, go another way, or say in your answer "
+    "what's missing."
+)
+
 
 def retry_note(error: Exception | None, tool: RegisteredTool) -> str:
     """The sentence for a call that failed with `error` (None: its answer couldn't be used)."""

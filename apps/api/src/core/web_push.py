@@ -121,9 +121,8 @@ def encrypt(
 def authorization(endpoint: str, *, private_key: str, contact: str, now: datetime) -> str:
     """The `Authorization` header: a token for this push service only, signed with the server's key.
     `contact`: where its people can reach whoever runs this server (`https:` or `mailto:`)."""
-    parts = urlsplit(endpoint)
     claims = {
-        "aud": f"https://{parts.netloc}",
+        "aud": f"https://{urlsplit(endpoint).hostname}",  # its origin: lower case, without the usual port
         "exp": int((now + TOKEN_LIFE).timestamp()),
         "sub": contact,
     }

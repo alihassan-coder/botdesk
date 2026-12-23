@@ -81,6 +81,17 @@ def test_the_token_reads_and_signs_as_the_rfcs_example() -> None:
         _verified(ours, VAPID_KEY)
 
 
+@pytest.mark.parametrize("host", ["push.example.net:443", "PUSH.Example.net", "Push.Example.NET:443"])
+def test_the_token_names_the_push_services_origin_however_its_address_is_written(host: str) -> None:
+    key = web_push.new_private_key()
+    header = web_push.authorization(
+        f"https://{host}/p/abc", private_key=key, contact="mailto:push@example.com", now=datetime.now(UTC)
+    )
+
+    token = header.split(",")[0].removeprefix("vapid t=")
+    assert _verified(token, web_push.public_key(key))[1]["aud"] == "https://push.example.net"
+
+
 @pytest.mark.parametrize(
     "endpoint",
     [

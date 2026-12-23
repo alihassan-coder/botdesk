@@ -3,6 +3,7 @@ import type { ReceiptPart, ReceiptState } from "@/data/types";
 const COUNTED: [ReceiptState, string][] = [
   ["confirmed", "confirmed"],
   ["fixed", "fixed"],
+  ["not_done", "not done"],
   ["not_confirmed", "not confirmed"],
   ["unchecked", "can't be checked"],
 ];

@@ -29,6 +29,7 @@ describe("ReceiptPart", () => {
 
   it.each([
     ["something isn't confirmed", receipt([row("not_confirmed", { title: "Due date" })])],
+    ["something wasn't done", receipt([row("not_done", { title: "Send an email to Sara", detail: "It failed: no such address." })])],
     ["a disagreement stays", receipt([row("confirmed")], { disagreement: true })],
   ])("starts open when %s", (_, part) => {
     show(part);
@@ -50,6 +51,14 @@ describe("ReceiptPart", () => {
     await user.click(screen.getByRole("button", { name: "Ask @chief to fix it" }));
     expect(send).toHaveBeenCalledExactlyOnceWith("t_chief", "@chief Please fix this: the total is wrong.");
     expect(screen.getByRole("button", { name: "Asked @chief" })).toBeDisabled();
+  });
+
+  it("says plainly what wasn't done, and shows words from outside as text", () => {
+    const { container } = show(receipt([row("not_done", { title: "Send an email to Sara", detail: "It failed: <img src=x onerror=alert(1)>." })], { checker: null }));
+    expect(screen.getByRole("button", { name: "1 not done" })).toBeInTheDocument();
+    expect(screen.getByText("Send an email to Sara")).toHaveTextContent("Not done: Send an email to Sara");
+    expect(screen.getByText("It failed: <img src=x onerror=alert(1)>.")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
   });
 
   it("only links to a safe address", () => {

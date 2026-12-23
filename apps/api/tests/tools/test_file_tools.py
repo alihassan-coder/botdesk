@@ -89,7 +89,7 @@ async def test_saving_and_deleting_are_confirmed_by_reading_storage_back(inbox_m
         found = await registered.spec.confirm(registered.spec.args_model(**args), {}, inbox_manager.ctx)
         return found.confirmed, found.detail
 
-    await inbox_manager.call("save", path="report.md", text="Total: 42")
+    await inbox_manager.call("files.save", path="report.md", text="Total: 42")
     assert await confirmed("save", path="report.md", text="Total: 42") == (
         True,
         "BotDesk read it back and it holds what was saved.",
@@ -97,5 +97,5 @@ async def test_saving_and_deleting_are_confirmed_by_reading_storage_back(inbox_m
     assert (await confirmed("save", path="report.md", text="Total: 43"))[0] is False
     assert await confirmed("save", path="other.md", text="x") == (False, "There's no such file.")
     assert await confirmed("delete", path="report.md") == (False, "The file is still there.")
-    await inbox_manager.call("delete", path="report.md")
+    await inbox_manager.call("files.delete", path="report.md")
     assert await confirmed("delete", path="report.md") == (True, "The file isn't there any more.")

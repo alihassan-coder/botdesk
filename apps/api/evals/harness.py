@@ -118,7 +118,9 @@ def settings_for(model: Model) -> Settings:
         default_model_id=model.id or "anthropic:claude-sonnet-5-5",
         _env_file=None,
     )
-    return settings.model_copy(update={**model.keys, "lend_server_keys": True})
+    # A ready-made chat model stands in for a real one, so no key is needed.
+    stands_in = model.chat_model is not None
+    return settings.model_copy(update={**model.keys, "lend_server_keys": True, "stand_in_model": stands_in})
 
 
 def require_throwaway(settings: Settings) -> None:

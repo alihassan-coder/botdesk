@@ -9,7 +9,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # next/*: parts of a bigger piece of work, tested here before they're joined.
+    branches: [main, "next/*"]
 
 concurrency:
   group: ci-${{ github.ref }}

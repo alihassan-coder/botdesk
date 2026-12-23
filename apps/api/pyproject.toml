@@ -66,6 +66,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
+# A test that hangs says where and ends, instead of holding everything until GitHub gives up.
+faulthandler_timeout = 120
+faulthandler_exit_on_timeout = true
 markers = [
     "postgres: uses the Postgres test database (TEST_DATABASE_URL), so it runs one at a time; set by itself for the `pg` fixture and *_postgres.py files",
 ]

@@ -201,6 +201,7 @@ describe("While you were away (API)", () => {
     const { user } = renderUI(<AwayReport />);
     const approval = await screen.findByRole("group", { name: "Approval: Send an email" });
     await user.click(within(approval).getByRole("button", { name: "Deny" }));
+    await user.click(within(approval).getByRole("button", { name: "Deny" })); // what was wrong is optional
     expect(await screen.findByRole("region", { name: "You're all caught up." })).toContainElement(approval);
   });
 

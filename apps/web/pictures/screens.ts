@@ -55,7 +55,9 @@ export const SCREENS: Screen[] = [
       // Decided, then opened again from the list of decided ones, as a notification tapped late would.
       await page.getByRole("button", { name: "Approve", exact: true }).click();
       await page.getByRole("link", { name: "All approvals" }).click();
-      await page.evaluate(() => history.back());
+      await page.waitForURL(/\/approvals$/); // or going back would leave the app
+      await page.goBack();
+      await page.getByRole("heading", { name: "Nothing left to do here" }).waitFor();
     },
   },
   { name: "routines", path: "/routines" },

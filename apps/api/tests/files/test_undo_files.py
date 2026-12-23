@@ -41,7 +41,8 @@ class Desk:
     async def undo(self, tool: str, result: dict[str, Any], **args: Any) -> UndoResult:
         registered = self.work.app.state.runs.registry.get(f"files.{tool}")
         filler = {"save": {"text": ""}, "edit": {"before": "x", "after": ""}, "delete": {}}[tool]
-        came = await registered.spec.undo(registered.spec.args_model(**filler, **args), result, self.work.ctx)
+        ctx = self.work.as_call("undone:undo")
+        came = await registered.spec.undo(registered.spec.args_model(**filler, **args), result, ctx)
         assert isinstance(came, UndoResult)
         return came
 
@@ -296,7 +297,7 @@ async def test_a_full_server_takes_the_oldest_of_anyones(monkeypatch: pytest.Mon
 
 
 async def test_what_cant_be_kept_is_still_saved(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def full(*_: Any) -> bool:
+    async def full(*_: Any, **__: Any) -> None:
         raise StorageError("The storage doesn't answer.")
 
     await desk.upload("plan.md", b"Ali's plan")

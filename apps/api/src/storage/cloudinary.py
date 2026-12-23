@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from src.storage.base import StorageError, check_key, round_trip
+from src.storage.base import FileGone, StorageError, check_key, round_trip
 
 API = "https://api.cloudinary.com/v1_1"
 TIMEOUT = httpx.Timeout(60.0, connect=10.0)
@@ -103,7 +103,7 @@ class CloudinaryStorage:
 
     def _explain(self, response: httpx.Response) -> StorageError:
         if response.status_code == 404:
-            return StorageError("That file isn't there any more.")
+            return FileGone()
         if response.status_code in (401, 403):
             return StorageError(f"Cloudinary refused the keys for {self.cloud_name}. Check the API key and secret.")
         message = _error_message(response)

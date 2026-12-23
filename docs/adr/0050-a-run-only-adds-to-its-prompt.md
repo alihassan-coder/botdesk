@@ -1,4 +1,4 @@
-# ADR 0048: A run only adds to its prompt
+# ADR 0050: A run only adds to its prompt
 
 Status: accepted, 2026-12-23. Settles where things stand in a bot's prompt, which earlier ADRs left to the code.
 

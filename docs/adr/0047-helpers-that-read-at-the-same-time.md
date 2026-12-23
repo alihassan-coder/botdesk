@@ -28,7 +28,7 @@ A finding is labelled like a page and taints the run. Helpers start with only th
 
 ### 4. Limits
 
-4 at once, 8 a reply. Each: 6 model calls, 3 minutes (never past the run's own time), 3 lookups at once, and a report of 2,500 characters. Near its end it is told to report what it has. One that fails or runs out costs its own part, and the bot is told why. Helpers don't use the bot's steps; their tokens count in usage and the budget like any others.
+4 at once, 8 a reply. Each: 6 model calls, 3 minutes (never past the run's own time), 3 lookups at once, and a report of 2,500 characters. Its last call has no tools: it can only report what it has. One that fails or runs out costs its own part, and the bot is told why. Helpers don't use the bot's steps; their tokens count in usage and the budget like any others.
 
 ### 5. The smaller model of the same provider, where the step down is plain
 

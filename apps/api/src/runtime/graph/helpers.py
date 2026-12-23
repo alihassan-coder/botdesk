@@ -253,7 +253,7 @@ class _Helper:
             if last:
                 messages.append(HumanMessage(content=REPORT_NOW))
             tools = for_helpers(await _toolset(self.deps))
-            answer = await self._ask(messages, self._offered(tools).tools)
+            answer = await self._ask(messages, self._offered(tools).tools, only_words=last)
             if answer.text.strip() and (last or not answer.tool_calls):
                 return answer.text
             if last:
@@ -269,7 +269,7 @@ class _Helper:
         found = _matching_names(first, tools, self.job["task"], limit=tool_search.PRESELECTED)
         return tool_search.tools_for_call(tools.tools(), core_plugins=CORE_PLUGIN_IDS, most_used=[], found=found)
 
-    async def _ask(self, messages: list[BaseMessage], tools: list[RegisteredTool]) -> AIMessage:
+    async def _ask(self, messages: list[BaseMessage], tools: list[RegisteredTool], *, only_words: bool) -> AIMessage:
         while True:
             model_id = self.models[0]
             price = await self.deps.price_for(model_id)
@@ -281,6 +281,7 @@ class _Helper:
                 with_find_tools=False,
                 with_read_skill=False,
                 with_plan=False,
+                only_words=only_words,  # its report: no tool to call instead
                 message_id=None,
                 separator="",
                 remaining_usd=await _check_budget(self.deps, price, chars),

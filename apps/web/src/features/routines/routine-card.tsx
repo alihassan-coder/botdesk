@@ -1,4 +1,4 @@
-import { CalendarClock, ChevronRight, Clock, MessageSquare, MousePointerClick, PenLine, TriangleAlert } from "lucide-react";
+import { CalendarClock, ChevronRight, Clock, MessageSquare, PenLine, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatInZone, pluralize } from "@/lib/format";
@@ -11,7 +11,6 @@ import { BotAvatar } from "@/features/bots/bot-avatar";
 import { RoutineActions } from "./routine-actions";
 
 const SOURCE = {
-  recording: { label: "Recorded by watching you", icon: MousePointerClick },
   chat: { label: "Made from a chat", icon: MessageSquare },
   edit: { label: "Written by hand", icon: PenLine },
 };

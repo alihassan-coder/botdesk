@@ -224,7 +224,7 @@ async def test_one_that_only_reads_on_is_made_to_report_at_its_last_step(desk: D
     model.helper("Xero", *[search(f"Xero pricing {n}") for n in range(20)], report="unused")
     await desk.run(model)
     assert model.asked("Xero") == HELPER_STEPS
-    assert str(model.prompts["Xero"][-1][-1].content) == REPORT_NOW
+    assert str(model.prompts["Xero"][-1][-1].content) == REPORT_NOW and model.offered["Xero"] == []
     assert NO_REPORT in told(model)  # this one still wouldn't, so the bot knows its part is missing
 
 

@@ -1,9 +1,10 @@
-# Runs on every pull request and every push to main. The checks run as separate jobs at the same
-# time (a public repo gets up to 20 jobs at once, 4 CPUs each): the API's lint, types and plugin
-# checks; its SQLite tests on 4 workers; its Postgres tests; the web app's type check and lint; its
-# tests; the web app in a real browser on its demo data; the whole app, web and API together, used the
-# way a stranger would; and the self-hosting smoke test. On your machine, `pnpm check` runs the same
-# checks, `pnpm test:e2e` the demo-data browser ones and `pnpm test:journeys` the whole app.
+# Runs on every pull request, every push to main and, for what changed, every push to next/* (`changed`).
+# The checks run as separate jobs at the same time (a public repo gets up to 20 jobs at once, 4 CPUs
+# each): the API's lint, types and plugin checks; its SQLite tests on 3 machines; its Postgres tests; the
+# web app's type check and lint; its tests; the web app in a real browser on its demo data; the whole app,
+# web and API together, used the way a stranger would; the desktop app; and the self-hosting smoke test.
+# On your machine, `pnpm check` runs the same checks, `pnpm test:e2e` the demo-data browser ones and
+# `pnpm test:journeys` the whole app.
 name: CI
 
 on:
@@ -20,8 +21,46 @@ permissions:
   contents: read
 
 jobs:
+  # A part's branch (next/<part>) runs only the checks its changes can break: GitHub runs 20 jobs at once for
+  # the whole account. Pull requests, main and next/green (where the parts are joined) run everything.
+  changed:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.look.outputs.api }}
+      web: ${{ steps.look.outputs.web }}
+      desktop: ${{ steps.look.outputs.desktop }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - id: look
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          everything() { echo "api=true"; echo "web=true"; echo "desktop=true"; }
+          if [ "$EVENT" != push ] || [ "$BRANCH" = main ] || [ "$BRANCH" = next/green ] \
+            || ! files=$(git diff --name-only origin/next/green...HEAD) \
+            || grep -qE '^(\.github|package\.json|pnpm-lock|pnpm-workspace|turbo|docker)' <<<"$files"; then
+            everything >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          touches() { grep -qE "^($1)" <<<"$files" && echo true || echo false; }
+          {
+            echo "api=$(touches 'apps/api/|plugins/|packages/plugin-sdk/|pyproject\.toml|uv\.lock')"
+            echo "web=$(touches 'apps/web/|packages/characters/|apps/api/src/templates/')"
+            echo "desktop=$(touches 'apps/desktop/|packages/characters/')"
+          } >> "$GITHUB_OUTPUT"
+
   api-checks:
     name: API lint, types and plugins
+    needs: changed
+    if: needs.changed.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -79,6 +118,8 @@ jobs:
 
   api-sqlite:
     name: API tests (SQLite, ${{ matrix.part }} of 3)
+    needs: changed
+    if: needs.changed.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -109,6 +150,8 @@ jobs:
 
   api-postgres:
     name: API tests (Postgres)
+    needs: changed
+    if: needs.changed.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -151,6 +194,8 @@ jobs:
 
   web-checks:
     name: Web type check and lint
+    needs: changed
+    if: needs.changed.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -176,6 +221,8 @@ jobs:
 
   web-tests:
     name: Web tests
+    needs: changed
+    if: needs.changed.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -200,6 +247,8 @@ jobs:
   # The web app in real Chrome on its demo data (apps/web/e2e): a production build, no API.
   web-browser:
     name: Web in a browser (demo data)
+    needs: changed
+    if: needs.changed.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -242,6 +291,8 @@ jobs:
   # journeys are apps/web/journeys; playwright.journeys.config.ts starts every part.
   whole-app:
     name: The whole app
+    needs: changed
+    if: needs.changed.outputs.api == 'true' || needs.changed.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -318,6 +369,8 @@ jobs:
   # Electron app and run local agents against fake tools and a fake server (nothing on the network).
   desktop:
     name: Desktop app
+    needs: changed
+    if: needs.changed.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -349,6 +402,8 @@ jobs:
   # that migrations ran, the API answers and can use the database, and the web app serves pages.
   self-host-smoke:
     name: Self-hosting smoke test
+    needs: changed
+    if: needs.changed.outputs.api == 'true' || needs.changed.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

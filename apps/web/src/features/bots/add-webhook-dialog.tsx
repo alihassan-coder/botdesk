@@ -28,7 +28,7 @@ export function AddWebhookDialog({ bot, open, onClose, onAdded }: { bot: Bot; op
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form
           className="flex flex-col gap-5"
           onSubmit={(event) => {

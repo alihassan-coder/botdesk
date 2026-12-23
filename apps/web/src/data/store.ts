@@ -4922,7 +4922,7 @@ export const useChatMovedOn = ({ id, threadId }: Pick<Message, "id" | "threadId"
 export const useWhoseRun = ({ requesterId }: Pick<Message, "requesterId">): string | undefined =>
   useStore(useCallback((s: State) => {
     if (!requesterId || requesterId === s.currentUserId) return undefined;
-    return s.users.find((u) => u.id === requesterId)?.name ?? "The person who asked";
+    return s.users.find((u) => u.id === requesterId)?.name ?? "Someone else";
   }, [requesterId]));
 
 export const useApproval = (id: string) => useStore(useCallback((s: State) => s.approvals.find((a) => a.id === id), [id]));

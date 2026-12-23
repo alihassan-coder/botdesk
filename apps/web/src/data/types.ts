@@ -291,8 +291,9 @@ export type MessagePart =
   | ReceiptPart
   | HelpersPart;
 
-/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up. */
-export type ReceiptState = "not_confirmed" | "fixed" | "confirmed" | "unchecked";
+/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up;
+ * "not_done" is an action that failed or wasn't allowed. */
+export type ReceiptState = "not_done" | "not_confirmed" | "fixed" | "confirmed" | "unchecked";
 
 export interface ReceiptRow {
   state: ReceiptState;
@@ -801,7 +802,7 @@ export interface Routine {
   description: string;
   /** The schedule in words: "Weekdays at 7 AM". */
   schedule: string;
-  source: "recording" | "chat" | "edit";
+  source: "chat" | "edit";
   /** The demo's step list. API routines have none: `description` says what to do. */
   steps: string[];
   lastRunAt?: ISODate;

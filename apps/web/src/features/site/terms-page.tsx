@@ -43,7 +43,8 @@ const SECTIONS: LegalSection[] = [
       <>
         <p>
           The service doesn&rsquo;t include an AI model. Your organization adds its own keys for the AI providers it
-          chooses. You pay those providers directly for what your bots use, and their terms apply to that use.
+          chooses, or a member lets bots work through a coding agent on their own computer, such as Claude Code, on
+          their own plan. You pay those providers directly for what your bots use, and their terms apply to that use.
         </p>
         <p>We never charge you for the service, and there are no paid plans.</p>
       </>
@@ -132,9 +133,12 @@ const SECTIONS: LegalSection[] = [
     title: "Ending your use",
     body: (
       <p>
-        You can stop using the service at any time. An owner can delete the organization in Settings, which removes its
-        bots, chats, routines, connections and keys. We may suspend or delete an account that breaks these terms or
-        puts the service or other people at risk.
+        You can stop using the service at any time. To have your account or your organization deleted, email{" "}
+        <a href={`mailto:${LINKS.contactEmail}`} className={LEGAL_LINK}>
+          {LINKS.contactEmail}
+        </a>
+        . That removes its bots, chats, routines, connections and keys. We may suspend or delete an account that breaks
+        these terms or puts the service or other people at risk.
       </p>
     ),
   },

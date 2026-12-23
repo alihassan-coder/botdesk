@@ -31,12 +31,16 @@ const SECTIONS: LegalSection[] = [
     body: (
       <ul>
         <li>
-          <strong>Your account:</strong> your name, email address and password. The password is stored only as a
-          one-way hash, never as itself.
+          <strong>Your account:</strong> your name, email address, time zone and password. The password is stored only
+          as a one-way hash, never as itself.
         </li>
         <li>
           <strong>Your organization&rsquo;s work:</strong> bots and their settings, chats, messages, files, routines,
           approvals, the history of what bots did, and what bots remember.
+        </li>
+        <li>
+          <strong>Work on your own computer</strong>, if you let bots work through a coding agent there: its answers, its
+          steps and the questions it asks you. Your sign-in to that agent stays on your computer.
         </li>
         <li>
           <strong>Keys and connections:</strong> your AI provider keys and the sign-ins for apps you connect, such as
@@ -85,6 +89,9 @@ const SECTIONS: LegalSection[] = [
           <li>
             <strong>The apps you connect</strong>, such as Gmail, receive what your bots send or do there.
           </li>
+          <li>
+            <strong>Websites your bots open</strong> see our server&rsquo;s address, as from any visitor.
+          </li>
         </ul>
         <p>We share data with authorities only when the law requires it.</p>
       </>
@@ -118,11 +125,11 @@ const SECTIONS: LegalSection[] = [
       <ul>
         <li>We keep your data while your account and organization exist.</li>
         <li>
-          An organization&rsquo;s owners can have old messages deleted automatically, in Settings &rarr; Organization
-          &rarr; Chat history.
+          An organization&rsquo;s owners can have old messages deleted automatically, in Settings &rarr; Advanced &rarr;
+          Memory &amp; history.
         </li>
         <li>
-          Deleting an organization removes its bots, chats, routines, connections and keys straight away. Copies can
+          When we delete an organization for you, its bots, chats, routines, connections and keys go with it. Copies can
           stay in our database provider&rsquo;s backups for a short time, until they are overwritten.
         </li>
         <li>Our hosting provider keeps request logs for a short time.</li>
@@ -135,8 +142,8 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          You can see and change your profile in Settings &rarr; Profile. To get a copy of your data, or to have your
-          account deleted, email {EMAIL}. We reply within 30 days.
+          You can see and change your profile in Settings &rarr; You. To get a copy of your data, or to have your account
+          or your organization deleted, email {EMAIL}. We reply within 30 days.
         </p>
         <p>
           Depending on where you live, you may have the right to see, correct, delete or move your data, and to object

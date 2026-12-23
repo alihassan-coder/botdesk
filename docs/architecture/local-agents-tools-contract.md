@@ -135,7 +135,7 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 | Agent | How it gets `botdesk_tools` | A call waits |
 |---|---|---|
 | Claude Code | The temp `--mcp-config` file, with `alwaysLoad` and `timeout` = a day; `--allowedTools mcp__botdesk_tools` | 4 min |
-| Codex | `config: {"mcp_servers.botdesk_tools": {url, default_tools_approval_mode: "approve", tool_timeout_sec: 86400}}` on `thread/start` and `thread/resume` | 4 min |
+| Codex | `config: {"mcp_servers.botdesk_tools": {url, default_tools_approval_mode: "approve", tool_timeout_sec: 86400}}` on `thread/start` and `thread/resume`, with `features.code_mode.direct_only_tool_namespaces: ["mcp__botdesk_tools"]`: called from its model's JavaScript, a tool that waits is left behind after 30 s | 4 min |
 | OpenCode 2 | `OPENCODE_CONFIG_CONTENT`: `mcp.servers.botdesk_tools` with `codemode: false`, and `"botdesk_tools_*": "allow"`. Through ACP the tools would only be reachable from Code Mode | 4 min |
 | OpenCode 1 | `mcpServers` in `session/new` and `session/load`, with the same permission | 4 min |
 | Antigravity | `mcpServers` in `session/new` and `session/load`; the app answers its question for these tools | 2 min |

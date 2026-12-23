@@ -13,8 +13,9 @@ import { API_URL, STAND_IN_AI_URL, WEB_URL } from "./journeys/addresses";
  * What each part printed is in test-results-journeys/logs.
  *
  * The desktop app's journeys also need that app built (`pnpm --filter @botdesk/desktop build`) and the real
- * tools, each in a folder of its own (`npm install --prefix <folder>/opencode @opencode/cli`, and so on; the
- * folders' names are in journeys/steps/own-tools.ts), in JOURNEYS_OWN_TOOLS. Without it, they aren't walked.
+ * tools, each in a folder of its own (`npm install --prefix <folder>/codex @openai/codex`, and so on for
+ * Claude Code and OpenCode; the folders' names are in journeys/steps/own-tools.ts), in JOURNEYS_OWN_TOOLS.
+ * Without it, they aren't walked.
  */
 const DESKTOP_APP = /desktop-app\.spec\.ts/;
 const port = (url: string) => new URL(url).port;

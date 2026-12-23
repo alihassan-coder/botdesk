@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import httpx
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.exceptions import ContextOverflowError
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -55,7 +56,7 @@ from src.model_providers.problems import (
     too_long,
     too_many_tools,
 )
-from src.runtime.prompt import from_another_bot
+from src.runtime.prompt import from_another_bot, tells_the_time
 from src.services import default_model, pricing, provider_service
 from src.services.default_model import LocalAgents
 from src.services.model_catalog import ModelCatalog
@@ -146,7 +147,7 @@ class StandInModel(BaseChatModel):
 
     def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
         """The reply text, and the tool call to make (if any)."""
-        last = messages[-1] if messages else None
+        last = next((message for message in reversed(messages) if not tells_the_time(message)), None)
         if isinstance(last, ToolMessage):
             return f"Finished {last.name or 'the tool'}: {last.text}", None
         # Only a person's message can start a tool, never another bot's (it may quote outside text).
@@ -224,11 +225,12 @@ class ModelUnavailable(Exception):
 
 @dataclass(frozen=True)
 class ModelPrice:
-    """Which model a call uses, as recorded in usage, and its price (None = unknown)."""
+    """Which model a call uses, as recorded in usage, its price and how much it reads (None = unknown)."""
 
     model_id: str  # "provider:model", with the default model filled in
     provider: str  # the provider id: "anthropic", "openrouter", "custom-<id>"…
     pricing: Pricing | None
+    context_window: int | None = None  # tokens
 
 
 # Where langchain-anthropic reports a prompt-cache write: in `cache_creation`, or (when Anthropic
@@ -245,21 +247,19 @@ def cache_tokens(usage: Any) -> tuple[int, int]:
     return read, written
 
 
-# Output caps from the budget (see `output_cap`): never fewer tokens than this, and no cap at all
-# when the budget leaves room for more (the model's own limit applies then).
+# Output caps from the budget (see `output_cap`): never fewer tokens than this. A model that doesn't say how much
+# it writes isn't told more than MAX_OUTPUT_CAP, which could be more than it takes: then its own limit applies.
 MIN_OUTPUT_CAP = 256
 MAX_OUTPUT_CAP = 16_000
 
 
 def output_cap(remaining_usd: float | None, price: Pricing | None, prompt_chars: int) -> int | None:
     """How many output tokens the budget left over pays for, after this call's prompt: what one
-    call may add on top of the budget. None when there's no budget, no price, or plenty left."""
+    call may add on top of the budget. None when there's no budget or no price."""
     if remaining_usd is None or price is None or price.output_per_mtok <= 0:
         return None
     prompt_usd = pricing.cost_usd(price, prompt_chars // pricing.CHARS_PER_TOKEN, 0) or 0.0
     tokens = int(round(max(remaining_usd - prompt_usd, 0.0) * 1_000_000 / price.output_per_mtok, 6))
-    if tokens >= MAX_OUTPUT_CAP:
-        return None
     return max(tokens, MIN_OUTPUT_CAP)
 
 
@@ -270,14 +270,15 @@ def cap_output(model: Runnable[Any, Any], chat_model: BaseChatModel, cap: int | 
     if cap is None:
         return model
     own = getattr(chat_model, "max_tokens", None)
-    if isinstance(own, int) and own <= cap:
+    if cap >= (own if isinstance(own, int) else MAX_OUTPUT_CAP):
         return model
     return model.bind(max_tokens=cap)
 
 
-# After OpenRouter's model list can't be fetched, prices for that organization stay unknown this
+# After a provider's model list can't be fetched, prices for that organization stay unknown this
 # long before trying again, so runs don't each wait for a list that isn't coming.
 PRICE_RETRY_SECONDS = 60.0
+LIST_SECONDS = 10.0  # a run waits no longer for a list
 
 
 class ModelResolver:
@@ -298,10 +299,10 @@ class ModelResolver:
         self.catalog = catalog
         self.clock = clock
         self.now = now  # the moment a price is asked for: table prices are effective-dated
-        # (org id, member id) → when its list last failed, and one fetch per key at a time. The
+        # (org id, provider id, member id) → when its list last failed, and one fetch per key at a time. The
         # member is None for the organization's (or the server's) key, the one prices come from.
-        self._price_failed_at: dict[tuple[uuid.UUID, uuid.UUID | None], float] = {}
-        self._price_locks: dict[tuple[uuid.UUID, uuid.UUID | None], asyncio.Lock] = {}
+        self._price_failed_at: dict[tuple[uuid.UUID, str, uuid.UUID | None], float] = {}
+        self._price_locks: dict[tuple[uuid.UUID, str, uuid.UUID | None], asyncio.Lock] = {}
 
     async def price(self, org_id: uuid.UUID, model_id: str, requester_id: uuid.UUID | None = None) -> ModelPrice:
         """The model's price: OpenRouter's from its model list, the built-in providers' from
@@ -309,15 +310,19 @@ class ModelResolver:
         dated change applies from the first call after it), and none for custom servers. Never
         fails: an unknown price is None. Prices are the same for every key, so OpenRouter's list
         comes from the organization's key (or the server's); only when neither exists does the
-        requester's own key fetch it."""
+        requester's own key fetch it. How much the model reads comes from the same lists: fetched for
+        a custom server too (a small model is most often there), else only if it's listed already."""
         full_id = model_id or await self._default_for_price(org_id, requester_id)
         provider_id, _, model = full_id.partition(":")
         spec = BUILT_IN.get(provider_id)
+        ask = provider_id.startswith("custom-") or (spec is not None and spec.kind == "openrouter")
+        info = await self._listed(org_id, provider_id, model, requester_id, ask=ask)
+        reads = info.context_window if info else None
         if spec is None:  # a custom server
-            return ModelPrice(full_id, provider_id, None)
+            return ModelPrice(full_id, provider_id, None, reads)
         if spec.kind != "openrouter":
-            return ModelPrice(full_id, provider_id, pricing.table_price(spec.kind, model, at=self.now()))
-        return ModelPrice(full_id, provider_id, await self._openrouter_price(org_id, model, requester_id))
+            return ModelPrice(full_id, provider_id, pricing.table_price(spec.kind, model, at=self.now()), reads)
+        return ModelPrice(full_id, provider_id, info.pricing if info else None, reads)
 
     async def _default_for_price(self, org_id: uuid.UUID, requester_id: uuid.UUID | None) -> str:
         try:
@@ -325,30 +330,32 @@ class ModelResolver:
         except ModelUnavailable:
             return ""
 
-    async def _openrouter_price(self, org_id: uuid.UUID, model: str, requester_id: uuid.UUID | None) -> Pricing | None:
+    async def _listed(
+        self, org_id: uuid.UUID, provider_id: str, model: str, requester_id: uuid.UUID | None, *, ask: bool
+    ) -> ModelInfo | None:
+        """The model as its provider lists it. `ask`: fetch the list when nobody has since the API started
+        (then it's cached)."""
         if self.catalog is None:
             return None
-        models = self.catalog.cached(org_id, "openrouter")
-        if models is None:  # not listed since the API started: fetch the list once (it's cached)
-            models, has_key = await self._fetch_openrouter_prices(org_id, self.catalog, None)
+        models = self.catalog.cached(org_id, provider_id)
+        if models is None and ask:
+            models, has_key = await self._fetch_list(org_id, self.catalog, provider_id, None)
             if not has_key and requester_id is not None:
-                models, _ = await self._fetch_openrouter_prices(org_id, self.catalog, requester_id)
-        if models is None:
-            return None
-        return next((info.pricing for info in models if info.model == model), None)
+                models, _ = await self._fetch_list(org_id, self.catalog, provider_id, requester_id)
+        return next((info for info in models or [] if info.model == model), None)
 
-    async def _fetch_openrouter_prices(
-        self, org_id: uuid.UUID, catalog: ModelCatalog, member_id: uuid.UUID | None
+    async def _fetch_list(
+        self, org_id: uuid.UUID, catalog: ModelCatalog, provider_id: str, member_id: uuid.UUID | None
     ) -> tuple[list[ModelInfo] | None, bool]:
-        """OpenRouter's model list, and whether there was a key to ask with: the organization's (or
+        """The provider's model list, and whether there was a key to ask with: the organization's (or
         the server's) when `member_id` is None, else that member's own key only. One caller per key
         at a time: the others wait and read the cache. After a failure, None for
         `PRICE_RETRY_SECONDS` without asking again, for that key only, so one member's revoked key
         never holds up anyone else's prices."""
-        slot = (org_id, member_id)
+        slot = (org_id, provider_id, member_id)
         lock = self._price_locks.setdefault(slot, asyncio.Lock())
         async with lock:
-            if member_id is None and (models := catalog.cached(org_id, "openrouter")) is not None:
+            if member_id is None and (models := catalog.cached(org_id, provider_id)) is not None:
                 return models, True  # fetched while this call waited
             failed_at = self._price_failed_at.get(slot)
             if failed_at is not None and self.clock() - failed_at < PRICE_RETRY_SECONDS:
@@ -356,13 +363,14 @@ class ModelResolver:
             try:
                 async with self.sessionmaker() as db:
                     connection = await provider_service.connection_for(
-                        db, org_id, "openrouter", self.settings, self.secrets, requester_id=member_id
+                        db, org_id, provider_id, self.settings, self.secrets, requester_id=member_id
                     )
                 if connection is None or (member_id is not None and connection.source != "member"):
                     return None, False
-                models = await catalog.models(org_id, connection)
+                async with asyncio.timeout(LIST_SECONDS):
+                    models = await catalog.models(org_id, connection)
             except Exception as error:  # a price is never worth failing a run for
-                logger.warning("OpenRouter prices unavailable for org %s: %s", org_id, type(error).__name__)
+                logger.warning("%s's models unavailable for org %s: %s", provider_id, org_id, type(error).__name__)
                 self._price_failed_at[slot] = self.clock()
                 return None, True
             self._price_failed_at.pop(slot, None)
@@ -415,7 +423,14 @@ class ModelResolver:
             raise ModelUnavailable(f"{provider_name(provider_id)}: {error}", "provider_key_invalid") from error
         except AppError as error:
             raise ModelUnavailable(error.message) from error
-        return adapter_for(connection.kind).chat_model(model, connection.api_key, base_url, transport=transport)
+        listed = await self._listed(org_id, provider_id, model, requester_id, ask=False)
+        return adapter_for(connection.kind).chat_model(
+            model,
+            connection.api_key,
+            base_url,
+            transport=transport,
+            max_output=listed.max_output if listed else None,
+        )
 
 
 # Request headers that carry a provider key: OpenAI-style bearer tokens, Anthropic, Azure-style.
@@ -444,7 +459,8 @@ def keys_in(error: BaseException) -> list[str]:
 
 # Its own trouble (500 to 504, Anthropic's 529 "overloaded"), a timeout (408) or a door it keeps shut for
 # this account (403: a country, an API that's switched off), whatever we send.
-_TROUBLE_STATUSES = frozenset({403, 408, 500, 502, 503, 504, 529})
+_PASSING_STATUSES = frozenset({408, 500, 502, 503, 504, 529})
+_TROUBLE_STATUSES = _PASSING_STATUSES | {403}
 # The same, said by an exception's type: SDKs name connection trouble and timeouts this way.
 _UNREACHABLE_NAMES = (
     "ConnectError",
@@ -489,6 +505,19 @@ def provider_unavailable(error: BaseException) -> bool:
         if any(name in type(cause).__name__ for name in _UNAVAILABLE_NAMES):
             return True
     return model_error_code(error) in _UNAVAILABLE_CODES
+
+
+def passes_by_itself(error: BaseException) -> bool:
+    """Whether the same model may well answer in a moment: too much at once, the provider's own trouble, or a
+    connection that dropped. Not a key, a model or a request it refuses. Follows `__cause__`/`__context__`."""
+    if (code := model_error_code(error)) is not None:
+        return code == "provider_rate_limited"
+    return any(
+        status_of(cause) in _PASSING_STATUSES
+        or isinstance(cause, httpx.TransportError)
+        or any(name in type(cause).__name__ for name in _UNAVAILABLE_NAMES)
+        for cause in causes(error)
+    )
 
 
 # How a provider says it refused a tool call the model made (its name or arguments didn't fit the

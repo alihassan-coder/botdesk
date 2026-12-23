@@ -21,6 +21,7 @@ import type {
   ModelProvider,
   Org,
   Promotion,
+  PushSettings,
   Routine,
   SkillDetail,
   Template,
@@ -28,6 +29,8 @@ import type {
   UsageDay,
   User,
 } from "../types";
+import * as helpersDemo from "./helpers-demo";
+import * as waitingDemo from "./waiting-demo";
 
 /*
  * Mock timestamps are measured back from a fixed moment, not from the real clock.
@@ -100,8 +103,8 @@ export const bots: Bot[] = [
   {
     id: "b_talent", name: "Talent Scout", handle: "talent", role: "Recruiting",
     description: "Sources candidates, drafts intros, and books screens.",
-    avatarColor: "emerald", status: "sleeping", statusText: "Sleeping until Monday 9 AM",
-    modelId: "gemini:gemini-3-pro", securityLevel: "read-only", computerMode: "own", computer: "browser", connectionIds: [],
+    avatarColor: "emerald", status: "sleeping", statusText: "Waiting for your Claude limit",
+    modelId: "desktop:claude-code/opus", securityLevel: "read-only", computerMode: "own", computer: "browser", connectionIds: [],
     instructions: "Hiring: senior TypeScript engineers, remote.", createdAt: ago(60 * 24 * 9),
     monthlyBudgetUsd: 30, spentThisMonthUsd: 6.1, memoryEnabled: true,
   },
@@ -128,7 +131,7 @@ export const threads: Thread[] = [
   { id: "t_inbox", kind: "dm", title: "Inbox Manager", botId: "b_inbox", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_inbox" }], lastMessageAt: ago(22), lastMessagePreview: "Inbox at zero. 2 replies need your OK.", unread: 2 },
   { id: "t_launch", kind: "group", title: "Launch crew", leadBotId: "b_chief", createdBy: "u_me", participants: [{ type: "user", id: "u_me" }, { type: "user", id: "u_sara" }, { type: "bot", id: "b_chief" }, { type: "bot", id: "b_sales" }, { type: "bot", id: "b_bugs" }], lastMessageAt: ago(48), lastMessagePreview: "Sara: @bugs can you check the signup flow?", unread: 0 },
   { id: "t_sales", kind: "dm", title: "Sales Outbound", botId: "b_sales", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_sales" }], lastMessageAt: ago(120), lastMessagePreview: "36 drafts queued, 0 sent.", unread: 0 },
-  { id: "t_talent", kind: "dm", title: "Talent Scout", botId: "b_talent", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_talent" }], lastMessageAt: ago(300), lastMessagePreview: "3 intros written up in your voice.", unread: 0 },
+  { id: "t_talent", kind: "dm", title: "Talent Scout", botId: "b_talent", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_talent" }], lastMessageAt: ago(290), lastMessagePreview: waitingDemo.question, unread: 0 },
   { id: "t_expense", kind: "dm", title: "Expense Manager", botId: "b_expense", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_expense" }], lastMessageAt: ago(400), lastMessagePreview: "Report filed. 9 receipts, nothing odd.", unread: 0 },
   { id: "t_bugs", kind: "dm", title: "Bug Fixer", botId: "b_bugs", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_bugs" }], lastMessageAt: ago(600), lastMessagePreview: "Staging login expired. Can you take over?", unread: 0 },
 ];
@@ -277,12 +280,18 @@ export const messages: Message[] = [
     { type: "text", text: "36 drafts queued, 0 sent. Skipped 4 people we contacted in the last 30 days." },
   ] },
   // Talent
-  { id: "m40", threadId: "t_talent", author: { type: "bot", id: "b_talent" }, createdAt: ago(300), parts: [
+  { id: "m40", threadId: "t_talent", author: { type: "bot", id: "b_talent" }, createdAt: ago(300), waited: waitingDemo.waited, parts: [
     { type: "text", text: "3 intros written up in your voice, kept here as notes for you to review. I'm read-only, so I can't draft or send them in Gmail; promote me to “Ask before acting” if you want me to." },
     // `files` below has it too (its text is in `fileContents`, 190 bytes), so it opens in the demo.
     { type: "file", fileId: "file_4", botId: "b_talent", path: "notes/candidates-week-45.csv", contentType: "text/csv", sizeBytes: 190 },
   ] },
+  ...waitingDemo.messages(ago(290), ago(289)),
   // Expense
+  { id: "m48", threadId: "t_expense", author: { type: "user", id: "u_me" }, createdAt: ago(60 * 30), parts: [{ type: "text", text: helpersDemo.question }] },
+  { id: "m49", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(60 * 30 - 2), parts: [
+    { type: "helpers", id: "mock-helpers-1", helpers: helpersDemo.helpers },
+    { type: "text", text: helpersDemo.answer },
+  ] },
   { id: "m50", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(400), parts: [
     { type: "work-log", title: "Expense report", items: [
       { label: "Receipts found", detail: "9 in Gmail", done: true },
@@ -573,6 +582,13 @@ export const desktops: Desktop[] = [
     ],
   },
 ];
+
+/** Notifications: on, on Ali's phone. The demo sends none. */
+export const push: PushSettings = {
+  publicKey: "",
+  kinds: { approvals: true, finished: true, stuck: true },
+  devices: [{ id: "pd_iphone", name: "iPhone", addedAt: ago(60 * 24 * 9), thisDevice: false }],
+};
 
 /** What the bots did overnight, for the "While you were away" report on Home. */
 export const awayReport: AwayReport = {

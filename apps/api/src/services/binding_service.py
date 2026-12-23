@@ -9,11 +9,8 @@ owners, admins and the bot's creator; the organization's by owners and admins. L
 connection as it is is never refused. Callers own the transaction.
 """
 
-import json
-import math
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from typing import Any
 
 from botdesk_plugin_sdk import OAuth2Auth, PluginManifest
 from sqlalchemy import select
@@ -26,7 +23,7 @@ from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.core import CORE_PLUGIN_IDS, OPT_IN_PLUGIN_IDS
 from src.plugins.registry import RegisteredTool, ToolRegistry
-from src.runtime.tool_search import is_on_demand
+from src.runtime.tool_search import app_tokens_limit, is_on_demand, tool_tokens
 from src.schemas.bot_tool import BotToolChange, BotToolMcpOut, BotToolOut, BotToolsOut, BotTriggerOut
 from src.schemas.plugin import PluginToolOut
 from src.services import connection_service
@@ -62,13 +59,17 @@ def tools_out(
     subscriptions: Iterable[TriggerSubscription] = (),
     mcp: Mapping[str, ToolsTabEntry] | None = None,
     computer: str = "browser",
+    context_window: int | None = None,
 ) -> BotToolsOut:
     """One entry per loaded plugin. A plugin with no binding is off, with no connection. Each
     plugin's triggers say whether this bot reacts to them (`subscriptions`, slice 6.3).
 
     `mcp`: the organization's MCP servers (slice 7.4). Their entries say how many tools wait for
     a review and what's wrong with the sign-in; a server none of whose tools is offered right now
-    (all of them changed or new) is still listed, with no tools, so it doesn't just vanish."""
+    (all of them changed or new) is still listed, with no tools, so it doesn't just vanish.
+
+    `context_window`: what the bot's model reads at once, when that's known: it decides whether the
+    apps' tools come on demand."""
     on = {(row.binding_id, row.trigger): row for row in subscriptions}
     servers = mcp or {}
     plugins = [
@@ -79,14 +80,15 @@ def tools_out(
     for entry in servers.values():
         if registry.plugin(entry.plugin_id) is None:
             plugins.append(_waiting_server_out(entry, bindings.get(entry.plugin_id)))
-    return BotToolsOut(plugins=_mark_on_demand(plugins))
+    return BotToolsOut(plugins=_mark_on_demand(plugins, app_tokens_limit(context_window)))
 
 
-def _mark_on_demand(plugins: list[BotToolOut]) -> list[BotToolOut]:
-    """On-demand tools (ADR 0024): with that many tools switched on, every plugin that isn't core
-    comes only when the bot looks its tools up (the run asks the same `is_on_demand`)."""
-    switched_on = sum(len(plugin.tools) for plugin in plugins if plugin.enabled)
-    if not is_on_demand(switched_on):
+def _mark_on_demand(plugins: list[BotToolOut], limit: int) -> list[BotToolOut]:
+    """On-demand tools (ADR 0024, 0049): with that many tools switched on, or that big, every plugin that
+    isn't core comes only when the bot looks its tools up (the run asks the same `is_on_demand`)."""
+    switched_on = [plugin for plugin in plugins if plugin.enabled]
+    app_tokens = sum(plugin.prompt_tokens for plugin in switched_on if plugin.plugin_id not in CORE_PLUGIN_IDS)
+    if not is_on_demand(sum(len(plugin.tools) for plugin in switched_on), app_tokens, limit):
         return plugins
     return [
         plugin.model_copy(update={"on_demand": plugin.enabled and plugin.plugin_id not in CORE_PLUGIN_IDS})
@@ -148,14 +150,8 @@ def _plugin_out(
         ],
         triggers=triggers,
         mcp=_mcp_out(mcp),
-        prompt_tokens=sum(definition_tokens(RegisteredTool(plugin.id, tool).for_model()) for tool in plugin.tools),
+        prompt_tokens=sum(tool_tokens(RegisteredTool(plugin.id, tool)) for tool in plugin.tools),
     )
-
-
-def definition_tokens(definition: dict[str, Any]) -> int:
-    """About how many tokens a tool's definition takes in a model call: a token is roughly 4
-    characters of its JSON (models' own counts differ a little; this is for comparing apps)."""
-    return math.ceil(len(json.dumps(definition, separators=(",", ":"), ensure_ascii=False)) / 4)
 
 
 async def run_bindings(

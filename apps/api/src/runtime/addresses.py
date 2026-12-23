@@ -25,9 +25,11 @@ _BARE = re.compile(
     r"(?<![\w@.:/\-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:[/?#][^\s\"<>\\^`{|}\[\]]*)?", re.I
 )
 _AFTER_IT = ".,;:!?'*_~)…”\u2019»"  # punctuation after an address that isn't part of it (but may be: both count)
+_KEPT_AFTER_IT = 3  # enough for the ")**" or ")." that ends a sentence with a link
 _PARTS = re.compile(r"(https?)://([^/?#]*)(.*)", re.IGNORECASE | re.DOTALL)
 _PLAIN_HOST = re.compile(r"[a-z0-9.-]+(?::\d+)?", re.IGNORECASE)
 _DEFAULT_PORT = {"http": ":80", "https": ":443"}
+_LINK_WITHOUT_ADDRESS = re.compile(r"\[[^\[\]]*\]\($")  # "[Xero](", when its address was cut
 LEFT_OUT = "(an address none of the pages has)"
 _SMALL = 1_000_000  # a page, a limit, a position in a text; a longer number could be someone's data
 
@@ -61,9 +63,25 @@ def only_these_addresses(text: str, known: Iterable[str]) -> str:
     whole = {same_address(address) for address in known}
 
     def kept(match: re.Match[str]) -> str:
-        return match[0] if any(same_address(address) in whole for address in _as_written(match[0])) else LEFT_OUT
+        if same_address(match[0]) in whole:
+            return match[0]
+        address = match[0].rstrip(_AFTER_IT)
+        if same_address(address) not in whole:
+            return LEFT_OUT
+        # What follows it stays, but not all of it: a long tail of "~__~" could spell something out.
+        return address + match[0][len(address) :][:_KEPT_AFTER_IT]
 
     return _ADDRESS.sub(kept, text)
+
+
+def shortened(text: str, limit: int) -> str:
+    """`text` in at most `limit` characters, with a "…" where it was cut. An address that doesn't fit is left
+    out whole: half of one is a dead link, and would count as given."""
+    if len(text) <= limit:
+        return text
+    end = max(limit - 1, 0)
+    end = next((match.start() for match in _ADDRESS.finditer(text) if match.start() < end < match.end()), end)
+    return _LINK_WITHOUT_ADDRESS.sub("", text[:end]).rstrip() + "…"
 
 
 def addresses_a_person_wrote(text: str) -> list[str]:

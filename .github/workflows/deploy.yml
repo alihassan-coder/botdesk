@@ -98,7 +98,8 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: npx --yes vercel@69.5.1 deploy --prod --yes --token "$VERCEL_TOKEN"
+        # The terms and the privacy policy are written for this server (apps/web/src/features/site/legal.ts).
+        run: npx --yes vercel@69.5.1 deploy --prod --yes --build-env NEXT_PUBLIC_LEGAL_PAGES=on --token "$VERCEL_TOKEN"
 
       # The new code is live: the API answers, and a route only the new code has is there (401, not 404).
       - name: Check the live site
@@ -108,8 +109,12 @@ jobs:
             health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-team.vercel.app/api/v1/health)
             desktop=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://botdesk-team.vercel.app/api/v1/desktop/turns/00000000-0000-0000-0000-000000000000/permissions/x/withdraw)
             echo "attempt $attempt: health $health, desktop route $desktop"
-            if [ "$health" = 200 ] && [ "$desktop" = 401 ]; then exit 0; fi
+            if [ "$health" = 200 ] && [ "$desktop" = 401 ]; then live=yes; break; fi
             sleep 15
           done
-          echo "::error::The live site didn't answer as the new code does."
-          exit 1
+          if [ "${live:-}" != yes ]; then echo "::error::The live site didn't answer as the new code does."; exit 1; fi
+          for page in terms privacy; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://botdesk-team.vercel.app/$page")
+            echo "/$page: $code"
+            if [ "$code" != 200 ]; then echo "::error::/$page isn't there: sign-up needs it."; exit 1; fi
+          done

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { actions, useBot, useQueuedRun } from "@/data/store";
+import { ReadWhenDone } from "@/features/local-turns/read-when-done";
 
 /**
  * Under your message while it waits its turn behind the reply being written (ADR 0022): who answers
@@ -15,6 +16,7 @@ export function QueuedNotice({ messageId }: { messageId: string }) {
   const bot = useBot(queued?.botId);
   const [sending, setSending] = useState(false);
   if (!queued) return null;
+  if (queued.afterTurn) return <ReadWhenDone messageId={messageId} botId={queued.botId} />;
   const name = bot?.name ?? "The bot";
 
   if (queued.sendingNow) {

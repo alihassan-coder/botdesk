@@ -122,7 +122,7 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
     const order = messagesIn("t_chief").slice(-5).map((m) => m.author.id);
     expect(order).toEqual(["u_me", "b_chief", "b_sales", "b_inbox", "b_chief"]);
     expect(lastMessageIn("t_chief")).toMatchObject({ status: "complete", parts: expect.arrayContaining([expect.objectContaining({ text: expect.stringMatching(/^Here's the launch plan/) })]) });
-    expect(state().runs).toEqual([]);
+    expect(chiefRun()).toBeUndefined();
     expect(chief().status).toBe("idle");
   });
 
@@ -139,7 +139,7 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
     vi.advanceTimersByTime(1_500); // Sales is working
     await expect(actions.stopReplies("t_chief")).resolves.toEqual({ ok: true });
 
-    expect(state().runs).toEqual([]);
+    expect(chiefRun()).toBeUndefined();
     expect(handoffCards()).toEqual([
       expect.objectContaining({ status: "cancelled", error: "Cancelled: Chief stopped before it finished." }),
       expect.objectContaining({ status: "cancelled" }),
@@ -155,7 +155,32 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
     actions.sendMessage("t_chief", "Morning!");
     finishBotReply();
     expect(handoffCards()).toEqual([]);
-    expect(state().runs).toEqual([]);
+    expect(chiefRun()).toBeUndefined();
+  });
+});
+
+describe("the helpers demo (mock)", () => {
+  const helpers = () => lastMessageIn("t_expense").parts.flatMap((p) => (p.type === "helpers" ? p.helpers : []));
+
+  it("asked to compare things, a bot reads with four helpers, then writes one answer", () => {
+    vi.useFakeTimers();
+    actions.sendMessage("t_expense", "Compare the four tools for ten of us");
+    expect(helpers().map((h) => h.status)).toEqual(["working", "working", "working", "working"]);
+
+    finishBotReply();
+    expect(helpers().map((h) => h.status)).toEqual(["done", "done", "done", "failed"]);
+    expect(lastMessageIn("t_expense")).toMatchObject({ status: "complete", parts: [{ type: "helpers" }, { type: "text", text: expect.stringMatching(/Take Ledgerly/) }] });
+    expect(state().runs.filter((run) => run.threadId === "t_expense")).toEqual([]);
+  });
+
+  it("Stop ends them all, and no answer is written", async () => {
+    vi.useFakeTimers();
+    actions.sendMessage("t_expense", "Compare the four tools");
+    vi.advanceTimersByTime(2_000);
+    await actions.stopReplies("t_expense");
+    finishBotReply();
+    expect(new Set(helpers().map((h) => h.status))).toEqual(new Set(["failed"]));
+    expect(lastMessageIn("t_expense")).toMatchObject({ status: "complete", parts: [{ type: "helpers" }, { type: "text", text: "" }] });
   });
 });
 
@@ -295,7 +320,7 @@ describe("smaller actions", () => {
 
   it("resolveRun answers a run that needs attention at once, with nothing to send", async () => {
     await expect(actions.resolveRun("mock-run-1", "done")).resolves.toEqual({ ok: true });
-    expect(state().runs).toEqual([]);
+    expect(state().runs.some((r) => r.id === "mock-run-1")).toBe(false);
   });
 
   it("markRead clears the unread count", () => {

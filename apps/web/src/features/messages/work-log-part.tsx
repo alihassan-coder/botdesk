@@ -8,7 +8,7 @@ import { PartCard } from "./part-card";
 /**
  * The bot's plan, ticked off as it goes: how far it is, and the step it's on. Once every step is done it
  * folds into one line, unless its steps say what came of them ("✓ Inbox → 12 threads labeled").
- * `isWorking`: the reply is still being written, so the step it's on is moving.
+ * `isWorking`: the reply is being written now, so the step it's on is moving (not while its bot only waits).
  */
 export function WorkLogPart({ part, isWorking = false }: { part: WorkLogPartData; isWorking?: boolean }) {
   const done = part.items.filter((item) => item.done).length;

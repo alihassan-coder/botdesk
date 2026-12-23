@@ -231,6 +231,54 @@ describe("local agents (ADR 0033)", () => {
     expect(toLocalTurn({ ...queued, state: "working" }, undefined, "2026-12-18T10:01:00Z").startedAt).toBeUndefined();
   });
 
+  describe("a turn that waits (ADR 0040)", () => {
+    const working: ApiLocalTurn = { id: "lt1", state: "working", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet", detail: "Reading files" };
+    const limited: ApiLocalTurn = { ...working, state: "waiting_limit", waitingReason: "limit", resumeAt: "2026-12-22T14:01:00" };
+
+    it("takes the reason, the time it carries on and the plan, in either of the plan's shapes", () => {
+      const plan = [{ text: "Read", status: "completed" }, { step: "Write", status: "in_progress" }, { status: "done" }];
+      expect(toLocalTurn({ ...limited, plan }, undefined, "2026-12-22T11:00:00Z")).toMatchObject({
+        state: "waiting_limit", waitingReason: "limit", resumeAt: "2026-12-22T14:01:00Z", waitingSince: "2026-12-22T11:00:00Z",
+        plan: [{ step: "Read", done: true }, { step: "Write", done: false }],
+      });
+    });
+
+    it("an older server sends none of it, and a newer one may send a reason this page doesn't know", () => {
+      expect(toLocalTurn(working, undefined, undefined)).toEqual({
+        id: "lt1", state: "working", desktopId: "d1", desktopName: "Ali's PC", agent: "claude-code", agentName: "Claude Code", model: "sonnet", detail: "Reading files",
+      });
+      expect(toLocalTurn({ ...limited, waitingReason: "weather", resumeAt: null, plan: null }, undefined, undefined)).not.toHaveProperty("waitingReason");
+    });
+
+    it("the wait's clock runs from when it began: kept through updates of the same wait, unknown when nobody saw it start", () => {
+      const waiting = toLocalTurn(limited, toLocalTurn(working, undefined, undefined), "2026-12-22T11:00:00Z");
+      expect(toLocalTurn({ ...limited, resumeAt: "2026-12-22T15:01:00Z" }, waiting, "2026-12-22T14:01:30Z").waitingSince).toBe("2026-12-22T11:00:00Z");
+      expect(toLocalTurn(limited, undefined, undefined).waitingSince).toBeUndefined();
+      expect(toLocalTurn({ ...limited, waitingSince: "2026-12-22T10:59:00" }, waiting, undefined).waitingSince).toBe("2026-12-22T10:59:00Z");
+      // Back in the queue, a new wait begins, and the reset time is over.
+      const again = toLocalTurn({ ...working, state: "queued", resumeAt: "2026-12-22T14:01:00Z" }, waiting, "2026-12-22T14:01:00Z");
+      expect(again.waitingSince).toBe("2026-12-22T14:01:00Z");
+      expect(again.resumeAt).toBeUndefined();
+    });
+
+    it("handed to another agent, it keeps the plan's progress but not the first agent's clock or status", () => {
+      const before = toLocalTurn({ ...limited, plan: [{ step: "Read", status: "done" }] }, undefined, "2026-12-22T11:00:00Z");
+      const handed = toLocalTurn({ ...working, agent: "codex", agentName: "Codex", state: "queued", detail: null }, before, "2026-12-22T11:30:00Z");
+      expect(handed).toMatchObject({ agentName: "Codex", waitingSince: "2026-12-22T11:30:00Z", plan: [{ step: "Read", done: true }] });
+      expect(handed.detail).toBeUndefined();
+    });
+
+    it("a saved reply may say what it waited for", () => {
+      const message = { id: "m1", threadId: "t1", author: { type: "bot" as const, id: "b1" }, parts: [], status: "complete" as const, createdAt: "2026-12-22T14:05:00Z" };
+      const wait = { agent: "claude-code", agentName: "Claude Code", desktopName: "Ali's PC" };
+      const waited = { type: "waited", waits: [{ reason: "limit", ...wait }, { reason: "weather", ...wait }], seconds: 7800, requesterId: "u1" };
+      const said = toMessage({ ...message, parts: [waited, { type: "text", text: "Done." }] });
+      expect(said.waited).toEqual({ waits: [{ reason: "limit", ...wait }], ms: 7_800_000, requesterId: "u1" });
+      expect(said.parts).toEqual([{ type: "text", text: "Done." }]);
+      expect(toMessage(message)).not.toHaveProperty("waited");
+    });
+  });
+
   it("an approval from a local agent says which desktop and tool asked; others have none", () => {
     const desktop = { id: "d1", name: "Ali's PC", agent: "claude-code", agentName: "Claude Code" };
     expect(toApproval({ ...apiApproval, desktop }).desktop).toEqual(desktop);

@@ -1,4 +1,5 @@
 import uuid
+from contextlib import suppress
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
@@ -52,6 +53,20 @@ ThisDesktop = Annotated[Desktop, Depends(current_desktop)]
 Wait = Annotated[int, Query(ge=0, le=25)]  # seconds a call may wait for something to happen
 
 
+def _running_turns(running: Annotated[str | None, Query(max_length=1_000)] = None) -> set[uuid.UUID] | None:
+    """`running=<id>,<id>` (or empty: none); no such parameter, from an app before ADR 0040, is None."""
+    if running is None:
+        return None
+    ids = set()
+    for turn_id in filter(None, running.split(",")):
+        with suppress(ValueError):
+            ids.add(uuid.UUID(turn_id))
+    return ids
+
+
+Running = Annotated[set[uuid.UUID] | None, Depends(_running_turns)]
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def link_desktop(body: DesktopIn, user: CurrentUser, db: Db) -> DesktopCreatedOut:
     """Link this computer (from the desktop app's Settings → Local agents). Its token is in this answer only."""
@@ -89,10 +104,13 @@ async def report_agents(body: AgentsReportIn, desktop: ThisDesktop, db: Db) -> D
 
 
 @desktop_router.get("/turns/next", response_model=LocalTurnOut, responses={204: {"description": "Nothing to do"}})
-async def next_turn(desktop: ThisDesktop, db: Db, runs: Runs, wait: Wait = 0) -> LocalTurnOut | Response:
-    """Take the oldest turn queued for this computer (it's now working on it), or wait up to `wait`
-    seconds for one: 204 when none came."""
-    turn = await desktop_controller.next_turn(db, runs, desktop, wait=wait)
+async def next_turn(
+    desktop: ThisDesktop, db: Db, runs: Runs, running: Running, wait: Wait = 0
+) -> LocalTurnOut | Response:
+    """Take the oldest turn for this computer (it's now working on it), or wait up to `wait` seconds for one:
+    204 when none came. An app that can go on with a turn it had before (ADR 0040) says which turns it still
+    runs an agent for: one that isn't among them, and that it had, is handed to it again."""
+    turn = await desktop_controller.next_turn(db, runs, desktop, wait=wait, running=running)
     return turn if turn is not None else Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

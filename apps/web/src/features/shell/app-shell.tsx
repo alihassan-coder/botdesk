@@ -8,6 +8,7 @@ import { AppSidebar } from "./app-sidebar";
 import { AuthGate } from "./auth-gate";
 import { DesktopApprovals } from "./desktop-approvals";
 import { GuestBanner } from "./guest-banner";
+import { PhoneNotifications } from "./phone-notifications";
 import { UpdateBanner } from "./update-banner";
 
 /**
@@ -15,7 +16,8 @@ import { UpdateBanner } from "./update-banner";
  * The sidebar collapses to an icon rail (remembered in this browser); on phones it's a sheet.
  * Nothing renders until you're signed in (AuthGate). In the desktop app it also reports waiting
  * approvals to the taskbar and as notifications (DesktopApprovals), and says when its own update
- * is downloading or ready (UpdateBanner).
+ * is downloading or ready (UpdateBanner). PhoneNotifications does the same for phones (ADR 0048).
+ * The page keeps clear of a phone's notch and home bar (`py-safe`).
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
   useApplySavedAccent();
@@ -27,7 +29,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         open={sidebarOpen}
         onOpenChange={setSidebarOpen}
         style={{ "--sidebar-width": "17.5rem", "--sidebar-width-icon": "3rem" } as React.CSSProperties}
-        className="h-svh"
+        className="h-svh py-safe"
       >
         <AppSidebar />
         {/* `clip`, not `hidden`: a hidden box still slides when something in it takes the focus. */}
@@ -39,6 +41,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </SidebarInset>
         <CommandPalette />
         <DesktopApprovals />
+        <PhoneNotifications />
       </SidebarProvider>
     </AuthGate>
   );

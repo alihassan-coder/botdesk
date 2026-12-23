@@ -29,6 +29,9 @@ SHIPPED_NODES = frozenset(
         "desktop_turn",
         "stopped_at_limit",
         "check_answer",
+        "start_helpers",
+        "helper",
+        "helpers_done",
     }
 )
 

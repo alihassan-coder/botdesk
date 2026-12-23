@@ -144,9 +144,12 @@ async def test_a_picture_attached_in_the_chat_is_seen() -> None:
         assert red > 240 and green < 15 and blue < 15
 
         assert (await world.run()).tainted  # like reading any file: what it shows is outside text
-        # The next message is about the same picture, in the same place (so a provider's cache still holds).
+        # The next message is about the same picture, in the same place (so a provider's cache still holds). What
+        # BotDesk told the first run comes right before its message, and isn't part of the chat.
         await world.send("And now?")
-        assert api.sent[1]["messages"][: len(api.sent[0]["messages"])] == api.sent[0]["messages"]
+        system, told, asked = api.sent[0]["messages"]
+        assert told["content"].startswith("[BotDesk] Today is")
+        assert api.sent[1]["messages"][:2] == [system, asked]
 
         # Its bytes are only ever in the call, never in what the run saves.
         async with world.app.state.sessionmaker() as db:
@@ -199,7 +202,8 @@ async def test_claude_gets_it_right_after_the_tools_result() -> None:
 
     async with a_world("anthropic:claude-sonnet-5-5", claude_with(api)) as world:
         await world.send("What is this?", await world.upload("photo.png", a_png()))
-        said, label, image = sent[0]["messages"][-1]["content"]
+        told, said, label, image = sent[0]["messages"][-1]["content"]
+        assert told["text"].startswith("[BotDesk] Today is")
         assert said["text"].startswith("What is this?") and "photo.png" in label["text"]
         assert image["type"] == "image" and image["source"]["media_type"] == "image/jpeg"
         assert Image.open(io.BytesIO(base64.b64decode(image["source"]["data"]))).size == (40, 30)

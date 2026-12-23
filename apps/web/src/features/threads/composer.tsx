@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
-import { actions, useChatActivity, useCurrentUser, useIsReplying, useSlashCommands, useThreadMessages } from "@/data/store";
+import { actions, useChatActivity, useCurrentUser, useIsReplying, useReadsWhenDone, useSlashCommands, useThreadMessages } from "@/data/store";
 import type { Delivery, SlashCommand, Thread } from "@/data/types";
 import { clearDraft, insertAtCaret, loadDraft, saveDraft, stepHistory } from "@/lib/drafts";
 import { activeMention, insertMention, rankMentionables, type ActiveMention } from "@/lib/mentions";
@@ -56,6 +56,9 @@ export function Composer({ thread }: { thread: Thread }) {
   const worker = thread.kind === "dm" ? thread.title : "The bot";
   // Paused for a person (an approval), a bot isn't working: a message sent now is answered right away (ADR 0022).
   const paused = useChatActivity(thread.id) === "waiting";
+  const readsWhenDone = useReadsWhenDone(thread.id);
+  // Its bot reads a message at its next step, if you want that: neither when it waits for you nor on someone's computer.
+  const canSendNow = isReplying && !paused && !readsWhenDone;
 
   // The draft is read once hydrated, so the first render matches the server's (which has no storage).
   const hydrated = useSyncExternalStore(neverChanges, () => true, () => false);
@@ -172,10 +175,8 @@ export function Composer({ thread }: { thread: Thread }) {
     if (!canSend) return;
     const command = parseSlashCommand(text, commands);
     if (command?.command.kind === "app") return runAppCommand(command.command.name, command.args);
-    // Paused for you (an approval), the bot isn't working: the message is answered right away either way.
-    const working = isReplying && !paused;
-    actions.sendMessage(thread.id, text.trim(), attachments.uploaded, working ? (delivery ?? "now") : undefined);
-    if (working && delivery === "queue") toast(`Queued. ${worker} answers it after it finishes.`);
+    actions.sendMessage(thread.id, text.trim(), attachments.uploaded, canSendNow ? (delivery ?? "now") : undefined);
+    if (canSendNow && delivery === "queue") toast(`Queued. ${worker} answers it after it finishes.`);
     setText("");
     setMention(null);
     slash.close();
@@ -340,14 +341,14 @@ export function Composer({ thread }: { thread: Thread }) {
                   caretRef.current = boxRef.current?.selectionStart ?? null;
                 }}
               />
-              <KeyHint replying={isReplying} paused={paused} worker={worker} browsing={historyAt !== null} />
+              <KeyHint replying={isReplying} paused={paused} readsWhenDone={readsWhenDone} worker={worker} browsing={historyAt !== null} />
               <div className="ml-auto flex items-center gap-1.5">
                 {isReplying && (
                   <Button type="button" variant="outline" size="icon" className="shrink-0 rounded-full" onClick={() => stopReplies(thread.id)} aria-label="Stop replying">
                     <Square className="fill-current" />
                   </Button>
                 )}
-                {isReplying && !paused && canSend ? (
+                {canSendNow && canSend ? (
                   <SendWhileWorking worker={worker} onSend={send} />
                 ) : (
                   !(isReplying && !canSend) && (
@@ -397,7 +398,7 @@ function useSentTexts(threadId: string): string[] {
 }
 
 /** The quiet line by the buttons saying what the keys do, shown while you're in the box. */
-function KeyHint({ replying, paused, worker, browsing }: { replying: boolean; paused: boolean; worker: string; browsing: boolean }) {
+function KeyHint({ replying, paused, readsWhenDone, worker, browsing }: { replying: boolean; paused: boolean; readsWhenDone: boolean; worker: string; browsing: boolean }) {
   return (
     <p className="ml-2 hidden min-w-0 items-center gap-1 truncate text-xs text-muted-foreground opacity-0 group-focus-within/composer:opacity-100 motion-safe:transition-opacity md:flex">
       {browsing ? (
@@ -405,6 +406,8 @@ function KeyHint({ replying, paused, worker, browsing }: { replying: boolean; pa
           <Kbd>↑</Kbd>
           <Kbd>↓</Kbd> earlier messages, <Kbd>Esc</Kbd> back to your draft
         </>
+      ) : replying && readsWhenDone ? (
+        <>{worker} reads what you write now when it&apos;s done.</>
       ) : replying && paused ? (
         <>{worker} is waiting for you. A message now is answered right away.</>
       ) : replying ? (

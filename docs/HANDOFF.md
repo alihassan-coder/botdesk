@@ -4,8 +4,8 @@ Read this first if you are picking up the work. Delete it when its list is done 
 
 ## In one minute
 
-The "next generation" release was built in twelve parts on 2026-12-22 and landed on `main` before its tests were green. On 2026-12-23 the open review findings were fixed and every test was made to pass on the branch `next/green`.
-
+- **Release 1 is live since 2026-12-23** (`main` cbd9589, <https://botdesk-team.vercel.app>): the "next generation" work of 2026-12-22 (section 4), reviewed and green.
+- **Release 2** is joined on `next/green` (section 2). When it's green and its review findings are fixed, it goes to `main` as one squash merge.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
 - New work is built on `next/*` branches, each cut from `next/green`. CI and the ["Pictures"](../apps/web/pictures/README.md) workflow (every screen, computer and phone, light and dark) run on each push there, without a pull request.
 
@@ -15,19 +15,25 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 
 - **Self-hosters** who rely on AI keys in the server's environment must set `LEND_SERVER_KEYS=true`, or bots without another key stop answering. Put it at the top of the release notes. The public server has no such keys.
 - **Offline development** needs `STAND_IN_MODEL=true` for the stand-in model.
-- **Nobody has checked:** a real AI provider's key, a real local agent (Claude Code, Codex, OpenCode) in the real desktop app, or `apps/api/evals` with a real model.
+- **Checked with the real thing (2026-12-23):** the desktop app's code with OpenCode 2.0 on a free model: it asks before a command, a config file can't switch that off, and a bot's own tool waits for its answer (`BOTDESK_REAL_OPENCODE=1`, `apps/desktop/tests/local-agents/real-opencode.spec.ts`).
+- **Nobody has checked:** a real AI provider's key, Claude Code or Codex for real, a whole job from the chat through the installed desktop app, or `apps/api/evals` with a real model.
 - For some seconds of a deploy, an old worker can take a new Continue and start it from nothing (reasoned in review, not seen).
 - A bot made between the migrations and the deploy has no web search until someone switches it on.
 
-## 2. Being built on `next/*`
+## 2. Release 2, joined on `next/green`
 
-| Branch | What |
-|---|---|
-| `next/waiting-server` | A local agent's work waits for the plan's limit or a computer that's away, and carries on ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)) |
-| `next/phone` | Install on a phone, push notifications for approvals and finished work (ADR 0048) |
-| `next/helpers` | A bot sends out research helpers that read in parallel (ADR 0047) |
-| `next/capability` | Prompt caching, editing and searching files, tool errors that say whether trying again helps |
-| `next/home` | A new public home page |
+| Part | What it gives | Read |
+|---|---|---|
+| waiting | A local agent's work waits for the plan's limit, a person or a computer that's away, and carries on in the agent's own session | [ADR 0040](adr/0040-local-turns-wait-and-resume.md) |
+| phone | BotDesk on a phone's home screen, with notifications for approvals and finished work | [ADR 0048](adr/0048-notifications-on-your-phone.md) |
+| helpers | Up to four research helpers read at the same time | [ADR 0047](adr/0047-helpers-that-read-at-the-same-time.md) |
+| capability | Cheaper runs, editing and searching files, errors that say what to do next, tools on demand by their size | ADR [0049](adr/0049-on-demand-tools-by-size.md), [0050](adr/0050-a-run-only-adds-to-its-prompt.md) |
+| home | A new public home page; the terms and the privacy policy are back on the public site | [plan](design/landing/plan.md) |
+
+- **Migrations** run in this order: waiting `c91f4e2ab7d0`, helpers `4f8c1a6e93b7`, phone `7d1e5c9a3b60`, capability `a52e7c4d18f6`. The new code needs all four.
+- **Installed desktop apps can't wait and resume until a new desktop release:** push the tag `desktop-v<version>` after the server is live ([how](desktop/signing-and-releases.md)).
+- **Don't roll back while runs are going:** the old code ends a run that is in the middle of its helpers without a reply.
+- **Never tried for real:** a phone, a plan that really runs out, Claude's prompt cache, helpers with a real model.
 
 ## 3. Known gaps
 
@@ -47,16 +53,22 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 | senses | Today's date, a memory of tool work, Continue at the limit | [ADR 0045](adr/0045-learning-after-outside-text.md) |
 | web | Try again, four marketplace bots that work, fewer settings pages | [ADR 0044](adr/0044-the-marketplace-holds-four-bots-that-work.md) |
 | away | "While you were away" on Home, and as a daily email | `apps/web/src/features/home` |
-| evals | 20 everyday jobs scored by code | `apps/api/evals/README.md` |
+| evals | Everyday jobs scored by code | `apps/api/evals/README.md` |
 | e2e | The whole app walked in real Chrome in CI | `apps/web/journeys`, [frontend docs](frontend/README.md) |
 
 Decisions made on the way that aren't obvious from the code: only the computer's owner may approve sending what was read on it; the automatic use of a member's plan happens only for a message a person wrote; a bot may only correct its words after a check, never act again; the "Delete organization" button was removed because it did nothing.
 
 Known limit: built-in storage stops taking files at 600 MB for the whole server, and the table doesn't shrink by itself (`VACUUM FULL file_blobs`, ADR 0039).
 
-## 5. Saved, not in this release
+## 5. Release 3, not in this one
 
-`ng/proof-next`: a second opinion on an approval that doesn't fit the request. The other `ng/*` branches are the history behind the one commit on `main` (`ng/join` holds all of it). After what is being built: smaller photos before upload, `searchesWeb` in Models & keys.
+- `next/opinion`: before you approve, another AI says when an action doesn't fit what you asked, and an owner says which company's AI may read bots' work (ADR 0041). Built and green; in review.
+- `next/undo` (server) and `next/undo-web` (screens): one click takes back a label, draft or file change a bot made (ADR 0051, on those branches). Being built; both start from `next/opinion`.
+- After that: smaller photos before upload, `searchesWeb` in Models & keys, a second opinion on what a local agent asks.
+
+The `ng/*` branches are the history behind release 1 (`ng/join` holds all of it).
+
+Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backend](backend/README.md#local-turns-wait-and-carry-on-adr-0040)): not tried yet with a real Claude Code or Codex: a limit reached for real, a computer that sleeps in the middle, an agent ended while it waits for an answer.
 
 ## 6. Working on this
 
@@ -65,4 +77,4 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 - The owner's computer is small (4 cores, 8 GB) and its network slow: run targeted tests there and full runs on GitHub.
 - A full run for a branch: push it as `next/<name>`.
 - Sibling folders `botdesk-wt-*` are git worktrees, one per branch. Remove them after checking that nothing in them is unsaved.
-- Waiting on the owner: Claude logo and Anthropic's Commercial Terms; hosting that stays up, needed before about 18 January 2027; an AI key for the 20 jobs.
+- Waiting on the owner: Claude logo and Anthropic's Commercial Terms; hosting that stays up, needed before about 18 January 2027; an AI key for the scored jobs.

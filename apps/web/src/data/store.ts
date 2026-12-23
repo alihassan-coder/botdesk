@@ -35,22 +35,29 @@ import { accountFor, rememberOAuthReturn } from "@/lib/connections";
 import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
-import { isLocalModel, LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { firstName } from "@/lib/home";
+import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
+import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
+import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
-import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, upsertApproval, withActiveRuns, withPreview, withUnansweredRuns, withWaitingApprovals } from "./api/run-events";
+import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
+import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
+import * as helpersDemo from "./mock/helpers-demo";
 import * as mock from "./mock/fixtures";
 import * as mockTrust from "./mock/trust";
+import * as waitingDemo from "./mock/waiting-demo";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
-  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
+  PushKinds, PushSettings,
+  FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -146,6 +153,8 @@ interface State {
   away: AwayLoad;
   /** The same report as a daily email. Null until loaded. */
   dailyEmail: DailyEmail | null;
+  /** Notifications on your phones and browsers (ADR 0048). Null until loaded. */
+  push: PushSettings | null;
   /** Each bot's record: what it does by itself and what it asks for (ADR 0041), by bot id, once asked for. */
   botTrust: Record<string, BotTrustLoad>;
   connectors: typeof mock.connectors;
@@ -234,7 +243,7 @@ function seed(): State {
     threads: mock.threads,
     messages: mock.messages,
     threadLoads: {},
-    runs: [],
+    runs: [waitingDemo.run], // MOCK: Talent Scout waits for a Claude limit
     endedRunIds: [],
     taskChanges: {},
     approvals: mock.approvals,
@@ -242,6 +251,7 @@ function seed(): State {
     away: { status: "ready", report: mock.awayReport },
     // MOCK: nothing sends email without a server.
     dailyEmail: { available: false, minute: null, confirmed: false },
+    push: mock.push,
     botTrust: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
@@ -303,10 +313,12 @@ function apiSeed(): State {
     botsLoading: true,
     threads: [],
     messages: [],
+    runs: [],
     approvals: [],
     approvalHistory: {},
     away: { status: "loading" },
     dailyEmail: null,
+    push: null,
     botTrust: {},
     routines: [],
     routinesLoading: true,
@@ -499,7 +511,7 @@ function startApiSession(me: ApiMe) {
   const org = linked ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   if (linked && linked.id !== rememberedOrgId()) void messageCache.clear(); // another one's chats, as in `switchToOrg`
   const user = toUser(me.user, org?.role ?? "member");
-  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
+  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] }, push: null }));
   if (org) enterOrg(org);
   keepTimeZone(me);
 }
@@ -782,6 +794,7 @@ const authActions = {
     if (state.guest) leaveGuestMode();
     if (isDemoMode()) return mockAuth.signIn(email, password);
     try {
+      signedInHere = true;
       startApiSession(await authApi.signIn(email.trim(), password));
       return { ok: true };
     } catch (error) {
@@ -794,6 +807,7 @@ const authActions = {
     if (state.guest) leaveGuestMode();
     if (isDemoMode()) return mockAuth.signUp(input); // MOCK: no invites, so the token is ignored.
     try {
+      signedInHere = true;
       startApiSession(await authApi.signUp({ ...input, name: input.name.trim(), email: input.email.trim() }));
       return { ok: true };
     } catch (error) {
@@ -814,6 +828,7 @@ const authActions = {
     signingOut = true; // no chat is saved to this device from now on (see cacheMessages)
     void messageCache.clear();
     forgetLoad();
+    void forgetPushHere(); // the server forgets this device with its session
     try {
       // In the desktop app, this computer stops working for you before the session ends (ADR 0033).
       await unlinkThisComputerOnSignOut();
@@ -1055,6 +1070,7 @@ function closeChatStreams() {
   chatStreams.forEach((close) => close());
   chatStreams.clear();
   leftChats.clear();
+  leftChatWaits.clear();
   stopCheckingLeftChats();
   // Another org's chats, or a fresh start.
   readAt.clear();
@@ -1089,11 +1105,30 @@ function followChat(orgId: string, threadId: string, after?: number): () => void
 
 /** How often a chat you left while a bot was replying there is checked. */
 export const LEFT_CHAT_CHECK_MS = 3_000;
+/** A bot whose local turn waits (ADR 0040) may do so for hours: its chat is checked this often. */
+export const WAITING_CHAT_CHECK_MS = 60_000;
 const leftChats = new Set<string>();
+/** When each of them was last checked. */
+const leftChatCheckedAt = new Map<string, number>();
 let leftChatsTimer: ReturnType<typeof setInterval> | undefined;
+/** What replies there waited for (ADR 0040), when their runs ended unheard: until the chat's messages load again. */
+const leftChatWaits = new Map<string, UnheardWait[]>();
+
+function rememberWaits(threadId: string, listed: ApiThreadRuns["runs"]) {
+  const waits = unheardWaits(state, threadId, listed);
+  if (waits.length > 0) leftChatWaits.set(threadId, [...(leftChatWaits.get(threadId) ?? []), ...waits]);
+}
 
 /** A run that moves on by itself (not one waiting for a person's decision or check). */
 const movesOnItsOwn = (run: ActiveRun) => run.status !== "waiting_approval" && run.status !== "needs_attention";
+
+const isWaitingRun = (run: ActiveRun) => run.status === "waiting_desktop" && waitOf(run.localTurn) !== undefined;
+
+/** Whether it's time to look at a chat you left again: a while after the last look when all its runs only wait. */
+function isCheckDue(threadId: string) {
+  const runs = state.runs.filter((r) => r.threadId === threadId && movesOnItsOwn(r));
+  return !runs.every(isWaitingRun) || Date.now() - (leftChatCheckedAt.get(threadId) ?? 0) >= WAITING_CHAT_CHECK_MS;
+}
 
 /** Check this chat until its runs end, if a bot is still replying there and nothing follows it. */
 function checkWhileAway(threadId: string) {
@@ -1109,6 +1144,7 @@ function stopCheckingLeftChats() {
 
 function stopCheckingWhileAway(threadId: string) {
   leftChats.delete(threadId);
+  leftChatCheckedAt.delete(threadId);
   if (leftChats.size === 0) stopCheckingLeftChats();
 }
 
@@ -1117,10 +1153,12 @@ async function checkLeftChats() {
   const orgId = state.org.id;
   let settled = false;
   await Promise.all(
-    [...leftChats].map(async (threadId) => {
+    [...leftChats].filter(isCheckDue).map(async (threadId) => {
+      leftChatCheckedAt.set(threadId, Date.now());
       const active = await threadApi.activeRuns(orgId, threadId).catch(() => null);
       // Failed (try again next time), another org by now, or opened again meanwhile (its stream has it).
       if (!active || state.org.id !== orgId || !leftChats.has(threadId)) return;
+      rememberWaits(threadId, active.runs);
       set((st) => withRunStatus({ ...st, ...withActiveRuns(st, threadId, active.runs, active.lastEventId, { unfollowed: true }) }));
       if (!state.runs.some((r) => r.threadId === threadId && movesOnItsOwn(r))) {
         stopCheckingWhileAway(threadId);
@@ -1134,7 +1172,7 @@ async function checkLeftChats() {
 }
 
 /** Tools that add or remove a bot's files: when one finishes, the Files lists on screen catch up. */
-const FILE_CHANGING_TOOLS = new Set(["files.save", "files.delete", "browser.download", "browser.screenshot"]);
+const FILE_CHANGING_TOOLS = new Set(["files.save", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
   const unread = event.kind === "message_saved" && isNewFromSomeoneElse(event.threadId, event.data.message);
@@ -1160,14 +1198,14 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
 }
 
 /* ---------- Unread counts ----------
- * The API counts what you haven't read (`unread` on each chat). The chat you're looking at, in a
- * visible tab, is read: opening it, coming back to the tab and each new message there tell the
- * API. Elsewhere, a new message heard on a stream adds one; `refreshChats` (polled by the shell)
+ * The API counts what you haven't read (`unread` on each chat). The chat you're looking at, on a page
+ * in use (`lib/in-use.ts`), is read: opening it, coming back to it and each new message there tell the
+ * API. Left open on a desk it isn't: then your phone says when a job is done (ADR 0048). Elsewhere, a new message heard on a stream adds one; `refreshChats` (polled by the shell)
  * brings in the rest, since only open chats have a stream.
  */
 let viewedThreadId: string | null = null;
 
-const isLookingAt = (threadId: string) => viewedThreadId === threadId && document.visibilityState === "visible";
+const isLookingAt = (threadId: string) => viewedThreadId === threadId && isInUse();
 
 /** A saved message we haven't counted yet (a replay or your own doesn't count). A streamed reply is
  *  already in the store while it's written, so only a saved copy means it was seen before. While a
@@ -1194,12 +1232,14 @@ function withRunStatus(st: State): State {
   let changed = false;
   const bots = st.bots.map((bot) => {
     const runs = st.runs.filter((r) => r.botId === bot.id);
-    const next = runStatus(runs);
+    const next = runStatus(runs, st);
     if (next && (bot.status !== next.status || bot.statusText !== next.statusText)) {
       changed = true;
       return { ...bot, ...next };
     }
-    const setByRuns = bot.status === "working" || bot.status === "waiting-approval" || bot.statusText === NEEDS_ATTENTION;
+    const setByRuns =
+      bot.status === "working" || bot.status === "waiting-approval" || bot.statusText === NEEDS_ATTENTION ||
+      (bot.status === "sleeping" && bot.statusText?.startsWith(WAITING_FOR));
     if (!next && setByRuns) {
       changed = true;
       return { ...bot, status: "idle" as const, statusText: undefined };
@@ -1209,17 +1249,46 @@ function withRunStatus(st: State): State {
   return changed ? { ...st, bots } : st;
 }
 
-/** The most urgent of a bot's runs decides how it shows. */
-function runStatus(runs: ActiveRun[]): Pick<Bot, "status" | "statusText"> | undefined {
+/**
+ * The most urgent of a bot's runs decides how it shows. A bot that only waits for a limit or a
+ * computer (ADR 0040) isn't working and nothing is wrong: it rests, with the grey light, and says
+ * what it waits for. One that needs your answer shows it like any approval.
+ */
+function runStatus(all: ActiveRun[], st: State): Pick<Bot, "status" | "statusText"> | undefined {
+  // Messages waiting behind a run say nothing about what the bot does now.
+  const runs = all.some((r) => !r.queued) ? all.filter((r) => !r.queued) : all;
+  const waitsFor = (r: ActiveRun) => (r.status === "waiting_desktop" ? waitOf(r.localTurn) : undefined);
   if (runs.some((r) => r.status === "needs_attention")) return { status: "error", statusText: NEEDS_ATTENTION };
-  if (runs.some((r) => r.status === "waiting_approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
-  const running = runs.find((r) => r.status !== "waiting_handoff");
+  if (runs.some((r) => r.status === "waiting_approval" || waitsFor(r) === "approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
+  if (runs.some((r) => waitsFor(r) === "ask")) return { status: "waiting-approval", statusText: "Asks if it may carry on" };
+  if (runs.some((r) => waitsFor(r) === "call")) return { status: "working", statusText: "Doing what was approved" };
+  const running = runs.find((r) => r.status !== "waiting_handoff" && !waitsFor(r));
   if (running?.status === "waiting_desktop") return { status: "working", statusText: localTurnStatus(running.localTurn) };
   if (running) return { status: "working", statusText: running.messageId ? "Replying…" : "Thinking…" };
-  return runs.length > 0 ? { status: "working", statusText: WAITING_ON_TEAMMATES } : undefined;
+  if (runs.some((r) => r.status === "waiting_handoff" || waitsFor(r) === "teammate")) return { status: "working", statusText: WAITING_ON_TEAMMATES };
+  return runs.length > 0 ? { status: "sleeping", statusText: waitingStatus(runs[0], st) } : undefined;
 }
 
 const WAITING_ON_TEAMMATES = "Waiting on teammates";
+
+/** Marks the "sleeping" status this file set for a wait, so it can be cleared again. */
+const WAITING_FOR = "Waiting for ";
+
+/** "Waiting for your Claude limit". No time in it: this line is kept as it is, and "tomorrow" would go stale. */
+function waitingStatus(run: ActiveRun, st: State): string {
+  const turn = run.localTurn!;
+  return WAITING_FOR + waitedThing(notedWait(turn) ?? "offline", turn, requesterOf(st, { ...run, requesterId: turn.requesterId }));
+}
+
+/** The API's word for it; else whoever wrote the message that started it; else the one person in a DM. */
+function requesterOf(st: State, of: { threadId: string; requesterId?: string; triggerMessageId?: string }): Requester {
+  const asked = st.messages.find((m) => m.id === of.triggerMessageId)?.author;
+  const dm = st.threads.find((t) => t.id === of.threadId && t.kind === "dm");
+  const userId = of.requesterId ?? (asked?.type === "user" ? asked.id : dm?.participants.find((p) => p.type === "user")?.id);
+  if (userId !== undefined && userId === st.currentUserId) return { isYou: true };
+  const name = firstName(st.users.find((u) => u.id === userId)?.name ?? "");
+  return { isYou: false, ...(name ? { name } : {}) };
+}
 
 /** A bot working through a local agent: "Waiting for Ali's PC", then "Working in Claude Code". */
 function localTurnStatus(turn?: LocalTurn): string {
@@ -1243,18 +1312,22 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
       threadApi.messages(orgId, threadId, { limit: PAGE_SIZE }),
       approvalApi.list(orgId, { status: "all", threadId }).catch(() => []),
     ]);
+    if (active && state.org.id === orgId) rememberWaits(threadId, active.runs);
     set((st) => {
       // An update heard on the stream may be newer than the page's cards.
-      const page = Object.values(st.taskChanges).reduce(withTaskChangeIn, apiPage.map(toMessage));
+      const updated = Object.values(st.taskChanges).reduce(withTaskChangeIn, apiPage.map(toMessage));
       if (st.org.id !== orgId) return st;
+      // What a reply waited for was heard on the stream: kept when the API's page doesn't say it.
+      const kept = updated.map((m) => withKnownWait(m, st.messages.find((known) => known.id === m.id)?.waited));
+      const page = withUnheardWaits(kept, st.messages, leftChatWaits.get(threadId) ?? []);
       const others = st.messages.filter((m) => m.threadId !== threadId);
-      const kept = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
+      const besidePage = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
       const loaded = {
         ...st,
         // What only this page knows goes where it happened among the API's page (a failed reply's
         // notice), except a reply still being written: that one is now, so it stays last (the API
         // dates it when it's saved).
-        messages: [...others, ...inTimeOrder([...page, ...kept.filter((m) => m.status !== "streaming")]), ...kept.filter((m) => m.status === "streaming")],
+        messages: [...others, ...inTimeOrder([...page, ...besidePage.filter((m) => m.status !== "streaming")]), ...besidePage.filter((m) => m.status === "streaming")],
         threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
@@ -1265,6 +1338,7 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
       return withRunStatus({ ...loaded, ...withUnansweredRuns(withRuns, threadId, active.unanswered ?? [], since) });
     });
     shownFromCache.delete(threadId);
+    leftChatWaits.delete(threadId);
     cacheMessages(orgId, threadId);
   } catch {
     if (state.org.id === orgId) setThreadLoad(threadId, { status: "error", hasOlder: false });
@@ -1340,18 +1414,18 @@ async function loadOlderPage(threadId: string): Promise<ActionResult> {
 const chatActions = {
   /**
    * Call when a chat is on screen; call what it returns when it leaves. The chat is marked read
-   * now, whenever the tab becomes visible again, and as messages arrive while you look at it.
+   * now, whenever you come back to it, and as messages arrive while you look at it.
    */
   viewThread(threadId: string): () => void {
     viewedThreadId = threadId;
-    // A chat opened in a background tab isn't read until you look at it (`onVisible`).
-    if (isLookingAt(threadId)) actions.markRead(threadId);
-    const onVisible = () => {
+    const readNow = () => {
       if (isLookingAt(threadId)) actions.markRead(threadId);
     };
-    document.addEventListener("visibilitychange", onVisible);
+    noteUse(); // you opened it. In a background tab this does nothing: it isn't read until you look at it.
+    readNow();
+    const stop = onBackInUse(readNow);
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
       if (viewedThreadId === threadId) viewedThreadId = null;
     };
   },
@@ -1437,6 +1511,7 @@ const chatActions = {
    * chat's messages and follows its live updates. The mock has everything already.
    */
   openThread(threadId: string): () => void {
+    if (isDemoMode()) startWaitingDemo(threadId);
     if (isDemoMode() || !state.threads.some((t) => t.id === threadId)) return () => {};
     const orgId = state.org.id;
     stopCheckingWhileAway(threadId); // its stream has it again
@@ -1481,10 +1556,11 @@ const chatActions = {
     return load;
   },
 
-  /** Stop the bot replies in progress in this chat. In the demo, only the Chief demo can be stopped. */
+  /** Stop the bot replies in progress in this chat. In the demo, only the Chief demo and work on Ali's PC can be stopped. */
   async stopReplies(threadId: string): Promise<ActionResult> {
     const runs = state.runs.filter((r) => r.threadId === threadId);
     if (isDemoMode()) {
+      dropMockQueued(threadId);
       runs.forEach((r) => stopMockRun(r.id));
       return { ok: true };
     }
@@ -1505,6 +1581,38 @@ const chatActions = {
     }
     try {
       await runApi.cancel(state.org.id, runId);
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /**
+   * Use another model, for work that waits for a plan's limit or a computer (ADR 0040): another local
+   * agent, or a connected provider's model, takes it over for this task. The stream says how it goes on.
+   */
+  async switchLocalTurn(runId: string, modelId: string): Promise<ActionResult> {
+    if (isDemoMode()) {
+      switchMockTurn(runId, modelId);
+      return { ok: true };
+    }
+    try {
+      await runApi.switchLocalTurn(state.org.id, runId, modelId);
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Carry on: work that met a plan's limit again and again may take the next window too (ADR 0040). The stream says when. */
+  async carryOnLocalTurn(runId: string): Promise<ActionResult> {
+    if (isDemoMode()) {
+      const turn = state.runs.find((r) => r.id === runId)?.localTurn;
+      if (turn) moveMockTurn(runId, { ...turn, waitingReason: "limit" });
+      return { ok: true };
+    }
+    try {
+      await runApi.carryOnLocalTurn(state.org.id, runId);
       return { ok: true };
     } catch (error) {
       return failure(error);
@@ -1801,6 +1909,24 @@ const approvalActions = {
     }
   },
 
+  /** One approval by itself: what a notification opens. `status`: as it is now, decided or not. */
+  async loadApproval(approvalId: string): Promise<{ ok: true; status: ApprovalStatus } | { ok: false; error: string; notFound: boolean }> {
+    if (isDemoMode()) {
+      const found = state.approvals.find((a) => a.id === approvalId);
+      return found ? { ok: true, status: found.status } : { ok: false, error: "There's no such request.", notFound: true };
+    }
+    const orgId = state.org.id;
+    try {
+      const approval = toApproval(await approvalApi.get(orgId, approvalId));
+      putApprovals(orgId, [approval]);
+      return { ok: true, status: approval.status };
+    } catch (error) {
+      // 422: the address has something that isn't an approval's id.
+      const notFound = error instanceof ApiError && (error.status === 404 || error.status === 422);
+      return { ...failure(error), notFound };
+    }
+  },
+
   /**
    * For the Approvals page: every approval waiting in your chats, and the newest page of all of
    * them (the Decided tab pages back from there with `loadMoreApprovals`). API only.
@@ -1978,6 +2104,143 @@ const awayActions = {
   confirmDailyEmail: (token: string): Promise<ActionResult> => openEmailLink(() => awayApi.confirmEmail(token)),
 };
 
+/* ---------- Notifications on your phone ----------
+ * The server keeps which devices have them on; `lib/push.ts` does the browser's side. A device is
+ * tied to its sign-in, so signing out here switches it off. This browser remembers that it was on, to
+ * put it right quietly after a new sign-in or when the browser's push address changed.
+ */
+const PUSH_KEY = "botdesk.push";
+/** Signed in on this page, not only found signed in: only then may a device that's no longer listed come back. */
+let signedInHere = false;
+
+interface PushHere {
+  userId: string;
+  endpoint: string;
+  publicKey: string;
+}
+
+function rememberPushHere(here: PushHere | null) {
+  try {
+    if (here) localStorage.setItem(PUSH_KEY, JSON.stringify(here));
+    else localStorage.removeItem(PUSH_KEY);
+  } catch {}
+}
+
+function pushHere(): PushHere | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PUSH_KEY) ?? "null") as PushHere | null;
+    return saved && saved.userId === state.currentUserId ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+async function forgetPushHere() {
+  rememberPushHere(null);
+  await unsubscribeHere().catch(() => {});
+}
+
+async function subscribeThisDevice(publicKey: string): Promise<PushSettings> {
+  const address = await subscribeHere(publicKey);
+  const push = await pushApi.switchOn(address, deviceName());
+  rememberPushHere({ userId: state.currentUserId, endpoint: address.endpoint, publicKey: push.publicKey });
+  return push;
+}
+
+const DEMO_PUSH = "The demo doesn't send notifications. Sign up to get yours.";
+const NO_ADDRESS = "Your browser couldn't set up notifications. Check your connection and try again. In a private window they don't work.";
+
+const pushActions = {
+  async loadPush(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: true };
+    try {
+      const push = await pushApi.read();
+      set((st) => ({ ...st, push }));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** On for this device. Call it straight from a click: the browser asks its own question first. */
+  async switchOnPush(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: DEMO_PUSH };
+    try {
+      if (!(await askToNotify())) return { ok: false, error: "Your browser didn't allow notifications, so they stay off." };
+      const { publicKey } = await pushApi.read();
+      const push = await subscribeThisDevice(publicKey);
+      set((st) => ({ ...st, push }));
+      return { ok: true };
+    } catch (error) {
+      return error instanceof ApiError ? failure(error) : { ok: false, error: NO_ADDRESS };
+    }
+  },
+
+  /** Off for one of your devices, this one or another. */
+  async switchOffPush(deviceId: string): Promise<ActionResult> {
+    if (isDemoMode()) {
+      set((st) => (st.push ? { ...st, push: { ...st.push, devices: st.push.devices.filter((d) => d.id !== deviceId) } } : st));
+      return { ok: true };
+    }
+    if (state.push?.devices.some((d) => d.id === deviceId && d.thisDevice)) await forgetPushHere();
+    try {
+      await pushApi.switchOff(deviceId);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) return failure(error); // 404: gone already
+    }
+    return pushActions.loadPush();
+  },
+
+  async savePushKinds(kinds: Partial<PushKinds>): Promise<ActionResult> {
+    try {
+      const saved = isDemoMode() ? null : await pushApi.setKinds(kinds);
+      set((st) => ({ ...st, push: saved ?? (st.push && { ...st.push, kinds: { ...st.push.kinds, ...kinds } }) }));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Send a hello to this device. When its push service says it's gone, it isn't on any more. */
+  async tryPush(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: DEMO_PUSH };
+    try {
+      await pushApi.test();
+      return { ok: true };
+    } catch (error) {
+      void pushActions.loadPush();
+      return failure(error);
+    }
+  },
+
+  /**
+   * When BotDesk opens: read your notifications, and if they were on here, put right what changed since
+   * (a new sign-in, another push address, a new server key). Switched off from another device: off here too.
+   */
+  async keepPush(): Promise<void> {
+    if (isDemoMode() || !(await pushActions.loadPush()).ok) return;
+    const [here, push, isNewSignIn] = [pushHere(), state.push, signedInHere];
+    signedInHere = false;
+    if (!here || !push || !mayNotify()) return;
+    const listed = push.devices.some((device) => device.thisDevice);
+    const sameKey = here.publicKey === push.publicKey;
+    if (!listed && sameKey && !isNewSignIn) return forgetPushHere();
+    try {
+      if (listed && sameKey && (await addressHere()) === here.endpoint) return;
+      const saved = await subscribeThisDevice(push.publicKey);
+      set((st) => ({ ...st, push: saved }));
+    } catch {
+      // The next time BotDesk opens tries again.
+    }
+  },
+
+  /** You're using BotDesk now, so your phone needn't tell you; or you just looked away. */
+  async saveLooking(looking: boolean): Promise<void> {
+    if (isDemoMode() || state.authStatus !== "signed-in") return;
+    await pushApi.looking(looking).catch(() => {});
+  },
+};
+
 async function openEmailLink(open: () => Promise<void>): Promise<ActionResult> {
   if (apiBaseUrl() === "") return { ok: false, error: "This link works once botdesk is connected to its API." };
   try {
@@ -2103,6 +2366,10 @@ function decideMockApproval(approvalId: string, decision: "approve" | "deny", ed
         : a,
     ),
   }));
+
+  // A local agent's question: its turn was parked for the answer, and carries on (ADR 0040).
+  const parked = before.runId ? mockDemoRuns.get(before.runId) : undefined;
+  if (parked?.carryOn) return later(parked.carryOn, 700);
 
   // Keep the bot's status honest: how many decisions does it still need from you?
   const stillWaiting = state.approvals.filter((x) => x.botId === before.botId && x.status === "pending").length;
@@ -3797,6 +4064,7 @@ export const actions = {
   ...chatActions,
   ...approvalActions,
   ...awayActions,
+  ...pushActions,
   ...modelActions,
   ...usageActions,
   ...fileActions,
@@ -3836,6 +4104,7 @@ export const actions = {
       ),
     }));
 
+    startWaitingDemo(threadId); // so your message waits behind the reply that waits
     // MOCK: the same rules as the API (lib/mention-routing.ts mirrors services/mention_routing.py).
     const thread = s.threads.find((t) => t.id === threadId);
     if (!thread) return;
@@ -3843,7 +4112,7 @@ export const actions = {
     if (parseSlashCommand(text, s.slashCommands)?.command.kind === "direct") return;
     const routing = routeMessage(mockChatBots(s, thread), text, { orgBots: s.bots, hopLimit: HOP_LIMIT });
     // Files alone: the fake reply quotes their names instead of the (empty) text.
-    queueMockReplies(threadId, routing.replies, text || attachments.map((f) => fileNameOf(f.path)).join(", "));
+    queueMockReplies(threadId, msg.id, routing.replies, text || attachments.map((f) => fileNameOf(f.path)).join(", "));
   },
 
   /** Marks the question answered. On the API the answer is also sent as your message, so the bot gets it. */
@@ -4481,14 +4750,33 @@ function mockChatBots(s: State, thread: Thread): ChatBots {
 }
 
 /** MOCK ONLY: replies waiting their turn, per chat (one bot replies at a time, as on the API). */
-const mockQueues = new Map<string, { reply: BotReply; trigger: string }[]>();
+const mockQueues = new Map<string, { reply: BotReply; trigger: string; afterTurn?: boolean }[]>();
 
-function queueMockReplies(threadId: string, replies: BotReply[], trigger: string) {
+function queueMockReplies(threadId: string, messageId: string, replies: BotReply[], trigger: string) {
   const queue = mockQueues.get(threadId) ?? [];
   const idle = queue.length === 0;
-  queue.push(...replies.map((reply) => ({ reply, trigger })));
+  for (const reply of replies) {
+    const { botId } = reply;
+    const afterTurn = state.runs.some((r) => r.threadId === threadId && r.botId === botId && r.status === "waiting_desktop");
+    if (afterTurn) {
+      // Written while the bot is on a local turn: the newest one's reply answers them all (ADR 0040).
+      const earlier = queue.findIndex((q) => q.afterTurn && q.reply.botId === botId);
+      if (earlier !== -1) queue.splice(earlier, 1);
+      const runId = `mock-queued-${id()}`;
+      setMockRun({ id: runId, threadId, botId, triggerMessageId: messageId, queued: true }, runId);
+    }
+    queue.push({ reply, trigger, afterTurn });
+  }
   mockQueues.set(threadId, queue);
   if (idle && queue.length > 0) fakeBotReply(threadId, queue[0].reply, queue[0].trigger);
+}
+
+/** The messages that wait for a local turn stop waiting: for `botId`, as its reply starts, or all of them, on Stop. */
+function dropMockQueued(threadId: string, botId?: string) {
+  const isDropped = (r: ActiveRun) => r.threadId === threadId && r.queued && (botId ?? r.botId) === r.botId;
+  if (!state.runs.some(isDropped)) return;
+  set((st) => withRunStatus({ ...st, runs: st.runs.filter((r) => !isDropped(r)) }));
+  if (!botId) mockQueues.set(threadId, (mockQueues.get(threadId) ?? []).filter((q) => !q.afterTurn));
 }
 
 /**
@@ -4531,11 +4819,13 @@ function mockReplyText(threadId: string, botId: string, trigger: string): string
 
 /** MOCK ONLY: simulates a bot streaming a reply. Real replies arrive over realtime. */
 function fakeBotReply(threadId: string, reply: BotReply, userText: string) {
+  dropMockQueued(threadId, reply.botId);
   const bot = state.bots.find((b) => b.id === reply.botId);
   if (!bot) return finishMockReply(threadId, reply, "");
   if (bot.id === chiefDemo.chiefId && chiefDemo.trigger.test(userText)) return playChiefDemo(threadId, reply);
   const full = mockReplyText(threadId, bot.id, userText);
-  if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full);
+  if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full, waitingDemo.demoWaitFor(userText));
+  if (helpersDemo.trigger.test(userText)) return playHelpersDemo(threadId, reply, bot);
   streamMockReply(threadId, bot, full, () => finishMockReply(threadId, reply, full));
 }
 
@@ -4544,38 +4834,43 @@ const setBotStatus = (botId: string, status: Bot["status"], statusText: string) 
 
 /**
  * MOCK ONLY: a bot thinks for a moment, then writes `text` two words at a time. `done` gets the
- * reply's id. `isStopped` ends it early (a person pressed Stop): the words so far stay.
+ * reply's id. `isStopped` ends it early (a person pressed Stop): the words so far stay. `cards` go above the words.
  */
-function streamMockReply(threadId: string, bot: Bot, text: string, done: (messageId: string) => void, isStopped = () => false) {
+function streamMockReply(threadId: string, bot: Bot, text: string, done: (messageId: string) => void, isStopped = () => false, cards: MessagePart[] = []) {
   setBotStatus(bot.id, "working", "Thinking…");
-  const words = text.split(" ");
-  let i = 0;
   const reasoning = `Reading the request, checking ${bot.name}'s tools and memory, planning steps.`;
 
   later(() => {
     if (isStopped()) return setBotStatus(bot.id, "idle", "Stopped");
-    const msgId = pushBotMessage(threadId, bot.id, [{ type: "reasoning", text: reasoning, durationSec: 2 }, { type: "text", text: "" }], "streaming");
-    every((stop) => {
-      const stopped = isStopped();
-      i += 2;
-      const finished = stopped || i >= words.length;
-      const shown = words.slice(0, stopped ? i - 2 : i).join(" ");
-      set((st) => ({
-        ...st,
-        messages: st.messages.map((m) =>
-          m.id === msgId
-            ? { ...m, status: finished ? "complete" : "streaming", parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: shown } : p)) }
-            : m,
-        ),
-      }));
-      if (!finished) return;
-      stop();
-      // The reply started empty, so the chat list shows its words only now.
-      if (shown) set((st) => ({ ...st, threads: st.threads.map((t) => (t.id === threadId ? { ...t, lastMessagePreview: shown } : t)) }));
-      setBotStatus(bot.id, "idle", stopped ? "Stopped" : "Just replied");
-      if (!stopped) done(msgId);
-    }, 60);
+    const msgId = pushBotMessage(threadId, bot.id, [{ type: "reasoning", text: reasoning, durationSec: 2 }, ...cards, { type: "text", text: "" }], "streaming");
+    writeMockWords(threadId, bot, msgId, text, done, isStopped);
   }, 600);
+}
+
+/** MOCK ONLY: `text` arrives in the reply `msgId`, two words at a time. */
+function writeMockWords(threadId: string, bot: Bot, msgId: string, text: string, done: (messageId: string) => void, isStopped: () => boolean) {
+  const words = text.split(" ");
+  let i = 0;
+  every((stop) => {
+    const stopped = isStopped();
+    i += 2;
+    const finished = stopped || i >= words.length;
+    const shown = words.slice(0, stopped ? i - 2 : i).join(" ");
+    set((st) => ({
+      ...st,
+      messages: st.messages.map((m) =>
+        m.id === msgId
+          ? { ...m, status: finished ? "complete" : "streaming", parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: shown } : p)) }
+          : m,
+      ),
+    }));
+    if (!finished) return;
+    stop();
+    // The reply started empty, so the chat list shows its words only now.
+    if (shown) set((st) => ({ ...st, threads: st.threads.map((t) => (t.id === threadId ? { ...t, lastMessagePreview: shown } : t)) }));
+    setBotStatus(bot.id, "idle", stopped ? "Stopped" : "Just replied");
+    if (!stopped) done(msgId);
+  }, 60);
 }
 
 /* ---------- MOCK ONLY: the Chief demo (handoffs, ADR 0014) ----------
@@ -4584,8 +4879,19 @@ function streamMockReply(threadId: string, bot: Bot, text: string, done: (messag
  * writes one combined answer as a new message. It's the API's flow, played on timers.
  */
 
-/** Demo runs still going, by run id: what Stop needs to wind one down. */
-const mockDemoRuns = new Map<string, { threadId: string; reply: BotReply; taskIds: string[] }>();
+interface MockDemoRun {
+  threadId: string;
+  reply: BotReply;
+  taskIds: string[];
+  /** On a computer: the reply it's working on, and the cards to finish it with. */
+  text?: string;
+  cards?: MessagePart[];
+  /** Goes on with a turn that was parked until a person or a teammate answered. */
+  carryOn?: () => void;
+}
+
+/** Demo runs still going, by run id: what Stop needs to wind one down, and another model to take one over. */
+const mockDemoRuns = new Map<string, MockDemoRun>();
 
 function setMockRun(run: ActiveRun | null, runId: string) {
   set((st) => withRunStatus({ ...st, runs: [...st.runs.filter((r) => r.id !== runId), ...(run ? [run] : [])] }));
@@ -4636,6 +4942,39 @@ function playChiefDemo(threadId: string, reply: BotReply) {
   }
 }
 
+/* ---------- MOCK ONLY: the helpers demo (ADR 0047) ----------
+ * Asked to compare things, a bot sends out four helpers. They read at the same time in one line of its
+ * reply, come back one by one, and the bot writes its answer under them.
+ */
+
+function playHelpersDemo(threadId: string, reply: BotReply, bot: Bot) {
+  const runId = `mock-run-${id()}`;
+  const isStopped = () => !mockDemoRuns.has(runId);
+  mockDemoRuns.set(runId, { threadId, reply, taskIds: [] });
+  setBotStatus(bot.id, "working", "Reading with 4 helpers");
+  const [first, ...changes] = helpersDemo.steps;
+  const partId = `mock-helpers-${id()}`;
+  const msgId = pushBotMessage(threadId, bot.id, [{ type: "helpers", id: partId, helpers: first }, { type: "text", text: "" }], "streaming");
+  setMockRun({ id: runId, threadId, botId: bot.id, messageId: msgId, status: "running" }, runId);
+  const change = (next: (helper: Helper) => Helper | undefined) =>
+    set((st) => ({
+      ...st,
+      messages: st.messages.map((m) => (m.id === msgId ? { ...m, parts: m.parts.map((p) => (p.type === "helpers" ? { ...p, helpers: p.helpers.map((h) => next(h) ?? h) } : p)) } : m)),
+    }));
+
+  every((stop) => {
+    const changed = isStopped() ? undefined : changes.shift();
+    if (changed) return change((helper) => changed.find((h) => h.n === helper.n));
+    stop();
+    if (isStopped()) change((helper) => (helper.status === "working" ? { ...helper, status: "failed", now: undefined, error: "Stopped before it finished." } : undefined));
+    writeMockWords(threadId, bot, msgId, helpersDemo.answer, () => {
+      mockDemoRuns.delete(runId);
+      setMockRun(null, runId);
+      finishMockReply(threadId, reply, helpersDemo.answer);
+    }, isStopped);
+  }, 900);
+}
+
 /* ---------- MOCK ONLY: a turn on Ali's PC (local agents, ADR 0033) ----------
  * A bot set to a tool on a linked computer waits for it, works there for a few seconds with the
  * tool's status changing, then writes its reply: what the chat shows while a run is `waiting_desktop`.
@@ -4656,27 +4995,145 @@ function localDemoTurn(bot: Bot): LocalTurn | null {
 
 const LOCAL_DEMO_STEPS = ["Reading the request", "Looking through the folder", "Writing notes.md"];
 
-function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: string) {
+function playLocalTurnDemo(threadId: string, reply: BotReply, bot: Bot, text: string, wait?: waitingDemo.DemoWait) {
   const queued = localDemoTurn(bot)!;
   const runId = `mock-run-${id()}`;
-  const isStopped = () => !mockDemoRuns.has(runId);
-  mockDemoRuns.set(runId, { threadId, reply, taskIds: [] });
-  const waiting = pushBotMessage(threadId, bot.id, [], "streaming");
-  const show = (turn: LocalTurn) => setMockRun({ id: runId, threadId, botId: bot.id, messageId: waiting, status: "waiting_desktop", localTurn: turn }, runId);
-  show(queued);
+  const demo: MockDemoRun = { threadId, reply, taskIds: [], text };
+  mockDemoRuns.set(runId, demo);
+  const messageId = pushBotMessage(threadId, bot.id, [], "streaming");
+  setMockRun({ id: runId, threadId, botId: bot.id, messageId, status: "waiting_desktop", localTurn: queued }, runId);
+  playMockTurn(runId, demo, wait);
+}
 
-  const working: LocalTurn = { ...queued, state: "working", startedAt: now(), waitingSince: undefined };
-  LOCAL_DEMO_STEPS.forEach((detail, i) => later(() => !isStopped() && show({ ...working, detail }), 1_200 + i * 1_600));
+/** The run's turn moves on, or ends (no turn), as `local_turn_updated` would say. */
+const moveMockTurn = (runId: string, turn: LocalTurn | undefined) =>
+  set((st) => withRunStatus({ ...st, runs: st.runs.map((r) => (r.id === runId ? { ...r, ...withTurn(r, turn, now()) } : r)) }));
+
+/** The run's queued turn is taken, works through its steps (with a wait on the way) and writes its reply. */
+function playMockTurn(runId: string, demo: MockDemoRun, wait?: waitingDemo.DemoWait) {
+  // Stopped, or taken over by another model (which plays under an entry of its own): this one is over.
+  const isLive = () => mockDemoRuns.get(runId) === demo;
+  const move = (change: Partial<LocalTurn>) => {
+    const turn = state.runs.find((r) => r.id === runId)?.localTurn;
+    if (isLive() && turn) moveMockTurn(runId, { ...turn, waitingSince: undefined, waitingReason: undefined, resumeAt: undefined, ...change });
+  };
+  const workFrom = (step: number) => {
+    if (!isLive()) return;
+    if (step === LOCAL_DEMO_STEPS.length) return writeMockReply(runId, demo);
+    move({ state: "working", detail: LOCAL_DEMO_STEPS[step], startedAt: state.runs.find((r) => r.id === runId)?.localTurn?.startedAt ?? now() });
+    later(() => (wait && step === 1 && wait.reason !== "offline" ? waitThen(step + 1) : workFrom(step + 1)), 1_600);
+  };
+  const waitThen = (step: number) => {
+    if (!wait || !isLive()) return;
+    const resumeAt = wait.turn.state === "waiting_limit" && !wait.unknownReset ? new Date(Date.now() + wait.ms).toISOString() : undefined;
+    move({ ...wait.turn, waitingSince: now(), ...(resumeAt ? { resumeAt } : {}) });
+    demo.carryOn = () => {
+      demo.carryOn = undefined;
+      workFrom(step);
+    };
+    if (wait.reason === "approval") return askMockApproval(runId, demo);
+    if (wait.reason === "teammate") return handMockTask(runId, demo);
+    later(resumeWhenAllowed, wait.ms);
+  };
+  // One that asks first stays where it is until someone pressed Carry on.
+  const resumeWhenAllowed = () => {
+    if (!isLive()) return;
+    if (state.runs.find((r) => r.id === runId)?.localTurn?.waitingReason === "ask") return later(resumeWhenAllowed, 1_000);
+    demo.carryOn?.();
+  };
+  // A computer that's off is waited for before anything starts; the other waits come in the middle.
+  later(() => (wait?.reason === "offline" ? waitThen(0) : workFrom(0)), 1_200);
+}
+
+/** A card in the reply being worked on, kept for the finished one. */
+function addMockCard(runId: string, demo: MockDemoRun, card: MessagePart) {
+  demo.cards = [...(demo.cards ?? []), card];
+  const messageId = state.runs.find((r) => r.id === runId)?.messageId;
+  set((st) => ({ ...st, messages: st.messages.map((m) => (m.id === messageId ? { ...m, parts: [...m.parts, card] } : m)) }));
+}
+
+/** The agent asks before it goes on: its turn is parked until you decide on the card. */
+function askMockApproval(runId: string, demo: MockDemoRun) {
+  const { threadId, reply: { botId } } = demo;
+  const { desktopId = "", desktopName, agent, agentName } = state.runs.find((r) => r.id === runId)!.localTurn!;
+  const approval: Approval = {
+    ...waitingDemo.approval, id: `mock-approval-${id()}`, runId, threadId, botId, status: "pending", requestedAt: now(),
+    desktop: { id: desktopId, name: desktopName, agent, agentName },
+  };
+  set((st) => ({ ...st, approvals: [approval, ...st.approvals] }));
+  addMockCard(runId, demo, { type: "approval", approvalId: approval.id });
+}
+
+/** The agent hands a Task to a teammate: its turn is parked until that's done. */
+function handMockTask(runId: string, demo: MockDemoRun) {
+  const { threadId, reply: { botId } } = demo;
+  const { toBotId, task, reply } = waitingDemo.handoff;
+  const teammate = state.bots.find((b) => b.id === toBotId);
+  if (!teammate) return demo.carryOn?.();
+  const taskId = `mock-task-${id()}`;
+  demo.taskIds.push(taskId);
+  addMockCard(runId, demo, { type: "handoff", taskId, fromBotId: botId, toBotId, task, status: "working" });
   later(() => {
-    if (isStopped()) return;
-    set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== waiting) }));
-    setMockRun({ id: runId, threadId, botId: bot.id, status: "running" }, runId);
-    streamMockReply(threadId, bot, text, () => {
-      mockDemoRuns.delete(runId);
-      setMockRun(null, runId);
-      finishMockReply(threadId, reply, text);
-    }, isStopped);
-  }, 1_200 + LOCAL_DEMO_STEPS.length * 1_600);
+    if (mockDemoRuns.get(runId) !== demo) return;
+    streamMockReply(threadId, teammate, reply, (messageId) => {
+      const done: TaskChange = { taskId, status: "done", resultMessageId: messageId, resultPreview: taskPreview(reply) };
+      changeMockTask(done);
+      demo.cards = demo.cards?.map((card) => (card.type === "handoff" && card.taskId === taskId ? { ...card, ...done } : card));
+      demo.carryOn?.();
+    }, () => mockDemoRuns.get(runId) !== demo);
+  }, 8_000);
+}
+
+/** The turn is over: the reply is written, and says what it waited for. */
+function writeMockReply(runId: string, demo: MockDemoRun) {
+  const { threadId, reply, text = "", cards } = demo;
+  const bot = state.bots.find((b) => b.id === reply.botId);
+  if (!bot) return;
+  moveMockTurn(runId, undefined);
+  const { messageId: unfinished, waited } = state.runs.find((r) => r.id === runId) ?? {};
+  set((st) => ({ ...st, messages: st.messages.filter((m) => m.id !== unfinished) }));
+  setMockRun({ id: runId, threadId, botId: bot.id, status: "running" }, runId);
+  streamMockReply(threadId, bot, text, (messageId) => {
+    mockDemoRuns.delete(runId);
+    set((st) => ({ ...st, messages: st.messages.map((m) => (m.id === messageId ? withKnownWait(m, waited) : m)) }));
+    setMockRun(null, runId);
+    finishMockReply(threadId, reply, text);
+  }, () => mockDemoRuns.get(runId) !== demo, cards);
+}
+
+/** MOCK ONLY: Use another model. Another agent on Ali's PC starts on it, or a provider's model writes the reply. */
+function switchMockTurn(runId: string, modelId: string) {
+  const turn = state.runs.find((r) => r.id === runId)?.localTurn;
+  const before = mockDemoRuns.get(runId);
+  if (!turn || !before) return;
+  const demo = { ...before, carryOn: undefined };
+  mockDemoRuns.set(runId, demo);
+  const local = parseLocalModel(modelId);
+  if (!local) return writeMockReply(runId, demo);
+  const { id: turnId, desktopId, desktopName, plan, requesterId } = turn;
+  moveMockTurn(runId, {
+    id: turnId, state: "queued", desktopId, desktopName, plan, requesterId, waitingSince: now(),
+    agent: local.agent, agentName: localAgentName(local.agent), model: local.model,
+  });
+  playMockTurn(runId, demo);
+}
+
+/**
+ * MOCK ONLY: Talent Scout's wait for a Claude limit is in the demo from the start; opening its chat (or
+ * writing there) gives it a real reset time, and it really carries on then. Once: a stopped one stays stopped.
+ */
+function startWaitingDemo(threadId: string) {
+  const { run, runId, answer, finishedPlan } = waitingDemo;
+  if (threadId !== waitingDemo.threadId || mockDemoRuns.has(runId) || !state.runs.some((r) => r.id === runId)) return;
+  const reply: BotReply = { botId: run.botId!, hop: 0, reason: "dm_bot" };
+  const demo: MockDemoRun = { threadId, reply, taskIds: [], text: answer, cards: [finishedPlan] };
+  mockDemoRuns.set(runId, demo);
+  mockQueues.set(threadId, [{ reply, trigger: "" }]);
+  // On the hour, at least one away, as these limits do; and the minute after it the API waits.
+  const resumeAt = new Date(Date.now() + 2 * 3_600_000);
+  resumeAt.setMinutes(1, 0, 0);
+  moveMockTurn(runId, { ...run.localTurn!, waitingSince: new Date(Date.now() - 25 * 60_000).toISOString(), resumeAt: resumeAt.toISOString() });
+  later(() => mockDemoRuns.get(runId) === demo && playMockTurn(runId, demo), resumeAt.getTime() - Date.now());
 }
 
 /** MOCK ONLY: Stop on a demo run. Its open Tasks are cancelled, as the API does when a parent ends first. */
@@ -4684,14 +5141,21 @@ function stopMockRun(runId: string) {
   const run = mockDemoRuns.get(runId);
   if (!run) return;
   mockDemoRuns.delete(runId);
+  const unfinished = state.runs.find((r) => r.id === runId && r.status === "waiting_desktop")?.messageId;
   const chief = state.bots.find((b) => b.id === run.reply.botId);
   for (const taskId of run.taskIds) {
     if (!isTaskOpen(state.taskChanges[taskId]?.status ?? "queued")) continue;
     changeMockTask({ taskId, status: "cancelled", error: `Cancelled: ${chief?.name ?? "the bot"} stopped before it finished.` });
   }
   setMockRun(null, runId);
-  // A reply still waiting for a computer goes with it (nothing was written yet).
-  set((st) => ({ ...st, messages: st.messages.filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId)) }));
+  // A reply still waiting for a computer goes with it, unless it holds something already: that stays, as it is.
+  set((st) => ({
+    ...st,
+    approvals: st.approvals.map((a) => (a.runId === runId && a.status === "pending" ? { ...a, status: "expired" as const } : a)),
+    messages: st.messages
+      .filter((m) => !(m.status === "streaming" && m.parts.length === 0 && m.threadId === run.threadId))
+      .map((m) => (m.id === unfinished ? { ...m, status: "complete" as const } : m)),
+  }));
   finishMockReply(run.threadId, run.reply, "");
 }
 
@@ -4798,6 +5262,8 @@ export interface QueuedRun {
   /** The bot working in the chat now: the one that reads it if you Send now. */
   botId: string;
   sendingNow: boolean;
+  /** That bot is on a local turn: it can't read this in the middle, so all such messages are answered when it's done (ADR 0040). */
+  afterTurn?: true;
 }
 
 /**
@@ -4811,8 +5277,26 @@ export function queuedRunOf(st: Pick<State, "runs">, messageId: string): QueuedR
   const working = st.runs.find(
     (r) => r.threadId === run.threadId && r.id !== run.id && !r.queued && r.botId !== undefined && (run.botId ?? r.botId) === r.botId,
   );
-  return working?.botId ? { runId: run.id, botId: working.botId, sendingNow: Boolean(run.sendingNow) } : undefined;
+  if (!working?.botId) return undefined;
+  return { runId: run.id, botId: working.botId, sendingNow: Boolean(run.sendingNow), ...(working.status === "waiting_desktop" ? { afterTurn: true } : {}) };
 }
+
+/** How many of its writer's messages wait together for the same local turn, on the newest of them; 0 on the others. */
+export const useWaitingTogether = (messageId: string): number =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const queued = queuedRunOf(s, messageId);
+        const message = s.messages.find((m) => m.id === messageId);
+        if (!queued?.afterTurn || !message) return 0;
+        const together = s.messages.filter(
+          (m) => m.threadId === message.threadId && m.author.id === message.author.id && queuedRunOf(s, m.id)?.botId === queued.botId,
+        );
+        return together.at(-1)?.id === messageId ? together.length : 0;
+      },
+      [messageId],
+    ),
+  );
 
 export const useQueuedRun = (messageId: string) => useStore(useCallback((s: State) => queuedRunOf(s, messageId), [messageId]));
 export const useModel = (id?: string) => useStore(useCallback((s: State) => s.models.find((m) => m.id === id), [id]));
@@ -4863,6 +5347,21 @@ export const useChatActivity = (threadId: string) =>
         if (runs.length === 0) return null;
         // A run waiting for a desktop is working there (ADR 0033).
         return runs.some((r) => !r.status || r.status === "running" || r.status === "waiting_desktop") ? "working" : "waiting";
+      },
+      [threadId],
+    ),
+  );
+
+/**
+ * Whether everything going on in the chat is a local agent's work: it can't read a message in the middle, so what
+ * you write now is read when it's done (ADR 0040), and Send now has nothing to offer.
+ */
+export const useReadsWhenDone = (threadId: string) =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const working = s.runs.filter((r) => r.threadId === threadId && !r.queued);
+        return working.length > 0 && working.every((r) => r.status === "waiting_desktop");
       },
       [threadId],
     ),
@@ -4925,6 +5424,8 @@ export const useWaitedOnBots = (run: ActiveRun) => {
 /** "While you were away" on Home (`actions.loadAway`). */
 export const useAway = () => useStore(useCallback((s: State) => s.away, []));
 /** Your daily email; null until the report or `actions.loadDailyEmail` brought it. */
+/** Your notifications; null until `loadPush` has read them. */
+export const usePush = () => useStore(useCallback((s: State) => s.push, []));
 export const useDailyEmail = () => useStore(useCallback((s: State) => s.dailyEmail, []));
 
 export const usePendingApprovalCount = () => useStore(useCallback((s: State) => selectPendingApprovals(s).length, []));
@@ -4943,6 +5444,26 @@ export const useReplyLocalTurn = (messageId: string): LocalTurn | null | undefin
       [messageId],
     ),
   );
+
+/** The run writing this reply, while its local turn waits (ADR 0040). */
+export const useWaitingRun = (messageId: string): ActiveRun | undefined =>
+  useStore(
+    useCallback((s: State) => s.runs.find((r) => isWaitingRun(r) && (r.messageId === messageId || typingId(r.id) === messageId)), [messageId]),
+  );
+
+/** The first approval a run waits for: where its card is. */
+export const usePendingApprovalOf = (runId: string): string | undefined =>
+  useStore(useCallback((s: State) => s.approvals.find((a) => a.runId === runId && a.status === "pending")?.id, [runId]));
+
+/** A bot's runs that wait like that, for its page. */
+export const useBotWaits = (botId: string): ActiveRun[] =>
+  useStore(useCallback((s: State) => s.runs.filter((r) => r.botId === botId && isWaitingRun(r)), [botId]));
+
+/** Whose computer and plan a local turn uses, as far as this page knows. */
+export const useRequester = (of: { threadId: string; requesterId?: string; triggerMessageId?: string }): Requester => {
+  const { threadId, requesterId, triggerMessageId } = of;
+  return useStore(useCallback((s: State) => requesterOf(s, { threadId, requesterId, triggerMessageId }), [threadId, requesterId, triggerMessageId]));
+};
 
 /** Your linked desktops (Settings → Local agents); `actions.loadDesktops` fills them on the API. */
 export const useDesktops = () => useStore(useCallback((s: State) => s.desktops, []));

@@ -18,6 +18,7 @@ from langchain_core.messages import (
 from langchain_core.runnables import Runnable
 
 from src.core.database import utcnow
+from src.model_providers.prompt_cache import without_cache_points
 from src.plugins.registry import RegisteredTool
 from src.runtime import tool_search
 from src.runtime.chat_model import (
@@ -59,12 +60,13 @@ class ModelCall:
     tools: list[RegisteredTool]
     with_find_tools: bool
     with_read_skill: bool
-    message_id: str
+    message_id: str | None  # the reply its words stream into; None: nobody watches (a helper, ADR 0047)
     separator: str  # before the reply's first piece: this step's text follows an earlier step's
     remaining_usd: float | None
     prompt_chars: int
     pictures: tuple[Picture, ...] = ()  # shown next to the messages they belong to (`pictures.py`)
     pictures_refused: bool = False  # the model wouldn't take them: it's told so instead
+    with_plan: bool = True  # with tools, it may also show its plan in the chat (`update_plan`)
     # No tool at all, and what its tools answered as text: the bot corrects its answer (`correcting.py`).
     only_words: bool = False
 
@@ -136,7 +138,11 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
     offered: Runnable[Any, Any] = chat_model
     if not call.only_words:
         offered = _with_tools(
-            chat_model, call.tools, with_find_tools=call.with_find_tools, with_read_skill=call.with_read_skill
+            chat_model,
+            call.tools,
+            with_find_tools=call.with_find_tools,
+            with_read_skill=call.with_read_skill,
+            with_plan=call.with_plan,
         )
     model = cap_output(offered, chat_model, cap)
     messages, seen = call.messages, False
@@ -144,7 +150,7 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
         seen = shown_to(deps, model_id) and not call.pictures_refused
         messages = await with_pictures(deps, messages, call.pictures, seen=seen)
     if call.only_words:
-        messages = as_words(messages)
+        messages = without_cache_points(as_words(messages))
     streamed = Streamed()
     try:
         return await _stream_reply(
@@ -277,7 +283,12 @@ async def _record_usage(deps: RunDeps, price: ModelPrice, tokens: TokensUsed) ->
 
 
 def _with_tools(
-    model: BaseChatModel, offered: list[RegisteredTool], *, with_find_tools: bool, with_read_skill: bool = False
+    model: BaseChatModel,
+    offered: list[RegisteredTool],
+    *,
+    with_find_tools: bool,
+    with_read_skill: bool = False,
+    with_plan: bool = True,
 ) -> Runnable[Any, Any]:
     """The model, told about the tools it may call: `read_skill` (skills) and `find_tools` (on-demand
     tools) first, so the start of the list stays the same as found tools join at its end (providers
@@ -285,7 +296,7 @@ def _with_tools(
     read = [READ_SKILL_SPEC] if with_read_skill else []
     find = [tool_search.FIND_TOOLS_SPEC] if with_find_tools else []
     # Its plan, for a bot that works with tools (a model that can't use tools still answers without any).
-    plan = [UPDATE_PLAN_SPEC] if offered or read or find else []
+    plan = [UPDATE_PLAN_SPEC] if with_plan and (offered or read or find) else []
     tools = [*read, *find, *plan, *(tool.for_model() for tool in offered)]
     if not tools:
         return model
@@ -299,15 +310,15 @@ async def _stream_reply(
     deps: RunDeps,
     model: Runnable[Any, Any],
     prompt: list[BaseMessage],
-    message_id: str,
+    message_id: str | None,
     streamed: Streamed,
     *,
     separator: str,
     who: str,
 ) -> AIMessage:
-    """Send the reply's text to the chat in small batches as it arrives, and return the whole
-    answer (text and tool calls). `separator` goes before the first piece, when there is one. `who`:
-    the provider, named in the error when it can't answer.
+    """Send the reply's text to the chat in small batches as it arrives (nothing, without a `message_id`),
+    and return the whole answer (text and tool calls). `separator` goes before the first piece, when there
+    is one. `who`: the provider, named in the error when it can't answer.
     The answer builds up in `streamed`, which the caller reads even when this fails."""
 
     async def save_delta(text: str) -> None:
@@ -318,7 +329,7 @@ async def _stream_reply(
         try:
             async for chunk in model.astream(prompt):
                 streamed.add(chunk)
-                if token := str(chunk.text):
+                if message_id is not None and (token := str(chunk.text)):
                     if separator:
                         token, separator = separator + token, ""
                     if batch := batcher.add(token, now=time.monotonic()):

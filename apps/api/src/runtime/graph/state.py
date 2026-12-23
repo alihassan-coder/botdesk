@@ -1,7 +1,9 @@
 """What a run keeps between its steps (saved by the checkpointer after every node). Fields added
 later are read with `.get`, so a run paused before they existed still resumes."""
 
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
+
+from src.runtime.helpers import Finding, HelperJob, merge_findings
 
 
 class CallState(TypedDict, total=False):
@@ -41,6 +43,10 @@ class RunState(TypedDict, total=False):
     # Where "today" is for this run, an IANA zone (missing in old checkpoints, or None: UTC).
     timezone: str | None
     memories: list[str]
+    # The time the run was told in its prompt, which stays as it was, and when it was last told a later one
+    # (ISO; both missing in older checkpoints: told at the next step).
+    today: str
+    told_time_at: str
     reply_message_id: str
     reply: str  # the text of every model step so far, joined
     turns: list[dict[str, Any]]  # this run's tool round trips, as LangChain message dicts
@@ -63,6 +69,9 @@ class RunState(TypedDict, total=False):
     # the run started, and the tools found for this run (matching its message, then `find_tools`), in order.
     most_used_tools: list[str]
     found_tools: list[str]
+    # How many tokens of apps' tools go with each call (ADR 0049), by what the model of its first step reads.
+    # Kept for the whole run, so the tools offered don't change under a provider's cache.
+    app_tokens_limit: int
     # Skills (ADR 0025; missing in older checkpoints: none): the bot's skills when the run started,
     # {"name", "description"}, as its system prompt lists them. `read_skill` reads them fresh.
     skills: list[dict[str, str]]
@@ -71,6 +80,8 @@ class RunState(TypedDict, total=False):
     backup_model_id: str
     # Its plan as last shown (`update_plan`): [{"step", "status"}] (missing in older checkpoints: none).
     plan: list[dict[str, str]]
+    # What its local turn waited for, as a part of the reply (ADR 0040); missing or None: nothing.
+    waited: dict[str, Any] | None
     # Steps not counted against the step limit (FREE_STEPS; missing in older checkpoints: none).
     free_steps: int
     # The model answered with nothing and was reminded to answer (`ANSWER_REMINDER`, once per run):
@@ -98,5 +109,10 @@ class RunState(TypedDict, total=False):
     # `receipt` part, if there's anything to say.
     check: dict[str, Any]
     receipt: dict[str, Any] | None
+    # Helpers (ADR 0047; missing in older checkpoints: none): how many the run has sent out, the ones being sent
+    # out now, and what each brought back so far. The only field several nodes write in one step, so it merges.
+    helpers_used: int
+    helper_jobs: list[HelperJob]
+    findings: Annotated[dict[str, Finding], merge_findings]
     # Someone pressed Stop after the answer was written: it's saved, but starts no other bot.
     stopped: bool

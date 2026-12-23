@@ -10,10 +10,21 @@ import { actions, useAuthStatus, useCurrentUser, useDailyEmail, useIsDemo, useOr
 import { confirmFirst, DEFAULT_EMAIL_TIME } from "@/features/home/daily-email-switch";
 import { useUtcOffset } from "@/features/home/use-utc-offset";
 import { fromUtcMinute, toUtcMinute } from "@/lib/away";
+import { PushSettingsSection } from "./push-settings";
 import { SettingsSection } from "./settings-shell";
 
-/** Settings → Notifications: the "While you were away" report as a daily email, off until you switch it on. */
+/** Settings → Notifications: on your phone, and a daily email. */
 export function NotificationsSettings() {
+  return (
+    <div className="flex flex-col gap-8">
+      <PushSettingsSection />
+      <DailyEmailSettings />
+    </div>
+  );
+}
+
+/** The "While you were away" report as a daily email, off until you switch it on. */
+export function DailyEmailSettings() {
   const email = useDailyEmail();
   const isDemo = useIsDemo();
   const offset = useUtcOffset();

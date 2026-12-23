@@ -15,7 +15,21 @@ export type Screen = {
 const settings = ["you", "team", "models", "local-agents", "memory", "computers", "security", "usage", "notifications"];
 
 export const SCREENS: Screen[] = [
-  { name: "site", path: "/", signedOut: true, whole: true },
+  {
+    name: "site",
+    path: "/",
+    signedOut: true,
+    whole: true,
+    // The hero's receipt prints once it's scrolled to: go there, wait until all of it is out, go back up.
+    first: async (page) => {
+      await page.getByText("Email to vicky@globex.example").scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const paper = document.querySelector(".check-in .receipt-paper");
+        return paper && !paper.closest("[data-waiting]") && paper.getAnimations().every((each) => each.playState === "finished");
+      });
+      await page.evaluate(() => window.scrollTo(0, 0));
+    },
+  },
   { name: "downloads", path: "/downloads", signedOut: true, whole: true },
   { name: "sign-up", path: "/sign-up", signedOut: true },
   { name: "sign-in", path: "/sign-in", signedOut: true },
@@ -28,6 +42,24 @@ export const SCREENS: Screen[] = [
   { name: "chat-waiting", path: "/chat/t_talent" },
   { name: "chat-sales", path: "/chat/t_sales" },
   { name: "chat-expenses", path: "/chat/t_expense" },
+  {
+    name: "helpers-live",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      await page.getByRole("textbox", { name: /^Message/ }).fill("Compare the four tools again");
+      await page.keyboard.press("Enter");
+      await page.getByText("Reading tallybook.example").first().waitFor();
+    },
+  },
+  {
+    name: "helpers-done",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      const line = page.getByRole("button", { name: /^Read \d+ pages with/ }).first();
+      await line.click();
+      await line.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    },
+  },
   {
     name: "receipt",
     path: "/chat/t_inbox",
@@ -47,10 +79,36 @@ export const SCREENS: Screen[] = [
   { name: "new-bot", path: "/bots/new" },
   { name: "marketplace", path: "/marketplace" },
   { name: "approvals", path: "/approvals" },
+  { name: "approval-from-phone", path: "/approvals/a_1", whole: true },
+  {
+    name: "approval-settled",
+    path: "/approvals/a_1",
+    first: async (page) => {
+      // Decided, then opened again from the list of decided ones, as a notification tapped late would.
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      await page.getByRole("link", { name: "All approvals" }).click();
+      await page.waitForURL(/\/approvals$/); // or going back would leave the app
+      await page.goBack();
+      await page.getByRole("heading", { name: "Nothing left to do here" }).waitFor();
+    },
+  },
   { name: "routines", path: "/routines" },
   { name: "new-routine", path: "/routines/new" },
   { name: "apps", path: "/apps" },
   { name: "skills", path: "/skills" },
   { name: "files", path: "/files" },
+  {
+    name: "settings-notifications-iphone",
+    path: "/settings/notifications",
+    whole: true,
+    first: async (page) => {
+      // An iPhone's browser: no notifications until BotDesk is on the home screen.
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)" });
+        Reflect.deleteProperty(window, "PushManager");
+      });
+      await page.reload({ waitUntil: "networkidle" });
+    },
+  },
   ...settings.map((name) => ({ name: `settings-${name}`, path: `/settings/${name}`, whole: true as const })),
 ];

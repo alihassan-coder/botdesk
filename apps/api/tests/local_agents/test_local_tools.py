@@ -113,6 +113,15 @@ async def test_browser_tools_are_left_out_when_the_worker_is_another_process(des
     assert (refused["status"], refused["isError"]) == ("done", True)
 
 
+async def test_helpers_arent_offered_because_the_agent_has_its_own(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    names = await _names(desk, turn)
+    refused = await call(desk, turn, "web__helpers", {"helpers": []})
+
+    assert "web__read" in names and "web__helpers" not in names
+    assert (refused["status"], refused["isError"]) == ("done", True)
+
+
 async def _names(desk: Desk, turn_id: str) -> set[str]:
     listed = await desk.client.get(f"{DESKTOP}/turns/{turn_id}/tools", headers=bearer(desk.token))
     return {tool["name"] for tool in listed.json()["tools"]}
@@ -204,7 +213,8 @@ async def test_a_risky_call_waits_for_a_person_then_runs_once(desk: Desk) -> Non
     asked = await call(desk, turn, "demo__send_email", EMAIL)
     waiting = await call(desk, turn, "demo__send_email", EMAIL)
 
-    assert asked == waiting == {"status": "pending", "text": "", "isError": False, "waitingFor": "approval"}
+    pending = {"status": "pending", "text": "", "isError": False, "waitingFor": "approval", "park": False}
+    assert asked == waiting == pending
     assert outbox(desk) == []
     approval = await the_approval(desk)
     assert (approval["tool"], approval["summary"]) == ("demo.send_email", "Send an email to ali@example.com: Launch")
@@ -308,7 +318,10 @@ async def test_a_failing_tool_says_why_and_the_turn_goes_on(desk: Desk) -> None:
 
     assert (first["status"], first["isError"]) == ("done", True)
     assert first["text"].startswith("The tool failed: ")
-    assert again == first
+    assert "[BotDesk] Only other arguments can help" in first["text"].splitlines()[-1]
+    # Asked for again (its answer got lost, say): the same failure as saved, without the advice.
+    assert (again["status"], again["isError"]) == ("done", True)
+    assert again["text"] == "\n".join(first["text"].splitlines()[:-1])
     assert (await desk.run(run_id)).status == "waiting_desktop"
 
 
@@ -434,7 +447,7 @@ async def test_someone_who_left_the_organization_loses_its_tools_mid_turn(desk: 
     refused = await desk.post(turn, "tool-calls", body)
 
     assert refused.status_code == 409
-    assert refused.json()["detail"].startswith("You aren't in this bot's organization any more")
+    assert refused.json()["detail"].startswith("You aren't in this chat any more")
     assert await calls(desk, run_id) == []
 
 

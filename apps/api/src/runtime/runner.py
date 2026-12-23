@@ -72,7 +72,11 @@ from src.runtime.tool_pipeline import NeedsAttention
 from src.services import (
     approval_service,
     history_service,
+    local_turn_core,
     local_turn_service,
+    local_turn_waits,
+    push_notices,
+    push_service,
     run_event_service,
     run_service,
     task_service,
@@ -87,12 +91,15 @@ from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
 from src.services.picture_service import Pictures
+from src.services.push_notices import NoticeKind
+from src.services.push_sender import PushSender
 from src.services.tracing_service import Tracers
 from src.services.web_tools import WebTools
 
 logger = logging.getLogger(__name__)
 
 RUN_BOT = "run_bot"  # the job that moves one run forward (src/jobs/tasks.py)
+SETTLE_LOCAL_TURN = "settle_local_turn"  # the job that moves on a local turn without an agent (ADR 0040)
 RECONCILE_BATCH = 100  # parents `reconcile_tasks` looks at per pass
 KEEP_ANSWER_SECONDS = 20.0  # to save an answer that was already written when its run ended
 SOMETHING_WENT_WRONG = "Something went wrong while replying. Try again."
@@ -171,6 +178,9 @@ class RunManager:
         # Bots on the web (ADR 0038). main.py points its `transport` at the app's outbound network (tests).
         self.pictures = Pictures(sessionmaker, settings, vault)
         self.web = WebTools(sessionmaker, settings, vault, secrets, lambda: self.tool_access)
+        # Notifications on people's phones (ADR 0048). main.py points its `transport` at the app's outbound
+        # network (tests); without it, through the guard against private addresses.
+        self.push = PushSender(settings)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
@@ -239,16 +249,65 @@ class RunManager:
         task, for a handoff (the job reads the tasks' results)."""
         await self.start(db, [run])
 
-    async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
-        """Messages written to the bot while its local turn was open: their runs take their turn now, after
-        this one. The caller commits."""
-        await self.start(db, await run_service.queued_behind(db, run))
+    async def settle_local_turn(self, db: AsyncSession, turn_id: uuid.UUID) -> None:
+        """Defer the job that moves on a local turn whose agent isn't there to do it (ADR 0040), in `db`'s
+        transaction: something it waits for was decided or done."""
+        if self.enabled:
+            await self.queue.defer(settle_turn_job(turn_id), db=db)
 
-    async def stop(self, run_id: uuid.UUID) -> None:
+    async def _settle_parked_parent(self, db: AsyncSession, child_run_id: uuid.UUID) -> None:
+        """This run ended: a parked turn whose agent handed it over may go on."""
+        if (turn_id := await local_turn_waits.parked_turn_of_task(db, child_run_id)) is not None:
+            await self.settle_local_turn(db, turn_id)
+
+    async def tell(self, db: AsyncSession, kind: NoticeKind, subject_id: uuid.UUID, org_id: uuid.UUID) -> None:
+        """Say on people's phones that this waits for them, or ended (`push_notices` decides who hears it):
+        its job, in `db`'s transaction. None in an organization where nobody switched that on."""
+        if await push_service.anyone_has_one(db, org_id):
+            await self.queue.defer(push_notices.tell_job(kind, subject_id), db=db)
+
+    async def _tell_it_is_stuck(self, db: AsyncSession, run_id: uuid.UUID, org_id: uuid.UUID) -> None:
+        if call := await tool_execution_service.started_call(db, run_id):
+            await self.tell(db, "attention", call.id, org_id)
+
+    async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
+        """Messages written to the bot while its local turn was open take their turn now, after this one: one run
+        answers all a person wrote, and the others end as read. The caller commits."""
+        queued = await run_service.queued_behind(db, run)
+        read = await run_service.read_together(db, queued)
+        for ended, reader, message_id in read:
+            where = {"org_id": ended.org_id, "thread_id": ended.thread_id}
+            done = {"status": "cancelled"}
+            run_event_service.add_event(db, **where, run_id=ended.id, kind="run_finished", data=done)
+            data = {"messageId": str(message_id)}
+            run_event_service.add_event(db, **where, run_id=reader.id, kind="message_read", data=data)
+        ended_ids = {ended.id for ended, _, _ in read}
+        await self.start(db, [run for run in queued if run.id not in ended_ids])
+
+    async def requester_left(
+        self, *, org_id: uuid.UUID, user_id: uuid.UUID, thread_id: uuid.UUID | None = None
+    ) -> None:
+        """Someone isn't in this chat any more (None: in the organization), and that's saved: what works there on
+        their computer, on their plan, stops, and what waits for an approval only they could have given. The rest
+        goes on: it's the chat's, and the people in it can stop it."""
+        async with self.sessionmaker() as db:
+            going = await local_turn_core.open_turns_of(db, org_id=org_id, user_id=user_id, thread_id=thread_id)
+            going += await approval_service.runs_nobody_can_decide(
+                db, org_id=org_id, user_id=user_id, thread_id=thread_id
+            )
+        for run_id in dict.fromkeys(going):
+            await self.stop_as_left(run_id)
+
+    async def stop_as_left(self, run_id: uuid.UUID) -> None:
+        """Whoever asked for this run isn't in its chat any more: it stops, and the chat says why."""
+        await self.stop(run_id, why=local_turn_core.REQUESTER_LEFT)
+
+    async def stop(self, run_id: uuid.UUID, *, why: str | None = None) -> None:
         """Stop button (and the cascade, and the task timeout). A queued or paused run is cancelled
         on the spot: its pending approvals expire, and its open tasks are cancelled (their children
         stop too). A running one gets the Stop flag and is aborted now. If it was a task's child,
-        its task fails as stopped and the parent may resume. Stopping an ended run does nothing."""
+        its task fails as stopped and the parent may resume. Stopping an ended run does nothing.
+        `why`: nobody pressed Stop, so a run that ends here fails with this reason, for the chat to show."""
         aftermath = task_service.Aftermath()
         async with self.sessionmaker() as db:
             run = await db.get(Run, run_id)
@@ -256,9 +315,9 @@ class RunManager:
                 return
             ticket = RunTicket.of(run)
             waited_for_desktop = run.status == "waiting_desktop"
-            stop = await run_service.request_stop(db, run)
-            cancelled_here = stop == "cancelled"
-            if cancelled_here:  # it wasn't running
+            stop = await run_service.request_stop(db, run, why=why)
+            ended_here = stop == "ended"
+            if ended_here:  # it wasn't running
                 for approval_id in await approval_service.expire_for_run(db, run.id):
                     view = await approval_service.view_by_id(db, approval_id)
                     run_event_service.add_event(
@@ -269,18 +328,20 @@ class RunManager:
                         kind="approval_decided",
                         data={"approval": approval_service.approval_json(view, self.registry)},
                     )
+                status = "failed" if why else "cancelled"
                 run_event_service.add_event(
                     db,
                     org_id=run.org_id,
                     thread_id=run.thread_id,
                     run_id=run.id,
-                    kind="run_finished",
-                    data={"status": "cancelled"},
+                    kind="run_failed" if why else "run_finished",
+                    data={"status": status, "error": why} if why else {"status": status},
                 )
-                aftermath = await task_service.run_ended(db, run.id, status="cancelled", error=None, code=None)
+                aftermath = await task_service.run_ended(db, run.id, status=status, error=why, code=None)
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
+                await self._settle_parked_parent(db, run.id)
                 if waited_for_desktop:
                     await self._start_queued_behind(db, run)
             await db.commit()
@@ -288,7 +349,7 @@ class RunManager:
         self.bus.announce(thread_id)
         if stop != "nothing":  # a second press would cut off the saving of the answer it already had
             await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
-        if cancelled_here:  # its answer may be written already, and its check cut off by a restart
+        if ended_here:  # its answer may be written already, and its check cut off by a restart
             await self._keep_answer(ticket, self._deps(ticket, self._reporter(ticket)), Outcome("cancelled"))
         for child_id in aftermath.stop:
             await self.stop(child_id)
@@ -371,8 +432,10 @@ class RunManager:
                 reporter = self._reporter(RunTicket.of(run))
                 if run.status == "needs_attention":
                     reporter.add(db, "run_needs_attention", {"status": run.status, "error": run.error})
+                    await self._tell_it_is_stuck(db, run.id, run.org_id)
                 else:
                     reporter.add(db, "run_failed", {"status": "failed", "error": run_service.RESTART_ERROR})
+                    await self.tell(db, "failed", run.id, run.org_id)
             await db.commit()
         # Children that just failed end their tasks, and parents waiting for them resume (and
         # fail: their checkpoints were in memory too).
@@ -690,9 +753,11 @@ class RunManager:
                     view = await approval_service.view_by_id(db, uuid.UUID(outcome.approval_id))
                     approval = approval_service.approval_json(view, self.registry)
                     reporter.add(db, "approval_requested", {"approval": approval})
+                    await self.tell(db, "approval", uuid.UUID(outcome.approval_id), ticket.org_id)
             elif outcome.status == "needs_attention":
                 if await run_service.pause_run(db, ticket.id, status="needs_attention", error=outcome.error):
                     reporter.add(db, "run_needs_attention", {"status": "needs_attention", "error": outcome.error})
+                    await self._tell_it_is_stuck(db, ticket.id, ticket.org_id)
             elif await run_service.finish_run(
                 db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
             ):
@@ -702,15 +767,19 @@ class RunManager:
                     if outcome.code:
                         failed["code"] = outcome.code
                     reporter.add(db, "run_failed", failed)
+                    await self.tell(db, "failed", ticket.id, ticket.org_id)
                 else:
                     code = {"code": outcome.code} if outcome.code else {}
                     reporter.add(db, "run_finished", {"status": outcome.status, **code})
+                    if outcome.status == "succeeded":
+                        await self.tell(db, "finished", ticket.id, ticket.org_id)
                 aftermath = await task_service.run_ended(
                     db, ticket.id, status=outcome.status, error=outcome.error, code=outcome.code
                 )
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, ticket.id)  # a turn still open is cancelled
+                await self._settle_parked_parent(db, ticket.id)
             await db.commit()
         reporter.announce()
         for child_id in aftermath.stop:
@@ -763,6 +832,11 @@ def _started(ticket: RunTicket) -> dict[str, Any]:
 
 def recursion_limit(max_steps: int) -> int:
     return GRAPH_STEPS_TO_START + max_steps * GRAPH_STEPS_PER_MODEL_STEP
+
+
+def settle_turn_job(turn_id: uuid.UUID) -> Job:
+    key = f"settle-local-turn:{turn_id}"  # one at a time, and at most one waiting
+    return Job(SETTLE_LOCAL_TURN, {"turn_id": str(turn_id)}, lock=key, queueing_lock=key)
 
 
 def run_job(run_id: uuid.UUID, thread_id: uuid.UUID) -> Job:

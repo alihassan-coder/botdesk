@@ -56,6 +56,8 @@ class ModelInfo:
     # The account behind the key has to buy credit first. Not offered or picked, but still listed: its
     # price also counts for a member whose own account did pay.
     needs_credit: bool = False
+    # The most it writes in one answer, what it thinks included. None: its provider doesn't say.
+    max_output: int | None = None
 
 
 class ProviderError(Exception):
@@ -78,9 +80,16 @@ class ProviderAdapter(Protocol):
         ...
 
     def chat_model(
-        self, model: str, api_key: str, base_url: str | None, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        model: str,
+        api_key: str,
+        base_url: str | None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        max_output: int | None = None,
     ) -> BaseChatModel:
-        """`transport` carries the requests: a `GuardedTransport` for custom servers (so the
+        """`max_output`: the most the model writes at once, when its provider's list says so, for an API that
+        has to be told. `transport` carries the requests: a `GuardedTransport` for custom servers (so the
         address that was checked is the one connected to), or None for httpx's own."""
         ...
 

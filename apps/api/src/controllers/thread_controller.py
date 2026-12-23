@@ -110,6 +110,7 @@ async def remove_participant(
     it's no longer in: its unfinished runs in the group are listed once the change is saved (so a
     run queued while it was saving is in the list) and stopped, each in its own transaction like
     the Stop button. One queued even later never starts (`run_service.left_its_group`).
+    A person who leaves takes their computer with them: what worked there stops (`RunManager.requester_left`).
     You leaving a group last deletes it, every run in it stopped first, as `remove_member` does."""
     thread = await thread_service.get_thread(db, org_id=access.org.id, user_id=access.user.id, thread_id=thread_id)
     # The chat's lock first, as a run in it takes it (no deadlock with a run still going).
@@ -123,6 +124,7 @@ async def remove_participant(
     elif kind == "bot":
         going = await run_service.unfinished_in_thread(db, thread.id, bot_id=participant_id)
     else:
+        await runs.requester_left(org_id=access.org.id, user_id=participant_id, thread_id=thread.id)
         return out
     await db.commit()  # end the read before stopping
     for run_id in going:

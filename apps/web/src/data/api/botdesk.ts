@@ -1,4 +1,5 @@
-import type { BrowserInput, ComputerInput, Delivery, TracingInput } from "../types";
+import type { PushAddress } from "@/lib/push";
+import type { BrowserInput, ComputerInput, Delivery, PushKinds, PushSettings, TracingInput } from "../types";
 import { ApiError, apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
@@ -274,6 +275,12 @@ export const runApi = {
   /** Try again, on a run that failed or was stopped: the run that answers now (this one, or a new one). 409 if the
    *  chat moved on (code "send_instead"), or if starting over would do again what it already did. */
   retry: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}/retry`, { method: "POST" }),
+  /** Use another model, for a local turn that waits (ADR 0040): another local agent or a provider's model takes the work over. Its requester only. */
+  switchLocalTurn: (orgId: string, runId: string, modelId: string) =>
+    apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/local-turn/switch`, { method: "POST", body: { modelId } }),
+  /** Carry on, for a local turn that asks before it takes more of a plan (ADR 0040). Its requester only. */
+  carryOnLocalTurn: (orgId: string, runId: string) =>
+    apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/local-turn/carry-on`, { method: "POST" }),
   /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
   sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),
 };
@@ -538,6 +545,20 @@ export const desktopApi = {
 };
 
 /** "While you were away": the report on Home, and the same as a daily email. */
+/** Notifications on your phones and browsers (ADR 0048). About you, not an organization. */
+export const pushApi = {
+  read: () => apiFetch<PushSettings>("/api/v1/push"),
+  /** On for the device you're signed in on, until you sign out there. */
+  switchOn: (address: PushAddress, name: string) =>
+    apiFetch<PushSettings>("/api/v1/push/device", { method: "PUT", body: { ...address, name } }),
+  switchOff: (deviceId: string) => apiFetch<void>(`/api/v1/push/devices/${deviceId}`, { method: "DELETE" }),
+  setKinds: (kinds: Partial<PushKinds>) => apiFetch<PushSettings>("/api/v1/push/kinds", { method: "PATCH", body: kinds }),
+  /** Send one to this device now. */
+  test: () => apiFetch<void>("/api/v1/push/test", { method: "POST" }),
+  /** Someone is using BotDesk here now, so phones stay quiet; or they just looked away. */
+  looking: (looking: boolean) => apiFetch<void>("/api/v1/push/looking", { method: "POST", body: { looking }, keepalive: true }),
+};
+
 export const awayApi = {
   report: (orgId: string) => apiFetch<ApiAwayReport>(`/api/v1/orgs/${orgId}/away`),
   /** You saw the report made at `until`. `done`: put it away now, instead of keeping it for this visit. */

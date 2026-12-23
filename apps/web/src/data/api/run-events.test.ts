@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Message, Thread } from "../types";
+import type { Helper, Message, Thread } from "../types";
 import { toApproval, toMessage } from "./map";
 import { applyRunEvent, continueStoppedRun, retryReply, upsertApproval, withActiveRuns, withUnansweredRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
 import type { ApiApproval, ApiLocalTurn, ApiMessage, ApiRun, ApiRunEvent, ApiTask } from "./types";
@@ -161,6 +161,23 @@ describe("a chat's live updates", () => {
     ]);
     // Before any words: the plan holds the stand-in reply.
     expect(play(started, plan(false)).messages[0]).toMatchObject({ id: "typing-r1", parts: [{ type: "work-log" }, { type: "text", text: "" }] });
+  });
+
+  it("helpers show in one line of the reply, each as it is now, and Stop ends the ones still at work", () => {
+    const helper = (n: number, status: Helper["status"] = "working", pages: Helper["pages"] = []): Helper => ({ n, lookingFor: `Tool ${n}`, status, pages });
+    const page = { title: "Pricing", url: "https://tool0.example/pricing" };
+    const update = (...helpers: Helper[]) => event({ kind: "helpers_updated", data: { messageId: "m1", botId: "b1", id: "h1", helpers } });
+    const sent = update(helper(0), helper(1));
+    const chat = play(started, sent, update(helper(0, "done", [page])));
+    expect(chat.messages[0].parts).toEqual([
+      { type: "helpers", id: "h1", helpers: [helper(0, "done", [page]), helper(1)] },
+      { type: "text", text: "" },
+    ]);
+    // Seen again when the chat is opened in the middle: nothing doubles.
+    expect(play(started, sent, sent).messages[0].parts).toHaveLength(2);
+
+    const stopped = applyRunEvent(chat, event({ kind: "run_finished", data: { status: "cancelled" } }));
+    expect(stopped.messages[0].parts[0]).toMatchObject({ helpers: [{ status: "done" }, { status: "failed", error: "Stopped before it finished." }] });
   });
 
   it("your own saved message (no run) is added once, however often it arrives", () => {
@@ -674,6 +691,108 @@ describe("a turn on a member's desktop (ADR 0033)", () => {
     expect(listed.runs[0]).toMatchObject({ status: "waiting_desktop", localTurn: { state: "working", startedAt: "2026-11-12T09:00:02Z" } });
     expect(only(listed)).toMatchObject({ id: "typing-r1", status: "streaming" });
     expect(withActiveRuns(start, "t1", [apiRun({ status: "waiting_desktop" })]).runs[0]).toMatchObject({ status: "waiting_desktop" });
+  });
+
+  describe("that waits and then carries on (ADR 0040)", () => {
+    const MINUTE = 60_000;
+    const limited = (at: string, patch: Partial<ApiLocalTurn> = {}) =>
+      turnUpdated({ state: "waiting_limit", waitingReason: "limit", resumeAt: "2026-11-12T14:01:00Z", ...patch }, at);
+    const working = (at: string) => turnUpdated({ state: "working" }, at);
+    const queued = (at: string, patch: Partial<ApiLocalTurn> = {}) => turnUpdated({ state: "queued", ...patch }, at);
+    const reply = (id = "m1", createdAt = "2026-11-12T14:05:00Z") =>
+      event({ kind: "message_saved", data: { message: apiMessage(id, "Done.", { type: "bot", id: "b1" }, createdAt) } });
+
+    it("waiting for a limit is not an end: the run and the words so far stay, and it goes on working", () => {
+      const waiting = play(started, working("2026-11-12T09:00:07Z"), delta("Found two."), limited("2026-11-12T09:10:00Z"));
+      expect(waiting.runs).toMatchObject([
+        { status: "waiting_desktop", localTurn: { state: "waiting_limit", resumeAt: "2026-11-12T14:01:00Z", waitingSince: "2026-11-12T09:10:00Z" } },
+      ]);
+      expect(only(waiting)).toMatchObject({ id: "m1", status: "streaming", parts: [{ type: "text", text: "Found two." }] });
+
+      const back = applyRunEvent(waiting, working("2026-11-12T14:01:20Z"));
+      expect(back.runs[0].localTurn).toMatchObject({ state: "working" });
+      expect(back.runs[0].localTurn?.resumeAt).toBeUndefined();
+      expect(only(back).status).toBe("streaming");
+    });
+
+    it("so are a computer that goes quiet and a turn parked for an answer", () => {
+      for (const [state, waitingReason] of [["interrupted", "lost"], ["parked", "approval"], ["parked", "teammate"]] as const) {
+        const chat = play(started, working("2026-11-12T09:00:07Z"), turnUpdated({ state, waitingReason }, "2026-11-12T09:10:00Z"));
+        expect(chat.runs[0]).toMatchObject({ status: "waiting_desktop", localTurn: { state, waitingReason } });
+      }
+    });
+
+    it("the finished reply says once what it waited for, all its waits together", () => {
+      const done = play(
+        started, queued("2026-11-12T09:00:00Z"), queued("2026-11-12T09:05:00Z", { waitingReason: "offline" }), // away from the start
+        working("2026-11-12T09:30:00Z"), limited("2026-11-12T10:00:00Z"), limited("2026-11-12T10:30:00Z", { waitingReason: "ask" }),
+        queued("2026-11-12T14:01:00Z"), working("2026-11-12T14:01:10Z"),
+        turnUpdated({ state: "succeeded" }, "2026-11-12T14:04:00Z"), reply(), reply("m2", "2026-11-12T14:06:00Z"),
+      );
+      const [first, second] = done.messages;
+      expect(first.waited).toMatchObject({ waits: [{ reason: "offline", desktopName: "Ali's PC" }, { reason: "limit", agent: "claude-code" }], ms: (30 + 241) * MINUTE });
+      expect(second).not.toHaveProperty("waited");
+    });
+
+    it("a turn that only passed through the queue, or waited for an answer, says nothing", () => {
+      const done = play(
+        started, queued("2026-11-12T09:00:00Z"), working("2026-11-12T09:00:40Z"), turnUpdated({ state: "parked", waitingReason: "approval" }, "2026-11-12T09:10:00Z"),
+        working("2026-11-12T11:00:00Z"), turnUpdated({ state: "succeeded" }), reply(),
+      );
+      expect(done.messages[0]).not.toHaveProperty("waited");
+    });
+
+    it("whose limit it was comes from the message that started the run, when the API doesn't say", () => {
+      const asked = toMessage(apiMessage("m0", "Find five", { type: "user", id: "u2" }, "2026-11-12T08:59:00Z"));
+      const chat: ChatSlice = { ...start, messages: [asked], runs: [{ id: "r1", threadId: "t1", triggerMessageId: "m0" }] };
+      const done = [started, working("2026-11-12T09:00:07Z"), limited("2026-11-12T09:10:00Z"), turnUpdated({ state: "succeeded" }, "2026-11-12T14:01:00Z"), reply()]
+        .reduce(applyRunEvent, chat);
+      expect(done.messages.at(-1)?.waited?.requesterId).toBe("u2");
+    });
+
+    it("switched to a provider's model, the run leaves the computer and the wait is over", () => {
+      const waiting = play(started, working("2026-11-12T09:00:07Z"), limited("2026-11-12T09:10:00Z"));
+      const resumed = applyRunEvent(waiting, { ...event({ kind: "run_resumed", data: { botId: "b1" } }), createdAt: "2026-11-12T09:15:00Z" } as ApiRunEvent);
+      expect(resumed.runs[0]).toMatchObject({ status: "running", waited: { ms: 5 * MINUTE } });
+      expect(resumed.runs[0].localTurn).toBeUndefined();
+    });
+
+    it("stopped just as it carries on, a late update doesn't bring it back", () => {
+      const waiting = play(started, working("2026-11-12T09:00:07Z"), delta("Found two."), limited("2026-11-12T09:10:00Z"));
+      const stopped = applyRunEvent(waiting, cancelled);
+      expect(stopped.runs).toEqual([]);
+      expect(applyRunEvent(stopped, queued("2026-11-12T14:01:00Z"))).toEqual(stopped);
+      expect(applyRunEvent(stopped, working("2026-11-12T14:01:10Z")).runs).toEqual([]);
+    });
+
+    it("opened the next day, the list alone shows the wait with how far it got, and invents no start for it", () => {
+      const plan = [{ step: "Read", status: "done" }, { step: "Write", status: "pending" }];
+      const listed = withActiveRuns(start, "t1", [
+        apiRun({ status: "waiting_desktop", triggerMessageId: "m0", localTurn: turn({ state: "waiting_limit", waitingReason: "limit", resumeAt: "2026-11-13T09:01:00Z", plan }) }),
+      ]);
+      expect(listed.runs[0]).toMatchObject({ status: "waiting_desktop", triggerMessageId: "m0", localTurn: { state: "waiting_limit", resumeAt: "2026-11-13T09:01:00Z" } });
+      expect(listed.runs[0].localTurn?.waitingSince).toBeUndefined();
+      expect(only(listed).parts?.[0]).toEqual({ type: "work-log", title: "Plan", items: [{ label: "Read", done: true }, { label: "Write", done: false }] });
+      const done = [turnUpdated({ state: "succeeded" }, "2026-11-13T09:03:00Z"), reply()].reduce(applyRunEvent, listed);
+      expect(done.messages.at(-1)?.waited).toMatchObject({ waits: [{ reason: "limit" }] });
+      expect(done.messages.at(-1)?.waited?.ms).toBeUndefined();
+    });
+
+    it("seen by the list again, a wait keeps the start this page heard", () => {
+      const waiting = play(started, working("2026-11-12T09:00:07Z"), limited("2026-11-12T09:10:00Z"));
+      const again = withActiveRuns(waiting, "t1", [apiRun({ status: "waiting_desktop", localTurn: turn({ state: "waiting_limit", waitingReason: "limit" }) })]);
+      expect(again.runs[0].localTurn?.waitingSince).toBe("2026-11-12T09:10:00Z");
+    });
+
+    it("messages written meanwhile are answered together, so the older ones weren't read in the middle of the work", () => {
+      const mine = (id: string, at: string) => toMessage(apiMessage(id, "And this", { type: "user", id: "u1" }, at));
+      const chat: ChatSlice = {
+        ...start, messages: [mine("m5", "2026-11-12T10:00:00Z"), mine("m6", "2026-11-12T10:05:00Z"), mine("m7", "2026-11-12T10:06:00Z")],
+        runs: [{ id: "r1", threadId: "t1", botId: "b1", triggerMessageId: "m6" }],
+      };
+      const read = ["m5", "m7"].map((messageId) => event({ kind: "message_read", data: { messageId } })).reduce(applyRunEvent, chat);
+      expect(read.messages.map((m) => Boolean(m.readWhileWorking))).toEqual([false, false, true]);
+    });
   });
 });
 

@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import httpx
-from botdesk_plugin_sdk import HostNotAllowed, HttpError, HttpResponse, NotConnected, ResponseTooLarge
+from botdesk_plugin_sdk import HostNotAllowed, HttpError, HttpResponse, NoAnswer, NotConnected, ResponseTooLarge, Retry
 from botdesk_plugin_sdk.http import Params
 
 from src.core.url_guard import GuardedTransport, UnsafeUrl
@@ -150,7 +150,8 @@ class AuthorisedHttp:
                 if response.status_code in REDIRECTS:
                     raise HttpError(
                         f"{target.host} answered with a redirect ({response.status_code}). "
-                        "Tools never follow redirects; call the final address directly."
+                        "Tools never follow redirects; call the final address directly.",
+                        retry=Retry.never(),
                     )
                 content = await self._read_capped(response, target.host)
             finally:
@@ -162,9 +163,9 @@ class AuthorisedHttp:
             ) from error
         except _NEVER_SENT as error:
             had_no_effect()
-            raise HttpError(_failure_text(error, target.host)) from error
+            raise NoAnswer(_failure_text(error, target.host)) from error
         except httpx.HTTPError as error:
-            raise HttpError(_failure_text(error, target.host)) from error
+            raise NoAnswer(_failure_text(error, target.host)) from error
         self.used = True
         logger.info("Tool request %s %s%s → %s", method.upper(), target.host, target.path, response.status_code)
         return HttpResponse(

@@ -126,6 +126,7 @@ export function localTurn(fields: Partial<LocalTurn> = {}): LocalTurn {
     instructions: "You fix bugs.",
     prompt: "[Ali] fix the failing test\n\nYou are @coder, a bot in BotDesk.",
     resumeSessionId: null,
+    continues: false,
     securityLevel: "ask-before-acting",
     maxSeconds: 3600,
     createdAt: "2026-12-18T10:00:00Z",

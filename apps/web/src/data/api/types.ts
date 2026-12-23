@@ -1,5 +1,7 @@
 /** Shapes the API sends back (JSON is camelCase). See http://localhost:8000/api/docs. */
 
+import type { Helper } from "../types";
+
 export type ApiRole = "owner" | "admin" | "member";
 
 export interface ApiUser {
@@ -230,6 +232,14 @@ export interface ApiMessage {
   createdAt: string;
 }
 
+/** The `waited` part of a reply (ADR 0040): what its local turn waited for, each once, and how long in all. */
+export interface ApiWaited {
+  type: "waited";
+  waits: { reason: string; agent: string; agentName: string; desktopName: string | null }[];
+  seconds: number | null;
+  requesterId?: string | null;
+}
+
 /** The message you sent, plus one run per bot that will reply. */
 export interface ApiSentMessage extends ApiMessage {
   runIds: string[];
@@ -444,6 +454,8 @@ export type ApiRunEvent = {
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }
   /** A bot showed or updated its plan: the reply's checklist card (`part` is a work-log part). */
   | { kind: "plan_updated"; data: { messageId: string | null; botId: string; part: Record<string, unknown> } }
+  /** What the bot's helpers are doing (ADR 0047): the ones that changed. The first event has all of them. */
+  | { kind: "helpers_updated"; data: { messageId: string; botId: string; id: string; helpers: Helper[] } }
   | { kind: "run_needs_attention"; data: { status: "needs_attention"; error: string } }
   /** Sent on the parent run: a Task was created, started or ended. */
   | { kind: "task_updated"; data: { task: ApiTask } }
@@ -463,6 +475,7 @@ export const RUN_EVENT_KINDS = [
   "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
   "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
   "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated", "trust_updated",
+  "helpers_updated",
 ] as const satisfies readonly ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */
@@ -850,7 +863,8 @@ export interface ApiNewDesktop {
 /** A local turn as `local_turn_updated` describes it. `startedAt` isn't in the contract: read when present. */
 export interface ApiLocalTurn {
   id: string;
-  state: "queued" | "working" | "succeeded" | "failed" | "cancelled" | "expired";
+  /** `waiting_limit`, `interrupted` and `parked` are open too: the turn waits, then carries on (ADR 0040). */
+  state: "queued" | "working" | "waiting_limit" | "interrupted" | "parked" | "succeeded" | "failed" | "cancelled" | "expired";
   desktopId: string | null;
   desktopName: string;
   agent: string;
@@ -858,6 +872,17 @@ export interface ApiLocalTurn {
   model: string;
   detail: string | null;
   startedAt?: string | null;
+  /* Waiting and resuming (ADR 0040, local agents tools contract). Older APIs send none of these. */
+  waitingReason?: string | null;
+  /** The limit's reset time plus one minute; null when nobody said when it resets. */
+  resumeAt?: string | null;
+  /** How many of its plan's limits the turn has met so far. */
+  limitsUsed?: number;
+  /** The agent's checklist (ADR 0036). */
+  plan?: { step?: string; text?: string; status?: string }[] | null;
+  /** Since when it waits, and whose plan and computer it uses. */
+  waitingSince?: string | null;
+  requesterId?: string | null;
 }
 
 /* ---------- While you were away ---------- */

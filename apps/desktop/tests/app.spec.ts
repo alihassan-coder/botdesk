@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication } from "@playwright/test";
 import electronPath from "electron";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,9 @@ import { join } from "node:path";
  */
 
 const desktop = join(__dirname, "..");
+const { version } = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as { version: string };
+/** The version the pretend update offers. */
+const next = version.replace(/\d+$/, (patch) => String(Number(patch) + 1));
 let userData: string;
 let server: Server;
 let serverUrl: string;
@@ -220,7 +223,7 @@ test("updates: while developing the app says it can't update itself", async () =
   const page = await electronApp.firstWindow();
   await expect(page.getByRole("heading", { name: "A BotDesk server" })).toBeVisible();
   const state = await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.check());
-  expect(state).toEqual({ currentVersion: "0.2.1", status: "unsupported", version: null, releaseNotes: null, releaseUrl: null, percent: null, checkedAt: null, error: null });
+  expect(state).toEqual({ currentVersion: version, status: "unsupported", version: null, releaseNotes: null, releaseUrl: null, percent: null, checkedAt: null, error: null });
 });
 
 test("updates: BOTDESK_FAKE_UPDATE=1 plays a new version that downloads and is then ready", async () => {
@@ -249,7 +252,7 @@ test("updates: BOTDESK_FAKE_UPDATE=1 plays a new version that downloads and is t
   // It downloaded on the way, unless the page only opened once it was done.
   if (seen[0] !== "ready") expect(seen.some((status) => status.startsWith("downloading"))).toBe(true);
   const ready = await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.getState());
-  expect(ready).toMatchObject({ currentVersion: "0.2.1", status: "ready", version: "0.2.2", releaseUrl: "https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v0.2.2", percent: null });
+  expect(ready).toMatchObject({ currentVersion: version, status: "ready", version: next, releaseUrl: `https://github.com/alihassan-coder/botdesk/releases/tag/desktop-v${next}`, percent: null });
   expect(ready.releaseNotes).toContain("This is a pretend update");
   // Installing in fake mode only logs: the app keeps running.
   await page.evaluate(() => (window as unknown as Bridge).botdesk.updates.install());

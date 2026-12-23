@@ -1,8 +1,9 @@
-import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import { isWaitReason } from "@/lib/local-waits";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -72,15 +73,32 @@ export function toThread({ id, kind, title, botId, leadBotId, createdBy, partici
 
 /* The part types the web app can show. Bots may send others later; those are left out until it can. */
 const KNOWN_PARTS = new Set<MessagePart["type"]>([
-  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "file", "handoff", "slash-command", "receipt",
+  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "file", "handoff", "slash-command", "receipt", "helpers",
 ]);
 
 export function toMessage({ id, threadId, author, parts, status, createdAt }: ApiMessage): Message {
+  const wait = toReplyWait(parts);
   return {
     id, threadId, status, createdAt: asUtc(createdAt),
     author: author.type === "system" || !author.id ? { type: "system", id: "system" } : { type: author.type, id: author.id },
     parts: parts.filter((part) => KNOWN_PARTS.has(part.type as MessagePart["type"])).map(toPart),
     ...limitStop(parts),
+    ...(wait ? { waited: wait } : {}),
+  };
+}
+
+/** What a saved reply waited for (ADR 0040), from its own part; a reason this version doesn't know is left out. */
+function toReplyWait(parts: Record<string, unknown>[]): ReplyWait | undefined {
+  const waited = parts.find((part) => part.type === "waited") as ApiWaited | undefined;
+  const waits = (waited?.waits ?? []).flatMap(({ reason, agent, agentName, desktopName }): ReplyWait["waits"] =>
+    // The computer was removed from the account since: it has no name any more.
+    reason === "limit" || reason === "offline" || reason === "lost" ? [{ reason, agent, agentName, desktopName: desktopName ?? "the computer" }] : [],
+  );
+  if (!waited || waits.length === 0) return undefined;
+  return {
+    waits,
+    ...(typeof waited.seconds === "number" ? { ms: waited.seconds * 1000 } : {}),
+    ...(waited.requesterId ? { requesterId: waited.requesterId } : {}),
   };
 }
 
@@ -373,21 +391,44 @@ export function toDesktop(d: ApiDesktop): Desktop {
 /**
  * A local turn from `local_turn_updated`. The contract sends no start time, so the chat's clock
  * starts at the event that said the desktop took it (`at`), kept from `before` after that; a
- * `startedAt` from the API wins.
+ * `startedAt` from the API wins. A wait's start works the same way. `at` is undefined when nothing
+ * says when the turn came to be as it is (a chat opened in the middle of it).
  */
-export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: string): LocalTurn {
-  const same = before?.id === t.id ? before : undefined;
+export function toLocalTurn(t: ApiLocalTurn, before: LocalTurn | undefined, at: string | undefined): LocalTurn {
+  // Handed to another agent ("Use another model"), it starts over: only the plan's progress is still true.
+  const same = before?.id === t.id && before.agent === t.agent ? before : undefined;
   // The server's start time; else the moment this page saw the turn go from queued to working.
   // Joined mid-turn without one (a reload, a status update): no clock rather than a wrong one.
-  const startedAt = t.startedAt ? asUtc(t.startedAt) : (same?.startedAt ?? (t.state === "working" && same?.state === "queued" ? asUtc(at) : undefined));
-  const waitingSince = t.state === "queued" ? (same?.waitingSince ?? asUtc(at)) : undefined;
-  return {
+  const startedAt = t.startedAt ? asUtc(t.startedAt) : (same?.startedAt ?? (t.state === "working" && same?.state === "queued" && at ? asUtc(at) : undefined));
+  const plan = toTurnPlan(t.plan) ?? (before?.id === t.id ? before.plan : undefined);
+  const turn: LocalTurn = {
     id: t.id, state: t.state, desktopName: t.desktopName, agent: t.agent, agentName: t.agentName, model: t.model,
     ...(t.desktopId ? { desktopId: t.desktopId } : {}),
     ...(t.detail ? { detail: t.detail } : (same?.detail ? { detail: same.detail } : {})),
     ...(startedAt ? { startedAt } : {}),
-    ...(waitingSince ? { waitingSince } : {}),
+    ...(isWaitReason(t.waitingReason) ? { waitingReason: t.waitingReason } : {}),
+    ...(t.state === "waiting_limit" && t.resumeAt ? { resumeAt: asUtc(t.resumeAt) } : {}),
+    ...(t.limitsUsed ? { limitsUsed: t.limitsUsed } : {}),
+    ...(plan ? { plan } : {}),
+    ...(t.requesterId ? { requesterId: t.requesterId } : {}),
   };
+  const waitingSince = t.state === "working" ? undefined : t.waitingSince ? asUtc(t.waitingSince) : sinceOf(turn, same, at);
+  return waitingSince ? { ...turn, waitingSince } : turn;
+}
+
+/** Since when a turn waits: kept while it stays in the same state (in the queue, then away, is one wait), else `at`. */
+function sinceOf(turn: LocalTurn, before: LocalTurn | undefined, at: string | undefined): string | undefined {
+  if (before?.state === turn.state) return before.waitingSince;
+  return at ? asUtc(at) : undefined;
+}
+
+/** The agent's checklist: a step with no words is left out, and one is done when either word for it says so. */
+function toTurnPlan(plan: ApiLocalTurn["plan"]): LocalTurn["plan"] {
+  if (!Array.isArray(plan)) return undefined;
+  return plan.flatMap(({ step, text, status }) => {
+    const words = step ?? text;
+    return words ? [{ step: words, done: status === "done" || status === "completed" }] : [];
+  });
 }
 
 /* ---------- While you were away ---------- */

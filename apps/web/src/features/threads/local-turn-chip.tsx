@@ -4,15 +4,17 @@ import { useReplyLocalTurn } from "@/data/store";
 import type { LocalTurn } from "@/data/types";
 import { useSeconds } from "@/hooks/use-seconds";
 import { formatElapsed } from "@/lib/local-agents";
+import { waitOf } from "@/lib/local-waits";
 
 /**
  * Next to a bot's working indicator while its run waits for a member's desktop (ADR 0033):
  * "Waiting for Ali's PC… · 0:08", then "Working in Claude Code on Ali's PC · 1:12" with the tool's
- * last status under it. Nothing when the reply isn't waiting for a computer.
+ * last status under it. Nothing when the reply isn't waiting for a computer, or when it waits longer
+ * than a moment: `LocalTurnWait` says that (ADR 0040).
  */
 export function LocalTurnChip({ messageId }: { messageId: string }) {
   const turn = useReplyLocalTurn(messageId);
-  if (turn === undefined) return null;
+  if (turn === undefined || (turn && waitOf(turn))) return null;
   const working = turn?.state === "working";
   const label = !turn ? "Waiting for a computer" : working ? `Working in ${turn.agentName} on ${turn.desktopName}` : `Waiting for ${turn.desktopName}`;
 
@@ -44,6 +46,7 @@ export function LocalTurnChip({ messageId }: { messageId: string }) {
 function Elapsed({ since }: { since: NonNullable<LocalTurn["startedAt"]> }) {
   const now = useSeconds();
   if (now === null) return null;
-  // The leading space is for copied text and readers; in the flex row it takes no room.
-  return <span className="shrink-0 tabular-nums"> · {formatElapsed(now - Date.parse(since))}</span>;
+  // The leading space is for copied text; in the flex row it takes no room. Hidden from screen readers:
+  // the chip is a status, and a clock in it would have them read it out again every second.
+  return <span aria-hidden className="shrink-0 tabular-nums"> · {formatElapsed(now - Date.parse(since))}</span>;
 }

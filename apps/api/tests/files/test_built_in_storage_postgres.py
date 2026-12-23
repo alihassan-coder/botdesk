@@ -2,16 +2,20 @@
 once, and a chat with attachments on a server with no disk and nothing set up."""
 
 import asyncio
+import hashlib
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from src.main import create_app
-from src.models import File
+from src.models import Bot, File
+from src.services import file_service
+from src.services.storage_service import OrgStorage
 from src.storage import DatabaseStorage, Limits, StorageError
 from src.storage.database import used_bytes
 from tests.conftest import Postgres, _empty_database, pg_settings, postgres_url, sign_up
@@ -172,18 +176,80 @@ async def test_replacing_a_file_while_its_bot_is_removed_doesnt_deadlock(diskles
     org_id = uuid.UUID(me["organizations"][0]["id"])
     org = f"/api/v1/orgs/{org_id}"
     bot_id = (await diskless.post(f"{org}/bots", json={"name": "Scout"})).json()["id"]
-    saved = await diskless.post(f"{org}/files", data={"botId": bot_id}, files={"file": ("a.txt", b"old", "text/plain")})
+    await diskless.post(f"{org}/files", data={"botId": bot_id}, files={"file": ("a.txt", b"old", "text/plain")})
     engine = create_async_engine(pg_settings().sqlalchemy_url)
+    removing: list[asyncio.Task[httpx.Response]] = []
+
+    class RemovedMeanwhile(DatabaseStorage):
+        """Its bot is being removed, and that waits for this save, when the bytes are written."""
+
+        async def put(self, key: str, data: bytes, *, content_type: str) -> None:
+            removing.append(asyncio.create_task(diskless.delete(f"{org}/bots/{bot_id}")))
+            await _someone_waits(engine)
+            await super().put(key, data, content_type=content_type)
+
     try:
         async with AsyncSession(engine) as db:
-            file = await db.get_one(File, uuid.UUID(saved.json()["id"]))
-            await DatabaseStorage(db, org_id, LIMITS).put(file.storage_key, b"newer", content_type="text/plain")
-            removing = asyncio.create_task(diskless.delete(f"{org}/bots/{bot_id}"))
-            await asyncio.sleep(1)
-            file.size_bytes = 5
+            await file_service.save(
+                db,
+                OrgStorage(RemovedMeanwhile(db, org_id, LIMITS), "database"),
+                org_id=org_id,
+                bot=await db.get_one(Bot, uuid.UUID(bot_id)),
+                path="a.txt",
+                data=b"newer",
+                content_type="text/plain",
+                settings=pg_settings(local_files=False),
+            )
             await db.commit()
-            assert (await removing).status_code == 204
+        assert (await removing[0]).status_code == 204
         async with AsyncSession(engine) as db:
             assert await used_bytes(db, org_id) == 0
+    finally:
+        await engine.dispose()
+
+
+async def _someone_waits(engine: AsyncEngine) -> None:
+    """Until one of the database's sessions waits for a lock another one holds."""
+    async with engine.connect() as watching:
+        for _ in range(400):
+            if await watching.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted")):
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError("Nobody waits for the save.")
+
+
+async def test_two_changes_at_the_same_moment_are_never_lost(diskless: httpx.AsyncClient) -> None:
+    """Both read the file, then both write: the second finds it changed, and says so instead of undoing it."""
+    me = await sign_up(diskless, email="sara@acme.dev")
+    org_id = uuid.UUID(me["organizations"][0]["id"])
+    org = f"/api/v1/orgs/{org_id}"
+    bot_id = (await diskless.post(f"{org}/bots", json={"name": "Scout"})).json()["id"]
+    await diskless.post(f"{org}/files", data={"botId": bot_id}, files={"file": ("a.txt", b"one two", "text/plain")})
+    engine = create_async_engine(pg_settings().sqlalchemy_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    read = hashlib.sha256(b"one two").hexdigest()
+
+    async def change(text: str) -> None:
+        async with sessions() as db:
+            await file_service.save(
+                db,
+                OrgStorage(DatabaseStorage(db, org_id, LIMITS), "database"),
+                org_id=org_id,
+                bot=await db.get_one(Bot, uuid.UUID(bot_id)),
+                path="a.txt",
+                data=text.encode(),
+                content_type="text/plain",
+                settings=pg_settings(local_files=False),
+                instead_of=read,
+            )
+            await asyncio.sleep(0.2)  # the other one is writing meanwhile
+            await db.commit()
+
+    try:
+        done = await asyncio.gather(change("ONE two"), change("one TWO"), return_exceptions=True)
+        assert sorted(type(result).__name__ for result in done) == ["Conflict", "NoneType"]
+        kept = "ONE two" if done[0] is None else "one TWO"
+        async with sessions() as db:
+            assert await DatabaseStorage(db, org_id, LIMITS).get("botdesk/scout/a.txt") == kept.encode()
     finally:
         await engine.dispose()

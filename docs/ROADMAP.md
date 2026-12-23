@@ -25,7 +25,7 @@ When you finish something, tick it here in the same pull request.
 - [x] Pages: create bot, marketplace, approvals inbox, routines, create routine, connect apps, settings (profile, organization, appearance, models and keys, security, members, usage and budgets, memory)
 - [x] ⌘K command palette and keyboard shortcuts
 - [x] Guest mode: "Explore the demo" without an account
-- [x] Landing page at `/` (the app's home is `/home`; someone signed in on this device goes there, and `/about` redirects to `/`): the team handing off a task, a working approval card, light and dark ([plan](design/landing/plan.md))
+- [x] Landing page at `/` (the app's home is `/home`; someone signed in on this device goes there, and `/about` redirects to `/`): one job from the question to its receipt, trust you can try, a bot you name, the AI you bring, and a receipt for the page's own claims, light and dark ([plan](design/landing/plan.md))
 - [x] Unit tests (vitest) and browser tests (Playwright, desktop and phone)
 - [x] README screenshots
 
@@ -79,14 +79,14 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] A run at its step or time limit answers with what it did and what's left, instead of stopping mid-task; Continue goes on in the same message
 - [x] An empty answer gets one reminder to answer the person
 - [x] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; a misspelt tool name gets the closest real names
-- [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
+- [x] Tool errors say whether trying again can help (busy or timed out, or refused for good)
 - [x] A real-model evaluation suite (`apps/api/evals`): 14 real tasks judged by what the bot did, with a pass rate to compare; run before releases with a key
 - [x] Later runs see a digest of the tool work earlier runs did in the chat; bots know today's date and time where the person is; memory learns from the person's words after outside text too ([ADR 0045](adr/0045-learning-after-outside-text.md)); a bot opens the web addresses it was given ([ADR 0037](adr/0037-opening-addresses-a-bot-was-given.md))
 - [x] Read-only lookups in one step run at the same time (`run_reads`)
-- [ ] On-demand tools switch on by the tools' size in tokens, not only their count
-- [ ] Files: edit part of a file and search across files
-- [ ] Prompt order for caching (stable parts first) and caching on providers that support it
-- [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
+- [x] On-demand tools switch on by the tools' size in tokens, not only their count ([ADR 0049](adr/0049-on-demand-tools-by-size.md))
+- [x] Files: edit part of a file and search across files (`files.edit`, `files.search`)
+- [x] Prompt order for caching (stable parts first) and caching on providers that support it: a run only adds to its prompt ([ADR 0050](adr/0050-a-run-only-adds-to-its-prompt.md))
+- [x] Helpers for the bot's own research, each in a clean context ([ADR 0047](adr/0047-helpers-that-read-at-the-same-time.md))
 
 ### Real AI
 - [ ] Set `SECRET_KEY` in `apps/api/.env`, then add a real key in Settings → Models & keys (owner, no code)
@@ -148,7 +148,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 ### Slash commands (from 2026-12-04)
 - [x] Typing `/` in a chat lists the slash commands from the API (`GET /orgs/{id}/slash-commands`), like the @ list: `/help`, `/summarize`, `/research`, `/remember`, `/forget`, `/routine`, `/approvals`, `/new`, `/stop`
 - [x] Sidebar sections (Pinned, Bots, Groups, Workspace) fold with one click, like VS Code, remembered per browser; one thin scrollbar across the app
-- [ ] `/research` with helpers: sub-agents of the same bot researching in parallel (next-level plan item 8; needs an ADR)
+- [ ] `/research` always sends out helpers (today the bot decides by the question)
 - [ ] An organization's own slash commands (a saved prompt as `/weekly-report`)
 
 ### Later
@@ -170,6 +170,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Chat history: bots read a running summary of older messages; delete messages older than 30–365 days (API, [ADR 0019](adr/0019-chat-history-summaries-and-retention.md); Settings → Organization)
 - [x] Cloud computers for bots on Orgo, with the organization's own key: Browser or Cloud per bot, `computer.*` tools (read-only `inspect`; `run` with approval), apps and preview links, watch and take over, idle stop and usage (API; [ADR 0020](adr/0020-cloud-computers-for-bots.md); by hand: [testing/computers.md](testing/computers.md))
 - [x] Every bot searches the web with the AI key it already has, and reads pages and PDFs without a browser ([ADR 0038](adr/0038-bots-search-and-read-the-web.md))
+- [x] A big question is read by up to four helpers at once, each with its own part and a clean context; people see each one at work ([ADR 0047](adr/0047-helpers-that-read-at-the-same-time.md))
 - [x] Bots see images: pictures attached in chat, in their files, and their screenshots ([ADR 0018](adr/0018-bots-see-images.md))
 - [ ] A browser in the Docker image (or Docker users pick a cloud browser)
 - [ ] The full bot computer (a whole desktop) and routine recording
@@ -187,7 +188,9 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Downloads page at `/downloads`: the newest GitHub release for the visitor's system, stable links that always fetch the latest file (`/downloads/windows`, `/downloads/mac-arm64` …), install steps per system, and a working BotDesk window on sample data (also on `/`)
 - [x] Local agents: bots work through a member's own Claude Code, Codex, OpenCode, Antigravity or Copilot CLI on their desktop, on their own plan; the tools' permission questions become Approvals ([ADR 0033](adr/0033-local-agents-on-the-desktop.md), [contract](architecture/local-agents-contract.md))
 - [x] Local agents use the bot's own BotDesk tools (team, files, connections) over MCP ([ADR 0036](adr/0036-local-agents-use-botdesks-tools.md))
+- [ ] Nothing gets lost: a local turn that meets a plan's limit, a sleeping computer or an open question waits and carries on ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)). Built in the server, the desktop app and the web; left: one try each with a real agent, and a desktop app release
 - [ ] Local agents, later: a folder per bot chosen in the app; the runner on a bot's cloud computer
 - [ ] Desktop: the first tagged release (the first run of the macOS and Linux builds), code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
 - [x] "While you were away": Home opens with what your bots really did (from their tools' records), what needs you and what didn't work; a finished job becomes a routine in one click; the same as a daily email, off by default
+- [x] BotDesk on your phone, without an app store: add it to the home screen, and it buzzes when a bot needs your yes, a long job is done or a bot is stuck ([ADR 0048](adr/0048-notifications-on-your-phone.md)). Not tried on a real phone yet
 - [ ] Mobile app

@@ -1,8 +1,9 @@
 """What a run is given to work with: the database, the reporter, its limits, the model."""
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -64,6 +65,8 @@ class RunDeps:
     pictures: Pictures | None = None
     # Who may check the work a model did (ADR 0041), best first. None: nobody.
     checkers: Checkers | None = None
+    # The run's helpers (ADR 0047) take turns with it on a database that has one connection (`graph/helpers.py`).
+    one_connection: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
     def run_ref(self) -> RunRef:

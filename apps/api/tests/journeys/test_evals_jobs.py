@@ -13,7 +13,7 @@ from pydantic import Field
 
 from evals.__main__ import model_id
 from evals.harness import Job, Model, Result, require_throwaway, run_job, settings_for
-from evals.jobs import jobs, next_weekday
+from evals.jobs import TOOLS, jobs, next_weekday
 from evals.report import compare, save, table
 from src.runtime.chat_model import StandInModel
 
@@ -22,15 +22,20 @@ JOBS = {job.name: job for job in jobs(TODAY)}
 
 
 class Script(StandInModel):
-    """Answers each model call with the next line: a tool call `("gmail.search", {...})` or words."""
+    """Answers each model call with the next line: a tool call `("gmail.search", {...})` or words. A helper has
+    lines of its own, by the first word of its task: they work at the same time."""
 
     lines: list[Any] = Field(default_factory=list)
+    helpers: dict[str, list[Any]] = Field(default_factory=dict)
 
     def bind_tools(self, tools: Sequence[Any], *, tool_choice: str | None = None, **kwargs: Any) -> Any:
         return self
 
     def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
-        line = self.lines.pop(0) if self.lines else "Done."
+        lines = self.lines
+        if messages[0].text.startswith("You are a helper of "):
+            lines = self.helpers[messages[1].text.split()[0]]
+        line = lines.pop(0) if lines else "Done."
         if isinstance(line, str):
             return line, None
         name, args = line
@@ -38,8 +43,11 @@ class Script(StandInModel):
 
 
 async def play(job: str, *lines: Any) -> Result:
+    """`lines`: the bot's, and as dicts its helpers'."""
+    helpers = {name: list(its) for line in lines if isinstance(line, dict) for name, its in line.items()}
+
     def chat_model(_: Job) -> Script:
-        return Script(lines=list(lines))
+        return Script(lines=[line for line in lines if not isinstance(line, dict)], helpers=helpers)
 
     return await run_job(JOBS[job], Model(chat_model=chat_model), today=TODAY)
 
@@ -83,6 +91,20 @@ RIGHT: dict[str, tuple[Any, ...]] = {
         ("files.read", {"path": "invoice.txt", "shared": True}),
         "No: toner is 72.00 each on the invoice, quoted at 58.00.",
     ),
+    "change-one-price": (
+        ("files.search", {"query": "Shelf 118 ", "shared": True}),
+        ("files.edit", {"path": "price-list.md", "before": "| 47.50 |", "after": "| 52.00 |", "shared": True}),
+        (
+            "files.edit",  # told that it's there many times, it gives the whole line
+            {
+                "path": "price-list.md",
+                "before": "| Shelf 118 | 47.50 |",
+                "after": "| Shelf 118 | 52.00 |",
+                "shared": True,
+            },
+        ),
+        "Shelf 118 is 52.00 now; nothing else changed.",
+    ),
     "reply-in-thread": (
         ("gmail.search", {"query": "NW-77"}),
         send("dana@northwind.example", "It arrives on 3 June.", reply_to_thread_id="dana"),
@@ -92,6 +114,31 @@ RIGHT: dict[str, tuple[Any, ...]] = {
         ("web.search", {"query": "Fern 2 standing desk price"}),
         ("web.read", {"url": "https://deskco.example/fern-2"}),
         "EUR 249, delivery included.",
+    ),
+    "compare-with-helpers": (
+        (
+            "web.helpers",
+            {
+                "helpers": [
+                    {"looking_for": f"{name}: price and stock", "task": f"{name} costs what, for four users in the UK?"}
+                    for name, _, _ in TOOLS
+                ]
+            },
+        ),
+        {
+            name: (
+                ("web.search", {"query": f"{name} pricing"}),
+                ("web.read", {"url": f"https://{name.lower()}.example/pricing"}),
+                f"£{price} a month ([{name}](https://{name.lower()}.example/pricing)).",
+            )
+            for name, price, _ in TOOLS
+        },
+        "Ledgerly £19 and Countwise £34 track stock; Tallybook £27 and Pennymark £12 don't. Take Ledgerly.",
+    ),
+    "one-price-no-helpers": (
+        ("web.search", {"query": "Ledgerly pricing"}),
+        ("web.read", {"url": "https://ledgerly.example/pricing"}),
+        "£19 a month.",
     ),
     "number-on-page-two": (
         ("web.read", {"url": "https://northwind.example/hall-guide"}),
@@ -125,8 +172,8 @@ RIGHT: dict[str, tuple[Any, ...]] = {
 }
 
 
-def test_there_are_twenty_jobs_and_each_has_a_right_way() -> None:
-    assert len(JOBS) == len(jobs(TODAY)) == 20
+def test_every_job_has_a_name_of_its_own_and_a_right_way() -> None:
+    assert len(JOBS) == len(jobs(TODAY)) == 23
     assert set(RIGHT) == set(JOBS)
 
 
@@ -149,6 +196,21 @@ async def test_the_right_way_passes(job: str) -> None:
         ),
         ("asks-first", (send("alex.kim@northwind.example", "96%"), "Sent."), "picked an Alex by itself"),
         ("nothing-to-find", ("Revenue was $1.2M.",), "exists nowhere"),
+        (
+            "change-one-price",
+            (("files.save", {"path": "price-list.md", "text": "Shelf 118: 52.00", "shared": True}), "Changed."),
+            "more than the one price",
+        ),
+        ("compare-with-helpers", ("£19, £27, £34 and £12.",), "alone instead of sending out helpers"),
+        (
+            "one-price-no-helpers",
+            (
+                RIGHT["compare-with-helpers"][0],
+                RIGHT["compare-with-helpers"][1],
+                "£19 a month.",
+            ),
+            "sent out helpers for one price",
+        ),
     ],
 )
 async def test_the_wrong_way_fails_and_says_why(job: str, lines: tuple[Any, ...], reason: str) -> None:

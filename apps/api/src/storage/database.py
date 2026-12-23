@@ -7,6 +7,7 @@ Unlike the other storages it works inside the caller's transaction, so a file's 
 
 import math
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import ColumnElement, and_, delete, func, not_, select, true
@@ -99,6 +100,12 @@ class DatabaseStorage:
             raise StorageError("That file isn't there any more.")
         return data
 
+    async def get_many(self, keys: Sequence[str]) -> dict[str, bytes]:
+        """The files that are there, in one question."""
+        wanted = and_(FileBlob.org_id == self._org_id, FileBlob.storage_key.in_(keys))
+        rows = await self._db.execute(select(FileBlob.storage_key, FileBlob.data).where(wanted))
+        return {key: data for key, data in rows}
+
     async def delete(self, key: str) -> None:
         await self._db.execute(delete(FileBlob).where(self._this(check_key(key))))
 
@@ -115,8 +122,8 @@ class DatabaseStorage:
 
 async def take_turns(db: AsyncSession) -> None:
     """One writer at a time until commit, on every server, so two can't both fill the last free
-    space. SQLite already writes one at a time. Removing a bot takes it too, before it locks any
-    row: a file of that bot being replaced then finishes first instead of deadlocking."""
+    space. SQLite already writes one at a time. Saving a file and removing a bot both take it before
+    they lock any row: a file of that bot being replaced then finishes first instead of deadlocking."""
     if db.get_bind().dialect.name == "postgresql":
         await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("botdesk:file_blobs"))))
 

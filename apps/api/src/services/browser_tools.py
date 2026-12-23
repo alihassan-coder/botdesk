@@ -20,6 +20,7 @@ from src.models import Bot
 from src.services import browser_service, file_service, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.picture_service import PICTURE
+from src.services.tool_failures import not_done
 
 NO_BROWSER = "There's no browser for bots here yet. An owner or admin can choose one in Settings → Computers."
 SIGN_IN_NEEDED = (
@@ -109,7 +110,7 @@ class BrowserTools:
                 storage = await storage_service.open_storage(row, ctx.org_id, self._settings, self._vault, db=db)
                 await file_service.check_room(db, storage, org_id=ctx.org_id, settings=self._settings)
             except AppError as error:
-                raise NotDone(error.message) from None
+                raise not_done(error) from None
         limit = self._settings.file_max_mb
         if storage.name == storage_service.DATABASE:
             limit = min(limit, self._settings.database_file_max_mb)
@@ -138,7 +139,7 @@ class BrowserTools:
                     run_id=ctx.run_id,
                 )
             except AppError as error:
-                raise NotDone(error.message) from None
+                raise not_done(error) from None
             await db.commit()
             shown = {PICTURE: str(file.id)} if show else {}
             entry = {"path": file.path, "type": file.content_type, "size": file.size_bytes}

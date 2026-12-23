@@ -47,6 +47,7 @@ from botdesk_plugin_sdk import (
     NotDone,
     PluginError,
     PluginManifest,
+    Retry,
     ToolContext,
     ToolSpec,
     validate_manifest,
@@ -928,9 +929,9 @@ def _tool(ref: _ServerRef, entry: Mapping[str, Any], runtime: McpRuntime) -> Too
         try:
             result = await mcp.call_tool(config, remote_name, args.model_dump(mode="json"), network=runtime.network)
         except McpRefused as error:
-            # Turned down before anything ran (unknown tool, bad arguments). Its message carries the
-            # server's own words: give it to the model as (tainting) output; trying again is safe.
-            return {"text": str(error)[:MAX_RESULT_TEXT], "isError": True}
+            # Turned down before anything ran (unknown tool, bad arguments): other arguments may do. Its
+            # message carries the server's own words, which the pipeline labels as outside text.
+            raise NotDone(str(error)[:MAX_RESULT_TEXT], retry=error.retry) from error
         except McpProtocolError as error:
             # Any other MCP error, an answer that isn't MCP, or a request for input may come after
             # the tool did its thing: not `NotDone`, so the run stops for a person (ADR 0004 §2).
@@ -967,8 +968,9 @@ async def _refused(runtime: McpRuntime, ref: _ServerRef, error: Exception) -> No
     if isinstance(error, McpAuthRequired) and ref.auth_kind == "oauth":
         await _sign_in_refused(runtime, ref.org_id, ref.plugin_id)
     if isinstance(error, McpInsufficientScope) and ref.auth_kind == "oauth" and ref.oauth:
-        return NotDone(await _needs_more_access(runtime, ref, error.challenge))
-    return NotDone(str(error) or type(error).__name__)
+        return NotDone(await _needs_more_access(runtime, ref, error.challenge), retry=error.retry)
+    retry = getattr(error, "retry", None)
+    return NotDone(str(error) or type(error).__name__, retry=retry if isinstance(retry, Retry) else None)
 
 
 async def _record_drift(runtime: McpRuntime, server_id: uuid.UUID, tools: list[mcp.McpToolInfo]) -> None:
@@ -995,6 +997,8 @@ class AnswerUnusable(Exception):
 
 class ToolChanged(NotDone):
     """The tool's definition on the server isn't the one an admin trusted. It wasn't called."""
+
+    retry = Retry.never()
 
 
 class _McpArgs(BaseModel):

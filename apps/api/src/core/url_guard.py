@@ -46,6 +46,10 @@ class UnsafeUrl(BadRequest):
     """The address can't be used for a model server."""
 
 
+class HostNotFound(UnsafeUrl):
+    """The name leads nowhere, or can't be looked up just now."""
+
+
 async def resolve_host(host: str) -> list[str]:
     """Every IP address the host name resolves to."""
     infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
@@ -74,9 +78,9 @@ async def safe_addresses(host: str, *, allow_private: bool, resolve: Resolver = 
     try:
         addresses = [host] if _is_ip(host) else await resolve(host)
     except OSError as error:
-        raise UnsafeUrl(f"We couldn't find {host}.") from error
+        raise HostNotFound(f"We couldn't find {host}.") from error
     if not addresses:
-        raise UnsafeUrl(f"We couldn't find {host}.")
+        raise HostNotFound(f"We couldn't find {host}.")
     if not allow_private and not all(_is_public(address) for address in addresses):
         raise UnsafeUrl(PRIVATE_NETWORK)
     return addresses

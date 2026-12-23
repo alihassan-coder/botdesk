@@ -6,6 +6,7 @@ hold a-z, 0-9 and "-", so `_shared` can't be a bot's). Both people (uploads) and
 `files` tools) save through `save`, so the rules are the same for both.
 """
 
+import asyncio
 import hashlib
 import logging
 import mimetypes
@@ -19,13 +20,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
-from src.core.errors import AppError, BadRequest, NotFound
+from src.core.errors import AppError, BadRequest, Conflict, NotFound
 from src.models import Bot, File, FileBlob, Thread
 from src.schemas.file import FileOut
 from src.services import storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.storage_service import DATABASE, LOCAL, ROOT, OrgStorage
 from src.storage import FileStorage, StorageError
+from src.storage.database import take_turns
 
 logger = logging.getLogger(__name__)
 
@@ -43,11 +45,13 @@ BAD_PATH = (
 )
 NOT_FOUND = "File not found."
 ELSEWHERE = "This file is in storage the organization no longer uses, so it can't be opened."
+CHANGED_MEANWHILE = "Someone else changed or deleted this file at the same moment, so nothing was changed."
 SAVED_MEANWHILE = "Someone saved a file at this path at the same moment. Try again."
 NOT_ATTACHABLE_DM = "Attach this bot's own files, or shared ones."
 NOT_ATTACHABLE_GROUP = "In a group, attach shared files: every bot here can read those."
 MAX_CONTENT_TYPE = 120
 MAX_COPIES = 99
+LOADED_TOGETHER = 8  # files asked of a storage outside at the same time
 
 
 def clean_path(path: str) -> str:
@@ -124,9 +128,15 @@ async def attachable(db: AsyncSession, org_id: uuid.UUID, thread: Thread, ids: l
     return files
 
 
-async def find_by_path(db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID | None, path: str) -> File | None:
+async def find_by_path(
+    db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID | None, path: str, *, to_write: bool = False
+) -> File | None:
+    """`to_write`: as it is now, and nobody else writes it until this transaction ends (Postgres)."""
     owner = File.bot_id == bot_id if bot_id else File.bot_id.is_(None)
-    return await db.scalar(select(File).where(File.org_id == org_id, owner, File.path == path))
+    query = select(File).where(File.org_id == org_id, owner, File.path == path)
+    if to_write:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return await db.scalar(query)
 
 
 async def save(
@@ -142,15 +152,20 @@ async def save(
     run_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
     keep_both: bool = False,
+    instead_of: str | None = None,
 ) -> File:
     """Write the file to storage and record it. Saving a path again replaces the file (same row,
     same place in storage), unless `keep_both`: then the new one gets a free name next to it
-    ("q3 (2).pdf"), as files attached in chat must never change after they're sent. The caller
-    commits."""
+    ("q3 (2).pdf"), as files attached in chat must never change after they're sent. `instead_of`: only
+    if the file there is still the one with this SHA-256. The caller commits."""
     path = clean_path(path)
     _check_size(len(data), settings)
     bot_id = bot.id if bot else None
-    file = await find_by_path(db, org_id, bot_id, path)
+    if storage.name == DATABASE:
+        await take_turns(db)  # before the file's row is locked, as when its bot is removed
+    file = await find_by_path(db, org_id, bot_id, path, to_write=not keep_both)
+    if instead_of is not None and (file is None or file.sha256 != instead_of):
+        raise Conflict(CHANGED_MEANWHILE)
     if file is not None and keep_both:
         path, file = await _free_path(db, org_id, bot_id, path), None
     replacing = file is not None and file.storage == storage.name
@@ -269,6 +284,32 @@ async def load(db: AsyncSession, file: File, *, settings: Settings, vault: Crede
     return data
 
 
+async def load_many(
+    db: AsyncSession, org_id: uuid.UUID, files: Sequence[File], *, settings: Settings, vault: CredentialVault
+) -> dict[uuid.UUID, bytes]:
+    """The bytes of the files that can be reached, by file id. Closes `db` before it asks a storage outside."""
+    keys = {file.storage_key: file.id for file in files if file.storage == DATABASE}
+    built_in = await storage_service.database_storage(db, org_id, settings).get_many(list(keys)) if keys else {}
+    loaded = {keys[key]: data for key, data in built_in.items()}
+    outside = [file for file in files if file.storage != DATABASE]
+    if not outside:
+        return loaded
+    row = await storage_service.find(db, org_id)
+    storage = await storage_service.open_storage(row, org_id, settings, vault, db=db)
+    await db.close()
+    turns = asyncio.Semaphore(LOADED_TOGETHER)
+
+    async def load_one(file: File) -> None:
+        async with turns:
+            try:
+                loaded[file.id] = await storage.files.get(file.storage_key)
+            except StorageError:
+                logger.info("Couldn't read %s from storage %s", file.storage_key, storage.name)
+
+    await asyncio.gather(*(load_one(file) for file in outside if file.storage == storage.name))
+    return loaded
+
+
 async def check_room(
     db: AsyncSession,
     storage: OrgStorage,
@@ -293,12 +334,14 @@ async def check_room(
 
 async def delete(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> None:
     """Remove it from the list, and from storage when it can be reached. The caller commits."""
-    if holder := _holder(db, storage, file, settings):
+    holder, key = _holder(db, storage, file, settings), file.storage_key
+    await db.delete(file)
+    await db.flush()  # the list first, its bytes after, as `save` does: two of them never wait for each other
+    if holder:
         try:
-            await holder.delete(file.storage_key)
+            await holder.delete(key)
         except StorageError as error:
             raise BadRequest(str(error)) from None
-    await db.delete(file)
 
 
 def _check_size(size: int, settings: Settings) -> None:

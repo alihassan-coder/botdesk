@@ -8,8 +8,8 @@ answer is sent back:
 - a call it makes anyway is dropped where it arrives (`call_model`), and no route leads to a tool
   (`routing._next_call`), also after a restart, from a checkpoint;
 - a call that was already on its way, in a checkpoint of a version that let it act, is refused by the node it
-  waits at (`tool_calls.py`, `hand_off`), also when a person approves it. One that had begun is left to the
-  record, which knows whether it was done;
+  waits at (`tool_calls.py`, `hand_off`, `start_helpers`), also when a person approves it. One that had begun is
+  left to the record, which knows whether it was done;
 - an answer that comes with a call isn't finished, so the first one stands, with its receipt (`check_answer`).
 """
 

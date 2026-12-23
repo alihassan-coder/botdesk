@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { actions, useAuthStatus } from "@/data/store";
 import { isDesktop } from "@/lib/desktop";
+import { isInstalled } from "@/lib/push";
 import { BotdeskMark } from "./logo";
 import { useApprovalsPolling } from "./use-approvals-polling";
 import { useChatListPolling } from "./use-chat-list-polling";
@@ -10,7 +11,7 @@ import { useChatListPolling } from "./use-chat-list-polling";
  * Shows the app only to signed-in people. On first load it checks for a saved session;
  * if there isn't one, it sends you to sign in and brings you back here afterwards. A visitor
  * who opens the app's home (/home) signed out gets the landing page (/) instead; in the desktop
- * app, which opens /home, they get sign-in (an app window has no use for the landing page).
+ * app and from a phone's home screen, which open /home, they get sign-in (an app has no use for the landing page).
  * Signing out (from the user menu) goes to a plain sign-in page, since you chose to leave.
  *
  * The page is always rendered, just hidden and inert until you're signed in. Next.js
@@ -47,7 +48,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 function signInAndComeBack() {
-  if (window.location.pathname === "/home" && !isDesktop()) return "/";
+  if (window.location.pathname === "/home" && !isDesktop() && !isInstalled()) return "/";
   const here = window.location.pathname + window.location.search;
   return `/sign-in?next=${encodeURIComponent(here)}`;
 }

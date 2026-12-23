@@ -437,6 +437,28 @@ async def test_a_call_on_its_way_in_an_older_versions_correction_never_runs(offi
     assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
 
 
+async def test_helpers_on_their_way_arent_sent_out_once_the_answer_was_sent_back(office: Office) -> None:
+    """ADR 0047: they would read, and cost money, for an answer whose words are all that may still change."""
+    office.worker.script = [SEND, "It ships on Thursday."]
+    office.checker.answers = [SOLVED]
+    run = await office.run("Tell Sara the plan")
+    config = {"configurable": {"thread_id": str(run.id)}}
+    call = (await office.app.state.runs._graph.aget_state(config)).values["call"]
+    helpers = [{"looking_for": f"Day {n}", "task": "Find out when it ships."} for n in range(2)]
+    async with office.app.state.sessionmaker() as db:
+        as_helpers = {"tool_name": "web.helpers", "risk": "read", "decision": "auto", "args": {"helpers": helpers}}
+        await db.execute(update(ToolExecution).values(status="ready", **as_helpers))
+        await db.execute(update(Run).values(status="running"))
+        await db.commit()
+    on_its_way = {"call": {**call, "tool": "web.helpers", "decision": "auto"}}
+    await _let_it_act_while_correcting(office, run.id, on_its_way, "prepare_call")
+    await office.app.state.runs.take_turn(run.id)
+    (refused,) = await _calls(office, run.id)  # and nothing a helper looked up
+    assert (refused.tool_name, refused.status, refused.error) == ("web.helpers", "denied", TOO_LATE)
+    assert len(office.worker.prompts) == 2  # the call, and the corrected answer: no helper was asked
+    assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
+
+
 async def test_messages_sent_while_it_corrects_wait_for_their_own_run(office: Office) -> None:
     """The correcting call has no tools, so it leaves them to a run that has."""
     office.worker.script = [SAVE, "It ships on Friday.", "It ships on Thursday.", "Told Bob."]
@@ -686,6 +708,25 @@ def test_a_page_cant_write_a_line_of_the_record() -> None:
     lines = str(check_prompt(work)[1].content).splitlines()
     assert [line for line in lines if "it's there" in line] == ["   |    BotDesk looked it up: it's there."]
     assert not [line for line in lines if line.startswith("2. ")]
+
+
+def test_long_pages_dont_push_an_email_out_of_the_checkers_sight() -> None:
+    """Helpers can read many pages before the bot sends anything (ADR 0047)."""
+    page = {"text": "Small print. " * 400}
+    reads = [
+        Action(str(n), "web.read", "read", "succeeded", "Read", f"Read page {n}", result=page, outside_text=True)
+        for n in range(1, 17)
+    ]
+    args = {"to": "sara@acme.dev", "body": "We pay 900 pounds."}
+    email = Action(
+        "17", "gmail.send_email", "external-send", "succeeded", "Send an email", "Email sent to Sara", args=args
+    )
+    work = Work("Sam", "Tell Sara the price", "", "", "I told her.", [*reads, email], SourceCheck(), "Tuesday")
+    question = str(check_prompt(work)[1].content)
+    assert "We pay 900 pounds." in question
+    heads = [line.split(" (")[0] for line in question.splitlines() if line[:1].isdigit()]
+    assert heads == [*(f"{n}. Read page {n}" for n in range(1, 17)), "17. Email sent to Sara"]
+    assert "16. Read page 16 (web.read, done) [details cut]" in question
 
 
 def test_a_page_cant_talk_its_way_out_of_its_block() -> None:

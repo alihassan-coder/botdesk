@@ -46,7 +46,7 @@ from src.runtime.policy import LEVELS, strictest_level
 from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt
 from src.schemas.desktop import LocalTurnView
 from src.schemas.run import RunOut
-from src.services import approval_service, slash_command_service
+from src.services import approval_service, push_service, slash_command_service
 from src.services.mention_routing import BotAuthor, ChatBots, Reply, route
 from src.services.run_event_service import add_event
 from src.services.thread_service import FILE_PART, FRESH_START, message_out, text_of, text_part
@@ -192,6 +192,55 @@ async def queued_behind(db: AsyncSession, run: Run) -> list[Run]:
             .order_by(Run.created_at)
         )
     )
+
+
+async def read_together(db: AsyncSession, queued: Sequence[Run]) -> list[tuple[Run, Run, uuid.UUID]]:
+    """What people wrote to a bot while its local turn was open gets one answer (ADR 0040): each person's newest
+    run reads their earlier messages too, and their runs end as read, as with "send now". Returns (the run that
+    ends, the one that reads its message, the message). The caller tells people, and commits.
+
+    Kept apart, each with its own answer: what a person didn't write (a routine, an event, a teammate's task,
+    another bot), a slash command, a run that had begun before, and what was written before a /new. The runs are
+    locked until the caller commits. One that was stopped or started meanwhile, or is just now (`skip_locked`),
+    reads nothing for another."""
+    ids = [run.id for run in queued if run.hop == 0 and run.steps_used == 0 and run.security_level is None]
+    rows = await db.execute(
+        select(Run, Message)
+        .join(Message, Message.id == Run.trigger_message_id)
+        .where(Run.id.in_(ids), Run.status == "queued", Run.requester_id.is_not(None))
+        .where(Message.author_type == "user", Message.author_id == Run.requester_id)
+        .where(~exists().where(Task.child_run_id == Run.id))
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .with_for_update(of=Run, key_share=True, skip_locked=True)
+    )
+    newest: dict[uuid.UUID, tuple[Run, tuple[datetime, uuid.UUID] | None]] = {}
+    read: list[tuple[Run, Run, uuid.UUID]] = []
+    for run, message in rows.all():
+        assert run.requester_id is not None  # as asked
+        if any(part.get("type") == slash_command_service.SLASH_COMMAND_PART for part in message.parts):
+            continue
+        if run.requester_id not in newest:
+            up_to = (message.created_at, message.id)
+            newest[run.requester_id] = run, await fresh_start(db, run.thread_id, up_to=up_to)
+            continue
+        reader, fresh = newest[run.requester_id]
+        before_new = fresh is not None and not is_after(message.created_at, message.id, fresh)
+        if before_new or len(read) >= READ_TOGETHER:
+            continue
+        taken = await db.execute(
+            update(Run)
+            .where(Run.id == run.id, Run.status == "queued")
+            .values(status="cancelled", error=READ_WHILE_WORKING, finished_at=utcnow(), taken_by_run_id=reader.id)
+            .returning(Run.id)
+        )
+        if taken.first() is not None:
+            read.append((run, reader, message.id))
+    return read
+
+
+async def reads_several(db: AsyncSession, run_id: uuid.UUID) -> bool:
+    """Whether the run answers more than one message (`read_together`)."""
+    return bool(await db.scalar(select(exists().where(Run.taken_by_run_id == run_id))))
 
 
 async def claim_run(db: AsyncSession, run_id: uuid.UUID, *, bot_cap: int, from_status: str = "queued") -> bool:
@@ -1011,6 +1060,7 @@ async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> bool
         await db.refresh(run)
         return False
     await db.refresh(run)
+    await push_service.forget_told(db, run)
     return True
 
 
@@ -1110,12 +1160,14 @@ async def resolve_attention(db: AsyncSession, run: Run, *, user_id: uuid.UUID, d
     return settled
 
 
-async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stopping", "nothing"]:
-    """Stop button. A queued or paused run is cancelled on the spot ("cancelled"); a running one gets a "stop
-    requested" flag that it checks between steps ("stopping"). Pressed again, or on a run that ended: "nothing"
-    (it's stopping already). The caller commits."""
-    if await cancel_if_not_running(db, run.id):
-        return "cancelled"
+async def request_stop(
+    db: AsyncSession, run: Run, *, why: str | None = None
+) -> Literal["ended", "stopping", "nothing"]:
+    """Stop button. A queued or paused run ends on the spot ("ended"): cancelled, or failed with `why` when it
+    wasn't a person who stopped it. A running one gets a "stop requested" flag that it checks between steps
+    ("stopping"). Pressed again, or on a run that ended: "nothing" (it's stopping already). The caller commits."""
+    if await end_if_not_running(db, run.id, why=why):
+        return "ended"
     first = await db.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == "running", Run.stop_requested.is_(False))
@@ -1125,11 +1177,12 @@ async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stop
     return "stopping" if first.first() is not None else "nothing"
 
 
-async def cancel_if_not_running(db: AsyncSession, run_id: uuid.UUID) -> bool:
+async def end_if_not_running(db: AsyncSession, run_id: uuid.UUID, *, why: str | None) -> bool:
+    how = {"status": "failed", "error": why} if why else {"status": "cancelled"}
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(("queued", *PAUSED_STATUSES)))
-        .values(status="cancelled", finished_at=utcnow())
+        .values(**how, finished_at=utcnow())
         .returning(Run.id)
     )
     return result.first() is not None
@@ -1260,6 +1313,7 @@ async def waiting_task_ids(db: AsyncSession, runs: list[Run]) -> dict[uuid.UUID,
 
 
 READ_WHILE_WORKING = "Read by the run that was working."
+READ_TOGETHER = 20  # messages one run answers at most, well within what it reads of the chat
 
 
 @dataclass(frozen=True)

@@ -4,8 +4,10 @@
   the AI provider whose key the bot already uses. One tool, the same on every provider.
 - `web.read` fetches a public page or PDF as text. No browser, so it's quick; for pages that need one
   (JavaScript, a sign-in) it says so.
+- `web.helpers` sends out helpers that read at the same time, each on its own part of a big question
+  (ADR 0047). The run's graph does it (`runtime/graph/helpers.py`), never its handler.
 
-Both only read, and what they return is outside text: it taints the run (ADR 0004 §5). A search goes to
+All only read, and what they return is outside text: it taints the run (ADR 0004 §5). A search goes to
 the service the organization chose, so it's `fixed`; a page can be anywhere, so it's `open`: after outside
 text it asks, unless the address is one the bot was given (ADR 0037). That's why `web.read` takes an
 address and a number, and no words of the bot's own.
@@ -22,9 +24,22 @@ from src.model_providers.web_search import Recency
 
 WEB_PLUGIN_ID = "web"
 WEB_SEARCH = "web.search"
+WEB_READ = "web.read"
+WEB_HELPERS = "web.helpers"
 BRAVE_SEARCH = "brave-search.search"  # plugins/brave-search: what `web.search` uses when it's connected
 # A search is a whole small model call at the provider, and a big PDF takes a while to read.
 CALL_TIMEOUT_SECONDS = 60.0
+HELPERS_AT_ONCE = 4
+
+HELPERS_DESCRIPTION = (
+    "Send out 2 to 4 helpers that read at the same time, each on its own part of a big question, and get back "
+    "what each one found with the pages it's from. Use it when the answer needs many pages and splits into parts "
+    "that don't depend on each other: comparing several products, places or companies, or one question with "
+    "several sides. Don't use it for one fact, one page, a small follow-up, or anything a few searches of your "
+    "own would settle: every helper costs the person about as much as a whole answer. Give each helper a "
+    "different part, and don't look that part up yourself as well. Then write one answer from what they bring, "
+    "with their links, and say what stayed unclear."
+)
 
 
 class WebAccess(Protocol):
@@ -42,6 +57,48 @@ class ReadArgs(BaseModel):
     start: int = Field(
         default=0, ge=0, lt=1_000_000, description="For long pages: the character to read from (from next_start)."
     )
+
+
+class HelperBrief(BaseModel):
+    looking_for: str = Field(
+        min_length=2,
+        max_length=80,
+        description='What this helper looks for, in a few words, for the people in the chat: "Xero: price in the UK".',
+    )
+    task: str = Field(
+        min_length=10,
+        max_length=1500,
+        description=(
+            "The helper's whole job, so it makes sense on its own (it sees nothing of this chat): what to find "
+            "out, for whom, where and when it applies, and what to bring back, like figures, dates and links. "
+            "Write an address only as it was given to you."
+        ),
+    )
+
+
+class HelpersArgs(BaseModel):
+    helpers: list[HelperBrief] = Field(
+        min_length=2, max_length=HELPERS_AT_ONCE, description="One for each part of the question."
+    )
+
+
+async def _never_called(_args: Any, _ctx: ToolContext) -> ToolResult:
+    raise RuntimeError(f"{WEB_HELPERS} is handled by the run's graph, never by its handler.")
+
+
+# The same tool wherever a Web plugin is made (the scored jobs' pretend web has it too).
+HELPERS_SPEC = ToolSpec(
+    name="helpers",
+    title="Read with helpers",
+    description=HELPERS_DESCRIPTION,
+    args_model=HelpersArgs,
+    risk="read",
+    handler=_never_called,
+    idempotent=True,
+    untrusted_output=True,
+    gives_addresses=True,  # only addresses the helpers were given themselves (`runtime/helpers.py`)
+    summarize=lambda args: f"Read with {len(args.helpers)} helpers",
+)
 
 
 class _Unavailable:
@@ -98,6 +155,7 @@ def manifest(access: WebAccess | None = None) -> PluginManifest:
                 gives_addresses=True,
                 summarize=lambda args: f"Read {args.url}",
             ),
+            HELPERS_SPEC,
         ),
         auth=None,
     )

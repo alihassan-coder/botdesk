@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
-from botdesk_plugin_sdk import NotDone, ToolContext, ToolResult
+from botdesk_plugin_sdk import NotDone, Retry, ToolContext, ToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.computers import commands
@@ -29,6 +29,7 @@ from src.services import file_service, storage_service
 from src.services.computer_service import GONE_NOW, NOT_FOUND_NOW, Computers, Ready
 from src.services.credential_vault import CredentialVault
 from src.services.picture_service import PICTURE
+from src.services.tool_failures import not_done
 
 OUTPUT_PART = 8 * 1024  # bytes of a command's output kept from its start, and from its end
 LOG_PART = 16 * 1024
@@ -58,7 +59,7 @@ class ComputerTools:
     async def inspect(self, ctx: ToolContext, *, command: str, cwd: str) -> ToolResult:
         refusal = commands.check(command)
         if refusal:
-            raise NotDone(refusal)
+            raise NotDone(refusal, retry=Retry.other_arguments("command"))
         return await self._shell(ctx, commands.hardened(command), cwd, INSPECT_TIMEOUT)
 
     async def run(self, ctx: ToolContext, *, command: str, cwd: str, seconds: int) -> ToolResult:
@@ -185,7 +186,7 @@ class ComputerTools:
         async def work(ready: Ready) -> bytes:
             size = _int(await self._bash_ok(ready, f"stat -c %s -- {place}", missing=path), -1)
             if size < 0:
-                raise NotDone(f"There's no file at {path} on your computer.")
+                raise NotDone(f"There's no file at {path} on your computer.", retry=Retry.other_arguments("path"))
             if size > MAX_TRANSFER:
                 raise NotDone(TOO_BIG.format(what=path, size=size / 1024 / 1024))
             parts = []
@@ -268,7 +269,7 @@ class ComputerTools:
                     raise NotDone(TOO_BIG.format(what=clean, size=file.size_bytes / 1024 / 1024))
                 return await file_service.load(db, file, settings=self._settings, vault=self._vault), clean
             except AppError as error:
-                raise NotDone(error.message) from None
+                raise not_done(error) from None
 
     async def _save(
         self, ctx: ToolContext, path: str, data: bytes, content_type: str | None, *, show: bool = False
@@ -291,7 +292,7 @@ class ComputerTools:
                     run_id=ctx.run_id,
                 )
             except AppError as error:
-                raise NotDone(error.message) from None
+                raise not_done(error) from None
             await db.commit()
             shown = {PICTURE: str(file.id)} if show else {}
             entry = {"path": file.path, "type": file.content_type, "size": file.size_bytes}

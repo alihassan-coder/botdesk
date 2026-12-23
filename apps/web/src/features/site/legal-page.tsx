@@ -4,7 +4,7 @@ import { SiteFooter } from "./site-footer";
 import { SiteHeader } from "./site-header";
 
 /** When the Terms and Privacy text last changed. Change it with the text. */
-export const LEGAL_UPDATED = "8 December 2026";
+export const LEGAL_UPDATED = "23 December 2026";
 
 export type LegalSection = { id: string; title: string; body: ReactNode };
 

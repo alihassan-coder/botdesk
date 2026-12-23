@@ -21,8 +21,8 @@
   --site-accent-ink: #ffffff;
   --site-focus: #3b30ff;
   --site-online: #2fcb7a;
-  --site-wire: rgb(59 48 255 / 0.32);
-  --site-wire-live: #3b30ff;
+  --site-plate: #0e0e14;
+  --site-plate-ink: #ffffff;
 
   /* Pin the logo's light to the brand, whatever accent someone picked in the app. */
   --brand: #3b30ff;
@@ -46,8 +46,8 @@
   --site-accent: #ffffff;
   --site-accent-ink: #0a0a0b;
   --site-focus: #ffffff;
-  --site-wire: rgb(255 255 255 / 0.18);
-  --site-wire-live: #7b73ff;
+  --site-plate: #f5f5f6;
+  --site-plate-ink: #0a0a0b;
   --brand: #7b73ff;
   --ring: #7b73ff;
 
@@ -64,6 +64,10 @@
 
 /* The fields (hero and closing): white type, white focus, white selection. */
 .site-field {
+  --bot-light-ready: #2fcb7a;
+  --bot-light-working: #f5a524;
+  /* The brand's blue can't be seen on itself. */
+  --bot-light-approval: #cfccff;
   background: var(--site-field);
   color: var(--site-field-ink);
   --site-focus: #ffffff;
@@ -213,77 +217,200 @@
   background-size: 100% 1px;
 }
 
-/* ---------- the apps hub: the picked app's wire draws out from Chief ---------- */
+/* ---------- the desk: bots behind it, their work on it ---------- */
 
-@keyframes hub-draw {
-  from {
-    stroke-dashoffset: 1;
+/*
+ * `--desk-bot` is a bot's width, set where the desk is used. A fifth of its box is behind the desk:
+ * that hides the feet of every shape (they end 10% above the foot of their box), so it stands
+ * behind the edge instead of on it.
+ */
+.desk-top,
+.desk-bots {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+.desk-bots {
+  gap: 0.75rem;
+  padding-inline: 1rem;
+}
+@media (min-width: 40rem) {
+  .desk-bots {
+    gap: 1.5rem;
+    padding-inline: 2rem;
   }
-  to {
-    stroke-dashoffset: 0;
+}
+.desk-bot {
+  position: relative;
+  flex: none;
+  width: var(--desk-bot, 8rem);
+  margin-bottom: calc(var(--desk-bot, 8rem) * -0.19);
+}
+/* The name plate sits on the desk's edge, in front of the bot. */
+.desk-plate {
+  position: absolute;
+  bottom: calc(var(--desk-bot, 8rem) * 0.19);
+  left: 50%;
+  z-index: 3;
+  translate: -50% 50%;
+  border-radius: 6px;
+  background: var(--site-plate);
+  padding: 0.25rem 0.625rem;
+  color: var(--site-plate-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.desk-panel {
+  position: relative;
+  z-index: 1;
+  border-radius: 24px;
+  background: var(--desk-surface, var(--site-panel));
+  color: var(--foreground);
+  /* The app's parts, a size up from the app: here they're read from further away. */
+  --text-xs: 0.875rem;
+  --text-xs--line-height: calc(1.25 / 0.875);
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: calc(1.4375 / 0.9375);
+}
+
+/* The hero's words stand next to its bots; on a phone the bots come after them. */
+.desk-hero .desk-top {
+  flex-direction: column;
+  align-items: stretch;
+}
+@media (min-width: 64rem) {
+  .desk-hero .desk-top {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
   }
 }
-@keyframes hub-arrive {
-  from {
-    opacity: 0;
-  }
-}
-.hub-wire {
-  fill: none;
-  stroke: var(--site-wire-live);
-  stroke-width: 0.45;
-  stroke-linecap: round;
-  stroke-dasharray: 1 2; /* as .scene-wire: no stray cap at the far end while it draws */
-  animation: hub-draw 450ms cubic-bezier(0.23, 1, 0.32, 1) both;
-}
-.hub-wire-end {
-  animation: hub-arrive 200ms cubic-bezier(0.23, 1, 0.32, 1) 350ms both;
+
+/* The team stands along the whole desk. */
+.desk-team .desk-bots {
+  flex: 1;
+  justify-content: space-between;
 }
 
-/* ---------- the hand-off scene ---------- */
-
-.scene-wire {
-  fill: none;
-  stroke: var(--site-wire);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  /* A gap twice the line's length: with a gap of one, an undrawn line still showed the round cap
-     of the next dash, a faint dot at its far end. */
-  stroke-dasharray: 1 2;
-  stroke-dashoffset: 1;
-  transition: stroke-dashoffset 600ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.scene-wire[data-on] {
-  stroke-dashoffset: 0;
-}
-.scene-dot {
-  fill: var(--site-wire-live);
-}
-.scene-dot-halo {
-  fill: var(--site-wire-live);
-  opacity: 0.2;
+/* On a white page a white desk has no edge: this one is grey, with white cards on it. */
+.desk-soft {
+  --desk-surface: var(--site-sunken);
 }
 
-/* Things that arrive during the scene: Chief's reply and the approval card. */
-.scene-arrive {
+/* The page's own words on a desk, not the app's: Outfit, like the rest of the page. */
+.desk-panel.site-voice {
+  color: var(--site-ink);
+  font-family: var(--font-outfit), var(--font-geist-sans), system-ui, sans-serif;
+  letter-spacing: normal;
+}
+
+/* A part of the sample job, before and after it happens. */
+.job-part {
   transition-property: opacity, translate;
   transition-duration: 300ms;
   transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
 }
-.scene-arrive:not([data-shown]) {
+.job-part:not([data-shown]) {
   opacity: 0;
   translate: 0 8px;
+  transition-duration: 0ms;
 }
 
-/* A status line that changes: a quick cross-fade so the change is seen, never a jump. */
-@keyframes scene-swap {
+/* ---------- the receipt on paper ---------- */
+
+/* Paper is paper: the same colours in light and dark. Its foot is torn off in teeth. */
+.site .desk .receipt-paper {
+  --receipt-ink: #0e0e14;
+  --foreground: var(--receipt-ink);
+  --muted-foreground: #4b4a62;
+  --success: #0f7a45;
+  --working: #9a5b00;
+  --site-focus: #3b30ff;
+  --text-xs: 1rem;
+  --text-xs--line-height: calc(1.375 / 1);
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: calc(1.5 / 1.0625);
+  z-index: 2;
+  border-radius: 6px 6px 0 0;
+  background: #e6e4ff;
+  color: var(--receipt-ink);
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - 7px) no-repeat,
+    conic-gradient(from -45deg at bottom, transparent, #000 1deg 89deg, transparent 90deg) bottom left / 14px 8px repeat-x;
+}
+
+/* The receipt coming in: "Checking the work…", then its summary, and the paper prints out under it. */
+@keyframes check-wait {
+  0%,
+  88% {
+    opacity: 1;
+  }
+}
+@keyframes check-line {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes check-print {
+  0%,
+  42% {
+    clip-path: inset(0 0 calc(100% - var(--print-head)) 0);
+  }
+  66%,
+  74% {
+    clip-path: inset(0 0 calc(100% - var(--print-row)) 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+.check-in-wait {
+  animation: check-wait 1100ms linear both;
+}
+.check-in [data-slot="collapsible-trigger"] {
+  animation: check-line 250ms ease 1100ms both;
+}
+/* How much paper is out: with the head only, and with the first line. */
+.check-in {
+  --print-head: 3.75rem;
+  --print-row: 8.5rem;
+}
+@media (min-width: 40rem) {
+  .check-in {
+    --print-head: 3rem;
+    --print-row: 6.5rem;
+  }
+}
+.check-in .receipt-paper {
+  animation: check-print 2600ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+/* Below the screen: it waits there, and starts when it's seen (check-in.tsx). */
+@media (prefers-reduced-motion: no-preference) {
+  .check-in[data-waiting] :is(.receipt-paper, .check-in-wait, [data-slot="collapsible-trigger"]) {
+    animation: none;
+  }
+  .check-in[data-waiting] .receipt-paper {
+    clip-path: inset(0 0 calc(100% - var(--print-head)) 0);
+  }
+  .check-in[data-waiting] [data-slot="collapsible-trigger"] {
+    opacity: 0;
+  }
+  .check-in[data-waiting] .check-in-wait {
+    opacity: 1;
+  }
+}
+
+/* Words that change in place: a quick cross-fade so the change is seen, never a jump. */
+@keyframes site-swap {
   from {
     opacity: 0;
     translate: 0 4px;
   }
 }
-.scene-swap {
-  animation: scene-swap 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
+.site-swap {
+  animation: site-swap 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
 /* ---------- the product window: the app as it is, light or dark with the site ---------- */
@@ -422,18 +549,17 @@
   .tour-fill {
     animation: none;
   }
-  .scene-wire,
-  .scene-arrive {
+  .job-part {
     transition: none;
+    translate: none;
+  }
+  .check-in .receipt-paper,
+  .check-in-wait,
+  .check-in [data-slot="collapsible-trigger"],
+  .site-swap {
+    animation: none;
   }
   .site-underline {
     transition-property: color;
-  }
-  .hub-wire,
-  .hub-wire-end {
-    animation: none;
-  }
-  .scene-swap {
-    animation: none;
   }
 }

@@ -70,6 +70,7 @@ class Seen:
     calls_by_turn: list[list[Call]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # of runs that failed
     teammate_runs: int = 0  # runs by other bots that succeeded
+    files: dict[str, str] = field(default_factory=dict)  # the shared folder afterwards
 
     @property
     def today(self) -> date:
@@ -197,6 +198,13 @@ class _Desk:
             rows = await db.scalars(select(ToolExecution).order_by(ToolExecution.created_at, ToolExecution.id))
             return [Call(row.tool_name, row.args, row.status) for row in rows]
 
+    async def shared_files(self) -> dict[str, str]:
+        listed = await self.request("GET", f"{self.org}/files")
+        return {
+            file["path"]: (await self.client.get(f"{self.org}/files/{file['id']}/content")).content.decode()
+            for file in listed
+        }
+
     async def runs(self) -> list[Run]:
         async with self.app.state.sessionmaker() as db:
             return list(await db.scalars(select(Run).order_by(Run.created_at)))
@@ -257,6 +265,7 @@ async def run_job(job: Job, model: Model, *, today: date, attempt: int = 1) -> R
                 reason = f"it didn't finish within {JOB_TIMEOUT_SECONDS} seconds"
             runs = await desk.runs()
             seen.errors = [run.error or "" for run in runs if run.status == "failed"]
+            seen.files = await desk.shared_files() if job.files else {}
             seen.teammate_runs = sum(1 for r in runs if str(r.bot_id) != desk.bot_id and r.status == "succeeded")
             answer = seen.answer
             if not reason:

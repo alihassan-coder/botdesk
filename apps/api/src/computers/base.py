@@ -13,7 +13,7 @@ Errors say what happened in words for people and bots, and never hold the organi
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from botdesk_plugin_sdk import NotDone
+from botdesk_plugin_sdk import NotDone, Retry
 
 # BotDesk's own words for where a computer is; a provider's are mapped onto these.
 ComputerStatus = Literal["creating", "starting", "running", "stopping", "stopped", "error"]
@@ -27,14 +27,17 @@ class ComputerError(NotDone):
 
 class KeyRefused(ComputerError):
     code = "key_refused"
+    retry = Retry.never()
 
 
 class OutOfCredit(ComputerError):
     code = "out_of_credit"
+    retry = Retry.never()
 
 
 class NotAllowed(ComputerError):
     code = "not_allowed"
+    retry = Retry.never()
 
 
 class Gone(ComputerError):
@@ -54,6 +57,7 @@ class Busy(ComputerError):
     """Another operation holds the computer (starting, stopping, waking): try again shortly."""
 
     code = "busy"
+    retry = Retry.later()
 
 
 class NotRunning(ComputerError):
@@ -68,6 +72,7 @@ class NameTaken(ComputerError):
 
 class RateLimited(ComputerError):
     code = "rate_limited"
+    retry = Retry.later()
 
 
 class NoRoom(ComputerError):
@@ -76,6 +81,7 @@ class NoRoom(ComputerError):
 
 class Unreachable(ComputerError):
     code = "unreachable"
+    retry = Retry.later()
 
 
 class MayHaveRun(Exception):  # a state, like NotDone

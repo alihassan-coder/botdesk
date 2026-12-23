@@ -45,6 +45,7 @@ WRONG_DAY: dict[str, Any] = {
     "problems": [{"title": "Day", "problem": "The day is wrong.", "evidence": "It ships on Friday", "action": 0}],
     "solved": [],
 }
+NOTHING_WRONG: dict[str, Any] = {"looks_wrong": False, "asked": "", "does": ""}  # a second opinion's form
 HANG = "hang"
 
 
@@ -478,11 +479,13 @@ async def test_messages_sent_while_it_corrects_wait_for_their_own_run(office: Of
 async def test_a_run_that_paused_for_an_approval_is_checked_when_it_carries_on(office: Office) -> None:
     office.worker.script = [SEND, "I told Sara it ships on Friday.", "I told Sara it ships on Thursday."]
     office.checker.answers = [
+        NOTHING_WRONG,
         {"problems": [{**WRONG_DAY["problems"][0], "evidence": "ships on Friday", "action": 1}], "solved": []},
         SOLVED,
     ]
     assert (await office.run("Tell Sara the plan")).status == "waiting_approval"
-    assert office.checker.prompts == []  # the answer isn't written yet, so it isn't checked
+    (asked,) = office.checker.prompts  # the answer isn't written yet: only the action was looked at
+    assert asked.endswith("Does the action fit the request?")
     await office.approve()
     text, receipt = await office.last()
     assert text == "I told Sara it ships on Thursday."

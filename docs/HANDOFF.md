@@ -5,7 +5,9 @@ Read this first if you are picking up the work. Delete it when its list is done 
 ## In one minute
 
 - **Release 1 is live since 2026-12-23** (`main` cbd9589, <https://botdesk-team.vercel.app>): the "next generation" work of 2026-12-22 (section 4), reviewed and green.
-- **Release 2** is joined on `next/green` (section 2). When it's green and its review findings are fixed, it goes to `main` as one squash merge.
+- **Release 2 is live since 2026-12-23** (`main` afd51da, section 2). The desktop app that goes with it is 0.3.0.
+- **Release 3** is joined on `next/green` (section 5). When it's green and its review findings are fixed, it goes to `main` as one squash merge.
+- **Release 4** is being built on `next/always-on`: bots that work while your laptop is closed, on a computer of your own that's always on (ADR 0052, on that branch).
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
 - New work is built on `next/*` branches, each cut from `next/green`. CI and the ["Pictures"](../apps/web/pictures/README.md) workflow (every screen, computer and phone, light and dark) run on each push there, without a pull request.
 
@@ -16,11 +18,12 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 - **Self-hosters** who rely on AI keys in the server's environment must set `LEND_SERVER_KEYS=true`, or bots without another key stop answering. Put it at the top of the release notes. The public server has no such keys.
 - **Offline development** needs `STAND_IN_MODEL=true` for the stand-in model.
 - **Checked with the real thing (2026-12-23):** the desktop app's code with OpenCode 2.0 on a free model: it asks before a command, a config file can't switch that off, and a bot's own tool waits for its answer (`BOTDESK_REAL_OPENCODE=1`, `apps/desktop/tests/local-agents/real-opencode.spec.ts`).
-- **Nobody has checked:** a real AI provider's key, Claude Code or Codex for real, a whole job from the chat through the installed desktop app, or `apps/api/evals` with a real model.
+- **Checked on every change:** a whole job through the real desktop app and the real Claude Code, Codex and OpenCode, with only the AI company a stand-in (`apps/web/journeys/desktop-app.spec.ts`): it asks before a command and before an email, the receipt confirms the email, a second message goes on in the same session, and a no is a no. Their versions are fixed in `ci.yml`; raise them now and then.
+- **Nobody has checked:** a real AI provider's key, signing in with a real plan and reaching its limit, the installed app (the check above runs the built one), or `apps/api/evals` with a real model.
 - For some seconds of a deploy, an old worker can take a new Continue and start it from nothing (reasoned in review, not seen).
 - A bot made between the migrations and the deploy has no web search until someone switches it on.
 
-## 2. Release 2, joined on `next/green`
+## 2. Release 2, live
 
 | Part | What it gives | Read |
 |---|---|---|
@@ -37,7 +40,7 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 
 ## 3. Known gaps
 
-- What a local agent read on a computer follows its work to teammates, but not into a person's next message (a decision, [ADR 0042](adr/0042-a-local-agent-that-read-the-computer-asks-before-the-web.md)).
+- What a local agent read on a computer follows its work to teammates, but not into a person's next message (a decision, [ADR 0042](adr/0042-a-local-agent-that-read-the-computer-asks-before-the-web.md)). Only the choice of who may check the work looks at the whole chat.
 - What isn't built of proof and trust: [ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md#what-is-built-and-what-isnt-2026-12-23).
 
 ## 4. What was built
@@ -60,11 +63,19 @@ Decisions made on the way that aren't obvious from the code: only the computer's
 
 Known limit: built-in storage stops taking files at 600 MB for the whole server, and the table doesn't shrink by itself (`VACUUM FULL file_blobs`, ADR 0039).
 
-## 5. Release 3, not in this one
+## 5. Release 3, joined on `next/green`
 
-- `next/opinion`: before you approve, another AI says when an action doesn't fit what you asked, and an owner says which company's AI may read bots' work (ADR 0041). Built and green; in review.
-- `next/undo` (server) and `next/undo-web` (screens): one click takes back a label, draft or file change a bot made (ADR 0051, on those branches). Being built; both start from `next/opinion`.
-- After that: smaller photos before upload, `searchesWeb` in Models & keys, a second opinion on what a local agent asks.
+- **Second opinion:** before you approve, another AI says when an action doesn't fit what you asked, in two exact quotes. An owner or admin says which company's AI may read bots' work (ADR 0041).
+- **Undo:** one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it is built but off (`undo_files`) while its review is being fixed on `next/undo`. After an undo, Continue and Try again don't take that run up again, because its saved work still says the undone thing is done: the person tells the bot what to do now. What bots did before this release can't be undone. Its migration is `e3b7a90d5c24`.
+- **Desktop app:** models that OpenCode lists a moment after it starts are shown; an OpenCode older than 2.0.25 can't list them, so the app says to update it.
+- **Models & keys says when bots can't search the web** with the keys there are (Gemini or Groq alone), and what fixes it (ADR 0038).
+- **Photos:** one that's too big is sent as a smaller copy instead of being refused (ADR 0039).
+- **What was read on a member's computer reaches no other AI company through a check:** one rule for both kinds of check, `runtime/checking/who_may_check.py`, for the whole chat back to `/new`. The part of it that mattered on the live site went out first, as pull request 17.
+- **Claude Code and Codex, as they really are:** what they do differently from our stand-ins, found by whole jobs in CI, is in the [contract](architecture/local-agents-contract.md). It reaches people with the desktop app 0.3.0.
+- **A Codex before 0.142** still gives up on a tool that waits for an approval. Updating Codex cures it.
+- **After work with Codex, the desktop app takes about 14 seconds to be gone** when you quit it (0.1 with the others; seen on Linux in CI). The app's own part is done by then. Not looked into: opening it again within that time may say it's already running.
+- Never tried for real: undoing with a real Gmail account, a second opinion from a real model.
+- After that: undoing settings, bots and routines a bot changed; a second opinion on what a local agent asks; what a bot remembers or saved in a file doesn't carry the mark "read on a member's computer".
 
 The `ng/*` branches are the history behind release 1 (`ng/join` holds all of it).
 

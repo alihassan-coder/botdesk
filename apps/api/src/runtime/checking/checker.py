@@ -245,14 +245,14 @@ def _reported(raw: AIMessage | None) -> Tokens | None:
 def _finding(problem: Problem, actions: Sequence[Action]) -> Finding:
     about = actions[problem.action - 1].execution_id if 0 < problem.action <= len(actions) else None
     return Finding(
-        title=_short(problem.title, 60).rstrip(".") or "The answer",
-        problem=mid_sentence(_short(problem.problem, 240)),
-        evidence=_short(problem.evidence, 300),
+        title=one_line(problem.title, 60).rstrip(".") or "The answer",
+        problem=mid_sentence(one_line(problem.problem, 240)),
+        evidence=one_line(problem.evidence, 300),
         action_id=about,
     )
 
 
-def _short(text: str, limit: int) -> str:
+def one_line(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -280,19 +280,17 @@ def _holds(problem: Problem, shown: str) -> bool:
 
 
 def check_prompt(work: Work) -> list[BaseMessage]:
-    request = _cut(work.request, REQUEST_CHARS)
+    request = cut(work.request, REQUEST_CHARS)
     if work.earlier:
-        request = (
-            f"Earlier in this chat:\n{_cut(work.earlier, EARLIER_CHARS, keep_end=True)}\n\nThe request:\n{request}"
-        )
+        request = f"Earlier in this chat:\n{cut(work.earlier, EARLIER_CHARS, keep_end=True)}\n\nThe request:\n{request}"
     parts = [
-        _tagged("request", request),
-        _tagged("instructions", _cut(work.instructions, INSTRUCTIONS_CHARS)) if work.instructions.strip() else "",
-        _tagged("teammates", _cut(work.teammates, TEAMMATES_CHARS)) if work.teammates else "",
-        _tagged("record", _record(work.actions)),
-        _tagged("sources", sources_text(work.sources)),
-        _tagged("found_before", _before(work.found_before)) if work.found_before else "",
-        _tagged("answer", _cut(work.answer, ANSWER_CHARS)),
+        tagged("request", request),
+        tagged("instructions", cut(work.instructions, INSTRUCTIONS_CHARS)) if work.instructions.strip() else "",
+        tagged("teammates", cut(work.teammates, TEAMMATES_CHARS)) if work.teammates else "",
+        tagged("record", _record(work.actions)),
+        tagged("sources", sources_text(work.sources)),
+        tagged("found_before", _before(work.found_before)) if work.found_before else "",
+        tagged("answer", cut(work.answer, ANSWER_CHARS)),
     ]
     task = f"Today is {work.today}. Check the answer."
     if work.found_before:
@@ -306,12 +304,13 @@ def check_prompt(work: Work) -> list[BaseMessage]:
     ]
 
 
-def _tagged(tag: str, text: str) -> str:
+def tagged(tag: str, text: str) -> str:
     return f"<{tag}>\n{_closed(text)}\n</{tag}>"
 
 
 _TAG = re.compile(
-    r"<(?=\s*/?\s*(?:request|instructions|teammates|record|sources|answer|found_before|outside)\b)", re.IGNORECASE
+    r"<(?=\s*/?\s*(?:request|instructions|teammates|record|sources|answer|found_before|outside|action)\b)",
+    re.IGNORECASE,
 )
 
 
@@ -320,7 +319,7 @@ def _closed(text: str) -> str:
     return _TAG.sub("&lt;", text)
 
 
-def _cut(text: str, limit: int, *, keep_end: bool = False) -> str:
+def cut(text: str, limit: int, *, keep_end: bool = False) -> str:
     text = text.strip()
     if len(text) <= limit:
         return text
@@ -363,7 +362,7 @@ def _action_text(number: int, action: Action, *, brief: bool) -> str:
 
 def _quoted(text: str, limit: int) -> str:
     """Every line marked, so nothing in it can pass for a line of the record."""
-    return "\n".join(f"   | {line}" for line in _cut(text, limit).splitlines())
+    return "\n".join(f"   | {line}" for line in cut(text, limit).splitlines())
 
 
 def _readable(values: Mapping[str, Any]) -> str:

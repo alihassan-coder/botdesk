@@ -140,4 +140,4 @@ export function tempFolder(prefix = "botdesk-bot-") {
 }
 
 /** Short limits so tests of stuck programs end quickly. */
-export const QUICK = { versionMs: 5_000, signInMs: 1_500, probeMs: 5_000 };
+export const QUICK = { versionMs: 5_000, signInMs: 1_500, probeMs: 5_000, modelsMs: 400 };

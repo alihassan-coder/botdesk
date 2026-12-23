@@ -47,6 +47,7 @@ from src.schemas.approval import (
     PreviewLine,
     PromotionOut,
     RememberIn,
+    SecondOpinion,
 )
 from src.services import approval_rule_service
 from src.services.tool_execution_service import args_hash
@@ -201,9 +202,8 @@ async def decide(
     allow (ADR 0026); the rule is checked before anything is decided and saved with the decision.
     `note`: with a denial, what was wrong."""
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
-    for member, not_yours in await _only_theirs(db, approval):
-        if member != user.id:
-            raise Forbidden(not_yours)
+    if refusal := await refuses(db, approval, user.id):
+        raise Forbidden(refusal)
     if _is_agents_own(approval) and (edited_args is not None or remember is not None):
         raise BadRequest(LOCAL_ONLY_YES_OR_NO)
     if approval.status != "pending":
@@ -254,9 +254,10 @@ async def decide(
     return Decided(view=await view_by_id(db, approval.id), expired=False)
 
 
-async def _only_theirs(db: AsyncSession, approval: Approval) -> list[tuple[uuid.UUID | None, str]]:
+async def _only_theirs(db: AsyncSession, asked: Approval | ToolExecution) -> list[tuple[uuid.UUID | None, str]]:
     """Whose yes it needs, when not just anyone's in the chat, and what the others are told. The one place
-    that says so: `decide` refuses by it, `who_decides` tells people by it, and Home lists by it (`may_decide`).
+    that says so: `decide` refuses by it, `who_decides` tells people by it, Home lists by it (`may_decide`), and
+    whoever may say yes to a call may undo it too (ADR 0051), also one that ran without asking.
 
     - A member's own account: that member (`require_may_decide`).
     - The Manager's BotDesk tools act with the rights of the person who asked (ADR 0029): that person, so
@@ -264,19 +265,24 @@ async def _only_theirs(db: AsyncSession, approval: Approval) -> list[tuple[uuid.
     - A local agent's question, or what it read on the computer it works on (ADR 0033, 0042): the person the
       run works for. It works on their computer, and its teammates' runs keep them."""
     only: list[tuple[uuid.UUID | None, str]] = []
-    if (owner := await accounts_owner(db, approval.connection_id)) is not None:
+    if (owner := await accounts_owner(db, asked.connection_id)) is not None:
         only.append((owner, NOT_YOUR_ACCOUNT))
-    requester = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
-    if approval.tool_name.startswith(f"{PLATFORM_PLUGIN_ID}."):
+    requester = await db.scalar(select(Run.requester_id).where(Run.id == asked.run_id))
+    if asked.tool_name.startswith(f"{PLATFORM_PLUGIN_ID}."):
         only.append((requester, NOT_YOUR_REQUEST))
-    if _is_agents_own(approval) or _asks_for_what_was_read(approval):
+    if _is_agents_own(asked) or _asks_for_what_was_read(asked):
         only.append((requester, NOT_YOUR_COMPUTER))
     return only
 
 
+async def refuses(db: AsyncSession, asked: Approval | ToolExecution, user_id: uuid.UUID) -> str | None:
+    """Why this member, who is in the chat, has no say in it, or None."""
+    return next((not_yours for member, not_yours in await _only_theirs(db, asked) if member != user_id), None)
+
+
 async def may_decide(db: AsyncSession, approval: Approval, user_id: uuid.UUID) -> bool:
     """Whether `decide` would take this member's answer, when they're in the chat."""
-    return all(member == user_id for member, _ in await _only_theirs(db, approval))
+    return await refuses(db, approval, user_id) is None
 
 
 async def runs_nobody_can_decide(
@@ -308,16 +314,17 @@ async def runs_nobody_can_decide(
     return left
 
 
-def _is_agents_own(approval: Approval) -> bool:
+def _is_agents_own(asked: Approval | ToolExecution) -> bool:
     """A local agent's question about its own tool, on its member's computer, and not a call to one of
     BotDesk's tools from a local turn (ADR 0036)."""
-    return approval.local_turn_id is not None and approval.tool_name.startswith(LOCAL_TOOL_PREFIX)
+    from_a_turn = isinstance(asked, ToolExecution) or asked.local_turn_id is not None
+    return from_a_turn and asked.tool_name.startswith(LOCAL_TOOL_PREFIX)
 
 
-def _asks_for_what_was_read(approval: Approval) -> bool:
+def _asks_for_what_was_read(asked: Approval | ToolExecution) -> bool:
     """A call that could send out what a local agent read on its member's computer (ADR 0042): that agent's own,
     or a teammate's it handed the work to or mentioned. What may go out is that member's, so only they say yes."""
-    return READ_TRACE in approval.reason
+    return READ_TRACE in (asked.decision_trace if isinstance(asked, ToolExecution) else asked.reason)
 
 
 async def require_may_decide(db: AsyncSession, connection_id: uuid.UUID | None, user_id: uuid.UUID) -> None:
@@ -571,7 +578,15 @@ def approval_out(
         desktop=view.desktop,
         record=record,
         promotion=promotion,
+        second_opinion=_second_opinion(approval.second_opinion),
     )
+
+
+def _second_opinion(found: dict[str, Any] | None) -> SecondOpinion | None:
+    """Only a finding is shown: "nothing found" next to the buttons would read as a yes (ADR 0041 §2)."""
+    if not found or found.get("state") != "looks_wrong":
+        return None
+    return SecondOpinion(sentence=show_hidden(found["sentence"]), checker=found["checker"]["name"])
 
 
 def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAllowOffer | None:

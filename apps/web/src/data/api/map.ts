@@ -1,9 +1,9 @@
 import { isWaitReason } from "@/lib/local-waits";
-import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -26,8 +26,8 @@ export function toUser({ id, name, email, handle }: ApiUser, role: ApiRole): Use
  * An org from an older API may lack newer settings. No ceiling sent means no ceiling (the API is what
  * enforces it); no chat history settings mean their defaults (summaries on, messages kept forever).
  */
-export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null, defaultModelId = null }: ApiOrg): Org {
-  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays, defaultModelId };
+export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null, defaultModelId = null, checkersAnswered = true }: ApiOrg): Org {
+  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays, defaultModelId, checkersAnswered };
 }
 
 /** An org you belong to, with your role in it (the org switcher's list). */
@@ -103,11 +103,12 @@ function toReplyWait(parts: Record<string, unknown>[]): ReplyWait | undefined {
 }
 
 /** A reply its run wrote when it reached its limit says so in a part of its own: Continue goes on from there. */
-function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId" | "requesterId"> {
+function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId" | "requesterId" | "cantContinue"> {
   const stop = parts.find((part) => part.type === "limit-stop");
   if (!stop) return {};
   const whose = typeof stop.requesterId === "string" ? { requesterId: stop.requesterId } : {};
-  return { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId), ...whose };
+  const not = typeof stop.cantContinue === "string" ? { cantContinue: stop.cantContinue } : {};
+  return { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId), ...whose, ...not };
 }
 
 /**
@@ -146,6 +147,7 @@ export function toApproval(a: ApiApproval): Approval {
     ...(a.note ? { note: a.note } : {}),
     ...(a.record ? { record: toApprovalRecord(a.record) } : {}),
     ...(a.promotion ? { promotion: toPromotion(a.promotion) } : {}),
+    ...(a.secondOpinion ? { secondOpinion: a.secondOpinion } : {}),
   };
 }
 
@@ -431,13 +433,19 @@ function toTurnPlan(plan: ApiLocalTurn["plan"]): LocalTurn["plan"] {
   });
 }
 
+/* ---------- Undo ---------- */
+
+const toUndoable = ({ undo, undone }: ApiUndoable): Undoable => ({ ...(undo ? { undo } : {}), ...(undone ? { undone: { ...undone, at: asUtc(undone.at) } } : {}) });
+
+export const toUndoAnswer = ({ results, by, at }: ApiUndoAnswer): UndoAnswer => ({ results, by, at: at && asUtc(at) });
+
 /* ---------- While you were away ---------- */
 
 function toAwayItem(item: ApiAwayItem): AwayItem {
   return {
     id: item.id, outcome: item.outcome, source: item.source, title: item.title, helperBotIds: item.helperBotIds,
     at: asUtc(item.at), times: item.times, problems: item.problems,
-    actions: item.actions.map(({ text, looked, savedFiles }) => ({ text, looked, savedFiles })),
+    actions: item.actions.map(({ text, count, looked, savedFiles, undo, undone }) => ({ text, count, looked, savedFiles, ...toUndoable({ undo, undone }) })),
     files: item.files.map((f) => ({ id: f.id, path: f.path, ...(f.botId ? { botId: f.botId } : {}) })),
     tasks: item.tasks.map(({ id, botName, task, status }) => ({ id, botName, task, status })),
     ...(item.botId ? { botId: item.botId } : {}),

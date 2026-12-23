@@ -12,13 +12,20 @@ class StorageError(Exception):
     in a bot's tool result), never a provider's raw error."""
 
 
+class FileGone(StorageError):
+    """The storage answered, and has nothing under that key: asking again won't help."""
+
+    def __init__(self) -> None:
+        super().__init__("That file isn't there any more.")
+
+
 class FileStorage(Protocol):
     async def put(self, key: str, data: bytes, *, content_type: str) -> None:
         """Write the file, replacing one with the same key."""
         ...
 
     async def get(self, key: str) -> bytes:
-        """The file's bytes, or `StorageError` when it isn't there."""
+        """The file's bytes, or `FileGone` when it isn't there."""
         ...
 
     async def delete(self, key: str) -> None:

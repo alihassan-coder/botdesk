@@ -48,6 +48,18 @@ describe("ModelsSettings", () => {
     expect(setting.getByRole("link", { name: "use a plan you already have" })).toHaveAttribute("href", "/settings/local-agents");
   });
 
+  it("says that bots can't search the web when no connected key can, and what fixes it", async () => {
+    const note = () => screen.queryByText("Bots can't search the web with these keys.");
+    const { unmount } = renderUI(<ModelsSettings />);
+    expect(note()).not.toBeInTheDocument();
+    unmount();
+
+    for (const id of ["anthropic", "openai", "openrouter"]) await actions.removeProviderKey(id);
+    renderUI(<ModelsSettings />); // Gemini is left, and a server of their own
+    expect(note()!.parentElement).toHaveTextContent("Connect Brave Search, or add a key for Anthropic, OpenAI, or OpenRouter.");
+    expect(screen.getByRole("link", { name: "Connect Brave Search" })).toHaveAttribute("href", "/apps");
+  });
+
   it("filters models as you search", async () => {
     const { user } = renderUI(<ModelsSettings />);
     await user.type(screen.getByLabelText("Search models"), "opus");

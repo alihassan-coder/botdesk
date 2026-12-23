@@ -12,7 +12,7 @@ One tool per interesting case:
 | `demo.current_time` | read | runs without asking |
 | `demo.search_kb` | read | a fake knowledge-base search |
 | `demo.create_note` | write-internal | changes something inside BotDesk, still no approval |
-| `demo.draft_email` | write-external | a reversible change "in another app": asks unless Autonomous |
+| `demo.draft_email` | write-external | a reversible change "in another app": asks unless Autonomous; can be undone |
 | `demo.send_email` | external-send | asks unless Autonomous; always asks in a tainted run |
 | `demo.read_inbox` | read | returns outside text (with a prompt injection in it): taints the run |
 | `demo.call_api` | read | calls a web service through `ctx.http` with the Demo API key someone connected |
@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from botdesk_plugin_sdk import ApiKeyAuth, Confirmation, NoArgs, PluginManifest, ToolContext, ToolSpec
+from botdesk_plugin_sdk import ApiKeyAuth, Confirmation, NoArgs, PluginManifest, ToolContext, ToolSpec, UndoResult
 from pydantic import BaseModel, EmailStr, Field
 
 # A public echo service. Only its host and status are used (see `call_api`).
@@ -81,6 +81,7 @@ class DemoState:
 
     notes: defaultdict[str, list[dict[str, str]]] = field(default_factory=lambda: defaultdict(list))
     drafts: list[dict[str, str]] = field(default_factory=list)
+    trash: list[dict[str, str]] = field(default_factory=list)
     sent: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -125,6 +126,15 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
         if {"to": str(args.to), "subject": args.subject, "body": args.body} in state.drafts:
             return Confirmation(True, "BotDesk found it in the demo mailbox's drafts.")
         return Confirmation(False, "It isn't in the demo mailbox's drafts.")
+
+    async def undo_draft(_args: EmailArgs, result: dict[str, Any], _ctx: ToolContext) -> UndoResult:
+        draft = result.get("draft")
+        if draft in state.drafts:
+            state.drafts.remove(draft)
+            state.trash.append(draft)
+        elif draft not in state.trash:  # there: an earlier try got this far
+            return UndoResult(False, "This draft was edited or sent since, so it stays.")
+        return UndoResult(True, "The draft is in the demo mailbox's trash.")
 
     async def confirm_sent(_args: EmailArgs, _result: dict[str, Any], ctx: ToolContext) -> Confirmation:
         if any(email["key"] == ctx.idempotency_key for email in state.sent):
@@ -189,6 +199,7 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 handler=draft_email,
                 summarize=email_summary("Draft"),
                 confirm=confirm_draft,
+                undo=undo_draft,
                 done=lambda args: f"Draft saved for {args.to}",
                 earnable=True,
             ),

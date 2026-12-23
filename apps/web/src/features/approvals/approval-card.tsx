@@ -16,6 +16,7 @@ import { ApprovalRecord } from "./approval-record";
 import { DenyForm } from "./deny-form";
 import { PromotionNote } from "./promotion-note";
 import { RISK } from "./risk";
+import { SecondOpinion } from "./second-opinion";
 
 /**
  * A bot paused on a risky action. You see exactly what it wants to do and why it asked, then
@@ -131,6 +132,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
           </>
         )}
       </div>
+      {/* Also beside the form: a warning may come while you edit, and one you've read stays. */}
+      {isPending && <SecondOpinion opinion={approval.secondOpinion} />}
       {isEditing && isPending ? (
         <ApprovalEditor approval={approval} onClose={closeEditor} />
       ) : isPending ? (

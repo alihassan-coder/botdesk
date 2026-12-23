@@ -12,6 +12,7 @@ from src.models.connection import AuditEntry, Connection
 from src.models.desktop import Desktop, LocalTurn
 from src.models.file import File
 from src.models.file_blob import FileBlob
+from src.models.file_version import FileVersion
 from src.models.invitation import Invitation
 from src.models.mcp_server import McpServer
 from src.models.memory_key import MemoryKey
@@ -45,6 +46,7 @@ __all__ = [
     "Desktop",
     "File",
     "FileBlob",
+    "FileVersion",
     "Invitation",
     "LocalTurn",
     "McpServer",

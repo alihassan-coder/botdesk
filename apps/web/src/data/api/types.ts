@@ -30,6 +30,14 @@ export interface ApiOrg {
   historyRetentionDays?: ApiRetentionDays | null;
   /** null (or left out by an older API) = BotDesk picks. */
   defaultModelId?: string | null;
+  /** Left out by an older API, which can't be answered either. */
+  checkersAnswered?: boolean;
+}
+
+/** `GET /orgs/{id}/checkers` (ADR 0041): who could check bots' work, and who may. */
+export interface ApiCheckers {
+  answered: boolean;
+  checkers: { reader: string; name: string | null; model: string | null; company: string; allowed: boolean; onMembersKeys?: boolean }[];
 }
 
 export type ApiRetentionDays = 30 | 90 | 180 | 365;
@@ -164,6 +172,8 @@ export interface ApiModelProvider {
   baseUrl: string | null;
   /** "platform.openai.com/api-keys"; null for custom servers. Left out by an older API. */
   keysPage?: string | null;
+  /** Left out by an older API. */
+  searchesWeb?: boolean;
 }
 
 /**
@@ -346,6 +356,8 @@ export interface ApiApproval {
   /** Yours to see (ADR 0041), so events, which everyone in the chat gets, leave these two out. */
   record?: ApiApprovalRecord | null;
   promotion?: ApiPromotion | null;
+  /** Only when another AI finds the action doesn't fit the request (ADR 0041). Older APIs leave it out. */
+  secondOpinion?: { sentence: string; checker: string } | null;
 }
 
 type ApiPerson = { id: string; name: string };
@@ -449,6 +461,8 @@ export type ApiRunEvent = {
       data: { toolExecutionId: string; tool: string; status: "succeeded" | "failed" | "denied" | "unknown"; result: unknown; error: string | null };
     }
   | { kind: "approval_requested"; data: { approval: ApiApproval } }
+  /** A second opinion came in and something looks wrong: the same approval, with its `secondOpinion`. */
+  | { kind: "approval_opinion"; data: { approval: ApiApproval } }
   | { kind: "approval_decided"; data: { approval: ApiApproval } }
   /** `after` is missing on older events: read it as "approval". "attention": a person said whether a half-run call was done. */
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }
@@ -471,12 +485,17 @@ export type ApiRunEvent = {
   | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
 );
 
-export const RUN_EVENT_KINDS = [
-  "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
-  "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
-  "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated", "trust_updated",
-  "helpers_updated",
-] as const satisfies readonly ApiRunEvent["kind"][];
+/**
+ * Every kind above, once each. The browser hears only the kinds it listens for, and says nothing about the
+ * others: so one that's missing here doesn't compile.
+ */
+const EVERY_KIND: Record<ApiRunEvent["kind"], true> = {
+  message_saved: true, run_started: true, message_delta: true, reply_check: true, run_finished: true, run_failed: true,
+  tool_started: true, tool_finished: true, approval_requested: true, approval_opinion: true, approval_decided: true,
+  run_resumed: true, run_needs_attention: true, task_updated: true, run_waiting_handoff: true, thread_updated: true,
+  message_read: true, plan_updated: true, helpers_updated: true, local_turn_updated: true, trust_updated: true,
+};
+export const RUN_EVENT_KINDS = Object.keys(EVERY_KIND) as ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */
 
@@ -887,6 +906,20 @@ export interface ApiLocalTurn {
 
 /* ---------- While you were away ---------- */
 
+/** What can still be undone of a receipt's row or an away action, and what was (ADR 0051). Left out by an API from before. */
+export interface ApiUndoable {
+  undo?: { actionIds: string[]; removes?: string[] } | null;
+  undone?: { count: number; by: { id: string | null; name: string }; at: string; detail: string | null } | null;
+}
+
+/** `POST /orgs/{id}/actions/undo`. */
+export interface ApiUndoAnswer {
+  results: { actionId: string; state: "undone" | "kept" | "failed"; detail: string | null }[];
+  /** Null, like `at`, when every one failed. */
+  by: { id: string | null; name: string } | null;
+  at: string | null;
+}
+
 export interface ApiAwayItem {
   id: string;
   outcome: "done" | "answered" | "failed" | "skipped";
@@ -896,7 +929,7 @@ export interface ApiAwayItem {
   helperBotIds: string[];
   threadId: string | null;
   at: string;
-  actions: { text: string; count: number; looked: boolean; savedFiles: boolean }[];
+  actions: ({ text: string; count: number; looked: boolean; savedFiles: boolean } & ApiUndoable)[];
   files: { id: string; botId: string | null; path: string }[];
   tasks: { id: string; botId: string | null; botName: string; task: string; status: "queued" | "working" | "done" | "failed" | "cancelled" }[];
   /** What didn't happen: "1 email wasn't sent". */

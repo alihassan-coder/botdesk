@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
-/** On a phone the sidebar waits behind a button, and a chat fills the screen. */
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+/** On a phone the sidebar waits behind a button, and a chat fills the screen. The desktop app's window has no set size. */
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? Infinity) < 768;
 
 /** Each settings page, and the place it's under when Settings groups its pages. */
 const SETTINGS_PAGES = {

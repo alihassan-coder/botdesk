@@ -11,13 +11,15 @@ from typing import Any, Literal
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models import ToolExecution
+from src.models import ToolExecution, User
 from src.models.run import really_succeeded
 from src.plugins.registry import RegisteredTool
 from src.plugins.team import is_team_tool
 from src.plugins.web import WEB_HELPERS
 from src.runtime.checking.sources import ToolRecord
 from src.runtime.policy import STAYS_INSIDE
+from src.services import undo_marks
+from src.services.undo_marks import Mark
 
 LOCAL_PREFIX = "local."  # a local agent's own step, on its person's computer (ADR 0033)
 ENDED = ("succeeded", "failed", "denied", "unknown")
@@ -52,6 +54,7 @@ class Action:
     can_confirm: bool = False  # its tool has a way to look
     outside_text: bool = False  # its answer is text from outside BotDesk
     valid: bool = True  # False: the call was put together wrong, so nothing was ever tried
+    mark: Mark | None = None  # whether a person can undo it, or has (ADR 0051)
 
     @property
     def worked(self) -> bool:
@@ -109,19 +112,20 @@ async def actions_of(db: AsyncSession, run_id: uuid.UUID, tool_of: ToolOf) -> li
     their card shows them, and the teammate's own reply has its own receipt. What its helpers looked up is
     (ADR 0047), but not what they reported: only a page that was really read is a source."""
     lost = and_(ToolExecution.status == "started", ToolExecution.tool_name.not_like(f"{LOCAL_PREFIX}%"))
-    rows = await db.scalars(
-        select(ToolExecution)
+    rows = await db.execute(
+        select(ToolExecution, User.name)
+        .outerjoin(User, User.id == ToolExecution.undo_by)
         .where(ToolExecution.run_id == run_id, or_(ToolExecution.status.in_(ENDED), lost))
         .order_by(ToolExecution.created_at, ToolExecution.id)
     )
     return [
-        action_of(row, tool_of(row.tool_name))
-        for row in rows
+        action_of(row, tool_of(row.tool_name), undone_by=undone_by)
+        for row, undone_by in rows
         if not is_team_tool(row.tool_name) and row.tool_name != WEB_HELPERS
     ]
 
 
-def action_of(row: ToolExecution, tool: RegisteredTool | None) -> Action:
+def action_of(row: ToolExecution, tool: RegisteredTool | None, *, undone_by: str | None = None) -> Action:
     title, label, asked = _words(row, tool)
     return Action(
         execution_id=str(row.id),
@@ -138,6 +142,7 @@ def action_of(row: ToolExecution, tool: RegisteredTool | None) -> Action:
         can_confirm=tool is not None and tool.spec.confirm is not None,
         outside_text=tool.spec.untrusted_output if tool else row.tool_name.startswith(LOCAL_PREFIX),
         valid=row.decision != "invalid",
+        mark=undo_marks.mark(row, tool, worked=really_succeeded(row.status, row.result), by_name=undone_by),
     )
 
 

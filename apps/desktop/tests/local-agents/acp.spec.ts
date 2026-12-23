@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { createAcpAdapter, PROTOCOL_VERSION } from "../../src/local-agents/agents/acp";
+import { createAcpAdapter, PROTOCOL_VERSION, type AcpAgentSpec } from "../../src/local-agents/agents/acp";
 import { createAgentAdapters } from "../../src/local-agents/agents/registry";
 import { botTools, fakeEnv, fakeIO, localTurn, QUICK, recorder, tempFolder } from "./helpers";
 
 const opencode = { opencode: { path: "C:\\fake\\npm\\opencode.cmd", fixture: "fake-acp.js" } };
-const adapter = createAcpAdapter({ id: "opencode", name: "OpenCode", programs: ["opencode"], args: ["acp"], signInCommand: "opencode auth login", env: { OPENCODE_CONFIG_CONTENT: '{"x":1}' } }, { timeouts: QUICK });
+const openCodeSpec: AcpAgentSpec = { id: "opencode", name: "OpenCode", programs: ["opencode"], args: ["acp"], signInCommand: "opencode auth login", env: { OPENCODE_CONFIG_CONTENT: '{"x":1}' } };
+const adapter = createAcpAdapter(openCodeSpec, { timeouts: QUICK });
 const turn = (fields: Parameters<typeof localTurn>[0] = {}) => localTurn({ agent: "opencode", ...fields });
 
 test.describe("checking an ACP agent", () => {
@@ -14,7 +15,7 @@ test.describe("checking an ACP agent", () => {
       name: "OpenCode",
       version: "2.0.18",
       status: "ready",
-      detail: "Ready, with 2 models",
+      detail: null,
       signInCommand: "opencode auth login",
       usesApiKey: false,
       models: [
@@ -23,6 +24,19 @@ test.describe("checking an ACP agent", () => {
         { id: "opencode/free", name: "opencode/Free" },
       ],
     });
+  });
+
+  test("a provider whose models come a moment after the session is in the list too", async () => {
+    const late = createAcpAdapter({ ...openCodeSpec, modelsComeLate: true }, { timeouts: QUICK });
+    expect((await late.detect(fakeEnv(opencode, { FAKE_ACP_MODELS: "late" }))).models.map((model) => model.id)).toEqual(["default", "opencode/big-pickle", "opencode/free", "mine/large"]);
+  });
+
+  test("OpenCode 2 before 2.0.25 never lists such a provider, so the check says to update it", async () => {
+    const real = createAgentAdapters({ timeouts: QUICK }).get("opencode")!;
+    const detail = async (version: string) => (await real.detect(fakeEnv(opencode, { FAKE_ACP_VERSION: version }))).detail;
+    expect(await detail("2.0.24")).toBe("Update OpenCode to see every model you set up in it");
+    expect(await detail("2.0.25")).toBeNull();
+    expect(await detail("1.18.4")).toBeNull();
   });
 
   test("an older agent's model list works too", async () => {

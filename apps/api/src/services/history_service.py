@@ -52,9 +52,9 @@ def _current(state: Any, fresh: tuple[datetime, uuid.UUID] | None) -> bool:
 
 
 def _unsummarized(query: Any, state: Any, fresh: tuple[datetime, uuid.UUID] | None) -> Any:
-    """`query` limited to the messages people and bots wrote (no notices) after the summary, and
-    after the latest /new (`fresh`)."""
-    query = query.where(Message.author_type != "system")
+    """`query` limited to the conversation (no notices) after the summary, and after the latest /new
+    (`fresh`)."""
+    query = query.where(run_service.in_conversation())
     if _current(state, fresh):
         return query.where(after_message(state.summary_through, state.summary_through_id))
     if fresh is not None:

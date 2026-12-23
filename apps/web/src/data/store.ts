@@ -39,14 +39,16 @@ import { firstName } from "@/lib/home";
 import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { afterUndo } from "@/lib/undo";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
+import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
-import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
+import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as helpersDemo from "./mock/helpers-demo";
@@ -54,10 +56,10 @@ import * as mock from "./mock/fixtures";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings,
-  FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
+  FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -95,7 +97,8 @@ export interface ThreadLoad {
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
 /** An upload: the file as saved (its id is what a chat message attaches), or why not. */
-export type UploadResult = { ok: true; file: BotFile } | { ok: false; error: string };
+/** `madeSmaller`: a photo that was too big as it was, so a smaller copy was saved. */
+export type UploadResult = { ok: true; file: BotFile; madeSmaller?: boolean } | { ok: false; error: string };
 
 /**
  * Deciding an approval: `conflict` when someone decided first or it expired (the card now shows
@@ -219,6 +222,8 @@ interface State {
   computers: Record<string, CloudComputerLoad>;
   /** Whether the composer's microphone works for you, and with which model (ADR 0021). */
   voice: VoiceLoad;
+  /** Settings → Models & keys: which other companies' AIs may check bots' work (ADR 0041). */
+  checkers: CheckerLoad;
   /** Settings → Models & keys: LangSmith tracing of the org's runs (ADR 0023). */
   tracing: TracingLoad;
   /** Your linked desktops (ADR 0033): yours in every org, so they load with you, not with the org. */
@@ -291,6 +296,7 @@ function seed(): State {
     computers: {},
     // MOCK: voice is written down by a speech model on the API with your own key.
     voice: { status: "ready", current: { available: false, message: VOICE_NEEDS_AN_ACCOUNT } },
+    checkers: { status: "ready", checkers: mock.checkers },
     tracing: { status: "ready", current: NO_TRACING },
     desktops: { status: "ready", items: mock.desktops },
   };
@@ -304,7 +310,7 @@ function apiSeed(): State {
   const blankUser: User = { id: "", name: "", email: "", handle: "", role: "member", presence: "online" };
   return {
     ...seed(),
-    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null },
+    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null, checkersAnswered: true },
     orgs: [],
     users: [blankUser],
     currentUserId: "",
@@ -346,6 +352,7 @@ function apiSeed(): State {
     computerProvider: { status: "loading" },
     computers: {},
     voice: { status: "loading" },
+    checkers: { status: "loading" },
     tracing: { status: "loading" },
     desktops: { status: "loading", items: [] },
   };
@@ -584,6 +591,7 @@ function enterOrg(org: Membership) {
     computerProvider: { status: "loading" },
     computers: {},
     voice: { status: "loading" },
+    checkers: { status: "loading" },
     tracing: { status: "loading" },
   }));
   forgetLoad();
@@ -1175,6 +1183,7 @@ async function checkLeftChats() {
 const FILE_CHANGING_TOOLS = new Set(["files.save", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
+  if (event.kind === "message_saved" && isBeforeLoaded(event.threadId, event.data.message)) return;
   const unread = event.kind === "message_saved" && isNewFromSomeoneElse(event.threadId, event.data.message);
   set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...applyRunEvent(st, event) }) : st));
   if (unread) countUnread(event.threadId);
@@ -1206,6 +1215,13 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
 let viewedThreadId: string | null = null;
 
 const isLookingAt = (threadId: string) => viewedThreadId === threadId && isInUse();
+
+/** An old reply that went out again (what its bot did was undone, ADR 0051), from before the messages this chat
+ *  has loaded: scrolling up brings it, as it is now. */
+function isBeforeLoaded(threadId: string, message: ApiMessage) {
+  const oldest = state.threadLoads[threadId]?.hasOlder ? state.messages.find((m) => m.threadId === threadId) : undefined;
+  return oldest !== undefined && Date.parse(asUtc(message.createdAt)) < Date.parse(oldest.createdAt);
+}
 
 /** A saved message we haven't counted yet (a replay or your own doesn't count). A streamed reply is
  *  already in the store while it's written, so only a saved copy means it was seen before. While a
@@ -2472,6 +2488,7 @@ function saveMockKey(providerId: string, { apiKey, baseUrl, label, noKey }: Prov
     name: label?.trim() || existing?.name || "Custom",
     hint: existing?.hint ?? CUSTOM_HINT,
     connected: true, source: "org", status: "ok", lastVerifiedAt: now(),
+    keysPage: existing?.keysPage, searchesWeb: existing?.searchesWeb,
     ...(hint ? { keyHint: hint } : {}),
     ...(kind === "custom" ? { baseUrl: newUrl } : {}),
   };
@@ -2628,7 +2645,7 @@ function demoDefault({ id, name }: Model, source: DefaultModel["source"]): Defau
 
 /** Providers as they look without a key: no hint, no source, no check. (Hoisted: the demo's seed uses it.) */
 function notConnected(providers: ModelProvider[]): ModelProvider[] {
-  return providers.map(({ id, kind, name, hint, keysPage }) => ({ id, kind, name, hint, keysPage, connected: false }));
+  return providers.map(({ id, kind, name, hint, keysPage, searchesWeb }) => ({ id, kind, name, hint, keysPage, searchesWeb, connected: false }));
 }
 
 /* ---------- Local agents on your desktops (ADR 0033) ----------
@@ -3077,9 +3094,8 @@ function withFile(items: BotFile[], saved: BotFile): BotFile[] {
   return [...others, saved].sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/** MOCK: the bot's folder (or the shared one) gets the file, at `path`, with the API's size limit. */
-function saveMockFile(botId: string | undefined, file: File, path: string, keepBoth = false): UploadResult {
-  if (file.size > FILE_MAX_MB * 1024 * 1024) return { ok: false, error: `That file is too big: files can be up to ${FILE_MAX_MB} MB.` };
+/** MOCK: the bot's folder (or the shared one) gets the file, at `path`. */
+function saveMockFile(botId: string | undefined, file: File, path: string, keepBoth = false): BotFile {
   const items = state.fileLists[botId ?? ""]?.items ?? [];
   // Like the API: keep both means a free name next to a taken one, never a replacement.
   if (keepBoth && items.some((f) => f.path === path)) path = freePath(path, items.map((f) => f.path));
@@ -3088,11 +3104,8 @@ function saveMockFile(botId: string | undefined, file: File, path: string, keepB
   const at = now();
   const folder = botId ? `botdesk/${state.bots.find((b) => b.id === botId)?.handle ?? "bot"}` : "botdesk/_shared";
   return {
-    ok: true,
-    file: {
-      id: replaced?.id ?? `file_${id()}`, ...(botId ? { botId } : {}), path, folder, contentType: file.type || "application/octet-stream",
-      sizeBytes: file.size, available: true, createdAt: replaced?.createdAt ?? at, updatedAt: at, url: demoFileUrl(file),
-    },
+    id: replaced?.id ?? `file_${id()}`, ...(botId ? { botId } : {}), path, folder, contentType: file.type || "application/octet-stream",
+    sizeBytes: file.size, available: true, createdAt: replaced?.createdAt ?? at, updatedAt: at, url: demoFileUrl(file),
   };
 }
 
@@ -3129,14 +3142,27 @@ function saveMockStorage(input: StorageInput): ActionResult {
   return { ok: true };
 }
 
-/** Why the built-in storage would refuse this file, said before it's sent: a host in front of the API can drop a big upload without a reason. */
-async function tooBigForBuiltIn(file: File): Promise<string> {
-  if (file.size <= 1024 * 1024) return "";
+/** The most bytes a file may have here, when that's known: the demo's limit, or the built-in storage's. */
+async function fileLimit(file: File): Promise<number | undefined> {
+  if (isDemoMode()) return FILE_MAX_MB * 1024 * 1024;
+  if (file.size <= 1024 * 1024) return undefined; // fits anywhere
   if (!state.storage.current) await fileActions.loadStorage();
   const { current } = state.storage;
-  const max = current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
-  if (!max || file.size <= max) return "";
-  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one.`;
+  return current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
+}
+
+type Fitting = { ok: true; file: File; madeSmaller: boolean } | { ok: false; error: string };
+
+/**
+ * The file as it can be sent: itself, a smaller copy of a photo that's too big, or why it can't be. Said before
+ * it's sent, because a host in front of the API can drop a big upload without a reason.
+ */
+async function toFit(file: File): Promise<Fitting> {
+  const max = await fileLimit(file);
+  if (!max || file.size <= max) return { ok: true, file, madeSmaller: false };
+  const smaller = await smallerPhoto(file, max);
+  if (smaller) return { ok: true, file: smaller, madeSmaller: true };
+  return { ok: false, error: `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one.` };
 }
 
 const fileActions = {
@@ -3206,25 +3232,29 @@ const fileActions = {
   /**
    * Give a bot a file (no `botId`: the shared folder), at `path` or else its name (the same path again
    * replaces it, unless `keepBoth`: then it gets a free name next to it, as chat attachments must never
-   * change after they're sent). Any member. Answers the saved file, so a chat message can attach it by id.
+   * change after they're sent). Any member. A photo that's too big goes as a smaller copy. Answers the saved
+   * file, so a chat message can attach it by id.
    */
   async uploadFile(
     botId: string | undefined,
-    file: File,
-    path = file.name,
-    { keepBoth = false }: { keepBoth?: boolean } = {},
+    picked: File,
+    pickedPath = picked.name,
+    { keepBoth: keepBothAsked = false }: { keepBoth?: boolean } = {},
   ): Promise<UploadResult> {
     const folder = botId ?? "";
+    const fitting = await toFit(picked);
+    if (!fitting.ok) return fitting;
+    const { file, madeSmaller } = fitting;
+    const path = madeSmaller ? jpegName(pickedPath) : pickedPath;
+    // "plan.png" that became "plan.jpg" must not replace another file that's called so.
+    const keepBoth = keepBothAsked || path !== pickedPath;
+    const done = (saved: BotFile): UploadResult => ({ ok: true, file: saved, ...(madeSmaller ? { madeSmaller } : {}) });
     let saved: BotFile;
     if (isDemoMode()) {
-      const result = saveMockFile(botId, file, path, keepBoth);
-      if (!result.ok) return result;
-      saved = result.file;
+      saved = saveMockFile(botId, file, path, keepBoth);
       // The demo's lists are all there is, so one never opened yet starts here.
       if (!state.fileLists[folder]) setFileList(folder, { status: "ready", items: [] });
     } else {
-      const tooBig = await tooBigForBuiltIn(file);
-      if (tooBig) return { ok: false, error: tooBig };
       const orgId = state.org.id;
       try {
         const uploaded = await fileApi.upload(orgId, file, botId, path, keepBoth);
@@ -3232,11 +3262,11 @@ const fileActions = {
       } catch (error) {
         return failure(error);
       }
-      if (state.org.id !== orgId) return { ok: true, file: saved };
+      if (state.org.id !== orgId) return done(saved);
     }
     updateFileList(folder, (items) => withFile(items, saved));
     supersedeFileLoads(folder);
-    return { ok: true, file: saved };
+    return done(saved);
   },
 
   /** Delete a file from the bot's folder and its storage (one in storage the org no longer uses only leaves the list). */
@@ -3698,6 +3728,83 @@ async function loadMemoryStatus(): Promise<void> {
   });
 }
 
+/* ---------- Who may check bots' work (Settings → Models & keys, ADR 0041) ---------- */
+
+const toCheckers = (api: ApiCheckers): Checker[] =>
+  api.checkers.map(({ reader, name, model, company, allowed, onMembersKeys }) => ({
+    reader, company, allowed, ...(name ? { name } : {}), ...(model ? { model } : {}), ...(onMembersKeys ? { onMembersKeys } : {}),
+  }));
+
+const checkerActions = {
+  async loadCheckers(): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    const loaded = await orgApi.checkers(orgId).catch(() => null);
+    set((st) => {
+      if (st.org.id !== orgId) return st;
+      return { ...st, checkers: loaded ? { status: "ready", checkers: toCheckers(loaded) } : { ...st.checkers, status: "error" } };
+    });
+  },
+
+  /** Let one AI company check bots' work, or stop it. Any answer ends the question on receipts. Owners and admins. */
+  async answerChecker(reader: string, allowed: boolean): Promise<ActionResult> {
+    const orgId = state.org.id;
+    let checkers = state.checkers.checkers?.map((checker) => (checker.reader === reader ? { ...checker, allowed } : checker));
+    if (!isDemoMode()) {
+      try {
+        checkers = toCheckers(await orgApi.answerChecker(orgId, reader, allowed));
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => ({
+      ...withOrgChange(st, orgId, { checkersAnswered: true }),
+      checkers: st.org.id === orgId ? { status: "ready", checkers } : st.checkers,
+    }));
+    return { ok: true };
+  },
+};
+
+/* ---------- Undo (ADR 0051) ----------
+ * The same row can be on a receipt and in "While you were away", so both change at once.
+ * MOCK: everything can be undone.
+ */
+
+const undoActions = {
+  /** Take back what a bot did, as far as nobody changed it since. Whoever may decide that chat's approvals may. */
+  async undo(actionIds: string[]): Promise<{ ok: true; answer: UndoAnswer } | { ok: false; error: string }> {
+    const orgId = state.org.id;
+    let answer: UndoAnswer;
+    if (isDemoMode()) {
+      answer = { by: { id: state.currentUserId, name: "You" }, at: now(), results: actionIds.map((actionId) => ({ actionId, state: "undone", detail: null })) };
+    } else {
+      try {
+        answer = toUndoAnswer(await undoApi.undo(orgId, actionIds));
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    const { report } = state.away;
+    // A line can stand for more than one undo takes (100): what's left of it comes with a new report.
+    const more = [...(report?.done ?? []), ...(report?.failed ?? [])].some((item) => item.actions.some((action) =>
+      action.undo?.actionIds.some((actionId) => actionIds.includes(actionId)) && action.count > action.undo.actionIds.length + (action.undone?.count ?? 0)));
+    set((st) => (st.org.id === orgId ? withUndone(st, answer) : st));
+    if (more) void awayActions.loadAway({ force: true });
+    return { ok: true, answer };
+  },
+};
+
+function withUndone(st: State, answer: UndoAnswer): State {
+  const report = st.away.report;
+  const inItem = (item: AwayItem): AwayItem => ({ ...item, actions: item.actions.map((action) => afterUndo(action, answer)) });
+  const inPart = (part: MessagePart): MessagePart => (part.type === "receipt" ? { ...part, rows: part.rows.map((row) => afterUndo(row, answer)) } : part);
+  return {
+    ...st,
+    messages: st.messages.map((m) => (m.parts.some((p) => p.type === "receipt") ? { ...m, parts: m.parts.map(inPart) } : m)),
+    away: report ? { ...st.away, report: { ...report, done: report.done.map(inItem), failed: report.failed.map(inItem) } } : st.away,
+  };
+}
+
 /* ---------- LangSmith tracing (Settings → Models & keys, ADR 0023) ----------
  * The org's own LangSmith key, sent once: the store keeps only its last 4 characters.
  * MOCK: a key "works" unless it starts with "bad".
@@ -4071,6 +4178,8 @@ export const actions = {
   ...browserActions,
   ...computerActions,
   ...voiceActions,
+  ...checkerActions,
+  ...undoActions,
   ...tracingActions,
   ...memoryKeyActions,
   ...desktopActions,
@@ -5488,6 +5597,17 @@ export const useMemoryList = (botId?: string) =>
 /** Whether bots can remember here (null while the API is asked). */
 export const useMemoryStatus = () => useStore(useCallback((s: State) => s.memoryStatus, []));
 /** The org's memory key (Settings → Memory). */
+/** Who may check bots' work (Settings → Models & keys); `actions.loadCheckers` fills it. */
+export const useCheckers = () => useStore(useCallback((s: State) => s.checkers, []));
+/** Whether this reply is the newest in its chat whose receipt offers another company's AI: BotDesk asks once, there. */
+export const useIsNewestOffer = ({ id, threadId }: Message) =>
+  useStore(
+    useCallback(
+      (s: State) => s.messages.findLast((m) => m.threadId === threadId && m.parts.some((p) => p.type === "receipt" && p.offer))?.id === id,
+      [id, threadId],
+    ),
+  );
+
 /** LangSmith tracing (Settings → Models & keys); `actions.loadTracing` fills it. */
 export const useTracing = () => useStore(useCallback((s: State) => s.tracing, []));
 export const useMemoryKey = () => useStore(useCallback((s: State) => s.memoryKey, []));

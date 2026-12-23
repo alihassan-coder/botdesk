@@ -18,7 +18,6 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from functools import partial
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_to_dict, messages_from_dict
@@ -29,10 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import utcnow
 from src.models import Bot, Message, Run
 from src.models.desktop import is_local_agent_model
-from src.runtime.chat_model import ModelPrice, ModelUnavailable
-from src.runtime.checking.checker import Checked, CheckFailed, Finding, Tokens, Work, check_prompt, check_work
+from src.runtime.checking.checker import Checked, CheckFailed, Finding, Work, check_prompt, check_work
 from src.runtime.checking.choose import CheckerChoice
-from src.runtime.checking.connected import MAX_CALLS, calls_so_far, record_check
+from src.runtime.checking.connected import CHECK_USAGE, ready_to_ask
 from src.runtime.checking.receipt import Verdict, receipt, source_findings
 from src.runtime.checking.record import Action, actions_of, worth_checking
 from src.runtime.checking.sources import SourceCheck, check_sources
@@ -43,7 +41,7 @@ from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
 from src.runtime.prompt import OWN_NOTE, TASK_RESULTS_OPEN
 from src.runtime.skills import READ_SKILL
-from src.services import pricing, run_service, trust_service, usage_service
+from src.services import run_service, trust_service
 
 logger = logging.getLogger(__name__)
 
@@ -230,40 +228,9 @@ async def _ask(deps: RunDeps, choice: CheckerChoice, work: Work, *, until: float
     seconds = min(until - time.monotonic(), _seconds_left(deps) - SAVING_NEEDS_SECONDS)
     if seconds < 1:
         raise CheckFailed("there was no time left")
-    async with deps.sessionmaker() as db:
-        if await calls_so_far(db, deps.run_id) >= MAX_CALLS:
-            raise CheckFailed("this task had its share of checks")
-    try:
-        model = await deps.model_for(choice.model_id)
-    except ModelUnavailable as error:
-        raise CheckFailed("its key doesn't work", unreached=True) from error
-    price = await deps.price_for(choice.model_id)
-    await _within_budget(deps, price, work)
-    return await check_work(model, work, seconds=seconds, spent=partial(_spent, deps, price))
-
-
-async def _within_budget(deps: RunDeps, price: ModelPrice, work: Work) -> None:
     chars = sum(len(str(message.content)) for message in check_prompt(work))  # what's sent, not all that was read
-    async with deps.sessionmaker() as db:
-        stop = await usage_service.budget_stop(
-            db,
-            org_id=deps.org_id,
-            bot_id=deps.bot_id,
-            estimate_usd=pricing.estimate_usd(price.pricing, chars),
-            now=utcnow(),
-        )
-    if stop:
-        raise CheckFailed("this month's budget is used up")
-
-
-async def _spent(deps: RunDeps, price: ModelPrice, tokens: Tokens) -> None:
-    async def save() -> None:
-        async with deps.sessionmaker() as db:
-            await record_check(
-                db, org_id=deps.org_id, bot_id=deps.bot_id, run_id=deps.run_id, price=price, tokens=tokens
-            )
-
-    await deps.unstoppable(save())
+    ready = await ready_to_ask(deps, choice, kind=CHECK_USAGE, chars=chars)
+    return await check_work(ready.model, work, seconds=seconds, spent=ready.spent)
 
 
 def _seconds_left(deps: RunDeps) -> float:

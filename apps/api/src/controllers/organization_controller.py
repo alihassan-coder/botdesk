@@ -1,6 +1,7 @@
 """Handles organization requests: read, rename, members and their roles."""
 
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,8 +10,23 @@ from src.core.config import Settings
 from src.core.rate_limit import RateLimiter
 from src.models import User
 from src.runtime.runner import RunManager
-from src.schemas.organization import MemberOut, MemberRoleUpdate, OrgCreate, OrgOut, OrgUpdate
-from src.services import auth_limits, organization_service, run_event_service, run_service, thread_service
+from src.schemas.organization import (
+    CheckerAnswer,
+    CheckersOut,
+    MemberOut,
+    MemberRoleUpdate,
+    OrgCreate,
+    OrgOut,
+    OrgUpdate,
+)
+from src.services import (
+    auth_limits,
+    checker_service,
+    organization_service,
+    run_event_service,
+    run_service,
+    thread_service,
+)
 from src.services.model_catalog import ModelCatalog
 
 
@@ -52,6 +68,24 @@ async def update(db: AsyncSession, access: Access, body: OrgUpdate, settings: Se
     )
     await db.commit()
     return organization_service.org_out(org, access.role)
+
+
+async def checkers(access: Access, runs: RunManager) -> CheckersOut:
+    return await _checkers_out(access, runs, access.org.checker_companies)
+
+
+async def answer_checker(db: AsyncSession, access: Access, body: CheckerAnswer, runs: RunManager) -> CheckersOut:
+    access.require_admin()
+    allowed = await checker_service.answer(db, access.org.id, body.reader, allowed=body.allowed)
+    await db.commit()
+    return await _checkers_out(access, runs, allowed)
+
+
+async def _checkers_out(access: Access, runs: RunManager, allowed: Sequence[str] | None) -> CheckersOut:
+    """As runs find them, whoever asked for the run: not with the keys of the person looking."""
+    everyones = await runs.connected_checkers.offers(access.org.id, None)
+    members = await runs.connected_checkers.brought_by_members(access.org.id)
+    return checker_service.checkers_out(allowed, everyones, members)
 
 
 async def members(db: AsyncSession, access: Access) -> list[MemberOut]:

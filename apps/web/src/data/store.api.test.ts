@@ -53,7 +53,7 @@ describe("auth on the API", () => {
     expect(state().authStatus).toBe("signed-in");
     expect(currentUser()).toMatchObject({ name: "Zara", role: "owner" });
     // An org sent without a ceiling has none; without chat history settings, summaries are on and messages kept.
-    expect(state().org).toEqual({ id: "o1", name: "Zara's team", slug: "zara-team", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null });
+    expect(state().org).toEqual({ id: "o1", name: "Zara's team", slug: "zara-team", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null, checkersAnswered: true });
     await vi.waitFor(() => expect(state().users.map((u) => u.name)).toEqual(["Zara", "Omar"]));
     // The cookie is the session; nothing about it is kept in localStorage.
     expect(localStorage.getItem("botdesk.session")).toBeNull();
@@ -1130,6 +1130,19 @@ describe("chats on the API", () => {
     await expect(actions.loadOlderMessages("t1")).resolves.toEqual({ ok: true });
     expect(texts().slice(0, 2)).toEqual(["Old", "New 0"]);
     expect(state().threadLoads.t1).toEqual({ status: "ready", hasOlder: false });
+  });
+
+  it("a reply that goes out again is shown as it is now, or waits for its page when that isn't loaded", async () => {
+    const newest = Array.from({ length: 50 }, (_, i) => message(`n${i}`, `New ${i}`, scoutSays, `2026-11-12T10:${String(i).padStart(2, "0")}:00Z`));
+    routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = { status: 200, body: newest };
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(state().threadLoads.t1).toEqual({ status: "ready", hasOlder: true }));
+    const stream = FakeEventSource.last!;
+
+    stream.emit("message_saved", { data: { message: { ...newest[3], parts: [{ type: "text", text: "New 3, undone" }] } } });
+    stream.emit("message_saved", { data: { message: message("o1", "From long ago", scoutSays) } });
+    expect(texts()).toHaveLength(50);
+    expect(texts()[3]).toBe("New 3, undone");
   });
 
   it("loadOlderMessages pages by the oldest message's time and id, so messages written together aren't skipped", async () => {

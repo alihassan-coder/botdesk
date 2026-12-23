@@ -129,19 +129,22 @@ test.describe("Settings", () => {
   test("the theme and accent pickers work with the keyboard", async ({ page }) => {
     // Radix selects a radio when focus lands while the arrow key is still down (it moves focus
     // a tick later). A person's key press lasts that long; Playwright's press() doesn't, so hold it.
-    const arrowRight = () => page.keyboard.press("ArrowRight", { delay: 50 });
+    const arrowRightTo = async (name: string) => {
+      await page.keyboard.down("ArrowRight");
+      await expect(page.getByRole("radio", { name })).toBeFocused();
+      await page.keyboard.up("ArrowRight");
+    };
     await page.goto("/settings/you");
     await page.getByRole("radio", { name: "Light" }).click();
     await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
-    await arrowRight();
-    await expect(page.getByRole("radio", { name: "Dark" })).toBeFocused();
+    await arrowRightTo("Dark");
     await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
     await expect(page.locator("html")).toHaveClass(/dark/);
 
     // One Tab stop per group: Tab goes from the theme to the selected accent, then to the custom colour.
     await page.keyboard.press("Tab");
     await expect(page.getByRole("radio", { name: "Ultramarine" })).toBeFocused();
-    await arrowRight();
+    await arrowRightTo("Teal");
     await expect(page.getByRole("radio", { name: "Teal" })).toBeChecked();
     await page.keyboard.press("Tab");
     await expect(page.getByLabel("Custom colour")).toBeFocused();

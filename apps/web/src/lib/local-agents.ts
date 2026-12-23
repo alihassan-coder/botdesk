@@ -20,6 +20,15 @@ export const LOCAL_AGENT_NAMES: Record<LocalAgentId, string> = {
   copilot: "Copilot CLI",
 };
 
+/** Each tool's own page about installing it. */
+export const INSTALL_PAGES: Record<LocalAgentId, string> = {
+  "claude-code": "https://code.claude.com/docs/en/quickstart",
+  codex: "https://developers.openai.com/codex/cli",
+  opencode: "https://opencode.ai/docs",
+  antigravity: "https://antigravity.google/docs/cli",
+  copilot: "https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli",
+};
+
 /** A tool's name for people ("Claude Code"); an id this version doesn't know shows as it is. */
 export const localAgentName = (id: string): string => LOCAL_AGENT_NAMES[id as LocalAgentId] ?? id;
 

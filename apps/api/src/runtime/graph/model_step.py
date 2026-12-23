@@ -18,6 +18,7 @@ from langgraph.runtime import Runtime
 from src.core.database import utcnow
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
+from src.runtime.call_ids import with_own_ids
 from src.runtime.chat_model import ModelPrice
 from src.runtime.compaction import compact
 from src.runtime.graph.context import (
@@ -167,6 +168,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         # It wants to act again. The call is never made, and words around it aren't an answer: the first stands.
         logger.info("Run %s: a tool call in a corrected answer was dropped", deps.run_id)
         answer = AIMessage(content="")
+    answer = with_own_ids(answer, messages)
     text = answer.text
     calls = [{"id": call["id"], "name": call["name"], "args": call["args"]} for call in answer.tool_calls]
     free_steps = state.get("free_steps", 0)

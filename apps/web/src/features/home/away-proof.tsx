@@ -1,7 +1,11 @@
-import { Check, FileText, X } from "lucide-react";
+import { useState } from "react";
+import { Check, FileText, Undo2, X } from "lucide-react";
 import { useFileUrl } from "@/data/store";
-import type { AwayItem } from "@/data/types";
+import type { AwayAction, AwayItem } from "@/data/types";
+import { UndoButton, UndoneLine } from "@/features/receipts/undo-actions";
 import { fileNameOf } from "@/lib/attachments";
+import { isAllUndone } from "@/lib/undo";
+import { cn } from "@/lib/utils";
 
 const TASK_STATUS = { queued: "not started yet", working: "still working", done: "done", failed: "failed", cancelled: "stopped" } as const;
 
@@ -28,12 +32,7 @@ export function AwayProof({ item }: { item: AwayItem }) {
       {did.length > 0 && item.outcome === "failed" && <p className="text-xs text-muted-foreground">Before that, it did this:</p>}
       {did.length > 0 && (
         <ul aria-label="What it did" className="flex flex-col gap-0.5 text-sm">
-          {did.map((action) => (
-            <li key={action.text} className="flex items-start gap-1.5">
-              <Check className="mt-1 size-3.5 shrink-0 text-success" aria-hidden />
-              <span className="min-w-0 wrap-anywhere">{action.text}</span>
-            </li>
-          ))}
+          {did.map((action) => <Did key={action.text} action={action} />)}
         </ul>
       )}
       {item.files.length > 0 && (
@@ -48,6 +47,24 @@ export function AwayProof({ item }: { item: AwayItem }) {
       ))}
       {looked.length > 0 && <p className="text-xs text-muted-foreground">{looked.map((a) => a.text).join(", ")}</p>}
     </>
+  );
+}
+
+/** One thing it did, with its way back while there is one. */
+function Did({ action }: { action: AwayAction }) {
+  const [undidIt, setUndidIt] = useState(false);
+  const gone = isAllUndone(action, action.count);
+  const Icon = gone ? Undo2 : Check;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {/* The mark belongs to the words: on a phone the button makes the row taller than they are. */}
+      <span className="flex min-w-0 items-start gap-1.5">
+        <Icon className={cn("mt-1 size-3.5 shrink-0", gone ? "text-muted-foreground" : "text-success")} aria-hidden />
+        <span className={cn("min-w-0 wrap-anywhere", gone && "text-muted-foreground line-through")}>{action.text}</span>
+      </span>
+      <UndoButton thing={action} what={action.text} quiet onDone={() => setUndidIt(true)} />
+      {action.undone && <UndoneLine undone={action.undone} count={action.count} focused={undidIt} className="basis-full pl-5 text-xs" />}
+    </li>
   );
 }
 

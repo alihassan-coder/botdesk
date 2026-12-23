@@ -9,12 +9,16 @@ database or storage of its own (see `ToolContext`).
 
 from typing import Any, Protocol
 
-from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec
+from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec, UndoResult
 from pydantic import BaseModel, Field
 
 FILES_PLUGIN_ID = "files"
 MAX_SAVE_CHARS = 500_000
 READ_CHARS = 20_000
+
+# What was there before a save, a change or a delete, as its result notes it (`before`): the id of the version
+# BotDesk kept of it (ADR 0051), or one of these.
+NOTHING, THE_SAME, LOST = "nothing", "the same", "lost"
 
 _PATH = "Where the file is inside the folder, with folders if you like: reports/march.csv."
 _SHARED = "True for the shared folder every bot in the organization can read; false (default) for your own."
@@ -34,6 +38,10 @@ class FileAccess(Protocol):
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult: ...
     async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
         """The file as storage has it now, or None when there's no such file."""
+        ...
+
+    async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
+        """Put back what a save, an edit or a delete that returned `result` replaced (ADR 0051)."""
         ...
 
 
@@ -89,6 +97,19 @@ class DeleteArgs(BaseModel):
     shared: bool = Field(default=False, description=_SHARED)
 
 
+def changed(result: ToolResult) -> list[tuple[str, ...]]:
+    """The file a call really changed, unless its result has nothing an undo could go by."""
+    before, path = result.get("before"), result.get("path") or result.get("deleted")
+    if not isinstance(before, str) or before in (THE_SAME, LOST) or not path:
+        return []
+    return [("shared" if result.get("shared") else "own", str(path))]
+
+
+def made(result: ToolResult) -> str | None:
+    """The path of a file that wasn't there before the call: undoing it takes the file away."""
+    return str(result["path"]) if result.get("before") == NOTHING and result.get("path") else None
+
+
 class _Unavailable:
     """Where the app gave no `FileAccess` (a registry built only to read manifests)."""
 
@@ -98,6 +119,9 @@ class _Unavailable:
     list = read = search = save = edit = delete = _refuse
 
     async def stored(self, *_: Any, **__: Any) -> bytes | None:
+        raise RuntimeError("Files aren't available here.")
+
+    async def undo(self, *_: Any, **__: Any) -> UndoResult:
         raise RuntimeError("Files aren't available here.")
 
 
@@ -152,6 +176,9 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
         if await files.stored(ctx, path=args.path, shared=args.shared) is not None:
             return Confirmation(False, "The file is still there.")
         return Confirmation(True, "The file isn't there any more.")
+
+    async def undo(args: SaveArgs | EditArgs | DeleteArgs, result: ToolResult, ctx: ToolContext) -> UndoResult:
+        return await files.undo(ctx, path=args.path, shared=args.shared, result=result)
 
     return PluginManifest(
         id=FILES_PLUGIN_ID,
@@ -214,6 +241,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 handler=edit_file,
                 summarize=lambda args: f"Change part of {args.path}",
                 confirm=confirm_edited,
+                undo=undo,
+                changed=changed,
                 done=lambda args: f"{args.path} changed",
             ),
             ToolSpec(
@@ -229,6 +258,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 idempotent=True,
                 summarize=lambda args: f"Save {args.path}",
                 confirm=confirm_saved,
+                undo=undo,
+                changed=changed,
                 done=lambda args: f"{args.path} saved",
             ),
             ToolSpec(
@@ -241,6 +272,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 idempotent=True,
                 summarize=lambda args: f"Delete {args.path}",
                 confirm=confirm_deleted,
+                undo=undo,
+                changed=changed,
                 done=lambda args: f"{args.path} deleted",
             ),
         ),

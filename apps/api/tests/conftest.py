@@ -50,6 +50,7 @@ TEST_SETTINGS = Settings(
     database_url="sqlite+aiosqlite://",
     # Most tests try approvals on the demo's pretend tools; a real bot gets none (test_bindings.py).
     demo_tools_by_default=True,
+    undo_files=True,
     # Nothing is connected in most tests: bots answer with the stand-in model.
     stand_in_model=True,
     allow_private_model_urls=True,
@@ -142,6 +143,19 @@ class FakeEmailSender:
 
     async def send(self, message: EmailMessage) -> None:
         self.sent.append(message)
+
+
+@pytest.fixture(autouse=True)
+def second_opinions(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None on the in-memory database (`tests/checking` has them, with its own `second_opinions`). They're asked in
+    the background after an approval, and on its one connection that now and then breaks the run that goes on
+    meanwhile ("cannot commit transaction - SQL statements in progress")."""
+
+    async def nothing_to_say(*_: Any) -> bool:
+        return False
+
+    if request.node.get_closest_marker("postgres") is None:
+        monkeypatch.setattr("src.runtime.runner.second_opinion", nothing_to_say)
 
 
 @pytest.fixture
@@ -252,8 +266,13 @@ def postgres_url() -> str:
 
 
 def pg_settings(**changes: Any) -> Settings:
-    changes = {"files_dir": TEST_SETTINGS.files_dir, "demo_tools_by_default": True, "stand_in_model": True, **changes}
-    return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **changes)
+    usual = {
+        "files_dir": TEST_SETTINGS.files_dir,
+        "demo_tools_by_default": True,
+        "undo_files": True,
+        "stand_in_model": True,
+    }
+    return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **{**usual, **changes})
 
 
 @pytest.fixture

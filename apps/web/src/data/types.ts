@@ -57,6 +57,27 @@ export interface Org {
   historyRetentionDays: HistoryRetentionDays | null;
   /** The model of bots that have none of their own (ADR 0046); null lets BotDesk pick from what's connected. */
   defaultModelId: ID | null;
+  /** An owner or admin has said which other companies' AIs may check bots' work (ADR 0041). Until then a receipt asks. */
+  checkersAnswered: boolean;
+}
+
+/** Another company's AI that could check bots' work, reached with a key that's connected (ADR 0041). */
+export interface Checker {
+  /** Who gets to read the work: "openai", or "openrouter/openai". */
+  reader: ID;
+  /** What people call it: "GPT". Missing: it was allowed, and its key is gone. */
+  name?: string;
+  model?: string;
+  /** The reader in words: "OpenAI", "OpenAI through OpenRouter". */
+  company: string;
+  allowed: boolean;
+  /** Only members' own keys reach it, so it looks at work for those members only. BotDesk never says whose. */
+  onMembersKeys?: boolean;
+}
+
+export interface CheckerLoad {
+  status: "loading" | "ready" | "error";
+  checkers?: Checker[];
 }
 
 /** How long an organization keeps chat messages, in days (Settings → Memory & history). */
@@ -297,7 +318,26 @@ export type MessagePart =
  * "not_done" is an action that failed or wasn't allowed. */
 export type ReceiptState = "not_done" | "not_confirmed" | "fixed" | "confirmed" | "unchecked";
 
-export interface ReceiptRow {
+/** Something a bot did that a person can take back (ADR 0051), alone or as a row of alike ones. */
+/** Who took it back. No `id`: their account is gone. */
+export type Undoer = { id: ID | null; name: string };
+
+export interface Undoable {
+  /** What can still be undone; missing when it can't be (any more). `removes`: the files that would go away, because the bot made them. */
+  undo?: { actionIds: ID[]; removes?: string[] } | null;
+  /** Taken back by whom, and how many. `detail`: why some of it stays, or all of it (`count` 0). */
+  undone?: { count: number; by: Undoer; at: ISODate; detail: string | null } | null;
+}
+
+/** What came of an undo. "kept": it changed since, so nothing was touched. "failed": not now (the app couldn't be reached, a later change goes first). */
+export interface UndoAnswer {
+  results: { actionId: ID; state: "undone" | "kept" | "failed"; detail: string | null }[];
+  /** Null, like `at`, when none of it could be reached: nothing was saved. */
+  by: Undoer | null;
+  at: ISODate | null;
+}
+
+export interface ReceiptRow extends Undoable {
   state: ReceiptState;
   title: string;
   detail: string;
@@ -317,6 +357,8 @@ export interface ReceiptPart {
   /** The checker still finds something wrong after the bot had its chance to fix it. */
   disagreement: boolean;
   rows: ReceiptRow[];
+  /** Another company's AI that could check, if an owner or admin says yes. Older receipts leave it out. */
+  offer?: { reader: ID; name: string; company: string } | null;
 }
 
 /**
@@ -346,6 +388,8 @@ export interface Message {
   checking?: "checking" | "fixing";
   /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
+  /** API only: why Continue is off: something that run did was undone since (ADR 0051), and its saved work says it's done. */
+  cantContinue?: string;
   /** API only: the person that run works for. It acts with their rights, so only they may continue it or try it again. */
   requesterId?: ID;
   reactions?: { emoji: string; count: number }[];
@@ -436,6 +480,8 @@ export interface Approval {
   record?: ApprovalRecord;
   /** Once decided: what the bot asks you now, your answer, or what the decision took back (ADR 0041). */
   promotion?: Promotion;
+  /** Another AI held the action against what was asked, and something looks wrong (ADR 0041). It only warns. */
+  secondOpinion?: { sentence: string; checker: string };
 }
 
 export interface Person {
@@ -870,6 +916,8 @@ export interface ModelProvider {
   baseUrl?: string;
   /** Where to make a key, without "https://"; left out for a custom server. */
   keysPage?: string;
+  /** Bots can search the web with this provider's key alone (ADR 0038). */
+  searchesWeb?: boolean;
 }
 
 /** A connected provider whose model list couldn't be fetched just now. */
@@ -1497,8 +1545,10 @@ export interface SlashCommand {
 /* ---------- While you were away ---------- */
 
 /** Something a run's tools really did, from their records: "Sent 3 emails". `looked`: it only read or searched. */
-export interface AwayAction {
+export interface AwayAction extends Undoable {
   text: string;
+  /** How many alike actions it stands for. */
+  count: number;
   looked: boolean;
   /** What it saved is in the item's `files`. */
   savedFiles: boolean;

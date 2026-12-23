@@ -24,7 +24,7 @@ A local agent works on a member's own computer. Reading is allowed at every leve
 
 - An agent that works with files and the web asks more often. A later decision (addresses a run was given) will let through the ones a search or a person gave it.
 - A command that reaches the internet by itself (`curl`, `git push`) already asked, as every command does below Full access.
-- A tool the person allowed in the agent's own settings never reaches BotDesk, so this can't cover it.
+- A tool the person allowed in the agent's own settings never reaches BotDesk, so this can't cover it. Codex's web search is the exception (2026-12-23): set to "live" it opens pages without asking, so BotDesk's turns get its default, OpenAI's saved copy of the web, or none if the person switched it off.
 - `local_turns.has_read` (new column). Older turns with steps count as having read.
 - What was read follows the work: to a teammate it hands off to or mentions, and back. Those ask too. Whatever could carry it out is that person's to allow, also where the bot would have asked anyone in the chat: a teammate can't know what of theirs is in there (2026-12-23).
-- It ends with the next message. The agent's reply is in the chat for everyone there, so what a person then asks another bot to do with it is that person's own request, judged as usual.
+- It ends with the next message. The agent's reply is in the chat for everyone there, so what a person then asks another bot to do with it is that person's own request, judged as usual. Only the choice of who may check the work looks further back, to the chat's latest `/new` ([ADR 0041](0041-bots-prove-their-work-and-earn-trust.md)): a check is BotDesk's doing, not that person's request (2026-12-23).

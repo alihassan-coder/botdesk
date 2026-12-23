@@ -2,15 +2,15 @@
 (ADR 0041 §2, 0042), in real runs on SQLite with scripted models."""
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
-from sqlalchemy import update
 
-from src.models import Organization
+from src.runtime import runner
 from src.runtime.checking.choose import Offer
-from tests.checking.test_check_step import FINE, OFFERS, CheckerModel
+from tests.checking.test_check_step import FINE, NOTHING_WRONG, OFFERS, CheckerModel, Office
+from tests.checking.test_check_step import office as office
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.conftest import desk as desk
 from tests.local_agents.test_local_tools import call
@@ -55,9 +55,8 @@ def checks(desk: Desk) -> Checks:
 
 
 async def _may_check(desk: Desk, reader: str, allowed: bool) -> None:
-    async with desk.db() as db:
-        await db.execute(update(Organization).values(checker_companies=[reader] if allowed else []))
-        await db.commit()
+    answer = await desk.client.post(f"{desk.org}/checkers", json={"reader": reader, "allowed": allowed})
+    assert answer.status_code == 200
 
 
 async def _reads_then_saves(desk: Desk, thread: str, text: str, reply: str, *, reads: bool) -> None:
@@ -126,3 +125,15 @@ async def test_the_next_messages_dont_send_it_on_until_new(desk: Desk, checks: C
     assert (await desk.client.post(f"{thread}/messages", json={"text": "/new"})).status_code == 201
     await _reads_then_saves(desk, thread, "Save the word hello", "Saved.", reads=False)
     assert checks.asked[:1] == ["openai:gpt-6.2-sol"] and SECRET not in checks.read
+
+
+async def test_a_draft_with_it_waits_for_the_member_too(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cloud teammate got the work handed over. Its approval for a draft, unlike one for an email, doesn't say
+    that the computer was read."""
+    of = runner.RunTicket.of
+    monkeypatch.setattr(runner.RunTicket, "of", lambda run: replace(of(run), has_read=True))
+    await office.client.post(f"{office.org}/checkers", json={"reader": "openai", "allowed": True})
+    office.worker.script = [("demo__draft_email", {"to": "sam@acme.dev", "subject": "Notes", "body": SECRET}), "Done."]
+    office.checker.answers = [NOTHING_WRONG]
+    assert (await office.run("Draft an email to Sam with the notes")).status == "waiting_approval"
+    assert not any(model.startswith("openai:") for model in office.asked)

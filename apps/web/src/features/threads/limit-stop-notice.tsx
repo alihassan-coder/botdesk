@@ -24,7 +24,8 @@ export function stoppedAtLimit(message: Message): boolean {
  * picks the run up where it stopped, every step it took still in mind. When it can't (the chat moved on,
  * a reply from before a reload, the demo) it sends "Continue where you left off." (to the bot by name
  * in a group), which starts a fresh run that reads the chat so far. Once the chat has moved on, a quiet line.
- * The run works with the rights of the person who asked, so only they get the button.
+ * The run works with the rights of the person who asked, so only they get the button. Nobody does once something
+ * it did was undone: its saved work still says that was done, so the bot has to be told what to do now.
  * Nothing while the run is going on already (Continue was pressed before a reload).
  */
 export function LimitStopNotice({ message }: { message: Message }) {
@@ -53,7 +54,7 @@ export function LimitStopNotice({ message }: { message: Message }) {
       <AlertDescription>
         <p>{message.error} Nothing went wrong: a run gets a set number of steps and minutes, and this job needed more.</p>
         <div className="mt-2">
-          {whose ? <p>{whose} asked for this, so only they can continue it.</p> : (
+          {message.cantContinue ? <p>{message.cantContinue}</p> : whose ? <p>{whose} asked for this, so only they can continue it.</p> : (
             <Button size="sm" disabled={busy} onClick={() => void goOn()}>
               {busy && <Spinner />} Continue
             </Button>

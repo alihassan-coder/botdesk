@@ -60,6 +60,7 @@ from src.models import Run
 from src.plugins.registry import ToolRegistry, build_registry
 from src.runtime.chat_model import ModelPrice, ModelResolver
 from src.runtime.checking.connected import CheckersFor, ConnectedCheckers
+from src.runtime.checking.second_opinion import second_opinion
 from src.runtime.event_bus import EventBus
 from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
 from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
@@ -168,7 +169,7 @@ class RunManager:
         self.memory: MemoryService = memory or NoMemory()
         vault = CredentialVault.from_settings(settings)
         # The Files tools keep files through the same service as people's uploads (ADR 0017).
-        files_access = FileTools(sessionmaker, settings, vault)
+        self.files = FileTools(sessionmaker, settings, vault)
         # Bots' browsers (Local or a cloud provider's) start on first use, on a thread of their own (ADR 0017).
         self.browsers: Browsers | None = Browsers(local_browser_settings(settings))
         browser_access = BrowserTools(self.browsers, sessionmaker, settings, vault)
@@ -190,7 +191,7 @@ class RunManager:
 
         self.registry = registry or build_registry(
             settings.plugin_ids,
-            files_access=files_access,
+            files_access=self.files,
             browser_access=browser_access,
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
@@ -784,10 +785,22 @@ class RunManager:
                 await self._settle_parked_parent(db, ticket.id)
             await db.commit()
         reporter.announce()
+        if outcome.status == "waiting_approval" and outcome.approval_id:
+            self.in_background(self._second_opinion(ticket, reporter, uuid.UUID(outcome.approval_id)))
         for child_id in aftermath.stop:
             await self.stop(child_id)
         if ended:  # its own short transaction: a summary is never worth failing a run's end for
             await self._log_failure(self._summarize_if_due(ticket))
+
+    async def _second_opinion(self, ticket: RunTicket, reporter: RunReporter, approval_id: uuid.UUID) -> None:
+        """Another AI holds the action against the request while people already see the approval (ADR 0041).
+        They hear about it only when something looks wrong."""
+        state = (await self._graph.aget_state(self._config(ticket))).values
+        if not await second_opinion(self._deps(ticket, reporter), approval_id, state.get("model_id", "")):
+            return
+        async with self.sessionmaker() as db:
+            view = await approval_service.view_by_id(db, approval_id)
+        await reporter.send("approval_opinion", {"approval": approval_service.approval_json(view, self.registry)})
 
     async def _summarize_if_due(self, ticket: RunTicket) -> None:
         """Queue the chat's summary once enough messages fell out of what runs read (ADR 0019)."""

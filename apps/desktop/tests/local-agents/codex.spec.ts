@@ -59,7 +59,7 @@ test.describe("a Codex turn", () => {
     expect(io.text()).toBe("Hello from Codex");
     expect(received("initialize")?.params).toEqual({ clientInfo: { name: "botdesk", title: "BotDesk", version: "0.2.0" }, capabilities: null });
     expect(record.lines().some((l) => (l.received as { method?: string })?.method === "initialized")).toBe(true);
-    expect(received("thread/start")?.params).toEqual({ cwd: folder.dir, approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: "workspace-write", model: "gpt-6.1-sol", developerInstructions: "You fix bugs." });
+    expect(received("thread/start")?.params).toEqual({ cwd: folder.dir, approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: "workspace-write", model: "gpt-6.1-sol", developerInstructions: "You fix bugs.", config: expect.any(Object) });
     expect(received("turn/start")?.params).toEqual({ threadId: "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11", input: [{ type: "text", text: turn().prompt, text_elements: [] }] });
     expect(record.lines().every((l) => !(l.received as { jsonrpc?: string })?.jsonrpc)).toBe(true);
   });
@@ -91,10 +91,35 @@ test.describe("a Codex turn", () => {
       expect(io.steps()).toEqual([]);
       expect(io.asks).toEqual([]);
       const params = received(resumeSessionId ? "thread/resume" : "thread/start")?.params;
-      expect(params?.config).toEqual({ "mcp_servers.botdesk_tools": { url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//), default_tools_approval_mode: "approve", tool_timeout_sec: 86_400 } });
+      expect(params?.config).toMatchObject({ "features.code_mode.direct_only_tool_namespaces": ["mcp__botdesk_tools"], "mcp_servers.botdesk_tools": { url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//), default_tools_approval_mode: "approve", tool_timeout_sec: 86_400 } });
       expect(params?.developerInstructions).toBe("You fix bugs.\n\nYou also have BotDesk's tools.");
       expect(env.spawned.map((program) => program.args)).toEqual([["app-server"]]); // no secret on the command line
     }
+  });
+
+  test("a Codex from before 0.142 isn't given the name for calling them directly: it would refuse the thread", async () => {
+    const env = fakeEnv(codex, { FAKE_RECORD: record.file });
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.141.0", env }, fakeIO(undefined, botTools().tools).io);
+    const config = received("thread/start")?.params?.config;
+    expect(config).toHaveProperty(["mcp_servers.botdesk_tools"]);
+    expect(config).not.toHaveProperty(["features.code_mode.direct_only_tool_namespaces"]);
+  });
+
+  test("a question it asks while it goes on working stays in its answer", async () => {
+    const io = fakeIO();
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_SCENARIO: "question" }) }, io.io);
+    expect(result.reply).toBe("Which day is lunch?\n- Friday\n- Monday\n\nI'll go on when I know.");
+    expect(io.text()).toBe(result.reply);
+  });
+
+  test("a helper's words stay out of the bot's answer; its steps, its questions and its tokens count", async () => {
+    const io = fakeIO(() => ({ decision: "allow" }));
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_SCENARIO: "helper" }) }, io.io);
+    expect(result).toMatchObject({ status: "succeeded", reply: "There are three spoons.", usage: { inputTokens: 25, outputTokens: 11 } });
+    expect(io.text()).toBe("There are three spoons.");
+    expect(io.asks).toMatchObject([{ requestId: "item-h", kind: "execute", summary: "wc -l spoons" }]);
+    expect(io.steps()).toMatchObject([{ id: "item-h", status: "running" }, { id: "item-h", status: "succeeded" }]);
+    expect(io.events.some((event) => event.type === "plan")).toBe(false);
   });
 
   test("its plan is the bot's plan", async () => {
@@ -143,6 +168,41 @@ test.describe("a Codex turn", () => {
     const io = fakeIO();
     const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_BURST: "1" }) }, io.io);
     expect(result).toMatchObject({ status: "succeeded", reply: "Hello from Codex", usage: { inputTokens: 20, outputTokens: 10 } });
+  });
+
+  test("a continued thread's tokens are this turn's: Codex repeats the last turn's first", async () => {
+    const result = await adapter.runTurn({ turn: turn({ resumeSessionId: "thr-old" }), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex) }, fakeIO().io);
+    expect(result.usage).toEqual({ inputTokens: 20, outputTokens: 10 });
+  });
+
+  test("what would go on after the turn, or without a question, is off", async () => {
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_RECORD: record.file }) }, fakeIO().io);
+    expect(received("thread/start")?.params?.config).toMatchObject({ "features.goals": false, "features.unified_exec_tty": false });
+  });
+
+  test("a Codex from before 0.154 can't switch off typing into an open program, so it gets no open programs", async () => {
+    for (const version of ["0.153.0", null]) {
+      const record = recorder();
+      await adapter.runTurn({ turn: turn(), folder: folder.dir, version, env: fakeEnv(codex, { FAKE_RECORD: record.file }) }, fakeIO().io);
+      const started = record.lines().map((l) => l.received as { method?: string; params?: { config?: object } } | undefined).find((m) => m?.method === "thread/start");
+      expect(started?.params?.config).toHaveProperty(["features.unified_exec"], false);
+      record.remove();
+    }
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.154.0", env: fakeEnv(codex, { FAKE_RECORD: record.file }) }, fakeIO().io);
+    expect(received("thread/start")?.params?.config).not.toHaveProperty(["features.unified_exec"]);
+  });
+
+  test("its web search never opens a page itself, whatever the person's own Codex does; switched off, it stays off", async () => {
+    const asked = { live: "cached", indexed: "cached", cached: "cached", unset: "cached", disabled: "disabled", "": "cached" };
+    for (const [set, used] of Object.entries(asked)) {
+      for (const [method, resumeSessionId] of [["thread/start", null], ["thread/resume", "thr-old"]] as const) {
+        const record = recorder();
+        await adapter.runTurn({ turn: turn({ resumeSessionId }), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_CODEX_WEB: set, FAKE_RECORD: record.file }) }, fakeIO().io);
+        const messages = record.lines().map((l) => l.received as { method?: string; params?: { config?: object } } | undefined);
+        expect(messages.find((m) => m?.method === method)?.params?.config, `${set || "can't say"}, ${method}`).toMatchObject({ web_search: used });
+        record.remove();
+      }
+    }
   });
 
   test("denied, Codex is told decline and the steps fail", async () => {

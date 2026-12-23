@@ -214,6 +214,7 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       return pauseRun(withCard, event.runId, event.threadId, approval.botId, { status: "waiting_approval" });
     }
 
+    case "approval_opinion":
     case "approval_decided":
       return { ...chat, approvals: upsertApproval(chat.approvals, fromEvent(chat, event.data.approval)) };
 

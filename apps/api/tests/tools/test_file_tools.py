@@ -65,7 +65,7 @@ async def test_the_shared_folder_is_separate(inbox_manager: BotAtWork) -> None:
 
 async def test_deleting_and_missing_files(inbox_manager: BotAtWork) -> None:
     await inbox_manager.call("files.save", path="old.txt", text="x")
-    assert (await inbox_manager.call("files.delete", path="old.txt")) == {"deleted": "old.txt"}
+    assert (await inbox_manager.call("files.delete", path="old.txt"))["deleted"] == "old.txt"
     with pytest.raises(ToolFailed, match=r"no file called old\.txt"):
         await inbox_manager.call("files.read", path="old.txt")
 

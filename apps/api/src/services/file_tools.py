@@ -1,28 +1,37 @@
 """The Files plugin's `FileAccess` (ADR 0017 §4): what the `files.` tools do for a bot.
 
 Each call opens its own database session and the organization's storage, and goes through
-`file_service`, so bots follow the same rules as people's uploads (paths, sizes, quota).
+`file_service`, so bots follow the same rules as people's uploads (paths, sizes, quota). What a
+save, an edit or a delete replaces is kept, and its result notes it, for `undo` (ADR 0051).
 """
 
 import asyncio
+import logging
 import uuid
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime
 
-from botdesk_plugin_sdk import NotDone, Retry, ToolContext, ToolResult
+from botdesk_plugin_sdk import NotDone, Retry, ToolContext, ToolResult, UndoResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import Settings
 from src.core.errors import AppError
 from src.models import Bot, File
 from src.plugins.files import READ_CHARS
-from src.services import document_text, file_service, storage_service
+from src.services import document_text, file_history, file_service, file_undo, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.document_text import is_text
+from src.services.file_history import Aside
+from src.services.file_undo import Saved
 from src.services.picture_service import PICTURE, is_picture
 from src.services.storage_service import DATABASE, OrgStorage
 from src.services.text_files import Search, replace_once
 from src.services.tool_failures import retry_after
+from src.storage import StorageError
+
+logger = logging.getLogger(__name__)
 
 MAX_LISTED = 200
 # One search: how much it reads at most, the newest files first.
@@ -30,6 +39,7 @@ MAX_SEARCHED = 300
 MAX_SEARCHED_FILE = 2 * 1024 * 1024
 MAX_SEARCHED_BYTES = 10 * 1024 * 1024
 LOAD_SECONDS = 20.0
+SETTLE_SECONDS = 10.0
 
 
 class ToolFailed(NotDone):
@@ -113,22 +123,22 @@ class FileTools:
             path, kind, was = file.path, file.content_type, file.sha256
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
         changed, line = await asyncio.to_thread(_changed, data, before, after, path)
-        file = await self._write(ctx, path, changed, shared=shared, kind=kind, instead_of=was)
-        return {"changed": path, "line": line, **_entry(file)}
+        saved = await self._write(ctx, path, changed, shared=shared, kind=kind, instead_of=was)
+        return {"changed": path, "line": line, **_entry(saved.file), **saved.note()}
 
     async def save(self, ctx: ToolContext, *, path: str, text: str, shared: bool) -> ToolResult:
         kind = file_service.content_type_of(path)  # what a bot writes is text, whatever its name says
-        file = await self._write(ctx, path, text, shared=shared, kind=kind if is_text(kind) else "text/plain")
-        return {"saved": file.storage_key, **_entry(file)}
+        saved = await self._write(ctx, path, text, shared=shared, kind=kind if is_text(kind) else "text/plain")
+        return {"saved": saved.file.storage_key, **_entry(saved.file), **saved.note()}
 
     async def _write(
         self, ctx: ToolContext, path: str, text: str, *, shared: bool, kind: str, instead_of: str | None = None
-    ) -> File:
-        async with self._sessionmaker() as db:
+    ) -> Saved:
+        async with self._replacing(ctx) as (db, aside):
             bot = await self._bot(db, ctx)
             storage = await self._storage(db, ctx.org_id)
-            file = await _call(
-                file_service.save(
+            saved = await _call(
+                file_undo.save(
                     db,
                     storage,
                     org_id=ctx.org_id,
@@ -138,20 +148,92 @@ class FileTools:
                     content_type=kind,
                     settings=self._settings,
                     run_id=ctx.run_id,
+                    aside=aside,
                     instead_of=instead_of,
                 )
             )
             await db.commit()
-            return file
+            return saved
 
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult:
-        async with self._sessionmaker() as db:
+        noted: ToolResult = {"shared": True} if shared else {}
+        async with self._replacing(ctx) as (db, aside):
             bot = await self._bot(db, ctx)
+            if (done := await file_undo.kept_by(db, aside)) is not None:  # before the worker stopped
+                return {"deleted": done.path, "before": str(done.id), **noted}
             file = await self._find(db, ctx.org_id, bot, path, shared)
             storage = None if file.storage == DATABASE else await self._storage(db, ctx.org_id)
-            await _call(file_service.delete(db, storage, file, self._settings))
+            before = await _call(file_undo.delete(db, storage, file, self._settings, aside))
             await db.commit()
-        return {"deleted": file.path}
+        return {"deleted": file.path, **({"before": before, **noted} if before is not None else {})}
+
+    async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
+        async with self._replacing(ctx) as (db, aside):
+            bot = await self._bot(db, ctx)
+            storage = await self._storage(db, ctx.org_id)
+            work = file_undo.undo(
+                db,
+                storage,
+                bot=bot,
+                shared=shared,
+                path=path,
+                result=result,
+                settings=self._settings,
+                run_id=ctx.run_id,
+                tool_call_id=ctx.tool_call_id,
+                aside=aside,
+            )
+            try:
+                undone, detail = await _call(work)
+            except StorageError as error:
+                raise ToolFailed(str(error)) from None
+            await db.commit()
+        return UndoResult(undone, detail)
+
+    @asynccontextmanager
+    async def _replacing(self, ctx: ToolContext) -> AsyncIterator[tuple[AsyncSession, Aside]]:
+        """A session, and what the call puts aside in it. However it ends, a time-out or a stop included, no
+        copy is left behind that nobody knows of, and the last copy of a file is never thrown away."""
+        aside = Aside(ctx.idempotency_key)
+        try:
+            async with self._sessionmaker() as db:
+                yield db, aside
+        except BaseException:
+            if aside.copy is not None:
+                await asyncio.shield(self._settle(aside))
+            raise
+
+    async def _settle(self, aside: Aside) -> None:
+        try:
+            async with asyncio.timeout(SETTLE_SECONDS), self._sessionmaker() as db:
+                await file_history.settle(db, aside)
+                await db.commit()
+        except Exception:
+            key = aside.copy["storage_key"] if aside.copy else None
+            logger.exception("The copy %s is still in the storage, and not in the list", key)
+
+    async def drop_old_versions(self, now: datetime) -> int:
+        """Once a day: what bots replaced over 30 days ago goes, each organization's on its own. How many."""
+        async with self._sessionmaker() as db:
+            due = await file_history.orgs_with_old(db, now)
+        dropped = 0
+        for org_id in due:
+            try:
+                dropped += await self._drop_old_of(org_id, now)
+            except Exception:
+                logger.exception("Organization %s: old versions of files weren't removed; the others carry on.", org_id)
+        return dropped
+
+    async def _drop_old_of(self, org_id: uuid.UUID, now: datetime) -> int:
+        dropped = 0
+        while True:  # short transactions
+            async with self._sessionmaker() as db:
+                storage = await self._storage(db, org_id)
+                some = await file_history.drop_old(db, storage, org_id, now, self._settings)
+                await db.commit()
+            dropped += some
+            if not some:
+                return dropped
 
     async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
         async with self._sessionmaker() as db:

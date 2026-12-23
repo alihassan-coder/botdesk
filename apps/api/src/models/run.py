@@ -129,7 +129,16 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     """
 
     __tablename__ = "tool_executions"
-    __table_args__ = (UniqueConstraint("run_id", "tool_call_id", name="uq_tool_executions_run_id_tool_call_id"),)
+    __table_args__ = (
+        UniqueConstraint("run_id", "tool_call_id", name="uq_tool_executions_run_id_tool_call_id"),
+        # Which undone calls does this line of the chat stand for? (`run_service.chat_lines`)
+        Index(
+            "ix_tool_executions_undo_message_id",
+            "undo_message_id",
+            postgresql_where=text("undo_message_id IS NOT NULL"),
+            sqlite_where=text("undo_message_id IS NOT NULL"),
+        ),
+    )
 
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
@@ -157,6 +166,15 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     # A helper's lookup (ADR 0047): the `web.helpers` call that sent the helper out. Empty: the bot's own call.
     # Not a foreign key: both rows go with their run, and one would search the table for each row deleted.
     helper_of: Mapped[uuid.UUID | None]
+    # A person pressed Undo (ADR 0051): "started" while it's being undone; "undone"; "kept": it changed since,
+    # so it was left alone, for good; "failed": the app couldn't be reached, so they may try again. With one
+    # plain sentence, who, when, and the line in the chat that says so. Empty: nobody tried. (No foreign keys,
+    # as above: deleting a chat's messages would search this table for each.)
+    undo_state: Mapped[str | None] = mapped_column(String(10))
+    undo_detail: Mapped[str | None] = mapped_column(Text)
+    undo_by: Mapped[uuid.UUID | None]
+    undo_at: Mapped[datetime | None]
+    undo_message_id: Mapped[uuid.UUID | None]
 
 
 def really_succeeded(status: str, result: Mapping[str, Any] | None) -> bool:

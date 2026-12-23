@@ -173,6 +173,19 @@ test.describe("a Claude Code turn", () => {
     expect((record.lines().find((l) => l.botTools)?.botTools as { name: string }[]).map((tool) => tool.name)).toEqual(["gmail__send_email", "calendar__list_events", "botdesk_wait"]);
   });
 
+  test("looking up one of its own tools is no step: only what it does with it counts", async () => {
+    const io = fakeIO();
+    await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.357", env: fakeEnv(claude, { FAKE_SCENARIO: "tool-search" }) }, io.io);
+    // BotDesk's server takes an unknown step for something read on the computer, and then asks before every web address (ADR 0042).
+    expect(io.steps().map(({ kind, status }) => [kind, status])).toEqual([["fetch", "running"], ["fetch", "succeeded"]]);
+  });
+
+  test("its tools that only work while its own window is open are off", async () => {
+    await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.357", env: fakeEnv(claude, { FAKE_RECORD: record.file }) }, fakeIO().io);
+    const { args } = record.lines()[0] as { args: string[] };
+    expect(args.slice(args.indexOf("--disallowedTools")).slice(0, 2)).toEqual(["--disallowedTools", "AskUserQuestion,ScheduleWakeup,CronCreate"]);
+  });
+
   test("its to-do list is the bot's plan, whole each time; a sub-agent's list isn't", async () => {
     const io = fakeIO();
     await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "todos", FAKE_RECORD: record.file }) }, io.io);
@@ -244,7 +257,7 @@ test.describe("a Claude Code turn", () => {
     test("one that goes on working after a first answer isn't cut off", async () => {
       const env = fakeEnv(claude, { FAKE_SCENARIO: "works-on" });
       const result = await hurried.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
-      expect(result).toMatchObject({ status: "succeeded", reply: "All of it is done." });
+      expect(result).toMatchObject({ status: "succeeded", reply: "All of it is done.", usage: { inputTokens: 24, outputTokens: 10 } }); // both answers' usage
     });
 
     test("stopped, and its end never heard of: the turn is over all the same", async () => {

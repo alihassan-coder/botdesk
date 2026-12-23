@@ -1,6 +1,6 @@
 # ADR 0051: A person can undo what a bot did
 
-Status: accepted, 2026-12-23. The server side is built; settings, bots and routines (below) aren't yet. Builds on [ADR 0041](0041-bots-prove-their-work-and-earn-trust.md) (receipts, earned trust) and [ADR 0004](0004-agent-runtime-and-safety.md) (tool records).
+Status: accepted, 2026-12-23. Built, on the server and in the web app; settings, bots and routines (below) aren't yet. Builds on [ADR 0041](0041-bots-prove-their-work-and-earn-trust.md) (receipts, earned trust) and [ADR 0004](0004-agent-runtime-and-safety.md) (tool records).
 
 ## Context
 

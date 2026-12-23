@@ -12,7 +12,7 @@ Status: accepted, 2026-12-23. Builds on [ADR 0004](0004-agent-runtime-and-safety
 
 The bot gives 2 to 4 **helpers** each a short name for people to see and a task that stands on its own. It gets back what each one found, and writes the answer. In the Web plugin, so every bot has it already and switching Web off takes it away. The bot decides when to use it from the tool's description, which says what it costs and when not to; at least two parts is the rule that keeps it off small questions. `/research` always uses it.
 
-A helper is the bot itself at work: its requester, key, budget and security level, without its instructions, memories or chat. It can only read. It gets the bot's tools of risk `read` (web, files, connected apps), never Team, Browser, Computer or Platform, nor `web.helpers`. Each call is decided by the policy as the bot's own would be; one that would ask a person is refused, because a helper can't ask.
+A helper is the bot itself at work: its requester, key, budget and security level, without its instructions, memories or chat. It can only read. It gets the bot's tools of risk `read` (web, files, connected apps), never Team, Browser, Computer or Platform, nor `web.helpers`. Each call is decided by the policy as the bot's own would be; one that would ask a person is refused, because a helper can't ask. A bot whose answer was sent back by a check (ADR 0041) corrects its words and sends out nobody.
 
 ### 2. LangGraph does the fan-out; the helper's loop is ours
 

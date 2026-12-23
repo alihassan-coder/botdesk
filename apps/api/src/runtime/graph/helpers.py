@@ -35,7 +35,7 @@ from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import ModelCallFailed, RunError
 from src.runtime.graph.model_call import ModelCall, _check_budget, ask_model
 from src.runtime.graph.state import RunState
-from src.runtime.graph.tool_calls import _execute_deps
+from src.runtime.graph.tool_calls import _execute_deps, refuse_while_correcting
 from src.runtime.graph.tool_offer import _matching_names
 from src.runtime.helper_card import HELPERS_UPDATED, LiveHelper
 from src.runtime.helpers import (
@@ -76,6 +76,8 @@ async def start_helpers(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     """Work out each helper's job. Nothing is read here. Too many, or too late: the bot is told why."""
     deps = runtime.context
     call = state["call"]
+    if refused := await refuse_while_correcting(state, deps):
+        return {"call": refused, "helper_jobs": []}
     execution_id = uuid.UUID(call["executionId"])
     used = state.get("helpers_used", 0)
     async with deps.sessionmaker() as db:

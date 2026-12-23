@@ -5,7 +5,7 @@
 import { agentResult, type AgentAdapter, type AgentEnv } from "./agents/adapter";
 import { AGENT_IDS, type AgentId, type DetectedAgent } from "./types";
 
-/** Longer than any adapter's own limits added up (10 s + 15 s + 30 s), so this is only a backstop. */
+/** Longer than any adapter's own limits added up (10 s + 15 s + 30 s + 5 s), so this is only a backstop. */
 export const DETECT_ALL_LIMIT_MS = 75_000;
 
 export async function detectAgents(adapters: Map<AgentId, AgentAdapter>, env: AgentEnv, limitMs = DETECT_ALL_LIMIT_MS): Promise<DetectedAgent[]> {

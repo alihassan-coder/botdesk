@@ -1,6 +1,6 @@
 // A stand-in for an Agent Client Protocol agent (`opencode acp`, `agy acp`, `copilot --acp --stdio`):
 // newline JSON-RPC 2.0 shaped like OpenCode 2.0.18's answers. Driven by FAKE_ACP_AUTH (required),
-// FAKE_ACP_MODELS (config | legacy), FAKE_ACP_LOAD (no), FAKE_ACP_MCP (no: it takes no HTTP MCP servers),
+// FAKE_ACP_MODELS (config | legacy | late: a provider's models come after the session), FAKE_ACP_LOAD (no), FAKE_ACP_MCP (no: it takes no HTTP MCP servers),
 // FAKE_ACP_VERSION, FAKE_ACP_ASKS (1: it asks before every MCP tool), FAKE_SCENARIO (text | permission |
 // tools | lookalike | fail | hang | hang-permission), FAKE_TOOL_CALLS (see mcp-client.js) and FAKE_RECORD.
 "use strict";
@@ -140,7 +140,17 @@ function handle(message) {
       if (env.FAKE_ACP_AUTH === "required") return send({ id, error: { code: -32000, message: "Authentication required" } });
       update("ses_new", { sessionUpdate: "available_commands_update", availableCommands: [] });
       if (env.FAKE_ACP_MODELS === "legacy") return reply({ sessionId: "ses_new", models: { availableModels: [{ modelId: "gpt-x", name: "GPT X" }], currentModelId: "gpt-x" } });
-      return reply({ sessionId: "ses_new", configOptions });
+      reply({ sessionId: "ses_new", configOptions });
+      if (env.FAKE_ACP_MODELS === "late") {
+        const [model, mode] = configOptions;
+        const changed = (options) => ({ sessionUpdate: "config_option_update", configOptions: [{ ...model, options }, mode] });
+        setTimeout(() => {
+          update("ses_other", changed([]));
+          update("ses_new", { sessionUpdate: "config_option_update", configOptions: [mode] }); // says nothing about models
+          update("ses_new", changed([...model.options, { value: "mine/large", name: "mine/Large" }]));
+        }, 100);
+      }
+      return;
     case "session/load":
       mcpServers = params.mcpServers;
       if (params.sessionId === "gone") return send({ id, error: { code: -32002, message: "Session not found" } });

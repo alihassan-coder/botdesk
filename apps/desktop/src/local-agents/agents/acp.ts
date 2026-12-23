@@ -48,6 +48,10 @@ export interface AcpAgentSpec {
   toolHoldMs?: number;
   /** Extra environment that hands the agent the bot's tools; null when this version takes them through ACP like the others. */
   toolsEnv?: (version: string | null, server: { url: string; timeoutMs: number }) => Record<string, string> | null;
+  /** Its providers may list their models after a session starts, and it says so then (`config_option_update`). */
+  modelsComeLate?: boolean;
+  /** What to tell the person about this version when it works but could do better; null when there's nothing. */
+  advice?: (version: string | null) => string | null;
   /** It asks before every MCP tool, so the app answers for the bot's own: BotDesk's server decides those. */
   asksForBotTools?: boolean;
 }
@@ -73,18 +77,29 @@ export function createAcpAdapter(spec: AcpAgentSpec, { timeouts = DETECT_TIMEOUT
     if ("error" in version) return agentResult(base, { status: "error", detail: version.error });
     const found = { version: version.version };
     return withTempFolder(env.tmpDir, async (cwd) => {
-      const program = start(env, exe, cwd);
+      /** Each session's newest model list since it started. */
+      const changed = new Map<string, AgentModel[]>();
+      const program = start(env, exe, cwd, {
+        onNotification: (method, params) => {
+          if (method !== "session/update" || !isRecord(params) || !isRecord(params.update) || params.update.sessionUpdate !== "config_option_update") return;
+          const id = asString(params.sessionId);
+          const { models, select } = readSessionModels(params.update);
+          if (id && select) changed.set(id, models);
+        },
+      });
       try {
-        const models = await withTimeout(
+        const session = await withTimeout(
           (async () => {
             await initialize(program.peer, env.appVersion);
-            const session = await program.peer.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: REQUEST_MS });
-            return readSessionModels(session).models;
+            return program.peer.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: REQUEST_MS });
           })(),
           timeouts.probeMs,
           `${spec.name} didn't start a session in time.`,
         );
-        return agentResult(base, { ...found, status: "ready", detail: `Ready, with ${models.length} ${models.length === 1 ? "model" : "models"}`, models });
+        if (spec.modelsComeLate) await new Promise((resolve) => setTimeout(resolve, timeouts.modelsMs));
+        const id = isRecord(session) ? asString(session.sessionId) : undefined;
+        const models = (id ? changed.get(id) : undefined) ?? readSessionModels(session).models;
+        return agentResult(base, { ...found, status: "ready", detail: spec.advice?.(version.version) ?? undefined, models });
       } catch (error) {
         if (error instanceof RpcError && error.code === AUTH_REQUIRED) {
           return agentResult(base, { ...found, status: "signed_out", detail: `Not signed in. Run \`${spec.signInCommand}\` in a terminal.` });

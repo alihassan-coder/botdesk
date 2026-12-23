@@ -21,17 +21,23 @@ export function useUploadFiles(folder: FileFolder): FileUploads {
     if (busy.current) return void toast("Still uploading. Add more once it's done.");
     busy.current = true;
     let uploaded = 0;
+    let madeSmaller = 0;
     for (const [i, file] of files.entries()) {
       setProgress({ at: i + 1, of: files.length });
       const result = await actions.uploadFile(folder.botId, file);
-      if (result.ok) uploaded++;
-      else toast.error(`${file.name}: ${result.error}`);
+      if (!result.ok) {
+        toast.error(`${file.name}: ${result.error}`);
+        continue;
+      }
+      uploaded++;
+      if (result.madeSmaller) madeSmaller++;
     }
     busy.current = false;
     setProgress(null);
     if (uploaded === 0) return;
-    if (files.length === 1) toast.success(`Uploaded ${files[0].name}`);
-    else toast.success(uploaded === files.length ? `Uploaded ${uploaded} files` : `Uploaded ${uploaded} of ${files.length} files`);
+    const note = madeSmaller ? { description: madeSmaller === 1 ? "A photo was made smaller to fit." : `${madeSmaller} photos were made smaller to fit.` } : undefined;
+    if (files.length === 1) toast.success(`Uploaded ${files[0].name}`, note);
+    else toast.success(uploaded === files.length ? `Uploaded ${uploaded} files` : `Uploaded ${uploaded} of ${files.length} files`, note);
   }
 
   return { progress, upload };

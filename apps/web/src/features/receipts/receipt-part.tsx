@@ -58,6 +58,7 @@ function Receipt({ part, message }: { part: ReceiptPartData; message: Message })
 }
 
 function Row({ row, message }: { row: ReceiptRow; message: Message }) {
+  const [undidIt, setUndidIt] = useState(false);
   const gone = isAllUndone(row, row.count);
   const { icon: Icon, color, says } = gone ? UNDONE : LOOK[row.state];
   const isLink = !gone && row.link?.startsWith("https://"); // what's undone isn't there any more
@@ -73,11 +74,11 @@ function Row({ row, message }: { row: ReceiptRow; message: Message }) {
           ) : row.title}
         </p>
         {!gone && <p className="text-pretty wrap-anywhere text-muted-foreground">{row.detail}</p>}
-        {row.undone && <UndoneLine undone={row.undone} count={row.count} />}
+        {row.undone && <UndoneLine undone={row.undone} count={row.count} focused={undidIt} />}
         {(row.undo || row.ask) && (
           <div className="mt-1.5 flex flex-wrap gap-2 empty:hidden">
             {row.ask && !gone && <AskToFix ask={row.ask} message={message} />}
-            <UndoButton thing={row} what={row.title} />
+            <UndoButton thing={row} what={row.title} onDone={() => setUndidIt(true)} />
           </div>
         )}
       </div>

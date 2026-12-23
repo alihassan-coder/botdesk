@@ -120,13 +120,14 @@ class Chosen:
     already: str | None = None  # who read the work by doing it; None: we can't tell
 
     def who_has_read_it(self) -> "Chosen":
-        """For work that may hold what a local agent read on its member's computer: that goes to nobody new before
-        the member says yes (ADR 0042), whoever an owner or admin allowed. So nobody new is offered either."""
+        """For work that goes to nobody new, whoever an owner or admin allowed (`who_may_check`). So nobody new is
+        offered either."""
         return Chosen([choice for choice in self.ready if choice.reader == self.already], None, self.already)
 
 
-# (the model that did the work) → who may check it. The run's own organization and requester are in it.
-Checkers = Callable[[str], Awaitable[Chosen]]
+# (the model that did the work, whether it did all of it) → who may check it. The run's own organization and
+# requester are in it.
+Checkers = Callable[[str, bool], Awaitable[Chosen]]
 
 
 def company_of(model_id: str) -> Company | None:
@@ -181,13 +182,16 @@ def _reads_already(worker_model_id: str) -> str | None:
     return reader_of(provider, _made_by(worker_model_id))
 
 
-def choose_checkers(worker_model_id: str, offers: Sequence[Offer], allowed: Collection[str] | None = None) -> Chosen:
-    """`allowed`: the readers an owner or admin said yes to; None: nobody has answered yet.
+def choose_checkers(
+    worker_model_id: str, offers: Sequence[Offer], allowed: Collection[str] | None = None, *, did_it_all: bool = True
+) -> Chosen:
+    """`allowed`: the readers an owner or admin said yes to; None: nobody has answered yet. `did_it_all`: False when
+    another AI did a part of the work, so the worker's company hasn't read all of it.
 
     Another company's models first (one per provider, in `_PROVIDERS_FIRST`'s order), then the same
     company's, another line of models before another version of the same one. Never the worker itself.
     Custom servers aren't asked: BotDesk can't tell how good or how fast what they serve is."""
-    already = _reads_already(worker_model_id)
+    already = _reads_already(worker_model_id) if did_it_all else None
     others: list[CheckerChoice] = []
     same: list[CheckerChoice] = []
     offered: list[CheckerChoice] = []

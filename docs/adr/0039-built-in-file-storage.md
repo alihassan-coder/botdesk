@@ -24,6 +24,6 @@ The public server's disk is wiped, so it runs with `LOCAL_FILES=false`, and ever
 
 ## Consequences
 
-- A file is at most 4 MB because Vercel refuses request bodies over [4.5 MB](https://vercel.com/docs/functions/limitations#request-body-size). The web says so before uploading. Downloads are streamed.
+- A file is at most 4 MB because Vercel refuses request bodies over [4.5 MB](https://vercel.com/docs/functions/limitations#request-body-size). The web says so before uploading, and sends a smaller copy of a photo that's over it (a JPEG, at most 2560 pixels on its longest side). Downloads are streamed.
 - Deleted bytes are reused by Postgres after vacuum; the database doesn't shrink at once.
 - The 300 MB is shared, so about three organizations can fill it. That is the free server's limit; a self-hoster raises it.

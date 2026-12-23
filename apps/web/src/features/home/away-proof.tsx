@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Check, FileText, Undo2, X } from "lucide-react";
 import { useFileUrl } from "@/data/store";
 import type { AwayAction, AwayItem } from "@/data/types";
@@ -51,6 +52,7 @@ export function AwayProof({ item }: { item: AwayItem }) {
 
 /** One thing it did, with its way back while there is one. */
 function Did({ action }: { action: AwayAction }) {
+  const [undidIt, setUndidIt] = useState(false);
   const gone = isAllUndone(action, action.count);
   const Icon = gone ? Undo2 : Check;
   return (
@@ -58,8 +60,8 @@ function Did({ action }: { action: AwayAction }) {
       <Icon className={cn("mt-1 size-3.5 shrink-0", gone ? "text-muted-foreground" : "text-success")} aria-hidden />
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
         <span className={cn("min-w-0 wrap-anywhere", gone && "text-muted-foreground line-through")}>{action.text}</span>
-        <UndoButton thing={action} what={action.text} quiet />
-        {action.undone && <UndoneLine undone={action.undone} count={action.count} className="basis-full text-xs" />}
+        <UndoButton thing={action} what={action.text} quiet onDone={() => setUndidIt(true)} />
+        {action.undone && <UndoneLine undone={action.undone} count={action.count} focused={undidIt} className="basis-full text-xs" />}
       </div>
     </li>
   );

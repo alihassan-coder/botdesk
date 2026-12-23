@@ -41,7 +41,8 @@ export function useAttachments(thread: Thread) {
       ? { ...d, status: "uploaded", saved: result.file, error: undefined }
       : { ...d, status: "failed", error: result.error })));
     const name = fileNameOf(draft.path);
-    setAnnouncement(result.ok ? `${name} attached.` : `${name} didn't upload. ${result.error}`);
+    if (!result.ok) return setAnnouncement(`${name} didn't upload. ${result.error}`);
+    setAnnouncement(result.madeSmaller ? `${name} attached, made smaller to fit.` : `${name} attached.`);
   }
 
   /** Attach files (picked, dropped or pasted), up to the API's 10 per message. */

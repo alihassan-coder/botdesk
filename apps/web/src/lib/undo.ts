@@ -11,7 +11,7 @@ export function afterUndo<T extends Undoable>(thing: T, { results, by, at }: Und
   const left = offered.filter((id) => !mine.some((result) => result.actionId === id));
   return {
     ...thing,
-    undo: left.length > 0 ? { actionIds: left } : null,
+    undo: left.length > 0 ? { ...thing.undo, actionIds: left } : null,
     undone: { count: before + mine.length - kept.length, by, at, detail: whyKept(kept, all) ?? thing.undone?.detail ?? null },
   };
 }
@@ -31,10 +31,13 @@ export function undoToast({ results }: UndoAnswer): { ok: boolean; text: string 
   const undone = count("undone"), kept = count("kept"), failed = count("failed");
   if (results.length === 1) return { ok: undone === 1, text: undone ? "Undone" : results[0].detail ?? (kept ? "It changed since, so it stays." : "That couldn't be reached. Try again.") };
   if (undone === 0 && failed === 0) return { ok: false, text: "Nothing undone: they changed since." };
+  // One reason for all that failed says it better than a count: "The bot changed this again after that. Undo that first."
+  const reasons = new Set(results.flatMap((result) => (result.state === "failed" ? [result.detail] : [])));
+  const reason = reasons.size === 1 ? [...reasons][0] : null;
   const said = [
     undone > 0 ? `Undid ${undone}` : "Nothing undone",
     ...(kept > 0 ? [kept === 1 ? "1 stays: it changed since" : `${kept} stay: they changed since`] : []),
-    ...(failed > 0 ? [`${failed} couldn't be reached`, "Try again"] : []),
+    ...(failed > 0 ? (reason ? [reason.replace(/\.$/, "")] : [`${failed} couldn't be undone`, "Try again"]) : []),
   ];
   return { ok: failed === 0, text: said.length === 1 ? said[0] : `${said.join(". ")}.` };
 }

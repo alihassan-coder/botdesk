@@ -610,7 +610,7 @@ export const awayReport: AwayReport = {
     {
       id: "away_1", outcome: "done", source: "routine", title: "Morning triage", botId: "b_inbox", helperBotIds: [], threadId: "t_inbox", at: ago(25),
       actions: [
-        { text: "Saved inbox-this-week.md", count: 1, looked: false, savedFiles: true, undo: { actionIds: ["act_file_1"] } },
+        { text: "Saved inbox-this-week.md", count: 1, looked: false, savedFiles: true, undo: { actionIds: ["act_file_1"], removes: ["inbox-this-week.md"] } },
         { text: "Archived 41 emails", count: 41, looked: false, savedFiles: false },
         { text: "Drafted 6 emails", count: 6, looked: false, savedFiles: false, undo: { actionIds: ["act_away_draft_1", "act_away_draft_2", "act_away_draft_3", "act_away_draft_4", "act_away_draft_5", "act_away_draft_6"] } },
         { text: "Looked through email", count: 1, looked: true, savedFiles: false },

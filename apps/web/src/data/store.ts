@@ -45,6 +45,7 @@ import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
 import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
+import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
 import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
@@ -96,7 +97,8 @@ export interface ThreadLoad {
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
 /** An upload: the file as saved (its id is what a chat message attaches), or why not. */
-export type UploadResult = { ok: true; file: BotFile } | { ok: false; error: string };
+/** `madeSmaller`: a photo that was too big as it was, so a smaller copy was saved. */
+export type UploadResult = { ok: true; file: BotFile; madeSmaller?: boolean } | { ok: false; error: string };
 
 /**
  * Deciding an approval: `conflict` when someone decided first or it expired (the card now shows
@@ -3091,9 +3093,8 @@ function withFile(items: BotFile[], saved: BotFile): BotFile[] {
   return [...others, saved].sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/** MOCK: the bot's folder (or the shared one) gets the file, at `path`, with the API's size limit. */
-function saveMockFile(botId: string | undefined, file: File, path: string, keepBoth = false): UploadResult {
-  if (file.size > FILE_MAX_MB * 1024 * 1024) return { ok: false, error: `That file is too big: files can be up to ${FILE_MAX_MB} MB.` };
+/** MOCK: the bot's folder (or the shared one) gets the file, at `path`. */
+function saveMockFile(botId: string | undefined, file: File, path: string, keepBoth = false): BotFile {
   const items = state.fileLists[botId ?? ""]?.items ?? [];
   // Like the API: keep both means a free name next to a taken one, never a replacement.
   if (keepBoth && items.some((f) => f.path === path)) path = freePath(path, items.map((f) => f.path));
@@ -3102,11 +3103,8 @@ function saveMockFile(botId: string | undefined, file: File, path: string, keepB
   const at = now();
   const folder = botId ? `botdesk/${state.bots.find((b) => b.id === botId)?.handle ?? "bot"}` : "botdesk/_shared";
   return {
-    ok: true,
-    file: {
-      id: replaced?.id ?? `file_${id()}`, ...(botId ? { botId } : {}), path, folder, contentType: file.type || "application/octet-stream",
-      sizeBytes: file.size, available: true, createdAt: replaced?.createdAt ?? at, updatedAt: at, url: demoFileUrl(file),
-    },
+    id: replaced?.id ?? `file_${id()}`, ...(botId ? { botId } : {}), path, folder, contentType: file.type || "application/octet-stream",
+    sizeBytes: file.size, available: true, createdAt: replaced?.createdAt ?? at, updatedAt: at, url: demoFileUrl(file),
   };
 }
 
@@ -3143,14 +3141,27 @@ function saveMockStorage(input: StorageInput): ActionResult {
   return { ok: true };
 }
 
-/** Why the built-in storage would refuse this file, said before it's sent: a host in front of the API can drop a big upload without a reason. */
-async function tooBigForBuiltIn(file: File): Promise<string> {
-  if (file.size <= 1024 * 1024) return "";
+/** The most bytes a file may have here, when that's known: the demo's limit, or the built-in storage's. */
+async function fileLimit(file: File): Promise<number | undefined> {
+  if (isDemoMode()) return FILE_MAX_MB * 1024 * 1024;
+  if (file.size <= 1024 * 1024) return undefined; // fits anywhere
   if (!state.storage.current) await fileActions.loadStorage();
   const { current } = state.storage;
-  const max = current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
-  if (!max || file.size <= max) return "";
-  return `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one.`;
+  return current?.provider === "database" ? current.builtIn?.fileMaxBytes : undefined;
+}
+
+type Fitting = { ok: true; file: File; madeSmaller: boolean } | { ok: false; error: string };
+
+/**
+ * The file as it can be sent: itself, a smaller copy of a photo that's too big, or why it can't be. Said before
+ * it's sent, because a host in front of the API can drop a big upload without a reason.
+ */
+async function toFit(file: File): Promise<Fitting> {
+  const max = await fileLimit(file);
+  if (!max || file.size <= max) return { ok: true, file, madeSmaller: false };
+  const smaller = await smallerPhoto(file, max);
+  if (smaller) return { ok: true, file: smaller, madeSmaller: true };
+  return { ok: false, error: `That file is ${formatBytes(file.size)}, and files here can be up to ${formatBytes(max)}. Choose a smaller one.` };
 }
 
 const fileActions = {
@@ -3220,25 +3231,29 @@ const fileActions = {
   /**
    * Give a bot a file (no `botId`: the shared folder), at `path` or else its name (the same path again
    * replaces it, unless `keepBoth`: then it gets a free name next to it, as chat attachments must never
-   * change after they're sent). Any member. Answers the saved file, so a chat message can attach it by id.
+   * change after they're sent). Any member. A photo that's too big goes as a smaller copy. Answers the saved
+   * file, so a chat message can attach it by id.
    */
   async uploadFile(
     botId: string | undefined,
-    file: File,
-    path = file.name,
-    { keepBoth = false }: { keepBoth?: boolean } = {},
+    picked: File,
+    pickedPath = picked.name,
+    { keepBoth: keepBothAsked = false }: { keepBoth?: boolean } = {},
   ): Promise<UploadResult> {
     const folder = botId ?? "";
+    const fitting = await toFit(picked);
+    if (!fitting.ok) return fitting;
+    const { file, madeSmaller } = fitting;
+    const path = madeSmaller ? jpegName(pickedPath) : pickedPath;
+    // "plan.png" that became "plan.jpg" must not replace another file that's called so.
+    const keepBoth = keepBothAsked || path !== pickedPath;
+    const done = (saved: BotFile): UploadResult => ({ ok: true, file: saved, ...(madeSmaller ? { madeSmaller } : {}) });
     let saved: BotFile;
     if (isDemoMode()) {
-      const result = saveMockFile(botId, file, path, keepBoth);
-      if (!result.ok) return result;
-      saved = result.file;
+      saved = saveMockFile(botId, file, path, keepBoth);
       // The demo's lists are all there is, so one never opened yet starts here.
       if (!state.fileLists[folder]) setFileList(folder, { status: "ready", items: [] });
     } else {
-      const tooBig = await tooBigForBuiltIn(file);
-      if (tooBig) return { ok: false, error: tooBig };
       const orgId = state.org.id;
       try {
         const uploaded = await fileApi.upload(orgId, file, botId, path, keepBoth);
@@ -3246,11 +3261,11 @@ const fileActions = {
       } catch (error) {
         return failure(error);
       }
-      if (state.org.id !== orgId) return { ok: true, file: saved };
+      if (state.org.id !== orgId) return done(saved);
     }
     updateFileList(folder, (items) => withFile(items, saved));
     supersedeFileLoads(folder);
-    return { ok: true, file: saved };
+    return done(saved);
   },
 
   /** Delete a file from the bot's folder and its storage (one in storage the org no longer uses only leaves the list). */
@@ -3768,7 +3783,12 @@ const undoActions = {
         return failure(error);
       }
     }
+    const { report } = state.away;
+    // A line can stand for more than one undo takes (100): what's left of it comes with a new report.
+    const more = [...(report?.done ?? []), ...(report?.failed ?? [])].some((item) => item.actions.some((action) =>
+      action.undo?.actionIds.some((actionId) => actionIds.includes(actionId)) && action.count > action.undo.actionIds.length + (action.undone?.count ?? 0)));
     set((st) => (st.org.id === orgId ? withUndone(st, answer) : st));
+    if (more) void awayActions.loadAway({ force: true });
     return { ok: true, answer };
   },
 };

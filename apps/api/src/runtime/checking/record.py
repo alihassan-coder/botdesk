@@ -20,7 +20,9 @@ from src.runtime.checking.sources import ToolRecord
 from src.runtime.policy import STAYS_INSIDE
 
 LOCAL_PREFIX = "local."  # a local agent's own step, on its person's computer (ADR 0033)
-ENDED = ("succeeded", "failed", "denied")
+ENDED = ("succeeded", "failed", "denied", "unknown")
+# Nobody knows how these ended: no answer came back yet, or a local agent's turn ended without one.
+LOST = ("started", "unknown")
 # How a call ended, in truth. unknown: it may or may not have happened (its answer was lost on the way).
 Outcome = Literal["done", "failed", "denied", "unknown"]
 LABEL_CHARS = 160
@@ -38,7 +40,7 @@ class Action:
     execution_id: str
     tool: str  # "gmail.send"
     risk: str
-    status: str  # succeeded | failed | denied | started (nobody knows how it ended)
+    status: str  # succeeded | failed | denied | started | unknown
     title: str  # what the tool does: "Send an email"
     label: str  # what this call did: "Email sent to sara@acme.dev"
     asked: str = ""  # what it was to do: "Send an email to sara@acme.dev"
@@ -58,7 +60,7 @@ class Action:
 
     @property
     def outcome(self) -> Outcome:
-        if self.status == "started":
+        if self.status in LOST:
             return "unknown"
         if self.status == "denied":
             return "denied"

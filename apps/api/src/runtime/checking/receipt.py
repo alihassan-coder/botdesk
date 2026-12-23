@@ -199,7 +199,11 @@ def _action_rows(actions: Sequence[Action]) -> Iterable[Row]:
 
 
 def _worked_after(action: Action, later: Sequence[Action]) -> bool:
-    return any(other.tool == action.tool and other.asked == action.asked and other.worked for other in later)
+    """The very same call worked on another try. One that nobody knows the end of stays on the list all the same:
+    it may have happened twice."""
+    if action.outcome == "unknown":
+        return False
+    return any(other.tool == action.tool and other.args == action.args and other.worked for other in later)
 
 
 def _action_row(action: Action) -> Row:
@@ -231,11 +235,12 @@ def _action_row(action: Action) -> Row:
 
 
 def _source_rows(sources: SourceCheck) -> Iterable[Row]:
-    """The links and passages BotDesk found, as one row each. The ones it didn't find are findings."""
-    if seen := sources.seen:
-        title = "1 source" if len(seen) == 1 else f"{len(seen)} sources"
-        detail = "The bot really had it open or in a tool's answer." if len(seen) == 1 else SEEN_ALL
-        yield Row("confirmed", title, detail, link=seen[0].url if len(seen) == 1 else None)
+    """The links the bot opened and the passages BotDesk found, as one row each. The ones it didn't find are
+    findings. A link that only stood in what it read isn't said to be a source: anyone can write one."""
+    if opened := sources.opened:
+        title = "1 source" if len(opened) == 1 else f"{len(opened)} sources"
+        detail = "The bot really opened it." if len(opened) == 1 else "The bot really opened each one."
+        yield Row("confirmed", title, detail, link=opened[0].url if len(opened) == 1 else None)
     there = [claim for claim in sources.claims if claim.found]
     numbers, quotes = (sum(claim.kind == kind for claim in there) for kind in ("number", "quote"))
     if there:
@@ -243,9 +248,6 @@ def _source_rows(sources: SourceCheck) -> Iterable[Row]:
         one = "BotDesk found it on the page behind its link."
         several = "BotDesk found each one on the page behind its link."
         yield Row("confirmed", " and ".join(counts), one if len(there) == 1 else several)
-
-
-SEEN_ALL = "The bot really had each one open or in a tool's answer."
 
 
 def _https(url: str | None) -> str | None:

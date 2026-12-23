@@ -1,21 +1,19 @@
-import { ApprovalsSection } from "./approvals-section";
-import { AppsBand } from "./apps-band";
-import { AwaySection } from "./away-section";
 import type { DesktopRelease } from "@/lib/desktop-release";
+import { AiSection } from "./ai-section";
+import { AwaySection } from "./away-section";
 import { CloseSection } from "./close-section";
-import { DesktopSection } from "./desktop-section";
 import { Hero } from "./hero";
-import { MakerSection } from "./maker-section";
-import { OwnSection } from "./own-section";
 import { QuestionsSection } from "./questions-section";
 import { SiteFooter } from "./site-footer";
 import { SiteHeader } from "./site-header";
 import { TeamSection } from "./team-section";
+import { TrustSection } from "./trust-section";
 
 /**
- * BotDesk's public landing page (/), in the order of docs/design/landing/plan.md:
- * what it is and the team at work, the apps, approvals, the team, make your own, nights, the desktop
- * app, ownership, questions, try it. `release` is the newest desktop release, for the download.
+ * BotDesk's public landing page (/), in the order of docs/design/landing/plan.md. One idea, "a team of
+ * AI bots that shows its work": a job from question to receipt, how a bot earns trust, the team, the
+ * morning after, your own AI, questions, and the page's receipt for itself. `release` is the newest
+ * desktop release, for the download.
  */
 export function LandingPage({ release }: { release: DesktopRelease | null }) {
   return (
@@ -23,13 +21,10 @@ export function LandingPage({ release }: { release: DesktopRelease | null }) {
       <SiteHeader />
       <main>
         <Hero />
-        <AppsBand />
-        <ApprovalsSection />
+        <TrustSection />
         <TeamSection />
-        <MakerSection />
         <AwaySection />
-        <DesktopSection release={release} />
-        <OwnSection />
+        <AiSection release={release} />
         <QuestionsSection />
         <CloseSection />
       </main>

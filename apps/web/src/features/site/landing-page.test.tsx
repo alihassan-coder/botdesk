@@ -91,7 +91,7 @@ describe("TeamDesk", () => {
 describe("AiPicker", () => {
   it("says what to do, what it costs and when it works for the AI you have", async () => {
     const { user } = renderUI(<AiPicker release={DESKTOP_RELEASE} />);
-    expect(screen.getByText("While that computer is on and the BotDesk app is open.")).toBeInTheDocument();
+    expect(screen.getByText(/^While that computer is on and the BotDesk app is open\. If it isn't, or your plan runs out, the work waits/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Every system, and how to install it" })).toHaveAttribute("href", "/downloads");
 
     await user.click(screen.getByRole("tab", { name: "An API key" }));

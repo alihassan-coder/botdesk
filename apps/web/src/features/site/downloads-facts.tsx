@@ -13,7 +13,7 @@ const FACTS: { title: string; body: ReactNode }[] = [
   },
   {
     title: "Your bots keep working",
-    body: "Close the window and BotDesk waits in the tray (the menu bar on a Mac), so notifications still arrive. Bots on an API key work on the server, also when this computer is off. Bots on your own Claude Code, Codex or OpenCode need it on.",
+    body: "Close the window and BotDesk waits in the tray (the menu bar on a Mac), so notifications still arrive. Bots on an API key work on the server, also when this computer is off. Bots on your own Claude Code, Codex or OpenCode need it on; their work waits until it is.",
   },
   {
     title: "Free, like the rest of BotDesk",

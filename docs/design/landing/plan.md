@@ -34,7 +34,7 @@ Someone who isn't technical, has heard of AI agents, and doesn't trust them with
 
 Only what the code does today. The words are *receipt*, *looked up*, *confirmed*, *not confirmed*; never *verified*, *guaranteed*, *proof* or *safe*.
 
-- **Not said, because it isn't true:** that you never need to check, that bots are always on (a tool on your own computer needs that computer), that work waits for a plan's limit to reset (not built), that another company's AI checks everything (it needs a key and an owner's yes).
+- **Not said, because it isn't true:** that you never need to check, that bots are always on (a tool on your own computer needs that computer; its work waits), that another company's AI checks everything (it needs a key and an owner's yes).
 - **No** invented numbers of users, customers, quotes or stars. The people, the company and the $80 in the samples are made up, and the page says so twice.
 - **Tools people can bring are named in plain text, without their logos.**
 

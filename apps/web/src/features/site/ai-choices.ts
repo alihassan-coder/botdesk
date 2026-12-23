@@ -3,7 +3,7 @@ import { LOCAL_AGENT_NAMES } from "@/lib/local-agents";
 /*
  * "What do you have?": the ways to give BotDesk's bots an AI, in plain words. Only what's true today:
  * a tool on your computer works through the desktop app, on your own sign-in, while the app is open
- * (ADR 0033); a key works on the server, so also with your computer off.
+ * (ADR 0033), and what can't go on waits (ADR 0040); a key works on the server, so also with your computer off.
  */
 
 export interface AiChoice {
@@ -17,7 +17,7 @@ export interface AiChoice {
   next: "desktop" | "sign-up" | "demo";
 }
 
-const ON_YOUR_COMPUTER = "While that computer is on and the BotDesk app is open.";
+const ON_YOUR_COMPUTER = "While that computer is on and the BotDesk app is open. If it isn't, or your plan runs out, the work waits and carries on later.";
 
 const tool = (id: "claude-code" | "codex" | "opencode", cost: string): AiChoice => ({
   id,

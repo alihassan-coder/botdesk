@@ -19,7 +19,7 @@ const QUESTIONS = [
   },
   {
     q: "Does it work when my computer is off?",
-    a: "With an API key, yes. With Claude Code, Codex or OpenCode on your computer, no: they can only work while it's on and the BotDesk app is open.",
+    a: "With an API key, yes. With Claude Code, Codex or OpenCode on your computer, no: the work waits, and carries on when the computer is on and the BotDesk app is open.",
   },
   {
     q: "Where does my work live?",

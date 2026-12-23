@@ -3,6 +3,8 @@ complete and in order. The HTTP path is in test_slash_commands.py; these check t
 
 import pytest
 
+from src.plugins.registry import build_registry
+from src.plugins.web import WEB_HELPERS
 from src.services import slash_command_service
 from src.services.slash_command_service import SLASH_COMMAND_PART
 
@@ -44,6 +46,12 @@ def test_research_asks_for_several_sources_and_links() -> None:
     assert "several independent sources" in text and "sources you used" in text
     assert "couldn't confirm" in text  # honest about gaps
     assert "no tool that can search" in text  # no web tools: says so instead of pretending
+
+
+def test_research_always_sends_out_helpers_by_the_name_the_bot_knows_the_tool_by() -> None:
+    helpers = build_registry([]).get(WEB_HELPERS)
+    assert helpers is not None
+    assert f"{helpers.model_name}, always use it" in reads("research", "best CRM for a small team")
 
 
 def test_research_without_a_question_asks_for_one() -> None:

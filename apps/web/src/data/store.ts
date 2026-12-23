@@ -47,13 +47,14 @@ import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId
 import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
+import * as helpersDemo from "./mock/helpers-demo";
 import * as mock from "./mock/fixtures";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
-  FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
+  FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -4657,6 +4658,7 @@ function fakeBotReply(threadId: string, reply: BotReply, userText: string) {
   if (bot.id === chiefDemo.chiefId && chiefDemo.trigger.test(userText)) return playChiefDemo(threadId, reply);
   const full = mockReplyText(threadId, bot.id, userText);
   if (localDemoTurn(bot)) return playLocalTurnDemo(threadId, reply, bot, full, waitingDemo.demoWaitFor(userText));
+  if (helpersDemo.trigger.test(userText)) return playHelpersDemo(threadId, reply, bot);
   streamMockReply(threadId, bot, full, () => finishMockReply(threadId, reply, full));
 }
 
@@ -4669,34 +4671,39 @@ const setBotStatus = (botId: string, status: Bot["status"], statusText: string) 
  */
 function streamMockReply(threadId: string, bot: Bot, text: string, done: (messageId: string) => void, isStopped = () => false, cards: MessagePart[] = []) {
   setBotStatus(bot.id, "working", "Thinking…");
-  const words = text.split(" ");
-  let i = 0;
   const reasoning = `Reading the request, checking ${bot.name}'s tools and memory, planning steps.`;
 
   later(() => {
     if (isStopped()) return setBotStatus(bot.id, "idle", "Stopped");
     const msgId = pushBotMessage(threadId, bot.id, [{ type: "reasoning", text: reasoning, durationSec: 2 }, ...cards, { type: "text", text: "" }], "streaming");
-    every((stop) => {
-      const stopped = isStopped();
-      i += 2;
-      const finished = stopped || i >= words.length;
-      const shown = words.slice(0, stopped ? i - 2 : i).join(" ");
-      set((st) => ({
-        ...st,
-        messages: st.messages.map((m) =>
-          m.id === msgId
-            ? { ...m, status: finished ? "complete" : "streaming", parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: shown } : p)) }
-            : m,
-        ),
-      }));
-      if (!finished) return;
-      stop();
-      // The reply started empty, so the chat list shows its words only now.
-      if (shown) set((st) => ({ ...st, threads: st.threads.map((t) => (t.id === threadId ? { ...t, lastMessagePreview: shown } : t)) }));
-      setBotStatus(bot.id, "idle", stopped ? "Stopped" : "Just replied");
-      if (!stopped) done(msgId);
-    }, 60);
+    writeMockWords(threadId, bot, msgId, text, done, isStopped);
   }, 600);
+}
+
+/** MOCK ONLY: `text` arrives in the reply `msgId`, two words at a time. */
+function writeMockWords(threadId: string, bot: Bot, msgId: string, text: string, done: (messageId: string) => void, isStopped: () => boolean) {
+  const words = text.split(" ");
+  let i = 0;
+  every((stop) => {
+    const stopped = isStopped();
+    i += 2;
+    const finished = stopped || i >= words.length;
+    const shown = words.slice(0, stopped ? i - 2 : i).join(" ");
+    set((st) => ({
+      ...st,
+      messages: st.messages.map((m) =>
+        m.id === msgId
+          ? { ...m, status: finished ? "complete" : "streaming", parts: m.parts.map((p) => (p.type === "text" ? { ...p, text: shown } : p)) }
+          : m,
+      ),
+    }));
+    if (!finished) return;
+    stop();
+    // The reply started empty, so the chat list shows its words only now.
+    if (shown) set((st) => ({ ...st, threads: st.threads.map((t) => (t.id === threadId ? { ...t, lastMessagePreview: shown } : t)) }));
+    setBotStatus(bot.id, "idle", stopped ? "Stopped" : "Just replied");
+    if (!stopped) done(msgId);
+  }, 60);
 }
 
 /* ---------- MOCK ONLY: the Chief demo (handoffs, ADR 0014) ----------
@@ -4766,6 +4773,39 @@ function playChiefDemo(threadId: string, reply: BotReply) {
       finishMockReply(threadId, reply, chiefDemo.finalAnswer);
     }, isStopped);
   }
+}
+
+/* ---------- MOCK ONLY: the helpers demo (ADR 0047) ----------
+ * Asked to compare things, a bot sends out four helpers. They read at the same time in one line of its
+ * reply, come back one by one, and the bot writes its answer under them.
+ */
+
+function playHelpersDemo(threadId: string, reply: BotReply, bot: Bot) {
+  const runId = `mock-run-${id()}`;
+  const isStopped = () => !mockDemoRuns.has(runId);
+  mockDemoRuns.set(runId, { threadId, reply, taskIds: [] });
+  setBotStatus(bot.id, "working", "Reading with 4 helpers");
+  const [first, ...changes] = helpersDemo.steps;
+  const partId = `mock-helpers-${id()}`;
+  const msgId = pushBotMessage(threadId, bot.id, [{ type: "helpers", id: partId, helpers: first }, { type: "text", text: "" }], "streaming");
+  setMockRun({ id: runId, threadId, botId: bot.id, messageId: msgId, status: "running" }, runId);
+  const change = (next: (helper: Helper) => Helper | undefined) =>
+    set((st) => ({
+      ...st,
+      messages: st.messages.map((m) => (m.id === msgId ? { ...m, parts: m.parts.map((p) => (p.type === "helpers" ? { ...p, helpers: p.helpers.map((h) => next(h) ?? h) } : p)) } : m)),
+    }));
+
+  every((stop) => {
+    const changed = isStopped() ? undefined : changes.shift();
+    if (changed) return change((helper) => changed.find((h) => h.n === helper.n));
+    stop();
+    if (isStopped()) change((helper) => (helper.status === "working" ? { ...helper, status: "failed", now: undefined, error: "Stopped before it finished." } : undefined));
+    writeMockWords(threadId, bot, msgId, helpersDemo.answer, () => {
+      mockDemoRuns.delete(runId);
+      setMockRun(null, runId);
+      finishMockReply(threadId, reply, helpersDemo.answer);
+    }, isStopped);
+  }, 900);
 }
 
 /* ---------- MOCK ONLY: a turn on Ali's PC (local agents, ADR 0033) ----------

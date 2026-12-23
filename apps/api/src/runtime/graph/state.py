@@ -1,7 +1,9 @@
 """What a run keeps between its steps (saved by the checkpointer after every node). Fields added
 later are read with `.get`, so a run paused before they existed still resumes."""
 
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
+
+from src.runtime.helpers import Finding, HelperJob, merge_findings
 
 
 class CallState(TypedDict, total=False):
@@ -107,5 +109,10 @@ class RunState(TypedDict, total=False):
     # `receipt` part, if there's anything to say.
     check: dict[str, Any]
     receipt: dict[str, Any] | None
+    # Helpers (ADR 0047; missing in older checkpoints: none): how many the run has sent out, the ones being sent
+    # out now, and what each brought back so far. The only field several nodes write in one step, so it merges.
+    helpers_used: int
+    helper_jobs: list[HelperJob]
+    findings: Annotated[dict[str, Finding], merge_findings]
     # Someone pressed Stop after the answer was written: it's saved, but starts no other bot.
     stopped: bool

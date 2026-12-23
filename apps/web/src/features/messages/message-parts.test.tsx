@@ -20,6 +20,7 @@ const everyPart: Message = {
     { type: "routine-created", routineId: "r_1", name: "Overnight outbound" },
     { type: "file", fileId: "f_report", path: "chat/report.csv", contentType: "text/csv", sizeBytes: 18_204 },
     { type: "handoff", taskId: "task_1", fromBotId: "b_chief", toBotId: "b_sales", task: "Draft openers", status: "working" },
+    { type: "helpers", id: "h1", helpers: [{ n: 0, lookingFor: "Xero: price", status: "done", pages: [{ title: "Pricing", url: "https://xero.example" }] }, { n: 1, lookingFor: "Sage: price", status: "done", pages: [] }] },
     { type: "tool-call", toolExecutionId: "x1", tool: "demo.send_email", status: "succeeded" },
     { type: "tool-call", toolExecutionId: "x2", tool: "demo.read_inbox", status: "failed", error: "The inbox didn't answer." },
     { type: "tool-call", toolExecutionId: "x3", tool: "gmail.send", status: "unknown", error: "Gmail didn't answer in time." },
@@ -37,6 +38,7 @@ describe("MessageParts", () => {
     expect(screen.getByText("Tried to send an email. It may have been done")).toBeInTheDocument();
     expect(screen.getByText("Gmail didn't answer in time.")).toBeInTheDocument();
 
+    expect(screen.getByRole("button", { name: "Read 1 page with 2 helpers" })).toBeInTheDocument(); // helpers
     expect(screen.getAllByText("@sales")).toHaveLength(2); // the text's highlighted mention, and the handoff card's handle
     expect(screen.getByText("Thought for 3s")).toBeInTheDocument(); // reasoning
     expect(screen.getByText("Tonight's run")).toBeInTheDocument(); // work log

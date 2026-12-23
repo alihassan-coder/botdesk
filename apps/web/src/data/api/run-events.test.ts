@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Message, Thread } from "../types";
+import type { Helper, Message, Thread } from "../types";
 import { toApproval, toMessage } from "./map";
 import { applyRunEvent, continueStoppedRun, retryReply, upsertApproval, withActiveRuns, withUnansweredRuns, withWaitingApprovals, type ChatSlice } from "./run-events";
 import type { ApiApproval, ApiLocalTurn, ApiMessage, ApiRun, ApiRunEvent, ApiTask } from "./types";
@@ -161,6 +161,23 @@ describe("a chat's live updates", () => {
     ]);
     // Before any words: the plan holds the stand-in reply.
     expect(play(started, plan(false)).messages[0]).toMatchObject({ id: "typing-r1", parts: [{ type: "work-log" }, { type: "text", text: "" }] });
+  });
+
+  it("helpers show in one line of the reply, each as it is now, and Stop ends the ones still at work", () => {
+    const helper = (n: number, status: Helper["status"] = "working", pages: Helper["pages"] = []): Helper => ({ n, lookingFor: `Tool ${n}`, status, pages });
+    const page = { title: "Pricing", url: "https://tool0.example/pricing" };
+    const update = (...helpers: Helper[]) => event({ kind: "helpers_updated", data: { messageId: "m1", botId: "b1", id: "h1", helpers } });
+    const sent = update(helper(0), helper(1));
+    const chat = play(started, sent, update(helper(0, "done", [page])));
+    expect(chat.messages[0].parts).toEqual([
+      { type: "helpers", id: "h1", helpers: [helper(0, "done", [page]), helper(1)] },
+      { type: "text", text: "" },
+    ]);
+    // Seen again when the chat is opened in the middle: nothing doubles.
+    expect(play(started, sent, sent).messages[0].parts).toHaveLength(2);
+
+    const stopped = applyRunEvent(chat, event({ kind: "run_finished", data: { status: "cancelled" } }));
+    expect(stopped.messages[0].parts[0]).toMatchObject({ helpers: [{ status: "done" }, { status: "failed", error: "Stopped before it finished." }] });
   });
 
   it("your own saved message (no run) is added once, however often it arrives", () => {

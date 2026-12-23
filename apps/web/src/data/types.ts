@@ -254,6 +254,28 @@ export interface HandoffPart {
   errorCode?: "budget" | "timeout" | "stopped";
 }
 
+/** The readers a bot sent out at the same time for a big question, and what each has done (ADR 0047). */
+export interface HelpersPart {
+  type: "helpers";
+  /** The `web.helpers` call. */
+  id: ID;
+  helpers: Helper[];
+}
+
+export interface Helper {
+  /** Its place among them, from 0. */
+  n: number;
+  /** "Xero: price for two users" */
+  lookingFor: string;
+  status: "working" | "done" | "failed";
+  /** The pages it has read, not only found. */
+  pages: { title: string; url: string }[];
+  /** While it works: what it's looking up. */
+  now?: Pick<ToolCallPart, "tool" | "args">;
+  /** Why it has nothing. */
+  error?: string;
+}
+
 export type MessagePart =
   | TextPart
   | ReasoningPart
@@ -266,7 +288,8 @@ export type MessagePart =
   | FilePart
   | HandoffPart
   | SlashCommandPart
-  | ReceiptPart;
+  | ReceiptPart
+  | HelpersPart;
 
 /** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up;
  * "not_done" is an action that failed or wasn't allowed. */

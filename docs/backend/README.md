@@ -143,7 +143,9 @@ apps/api/
         check_step.py        another AI looks at the answer, and its receipt (ADR 0041)
         correcting.py        an answer sent back: the bot corrects its words, and can't act
         handoffs.py          hand_off, save_progress, wait_for_tasks (ADR 0014)
+        helpers.py           start_helpers, helper (one per part, side by side), helpers_done (ADR 0047)
         reply.py, routing.py save_reply and remember; where the run goes after each node
+      helpers.py, helper_card.py   what a helper may use and is told, its limits and its report; what the chat shows of it
       tool_pipeline.py       one door for every tool call: validate → risk → policy → record → execute at most once
       policy.py              security level × risk class → auto / ask / deny, plus taint (pure)
       chat_model.py          ModelResolver: a bot's model_id (or the default model) → a chat model with its key, or the stand-in (which obeys `/tool …`)
@@ -691,6 +693,7 @@ A core plugin, `web` (`plugins/web.py`, `services/web_tools.py`), on for every b
 
 - **`web.read`** (`read`, `open`, untrusted) fetches a public page, PDF or text file and returns `{title, url, date?, text, next_start?, note?}`: the main text as Markdown (trafilatura) with every link whole, then the links the text left out, about 9,000 characters at a time. `services/web_page.py` does the work: GET only, no cookies or sign-in, every hop through `GuardedTransport` (never `ALLOW_PRIVATE_MODEL_URLS`), at most 5 redirects, 3 MB (a longer page is read up to there) or 20 MB for a PDF. A page that needs JavaScript or a sign-in says so, and names `browser.open` only when the bot has a browser.
 - **`web.search`** (`read`, `fixed`, untrusted) returns `{query, answer?, results: [{title, url, summary?, age?}], searched_with, note}`. It asks the organization's Brave Search connection first, then the search built into the provider of the bot's model, of its backup model, then of any other key the organization added (never for a bot on a custom server); the next one answers when one fails. `model_providers/web_search.py` has one entry per provider (Anthropic, OpenAI, OpenRouter through Exa) with its cheapest model that can search, its price per search, and how to ask and read the answer; Gemini and Groq have none (the ADR says why). Each search is a usage row (kind `model`) with its tokens and price, and stops at the bot's budget. With `web` on, `brave-search.search` isn't offered as well.
+- **`web.helpers`** sends out readers for a big question: see [Helpers](#helpers-adr-0047).
 - `GET …/providers` says `searchesWeb` per provider: when no connected one can, bots need Brave Search.
 - Tests: `tests/tools/test_web_read.py`, `tests/tools/test_web_search.py` (`runs.web.transport` is the app's `outbound` network; provider answers are hand-made in `tests/support/web_search_fake.py`). Never tried against a live provider.
 
@@ -738,6 +741,18 @@ A bot with more than 40 tools switched on, or whose apps' tools take more than a
 - **Compaction.** A model call whose tool results add up to more than 100,000 characters sends its older results cut to their first 600 characters with a note saying what was cut (`runtime/compaction.py`); the latest three stay whole, and the run's state keeps everything. They are cut in one go, and then nothing changes until what is sent passes the budget again, so most steps of a long run still find their prompt in the provider's cache. A cut result from outside stays inside its `<untrusted-content>` label (the closing tag is put back), and every tool call keeps its answer, as providers require.
 - **Too big for the model.** When the provider refuses a call for its size (longer than the model reads: LangChain's `ContextOverflowError` or the providers' words; or bigger than it takes at once: 413, like Groq's free tier past its per-minute token limit; `request_too_big` in `runtime/chat_model.py`), `ask_model` sends it once more with `compact(tight=True)`: every tool result but the latest cut to 600 characters, the latest to 4,000, with a note saying so. Only that call is lighter; the state keeps everything. Still too big: the run fails with the size message as before. Waiting wouldn't help, so this happens at once. Each later step that is too big is cut again the same way.
 - Tests: `test_plans_and_compaction.py`, `test_request_too_big.py`.
+
+### Helpers (ADR 0047)
+
+`web.helpers(helpers: [{looking_for, task}])`, 2 to 4 of them, sends out readers that work at the same time and each bring back one finding. It is an ordinary recorded call, but the graph answers it: `prepare_call → start_helpers → helper (a LangGraph Send for each) → helpers_done → finish_call`.
+
+- **A helper** (`runtime/graph/helpers.py`) is a small loop of the bot's own model calls (`ask_model`: budget, usage, refusals) and tool calls (`tool_pipeline`), with a clean context: its task and `helpers.SYSTEM`. `helpers.for_helpers` gives it the bot's `read` tools, without Team, Browser, Computer, Platform and `web.helpers`. A call the policy wouldn't run by itself is refused.
+- **Limits** (`runtime/helpers.py`): `HELPERS_PER_RUN` 8, `HELPER_STEPS` 6 model calls, `HELPER_SECONDS` 180 with the last quarter for its report, `CALLS_AT_ONCE` 3, `FINDING_CHARS` 2,500. Not sent out when the run has under 45 seconds left. They use none of the bot's steps.
+- **Its model** is `model_providers/smaller.smaller_model(bot's model)` when there is one, and the bot's own from the first time that one can't answer.
+- **Its lookups** are `tool_executions` with `helper_of` set to the `web.helpers` call. They count for the receipt's sources, and are left out of the reply's tool lines and the chat's work digest. The answer to the call taints the run.
+- **The chat** gets `helpers_updated` events: `{messageId, botId, id, helpers: [{n, lookingFor, status: working|done|failed, pages: [{title, url}], now?: {tool, args}, error?}]}`, with only the helpers that changed (the first event has all). The saved reply has the part `{"type": "helpers", id, helpers}`.
+- **After a restart** the finished ones keep their findings (LangGraph saved them) and the others start again; a lookup cut off in the middle is closed as failed.
+- Not offered to local agents. Tests: `test_helpers.py` (`tests/support/helping.py` plays the bot, its helpers and the web), `test_helper_rules.py`, `test_helpers_postgres.py` (the restart).
 
 ### Receipts and the checker (ADR 0041)
 

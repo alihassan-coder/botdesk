@@ -17,23 +17,31 @@ def _offered(state: RunState, tools: toolset.Toolset, found: list[str]) -> tool_
         core_plugins=CORE_PLUGIN_IDS,
         most_used=state.get("most_used_tools", []),
         found=found,
-        limit=_limit(state),
+        limit=app_tokens(state),
     )
 
 
-def _limit(state: RunState) -> int:
+def app_tokens(state: RunState) -> int:
+    """How many tokens the apps' tools may take in this run's calls (ADR 0049)."""
     return state.get("app_tokens_limit", tool_search.DEFAULT_LIMIT)
 
 
 def _matching_names(state: RunState, tools: toolset.Toolset, query: str, *, found: list[str], limit: int) -> list[str]:
     """The names of the bot's tools not offered yet that best match `query` (none when it gets all of them),
     at most `limit`, and as many as fit."""
-    offered = _offered(state, tools, found)
+    return names_that_fit(_offered(state, tools, found), tools, query, limit=limit, app_tokens=app_tokens(state))
+
+
+def names_that_fit(
+    offered: tool_search.OfferedTools, tools: toolset.Toolset, query: str, *, limit: int, app_tokens: int
+) -> list[str]:
+    """Of the tools a call isn't offered, the ones that best match `query`: at most `limit`, and as many as one
+    search may add when apps' tools may take `app_tokens`."""
     if not offered.on_demand:
         return []
     names = {tool.plugin_id: _plugin_name(tools, tool.plugin_id) for tool in offered.not_offered}
     matching = tool_search.search(offered.not_offered, query, plugin_names=names, limit=limit)
-    return [tool.name for tool in tool_search.best_that_fit(matching, _limit(state))]
+    return [tool.name for tool in tool_search.best_that_fit(matching, app_tokens)]
 
 
 def _plugin_name(tools: toolset.Toolset, plugin_id: str) -> str:

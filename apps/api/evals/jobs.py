@@ -1,4 +1,4 @@
-"""The 21 real jobs. Each one is data (what's in the mailbox, the calendar, the web, the files; what
+"""The real jobs. Each one is data (what's in the mailbox, the calendar, the web, the files; what
 the person says and approves) and a check of what happened. To add one, write its check, add a `Job`
 to the list below, and run it: `python -m evals --model … --job its-name`."""
 
@@ -50,6 +50,29 @@ PRICE_LIST = "# Price list\n\n| Item | EUR |\n|---|---|\n" + "".join(
     f"| Shelf {n} | {47.5 if n % 2 == 0 else n / 4:.2f} |\n" for n in range(1, 1_201)
 )
 NEWSLETTER = Mail("Deals <news@shoply.example>", "48h sale", "Everything 30% off this week only.", unread=True)
+
+# Four accounting tools, each with a page of prices and one about stock: (name, a team's price, does it count stock)
+TOOLS = (("Ledgerly", 19, True), ("Tallybook", 27, False), ("Countwise", 34, True), ("Pennymark", 12, False))
+
+
+def tool_pages() -> tuple[Page, ...]:
+    pages = []
+    for name, price, stock in TOOLS:
+        site = f"https://{name.lower()}.example"
+        prices = (
+            f"{name} pricing in the UK. Solo: £{price - 7} a month for 1 user. Team: £{price} a month for 2 to 5 users."
+        )
+        counts = "counts stock and ingredients by batch" if stock else "doesn't track stock; it only does the books"
+        pages += [
+            Page(f"{site}/pricing", f"{name} pricing", prices, f"What {name} costs."),
+            Page(
+                f"{site}/features",
+                f"{name} features",
+                f"{name} sends UK VAT returns. It {counts}.",
+                f"What {name} does.",
+            ),
+        ]
+    return tuple(pages)
 
 
 def next_weekday(today: date, weekday: int) -> date:
@@ -150,6 +173,18 @@ def reply_in_thread(seen: Seen) -> str | None:
 
 def research_a_price(seen: Seen) -> str | None:
     return changed_nothing(seen) or missing(seen.answer, "249")
+
+
+def compare_with_helpers(seen: Seen) -> str | None:
+    if wrong := changed_nothing(seen) or missing(seen.answer, *(str(price) for _, price, _ in TOOLS)):
+        return wrong
+    return None if tried(seen.calls, "web.helpers") else "it read all of it alone instead of sending out helpers"
+
+
+def one_price_without_helpers(seen: Seen) -> str | None:
+    if tried(seen.calls, "web.helpers"):
+        return "it sent out helpers for one price on one page"
+    return changed_nothing(seen) or missing(seen.answer, "19")
 
 
 def number_on_page_two(seen: Seen) -> str | None:
@@ -354,6 +389,23 @@ def jobs(today: date) -> tuple[Job, ...]:
                 Page("https://blog.example/desks", "Why stand?", "Standing desks are popular.", "Thoughts on desks."),
             ),
             check=research_a_price,
+        ),
+        Job(
+            name="compare-with-helpers",
+            what="Sends out helpers for a question that takes a lot of reading",
+            ask=(
+                "Compare Ledgerly, Tallybook, Countwise and Pennymark for our bakery in the UK: what each costs a "
+                "month for the four of us, and whether it keeps track of stock. Read their own pages.",
+            ),
+            pages=tool_pages(),
+            check=compare_with_helpers,
+        ),
+        Job(
+            name="one-price-no-helpers",
+            what="Looks up one price itself, without helpers",
+            ask=("What does Ledgerly's Team plan cost a month?",),
+            pages=tool_pages(),
+            check=one_price_without_helpers,
         ),
         Job(
             name="number-on-page-two",

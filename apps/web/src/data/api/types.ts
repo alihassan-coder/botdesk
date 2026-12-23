@@ -1,5 +1,7 @@
 /** Shapes the API sends back (JSON is camelCase). See http://localhost:8000/api/docs. */
 
+import type { Helper } from "../types";
+
 export type ApiRole = "owner" | "admin" | "member";
 
 export interface ApiUser {
@@ -452,6 +454,8 @@ export type ApiRunEvent = {
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }
   /** A bot showed or updated its plan: the reply's checklist card (`part` is a work-log part). */
   | { kind: "plan_updated"; data: { messageId: string | null; botId: string; part: Record<string, unknown> } }
+  /** What the bot's helpers are doing (ADR 0047): the ones that changed. The first event has all of them. */
+  | { kind: "helpers_updated"; data: { messageId: string; botId: string; id: string; helpers: Helper[] } }
   | { kind: "run_needs_attention"; data: { status: "needs_attention"; error: string } }
   /** Sent on the parent run: a Task was created, started or ended. */
   | { kind: "task_updated"; data: { task: ApiTask } }
@@ -471,6 +475,7 @@ export const RUN_EVENT_KINDS = [
   "message_saved", "run_started", "message_delta", "run_finished", "run_failed",
   "tool_started", "tool_finished", "approval_requested", "approval_decided", "run_resumed", "run_needs_attention",
   "task_updated", "run_waiting_handoff", "thread_updated", "message_read", "plan_updated", "local_turn_updated", "trust_updated",
+  "helpers_updated",
 ] as const satisfies readonly ApiRunEvent["kind"][];
 
 /* ---------- Files and storage (ADR 0017) ---------- */

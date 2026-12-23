@@ -113,6 +113,15 @@ async def test_browser_tools_are_left_out_when_the_worker_is_another_process(des
     assert (refused["status"], refused["isError"]) == ("done", True)
 
 
+async def test_helpers_arent_offered_because_the_agent_has_its_own(desk: Desk) -> None:
+    _, turn, _ = await working(desk)
+    names = await _names(desk, turn)
+    refused = await call(desk, turn, "web__helpers", {"helpers": []})
+
+    assert "web__read" in names and "web__helpers" not in names
+    assert (refused["status"], refused["isError"]) == ("done", True)
+
+
 async def _names(desk: Desk, turn_id: str) -> set[str]:
     listed = await desk.client.get(f"{DESKTOP}/turns/{turn_id}/tools", headers=bearer(desk.token))
     return {tool["name"] for tool in listed.json()["tools"]}

@@ -15,6 +15,7 @@ from src.models import ToolExecution
 from src.models.run import really_succeeded
 from src.plugins.registry import RegisteredTool
 from src.plugins.team import is_team_tool
+from src.plugins.web import WEB_HELPERS
 from src.runtime.checking.sources import ToolRecord
 from src.runtime.policy import STAYS_INSIDE
 
@@ -105,14 +106,19 @@ class Action:
 async def actions_of(db: AsyncSession, run_id: uuid.UUID, tool_of: ToolOf) -> list[Action]:
     """The run's tool calls that ended, and those nobody knows the end of, oldest first. (A local agent's own
     step that never said it ended isn't one of those: it only wasn't reported.) Handoffs aren't among them:
-    their card shows them, and the teammate's own reply has its own receipt."""
+    their card shows them, and the teammate's own reply has its own receipt. What its helpers looked up is
+    (ADR 0047), but not what they reported: only a page that was really read is a source."""
     lost = and_(ToolExecution.status == "started", ToolExecution.tool_name.not_like(f"{LOCAL_PREFIX}%"))
     rows = await db.scalars(
         select(ToolExecution)
         .where(ToolExecution.run_id == run_id, or_(ToolExecution.status.in_(ENDED), lost))
         .order_by(ToolExecution.created_at, ToolExecution.id)
     )
-    return [action_of(row, tool_of(row.tool_name)) for row in rows if not is_team_tool(row.tool_name)]
+    return [
+        action_of(row, tool_of(row.tool_name))
+        for row in rows
+        if not is_team_tool(row.tool_name) and row.tool_name != WEB_HELPERS
+    ]
 
 
 def action_of(row: ToolExecution, tool: RegisteredTool | None) -> Action:

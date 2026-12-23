@@ -437,6 +437,28 @@ async def test_a_call_on_its_way_in_an_older_versions_correction_never_runs(offi
     assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
 
 
+async def test_helpers_on_their_way_arent_sent_out_once_the_answer_was_sent_back(office: Office) -> None:
+    """ADR 0047: they would read, and cost money, for an answer whose words are all that may still change."""
+    office.worker.script = [SEND, "It ships on Thursday."]
+    office.checker.answers = [SOLVED]
+    run = await office.run("Tell Sara the plan")
+    config = {"configurable": {"thread_id": str(run.id)}}
+    call = (await office.app.state.runs._graph.aget_state(config)).values["call"]
+    helpers = [{"looking_for": f"Day {n}", "task": "Find out when it ships."} for n in range(2)]
+    async with office.app.state.sessionmaker() as db:
+        as_helpers = {"tool_name": "web.helpers", "risk": "read", "decision": "auto", "args": {"helpers": helpers}}
+        await db.execute(update(ToolExecution).values(status="ready", **as_helpers))
+        await db.execute(update(Run).values(status="running"))
+        await db.commit()
+    on_its_way = {"call": {**call, "tool": "web.helpers", "decision": "auto"}}
+    await _let_it_act_while_correcting(office, run.id, on_its_way, "prepare_call")
+    await office.app.state.runs.take_turn(run.id)
+    (refused,) = await _calls(office, run.id)  # and nothing a helper looked up
+    assert (refused.tool_name, refused.status, refused.error) == ("web.helpers", "denied", TOO_LATE)
+    assert len(office.worker.prompts) == 2  # the call, and the corrected answer: no helper was asked
+    assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
+
+
 async def test_messages_sent_while_it_corrects_wait_for_their_own_run(office: Office) -> None:
     """The correcting call has no tools, so it leaves them to a run that has."""
     office.worker.script = [SAVE, "It ships on Friday.", "It ships on Thursday.", "Told Bob."]

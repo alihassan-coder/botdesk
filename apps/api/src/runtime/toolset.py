@@ -29,7 +29,7 @@ refused when the run resumes.
 """
 
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from botdesk_plugin_sdk import Auth, OAuth2Auth, PluginManifest
@@ -131,8 +131,11 @@ class Toolset:
 
     def without(self, plugin_ids: Collection[str]) -> "Toolset":
         """These tools less those of `plugin_ids` (a local turn can't use some: ADR 0036)."""
-        kept = {name: tool for name, tool in self._tools.items() if tool.plugin_id not in plugin_ids}
-        return replace(self, _tools=kept)
+        return self.only(lambda tool: tool.plugin_id not in plugin_ids)
+
+    def only(self, keep: Callable[[RegisteredTool], bool]) -> "Toolset":
+        """The tools of these that `keep` says yes to (a helper gets only some: ADR 0047)."""
+        return replace(self, _tools={name: tool for name, tool in self._tools.items() if keep(tool)})
 
     @property
     def connection_ids(self) -> dict[str, uuid.UUID]:

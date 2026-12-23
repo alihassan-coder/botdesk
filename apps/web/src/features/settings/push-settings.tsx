@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { actions, usePush, type ActionResult } from "@/data/store";
+import { actions, useAuthStatus, usePush, type ActionResult } from "@/data/store";
 import type { PushDevice, PushKinds, PushSettings } from "@/data/types";
 import { useMounted } from "@/hooks/use-mounted";
 import { deviceKind, isInstalled, pushSupport, type DeviceKind, type PushSupport } from "@/lib/push";
@@ -24,9 +24,11 @@ const isPhone = (device: PushDevice) => /iPhone|iPad|Android/.test(device.name);
 export function PushSettingsSection() {
   const push = usePush();
   const mounted = useMounted(); // what this device can do is only known in the browser
+  const signedIn = useAuthStatus() === "signed-in";
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!signedIn) return; // reloaded: the page is here before the session is (`AuthGate`)
     let left = false;
     void actions.loadPush().then((result) => {
       if (!left) setProblem(result.ok ? null : result.error);
@@ -34,7 +36,7 @@ export function PushSettingsSection() {
     return () => {
       left = true;
     };
-  }, []);
+  }, [signedIn]);
 
   return (
     <SettingsSection title="On your phone" description="When a bot needs your yes, your phone buzzes. Tap it, see exactly what the bot wants to do, and decide.">
@@ -130,7 +132,7 @@ function ThisDevice({ push, kind, support, onAnswered }: { push: PushSettings; k
         />
       </Field>
       {here && (
-        <Button variant="outline" className="pointer-coarse:h-11" disabled={busy !== null} onClick={() => void run("test", actions.tryPush(), "Sent. It arrives in a few seconds.")}>
+        <Button variant="outline" className="max-sm:h-11" disabled={busy !== null} onClick={() => void run("test", actions.tryPush(), "Sent. It arrives in a few seconds.")}>
           {busy === "test" && <Spinner />} Send me one to try
         </Button>
       )}
@@ -185,7 +187,7 @@ function OtherDevices({ devices }: { devices: PushDevice[] }) {
               <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 truncate">{device.name}</span>
               <TimeAgo iso={device.addedAt} className="text-xs text-muted-foreground" />
-              <Button variant="ghost" size="sm" className="ml-auto pointer-coarse:h-11" aria-label={`Switch off on ${device.name}`} onClick={() => void switchOff(device)}>
+              <Button variant="ghost" size="sm" className="ml-auto max-sm:h-11" aria-label={`Switch off on ${device.name}`} onClick={() => void switchOff(device)}>
                 Switch off
               </Button>
             </li>

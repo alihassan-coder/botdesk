@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { actions, useApprovals, useAway } from "@/data/store";
+import { actions, useApprovals, useAuthStatus, useAway, useOrg } from "@/data/store";
 import { awayCounts, awaySize } from "@/lib/away";
 
 /** The away report as it stands: its numbers go down as you decide what needs you. */
@@ -13,9 +13,15 @@ export function useAwayReport() {
   }, [away, approvals]);
 }
 
-/** Loads the report, and again when you come back to the tab or the window, or something new waits for you. */
+/**
+ * Loads the report, and again when you come back to the tab or the window, or something new waits for you.
+ * Home is on the page before you're signed in (`AuthGate`), and stays there when you switch organization.
+ */
 export function useLoadAwayReport() {
+  const signedIn = useAuthStatus() === "signed-in";
+  const orgId = useOrg().id;
   useEffect(() => {
+    if (!signedIn) return;
     const load = () => {
       if (document.visibilityState === "visible") void actions.loadAway();
     };
@@ -26,7 +32,7 @@ export function useLoadAwayReport() {
       document.removeEventListener("visibilitychange", load);
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [signedIn, orgId]);
 
   const unlisted = useUnlistedApprovals();
   useEffect(() => {

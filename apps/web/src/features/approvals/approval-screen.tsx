@@ -25,7 +25,7 @@ export function ApprovalScreen({ approvalId }: { approvalId: string }) {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Approval">
-        <Button asChild variant="ghost" size="sm" className="pointer-coarse:h-11"><Link href="/approvals">All approvals</Link></Button>
+        <Button asChild variant="ghost" size="sm" className="max-sm:h-11"><Link href="/approvals">All approvals</Link></Button>
       </PageHeader>
       <div className="flex-1 overflow-y-auto scroll-pb-6">
         <div className="mx-auto flex max-w-2xl flex-col gap-6 p-4 pb-10 md:p-8">
@@ -38,7 +38,7 @@ export function ApprovalScreen({ approvalId }: { approvalId: string }) {
             <Found approval={approval} settledBefore={answer.status !== "pending"} />
           ) : !answer.ok && !answer.notFound ? (
             <Message icon={TriangleAlert} title="Couldn't load this request" text={answer.error}>
-              <Button variant="outline" className="pointer-coarse:h-11" onClick={retry}>Try again</Button>
+              <Button variant="outline" className="max-sm:h-11" onClick={retry}>Try again</Button>
             </Message>
           ) : (
             <Message icon={CircleHelp} title="This request isn't here" text="Its chat may be gone, or it belongs to a team or chat you're not in.">
@@ -96,12 +96,12 @@ function WhereNext({ threadId }: { threadId?: string }) {
   return (
     <div className="flex flex-wrap gap-2">
       {waiting > 0 && (
-        <Button asChild className="pointer-coarse:h-11"><Link href="/approvals">{waiting === 1 ? "See the one still waiting" : `See the ${waiting} still waiting`}</Link></Button>
+        <Button asChild className="max-sm:h-11"><Link href="/approvals">{waiting === 1 ? "See the one still waiting" : `See the ${waiting} still waiting`}</Link></Button>
       )}
       {threadId ? (
-        <Button asChild variant="outline" className="pointer-coarse:h-11"><Link href={`/chat/${threadId}`}>Open the chat</Link></Button>
+        <Button asChild variant="outline" className="max-sm:h-11"><Link href={`/chat/${threadId}`}>Open the chat</Link></Button>
       ) : (
-        waiting === 0 && <Button asChild variant="outline" className="pointer-coarse:h-11"><Link href="/home">Go home</Link></Button>
+        waiting === 0 && <Button asChild variant="outline" className="max-sm:h-11"><Link href="/home">Go home</Link></Button>
       )}
     </div>
   );

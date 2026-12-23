@@ -181,6 +181,7 @@ async def test_only_who_may_decide_is_told(phones: Phones) -> None:
         owner_user_id=team.sara,
         auth_type="api_key",
         account_label="sara@acme.dev",
+        account_ref="sara@acme.dev",
         status="active",
     )
     people = [

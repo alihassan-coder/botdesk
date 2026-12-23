@@ -36,6 +36,7 @@ from src.runtime.chat_model import (
     request_too_big,
 )
 from src.runtime.compaction import compact
+from src.runtime.graph.correcting import as_words
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import BudgetReached, ModelCallFailed
 from src.runtime.graph.pictures import PICTURE_CHARS, Picture, can_see, shown_to, with_pictures
@@ -64,6 +65,8 @@ class ModelCall:
     prompt_chars: int
     pictures: tuple[Picture, ...] = ()  # shown next to the messages they belong to (`pictures.py`)
     pictures_refused: bool = False  # the model wouldn't take them: it's told so instead
+    # No tool at all, and what its tools answered as text: the bot corrects its answer (`correcting.py`).
+    only_words: bool = False
 
 
 # A tool call its provider refused (its name or arguments didn't fit the tool): the model is told why
@@ -101,7 +104,7 @@ async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelP
                 shrunk = True
                 logger.info("Run %s: too big for %s; sending what it read cut short", deps.run_id, model_id)
                 call, asked = _shrunk(call), _shrunk(asked)
-            elif failed.refusal is not None and retries < REFUSED_TOOL_CALL_RETRIES:
+            elif failed.refusal is not None and retries < REFUSED_TOOL_CALL_RETRIES and not call.only_words:
                 retries += 1
                 logger.info(
                     "Run %s: %s's tool call was refused (%s); asking again", deps.run_id, model_id, failed.refusal
@@ -130,14 +133,18 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
         raise ModelCallFailed(str(error), backup_may_answer=True, code=error.code) from error
     # Each call may pass the budget by at most this many output tokens (budgets are soft, §4.2).
     cap = output_cap(call.remaining_usd, price.pricing, call.prompt_chars)
-    with_tools = _with_tools(
-        chat_model, call.tools, with_find_tools=call.with_find_tools, with_read_skill=call.with_read_skill
-    )
-    model = cap_output(with_tools, chat_model, cap)
+    offered: Runnable[Any, Any] = chat_model
+    if not call.only_words:
+        offered = _with_tools(
+            chat_model, call.tools, with_find_tools=call.with_find_tools, with_read_skill=call.with_read_skill
+        )
+    model = cap_output(offered, chat_model, cap)
     messages, seen = call.messages, False
     if call.pictures and not isinstance(chat_model, StandInModel):
         seen = shown_to(deps, model_id) and not call.pictures_refused
         messages = await with_pictures(deps, messages, call.pictures, seen=seen)
+    if call.only_words:
+        messages = as_words(messages)
     streamed = Streamed()
     try:
         return await _stream_reply(

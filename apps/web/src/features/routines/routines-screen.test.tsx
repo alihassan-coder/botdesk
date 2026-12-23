@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push, back: vi.fn() }) }
 describe("Routines in the demo", () => {
   it("lists the demo's routines and offers New routine", () => {
     renderUI(<RoutinesScreen />);
-    expect(screen.getByText(/running\. A bot learns a routine/)).toBeInTheDocument();
+    expect(screen.getByText(/running\. Ask a bot for one in your chat, or write it here\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "New routine" })).toBeInTheDocument();
   });
 

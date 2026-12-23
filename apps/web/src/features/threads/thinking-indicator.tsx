@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useBot } from "@/data/store";
+import { useBot, useDefaultModel } from "@/data/store";
+import { isLocalModel } from "@/lib/local-agents";
 
 /** Most replies start well before this. After it, silence starts to look like something broke. */
 const SLOW_MS = 45_000;
@@ -9,10 +10,13 @@ const SLOW_MS = 45_000;
  * logo, as one ultramarine orb breathing with a soft halo, and "Thinking" with a light sweeping
  * through it. It fades in as it appears; with reduced motion the orb holds still and the word
  * stays plain (globals.css: `.thinking-orb`, `.thinking-shimmer`). When it takes long it says so, and
- * that nobody has to wait for it: the bot works on the server, not in this tab.
+ * that nobody has to wait for it: the bot works on the server, not in this tab. A local agent works on
+ * somebody's computer (ADR 0033), which has to stay on.
  */
 export function ThinkingIndicator({ botId }: { botId: string }) {
   const bot = useBot(botId);
+  const defaultModelId = useDefaultModel()?.id;
+  const onComputer = isLocalModel(bot?.modelId || defaultModelId);
   const [slow, setSlow] = useState(false);
 
   useEffect(() => {
@@ -34,7 +38,9 @@ export function ThinkingIndicator({ botId }: { botId: string }) {
       </div>
       {slow && (
         <p role="status" className="max-w-prose pl-1 text-xs text-pretty text-muted-foreground transition-opacity duration-300 ease-out starting:opacity-0">
-          This one is taking a while. You can leave: the reply will be here when you&apos;re back.
+          {onComputer
+            ? "This one is taking a while. You can leave this chat, but the computer it runs on has to stay on, with the desktop app open."
+            : "This one is taking a while. You can leave: the reply will be here when you're back."}
         </p>
       )}
     </div>

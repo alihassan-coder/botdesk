@@ -88,7 +88,7 @@ export function InstallOnThisPhone() {
           {offered ? "It then opens like any other app. Nothing to download from a store." : "In your browser's menu, tap Add to Home screen. It then opens like any other app."}
         </p>
       </div>
-      {offered && <Button variant="outline" className="pointer-coarse:h-11" onClick={() => void install()}>Add to home screen</Button>}
+      {offered && <Button variant="outline" className="max-sm:h-11" onClick={() => void install()}>Add to home screen</Button>}
     </div>
   );
 }

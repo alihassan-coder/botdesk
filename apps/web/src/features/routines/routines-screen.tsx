@@ -33,7 +33,7 @@ export function RoutinesScreen() {
             <p className="mt-1 text-sm text-muted-foreground">
               {active} of {routines.length} running.{" "}
               {isDemo
-                ? "A bot learns a routine by watching you once, or when you ask in chat."
+                ? "Ask a bot for one in your chat, or write it here."
                 : "Each run happens in its creator's chat with the bot, and still asks before anything risky."}
             </p>
           </div>

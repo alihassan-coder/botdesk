@@ -14,7 +14,6 @@ import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
 import { ApprovalEditor } from "./approval-editor";
 import { ApprovalRecord } from "./approval-record";
 import { DenyForm } from "./deny-form";
-import { FINGER } from "./finger";
 import { PromotionNote } from "./promotion-note";
 import { RISK } from "./risk";
 
@@ -152,16 +151,16 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
             <DenyForm botName={botName} denying={deciding === "deny"} onDeny={(note) => void decide("deny", note)} onBack={closeDeny} />
           ) : (
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" className={FINGER} onClick={() => decide("approve")} disabled={deciding !== null}>
+              <Button size="sm" className="max-sm:h-11" onClick={() => decide("approve")} disabled={deciding !== null}>
                 {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
               </Button>
               {!onDesktop && (
-                <Button ref={editButton} size="sm" variant="outline" className={FINGER} onClick={() => setIsEditing(true)} disabled={deciding !== null}>
+                <Button ref={editButton} size="sm" variant="outline" className="max-sm:h-11" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
                   Edit
                 </Button>
               )}
               {/* A local agent's own question can't carry a reason back, so there Deny is one click. */}
-              <Button ref={denyButton} size="sm" variant="ghost" className={FINGER} onClick={() => (onDesktop ? void decide("deny") : setIsDenying(true))} disabled={deciding !== null}>
+              <Button ref={denyButton} size="sm" variant="ghost" className="max-sm:h-11" onClick={() => (onDesktop ? void decide("deny") : setIsDenying(true))} disabled={deciding !== null}>
                 {deciding === "deny" && <Spinner />} Deny
               </Button>
             </div>

@@ -7,7 +7,6 @@ import { actions } from "@/data/store";
 import type { Approval } from "@/data/types";
 import { fieldErrorsFrom, formFields, initialValues, readValues, type ArgValues, type FieldErrors } from "@/lib/args-form";
 import { ArgFieldInput } from "./arg-field-input";
-import { FINGER } from "./finger";
 
 interface ApprovalEditorProps {
   approval: Approval;
@@ -70,10 +69,10 @@ export function ApprovalEditor({ approval, onClose }: ApprovalEditorProps) {
       ))}
       {errors[""] && <FieldError className="text-xs">{errors[""]}</FieldError>}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" className={FINGER} disabled={isSaving}>
+        <Button type="submit" size="sm" className="max-sm:h-11" disabled={isSaving}>
           {isSaving && <Spinner />} Approve edited version
         </Button>
-        <Button type="button" size="sm" variant="ghost" className={FINGER} onClick={() => onClose(false)} disabled={isSaving}>
+        <Button type="button" size="sm" className="max-sm:h-11" variant="ghost" onClick={() => onClose(false)} disabled={isSaving}>
           Cancel
         </Button>
       </div>

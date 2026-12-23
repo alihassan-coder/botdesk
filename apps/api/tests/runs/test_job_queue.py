@@ -160,3 +160,26 @@ def test_two_tasks_cannot_share_a_name() -> None:
 
     with pytest.raises(ValueError, match="Two jobs are named 'same'"):
         jobs.task("same")(one)
+
+
+async def test_closing_waits_until_a_running_job_let_go() -> None:
+    """What a job still holds (a database connection) is gone before its owner closes it, or closing hangs."""
+    jobs, started = JobRegistry(), asyncio.Event()
+    log: list[str] = []
+
+    @jobs.task("hold")
+    async def hold(env: JobEnv) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.01)
+            log.append("let go")
+
+    queue = LocalQueue(jobs)
+    await queue.start(ENV)
+    await queue.defer(Job("hold", {}))
+    await started.wait()
+    await queue.close()
+
+    assert log == ["let go"]

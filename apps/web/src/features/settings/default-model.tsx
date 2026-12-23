@@ -65,6 +65,6 @@ function meaning(today: Today | null, chosenId: string | null): string {
   if (!today) return "Nobody can use this one right now, so bots without a model can't answer.";
   if (today.source === "your_plan") return `There's no key yet, so bots answer you with your own ${today.name}, and teammates with theirs.`;
   if (chosenId && today.id !== chosenId) return `The one you chose can't be used right now, so bots answer with ${today.name}.`;
-  if (today.source === "picked") return `Today that's ${today.name}, the best of what's connected.`;
+  if (today.source === "picked") return `Today that's ${today.name}, picked from what's connected.`;
   return `Bots without a model of their own answer with ${today.name}.`;
 }

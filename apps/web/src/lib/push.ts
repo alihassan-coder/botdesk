@@ -90,14 +90,15 @@ export async function unsubscribeHere(): Promise<void> {
 /** Tapping a notification while BotDesk is open: the service worker asks us to go to its page. */
 export function onNotificationOpened(go: (path: string) => void): () => void {
   if (!("serviceWorker" in navigator)) return () => {};
+  const { serviceWorker } = navigator;
   const heard = (event: MessageEvent) => {
     const asked = event.data as { type?: unknown; path?: unknown } | null;
     if (asked?.type !== "botdesk.open" || typeof asked.path !== "string") return;
     event.ports[0]?.postMessage("going");
     go(asked.path);
   };
-  navigator.serviceWorker.addEventListener("message", heard);
-  return () => navigator.serviceWorker.removeEventListener("message", heard);
+  serviceWorker.addEventListener("message", heard);
+  return () => serviceWorker.removeEventListener("message", heard);
 }
 
 /** `navigator.serviceWorker.ready` never settles when the worker can't start. */

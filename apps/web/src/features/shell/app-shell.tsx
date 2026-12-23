@@ -32,7 +32,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="h-svh py-safe"
       >
         <AppSidebar />
-        <SidebarInset className="min-w-0 overflow-hidden">
+        {/* `clip`, not `hidden`: a hidden box still slides when something in it takes the focus. */}
+        <SidebarInset className="min-w-0 overflow-clip">
           <GuestBanner />
           <UpdateBanner />
           {/* The page fills what's left under the banners. */}

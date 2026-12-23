@@ -16,10 +16,10 @@ describe("notifications on this phone (API)", () => {
   beforeEach(async () => {
     localStorage.clear();
     browser = pushBrowser(ANDROID);
-    await signInOnApi();
-    await actions.keepPush(); // as the app does when it opens
     api.routes["GET /api/v1/push"] = settings([]);
     api.routes["PUT /api/v1/push/device"] = settings([device()]);
+    await signInOnApi();
+    await actions.keepPush(); // as the app does when it opens
   });
   afterEach(() => browser.restore());
 

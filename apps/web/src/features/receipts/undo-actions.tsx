@@ -43,7 +43,7 @@ export function UndoneLine({ undone, count, className }: { undone: NonNullable<U
       {undone.count > 0 && (
         <>
           {undone.count < count && `${undone.count} of ${count} `}
-          {undone.count < count ? "undone" : "Undone"} by {undone.by.id === me?.id ? "you" : undone.by.name} <Day iso={undone.at} />, <ClockTime iso={undone.at} />.{" "}
+          {undone.count < count ? "undone" : "Undone"} by {undone.by.id === me?.id ? "you" : undone.by.name} <Day iso={undone.at} prefix="on" />, <ClockTime iso={undone.at} />.{" "}
         </>
       )}
       {undone.detail}

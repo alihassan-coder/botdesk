@@ -22,6 +22,7 @@ from src.api.v1.routes import (
     organizations,
     plugins,
     providers,
+    push,
     routines,
     runs,
     skills,
@@ -69,5 +70,6 @@ api_router.include_router(webhooks.router)
 api_router.include_router(webhooks.hooks_router)
 api_router.include_router(desktops.router)
 api_router.include_router(desktops.desktop_router)
+api_router.include_router(push.router)
 api_router.include_router(away.router)
 api_router.include_router(away.links_router)

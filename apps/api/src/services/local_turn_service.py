@@ -56,6 +56,7 @@ from src.services import (
     tool_execution_service,
     usage_service,
 )
+from src.services.push_notices import Tell
 from src.services.run_event_service import RUN_EVENTS_CHANNEL, add_event
 
 TURN_UPDATED = "local_turn_updated"
@@ -605,11 +606,11 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
 
 
 async def ask_permission(
-    db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, ask: PermissionAsk, settings: Settings
+    db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, ask: PermissionAsk, settings: Settings, *, tell: Tell
 ) -> PermissionAnswer:
     """The agent asks before an action: BotDesk's policy decides at the run's level now. Allowed or denied
     at once, or an approval the requester answers (`pending` until then; the app asks again). Asking the
-    same question again (its `requestId`) reads the answer so far."""
+    same question again (its `requestId`) reads the answer so far. `tell`: say on their phone that it waits."""
     turn, run = await _desktops_turn(db, desktop_id, turn_id)
     if turn.state != "working":
         raise Conflict(NOT_WORKING)
@@ -649,6 +650,7 @@ async def ask_permission(
             add_event(
                 db, org_id=run.org_id, thread_id=run.thread_id, run_id=run.id, kind="approval_requested", data=data
             )
+            await tell(db, "approval", recorded.approval.id, run.org_id)
     answer = await _answer(db, recorded)
     if answer.decision == "allow" and ask.kind == "fetch" and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on

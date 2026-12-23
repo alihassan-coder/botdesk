@@ -1,0 +1,119 @@
+"""What is asked of a push service, and what each of its answers leads to (ADR 0048)."""
+
+import json
+from datetime import timedelta
+
+import httpx
+import pytest
+
+from src.core.database import utcnow
+from src.core.web_push import decode, new_private_key
+from src.models import PushSubscription
+from src.services.push_sender import PROJECT_URL, PushMessage, PushSender
+from tests.conftest import TEST_SETTINGS
+from tests.push.conftest import Phone, Phones
+
+HELLO = PushMessage(title="Scout needs your yes", body="Send an email", path="/approvals/1", tag="approval:1")
+
+
+def _device(phone: Phone) -> PushSubscription:
+    given = phone.subscription()
+    return PushSubscription(endpoint=given["endpoint"], **given["keys"], name=given["name"])
+
+
+async def test_the_request_is_what_push_services_expect() -> None:
+    phone, sender = Phone("iPhone"), PushSender(TEST_SETTINGS)
+    asked: list[httpx.Request] = []
+    sender.transport = httpx.MockTransport(lambda request: (asked.append(request), httpx.Response(201))[1])
+
+    delivery = await sender.send(_device(phone), HELLO, key=new_private_key(), now=utcnow())
+
+    assert delivery.state == "sent"
+    (request,) = asked
+    phone.receive(request)
+    assert phone.shown[0]["title"] == "Scout needs your yes"
+    assert request.headers["content-encoding"] == "aes128gcm"
+    assert request.headers["ttl"] == str(12 * 60 * 60)
+    assert request.headers["urgency"] == "normal"
+    assert len(request.headers["topic"]) == 32 and "approval" not in request.headers["topic"]
+    claims = json.loads(decode(request.headers["authorization"].split("t=")[1].split(".")[1]))
+    assert claims["aud"] == "https://push.example.net"
+    assert claims["sub"] == PROJECT_URL  # this server's own address is only http://localhost
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        *((status, "sent") for status in (200, 201, 202)),
+        *((status, "gone") for status in (404, 410)),
+        *((status, "later") for status in (429, 500, 503)),
+        *((status, "refused") for status in (301, 400, 403, 413)),
+    ],
+)
+async def test_each_answer_has_its_meaning(status: int, state: str) -> None:
+    sender = PushSender(TEST_SETTINGS)
+    headers = {"location": "http://169.254.169.254/", "retry-after": "90"}
+    asked: list[httpx.Request] = []
+    sender.transport = httpx.MockTransport(
+        lambda request: (asked.append(request), httpx.Response(status, headers=headers))[1]
+    )
+
+    delivery = await sender.send(_device(Phone("iPhone")), HELLO, key=new_private_key(), now=utcnow())
+
+    assert delivery.state == state
+    assert len(asked) == 1  # a redirect is never followed
+    assert delivery.wait == (timedelta(seconds=90) if state == "later" else timedelta(0))
+
+
+async def test_an_address_inside_the_network_is_never_called() -> None:
+    """Also where a self-hoster lets model servers be private: a push service never is."""
+    sender = PushSender(TEST_SETTINGS)  # these settings allow private model servers
+
+    async def inside(_host: str) -> list[str]:
+        return ["10.0.0.7"]
+
+    sender.resolve = inside
+    delivery = await sender.send(_device(Phone("iPhone")), HELLO, key=new_private_key(), now=utcnow())
+    assert delivery.state == "gone"
+
+    async def not_found(_host: str) -> list[str]:
+        raise OSError("no such host")
+
+    sender.resolve = not_found
+    delivery = await sender.send(_device(Phone("iPhone")), HELLO, key=new_private_key(), now=utcnow())
+    assert delivery.state == "later"  # this server's own network can be down for a moment
+
+
+async def test_a_busy_push_service_is_asked_again_and_then_let_go(phones: Phones) -> None:
+    phone = await phones.switch_on()
+    approval = await phones.team.approval(await phones.team.run(status="waiting_approval"), phones.team.alis_chat)
+    phones.answer = lambda _request: httpx.Response(503, headers={"retry-after": "300"})
+    before = utcnow()
+    await phones.tell("approval", approval)
+
+    (again,) = phones.queue.jobs
+    assert again.run_at is not None and again.run_at - before >= timedelta(seconds=300)
+    phones.answer = None
+    await phones.run_jobs(later=True)
+    assert len(phone.shown) == 1 and phones.queue.jobs == []
+
+    phones.answer = lambda _request: httpx.Response(503)
+    await phones.tell(
+        "approval", await phones.team.approval(await phones.team.run(status="waiting_approval"), phones.team.alis_chat)
+    )
+    tries = 0
+    while phones.queue.jobs:
+        await phones.run_jobs(later=True)
+        tries += 1
+    assert tries == 4
+
+
+async def test_a_device_that_is_gone_is_forgotten(phones: Phones) -> None:
+    await phones.switch_on()
+    phones.answer = lambda _request: httpx.Response(410)
+
+    await phones.tell(
+        "approval", await phones.team.approval(await phones.team.run(status="waiting_approval"), phones.team.alis_chat)
+    )
+
+    assert (await phones.team.client.get("/api/v1/push")).json()["devices"] == []

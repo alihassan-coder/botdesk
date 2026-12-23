@@ -300,14 +300,54 @@ async def require_may_decide(db: AsyncSession, connection_id: uuid.UUID | None, 
     """A call through a member-owned connection acts as that member: only they decide it (its
     approval, or whether it was done when its run needs attention). Calls through a bot's or the
     organization's connection keep the chat's rule (its members)."""
-    if connection_id is None:
-        return
-    owner = await db.execute(
-        select(Connection.owner_kind, Connection.owner_user_id).where(Connection.id == connection_id)
-    )
-    row = owner.first()
-    if row is not None and row.owner_kind == "member" and row.owner_user_id != user_id:
+    owner = await accounts_owner(db, connection_id)
+    if owner is not None and owner != user_id:
         raise Forbidden(NOT_YOUR_ACCOUNT)
+
+
+async def accounts_owner(db: AsyncSession, connection_id: uuid.UUID | None) -> uuid.UUID | None:
+    """The member whose own account this connection is; None for a bot's or the organization's (or none)."""
+    if connection_id is None:
+        return None
+    return await db.scalar(
+        select(Connection.owner_user_id).where(Connection.id == connection_id, Connection.owner_kind == "member")
+    )
+
+
+@dataclass(frozen=True)
+class Person:
+    id: uuid.UUID
+    email: str
+    name: str
+
+
+async def who_decides(db: AsyncSession, approval: Approval) -> list[Person]:
+    """Who to tell that it waits (the reminder email, a phone notification): the person the run acts for,
+    else the others in its chat, and only those who can open and decide it. That's `decide`'s rules: still
+    in the organization and the chat, and where only one member may say yes, that member."""
+    requester = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
+    only: list[uuid.UUID | None] = []
+    if (owner := await accounts_owner(db, approval.connection_id)) is not None:
+        only.append(owner)
+    if approval.tool_name.startswith(f"{PLATFORM_PLUGIN_ID}."):
+        only.append(requester)
+    if _is_agents_own(approval) or _asks_for_what_was_read(approval):
+        only.append(await db.scalar(select(LocalTurn.requester_id).where(LocalTurn.id == approval.local_turn_id)))
+    rows = await db.execute(
+        select(User.id, User.email, User.name)
+        .join(Membership, and_(Membership.user_id == User.id, Membership.org_id == approval.org_id))
+        .join(
+            ThreadParticipant,
+            and_(
+                ThreadParticipant.thread_id == approval.thread_id,
+                ThreadParticipant.participant_type == "user",
+                ThreadParticipant.participant_id == User.id,
+            ),
+        )
+        .order_by(User.created_at, User.id)
+    )
+    can = [Person(*row) for row in rows if all(row.id == one for one in only)]
+    return [person for person in can if person.id == requester] or can
 
 
 async def _settle(
@@ -419,68 +459,29 @@ async def due_reminders(db: AsyncSession, *, hours: int, limit: int = REMIND_BAT
 
 async def take_reminder(db: AsyncSession, approval_id: uuid.UUID) -> Reminder | None:
     """Mark the approval reminded (once, whoever else is sending reminders: at most once, so a send that
-    fails isn't tried again) and say who to email: the person the run acts for, else the others in its
-    chat, and only those who can open and decide it (still in the organization, in the chat, and for a
-    call on a member's own account, that member). None: it was decided, reminded or expired meanwhile,
-    or nobody can decide it. The caller commits, then sends."""
+    fails isn't tried again) and say who to email (`who_decides`). None: it was decided, reminded or
+    expired meanwhile, or nobody can decide it. The caller commits, then sends."""
     marked = await db.execute(
         update(Approval)
         .where(Approval.id == approval_id, Approval.status == "pending", Approval.reminded_at.is_(None))
         .values(reminded_at=utcnow())
-        .returning(
-            Approval.org_id,
-            Approval.run_id,
-            Approval.thread_id,
-            Approval.bot_id,
-            Approval.title,
-            Approval.summary,
-            Approval.expires_at,
-            Approval.connection_id,
-        )
+        .returning(Approval.id)
     )
-    row = marked.first()
-    if row is None:
+    if marked.first() is None:
         return None
-    # Only people who can open it and decide it: still in the organization, in its chat, and (a call on a
-    # member's own account) that member.
-    deciders = (
-        select(User.id, User.email, User.name)
-        .join(Membership, and_(Membership.user_id == User.id, Membership.org_id == row.org_id))
-        .join(
-            ThreadParticipant,
-            and_(
-                ThreadParticipant.thread_id == row.thread_id,
-                ThreadParticipant.participant_type == "user",
-                ThreadParticipant.participant_id == User.id,
-            ),
-        )
-    )
-    owner = (
-        await db.scalar(
-            select(Connection.owner_user_id).where(
-                Connection.id == row.connection_id, Connection.owner_kind == "member"
-            )
-        )
-        if row.connection_id
-        else None
-    )
-    if owner is not None:
-        deciders = deciders.where(User.id == owner)
-    requester = await db.scalar(select(Run.requester_id).where(Run.id == row.run_id))
-    to = list(await db.execute(deciders.where(User.id == requester))) if requester else []
-    if not to:  # the person it acts for left, or nobody asked in person: whoever else can decide it
-        to = list(await db.execute(deciders))
+    approval = await db.get_one(Approval, approval_id, populate_existing=True)
+    to = await who_decides(db, approval)
     if not to:
         return None
-    bot_name = await db.scalar(select(Bot.name).where(Bot.id == row.bot_id)) or "A bot"
+    bot_name = await db.scalar(select(Bot.name).where(Bot.id == approval.bot_id)) or "A bot"
     return Reminder(
         approval_id=approval_id,
-        thread_id=row.thread_id,
+        thread_id=approval.thread_id,
         bot_name=bot_name,
-        title=row.title,
-        summary=row.summary,
-        expires_at=row.expires_at,
-        to=[(email, name) for _id, email, name in to],
+        title=approval.title,
+        summary=approval.summary,
+        expires_at=approval.expires_at,
+        to=[(person.email, person.name) for person in to],
     )
 
 

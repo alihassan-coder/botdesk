@@ -1,6 +1,6 @@
 # ADR 0052: Bots that work while your laptop is closed
 
-Status: accepted, 2026-12-23; built the same day, with [five things settled while building](#settled-while-building). For people: [Bots that work while your laptop is closed](../always-on-computer.md). Builds on [ADR 0033](0033-local-agents-on-the-desktop.md) (local agents), [ADR 0036](0036-local-agents-use-botdesks-tools.md) (their BotDesk tools), [ADR 0040](0040-local-turns-wait-and-resume.md) (turns wait and carry on) and [ADR 0042](0042-a-local-agent-that-read-the-computer-asks-before-the-web.md). Changes ADR 0033 decision 2: the desktop app is no longer the only program that runs local agents.
+Status: accepted, 2026-12-23; built the same day, with [some things settled while building](#settled-while-building). For people: [Bots that work while your laptop is closed](../always-on-computer.md). Builds on [ADR 0033](0033-local-agents-on-the-desktop.md) (local agents), [ADR 0036](0036-local-agents-use-botdesks-tools.md) (their BotDesk tools), [ADR 0040](0040-local-turns-wait-and-resume.md) (turns wait and carry on) and [ADR 0042](0042-a-local-agent-that-read-the-computer-asks-before-the-web.md). Changes ADR 0033 decision 2: the desktop app is no longer the only program that runs local agents.
 
 ## Context
 
@@ -78,6 +78,19 @@ OpenAI's Codex app server is for local use and not for hosted services, and Anth
 - **"The computer where this chat's last turn ran"** means this bot's last turn in this chat, for this person, with this tool: that's whose session and files are there.
 - **`unlink` needed a route of its own**, `DELETE /api/v1/desktop`, with the desktop's token.
 - **A new or reset password ends an open link code**, as it ends sessions.
+- **An agent on that computer can read the token's file**, as it can read that person's other files: some tools look at a file without asking. So the program replaces the token in everything it sends for a turn, and whatever an agent has read, it asks before it opens a web address (ADR 0042). An agent that sets out to pass the token on in another form still could; it does only what that computer may do, and Unlink ends it. The desktop app's token stays encrypted.
+- **A bot may not quietly change the program that asks the questions.** A question that names the program, its launcher or what starts it counts as the riskiest kind, so an Autonomous bot asks too. Only Full access, which asks nothing, doesn't.
+- **A turn goes to a computer that has its model**, when at least one has. OpenCode's models depend on what's set up on each computer.
+- **A turn nobody has begun moves** to another ready computer of the same person once its own is offline: they closed the laptop and wrote from their phone. One that has begun never does, since its session and files are there.
+- **The page offers it only once a release holds the command** (from 0.4.0 on).
+
+Known, and left as it is:
+
+- `botdesk run` ends with its terminal, even with `nohup`. A Linux without systemd needs a service manager of its own for it.
+- Two `botdesk run` started in the same moment after a crash could both begin to work. `start` never does that.
+- A computer that somebody linked with a stolen session survives a password reset, like the desktop app's. The list of computers in Settings shows it.
+- When the power goes at the moment a person answers, the server can't tell that nobody heard it, and the agent asks once more. It never does the thing twice.
+- Nobody is told when a new computer is linked.
 
 npx also keeps what it once got from an address, so the same command would start the old version for good. That's why "a newer version exists" comes with that release's own address, and why `link` copies the program to a place that lasts.
 

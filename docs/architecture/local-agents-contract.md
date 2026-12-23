@@ -158,7 +158,7 @@ Header: `Authorization: Bearer <desktop token>`.
 
 - The token is `bdd_` followed by `secrets.token_urlsafe(32)`. It is shown once and stored hashed.
 - It authenticates **only** the routes below, and it never works as a session: `current_user` must reject it.
-- A wrong or deleted token answers `401`, and the app then forgets it.
+- A wrong or deleted token answers `401` with a `detail`, and the app then forgets it. A `401` without one isn't BotDesk's (a proxy's sign-in page), and counts as offline.
 - Every route moves `last_seen_at`.
 - Rate limit: 600 calls a minute per desktop.
 
@@ -471,7 +471,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 - At most 2 turns work at once. The app doesn't call `next` while 2 are working. A turn that only waits for a person or a teammate doesn't count, but there are at most 6 with a process.
 - Events are batched every 250 ms, and adjacent `text` is merged.
 - An empty `events` call goes out every 20 s while working.
-- Network errors back off from 1 s to 30 s with jitter. `401` forgets the link and the state becomes `unlinked`.
+- Network errors back off from 1 s to 30 s with jitter. BotDesk's own `401` forgets the link and the state becomes `unlinked`.
 
 ### Bridge (`window.botdesk.localAgents`, only for the server's own pages, like the rest of the bridge)
 
@@ -574,7 +574,9 @@ interface UpdateState {
 *Built (2026-12-23).* `apps/desktop/src/command/` runs the same `LocalAgents` as the app, without Electron, on any computer with Node.js 22. What it's for and how people use it: [always-on-computer.md](../always-on-computer.md).
 
 - **To the server it's a desktop like any other**: the same token, routes, polling and turns. Only linking differs (above), and `alwaysOn`.
-- **The token** is in `~/.config/botdesk/botdesk-link.json` (mode 0600, in a folder of 0700). It's never printed. Only the command keeps it that way: the desktop app still has the keychain or nothing. An agent's question that touches the file is asked as the riskiest kind, like a tool's own settings.
+- **The token** is in `~/.config/botdesk/botdesk-link.json` (mode 0600, in a folder of 0700). It's never printed. Only the command keeps it that way: the desktop app still has the keychain or nothing. An agent there runs as that person, so it can read the file, and not every tool asks before it reads. What it can't do is repeat it: the program (and the app) replaces the token in everything it sends for a turn (words, steps, questions, calls, the reply) with `bdd_…`. An agent that sets out to send it in another form still could; Unlink ends the token.
+- **An agent's question that names the token's folder, the program, its launcher or what starts it** (the systemd unit, the launch agent) is asked as the riskiest kind, like one about a tool's own settings: that program is the one that asks.
+- **Not with sudo:** `link` stops before it uses the code. As root itself it warns, and goes on.
 - **One at a time:** the running one holds a socket (`~/.config/botdesk/live.sock`), which only that user can open. `status`, `start` and `stop` ask it how it's doing.
 - **`start`** writes a systemd user unit or a launch agent, with the `PATH` the tools were found on and a few settings (`serviceEnv`), never a key. A crash or a restart of the computer starts it again; turns go on as after closing the app (ADR 0040).
 - **The archive:** `node scripts/pack-command.mjs` packs what `dist/command/main.js` loads, with no dependencies. A desktop release holds it as `botdesk-command.tgz`, and every BotDesk web app leads there from `/downloads/botdesk-command.tgz`.

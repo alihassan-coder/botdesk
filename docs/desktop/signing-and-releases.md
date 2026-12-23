@@ -22,7 +22,7 @@ How a new version of the BotDesk desktop app reaches people, what they see while
 
 **Updates.** An installed app checks for a newer release when it starts and every 6 hours, downloads it in the background and installs it the next time it quits. It reads the repository's **Latest** release, so keep the newest desktop release marked Latest. (The plugin SDK is released from the same repository; if an SDK release ever becomes Latest, update checks fail quietly until the next desktop release.) On macOS, updates only work for signed builds; until then, Mac users download new versions by hand.
 
-**The command and the web app.** Settings → Local agents shows a command that gets `/downloads/botdesk-command.tgz`, which leads to the newest release's file. Until a release holds that file, the command ends with a 404: publish the release before, or right after, a web app that shows it.
+**The command and the web app.** Settings → Local agents shows a command that gets `/downloads/botdesk-command.tgz`, which leads to the newest release's file. While the newest release has no such file (all before 0.4.0), the page doesn't offer it; it does within minutes of a release that has.
 
 **Trying a build without releasing it.** On GitHub: Actions → **Desktop app** → **Run workflow**. The installers are attached to that run (Artifacts, kept 14 days) and no release is made. On your own computer, `pnpm --filter @botdesk/desktop dist` builds the installer for the system you're on into `apps/desktop/release/`.
 

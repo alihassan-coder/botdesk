@@ -882,7 +882,7 @@ People (session cookie); a desktop belongs to a person, not an organization, and
 
 **Linking with a code** has no session and no token: `POST /desktop/link` with `{code, name, platform, appVersion}` answers as `POST /desktops` does, with `alwaysOn: true`. One `DELETE … RETURNING` finds the code and uses it up, so two callers never both get a token. A wrong, a used and an expired code get the same 400. 10 tries a minute per address (`auth_limits.use_link_code`).
 
-**Which computer takes a turn** is `desktop_service.ready_desktop`, for the hand-over, for "Use another model" and for the default model: the one this bot's last turn for this member in this chat ran on, while it's online; else an always-on one that's online, then any other that is (the one linked last, so it doesn't change with every poll); else the one seen last, which the turn waits for.
+**Which computer takes a turn** is `desktop_service.ready_desktop`, for the hand-over, for "Use another model" and for the default model: the one this bot's last turn for this member in this chat ran on, while it's online; else an always-on one that's online, then any other that is (the one linked last, so it doesn't change with every poll); else the one seen last, which the turn waits for. Only computers whose last report names the bot's model count, unless none does. A turn nobody has begun moves when its computer goes off: the computer that would get it now takes it at its next call (`local_turn_waits.take_next`), with the whole chat.
 
 The desktop app and the `botdesk` command (`Authorization: Bearer <desktop token>`; never a session, and a session cookie doesn't work here; 401 for a wrong or unlinked token; 600 calls a minute per desktop; every call moves `lastSeenAt`):
 

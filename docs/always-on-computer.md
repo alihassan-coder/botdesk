@@ -18,7 +18,7 @@ It works for you alone: your plan is only ever used for what you ask. Use **a co
 
 That's all. Give a bot one of those tools as its model ("On your computer" in the model picker), and it works there. It asks you in BotDesk before anything risky, exactly as with the desktop app: on your phone, in the browser, wherever you are.
 
-**With more than one computer,** a chat stays on the computer where that bot last worked for you in it, as long as that's online: its files and the tool's memory of the chat are there. A new chat goes to a computer that's always on first.
+**With more than one computer,** a chat stays on the computer where that bot last worked for you in it, as long as that's online: its files and the tool's memory of the chat are there. A new chat goes to a computer that's always on first. Work that nobody has begun moves too: close the laptop, and the other computer picks it up.
 
 ## What it says and does
 
@@ -31,7 +31,7 @@ That's all. Give a bot one of those tools as its model ("On your computer" in th
 | `botdesk unlink` | Ends the link, here and in BotDesk |
 | `botdesk link <code>` | Links this computer. `--name` gives it a name, `--server` is for a BotDesk of your own |
 
-- **Linux:** `start` makes a systemd service for your user, and keeps it on after you sign out. Some systems want that allowed once by an administrator; then it says which command to run. A Linux without systemd: keep `botdesk run` going with what your system has.
+- **Linux:** `start` makes a systemd service for your user, and keeps it on after you sign out. Some systems want that allowed once by an administrator; then it says which command to run. A Linux without systemd: keep `botdesk run` going with what your system has. `nohup` isn't enough: it ends with its terminal.
 - **macOS:** `start` works while you're signed in on the Mac, and begins when you sign in. On a Mac nobody sits at, turn on automatic login (System Settings → Users & Groups).
 - **"command not found: botdesk"**: `~/.local/bin` isn't on your terminal's path. Linking prints the full name to use.
 
@@ -58,6 +58,7 @@ Run `botdesk status` on that computer; it says what's missing.
 - **"Can't reach the server"**: the computer's network, or a proxy. `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1` from your terminal are kept when you run `botdesk start`.
 - **A tool is "not signed in"**: start it there and sign in. BotDesk looks again every 10 minutes.
 - **A tool works in your terminal, but not here**: a sign-in through an environment variable, such as `ANTHROPIC_API_KEY`, isn't passed on to the service. Sign in inside the tool instead.
+- **"Run this without sudo"**: BotDesk works for the person who runs it, with their files and their tools' sign-ins. Paste the same command without `sudo`; the code in it still works.
 - **npm says `EALLOWREMOTE`**: copy the whole command; `--allow-remote=all` belongs to it. Newer versions of npm start a program from an address only with that.
 
 Why it's built this way: [ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md).

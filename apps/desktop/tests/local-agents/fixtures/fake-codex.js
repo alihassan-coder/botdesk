@@ -1,7 +1,7 @@
 // A stand-in for Codex (`codex`): `--version`, `login status`, and `app-server` speaking JSONL
 // with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
 // `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
-// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | tools | plan | limit | fail | hang |
+// (chatgpt | apiKey), FAKE_SCENARIO (text | question | helper | approve | withdraw | tools | plan | limit | fail | hang |
 // ignore-interrupt), FAKE_TOOL_CALLS (see mcp-client.js) and FAKE_RECORD.
 "use strict";
 const fs = require("node:fs");
@@ -57,6 +57,13 @@ const THREAD = "0193f1c2-7c55-7d61-a1f0-9c6c1f0b2a11";
 const TURN = "turn-1";
 let threadId = THREAD;
 let onInterrupt = null;
+/** What the thread's earlier turns used: its total goes on from there. */
+let usedBefore = 0;
+/** One request's tokens. */
+function used(where, input, output) {
+  const count = (inputTokens, outputTokens) => ({ totalTokens: inputTokens + outputTokens, inputTokens, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens, reasoningOutputTokens: 0 });
+  notify("thread/tokenUsage/updated", { threadId, turnId: TURN, ...where, tokenUsage: { total: count(usedBefore + input, usedBefore + output), last: count(input, output), modelContextWindow: null } });
+}
 /** The thread's own config, as thread/start or thread/resume gave it. */
 let threadConfig = {};
 
@@ -78,7 +85,34 @@ async function runTurn() {
 
   if (scenario === "text") {
     message("msg-1", "Hello from Codex");
-    notify("thread/tokenUsage/updated", { threadId, turnId: TURN, tokenUsage: { total: {}, last: { totalTokens: 30, inputTokens: 20, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } });
+    used({}, 20, 10);
+    return done("completed");
+  }
+  if (scenario === "question") {
+    // Its newer models can ask the person something and go on: a whole message, with no deltas.
+    const question = { id: "call-1", text: "Which day is lunch?\n- Friday\n- Monday", phase: "final_answer", delivery: "async", questions: [{ title: "Which day is lunch?", options: ["Friday", "Monday"] }] };
+    for (const phase of ["started", "completed"]) notify(`item/${phase}`, { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("agentMessage", question) });
+    message("msg-1", "I'll go on when I know.");
+    return done("completed");
+  }
+  if (scenario === "helper") {
+    // A helper works on a thread of its own, and Codex reports it here as well, in between the bot's own words.
+    const helper = { threadId: "thr-helper", turnId: "turn-helper" };
+    const says = (where, id, delta) => notify("item/agentMessage/delta", { threadId, turnId: TURN, ...where, itemId: id, delta });
+    says({}, "msg-1", "There are ");
+    says(helper, "msg-h", "HELPER: ");
+    const command = { id: "item-h", command: "wc -l spoons", cwd: process.cwd(), status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null };
+    notify("item/started", { ...helper, startedAtMs: Date.now(), item: item("commandExecution", command) });
+    await ask("item/commandExecution/requestApproval", { kind: "command", ...helper, itemId: "item-h", startedAtMs: Date.now(), environmentId: null, command: "wc -l spoons", cwd: process.cwd(), reason: null });
+    notify("item/completed", { ...helper, completedAtMs: Date.now(), item: item("commandExecution", { ...command, status: "completed", aggregatedOutput: "3", exitCode: 0 }) });
+    notify("turn/plan/updated", { ...helper, explanation: null, plan: [{ step: "Count", status: "completed" }] });
+    says(helper, "msg-h", "three.");
+    used(helper, 5, 1);
+    notify("error", { ...helper, error: { message: "The helper stopped", codexErrorInfo: "usageLimitExceeded", additionalDetails: null, misalignment: null }, willRetry: false });
+    says({}, "msg-1", "three spoons.");
+    notify("item/completed", { threadId, turnId: TURN, completedAtMs: Date.now(), item: item("agentMessage", { id: "msg-1", text: "There are three spoons." }) });
+    notify("item/completed", { ...helper, completedAtMs: Date.now(), item: item("agentMessage", { id: "msg-h", text: "HELPER: three." }) });
+    used({}, 20, 10);
     return done("completed");
   }
   if (scenario === "approve") {
@@ -171,7 +205,9 @@ function handle(message) {
       if (params.threadId === "gone") return send({ id, error: { code: -32600, message: `no rollout found for thread id ${params.threadId}` } });
       threadId = params.threadId;
       threadConfig = params.config ?? {};
-      return reply({ thread: { id: params.threadId, sessionId: params.threadId, turns: [] }, model: "gpt-6.1-terra", cwd: params.cwd });
+      reply({ thread: { id: params.threadId, sessionId: params.threadId, turns: [] }, model: "gpt-6.1-terra", cwd: params.cwd });
+      used({ turnId: "turn-0" }, 40, 4); // it says again where the last turn ended
+      return void (usedBefore = 40);
     case "turn/start":
       reply({ turn: { id: TURN, items: [], status: "inProgress", error: null } });
       return void runTurn();

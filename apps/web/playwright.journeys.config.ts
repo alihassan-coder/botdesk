@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
-import { API_URL, STAND_IN_AI_URL, WEB_URL } from "./journeys/addresses";
+import { API_URL, COMMAND_ARCHIVE_URL, STAND_IN_AI_URL, WEB_URL } from "./journeys/addresses";
 
 /*
  * The journeys (`pnpm test:journeys`): the whole real app, used the way a stranger would. Chrome,
@@ -9,15 +9,18 @@ import { API_URL, STAND_IN_AI_URL, WEB_URL } from "./journeys/addresses";
  * for the AI company (journeys/stand-in-ai). GitHub walks them on every change ("The whole app").
  *
  * On your machine: an empty Postgres database (with pgvector) in JOURNEYS_DATABASE_URL, and a web
- * build that calls this API: `NEXT_PUBLIC_API_URL=http://localhost:8300 pnpm build`.
+ * build that calls this API: `NEXT_PUBLIC_API_URL=http://localhost:8300 pnpm build` (for the always-on computer's
+ * journeys also `COMMAND_ARCHIVE_URL=http://127.0.0.1:8398/botdesk-command.tgz`: journeys/addresses.ts).
  * What each part printed is in test-results-journeys/logs.
  *
  * The desktop app's journeys also need that app built (`pnpm --filter @botdesk/desktop build`) and the real
  * tools, each in a folder of its own (`npm install --prefix <folder>/codex @openai/codex`, and so on for
  * Claude Code and OpenCode; the folders' names are in journeys/steps/own-tools.ts), in JOURNEYS_OWN_TOOLS.
- * Without it, they aren't walked.
+ * Without it, they aren't walked. The always-on computer's journeys (Linux and macOS) need those tools too, and
+ * the `botdesk` command packed (`pnpm --filter @botdesk/desktop pack:command`).
  */
 const DESKTOP_APP = /desktop-app\.spec\.ts/;
+const ALWAYS_ON = /always-on\.spec\.ts/;
 const port = (url: string) => new URL(url).port;
 const RESULTS = "test-results-journeys";
 const LOGS = `${RESULTS}/logs`;
@@ -69,15 +72,23 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [
-    { name: "computer", testIgnore: DESKTOP_APP, use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
+    { name: "computer", testIgnore: [DESKTOP_APP, ALWAYS_ON], use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
     { name: "phone", testMatch: /first-answer\.spec\.ts/, use: { ...devices["Pixel 7"], channel: "chrome" } },
-    ...(process.env.JOURNEYS_OWN_TOOLS ? [{ name: "desktop app", testMatch: DESKTOP_APP }] : []),
+    ...(process.env.JOURNEYS_OWN_TOOLS
+      ? [
+          { name: "desktop app", testMatch: DESKTOP_APP },
+          { name: "always-on computer", testMatch: ALWAYS_ON, use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
+        ]
+      : []),
   ],
   // Started in this order, each once the one before it answers.
   webServer: [
     { command: logged(`node journeys/stand-in-ai/server.mts ${port(STAND_IN_AI_URL)}`, "stand-in-ai"), url: STAND_IN_AI_URL },
     { ...inApi, command: logged(`uv run --no-sync alembic upgrade head && ${serveApi}`, "api", "../web"), url: `${API_URL}/api/v1/health` },
     { ...inApi, command: logged("uv run --no-sync python -m src.worker", "worker", "../web"), url: `${API_URL}/api/v1/health/worker` },
-    { command: logged(`pnpm start --port ${port(WEB_URL)}`, "web"), url: WEB_URL },
+    ...(process.env.JOURNEYS_OWN_TOOLS
+      ? [{ command: logged(`node journeys/stand-in-releases.mts ${port(COMMAND_ARCHIVE_URL)} ../desktop/release/botdesk-command.tgz`, "stand-in-releases"), url: COMMAND_ARCHIVE_URL }]
+      : []),
+    { command: logged(`pnpm start --port ${port(WEB_URL)}`, "web"), url: WEB_URL, env: { COMMAND_ARCHIVE_URL } },
   ],
 });

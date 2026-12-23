@@ -30,7 +30,7 @@ describe("ModelPicker", () => {
 
   it("points to Models & keys when no provider is connected and no computer is linked", async () => {
     for (const id of ["anthropic", "openai", "gemini", "openrouter", "custom-gpu-box"]) await actions.removeProviderKey(id);
-    await actions.unlinkDesktop("dk_ali_pc");
+    for (const id of ["dk_ali_pc", "dk_mini_pc"]) await actions.unlinkDesktop(id);
     renderUI(<ModelPicker id="m" value="" onChange={() => {}} />);
     expect(screen.getByRole("link", { name: "Add a key in Models & keys" })).toHaveAttribute("href", "/settings/models");
     expect(screen.getByRole("link", { name: /use your own Claude Code/i })).toHaveAttribute("href", "/settings/local-agents");
@@ -59,7 +59,7 @@ describe("ModelPicker and local agents (ADR 0033)", () => {
   });
 
   it("without a linked computer, one quiet item points to Local agents, and a chosen tool still reads by name", async () => {
-    await actions.unlinkDesktop("dk_ali_pc");
+    for (const id of ["dk_ali_pc", "dk_mini_pc"]) await actions.unlinkDesktop(id);
     const { user } = renderUI(<ModelPicker id="m" value="desktop:claude-code/sonnet" onChange={() => {}} />);
     expect(screen.getByRole("combobox")).toHaveTextContent("Claude Code · sonnet");
     await user.click(screen.getByRole("combobox"));

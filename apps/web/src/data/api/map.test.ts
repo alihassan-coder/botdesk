@@ -214,9 +214,10 @@ describe("local agents (ADR 0033)", () => {
       tokenHint: "x9Qa", agents: [claude, { ...claude, id: "a-tool-from-later", name: "Later" }],
     });
     expect(desktop).toEqual({
-      id: "d1", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", online: true, createdAt: "2026-12-18T09:58:00Z", tokenHint: "x9Qa",
+      id: "d1", name: "Ali's PC", platform: "win32", appVersion: "0.2.0", alwaysOn: false, online: true, createdAt: "2026-12-18T09:58:00Z", tokenHint: "x9Qa",
       agents: [{ ...claude, models: [{ id: "sonnet", name: "Sonnet" }] }],
     });
+    expect(toDesktop({ ...desktopOut, alwaysOn: true }).alwaysOn).toBe(true);
     expect(toDesktop({ ...desktopOut, lastSeenAt: "2026-12-18T10:00:00Z" }).lastSeenAt).toBe("2026-12-18T10:00:00Z");
   });
 

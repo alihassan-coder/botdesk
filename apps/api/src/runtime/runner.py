@@ -87,6 +87,7 @@ from src.services.browser_tools import BrowserTools
 from src.services.computer_service import Computers
 from src.services.computer_tools import ComputerTools
 from src.services.credential_vault import CredentialVault
+from src.services.desktop_service import BotInChat
 from src.services.file_tools import FileTools
 from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
@@ -630,7 +631,10 @@ class RunManager:
             model_for=_once_per_model(lambda model_id: self.model_for(ticket.org_id, model_id, ticket.requester_id)),
             price_for=lambda model_id: self.price_for(ticket.org_id, model_id, ticket.requester_id),
             default_model=lambda local_agents: self.default_model(
-                ticket.org_id, ticket.requester_id, local_agents=local_agents
+                ticket.org_id,
+                ticket.requester_id,
+                local_agents=local_agents,
+                chat=BotInChat(ticket.thread_id, ticket.bot_id),
             ),
             in_background=self.in_background,
             unstoppable=self.unstoppable,

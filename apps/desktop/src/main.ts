@@ -11,7 +11,7 @@ import { checkFromMenu, startUpdates } from "./auto-update";
 import { listenToBridge } from "./bridge";
 import { createLocalAgents, type LocalAgents } from "./local-agents";
 import { setAppMenu } from "./menu";
-import { isSameOrigin, parseServerAddress, type Notice } from "./rules";
+import { isSameOrigin, parseServerAddress, PUBLIC_SERVER, type Notice } from "./rules";
 import { guardPermissions, hardenAllWebContents, keepOnServer } from "./safety";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { createTray } from "./tray";
@@ -22,7 +22,7 @@ const APP_ID = "dev.botdesk.desktop";
  * The BotDesk server this app opens: the public one (ADR 0032). The app never asks for an address.
  * To use your own server, change this and build the app yourself (README, "Your own server").
  */
-const SERVER = "https://botdesk-team.vercel.app";
+const SERVER = PUBLIC_SERVER;
 /** The window's storage on disk, so the session cookie survives restarts (one Session per device). */
 const PARTITION = "persist:botdesk";
 /** Where the app opens on the server: the app's home, or sign-in first when signed out. */

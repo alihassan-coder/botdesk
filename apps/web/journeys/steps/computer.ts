@@ -1,18 +1,14 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { _electron, expect, test, type ElectronApplication, type Page, type TestInfo } from "@playwright/test";
 import { WEB_URL } from "../addresses";
 import type { AiAccount } from "./ai";
+import { cleanSettings, newHome, programsOf, removeFolder } from "./home";
 import type { OwnTool } from "./own-tools";
 
 const DESKTOP = resolve("../desktop"); // the journeys run in apps/web
-/** Where the real tools are, each installed by npm in a folder of its own (own-tools.ts). */
-const TOOLS_FOLDER = process.env.JOURNEYS_OWN_TOOLS ?? "";
-/** Settings of this computer's own that would point the app or a tool at its owner's things. */
-const OWNERS_SETTINGS = /^(BOTDESK_|CLAUDE|ANTHROPIC_|CODEX|OPENAI_|OPENCODE|XDG_(CONFIG|DATA|STATE|CACHE)_HOME)/;
 
 /**
  * A person's computer: the desktop app as they installed it, and the AI tool they use, with their own AI company
@@ -30,7 +26,7 @@ export class Computer {
   ) {}
 
   static async start(tool: OwnTool, ai: AiAccount): Promise<Computer> {
-    const home = mkdtempSync(join(tmpdir(), "botdesk-journey-"));
+    const home = newHome();
     try {
       return await Computer.open(tool, ai, home);
     } catch (error) {
@@ -40,15 +36,12 @@ export class Computer {
   }
 
   private static async open(tool: OwnTool, ai: AiAccount, home: string): Promise<Computer> {
-    const programs = join(TOOLS_FOLDER, tool.folder, "node_modules", ".bin");
-    const inherited = Object.entries(process.env).filter(([name, value]) => value !== undefined && !OWNERS_SETTINGS.test(name));
+    const programs = programsOf(tool);
     const app = await _electron.launch({
       executablePath: createRequire(join(DESKTOP, "package.json"))("electron") as string,
       args: [DESKTOP],
       env: {
-        ...(Object.fromEntries(inherited) as Record<string, string>),
-        HOME: home,
-        USERPROFILE: home,
+        ...cleanSettings(home),
         BOTDESK_SERVER_URL: WEB_URL,
         BOTDESK_USER_DATA: join(home, "botdesk-app"),
         BOTDESK_AGENTS_PATH: programs,
@@ -92,10 +85,6 @@ async function quit(app: ElectronApplication, program: ChildProcess) {
   program.once("exit", () => console.log(`[desktop app] gone ${((Date.now() - asked) / 1000).toFixed(1)} seconds after it was asked to quit`));
   const closed = await Promise.race([app.close().then(() => true, () => false), new Promise<boolean>((done) => setTimeout(() => done(false), 30_000))]);
   if (!closed && program.exitCode === null && program.signalCode === null) program.kill("SIGKILL");
-}
-
-function removeFolder(folder: string) {
-  rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 /** Settings → Local agents: links this computer, and sees the tool it found. */

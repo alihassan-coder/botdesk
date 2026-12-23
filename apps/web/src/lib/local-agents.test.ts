@@ -6,7 +6,7 @@ const agent = (patch: Partial<LocalAgent>): LocalAgent => ({
   id: "claude-code", name: "Claude Code", version: "2.1.347", status: "ready", detail: null, signInCommand: "claude", usesApiKey: false, models: [], ...patch,
 });
 const desktop = (id: string, agents: LocalAgent[]): Desktop => ({
-  id, name: id, platform: "win32", appVersion: "0.2.0", online: true, createdAt: "2026-12-18T09:00:00Z", tokenHint: "abcd", agents,
+  id, name: id, platform: "win32", appVersion: "0.2.0", alwaysOn: false, online: true, createdAt: "2026-12-18T09:00:00Z", tokenHint: "abcd", agents,
 });
 
 describe("local agent models (desktop:<agent>/<model>)", () => {

@@ -65,6 +65,7 @@ from src.services import (
     tool_execution_service,
     usage_service,
 )
+from src.services.desktop_service import BotInChat, ready_desktop
 from src.services.local_turn_core import (
     BOTDESK_CALL,
     OWN_STEP,
@@ -79,7 +80,6 @@ from src.services.local_turn_core import (
     turn_view,
 )
 from src.services.local_turn_record import MAX_STEPS
-from src.services.local_turn_waits import ready_desktop
 from src.services.push_notices import Tell
 from src.services.run_event_service import add_event
 
@@ -148,9 +148,9 @@ async def hand_over(
     reply_message_id: uuid.UUID,
     context: TurnContext | None = None,
 ) -> LocalTurn | NoDesktop:
-    """Make the run's turn, `queued`, on the requester's desktop that has the agent ready: the one seen most
-    recently (online if any is). One turn per run: asking again returns it. With no such desktop, no turn.
-    `context`: what the run knows besides the chat, for the agent's instructions."""
+    """Make the run's turn, `queued`, on the requester's desktop that has the agent ready (`ready_desktop` says
+    which). One turn per run: asking again returns it. With no such desktop, no turn. `context`: what the run
+    knows besides the chat, for the agent's instructions."""
     run = await lock_run(db, run_id)
     if run is None:
         raise NotFound("This run doesn't exist.")
@@ -159,12 +159,13 @@ async def hand_over(
     bot = await db.get(Bot, run.bot_id)
     assert bot is not None  # a run goes with its bot
     requester = await db.get(User, run.requester_id) if run.requester_id else None
-    desktop = await ready_desktop(db, requester.id, local.agent) if requester else None
+    chat = BotInChat(run.thread_id, run.bot_id)
+    desktop = await ready_desktop(db, requester.id, local, chat) if requester else None
     if requester is None or desktop is None:
         who = f"{requester.name} has" if requester else "nobody in particular asked for this run, so there's"
         return NoDesktop(
-            f"@{bot.handle} works through {local.agent_name} on the computer of whoever asks, and {who} no BotDesk "
-            f"desktop app with {local.agent_name} ready. Set a backup model in the bot's settings to cover this."
+            f"@{bot.handle} works through {local.agent_name} on the computer of whoever asks, and {who} no linked "
+            f"computer with {local.agent_name} ready. Set a backup model in the bot's settings to cover this."
         )
     if not await thread_service.can_follow(db, run.thread_id, requester.id):  # they left while it was queued
         return NoDesktop(f"{requester.name} isn't in this chat any more, so @{bot.handle} can't use their computer.")

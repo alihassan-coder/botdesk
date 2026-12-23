@@ -4,6 +4,9 @@
  * over the bridge (ADR 0031 §4).
  */
 
+/** The public BotDesk server: the app's window shows it, and the command links to it unless told another. */
+export const PUBLIC_SERVER = "https://botdesk-team.vercel.app";
+
 /** A BotDesk server address as the person typed it, cleaned up to its origin ("https://botdesk.example.com"). */
 export type AddressResult = { ok: true; origin: string } | { ok: false; error: string };
 

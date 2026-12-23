@@ -84,6 +84,7 @@ Start at login only works in the installed app.
 | `src/preload.ts`, `src/bridge.ts` | The bridge: `window.botdesk` in the page (`isDesktop`, `version`, `notify`, `setWaitingCount`, `localAgents`, `updates`), and the main process's checks of every message |
 | `src/updates.ts`, `src/auto-update.ts` | New versions: the update state as plain functions, and electron-updater (or the pretend update) feeding it |
 | `src/local-agents/` | Local agents. `local-agents.ts` is the module the app uses; `runner.ts` takes and runs turns; `agents/` has one adapter per tool (Claude Code, Codex, and ACP for OpenCode, Antigravity and Copilot CLI); `process/` finds and starts programs safely; `mcp-server.ts` is the turn's local MCP server, where `permission-mcp.ts` turns Claude Code's questions into approvals and `bot-tools.ts` offers the bot's own tools. Only `index.ts` imports Electron |
+| `src/command/` | The `botdesk` command: the same local agents without a window, on a computer that's always on ([below](#the-botdesk-command)). Never part of the installers |
 | `src/static/` | The "Can't reach BotDesk" screen |
 | `apps/web/src/lib/desktop.ts` | The web app's side: the only code that touches `window.botdesk`, and does nothing in a browser |
 | `apps/web/src/features/shell/desktop-approvals.tsx` | Sends the waiting count and new approvals to the bridge |
@@ -91,6 +92,14 @@ Start at login only works in the installed app.
 **Tests:** `pnpm --filter @botdesk/desktop test` builds the app and runs `tests/` with Playwright: the rules and the update states as plain functions; local agents in `tests/local-agents/` against fake tools (`fixtures/`: small Node scripts that speak like Claude Code, Codex and ACP agents) and a fake BotDesk server; and the real app, opened against a tiny local server (the bridge, linking, the pretend update) and against an address where nothing answers (the "Can't reach BotDesk" screen, which can't use the bridge). No test starts the AI tools installed on your computer, except the opt-in OpenCode one. `pnpm --filter @botdesk/desktop typecheck` checks the types.
 
 **Icons and installer pictures** come from the logo in [docs/design/logo](../../docs/design/logo/README.md). If the logo changes, run `pnpm --filter @botdesk/desktop icons` (it draws them with your installed Chrome) and commit `build/` and `assets/`.
+
+## The `botdesk` command
+
+For a computer without a window ([ADR 0052](../../docs/adr/0052-bots-that-work-while-your-laptop-is-closed.md); for people: [Bots that work while your laptop is closed](../../docs/always-on-computer.md)). `src/command/` is a second way into the same code: `cli.ts` reads the words, `run.ts` starts `LocalAgents` with a terminal around it, `service.ts` hands it to systemd or launchd, and `link-file.ts` keeps the token in a file, which only the command does. It loads nothing but Node.js's own modules and never Electron, and the app never loads `src/command/`; `tests/command/separate.spec.ts` checks both.
+
+- **Try it against your own server:** `pnpm --filter @botdesk/desktop build`, then `node apps/desktop/dist/command/main.js link <code> --server http://localhost:8000` with a code from the page, and `node apps/desktop/dist/command/main.js run`. It uses your home folder; set `HOME` (on Windows `USERPROFILE`) to another one to keep them apart.
+- **Pack it:** `pnpm --filter @botdesk/desktop pack:command` writes `release/botdesk-command.tgz`: about 40 files, no dependencies.
+- **Tests:** `tests/command/` runs the compiled command against the fake server. With `BOTDESK_COMMAND_ARCHIVE` set, `real-service.spec.ts` also installs it as a service for the signed-in user; that's for GitHub's machines.
 
 ## Building the installer
 

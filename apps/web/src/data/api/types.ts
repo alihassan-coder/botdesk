@@ -870,7 +870,15 @@ export interface ApiDesktop {
   lastSeenAt: string | null;
   createdAt: string;
   tokenHint: string;
+  /** Linked with the `botdesk` command (ADR 0052). An API from before it doesn't say. */
+  alwaysOn?: boolean;
   agents: ApiLocalAgent[];
+}
+
+/** `POST /desktops/link-code`: a code that links one always-on computer, in this answer only. */
+export interface ApiLinkCode {
+  code: string;
+  expiresAt: string;
 }
 
 /** `POST /desktops`: the desktop, and its token, which is in this answer only. */

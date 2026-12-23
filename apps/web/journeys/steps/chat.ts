@@ -40,9 +40,9 @@ export async function deny(page: Page, card: Locator) {
   }, { box: true });
 }
 
-/** The line under a reply that says what was checked; opened, it lists what was done and how BotDesk knows. */
+/** The line under the newest reply that says what was checked; opened, it lists what was done and how BotDesk knows. */
 export async function openReceipt(page: Page, title: string, summary: RegExp): Promise<Locator> {
-  await conversation(page, title).getByRole("button", { name: summary }).click();
+  await conversation(page, title).getByRole("button", { name: summary }).last().click();
   return conversation(page, title).getByRole("list", { name: /what was done/i });
 }
 

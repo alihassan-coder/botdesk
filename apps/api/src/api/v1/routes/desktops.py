@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
-from src.api.deps import CurrentUser, Db, Runs
+from src.api.deps import ClientIp, CurrentUser, Db, Limiter, Runs
 from src.controllers import desktop_controller
 from src.core.errors import TooManyRequests
 from src.core.rate_limit import Limit
@@ -13,11 +13,13 @@ from src.schemas.desktop import (
     AgentsReportIn,
     DesktopCreatedOut,
     DesktopIn,
+    DesktopLinkIn,
     DesktopListOut,
     DesktopOut,
     DesktopRename,
     EventsIn,
     EventsOut,
+    LinkCodeOut,
     LocalTurnOut,
     PermissionAnswer,
     PermissionAsk,
@@ -30,7 +32,7 @@ from src.services import desktop_service
 
 # People's own computers (session cookie): a desktop belongs to a person, not an organization.
 router = APIRouter(prefix="/desktops", tags=["desktops"])
-# The desktop app's own door (ADR 0033): its desktop token, never a session.
+# The desktop app's and the `botdesk` command's own door (ADR 0033, 0052): their desktop token, never a session.
 desktop_router = APIRouter(prefix="/desktop", tags=["desktops"])
 
 CALLS_PER_MINUTE = 600  # per desktop
@@ -73,6 +75,13 @@ async def link_desktop(body: DesktopIn, user: CurrentUser, db: Db) -> DesktopCre
     return await desktop_controller.link_desktop(db, user, body)
 
 
+@router.post("/link-code", status_code=status.HTTP_201_CREATED)
+async def new_link_code(user: CurrentUser, db: Db) -> LinkCodeOut:
+    """A code to link a computer that's always on with (`botdesk link <code>` there, ADR 0052). It works once, for
+    ten minutes, and ends the one you made before. The code is in this answer only."""
+    return await desktop_controller.new_link_code(db, user)
+
+
 @router.get("")
 async def list_desktops(user: CurrentUser, db: Db) -> DesktopListOut:
     """Your linked computers, newest first."""
@@ -89,6 +98,20 @@ async def unlink_desktop(desktop_id: uuid.UUID, user: CurrentUser, db: Db, runs:
     """Unlink it: its token stops working at once, the turn it works on fails and the ones waiting for it
     are cancelled."""
     await desktop_controller.unlink_desktop(db, runs, user, desktop_id)
+
+
+@desktop_router.post("/link", status_code=status.HTTP_201_CREATED)
+async def link_with_code(body: DesktopLinkIn, db: Db, limiter: Limiter, ip: ClientIp) -> DesktopCreatedOut:
+    """The `botdesk` command links its computer with a code from Settings → Local agents. No session and no token:
+    the code says whose computer it is. 400 for a wrong, a used and an expired code alike. The desktop's token is in
+    this answer only."""
+    return await desktop_controller.link_with_code(db, body, limiter=limiter, ip=ip)
+
+
+@desktop_router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+async def unlink_this_desktop(desktop: ThisDesktop, db: Db, runs: Runs) -> None:
+    """The computer unlinks itself (`botdesk unlink`): as when its owner does it on the website."""
+    await desktop_controller.unlink_this_desktop(db, runs, desktop)
 
 
 @desktop_router.get("")
@@ -122,10 +145,12 @@ async def add_events(turn_id: uuid.UUID, body: EventsIn, desktop: ThisDesktop, d
 
 @desktop_router.post("/turns/{turn_id}/permissions")
 async def ask_permission(
-    turn_id: uuid.UUID, body: PermissionAsk, desktop: ThisDesktop, db: Db, runs: Runs, wait: Wait = 0
+    turn_id: uuid.UUID, body: PermissionAsk, desktop: ThisDesktop, request: Request, db: Db, runs: Runs, wait: Wait = 0
 ) -> PermissionAnswer:
     """May the agent do this? BotDesk's policy answers, or a person: `pending` until they do (ask again)."""
-    return await desktop_controller.ask_permission(db, runs, desktop, turn_id, body, wait=wait)
+    return await desktop_controller.ask_permission(
+        db, runs, desktop, turn_id, body, wait=wait, hung_up=request.is_disconnected
+    )
 
 
 @desktop_router.post("/turns/{turn_id}/permissions/{request_id}/withdraw", status_code=status.HTTP_204_NO_CONTENT)

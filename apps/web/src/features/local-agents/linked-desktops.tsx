@@ -1,4 +1,5 @@
-import { Laptop } from "lucide-react";
+import { Laptop, PcCase } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TimeAgo } from "@/components/time-ago";
@@ -9,8 +10,8 @@ import { RenameDesktopDialog } from "./rename-desktop-dialog";
 import { UnlinkDesktopButton } from "./unlink-desktop-button";
 
 /**
- * Your linked computers, each with whether it's online and which tools are ready there, to rename or
- * unlink. `except` leaves out this computer, which has its own card in the desktop app.
+ * Your linked computers, each with whether it's online, whether it's one that's always on (ADR 0052) and
+ * which tools are ready there, to rename or unlink. `except` leaves out this computer, which has its own card in the desktop app.
  */
 export function LinkedDesktops({ except, empty }: { except?: string | null; empty: string }) {
   const desktops = useDesktops();
@@ -39,20 +40,27 @@ export function LinkedDesktops({ except, empty }: { except?: string | null; empt
 
 function DesktopRow({ desktop }: { desktop: Desktop }) {
   const ready = desktop.agents.filter((a) => a.status === "ready").map((a) => a.name);
+  const Icon = desktop.alwaysOn ? PcCase : Laptop;
   return (
     <li className="flex flex-wrap items-center gap-3 p-4">
       <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted text-muted-foreground">
-        <Laptop className="size-4.5" aria-hidden />
+        <Icon className="size-4.5" aria-hidden />
       </span>
       <div className="min-w-0 flex-1 basis-40">
         <p className="flex items-center gap-1 font-medium">
           <span className="truncate">{desktop.name}</span>
           <RenameDesktopDialog desktop={desktop} />
+          {desktop.alwaysOn && <Badge variant="secondary">Always on</Badge>}
         </p>
         <p className="text-sm text-muted-foreground">
           <OnlineState desktop={desktop} />
         </p>
         {ready.length > 0 && <p className="text-xs text-muted-foreground">{ready.join(", ")}</p>}
+        {desktop.alwaysOn && !desktop.online && (
+          <p className="mt-1 text-xs text-pretty">
+            Your bots wait for it. See that it&apos;s on, then run <code translate="no" className="font-mono">~/.local/bin/botdesk status</code> there.
+          </p>
+        )}
       </div>
       <UnlinkDesktopButton desktopId={desktop.id} name={desktop.name} />
     </li>

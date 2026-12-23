@@ -9,23 +9,28 @@ const linkedHere = { ...unlinkedComputer, linked: true, desktopId: "dk_ali_pc", 
 
 describe("Settings → Local agents in a browser", () => {
   it("says what local agents are, points to the desktop app, and lists your computers to unlink", async () => {
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
 
     expect(screen.getByText(/use the Claude Code, Codex or OpenCode you already pay for/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Get the desktop app" })).toHaveAttribute("href", "/downloads");
-    const computers = screen.getByRole("list", { name: "Your computers" });
-    expect(within(computers).getByText("Ali's PC")).toBeInTheDocument();
-    expect(within(computers).getByText("Online")).toBeInTheDocument();
-    expect(within(computers).getByText(/Claude Code, Codex/)).toBeInTheDocument();
+    const [pc, mini] = within(screen.getByRole("list", { name: "Your computers" })).getAllByRole("listitem");
+    expect(within(pc).getByText("Ali's PC")).toBeInTheDocument();
+    expect(within(pc).getByText("Online")).toBeInTheDocument();
+    expect(within(pc).getByText(/Claude Code, Codex/)).toBeInTheDocument();
+    expect(within(pc).queryByText("Always on")).not.toBeInTheDocument();
+    expect(within(mini).getByText("Mini PC")).toBeInTheDocument();
+    expect(within(mini).getByText("Always on")).toBeInTheDocument();
 
-    await user.click(within(computers).getByRole("button", { name: "Unlink" }));
-    expect(screen.getByRole("alertdialog", { name: "Unlink Ali's PC?" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Unlink" }));
+    for (const [row, name] of [[pc, "Ali's PC"], [mini, "Mini PC"]] as const) {
+      await user.click(within(row).getByRole("button", { name: "Unlink" }));
+      expect(screen.getByRole("alertdialog", { name: `Unlink ${name}?` })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Unlink" }));
+    }
     expect(await screen.findByText(/No computer is linked yet/)).toBeInTheDocument();
   }, 15_000);
 
   it("renames a computer, as chats will show it", async () => {
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
     await user.click(screen.getByRole("button", { name: "Rename Ali's PC" }));
     const name = screen.getByLabelText("Name");
     await user.clear(name);
@@ -40,7 +45,7 @@ describe("Settings → Local agents in the desktop app", () => {
 
   it("shows every tool's status, with the sign-in command to copy and a warning when an API key bills", async () => {
     app.install({ state: { ...unlinkedComputer, agents: [{ ...claudeCode, usesApiKey: true, detail: "Using an API key" }, codex, opencode, antigravity] } });
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
 
     const tools = await screen.findByRole("list", { name: "Tools on this computer" });
     const [claude, codexRow, opencodeRow, antigravityRow] = within(tools).getAllByRole("listitem");
@@ -71,7 +76,7 @@ describe("Settings → Local agents in the desktop app", () => {
 
   it("changes and opens the working folder through the app", async () => {
     app.install();
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
     expect(await screen.findByText("C:\\Users\\ali\\BotDesk")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Change" }));
     await user.click(screen.getByRole("button", { name: "Open" }));
@@ -81,10 +86,11 @@ describe("Settings → Local agents in the desktop app", () => {
 
   it("a linked computer shows its live connection, from the app's changes, and lists only your other computers", async () => {
     app.install({ state: { ...linkedHere, connection: "connecting" } });
-    renderUI(<LocalAgentsSettings />);
+    renderUI(<LocalAgentsSettings commandReady />);
     expect(await screen.findByText("Connecting…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unlink" })).toBeInTheDocument();
-    expect(screen.getByText(/No other computers/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename Ali's PC" })).toBeInTheDocument();
+    const others = within(screen.getByRole("list", { name: "Your computers" })).getAllByRole("listitem");
+    expect(others.map((row) => within(row).getByRole("button", { name: /^Rename/ }).getAttribute("aria-label"))).toEqual(["Rename Mini PC"]);
 
     app.emit({ ...linkedHere, activeTurns: [{ id: "lt1", botName: "Scout", agent: "claude-code", startedAt: "2026-12-18T10:00:00Z" }] });
     expect(await screen.findByText("Connected: your bots can work here")).toBeInTheDocument();
@@ -93,20 +99,20 @@ describe("Settings → Local agents in the desktop app", () => {
 
   it("a computer linked to someone else's account offers to work for you instead", async () => {
     app.install({ state: { ...linkedHere, desktopId: "someone-elses" } });
-    renderUI(<LocalAgentsSettings />);
+    renderUI(<LocalAgentsSettings commandReady />);
     expect(await screen.findByText("Linked to someone else's account.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Use this computer for me" })).toBeInTheDocument();
   });
 
   it("says when the link only lasts until the app closes", async () => {
     app.install({ state: { ...unlinkedComputer, secureStorage: false } });
-    renderUI(<LocalAgentsSettings />);
+    renderUI(<LocalAgentsSettings commandReady />);
     expect(await screen.findByText(/no safe place to keep the link, so it lasts until you close the app/)).toBeInTheDocument();
   });
 
   it("an app from before local agents points to the downloads page", () => {
     app.install({ old: true });
-    renderUI(<LocalAgentsSettings />);
+    renderUI(<LocalAgentsSettings commandReady />);
     expect(screen.getByText(/This version of the desktop app \(0\.1\.0\) can't run local agents yet/)).toBeInTheDocument();
     const updates = screen.getAllByRole("link", { name: "Update the desktop app" });
     expect(updates.map((l) => l.getAttribute("href"))).toEqual(["/downloads", "/downloads"]);
@@ -129,7 +135,7 @@ describe("Use this computer, on an account", () => {
       },
     };
     await signInOnApi();
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
 
     expect(await screen.findByText("Your bots can't work here yet.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Use this computer" }));
@@ -146,7 +152,7 @@ describe("Settings → Local agents when the desktop app doesn't answer", () => 
     app.install();
     app.localAgents.getState.mockRejectedValueOnce(new Error("No handler registered for 'local-agents:get-state'"));
     app.updates.getState.mockRejectedValueOnce(new Error("No handler registered for 'updates:get-state'"));
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
 
     const alerts = await screen.findAllByRole("alert");
     expect(alerts.map((a) => a.textContent)).toEqual([expect.stringContaining("Couldn't reach the desktop app."), expect.stringContaining("Couldn't reach the desktop app.")]);
@@ -168,7 +174,7 @@ describe("Unlinking this computer when the app can't forget the link", () => {
     api.routes["DELETE /api/v1/desktops/d1"] = { status: 204 };
     app.localAgents.unlink.mockRejectedValueOnce(new Error("The link store is locked."));
     await signInOnApi();
-    const { user } = renderUI(<LocalAgentsSettings />);
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
 
     expect(await screen.findByText("Connected: your bots can work here")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Unlink" }));

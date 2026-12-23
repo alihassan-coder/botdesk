@@ -35,6 +35,7 @@ import { accountFor, rememberOAuthReturn } from "@/lib/connections";
 import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
+import { linkCommand, PUBLIC_SERVER, reachableFrom } from "@/lib/always-on";
 import { firstName } from "@/lib/home";
 import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
@@ -2657,6 +2658,14 @@ function notConnected(providers: ModelProvider[]): ModelProvider[] {
  * In the demo, Ali's PC is listed and nothing reaches the app: linking needs an account.
  */
 
+/**
+ * The one command that links a computer that's always on (ADR 0052), with a new code in it. `before`: the
+ * computers there are already, to see the new one come. `sample`: the demo's, with no code.
+ */
+export type NewLinkCode =
+  | { ok: true; command: string; expiresAt: string; reach: ReturnType<typeof reachableFrom>; before: string[]; sample?: true }
+  | { ok: false; error: string };
+
 const LINKING_NEEDS_AN_ACCOUNT = "Linking a computer needs an account. Sign up, then use this computer here.";
 const UPDATE_THE_APP = "This version of the desktop app can't run local agents. Update it from the downloads page.";
 
@@ -2824,7 +2833,7 @@ const appUpdate = appValue<AppUpdateView>(
 const NO_UPDATES: AppUpdateView = { available: false, update: null, failed: false };
 
 const desktopActions = {
-  /** Your linked desktops (Settings → Local agents). The demo has Ali's PC. */
+  /** Your linked desktops (Settings → Local agents). The demo has Ali's PC and a mini PC that's always on. */
   loadDesktops({ force = false }: { force?: boolean } = {}): Promise<void> {
     if (isDemoMode() || state.authStatus !== "signed-in") return Promise.resolve();
     const userId = state.currentUserId;
@@ -2866,6 +2875,24 @@ const desktopActions = {
     }
     setDesktops((items) => [desktop, ...items.filter((d) => d.id !== desktop.id)]);
     return { ok: true };
+  },
+
+  /** "Add a computer that's always on": the command to run there, with a code that works once. */
+  async newLinkCode(): Promise<NewLinkCode> {
+    if (isDemoMode()) {
+      const sample = linkCommand({ code: "XXXX-XXXX-XXXX-XXXX", web: PUBLIC_SERVER, api: PUBLIC_SERVER });
+      return { ok: true, command: sample, expiresAt: new Date(Date.now() + 600_000).toISOString(), reach: "anywhere", before: [], sample: true };
+    }
+    try {
+      const [{ code, expiresAt }] = await Promise.all([desktopApi.linkCode(), desktopActions.loadDesktops({ force: true })]);
+      const api = apiOrigin();
+      return {
+        ok: true, command: linkCommand({ code, web: window.location.origin, api }), expiresAt: asUtc(expiresAt), reach: reachableFrom(api),
+        before: state.desktops.items.map((d) => d.id),
+      };
+    } catch (error) {
+      return failure(error);
+    }
   },
 
   /** Unlink a desktop: its token stops working, and this computer forgets it when it's this one. */

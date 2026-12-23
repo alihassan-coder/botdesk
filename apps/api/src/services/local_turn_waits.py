@@ -36,6 +36,7 @@ from src.schemas.desktop import TurnLimit
 from src.services import local_turn_core as core
 from src.services import local_turn_record as record
 from src.services import run_service, tool_execution_service
+from src.services.desktop_service import ONLINE_SECONDS, BotInChat, is_online, ready_desktop
 from src.services.run_event_service import add_event
 
 RESET_MARGIN = timedelta(minutes=1)  # a limit's clock and ours aren't the same
@@ -307,17 +308,23 @@ async def _not_taken(db: AsyncSession, turn: LocalTurn, settings: Settings, now:
     queued_at = as_utc(turn.resume_at or turn.created_at)
     if queued_at > now - timedelta(seconds=settings.local_turn_wait_seconds):
         return False
-    _, desktop = _names(turn, await core.desktop_name_of(db, turn.desktop_id))
     if await _backup_may_take_it(db, turn):
-        waited = core.duration(settings.local_turn_wait_seconds)
-        return await _expire(db, turn, f"{desktop} didn't pick this up in {waited}. Is the BotDesk app open?")
+        return await _expire(db, turn, await _not_picked_up(db, turn, settings.local_turn_wait_seconds))
     if turn.waiting_reason != "offline":
         core.begin_wait(turn, "offline", queued_at)
         await core.announce(db, turn)
     if as_utc(turn.waiting_since or queued_at) > now - timedelta(hours=settings.local_turn_offline_hours):
         return False
-    waited = core.duration(settings.local_turn_offline_hours * 3600)
-    return await _expire(db, turn, f"{desktop} didn't pick this up in {waited}. Is the BotDesk app open?")
+    return await _expire(db, turn, await _not_picked_up(db, turn, settings.local_turn_offline_hours * 3600))
+
+
+async def _not_picked_up(db: AsyncSession, turn: LocalTurn, seconds: int) -> str:
+    desktop = await db.get(Desktop, turn.desktop_id) if turn.desktop_id else None
+    _, name = _names(turn, desktop.name if desktop else None)
+    hint = (
+        "Is it on, with the botdesk command running?" if desktop and desktop.always_on else "Is the BotDesk app open?"
+    )
+    return f"{name} didn't pick this up in {core.duration(seconds)}. {hint}"
 
 
 async def _expire(db: AsyncSession, turn: LocalTurn, error: str) -> bool:
@@ -416,6 +423,10 @@ async def take_next(
     again). Not those of a chat or an organization its owner has left: a turn carries the bot's instructions,
     memories and chat. Two calls never take the same turn.
 
+    One that nobody has begun moves here from another computer of the same member that is off, if this is the
+    one `ready_desktop` would choose now (ADR 0052). One that has begun never does: its session and files are
+    there.
+
     `running`: the turns the app still runs an agent for, from an app that knows a turn may be handed to it
     again. A turn of this desktop that was `working` and isn't among them has lost its agent (the app was
     closed, or never got our answer), if nothing was heard of it since the app asked. `None`: an app from
@@ -430,18 +441,31 @@ async def take_next(
             func.coalesce(LocalTurn.last_event_at, LocalTurn.started_at) < asked_at,
         )
         mine = and_(LocalTurn.id.not_in(running), or_(queued, gone))
+    this = await db.get(Desktop, desktop_id)
+    can_do = [agent.get("id") for agent in this.agents if agent.get("status") == "ready"] if this else []
+    elsewhere = and_(
+        queued,
+        LocalTurn.attempts == 0,
+        LocalTurn.agent.in_(can_do),
+        LocalTurn.desktop_id != desktop_id,
+        LocalTurn.requester_id == (this.user_id if this else None),
+        exists().where(
+            Desktop.id == LocalTurn.desktop_id, Desktop.last_seen_at < utcnow() - timedelta(seconds=ONLINE_SECONDS)
+        ),
+    )
     ids = await db.scalars(
         select(LocalTurn.id)
-        .where(LocalTurn.desktop_id == desktop_id, mine, core.REQUESTER_IS_THERE)
-        .order_by(LocalTurn.created_at, LocalTurn.id)
-        .limit(5)
+        .where(or_(and_(LocalTurn.desktop_id == desktop_id, mine), elsewhere), core.REQUESTER_IS_THERE)
+        # Its own first: however many wait for a computer that's off, they hold up nothing here.
+        .order_by(LocalTurn.desktop_id != desktop_id, LocalTurn.created_at, LocalTurn.id)
+        .limit(20)
     )
     for turn_id in ids.all():
         found = await core.locked(db, turn_id)
         if found is None:
             continue
         turn, run = found
-        if turn.desktop_id != desktop_id:  # it was given to another agent, on another computer, meanwhile
+        if turn.desktop_id != desktop_id and not await _moves_to(db, turn, desktop_id):
             continue
         if turn.state in ("working", "interrupted"):
             if running is None or not turn.can_resume or core.last_heard(turn) >= asked_at:
@@ -452,6 +476,22 @@ async def take_next(
         elif turn.state == "queued" and (running is not None or turn.attempts == 0):
             return await _take(db, turn, can_resume=running is not None)
     return None
+
+
+async def _moves_to(db: AsyncSession, turn: LocalTurn, desktop_id: uuid.UUID) -> bool:
+    """Whether a turn that waits for another computer goes to this one now: nobody has begun it, its own computer
+    is off, and of the others this is the one that would get it. Then it does, with the whole chat."""
+    if turn.state != "queued" or turn.attempts or turn.desktop_id is None or turn.requester_id is None:
+        return False
+    its_own = await db.get(Desktop, turn.desktop_id)
+    if its_own is None or is_online(its_own) or turn.bot_id is None:
+        return False
+    local = LocalAgentModel(turn.agent, turn.model)
+    chosen = await ready_desktop(db, turn.requester_id, local, BotInChat(turn.thread_id, turn.bot_id))
+    if chosen is None or chosen.id != desktop_id:
+        return False
+    await _start_anew(db, turn, local, chosen)
+    return True
 
 
 async def _take(db: AsyncSession, turn: LocalTurn, *, can_resume: bool) -> Taken:
@@ -528,7 +568,8 @@ async def switch(db: AsyncSession, run: Run, *, model_id: str, now: datetime) ->
         agent, _ = _names(turn, None)
         await core.end(db, turn, state="failed", error=f"{agent} was waiting, so another model was chosen.")
         return turn, run if run.status == "waiting_desktop" else None
-    desktop = await ready_desktop(db, turn.requester_id, local.agent) if turn.requester_id else None
+    chat = BotInChat(turn.thread_id, run.bot_id)
+    desktop = await ready_desktop(db, turn.requester_id, local, chat) if turn.requester_id else None
     if desktop is None:
         raise BadRequest(f"None of your computers has {local.agent_name} ready. Choose another model.")
     if local.agent == turn.agent and desktop.id == turn.desktop_id and (turn.agent_session_id or not turn.attempts):
@@ -541,7 +582,8 @@ async def switch(db: AsyncSession, run: Run, *, model_id: str, now: datetime) ->
 
 
 async def _start_anew(db: AsyncSession, turn: LocalTurn, local: LocalAgentModel, desktop: Desktop) -> None:
-    """Another agent takes the turn, with the whole chat and what the last one did."""
+    """Another agent, or the same one on another computer, takes the turn, with the whole chat and what the last
+    one did."""
     before, _ = _names(turn, None)
     await core.expire_questions(db, turn)  # the new one doesn't know them
     await core.end_steps(db, turn, error=core.CUT_OFF)
@@ -562,18 +604,3 @@ async def _waiting_turn(db: AsyncSession, run: Run) -> LocalTurn:
     if found is None or found[0].state not in OPEN_TURN_STATES or found[0].state == "working":
         raise Conflict(NOT_WAITING)
     return found[0]
-
-
-async def ready_desktop(db: AsyncSession, user_id: uuid.UUID, agent: str) -> Desktop | None:
-    """The member's desktop to hand a turn for `agent` to: of those whose last report has it ready, the
-    one seen most recently. That's an online one when any is online; else the newest, which the turn
-    waits for."""
-    desktops = await db.scalars(
-        select(Desktop)
-        .where(Desktop.user_id == user_id)
-        .order_by(Desktop.last_seen_at.desc().nulls_last(), Desktop.created_at.desc())
-    )
-    for desktop in desktops:
-        if any(a.get("id") == agent and a.get("status") == "ready" for a in desktop.agents):
-            return desktop
-    return None

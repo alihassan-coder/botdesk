@@ -16,10 +16,13 @@ How a new version of the BotDesk desktop app reaches people, what they see while
    - checks that the tag matches the version in `package.json` (it stops if they differ);
    - makes a draft release for the tag;
    - builds on three computers at once: Windows (`BotDesk-Setup-0.2.0.exe`), macOS (`BotDesk-0.2.0-arm64.dmg` for Apple Silicon and `BotDesk-0.2.0-x64.dmg` for Intel) and Linux (`BotDesk-0.2.0-x86_64.AppImage` and `BotDesk-0.2.0-amd64.deb`), and uploads each to the draft;
-   - publishes the release and marks it **Latest** once all three have finished. If one fails, the release stays a draft, so nobody gets half of it. Fix the problem and run the failed job again, or delete the draft and the tag and start over.
+   - packs the `botdesk` command for computers that are always on (`botdesk-command.tgz`, [ADR 0052](../adr/0052-bots-that-work-while-your-laptop-is-closed.md)), starts it once, and uploads it too;
+   - publishes the release and marks it **Latest** once all of them have finished. If one fails, the release stays a draft, so nobody gets half of it. Fix the problem and run the failed job again, or delete the draft and the tag and start over.
 4. The release appears under **Releases** on the repository page. Share that link.
 
 **Updates.** An installed app checks for a newer release when it starts and every 6 hours, downloads it in the background and installs it the next time it quits. It reads the repository's **Latest** release, so keep the newest desktop release marked Latest. (The plugin SDK is released from the same repository; if an SDK release ever becomes Latest, update checks fail quietly until the next desktop release.) On macOS, updates only work for signed builds; until then, Mac users download new versions by hand.
+
+**The command and the web app.** Settings → Local agents shows a command that gets `/downloads/botdesk-command.tgz`, which leads to the newest release's file. While the newest release has no such file (all before 0.4.0), the page doesn't offer it; it does within minutes of a release that has.
 
 **Trying a build without releasing it.** On GitHub: Actions → **Desktop app** → **Run workflow**. The installers are attached to that run (Artifacts, kept 14 days) and no release is made. On your own computer, `pnpm --filter @botdesk/desktop dist` builds the installer for the system you're on into `apps/desktop/release/`.
 

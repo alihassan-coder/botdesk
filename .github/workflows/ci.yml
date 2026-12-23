@@ -2,7 +2,8 @@
 # The checks run as separate jobs at the same time (a public repo gets up to 20 jobs at once, 4 CPUs
 # each): the API's lint, types and plugin checks; its SQLite tests on 3 machines; its Postgres tests; the
 # web app's type check and lint; its tests; the web app in a real browser on its demo data; the whole app,
-# web and API together, used the way a stranger would; the desktop app; and the self-hosting smoke test.
+# web and API together, used the way a stranger would; the desktop app; the `botdesk` command; and the
+# self-hosting smoke test.
 # On your machine, `pnpm check` runs the same checks, `pnpm test:e2e` the demo-data browser ones and
 # `pnpm test:journeys` the whole app.
 name: CI
@@ -341,6 +342,7 @@ jobs:
         run: pnpm --filter @botdesk/web build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8300 # journeys/addresses.ts
+          COMMAND_ARCHIVE_URL: http://127.0.0.1:8398/botdesk-command.tgz
 
       # The desktop app, and the real tools people have, for it to work through: installed on this machine only,
       # with a made-up key and only our stand-in to talk to (journeys/steps/own-tools.ts). Fixed versions, so a new one of theirs can't break
@@ -357,6 +359,7 @@ jobs:
           "$OWN_TOOLS/claude-code/node_modules/.bin/claude" --version
           "$OWN_TOOLS/codex/node_modules/.bin/codex" --version
           "$OWN_TOOLS/opencode/node_modules/.bin/opencode" --version
+          pnpm --filter @botdesk/desktop run pack:command # for the computer that's always on
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # lets Electron's sandbox start
         env:
           OWN_TOOLS: ${{ runner.temp }}/own-tools
@@ -415,6 +418,16 @@ jobs:
 
       - name: Test
         run: xvfb-run --auto-servernum pnpm --filter @botdesk/desktop test
+
+  # The `botdesk` command (ADR 0052) as people get it, on Linux. On macOS it runs beside this (command.yml):
+  # GitHub sometimes has no Mac free for a long time, and that mustn't hold up a release.
+  command:
+    name: The command
+    needs: changed
+    if: needs.changed.outputs.desktop == 'true'
+    uses: ./.github/workflows/command.yml
+    with:
+      os: ubuntu-latest
 
   # Self-hosting (docs/self-hosting): build both images, start deploy/docker-compose.yml, and check
   # that migrations ran, the API answers and can use the database, and the web app serves pages.

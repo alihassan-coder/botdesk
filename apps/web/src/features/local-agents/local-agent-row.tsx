@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { LocalAgentLogo } from "@/components/local-agent-logo";
 import { CodeBlockCopyButton } from "@/components/ui/code-block";
 import type { LocalAgent, LocalAgentStatus } from "@/data/types";
+import { INSTALL_PAGES } from "@/lib/local-agents";
 import { cn } from "@/lib/utils";
 
 /** A dot and a word for each status: green works, amber needs you, grey isn't there, red went wrong. */
@@ -75,6 +76,13 @@ function Details({ agent }: { agent: LocalAgent }) {
     case "error":
       return <p className="text-sm text-pretty text-muted-foreground">{agent.detail ?? "It didn't answer. Check again in a moment."}</p>;
     case "not_installed":
-      return <p className="text-sm text-muted-foreground">Install it on this computer to use it here.</p>;
+      return (
+        <p className="text-sm text-muted-foreground">
+          <a href={INSTALL_PAGES[agent.id]} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4">
+            How to install {agent.name}
+          </a>
+          , then check again.
+        </p>
+      );
   }
 }

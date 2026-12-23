@@ -51,6 +51,7 @@ describe("Settings → Local agents in the desktop app", () => {
     expect(codexRow).toHaveTextContent("Signed out");
     expect(within(codexRow).getByText("codex login")).toBeInTheDocument();
     expect(opencodeRow).toHaveTextContent("Not installed");
+    expect(within(opencodeRow).getByRole("link", { name: "How to install OpenCode" })).toHaveAttribute("href", "https://opencode.ai/docs");
     expect(antigravityRow).toHaveTextContent("Couldn't check");
     expect(antigravityRow).toHaveTextContent("It didn't answer in 15 seconds.");
     // Each row shows the tool's own logo, and the page says whose they are.

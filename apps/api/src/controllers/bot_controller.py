@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import Access
 from src.core.config import Settings
 from src.core.errors import Forbidden
-from src.models import BotTool
+from src.models import Bot, BotTool
 from src.models.bot import SecurityLevel
 from src.plugins.registry import ToolRegistry
 from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, looser_than
@@ -30,6 +30,7 @@ from src.services import (
 from src.services.connection_service import Actor
 from src.services.credential_vault import CredentialVault
 from src.services.mcp_server_service import McpRuntime
+from src.services.model_catalog import ModelCatalog
 from src.storage import database
 
 
@@ -156,26 +157,30 @@ async def delete_bot(
 
 
 async def get_tools(
-    db: AsyncSession, access: Access, bot_id: uuid.UUID, registry: ToolRegistry, mcp: McpRuntime | None = None
+    db: AsyncSession,
+    access: Access,
+    bot_id: uuid.UUID,
+    registry: ToolRegistry,
+    mcp: McpRuntime | None = None,
+    catalog: ModelCatalog | None = None,
 ) -> BotToolsOut:
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
     registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)  # + the org's MCP servers
-    return await _tools_out(
-        db, registry, await binding_service.bindings_of(db, bot.id), access.org.id, mcp, bot.computer
-    )
+    return await _tools_out(db, registry, await binding_service.bindings_of(db, bot.id), bot, mcp, catalog)
 
 
 async def _tools_out(
     db: AsyncSession,
     registry: ToolRegistry,
     bindings: dict[str, BotTool],
-    org_id: uuid.UUID,
+    bot: Bot,
     mcp: McpRuntime | None,
-    computer: str,
+    catalog: ModelCatalog | None,
 ) -> BotToolsOut:
     subscriptions = await trigger_service.subscriptions_of(db, [binding.id for binding in bindings.values()])
-    servers = await mcp_server_service.tools_tab(db, org_id) if mcp is not None else {}
-    return binding_service.tools_out(registry, bindings, subscriptions, servers, computer)
+    servers = await mcp_server_service.tools_tab(db, bot.org_id) if mcp is not None else {}
+    reads = catalog.context_window(bot.org_id, bot.model_id or "") if catalog else None
+    return binding_service.tools_out(registry, bindings, subscriptions, servers, bot.computer, reads)
 
 
 async def set_tools(
@@ -185,6 +190,7 @@ async def set_tools(
     body: BotToolsIn,
     registry: ToolRegistry,
     mcp: McpRuntime | None = None,
+    catalog: ModelCatalog | None = None,
 ) -> BotToolsOut:
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
     registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)
@@ -200,7 +206,7 @@ async def set_tools(
         check_switch=mcp_server_service.bind_check(servers),
     )
     await db.commit()
-    return await _tools_out(db, registry, bindings, access.org.id, mcp, bot.computer)
+    return await _tools_out(db, registry, bindings, bot, mcp, catalog)
 
 
 async def set_trigger(
@@ -212,6 +218,7 @@ async def set_trigger(
     body: BotTriggerIn,
     registry: ToolRegistry,
     mcp: McpRuntime | None = None,
+    catalog: ModelCatalog | None = None,
 ) -> BotToolsOut:
     """Switch a bot's trigger on (you become its subscriber) or off (slice 6.3)."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
@@ -219,6 +226,4 @@ async def set_trigger(
     actor = Actor(org_id=access.org.id, user_id=access.user.id, role=access.role)
     await trigger_service.set_trigger(db, actor, bot, registry, plugin_id, trigger, enabled=body.enabled)
     await db.commit()
-    return await _tools_out(
-        db, registry, await binding_service.bindings_of(db, bot.id), access.org.id, mcp, bot.computer
-    )
+    return await _tools_out(db, registry, await binding_service.bindings_of(db, bot.id), bot, mcp, catalog)

@@ -134,6 +134,12 @@ class ModelCatalog:
         entry = self._cache.get((org_id, provider_id))
         return entry.models if entry else None
 
+    def context_window(self, org_id: uuid.UUID, model_id: str) -> int | None:
+        """How many tokens the model ("provider:model") reads at once, if its provider's list was fetched and
+        says so."""
+        provider_id, _, model = model_id.partition(":")
+        return next((m.context_window for m in self.cached(org_id, provider_id) or [] if m.model == model), None)
+
     def forget(self, org_id: uuid.UUID, provider_id: str, *, member_key: uuid.UUID | None = None) -> None:
         """Drop the organization's list for this provider (or, with `member_key`, that member key's)."""
         slot = f"{provider_id}#member-{member_key}" if member_key else provider_id

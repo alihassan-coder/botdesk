@@ -10,7 +10,7 @@ import httpx2
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
 
-from src.model_providers import ProviderKind
+from src.model_providers import Pricing, ProviderKind
 from src.model_providers.anthropic import THINKING_CONTROLS_BETA, seals_its_thinking
 from src.model_providers.prompt_cache import cache_point
 from src.runtime.chat_model import cache_tokens
@@ -135,7 +135,7 @@ async def test_claude_through_openrouter_is_asked_too_and_the_others_do_it_by_th
         assert body["messages"][0]["content"] == "You are Scout."
 
 
-def _a_run(price: pricing.Pricing, *, held: int) -> tuple[float, float]:
+def _a_run(price: Pricing, *, held: int) -> tuple[float, float]:
     """What a run costs without a prompt cache and with one, which holds the first `held` tokens already: each
     step reads what the step before sent and writes what came since."""
     plain = cached = 0.0

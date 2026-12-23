@@ -338,5 +338,6 @@ async def test_two_queued_runs_each_answer_their_own_message(pg: Postgres) -> No
     await pg.runs.wait_until_idle()
 
     first, second = model.prompts
-    assert [m.content for m in first[1:]] == ["One"]
-    assert [m.content for m in second[1:]] == ["One", "Two"]  # the reply to One came after Two
+    assert [m.content for m in first[1:] if not m.text.startswith("[BotDesk]")] == ["One"]
+    # The reply to One came after Two.
+    assert [m.content for m in second[1:] if not m.text.startswith("[BotDesk]")] == ["One", "Two"]

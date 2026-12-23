@@ -11,7 +11,7 @@ from src.runtime import tool_search
 from src.runtime.graph.context import _skill_cards, _toolset
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
-from src.runtime.graph.tool_offer import _matching_names, _offered
+from src.runtime.graph.tool_offer import _matching_names
 from src.runtime.plans import UPDATE_PLAN, plan_part, plan_steps, updated_text
 from src.runtime.skills import READ_SKILL, not_found_text, read_text
 from src.services import (
@@ -27,7 +27,7 @@ async def find_tools(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     query = str((first.get("args") or {}).get("query", ""))
     tools = await _toolset(runtime.context)
     found = list(state.get("found_tools") or [])
-    names = _matching_names(_offered(state, tools, found), tools, query, limit=tool_search.FOUND_PER_SEARCH)
+    names = _matching_names(state, tools, query, found=found, limit=tool_search.FOUND_PER_SEARCH)
     matches = [tool for name in names if (tool := tools.get(name)) is not None]
     answer = ToolMessage(
         content=tool_search.found_text(query, matches), tool_call_id=first["id"], name=tool_search.FIND_TOOLS

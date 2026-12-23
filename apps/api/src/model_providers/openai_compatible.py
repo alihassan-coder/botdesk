@@ -37,9 +37,14 @@ ModelReader = Callable[[dict[str, Any]], ModelInfo | None]
 
 
 def _plain(raw: dict[str, Any]) -> ModelInfo | None:
-    """Most servers only give an id."""
+    """Most servers only give an id; some say how much the model reads (vLLM, LM Studio…)."""
     model = str(raw.get("id") or "")
-    return ModelInfo(model=model, name=model) if model else None
+    return ModelInfo(model=model, name=model, context_window=_window(raw)) if model else None
+
+
+def _window(raw: dict[str, Any]) -> int | None:
+    given = (raw.get(name) for name in ("context_window", "context_length", "max_model_len", "max_context_length"))
+    return next((tokens for tokens in given if isinstance(tokens, int) and tokens > 0), None)
 
 
 _NOT_CHAT = ("embedding", "tts", "whisper", "dall-e", "moderation", "audio", "realtime", "transcribe", "image")
@@ -88,11 +93,10 @@ def _openrouter(raw: dict[str, Any]) -> ModelInfo | None:
     pricing = raw.get("pricing") or {}
     prompt, completion = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
     cache_read, cache_write = (_per_million(pricing.get(name)) for name in ("input_cache_read", "input_cache_write"))
-    context = raw.get("context_length")
     return ModelInfo(
         model=info.model,
         name=str(raw.get("name") or info.model),
-        context_window=context if isinstance(context, int) and context > 0 else None,
+        context_window=info.context_window,
         pricing=Pricing(prompt, completion, cache_read, cache_write)
         if prompt is not None and completion is not None
         else None,
@@ -113,9 +117,7 @@ def _groq(raw: dict[str, Any]) -> ModelInfo | None:
     info = _plain(raw)
     if info is None or raw.get("active") is False or any(word in info.model for word in _GROQ_NOT_CHAT):
         return None
-    context = raw.get("context_window")
-    window = context if isinstance(context, int) and context > 0 else None
-    return ModelInfo(info.model, info.name, window, vision=takes_images("groq", info.model))
+    return replace(info, vision=takes_images("groq", info.model))
 
 
 def _bearer(api_key: str) -> dict[str, str]:

@@ -67,6 +67,9 @@ class RunState(TypedDict, total=False):
     # the run started, and the tools found for this run (matching its message, then `find_tools`), in order.
     most_used_tools: list[str]
     found_tools: list[str]
+    # How many tokens of apps' tools go with each call (ADR 0049), by what the model of its first step reads.
+    # Kept for the whole run, so the tools offered don't change under a provider's cache.
+    app_tokens_limit: int
     # Skills (ADR 0025; missing in older checkpoints: none): the bot's skills when the run started,
     # {"name", "description"}, as its system prompt lists them. `read_skill` reads them fresh.
     skills: list[dict[str, str]]

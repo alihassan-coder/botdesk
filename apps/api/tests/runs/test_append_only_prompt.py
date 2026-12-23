@@ -21,7 +21,7 @@ from src.runtime.graph import model_step
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.anthropic_fake import claude_stream, claude_with, sent_body
 
-LOOK = ("demo__current_time", {})
+LOOK: tuple[str, dict[str, Any]] = ("demo__current_time", {})
 MARK = "cache_control"
 
 

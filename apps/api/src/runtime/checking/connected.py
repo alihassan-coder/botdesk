@@ -26,8 +26,8 @@ CHECK_USAGE = "check"  # `usage_records.kind`
 
 MAX_CALLS = 5  # a run's checks and second opinions together: they're on somebody's bill
 
-# (organization, the model that did the work, the run's requester) → who may check it.
-CheckersFor = Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[Chosen]]
+# (organization, the model that did the work, whether it did all of it, the run's requester) → who may check it.
+CheckersFor = Callable[[uuid.UUID, str, bool, uuid.UUID | None], Awaitable[Chosen]]
 
 
 class ConnectedCheckers:
@@ -43,11 +43,14 @@ class ConnectedCheckers:
         self._secrets = secrets
         self._catalog = catalog
 
-    async def __call__(self, org_id: uuid.UUID, worker_model_id: str, requester_id: uuid.UUID | None) -> Chosen:
+    async def __call__(
+        self, org_id: uuid.UUID, worker_model_id: str, did_it_all: bool, requester_id: uuid.UUID | None
+    ) -> Chosen:
         async with self._sessionmaker() as db:
             allowed = await db.scalar(select(Organization.checker_companies).where(Organization.id == org_id))
         offers = await self.offers(org_id, requester_id)
-        return choose_checkers(worker_model_id or self._settings.default_model_id, offers, allowed)
+        worker = worker_model_id or self._settings.default_model_id
+        return choose_checkers(worker, offers, allowed, did_it_all=did_it_all)
 
     async def offers(self, org_id: uuid.UUID, member_id: uuid.UUID | None) -> Sequence[Offer]:
         """What the connected providers offer now, as a run of this member would reach them."""

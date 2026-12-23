@@ -31,11 +31,12 @@ from src.models import Bot, Message, Run
 from src.models.desktop import is_local_agent_model
 from src.runtime.chat_model import ModelPrice, ModelUnavailable
 from src.runtime.checking.checker import Checked, CheckFailed, Finding, Tokens, Work, check_prompt, check_work
-from src.runtime.checking.choose import CheckerChoice, Chosen
+from src.runtime.checking.choose import CheckerChoice
 from src.runtime.checking.connected import MAX_CALLS, calls_so_far, record_check
 from src.runtime.checking.receipt import Verdict, receipt, source_findings
 from src.runtime.checking.record import Action, actions_of, worth_checking
 from src.runtime.checking.sources import SourceCheck, check_sources
+from src.runtime.checking.who_may_check import who_may_check
 from src.runtime.graph.context import FROM_PERSON, _toolset
 from src.runtime.graph.correcting import CORRECT_REQUEST, SENT_BACK, is_correcting
 from src.runtime.graph.deps import RunDeps
@@ -205,8 +206,10 @@ async def _take_trust_back(deps: RunDeps, actions: Sequence[Action], findings: S
 
 async def _look(state: RunState, deps: RunDeps, work: Work) -> _Looked:
     """Ask the best checker who may read this work, and the next best if its provider turns the call away."""
-    chosen = await deps.checkers(state.get("model_id", "")) if deps.checkers else Chosen()
-    note: str | None = None
+    may = await who_may_check(deps, state.get("model_id", ""))
+    chosen, note = may.chosen, None
+    if may.kept_from:
+        note = f"{may.kept_from.name} wasn't asked to check this: it may hold something read on a member's computer."
     if chosen.ready:
         await _tell(state, deps, "checking")
     until = time.monotonic() + CHECK_SECONDS

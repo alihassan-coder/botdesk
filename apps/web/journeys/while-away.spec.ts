@@ -24,6 +24,6 @@ test("A routine did something while its owner was away: Home says what", async (
   await test.step("Home says what was done while she was away", async () => {
     const report = friendsPage.getByRole("region", { name: /while you were away.*\b1 done/i });
     await expect(report).toContainText("Tomorrow's order");
-    await expect(report.getByRole("list", { name: /what it did/i })).toContainText("Flour and salt");
+    await expect(report.getByRole("list", { name: /what it did/i })).toContainText("Created a note");
   });
 });

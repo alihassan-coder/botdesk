@@ -230,7 +230,7 @@ async def test_thirty_versions_of_a_file_and_not_more(desk: Desk) -> None:
     assert await desk.kept() == await desk.bytes_kept() == 30
     async with desk.work.app.state.sessionmaker() as db:
         kept = list(await db.scalars(select(FileVersion).order_by(FileVersion.created_at)))
-    assert [version.spare for version in kept] == [False] * 30
+    assert [version.spare for version in kept] == [True] * 29 + [False]
 
 
 async def test_after_thirty_days_they_go(desk: Desk) -> None:
@@ -278,6 +278,19 @@ async def test_when_space_is_short_an_undos_own_copy_goes_first(where: str) -> N
         for result, before in zip(results[:0:-1], texts[-2::-1], strict=True):
             assert (await desk.undo("save", result, path="big.md")).undone is True
             assert await desk.text("big.md") == before
+
+
+@pytest.mark.parametrize("where", ["local", "database"])
+async def test_an_undo_makes_no_room_with_what_the_next_one_needs(where: str) -> None:
+    """1 MB for everything, and what the first undo puts back is bigger than what it replaces."""
+    limits: dict[str, Any] = {"local_files_quota_mb": 1, "database_files_quota_mb": 1, "local_files": where == "local"}
+    async with a_bot_at_work("Scout", TEST_SETTINGS.model_copy(update=limits)) as work:
+        desk = Desk(work)
+        await desk.upload("big.md", b"A" * 400 * KB)
+        results = [await desk.save("big.md", "b" * 450 * KB), await desk.save("big.md", "c" * KB)]
+        for result in reversed(results):
+            assert (await desk.undo("save", result, path="big.md")).undone is True
+        assert await desk.text("big.md") == "A" * 400 * KB
 
 
 async def test_a_full_server_takes_the_oldest_of_anyones(monkeypatch: pytest.MonkeyPatch) -> None:

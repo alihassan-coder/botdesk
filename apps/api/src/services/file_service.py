@@ -164,7 +164,7 @@ async def save(
     same place in storage), unless `keep_both`: then the new one gets a free name next to it
     ("q3 (2).pdf"), as files attached in chat must never change after they're sent. `instead_of`: only
     if the file there is still the one with this SHA-256. `file_id`: the id a new file gets (one that comes
-    back after it was deleted keeps its own). The caller commits."""
+    back after it was deleted keeps its own). The caller commits, or rolls back when this raises."""
     path = clean_path(path)
     _check_size(len(data), settings)
     bot_id = bot.id if bot else None
@@ -180,27 +180,40 @@ async def save(
         await _check_quota(db, org_id, len(data) - (file.size_bytes if file and replacing else 0), settings)
 
     # Replacing a file keeps its place, unless it was in storage the organization left.
-    key = file.storage_key if file and replacing else await _free_key(db, org_id, storage, bot, path)
+    key = file.storage_key if file and replacing else await free_key(db, org_id, storage, bot, path)
     kind = content_type_of(path, content_type)
+    held = {
+        "storage_key": key,
+        "storage": storage.name,
+        "content_type": kind,
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "run_id": run_id,
+        "user_id": user_id,
+    }
+    if file is None:
+        file = await _new_file(db, File(id=file_id or uuid.uuid4(), org_id=org_id, bot_id=bot_id, path=path, **held))
     try:
         await storage.files.put(key, data, content_type=kind)
     except StorageError as error:
         raise NotStored(str(error)) from None
-    if file is not None and file.storage == DATABASE and not replacing:  # moved on: free its space
+    if file.storage == DATABASE and storage.name != DATABASE:  # moved on: free its space
         await storage_service.database_storage(db, org_id, settings).delete(file.storage_key)
+    for name, value in held.items():
+        setattr(file, name, value)
+    await db.flush()
+    await file_history.make_room(db, storage, org_id, settings)
+    return file
 
-    if file is None:
-        file = File(id=file_id or uuid.uuid4(), org_id=org_id, bot_id=bot_id, path=path)
-        db.add(file)
-    file.storage_key, file.storage = key, storage.name
-    file.content_type, file.size_bytes = kind, len(data)
-    file.sha256 = hashlib.sha256(data).hexdigest()
-    file.run_id, file.user_id = run_id, user_id
+
+async def _new_file(db: AsyncSession, file: File) -> File:
+    """Listed before its bytes are written: of two people who save a new file at one path at the same moment, the
+    second waits here for the first, and is refused before anything is written over the first one's."""
+    db.add(file)
     try:
         await db.flush()
-    except IntegrityError:  # the same path saved by someone else between our read and this write
+    except IntegrityError:
         raise BadRequest(SAVED_MEANWHILE) from None
-    await file_history.make_room(db, storage, org_id, settings)
     return file
 
 
@@ -215,7 +228,7 @@ async def _free_path(db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID | No
     raise BadRequest(f"There are already {MAX_COPIES} files called {name} here. Delete some, or use another name.")
 
 
-async def _free_key(db: AsyncSession, org_id: uuid.UUID, storage: OrgStorage, bot: Bot | None, path: str) -> str:
+async def free_key(db: AsyncSession, org_id: uuid.UUID, storage: OrgStorage, bot: Bot | None, path: str) -> str:
     """`botdesk/<handle>/<path>`, unless another file already lives there: a handle can belong to
     another bot later (renamed or removed bots free theirs), and its files keep their keys. Then
     the bot's folder gets its id: `botdesk/<handle>-<first 8 of its id>/<path>`."""

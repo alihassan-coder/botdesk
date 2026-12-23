@@ -6,8 +6,8 @@ new file fits is decided without it, and then the oldest versions make room (`ma
 (the storage doesn't answer, or the server's table is nearly full) is replaced as if there were no history.
 
 The bytes stay in the storage the file was in, whichever that is: built in, they only get another key, in the
-caller's transaction; elsewhere they are copied, which no transaction takes back (`Aside`, `settle`).
-`file_service`, `file_undo` and `file_tools` call this; nothing else does.
+caller's transaction; elsewhere they are copied, which no transaction takes back (`Aside`, `settle`). So there a
+copy is listed before the file is written over, and bytes are deleted after the list says so (`commit`).
 """
 
 import hashlib
@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import Enum, auto
 from typing import Any
 
 from sqlalchemy import ColumnElement, delete, func, select
@@ -35,6 +36,7 @@ KEPT_FOR = timedelta(days=30)
 KEPT_PER_FILE = 30  # a run that changes one file a dozen times can still be undone whole
 DROPPED_TOGETHER = 500
 _CALLS = uuid.UUID("7d0f6a52-5f0c-4c6b-9a41-2f1be7d3c8e4")  # the ids a call gives are made in this namespace
+_GOING = "bytes of versions that go when this session commits"
 
 
 @dataclass
@@ -57,6 +59,14 @@ class Aside:
         return uuid.uuid5(_CALLS, f"{self.call}:file")
 
 
+class NotKept(Enum):
+    """Why there's no version of what a file holds."""
+
+    UNKNOWN = auto()  # something else is in it than the list says: put there by hand, or by an upload that failed
+    REFUSED = auto()  # there's no room, or the storage couldn't be asked
+    GONE = auto()  # there's nothing left of it, here or in the list
+
+
 async def keep(
     db: AsyncSession,
     storage: OrgStorage | None,
@@ -64,58 +74,55 @@ async def keep(
     settings: Settings,
     aside: Aside,
     *,
-    spare: bool = False,
-) -> FileVersion | None:
-    """Put the file's bytes aside, just before a bot replaces or deletes it (its row is locked). None when they
-    can't be. In the caller's transaction; when that fails after this, `settle` it. `spare`: an undo replaces it.
-    That pushes no other version out: the next one to go is what the next undo needs."""
+    writes: str | None,
+) -> FileVersion | NotKept:
+    """Put the file's bytes aside, just before a bot replaces or deletes it (its row is locked). `writes`: the
+    SHA-256 of what comes instead, None when it's deleted. The version is `spare` until the caller says that an
+    action goes by it. When the caller fails after this, `settle` it."""
     try:
-        version = await _set_aside(db, storage, file, settings, aside, spare=spare)
+        kept = await _set_aside(db, storage, file, settings, aside, writes)
     except StorageError as error:
         logger.warning("Couldn't keep what file %s held before it was replaced: %s", file.id, error)
         await _forget(aside)
-        return None
-    if version is None:
-        return None
+        return NotKept.REFUSED
     await db.flush()
-    if not spare:
-        too_many = await db.scalars(
-            select(FileVersion)
-            .where(*_of_path(file.org_id, file.bot_id, file.path))
-            .order_by(FileVersion.spare, FileVersion.created_at.desc(), FileVersion.id.desc())
-            .offset(KEPT_PER_FILE)
-        )
-        await drop(db, storage, list(too_many), settings)
-    return version
+    return kept
 
 
 async def _set_aside(
-    db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings, aside: Aside, *, spare: bool
-) -> FileVersion | None:
-    taken = await db.get(FileVersion, aside.version_id) is not None
-    copy = _as_version(file, uuid.uuid4() if taken else aside.version_id, spare=spare)
+    db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings, aside: Aside, writes: str | None
+) -> FileVersion | NotKept:
+    first_try = await db.get(FileVersion, aside.version_id)
+    copy = _as_version(file, uuid.uuid4() if first_try else aside.version_id)
     if file.storage == DATABASE:
         built_in = storage_service.database_storage(db, file.org_id, settings)
-        if not (await built_in.keeps_history() and await built_in.move(file.storage_key, copy["storage_key"])):
-            return None
+        if not await built_in.keeps_history():
+            return NotKept.REFUSED
+        if not await built_in.move(file.storage_key, copy["storage_key"]):
+            return NotKept.GONE
     elif storage is None or storage.name != file.storage:
-        return None  # in storage the organization left: nobody can read it
-    elif (data := await _own_bytes(storage, file)) is not None:
+        return NotKept.REFUSED  # in storage the organization left: nobody can read it
+    else:
+        data = await read(storage, file.storage_key)
+        holds = None if data is None else sha256_of(data)
+        if holds not in (None, file.sha256, writes):
+            return NotKept.UNKNOWN  # kept as the file's, somebody else's words would come back as this person's
+        listed = first_try if first_try and _same(first_try, file) else None
+        if listed is None and holds != file.sha256:  # an earlier try wrote over it, or deleted it, and then failed
+            listed = await _listed(db, file)
+        if listed is not None:
+            listed.created_at = utcnow()
+            return listed
+        if data is None or holds != file.sha256:
+            return NotKept.GONE
         aside.storage, aside.copy = storage, copy
         await storage.files.put(copy["storage_key"], data, content_type=file.content_type)
-    elif (listed := await _listed(db, file)) is not None:
-        listed.spare, listed.created_at = listed.spare and spare, utcnow()
-        return listed
-    elif await _holds(storage, copy["storage_key"], file.sha256):  # the first try of this call got that far
-        aside.storage, aside.copy, aside.only = storage, copy, True
-    else:
-        return None
     version = FileVersion(**copy)
     db.add(version)
     return version
 
 
-def _as_version(file: File, version_id: uuid.UUID, *, spare: bool) -> dict[str, Any]:
+def _as_version(file: File, version_id: uuid.UUID) -> dict[str, Any]:
     return {
         "id": version_id,
         "org_id": file.org_id,
@@ -129,32 +136,37 @@ def _as_version(file: File, version_id: uuid.UUID, *, spare: bool) -> dict[str, 
         "sha256": file.sha256,
         "run_id": file.run_id,
         "user_id": file.user_id,
-        "spare": spare,
+        "spare": True,
     }
 
 
-async def _own_bytes(storage: OrgStorage, file: File) -> bytes | None:
-    """What the file holds. None when that isn't what the list says: an earlier try wrote over it, or deleted it,
-    and failed after that. Kept as the file's, a bot's words would come back as a person's."""
+async def read(storage: OrgStorage, key: str) -> bytes | None:
+    """What the storage holds there; None when it says there's nothing."""
     try:
-        data = await storage.files.get(file.storage_key)
+        return await storage.files.get(key)
     except FileGone:
         return None
-    return data if is_these(data, file.sha256) else None
 
 
-def is_these(data: bytes, sha256: str) -> bool:
-    return hashlib.sha256(data).hexdigest() == sha256
+def sha256_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _same(version: FileVersion, file: File) -> bool:
+    """Whether it holds what the list says this file holds."""
+    mine = (version.org_id, version.bot_id, version.path, version.storage, version.sha256)
+    return mine == (file.org_id, file.bot_id, file.path, file.storage, file.sha256)
 
 
 async def _listed(db: AsyncSession, file: File | FileVersion) -> FileVersion | None:
-    """A kept version that holds what the list says this file holds."""
+    """A kept version (another one, if this is one) that holds what the list says this file holds."""
     found: FileVersion | None = await db.scalar(
         select(FileVersion)
         .where(
             *_of_path(file.org_id, file.bot_id, file.path),
             FileVersion.sha256 == file.sha256,
             FileVersion.storage == file.storage,
+            FileVersion.id != file.id,
         )
         .order_by(FileVersion.created_at.desc(), FileVersion.id.desc())
         .limit(1)
@@ -162,25 +174,16 @@ async def _listed(db: AsyncSession, file: File | FileVersion) -> FileVersion | N
     return found
 
 
-async def _holds(storage: OrgStorage, key: str, sha256: str) -> bool:
-    try:
-        return is_these(await storage.files.get(key), sha256)
-    except FileGone:
-        return False
-
-
-async def settle(db: AsyncSession, aside: Aside) -> None:
-    """The call failed or was cut off, and its transaction is gone. Its copy goes too, unless that may be all
-    that's left of the file: then it's listed, for the next try to find. The caller commits."""
+async def settle(db: AsyncSession, aside: Aside, settings: Settings) -> None:
+    """The call failed or was cut off, and its last transaction is gone. Its copy goes too, unless that may be all
+    that's left of the file: then it stays listed, for the next try to find. The caller commits (`commit`)."""
     if aside.copy is None:
         return
-    version = FileVersion(**{**aside.copy, "spare": True})
-    if aside.only and await db.get(FileVersion, version.id) is not None:
-        return  # it was saved after all, and only the answer was lost
-    if aside.only and await _listed(db, version) is None:
-        db.add(version)
-    else:
+    version = await db.get(FileVersion, aside.copy["id"])
+    if version is None:  # it didn't come to listing it
         await _forget(aside)
+    elif version.spare and not (aside.only and await _listed(db, version) is None):
+        await drop(db, aside.storage, [version], settings)
 
 
 async def _forget(aside: Aside) -> None:
@@ -189,10 +192,32 @@ async def _forget(aside: Aside) -> None:
     aside.copy = None
 
 
+async def commit(db: AsyncSession) -> None:
+    """Commit, and only then delete the bytes of the versions that went (`drop`): when something still fails, the
+    list goes back to how it was, and a storage outside BotDesk can't."""
+    await db.commit()
+    for storage, key in db.info.pop(_GOING, []):
+        await _delete_bytes(storage, key)
+
+
+async def drop_too_many(db: AsyncSession, storage: OrgStorage, version: FileVersion, settings: Settings) -> None:
+    """After a bot saved over a file: of that file's versions, `KEPT_PER_FILE` stay. An undo pushes none out: the
+    next one to go is what the next undo needs."""
+    await db.flush()
+    too_many = await db.scalars(
+        select(FileVersion)
+        .where(*_of_path(version.org_id, version.bot_id, version.path))
+        .order_by(FileVersion.spare, FileVersion.created_at.desc(), FileVersion.id.desc())
+        .offset(KEPT_PER_FILE)
+    )
+    await drop(db, storage, list(too_many), settings)
+
+
 async def drop(
     db: AsyncSession, storage: OrgStorage | None, versions: Sequence[FileVersion], settings: Settings
 ) -> None:
-    """Remove these versions and their bytes, wherever they can be reached. The caller commits."""
+    """Remove these versions and their bytes, wherever they can be reached. The caller commits with `commit`, which
+    deletes the bytes outside BotDesk."""
     if not versions:
         return
     where = {version.id: (version.org_id, version.storage, version.storage_key) for version in versions}
@@ -203,7 +228,7 @@ async def drop(
         if name == DATABASE:
             await storage_service.database_storage(db, org_id, settings).delete(key)
         elif storage is not None and storage.name == name:
-            await _delete_bytes(storage, key)
+            db.info.setdefault(_GOING, []).append((storage, key))
 
 
 async def drop_all(
@@ -253,6 +278,7 @@ async def _free(
                 .where(FileVersion.storage == storage.name, *where)
                 .order_by(FileVersion.spare.desc(), FileVersion.created_at, FileVersion.id)
                 .limit(KEPT_PER_FILE)
+                .with_for_update(skip_locked=True)  # one that another call is working with right now stays
             )
         )
         if not oldest:

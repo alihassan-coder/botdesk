@@ -1,8 +1,8 @@
 /*
  * A stand-in for an AI company, for the journeys (`pnpm test:journeys`), answering from a script instead
  * of a model. It speaks the part of each company's API that the programs in the journeys use, one file per
- * format: OpenAI's Chat Completions (BotDesk with a custom server, OpenCode) and Anthropic's Messages
- * (Claude Code). No secret, no internet, no dependency:
+ * format: OpenAI's Chat Completions (BotDesk with a custom server, OpenCode) and Responses (Codex), and
+ * Anthropic's Messages (Claude Code). No secret, no internet, no dependency:
  *
  *   node journeys/stand-in-ai/server.mts [port]
  *
@@ -16,6 +16,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chatCompletions, wholeAnswer, type ChatRequest } from "./chat-completions.mts";
 import type { Format, Heard } from "./format";
 import { messages, type MessagesRequest } from "./messages.mts";
+import { responses, type ResponsesRequest } from "./responses.mts";
 import type { Account, Answer } from "./script";
 
 type OpenAccount = Account & { carryOn: () => void; untilCarryOn: Promise<void> };
@@ -115,6 +116,8 @@ async function serve(request: IncomingMessage, response: ServerResponse) {
   const { pathname } = new URL(request.url ?? "/", "http://stand-in");
   if (pathname === "/") return sendJson(response, 200, { status: "ok" });
   if (pathname.startsWith("/stand-in/")) return manage(request, response, pathname);
+  // Codex would rather talk over a WebSocket, and takes this answer for "use HTTP".
+  if (request.headers.upgrade) return sendJson(response, 426, { error: { message: "The stand-in AI has no WebSocket." } });
 
   const key = request.headers["x-api-key"] ?? request.headers.authorization?.replace(/^Bearer /, "") ?? "";
   const account = accounts.get(String(key));
@@ -127,6 +130,7 @@ async function serve(request: IncomingMessage, response: ServerResponse) {
     return converse(chatCompletions, account, (await readJson(request)) as ChatRequest, response, wholeAnswer);
   }
   if (request.method === "POST" && pathname === "/v1/messages") return converse(messages, account, (await readJson(request)) as MessagesRequest, response);
+  if (request.method === "POST" && pathname === "/v1/responses") return converse(responses, account, (await readJson(request)) as ResponsesRequest, response);
   sendJson(response, 404, { error: { message: "Not found" } });
 }
 

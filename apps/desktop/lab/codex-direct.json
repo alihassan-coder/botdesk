@@ -1,0 +1,37 @@
+{
+ "agent": "codex",
+ "folder": "/tmp/own-tools/codex/node_modules/.bin",
+ "env": {},
+ "config": "openai_base_url = \"http://127.0.0.1:8199/v1\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n[features.code_mode]\ndirect_only_tool_namespaces = [\"mcp__botdesk_tools\"]\n",
+ "turns": [
+  {
+   "prompt": "[Maya] slow email",
+   "toolMs": 40000,
+   "script": [
+    {
+     "hears": "slow email",
+     "then": {
+      "use": "demo__send_email",
+      "with": {
+       "to": "sam@example.com",
+       "subject": "Lunch",
+       "body": "x"
+      }
+     }
+    },
+    {
+     "hears": "\"sent\": true",
+     "then": {
+      "say": "Sent after a while."
+     }
+    },
+    {
+     "hears": "Script running",
+     "then": {
+      "say": "HANDED BACK"
+     }
+    }
+   ]
+  }
+ ]
+}

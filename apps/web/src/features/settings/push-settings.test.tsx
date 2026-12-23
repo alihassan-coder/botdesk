@@ -67,8 +67,7 @@ describe("Settings → Notifications: on your phone (API)", () => {
     restore = browserWithoutPush(IPHONE);
     show();
     expect(await screen.findByText(/only allow notifications from a secure address/)).toBeInTheDocument();
-    expect(screen.queryByRole("list")).not.toBeInTheDocument();
-    vi.unstubAllGlobals();
+    expect(screen.queryByText(/Tap Share/)).not.toBeInTheDocument();
   });
 
   it("says how to allow them again when they're blocked, and notices when you did", async () => {

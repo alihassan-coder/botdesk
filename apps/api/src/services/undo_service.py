@@ -131,8 +131,9 @@ async def not_yet(db: AsyncSession, one: Asked) -> tuple[str, str] | None:
     It holds the run and those above it, as Continue and Try again do, so of an undo and one of those the second
     hears of the first.
     The caller claims it in the same transaction, and commits either way."""
-    up = _with_those_above([one.run.id])
-    held = select(Run.status).where(Run.id.in_(select(up.c.id))).order_by(Run.created_at, Run.id).with_for_update()
+    chain = Run.id.in_(select(_with_those_above([one.run.id]).c.id))
+    # A run before the one that asked for it, as when it ends (`task_service.run_ended`): neither waits for the other.
+    held = select(Run.status).where(chain).order_by(Run.created_at.desc(), Run.id.desc()).with_for_update()
     if any(status in GOING for status in await db.scalars(held)):
         return "failed", STILL_WORKING
     if one.first and await db.scalar(select(exists().where(ToolExecution.id.in_(one.first), _UNSETTLED))):

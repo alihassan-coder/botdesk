@@ -349,11 +349,8 @@ async def delete(
 ) -> None:
     """Remove it from the list, and from storage when it can be reached. `with_history`: what it held before a
     bot replaced it goes too, as when a person deletes it. The caller commits."""
-    if with_history:
-        await file_history.drop_all(
-            db, storage, org_id=file.org_id, bot_id=file.bot_id, path=file.path, settings=settings
-        )
     holder, key = _holder(db, storage, file, settings), file.storage_key
+    org_id, bot_id, path = file.org_id, file.bot_id, file.path
     await db.delete(file)
     await db.flush()  # the list first, its bytes after, as `save` does: two of them never wait for each other
     if holder:
@@ -361,6 +358,8 @@ async def delete(
             await holder.delete(key)
         except StorageError as error:
             raise BadRequest(str(error)) from None
+    if with_history:
+        await file_history.drop_all(db, storage, org_id=org_id, bot_id=bot_id, path=path, settings=settings)
 
 
 def _check_size(size: int, settings: Settings) -> None:

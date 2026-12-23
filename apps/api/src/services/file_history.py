@@ -22,7 +22,7 @@ from src.models import File, FileVersion
 from src.services import storage_service
 from src.services.storage_service import DATABASE, LOCAL, OrgStorage
 from src.storage import StorageError
-from src.storage.database import HISTORY, MB, bytes_over
+from src.storage.database import HISTORY, MB, bytes_over, take_turns
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ async def drop_all(
     settings: Settings,
 ) -> None:
     """A person deleted the file: what it held before goes with it."""
-    versions = await db.scalars(select(FileVersion).where(*_of_path(org_id, bot_id, path)))
+    versions = await db.scalars(select(FileVersion).where(*_of_path(org_id, bot_id, path)).order_by(FileVersion.id))
     await drop(db, storage, list(versions), settings)
 
 
@@ -170,6 +170,8 @@ async def drop_old(
     db: AsyncSession, storage: OrgStorage | None, org_id: uuid.UUID, now: datetime, settings: Settings
 ) -> int:
     """Remove one organization's versions that are over 30 days old, some at a time. How many it removed."""
+    if storage is not None and storage.name == DATABASE:
+        await take_turns(db)
     old = await db.scalars(
         select(FileVersion)
         .where(FileVersion.org_id == org_id, FileVersion.created_at < now - KEPT_FOR)

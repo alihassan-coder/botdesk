@@ -92,6 +92,8 @@ async def save(
 
 async def delete(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> str:
     """`file_service.delete`, with what it held kept: the version's id, or `LOST`."""
+    if file.storage == DATABASE:
+        await take_turns(db)  # as `save` does: making room elsewhere may want the same old versions
     there = await file_service.find_by_path(db, file.org_id, file.bot_id, file.path, to_write=True)
     if there is None:
         return LOST  # someone deleted it at the same moment

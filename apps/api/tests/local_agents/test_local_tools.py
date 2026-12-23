@@ -880,9 +880,9 @@ async def test_the_backup_model_that_takes_over_asks_before_it_sends_what_was_re
     assert (await the_approval(desk))["reason"].endswith("it has read this computer")
 
 
-@pytest.mark.parametrize(("level", "hers"), [("autonomous", 403), ("ask-before-acting", 200)])
-async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, level: str, hers: int) -> None:
-    """Asked only because of what it read: Ali's alone. Asked at any rate: anyone in the chat decides, as usual."""
+@pytest.mark.parametrize("level", ["autonomous", "ask-before-acting"])
+async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, level: str) -> None:
+    """Also where the bot would have asked at any rate: a teammate can't know what of Ali's is in there."""
     turn, _ = await _having_read(desk, level, thread=await _group(desk))
     await call(desk, turn, "site__post")
     approval = await the_approval(desk)
@@ -890,11 +890,10 @@ async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, l
     await desk.as_member("sara@acme.dev")
     by_sara = await decide(desk, approval["id"])
 
-    assert by_sara.status_code == hers, by_sara.text
-    if hers == 403:
-        assert by_sara.json()["detail"] == "Only the member whose computer this runs on can decide it."
-        await desk.as_member("ali@acme.dev")
-        assert (await decide(desk, approval["id"])).status_code == 200
+    assert by_sara.status_code == 403, by_sara.text
+    assert by_sara.json()["detail"] == "Only the member whose computer this runs on can decide it."
+    await desk.as_member("ali@acme.dev")
+    assert (await decide(desk, approval["id"])).status_code == 200
 
 
 async def test_a_call_nobody_knows_the_end_of_stays_unknown_after_the_turn(desk: Desk) -> None:

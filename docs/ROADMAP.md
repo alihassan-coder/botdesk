@@ -179,7 +179,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Skills: one library per organization (write one, or find and import one from skills.sh), switched on for any bot, read by the bot when a task matches ([ADR 0025](adr/0025-skills.md))
 - [x] Always allow: approve a tool, or the commands that start with given words, once for a bot; never for logins, deletes or spending, and a run that read outside content still asks before sending ([ADR 0026](adr/0026-always-allow-approval-rules.md))
 - [x] Earned trust: after enough approvals in a row without a change, a bot asks to do that kind of action by itself; one correction takes it back; its details show its record ([ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md) part 3)
-- [x] Undo: one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it is built but off (`undo_files`) while its review is being fixed on `next/undo`
+- [x] Undo: one click takes back a label, an archive, a draft or a file a bot made or changed, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md))
 - [ ] Undo, later: settings, bots and routines a bot changed; one try with a real Gmail account
 - [x] A backup model per bot, used when its model's provider is down or over its limit; Continue picks a run that stopped at its limit up where it stopped
 - [x] A bot's own limits per task (steps and minutes), and approval reminders by email before an approval expires
@@ -190,10 +190,10 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Downloads page at `/downloads`: the newest GitHub release for the visitor's system, stable links that always fetch the latest file (`/downloads/windows`, `/downloads/mac-arm64` …), install steps per system, and a working BotDesk window on sample data (also on `/`)
 - [x] Local agents: bots work through a member's own Claude Code, Codex, OpenCode, Antigravity or Copilot CLI on their desktop, on their own plan; the tools' permission questions become Approvals ([ADR 0033](adr/0033-local-agents-on-the-desktop.md), [contract](architecture/local-agents-contract.md))
 - [x] Local agents use the bot's own BotDesk tools (team, files, connections) over MCP ([ADR 0036](adr/0036-local-agents-use-botdesks-tools.md))
-- [ ] Nothing gets lost: a local turn that meets a plan's limit, a sleeping computer or an open question waits and carries on ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)). Built in the server, the desktop app and the web; left: one try each with a real agent, and a desktop app release
+- [ ] Nothing gets lost: a local turn that meets a plan's limit, a sleeping computer or an open question waits and carries on ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)). Built and released (desktop app 0.3.0); left: one try each with a real plan that runs out
 - [ ] Bots work while your laptop is closed: the same local agents on a computer of your own that's always on, linked with one command (ADR 0052, being built on `next/always-on`)
 - [ ] Local agents, later: a folder per bot chosen in the app
-- [ ] Desktop: the first tagged release (the first run of the macOS and Linux builds), code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
+- [ ] Desktop (released for Windows, macOS and Linux since 0.1.0): code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
 - [x] "While you were away": Home opens with what your bots really did (from their tools' records), what needs you and what didn't work; a finished job becomes a routine in one click; the same as a daily email, off by default
 - [x] BotDesk on your phone, without an app store: add it to the home screen, and it buzzes when a bot needs your yes, a long job is done or a bot is stuck ([ADR 0048](adr/0048-notifications-on-your-phone.md)). Not tried on a real phone yet
 - [ ] Mobile app

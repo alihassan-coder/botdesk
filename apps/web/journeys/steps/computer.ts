@@ -86,7 +86,7 @@ export class Computer {
   }
 }
 
-/** Quits the app, the hard way when it doesn't answer. After work with Codex it takes about 14 seconds to be gone. */
+/** Quits the app, the hard way when it doesn't answer. After work with Codex that sometimes took 14 seconds, sometimes 0.6. */
 async function quit(app: ElectronApplication, program: ChildProcess) {
   const asked = Date.now();
   program.once("exit", () => console.log(`[desktop app] gone ${((Date.now() - asked) / 1000).toFixed(1)} seconds after it was asked to quit`));

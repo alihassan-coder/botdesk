@@ -14,13 +14,14 @@ Callers own the transactions: `controllers.undo_controller` commits between thes
 held while an app answers. `runtime.undoing` runs the tool."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, and_, exists, func, or_, select, update
+from sqlalchemy import CTE, CursorResult, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from src.core.database import utcnow
 from src.core.errors import BadRequest, Forbidden, NotFound
@@ -93,8 +94,12 @@ async def asked_for(
     for call in alike.values():
         if refusal := await approval_service.refuses(db, call, user_id):
             raise Forbidden(refusal)
-    first = await _later_at_the_same_place(db, {run.id for _, run in rows}, registry)
-    return [Asked(call, run, _without_trying(call, run, registry), first.get(call.id, ())) for call, run in rows]
+    run_ids = {run.id for _, run in rows}
+    first, going = await _later_at_the_same_place(db, run_ids, registry), await _still_going(db, run_ids)
+    return [
+        Asked(call, run, _without_trying(call, registry, going=run.id in going), first.get(call.id, ()))
+        for call, run in rows
+    ]
 
 
 async def _later_at_the_same_place(
@@ -123,22 +128,40 @@ async def _later_at_the_same_place(
 
 async def not_yet(db: AsyncSession, one: Asked) -> tuple[str, str] | None:
     """Why this one can't be undone right now, asked when its turn comes: those asked for with it went before.
-    It holds the run, as Continue and Try again do, so of an undo and one of those the second hears of the first.
+    It holds the run and those above it, as Continue and Try again do, so of an undo and one of those the second
+    hears of the first.
     The caller claims it in the same transaction, and commits either way."""
-    status = await db.scalar(select(Run.status).where(Run.id == one.run.id).with_for_update())
-    if status in GOING:
+    chain = Run.id.in_(select(_with_those_above([one.run.id]).c.id))
+    # A run before the one that asked for it, as when it ends (`task_service.run_ended`): neither waits for the other.
+    held = select(Run.status).where(chain).order_by(Run.created_at.desc(), Run.id.desc()).with_for_update()
+    if any(status in GOING for status in await db.scalars(held)):
         return "failed", STILL_WORKING
     if one.first and await db.scalar(select(exists().where(ToolExecution.id.in_(one.first), _UNSETTLED))):
         return "failed", UNDO_LATER_FIRST
     return None
 
 
-def _without_trying(call: ToolExecution, run: Run, registry: ToolRegistry) -> tuple[str, str] | None:
+def _without_trying(call: ToolExecution, registry: ToolRegistry, *, going: bool) -> tuple[str, str] | None:
     if not (undo_marks.has_undo(registry.get(call.tool_name)) and really_succeeded(call.status, call.result)):
         return "kept", NO_UNDO
-    if run.status in GOING:
-        return "failed", STILL_WORKING
-    return None
+    return ("failed", STILL_WORKING) if going else None
+
+
+async def _still_going(db: AsyncSession, run_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    """Those of these runs that aren't over: they work or wait themselves, or a bot that asked for them does and
+    goes on with what they did."""
+    up = _with_those_above(run_ids)
+    going = select(up.c.asked).join(Run, Run.id == up.c.id).where(Run.status.in_(GOING))
+    return set(await db.scalars(going))
+
+
+def _with_those_above(run_ids: Collection[uuid.UUID]) -> CTE:
+    """These runs (`asked`), each with itself and every run that led to it (`id`)."""
+    run, above = aliased(Run), aliased(Run)
+    up = select(run.id.label("asked"), run.id, run.parent_run_id).where(run.id.in_(run_ids))
+    chain = up.cte("runs_above", recursive=True)
+    next_up = select(chain.c.asked, above.id, above.parent_run_id).join(chain, above.id == chain.c.parent_run_id)
+    return chain.union(next_up)
 
 
 async def claim(db: AsyncSession, call_id: uuid.UUID, *, user_id: uuid.UUID, now: datetime) -> bool:

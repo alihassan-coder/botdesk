@@ -4,7 +4,7 @@ Undo never says it's back when it isn't."""
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -14,11 +14,10 @@ from botdesk_plugin_sdk import UndoResult
 from sqlalchemy import delete, select
 
 from src.models import File, FileBlob, FileVersion
-from src.services import file_history, storage_service
+from src.services import file_history, file_service, storage_service
 from src.services.file_tools import ToolFailed
-from src.services.file_undo import BACK, GONE_AGAIN, NOT_KEPT
-from src.storage import database
-from tests.files import test_storage_s3
+from src.services.file_undo import BACK, GONE_AGAIN, NEWER, NOT_KEPT
+from src.storage import S3Location, S3Storage, database
 from tests.files.test_storage_s3 import FakeS3
 from tests.files.test_undo_files import DISKLESS, Desk, _in
 from tests.support.bot_at_work import a_bot_at_work
@@ -30,6 +29,13 @@ class Bucket(FakeS3):
     """It does what it's asked, but the answer to one request can get lost on the way."""
 
     lose: tuple[str, str] | None = None  # the method, and a part of the path
+    meanwhile: tuple[str, str, Callable[[], Awaitable[Any]]] | None = None  # and what happens just before it
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        if self.meanwhile and request.method == self.meanwhile[0] and self.meanwhile[1] in request.url.path:
+            happens, self.meanwhile = self.meanwhile[2], None
+            await happens()
+        return self.handle(request)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         said = super().handle(request)
@@ -40,6 +46,20 @@ class Bucket(FakeS3):
 
     def holds(self, text: str) -> bool:
         return text.encode() in self.objects.values()
+
+    def by_hand(self, text: str) -> None:
+        """Somebody changes plan.md in the bucket itself."""
+        self.objects["team/botdesk/scout/plan.md"] = text.encode()
+
+    def storage(self) -> S3Storage:
+        place = S3Location(bucket="files", region="auto", endpoint="https://r2.example.com", prefix="team")
+        return S3Storage(
+            place,
+            access_key_id="key-id",
+            secret_access_key="secret",
+            allow_private=False,
+            transport=httpx.MockTransport(self.answer),
+        )
 
 
 @dataclass
@@ -60,8 +80,7 @@ class Away:
 @pytest.fixture
 async def away(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Away]:
     bucket = Bucket()
-    files = test_storage_s3._storage(bucket)
-    monkeypatch.setattr(storage_service, "open_storage", _in(files, "s3:r2.example.com/files/team"))
+    monkeypatch.setattr(storage_service, "open_storage", _in(bucket.storage(), "s3:r2.example.com/files/team"))
     async with a_bot_at_work("Scout", DISKLESS) as work:
         desk = Desk(work, lambda: list(bucket.objects))
         await desk.upload("plan.md", ALIS.encode())
@@ -132,6 +151,58 @@ async def test_a_copy_whose_answer_was_lost_isnt_left_behind(away: Away) -> None
     assert await away.desk.kept() == await away.desk.bytes_kept() == 0
 
 
+# What a person wrote that the list doesn't know, or only just
+
+
+async def test_an_upload_while_a_delete_is_undone_stays(away: Away) -> None:
+    deleted = await away.desk.work.call("files.delete", path="plan.md")
+    away.bucket.meanwhile = ("GET", "_replaced", lambda: away.desk.upload("plan.md", b"Sara's plan"))
+    assert await away.desk.undo("delete", deleted, path="plan.md") == UndoResult(False, NEWER)
+    assert await away.desk.text("plan.md") == "Sara's plan"
+
+
+@pytest.mark.parametrize("what", ["saved", "made", "deleted"])
+async def test_an_undo_writes_over_nothing_it_cant_account_for(away: Away, what: str) -> None:
+    """An upload whose answer got lost, or a file somebody changed or put in the bucket itself."""
+    if what == "made":
+        away.bucket.objects.clear()
+        await away.desk.work.call("files.delete", path="plan.md")
+    tool = "delete" if what == "deleted" else "save"
+    result = await (away.desk.work.call("files.delete", path="plan.md") if what == "deleted" else away.save())
+    if what == "saved":
+        away.bucket.lose = ("PUT", "scout/plan.md")
+        form = {"botId": away.desk.work.bot["id"], "path": "plan.md"}
+        sent = await away.desk.work.client.post(
+            f"{away.desk.work.org}/files", data=form, files={"file": ("f", b"Sara's plan")}
+        )
+        assert sent.status_code == 400
+    else:
+        away.bucket.by_hand("Sara's plan")
+    with pytest.raises(ToolFailed, match="something in this file that BotDesk didn't save there"):
+        await away.desk.undo(tool, result, path="plan.md")
+    away.bucket.objects = {key: data for key, data in away.bucket.objects.items() if "_replaced" not in key}
+    assert list(away.bucket.objects.values()) == [b"Sara's plan"]
+
+
+async def test_what_was_changed_by_hand_isnt_said_to_be_kept(away: Away) -> None:
+    """The bot saves over it as over anything, but no older words are passed off as the ones it replaced."""
+    assert (await away.desk.undo("save", await away.save(), path="plan.md")).undone is True
+    away.bucket.by_hand("Ali's plan, with two hours more work in it")
+    assert (await away.save("Another plan"))["before"] == "lost"
+
+
+async def test_a_save_that_fails_costs_no_older_version(away: Away, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_history, "KEPT_PER_FILE", 3)
+    results = [await away.save(f"day {day}") for day in range(3)]
+    away.bucket.lose = ("PUT", "scout/plan.md")
+    with pytest.raises(ToolFailed):
+        await away.save("day 3")
+    away.bucket.by_hand("day 2")  # as it was: the storage had refused it
+    for result in reversed(results):
+        assert (await away.desk.undo("save", result, path="plan.md")).undone is True
+    assert await away.desk.text("plan.md") == ALIS
+
+
 # Cut off halfway
 
 
@@ -165,27 +236,37 @@ async def test_an_undo_that_is_cut_off(away: Away, monkeypatch: pytest.MonkeyPat
     assert await away.desk.text("plan.md") == ALIS
 
 
-async def test_cut_off_before_anything_was_written_over(away: Away, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def slow(*_: Any, **__: Any) -> None:
-        await asyncio.sleep(60)
+def _slow_after(real: Callable[..., Awaitable[Any]], *, times: int) -> Callable[..., Awaitable[Any]]:
+    left = [None] * times
 
+    async def slow(*args: Any, **named: Any) -> Any:
+        if not left:
+            await asyncio.sleep(60)
+        left.pop()
+        return await real(*args, **named)
+
+    return slow
+
+
+async def test_cut_off_before_anything_was_written_over(away: Away, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as patch, pytest.raises(TimeoutError):
-        patch.setattr(file_history, "drop", slow)  # the copy is made, and the old ones are tidied up
-        async with asyncio.timeout(0.5):
+        patch.setattr(file_service, "find_by_path", _slow_after(file_service.find_by_path, times=1))
+        async with asyncio.timeout(0.5):  # the copy is made and listed, and it looks again
             await away.save()
     assert await away.desk.kept() == await away.desk.bytes_kept() == 0
     assert await away.desk.text("plan.md") == ALIS
 
 
 async def test_a_server_that_goes_down_halfway(away: Away) -> None:
-    """Nothing gets to tidy up. The same call runs again, and finds the copy its first try made."""
+    """Nothing gets to tidy up, and an edit isn't run again by itself: what Ali wrote is already in the list. When
+    the same call does run again, it finds that."""
     versions = away.desk.work.app.state.runs.files
     real, versions._settle = versions._settle, _nothing
     away.bucket.lose = ("PUT", "scout/plan.md")
     with pytest.raises(ToolFailed):
         await away.save(call_id="call-9")
     versions._settle = real
-    assert await away.desk.kept() == 0 and away.bucket.holds(ALIS)
+    assert await away.desk.kept() == 1 and away.bucket.holds(ALIS)
     result = await away.save(call_id="call-9")
     assert (await away.desk.undo("save", result, path="plan.md")).undone is True
     assert await away.desk.text("plan.md") == ALIS
@@ -268,6 +349,21 @@ async def test_what_the_bot_made_isnt_removed_when_it_cant_be_kept(
         assert await diskless.text("report.md") == "Two hours of research"
     assert await diskless.undo("save", result, path="report.md") == UndoResult(True, GONE_AGAIN)
     assert await diskless.kept() == 1
+
+
+async def test_nor_written_over(diskless: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    await diskless.upload("plan.md", ALIS.encode())
+    result = await diskless.save("plan.md", "Two hours of research")
+
+    async def nearly_full(_db: Any) -> int:
+        return 500 * database.MB
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "_table_bytes", nearly_full)
+        with pytest.raises(ToolFailed, match="so it changed nothing"):
+            await diskless.undo("save", result, path="plan.md")
+        assert await diskless.text("plan.md") == "Two hours of research"
+    assert await diskless.undo("save", result, path="plan.md") == UndoResult(True, BACK)
 
 
 async def test_a_file_gets_a_new_id_when_its_own_is_taken(diskless: Desk) -> None:

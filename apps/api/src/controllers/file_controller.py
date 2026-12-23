@@ -9,7 +9,7 @@ from src.core.config import Settings
 from src.core.errors import AppError
 from src.models import ComputerProvider, File
 from src.schemas.file import FileOut, StorageIn, StorageOut
-from src.services import bot_service, file_service, storage_service
+from src.services import bot_service, file_history, file_service, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.storage_service import OrgStorage
 from src.storage import database
@@ -100,7 +100,7 @@ async def upload(
         user_id=access.user.id,
         keep_both=keep_both,
     )
-    await db.commit()
+    await file_history.commit(db)
     return file_service.view_of(file, storage)
 
 

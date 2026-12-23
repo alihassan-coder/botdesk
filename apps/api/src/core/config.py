@@ -50,9 +50,9 @@ class Settings(BaseSettings):
     # ("provider:model"), used where its provider is connected. Empty = BotDesk picks the best model
     # of what each organization has connected.
     default_model_id: str = ""
-    # Whether a person can undo what a bot did to a file (ADR 0051). Off until an undo can't lose what somebody
-    # uploads at that moment, or put in the storage by hand. Off, nothing is kept and no Undo is shown for files.
-    undo_files: bool = False
+    # Whether a person can undo what a bot did to a file (ADR 0051). Off, nothing is kept and no Undo is shown for
+    # files.
+    undo_files: bool = True
     # Whether every organization on this server may use the provider keys below when it has none of
     # its own. Off by default: on a server open to others, their bots would spend your money.
     lend_server_keys: bool = False

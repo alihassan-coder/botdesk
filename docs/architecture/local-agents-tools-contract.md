@@ -126,7 +126,7 @@ It stays under 60000 characters. The bot's own instructions are never cut.
 - **What the agent did comes first.** Before each question and each ask about a call, the app sends the events that wait. If they can't be sent, nothing is asked, so the server never judges a question without knowing what was read (ADR 0042).
 - **Quiet calls.** Every 15 s a waiting call gets an SSE comment, and a `notifications/progress` when the agent sent a progress token. Claude Code ends an MCP call after 5 minutes without an answer or progress, and comments don't count, so its permission questions had the same problem. Its idle limit is now off too. The local server never closes a quiet connection: Node does after 5 seconds, about when a model makes its first call, and a real OpenCode turn lost a call to that.
 - **Files named with `@`.** Claude Code puts a file that a prompt names with `@` in front of its model without a tool call, also in print mode, so chat text like `@.env` would be a read that BotDesk never hears of. The app sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`: Claude Code then opens it with a tool, like any other file. Before 2.1.299 there is no such switch, so there the app reports a `read` step at the start of the turn (ADR 0042).
-- **Someone who left the organization** (`409` with the turn still going on): when a heartbeat is accepted and the same ask is refused again at once, the agent gets the server's sentence and the turn goes on without that. At the start of a turn it runs without tools, and a `status` line says why. The turn is finished as usual.
+- **Someone who left the chat or the organization** (`409` with the turn still going on): when a heartbeat is accepted and the same ask is refused again at once, the agent gets the server's sentence and the turn goes on without that. At the start of a turn it runs without tools, and a `status` line says why. The turn is finished as usual.
 - **A server that can't be reached** for 20 tries: the agent hears that it isn't known whether the call was done, and the app withdraws the question or call as soon as it can, so its approval card closes.
 - **Known limit: OpenCode's commands can see the address of the bot's tools.** OpenCode 2 only takes these tools from its config, and `opencode acp` has no option for a config file: a file's path would have to be in its environment too (`OPENCODE_CONFIG`), and its shell tool gives a command its whole environment. So a program that OpenCode runs could call the bot's tools during that turn. It can't do more than the agent itself: BotDesk's server decides every call, risky ones ask a person, and the address dies with the turn. Claude Code gets a temp file, Codex its stdin.
 - **Tools that can't be loaded** (the server keeps failing for three tries): the turn runs without them and a `status` line says so.
@@ -161,7 +161,7 @@ Open (`OPEN_TURN_STATES`; the run stays `waiting_desktop`): `queued`, `working`,
 | `waiting_limit` | `limit` | by itself, when the limit has reset |
 | `waiting_limit` | `ask` | when its requester says so |
 | `interrupted` | `lost` | when its desktop is heard from |
-| `parked` | `approval` or `teammate` | when the answer is there |
+| `parked` | `approval`, `teammate`, or `call` (BotDesk makes a call that was approved) | when the answer is there |
 
 A waiting turn is a row in the database: no worker, connection or job is held. The minute's cron (`expire_local_turns`) and whoever decides something move it on.
 
@@ -170,7 +170,7 @@ A waiting turn is a row in the database: no worker, connection or job is held. T
 - `GET /desktop/turns/next?wait=N&running=a,b`: `running` holds the ids of the turns the app has an agent for (empty when none). It tells the server two things: this app understands a turn it's handed again, and a turn of this desktop that isn't in the list has lost its agent. **An app that sends no `running`** (0.2.1 and older) gets each turn once and is never parked; lost contact fails its turn, as before.
 - A `session` event, as soon as the agent has one: `{"type": "session", "id": "…"}`. Only then can the turn go on after its agent has ended.
 - `{"type": "parked"}`, the last event of an agent that ended because it only waited (below). No `finish`.
-- `TurnFinish.limit`: `{"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | "plan"} | null`, only with `status: "failed"`. The app sends it only once every event before it was delivered, so nothing the agent did is missing from the record.
+- `TurnFinish.limit`: `{"resetsAt": "2026-12-22T14:00:00Z" | null, "name": "session" | "weekly" | "plan"} | null`, only with `status: "failed"`. The app sends it only once every event before it was delivered, so nothing the agent did is missing from the record. From an app that sends no `running` the turn fails, as before.
   - Claude Code: a `rate_limit_event` whose `rate_limit_info.status` is `rejected` (`resetsAt`, Unix seconds). With `errorCode: "credits_required"` it isn't a wait: it fails with that sentence. Nor with `isUsingOverage`, where paid usage goes on.
   - Codex: a turn error with `codexErrorInfo: "usageLimitExceeded"`, and the reset time from `account/rateLimits/read` (the window at 100 percent, the later one when both are).
 - Any call about an `interrupted` turn makes it `working` again: the same agent still works on it.
@@ -184,14 +184,14 @@ A waiting turn is a row in the database: no worker, connection or job is held. T
 
 - With a backup model the backup takes the step at once, as for any failed turn. Otherwise the turn waits until the reset time plus one minute.
 - **Reset time unknown** (none sent, or more than 8 days away): `resumeAt` is null in the view, and it tries every hour, for 24 hours.
-- **Told again within a minute of work** that the limit is reached: the same wait goes on. It isn't a new window, and isn't counted.
+- **Told again within a minute of work** that the limit is reached: the same wait goes on. It isn't a new window, and isn't counted. When the reset it names has already passed, the next try comes after 5 minutes, then 15, then every hour.
 - **Asks first** at the third window (`limitsUsed`), and at each one after it: `waitingReason: "ask"`. No answer within `approval_expiry_hours` fails the turn.
 - Without a session, a turn that may have changed something isn't started again: it fails and says so.
 
 ### The computer is away
 
 - **Nobody took it** for 5 minutes (`local_turn_wait_seconds`): the backup model takes it. Without one it waits as `offline` for 24 hours (`local_turn_offline_hours`), then expires.
-- **Contact lost** (2 minutes, `local_turn_lost_seconds`): `interrupted`. After 5 minutes the backup takes over, unless the turn may have changed something; after 24 hours it fails.
+- **Contact lost** (2 minutes, `local_turn_lost_seconds`): `interrupted`. After 5 minutes the backup takes over, unless the turn may have changed something; after 24 hours it fails. Whoever goes on then, whichever way, counts as having read the computer.
 - **The agent is gone** (the app was closed, the computer restarted): its app's next `next` gets the turn again, to go on in its session.
   - If the app was never heard from since it took the turn, no agent had started: it's handed out as new.
   - Heard from, but without a session: the last steps may never have reached the server, so it isn't started again. It fails and says to check.
@@ -201,7 +201,7 @@ A waiting turn is a row in the database: no worker, connection or job is held. T
 ### A person or a teammate takes long
 
 - The app ended the agent and sent `parked`. A decision, a teammate's answer, or a question that expired puts the turn back in the queue. If the answer came while the agent was ending, it goes back at once.
-- An approved call to a BotDesk tool is made by the server, without an agent (job `settle_local_turn`; the cron makes up for a lost job), once. The same goes for a turn that waits for its limit. The policy is checked again first.
+- An approved call to a BotDesk tool is made by the server, without an agent (job `settle_local_turn`; the cron makes up for a lost job), once. The same goes for a turn that waits for its limit, and for one whose computer is quiet: its agent, back at that very moment, gets the answer and makes nothing again. The policy is checked again first.
 
 ### Nothing twice
 
@@ -209,7 +209,13 @@ A waiting turn is a row in the database: no worker, connection or job is held. T
 - **The same call again:** a call that isn't a read, with the same tool and arguments as one made before the agent was ended, is answered from the record once, and says it wasn't made again. Asked for once more, it's a new call.
 - **A question answered while the agent was away** is answered from the record when the agent asks it again: a person isn't asked twice.
 - Taint (`Run.tainted`) and `has_read` are the run's and the turn's, so they outlast every wait. A turn whose agent was cut off counts as having read the computer.
-- `next`, and every call made for the turn, checks that its requester is still in the organization. A parked turn of someone who left ends.
+- Another agent, or a backup model, that takes over is told what was done, and which approved calls BotDesk still makes.
+
+### Its requester leaves
+
+- Whoever leaves a chat, or the organization, takes their computer and plan with them: their open turns there stop at once (`RunManager.requester_left`), without a backup model. The run fails with a sentence the chat shows.
+- A stop that was missed does nothing more for them: `next`, the agent's calls and questions, a new turn, and an approved call all check that the requester is still in the chat. The minute's cron then stops the turn.
+- A run on an API model goes on: it's the chat's. Only one that waits for an approval nobody left in the chat may give is stopped.
 
 ### The clock
 
@@ -240,6 +246,7 @@ Only the requester (403 for others), and only while the turn waits (409 otherwis
 
 ### Desktop app
 
+- Claude Code that is quiet for 30 seconds after its answer, or after it was stopped, without a tool call open, is ended with everything it started. Its answer counts.
 - A turn that only waits (an approval, a teammate) doesn't use one of the two working places. At most 6 processes in all.
 - `powerSaveBlocker.start("prevent-app-suspension")` while at least one turn works, and stop after.
 - After sleep (`powerMonitor` `resume`): report the agents, send a heartbeat for each running turn at once, and ask for the next turn.

@@ -108,6 +108,14 @@ describe("API → web shapes", () => {
     });
   });
 
+  it("a reply that can't be continued any more says why", () => {
+    const stop = { type: "limit-stop", runId: "r1", text: "It reached its limit.", cantContinue: "Something was undone." };
+    const message = toMessage({
+      id: "m1", threadId: "t1", author: { type: "bot", id: "b1" }, status: "complete", createdAt: "2026-11-12T08:00:00Z", parts: [stop],
+    });
+    expect(message).toMatchObject({ stoppedRunId: "r1", cantContinue: "Something was undone." });
+  });
+
   it("an attached file in the shared folder has no botId (the API's null)", () => {
     const file = { type: "file", fileId: "f1", botId: null, path: "chat/brief.pdf", contentType: "application/pdf", sizeBytes: 2048 };
     const message = toMessage({

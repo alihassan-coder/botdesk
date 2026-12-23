@@ -144,6 +144,19 @@ class FakeEmailSender:
         self.sent.append(message)
 
 
+@pytest.fixture(autouse=True)
+def second_opinions(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None on the in-memory database (`tests/checking` has them, with its own `second_opinions`). They're asked in
+    the background after an approval, and on its one connection that now and then breaks the run that goes on
+    meanwhile ("cannot commit transaction - SQL statements in progress")."""
+
+    async def nothing_to_say(*_: Any) -> bool:
+        return False
+
+    if request.node.get_closest_marker("postgres") is None:
+        monkeypatch.setattr("src.runtime.runner.second_opinion", nothing_to_say)
+
+
 @pytest.fixture
 def outbox() -> FakeEmailSender:
     """The emails the `client` app sent (background tasks finish before the response returns)."""

@@ -30,6 +30,14 @@ describe("a reply stopped at its limit", () => {
     expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
   });
 
+  it("offers no Continue once something it did was undone, and says why", () => {
+    const why = "Something this bot did was undone, so it can't just go on. Tell it what to do now.";
+    const sales = state().threads.find((t) => t.id === "t_sales")!;
+    renderUI(<LimitStopNotice message={{ ...stopped(sales.id, sales.botId!, "limit"), cantContinue: why }} />);
+    expect(screen.getByText(why)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+  });
+
   it("is a quiet line once the chat has moved on", () => {
     const { messages } = state();
     const earlier = messages.find((m, i) => m.author.type === "bot" && messages.some((later, j) => j > i && later.threadId === m.threadId))!;

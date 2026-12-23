@@ -37,7 +37,7 @@ A provider's search is one separate request to its cheapest model that can searc
 - OpenAI's needs another API than the one bots use, and Gemini limits mixing its search with other tools;
 - each provider would behave differently. One search that is the same everywhere is worth one small call.
 
-**Where there is none**, the tool says so and names what fixes it on this server: connect Brave Search, or add a key from one of the three. Each provider in `GET /providers` carries `searchesWeb`, so Models & keys can say "Search: not available with Gemini alone".
+**Where there is none**, the tool says so and names what fixes it on this server: connect Brave Search, or add a key from one of the three. Each provider in `GET /providers` carries `searchesWeb`, so Models & keys says when bots can't search the web with the keys there are, and what fixes it.
 
 ### 3. Safety
 

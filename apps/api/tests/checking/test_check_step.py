@@ -509,7 +509,7 @@ async def test_pressing_stop_twice_still_keeps_the_answer(office: Office, monkey
     """The second press comes while the answer is being saved, and must not cut that off."""
     office.worker.script = [SAVE, "It ships on Thursday."]
     office.checker.answers = [HANG]
-    saving, go_on, keep = asyncio.Event(), asyncio.Event(), runner.answer_to_keep
+    saving, go_on, keep = asyncio.Event(), asyncio.Event(), check_step.answer_to_keep
 
     async def slowly(*args: Any) -> Any:
         saving.set()

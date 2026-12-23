@@ -204,14 +204,15 @@ class Slow(PlannedModel):
 
 
 async def test_a_run_cut_off_by_its_time_can_continue_too(world: World) -> None:
-    world.app.state.runs.settings = world.app.state.runs.settings.model_copy(update={"run_max_seconds": 1})
+    limits = {"run_max_seconds": 4}  # time enough to reach the wait, also on a busy machine
+    world.app.state.runs.settings = world.app.state.runs.settings.model_copy(update=limits)
     world.use(Slow(plan=[("demo__current_time", {})]))
     await world.send("Check the team")
     run = await world.newest_run()
     assert (run.status, run.error_code, run.error) == (
         "failed",
         "limit",
-        "This run reached its time limit of 1 seconds.",
+        "This run reached its time limit of 4 seconds.",
     )
 
     world.use(PlannedModel(plan=[("demo__current_time", {})]))

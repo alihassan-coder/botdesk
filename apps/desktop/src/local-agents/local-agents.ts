@@ -171,7 +171,7 @@ export class LocalAgents {
     if (this.link && !this.runner) this.whileLinked();
   }
 
-  /** Quitting: running turns end as failed ("the app was closed"), and every child process ends. */
+  /** Quitting: every agent and child process ends. Turns go on once the app is open again, where the server can do that. */
   async stop(): Promise<void> {
     this.clearDetectTimer();
     await this.stopRunner("quit");

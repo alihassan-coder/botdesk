@@ -274,6 +274,12 @@ export const runApi = {
   /** Try again, on a run that failed or was stopped: the run that answers now (this one, or a new one). 409 if the
    *  chat moved on (code "send_instead"), or if starting over would do again what it already did. */
   retry: (orgId: string, runId: string) => apiFetch<ApiRun>(`/api/v1/orgs/${orgId}/runs/${runId}/retry`, { method: "POST" }),
+  /** Use another model, for a local turn that waits (ADR 0040): another local agent or a provider's model takes the work over. Its requester only. */
+  switchLocalTurn: (orgId: string, runId: string, modelId: string) =>
+    apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/local-turn/switch`, { method: "POST", body: { modelId } }),
+  /** Carry on, for a local turn that asks before it takes more of a plan (ADR 0040). Its requester only. */
+  carryOnLocalTurn: (orgId: string, runId: string) =>
+    apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/local-turn/carry-on`, { method: "POST" }),
   /** Your message waiting its turn: the bot working in the chat reads it at its next step (ADR 0022). */
   sendNow: (orgId: string, runId: string) => apiFetch<unknown>(`/api/v1/orgs/${orgId}/runs/${runId}/send-now`, { method: "POST" }),
 };

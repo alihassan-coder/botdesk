@@ -17,7 +17,14 @@ from src.models.approval import ApprovalStatus
 from src.plugins.registry import ToolRegistry
 from src.runtime.runner import RunManager
 from src.schemas.approval import ApprovalOut, DecisionIn
-from src.services import approval_service, mcp_server_service, run_event_service, trust_record_service, trust_service
+from src.services import (
+    approval_service,
+    local_turn_waits,
+    mcp_server_service,
+    run_event_service,
+    trust_record_service,
+    trust_service,
+)
 from src.services.approval_service import ApprovalView
 
 
@@ -112,8 +119,12 @@ async def decide(
         trust_service.add_trust_event(db, approval.org_id, approval.thread_id, approval.bot_id, approval_id=approval.id)
     run = await db.get(Run, approval.run_id)
     # It carries on with the decision (expired counts as no). One a local agent asked for isn't what its
-    # run waits for: the desktop app reads the decision, and its agent carries on (ADR 0033, 0036).
-    if run is not None and approval.local_turn_id is None:
+    # run waits for: the desktop app reads the decision, and its agent carries on (ADR 0033, 0036). With no agent
+    # there, because the turn waits (ADR 0040), a job sees to it.
+    if approval.local_turn_id is not None:
+        if await local_turn_waits.has_no_agent(db, approval.local_turn_id):
+            await runs.settle_local_turn(db, approval.local_turn_id)
+    elif run is not None:
         await runs.resume(db, run)
     await db.commit()
     runs.bus.announce(approval.thread_id)

@@ -1,7 +1,8 @@
 /*
- * Whether a turn's agent does nothing but wait for a person or a teammate. Such a turn doesn't use one of
- * the computer's working places. A command still running next to the question counts as work, and so does
- * an agent that was told "not done yet" and does something else meanwhile.
+ * Whether a turn's agent does nothing but wait for a person or a teammate (contract, "Waiting and
+ * resuming"). Such a turn doesn't use a working place, its time limit stands still, and the server may
+ * ask to park it. A command still running next to the question counts as work, and so does an agent that
+ * was told "not done yet" and does something else meanwhile.
  */
 import type { WaitingFor } from "./types";
 

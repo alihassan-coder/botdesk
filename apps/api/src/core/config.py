@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     local_turn_wait_seconds: int = 300
     local_turn_lost_seconds: int = 120
     local_turn_max_seconds: int = 3600
+    # Waiting instead of failing (ADR 0040): how long a turn waits for its desktop when the bot has no backup
+    # model, and how long an agent may stand waiting for a person or a teammate before its process is ended.
+    local_turn_offline_hours: int = 24
+    local_turn_park_seconds: int = 300
 
     # Tools. PLUGINS is the allowlist of built-in plugins to load (ADR 0006); "demo" adds fake
     # tools (notes, a fake outbox) so approvals can be tried with no outside account; "gmail"

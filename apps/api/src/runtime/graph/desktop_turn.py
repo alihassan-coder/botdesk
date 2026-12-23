@@ -4,7 +4,8 @@
 the step to one of the requester's desktops as a local turn and pauses the run (`interrupt`, so the run is
 `waiting_desktop` and no worker waits). When the turn ends, the run resumes here and reads how it ended:
 its reply goes on to `save_reply` as any model's would; a failed or expired turn hands the step to the
-bot's backup model (`call_model`), or fails the run; a cancelled one stops it.
+bot's backup model, or the one its requester chose meanwhile (`call_model`), or fails the run; a cancelled one
+stops it. How long the turn waits, and for what, isn't this node's business (ADR 0040).
 
 Safe to run again (as every node): the run has one turn, found again by its run id.
 """
@@ -21,7 +22,7 @@ from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LocalAgentUnavailable, RunError, RunStopped
 from src.runtime.graph.state import RunState
 from src.runtime.local_prompt import TurnContext, TurnLine, taken_over_text
-from src.services import local_turn_service, run_service
+from src.services import local_turn_record, local_turn_service, run_service
 
 
 async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -69,24 +70,36 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     if result.state == "cancelled":
         raise RunStopped
     message_id = str(turn.reply_message_id)
-    if result.state == "expired":  # no desktop took it: as if there were none
-        return _without_a_desktop(state, message_id, result.error or "No computer picked this up.")
     if result.state != "succeeded":
         reason = result.error or "The local agent couldn't finish."
-        backup = _without_a_desktop(state, message_id, reason, failed=True)
+        state = await _with_backup(state, deps, chosen=result.switched_to)
+        # Never taken is as if there were no desktop. Else the backup hears what was already done.
+        backup = _without_a_desktop(state, message_id, reason, failed=result.state != "expired")
         async with deps.sessionmaker() as db:
-            done = await local_turn_service.done_with_tools(db, deps.run_id)
+            done = await local_turn_record.already_done(db, deps.run_id)
         if done:
             note = HumanMessage(content=taken_over_text(reason, done))
             backup["turns"] = [*state.get("turns", []), message_to_dict(note)]
         backup["tainted"] = state.get("tainted", False) or result.tainted
+        backup["waited"] = result.waited
         return backup
     return {
         "reply": result.reply,
         "reply_message_id": message_id,
         "tainted": state.get("tainted", False) or result.tainted,
         "plan": result.plan,
+        "waited": result.waited,
     }
+
+
+async def _with_backup(state: RunState, deps: RunDeps, *, chosen: str | None) -> RunState:
+    """The model that takes over: the one its requester `chosen` for this turn, else the bot's backup as it is
+    now (a turn can wait for a day: someone may have set one, or taken it away)."""
+    if chosen:
+        return {**state, "backup_model_id": chosen}
+    async with deps.sessionmaker() as db:
+        now = await run_service.bot_now(db, deps.run_id)
+    return {**state, "backup_model_id": now.backup_model_id} if now else state
 
 
 def _without_a_desktop(state: RunState, message_id: str, reason: str, *, failed: bool = False) -> RunState:

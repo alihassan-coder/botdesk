@@ -122,7 +122,7 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
     const order = messagesIn("t_chief").slice(-5).map((m) => m.author.id);
     expect(order).toEqual(["u_me", "b_chief", "b_sales", "b_inbox", "b_chief"]);
     expect(lastMessageIn("t_chief")).toMatchObject({ status: "complete", parts: expect.arrayContaining([expect.objectContaining({ text: expect.stringMatching(/^Here's the launch plan/) })]) });
-    expect(state().runs).toEqual([]);
+    expect(chiefRun()).toBeUndefined();
     expect(chief().status).toBe("idle");
   });
 
@@ -139,7 +139,7 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
     vi.advanceTimersByTime(1_500); // Sales is working
     await expect(actions.stopReplies("t_chief")).resolves.toEqual({ ok: true });
 
-    expect(state().runs).toEqual([]);
+    expect(chiefRun()).toBeUndefined();
     expect(handoffCards()).toEqual([
       expect.objectContaining({ status: "cancelled", error: "Cancelled: Chief stopped before it finished." }),
       expect.objectContaining({ status: "cancelled" }),
@@ -155,7 +155,7 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
     actions.sendMessage("t_chief", "Morning!");
     finishBotReply();
     expect(handoffCards()).toEqual([]);
-    expect(state().runs).toEqual([]);
+    expect(chiefRun()).toBeUndefined();
   });
 });
 
@@ -295,7 +295,7 @@ describe("smaller actions", () => {
 
   it("resolveRun answers a run that needs attention at once, with nothing to send", async () => {
     await expect(actions.resolveRun("mock-run-1", "done")).resolves.toEqual({ ok: true });
-    expect(state().runs).toEqual([]);
+    expect(state().runs.some((r) => r.id === "mock-run-1")).toBe(false);
   });
 
   it("markRead clears the unread count", () => {

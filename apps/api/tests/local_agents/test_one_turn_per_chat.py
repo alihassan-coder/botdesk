@@ -1,5 +1,5 @@
 """A bot on a member's own computer works on one request of a chat at a time (ADR 0040): what's written to it
-meanwhile waits, and starts when its turn there is done. Nobody else in the chat waits for it."""
+meanwhile waits, and is answered together when its turn there is done. Nobody else in the chat waits for it."""
 
 import uuid
 
@@ -88,3 +88,68 @@ async def test_nobody_else_in_the_chat_waits_for_it(desk: Desk) -> None:
         [task] = await db.scalars(select(Task))
         child = await db.get(Run, uuid.UUID(str(task.child_run_id)))
     assert child is not None and child.status == "succeeded"
+
+
+# What was written meanwhile gets one answer
+
+
+async def test_messages_written_meanwhile_are_answered_together(desk: Desk) -> None:
+    thread = await desk.dm()
+    first = await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+    waited = [await desk.send(thread, text) for text in ("And run the linter", "Skip the docs", "Then push")]
+
+    await desk.finish(turn["id"], reply="Fixed it.", sessionId="sess-1")
+
+    assert (await desk.run(first)).status == "succeeded"
+    next_turn = await desk.take_turn()
+    assert next_turn["runId"] == str(waited[2])  # the newest one, so its reply comes last
+    prompt = next_turn["prompt"]
+    assert all(text in prompt for text in ("And run the linter", "Skip the docs", "Then push"))
+    assert "answer all of them, in one reply" in prompt
+    for run_id in waited[:2]:
+        read = await desk.run(run_id)
+        assert (read.status, read.taken_by_run_id) == ("cancelled", waited[2])
+        assert [data for _, data in await desk.events(run_id, "run_finished")] == [{"status": "cancelled"}]
+    assert len(await desk.events(waited[2], "message_read")) == 2
+    await desk.finish(next_turn["id"], reply="Linted and pushed, without the docs.")
+    assert (await desk.take()).status_code == 204  # nothing is answered twice
+
+
+async def test_a_single_message_is_answered_as_always(desk: Desk) -> None:
+    thread = await desk.dm()
+    await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+    await desk.send(thread, "And run the linter")
+
+    await desk.finish(turn["id"], reply="Fixed it.")
+
+    assert "Answer the last message." in (await desk.take_turn())["prompt"]
+
+
+async def test_what_was_written_before_a_fresh_start_keeps_its_own_answer(desk: Desk) -> None:
+    thread = await desk.dm()
+    await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+    before = await desk.send(thread, "And run the linter")
+    fresh = await desk.client.post(f"{thread}/messages", json={"text": "/new"})
+    assert fresh.status_code == 201, fresh.text
+    after = await desk.send(thread, "What's the weather?")
+
+    await desk.finish(turn["id"], reply="Fixed it.")
+
+    assert (await desk.run(before)).status != "cancelled"
+    assert (await desk.run(after)).status in ("queued", "waiting_desktop")
+
+
+async def test_a_slash_command_keeps_its_own_answer(desk: Desk) -> None:
+    thread = await desk.dm()
+    await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+    plain = await desk.send(thread, "And run the linter")
+    command = await desk.send(thread, "/summarize the open questions")
+
+    await desk.finish(turn["id"], reply="Fixed it.")
+
+    assert [(await desk.run(run_id)).taken_by_run_id for run_id in (plain, command)] == [None, None]
+    assert "And run the linter" in (await desk.take_turn())["prompt"]

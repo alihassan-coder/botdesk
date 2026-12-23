@@ -6,11 +6,12 @@ a turn's end lets go on."""
 import asyncio
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import suppress
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.database import utcnow
 from src.models import Desktop, Run, User
 from src.runtime.runner import RunManager
 from src.schemas.desktop import (
@@ -30,7 +31,7 @@ from src.schemas.desktop import (
     TurnFinish,
     TurnToolsOut,
 )
-from src.services import desktop_service, local_tool_service, local_turn_service
+from src.services import desktop_service, local_tool_service, local_turn_service, local_turn_waits
 
 RECHECK_SECONDS = 3.0  # a waiting call looks again this often, even when nothing woke it
 
@@ -79,18 +80,30 @@ async def report_agents(db: AsyncSession, desktop: Desktop, body: AgentsReportIn
     return desktop_service.desktop_out(desktop)
 
 
-async def next_turn(db: AsyncSession, runs: RunManager, desktop: Desktop, *, wait: int) -> LocalTurnOut | None:
-    """The oldest turn queued for this desktop, now taken; else wait up to `wait` seconds for one."""
+async def next_turn(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, *, wait: int, running: Collection[uuid.UUID] | None
+) -> LocalTurnOut | None:
+    """The oldest turn this desktop can work on, now taken; else wait up to `wait` seconds for one. `running`:
+    the turns the app still runs an agent for (None: an app that doesn't say)."""
     await db.close()  # the wait can be long: borrow a connection only for each look
+    asked_at = utcnow()
 
     async def look() -> LocalTurnOut | None:
-        async with runs.sessionmaker() as session:
-            turn = await local_turn_service.take_next(session, desktop.id, runs.settings)
-            out = await local_turn_service.turn_out(session, turn, runs.settings) if turn else None
-            await session.commit()
-        if turn is not None:
-            runs.bus.announce(turn.thread_id)
-        return out
+        while True:
+            async with runs.sessionmaker() as session:
+                taken = await local_turn_waits.take_next(session, desktop.id, running=running, asked_at=asked_at)
+                if taken is None:
+                    return None
+                out = await local_turn_service.turn_out(session, taken.turn, runs.settings) if taken.turn else None
+                if taken.resume is not None:
+                    await runs.resume(session, taken.resume)
+                if taken.settle is not None:
+                    await runs.settle_local_turn(session, taken.settle)
+                thread_id = taken.thread_id
+                await session.commit()
+            runs.bus.announce(thread_id)
+            if out is not None:
+                return out
 
     return await _wait_for(runs, desktop.id, wait, look)
 
@@ -99,10 +112,12 @@ async def add_events(
     db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: EventsIn
 ) -> EventsOut:
     thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
-    stop = await local_turn_service.add_events(db, desktop.id, turn_id, body.events)
+    heard = await local_turn_service.add_events(db, desktop.id, turn_id, body.events)
+    if heard.parked:  # what it waits for may have come while its agent was being ended
+        await runs.settle_local_turn(db, turn_id)
     await db.commit()
     runs.bus.announce(thread_id)
-    return EventsOut(stop=stop)
+    return EventsOut(stop=heard.stop)
 
 
 async def ask_permission(
@@ -138,7 +153,7 @@ async def withdraw_permission(
 
 async def turn_tools(db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID) -> TurnToolsOut:
     await db.close()
-    return await local_tool_service.offer(_tool_deps(runs), desktop.id, turn_id)
+    return await local_tool_service.offer(local_tool_service.tool_deps(runs), desktop.id, turn_id)
 
 
 async def call_tool(
@@ -148,7 +163,7 @@ async def call_tool(
     request finishing the call) wakes it; a tool that may run then runs here, however long it takes."""
     thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
     await db.close()  # neither the wait nor the tool holds a connection
-    deps = _tool_deps(runs)
+    deps = local_tool_service.tool_deps(runs)
     answer = ToolCallAnswer(status="pending")
 
     async def look() -> ToolCallAnswer | None:
@@ -164,18 +179,6 @@ async def withdraw_call(db: AsyncSession, runs: RunManager, desktop: Desktop, tu
     await local_turn_service.withdraw_call(db, desktop.id, turn_id, call_id)
     await db.commit()
     runs.bus.announce(thread_id)  # the approval card ends for people looking at the chat
-
-
-def _tool_deps(runs: RunManager) -> local_tool_service.ToolDeps:
-    return local_tool_service.ToolDeps(
-        sessionmaker=runs.sessionmaker,
-        bus=runs.bus,
-        settings=runs.settings,
-        registry=runs.registry,
-        mcp=runs.mcp,
-        access=runs.tool_access,
-        start_runs=runs.start,
-    )
 
 
 async def finish_turn(

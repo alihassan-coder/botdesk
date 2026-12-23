@@ -49,6 +49,8 @@ export interface LocalTurn {
   instructions: string;
   prompt: string;
   resumeSessionId: string | null;
+  /** This same turn was worked on before (a limit, a long wait, a closed app): it never starts over blindly. */
+  continues: boolean;
   securityLevel: string;
   maxSeconds: number;
   createdAt: string;
@@ -73,7 +75,9 @@ export type TurnEvent =
   /** The whole plan each time; no steps clears it. */
   | { type: "plan"; steps: PlanStep[] }
   /** The agent's session, as soon as it has one: a turn that's cut off goes on by continuing it. */
-  | { type: "session"; id: string };
+  | { type: "session"; id: string }
+  /** The turn's last event: its agent was ended because it only waited, and goes on once that's decided. */
+  | { type: "parked" };
 
 /** A local agent's permission question, sent to the server's policy. */
 export interface PermissionAsk {
@@ -91,6 +95,8 @@ export interface PermissionAnswer {
   decision: "allow" | "deny" | "pending";
   approvalId: string | null;
   message: string | null;
+  /** With "pending": better to end the agent and go on once a person has decided. */
+  park: boolean;
 }
 
 /** A decision the agent acts on: the server's, or a deny when the turn ends first. */
@@ -129,7 +135,7 @@ export interface BotToolResult {
   isError: boolean;
 }
 
-export type BotToolAnswer = ({ status: "done" } & BotToolResult) | { status: "pending"; waitingFor: WaitingFor };
+export type BotToolAnswer = ({ status: "done" } & BotToolResult) | { status: "pending"; waitingFor: WaitingFor; /** Better to end the agent and go on later. */ park: boolean };
 
 export interface Usage {
   inputTokens: number;

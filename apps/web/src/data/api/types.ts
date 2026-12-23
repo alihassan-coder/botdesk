@@ -230,6 +230,14 @@ export interface ApiMessage {
   createdAt: string;
 }
 
+/** The `waited` part of a reply (ADR 0040): what its local turn waited for, each once, and how long in all. */
+export interface ApiWaited {
+  type: "waited";
+  waits: { reason: string; agent: string; agentName: string; desktopName: string | null }[];
+  seconds: number | null;
+  requesterId?: string | null;
+}
+
 /** The message you sent, plus one run per bot that will reply. */
 export interface ApiSentMessage extends ApiMessage {
   runIds: string[];
@@ -850,7 +858,8 @@ export interface ApiNewDesktop {
 /** A local turn as `local_turn_updated` describes it. `startedAt` isn't in the contract: read when present. */
 export interface ApiLocalTurn {
   id: string;
-  state: "queued" | "working" | "succeeded" | "failed" | "cancelled" | "expired";
+  /** `waiting_limit`, `interrupted` and `parked` are open too: the turn waits, then carries on (ADR 0040). */
+  state: "queued" | "working" | "waiting_limit" | "interrupted" | "parked" | "succeeded" | "failed" | "cancelled" | "expired";
   desktopId: string | null;
   desktopName: string;
   agent: string;
@@ -858,6 +867,17 @@ export interface ApiLocalTurn {
   model: string;
   detail: string | null;
   startedAt?: string | null;
+  /* Waiting and resuming (ADR 0040, local agents tools contract). Older APIs send none of these. */
+  waitingReason?: string | null;
+  /** The limit's reset time plus one minute; null when nobody said when it resets. */
+  resumeAt?: string | null;
+  /** How many of its plan's limits the turn has met so far. */
+  limitsUsed?: number;
+  /** The agent's checklist (ADR 0036). */
+  plan?: { step?: string; text?: string; status?: string }[] | null;
+  /** Since when it waits, and whose plan and computer it uses. */
+  waitingSince?: string | null;
+  requesterId?: string | null;
 }
 
 /* ---------- While you were away ---------- */

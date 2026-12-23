@@ -173,6 +173,32 @@ async def test_openrouter_keeps_names_context_and_prices_per_million_tokens() ->
     assert auto.pricing is None  # "it varies"
 
 
+async def test_anthropic_says_how_much_each_model_reads_and_writes() -> None:
+    rows = [
+        {"id": "claude-opus-5-6", "max_input_tokens": 1_000_000, "max_tokens": 128_000},
+        {"id": "claude-next", "max_input_tokens": None, "max_tokens": None},  # it may not know
+    ]
+    known, unknown = await _list("anthropic", {"data": rows})
+    assert (known.context_window, known.max_output) == (1_000_000, 128_000)
+    assert (unknown.context_window, unknown.max_output) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("model", "listed", "told"),
+    [
+        ("claude-sonnet-5-6", 128_000, 128_000),
+        ("claude-sonnet-5-6", None, 64_000),  # LangChain doesn't know it: it would say 4,096
+        ("claude-opus-5-6", None, 64_000),
+        ("claude-haiku-4-5", None, 64_000),  # LangChain knows it
+    ],
+)
+def test_claude_is_told_it_may_write_a_whole_answer(model: str, listed: int | None, told: int) -> None:
+    """Anthropic counts thinking too: at 4,096, a long answer or a file being saved stopped in the middle."""
+    claude = adapter_for("anthropic").chat_model(model, "test-anthropic-not-real-1234", None, max_output=listed)
+    assert isinstance(claude, ChatAnthropic)
+    assert claude._get_request_payload("Write the report")["max_tokens"] == told
+
+
 async def test_gemini_keeps_chat_models_and_drops_the_models_prefix() -> None:
     body = {
         "data": [
@@ -505,6 +531,22 @@ async def test_a_run_uses_the_org_key_then_the_server_key_then_the_stand_in(prov
         other_box = ModelResolver(settings, app.state.sessionmaker, SecretBox("a different secret"))
         with pytest.raises(ModelUnavailable, match="can't be read"):
             await other_box(org_id, "openai:gpt-5.5")
+
+
+async def test_a_run_tells_claude_how_much_its_provider_lets_it_write(providers: FakeProviders) -> None:
+    lent = {"anthropic_api_key": SecretStr("test-anthropic-not-real-1234"), "lend_server_keys": True}
+    settings = TEST_SETTINGS.model_copy(update=lent)
+    async with api_client(settings, providers) as (app, _):
+        org_id, catalog = uuid.uuid4(), app.state.models
+        key = ProviderAccess("anthropic", "anthropic", "Anthropic", "test-anthropic-not-real-1234")
+        catalog.remember(org_id, key, [ModelInfo("claude-opus-5-6", "Claude Opus 5.6", max_output=100_000)])
+        resolve = ModelResolver(settings, app.state.sessionmaker, app.state.secrets, catalog)
+
+        listed = await resolve(org_id, "anthropic:claude-opus-5-6")
+        unlisted = await resolve(org_id, "anthropic:claude-sonnet-5-6")
+
+        assert isinstance(listed, ChatAnthropic) and isinstance(unlisted, ChatAnthropic)
+        assert (listed.max_tokens, unlisted.max_tokens) == (100_000, 64_000)
 
 
 async def test_two_first_saves_at_once_end_as_one_key_not_a_500(

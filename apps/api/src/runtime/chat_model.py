@@ -247,21 +247,19 @@ def cache_tokens(usage: Any) -> tuple[int, int]:
     return read, written
 
 
-# Output caps from the budget (see `output_cap`): never fewer tokens than this, and no cap at all
-# when the budget leaves room for more (the model's own limit applies then).
+# Output caps from the budget (see `output_cap`): never fewer tokens than this. A model that doesn't say how much
+# it writes isn't told more than MAX_OUTPUT_CAP, which could be more than it takes: then its own limit applies.
 MIN_OUTPUT_CAP = 256
 MAX_OUTPUT_CAP = 16_000
 
 
 def output_cap(remaining_usd: float | None, price: Pricing | None, prompt_chars: int) -> int | None:
     """How many output tokens the budget left over pays for, after this call's prompt: what one
-    call may add on top of the budget. None when there's no budget, no price, or plenty left."""
+    call may add on top of the budget. None when there's no budget or no price."""
     if remaining_usd is None or price is None or price.output_per_mtok <= 0:
         return None
     prompt_usd = pricing.cost_usd(price, prompt_chars // pricing.CHARS_PER_TOKEN, 0) or 0.0
     tokens = int(round(max(remaining_usd - prompt_usd, 0.0) * 1_000_000 / price.output_per_mtok, 6))
-    if tokens >= MAX_OUTPUT_CAP:
-        return None
     return max(tokens, MIN_OUTPUT_CAP)
 
 
@@ -272,7 +270,7 @@ def cap_output(model: Runnable[Any, Any], chat_model: BaseChatModel, cap: int | 
     if cap is None:
         return model
     own = getattr(chat_model, "max_tokens", None)
-    if isinstance(own, int) and own <= cap:
+    if cap >= (own if isinstance(own, int) else MAX_OUTPUT_CAP):
         return model
     return model.bind(max_tokens=cap)
 
@@ -425,7 +423,14 @@ class ModelResolver:
             raise ModelUnavailable(f"{provider_name(provider_id)}: {error}", "provider_key_invalid") from error
         except AppError as error:
             raise ModelUnavailable(error.message) from error
-        return adapter_for(connection.kind).chat_model(model, connection.api_key, base_url, transport=transport)
+        listed = await self._listed(org_id, provider_id, model, requester_id, ask=False)
+        return adapter_for(connection.kind).chat_model(
+            model,
+            connection.api_key,
+            base_url,
+            transport=transport,
+            max_output=listed.max_output if listed else None,
+        )
 
 
 # Request headers that carry a provider key: OpenAI-style bearer tokens, Anthropic, Azure-style.

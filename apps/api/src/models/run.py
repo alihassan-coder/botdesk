@@ -150,6 +150,8 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
+    # How often it was started: again only when its worker died and twice is as good as once.
+    attempts: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     # The account the call worked on (ADR 0010 §9), when its plugin has one.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
     # A helper's lookup (ADR 0047): the `web.helpers` call that sent the helper out. Empty: the bot's own call.

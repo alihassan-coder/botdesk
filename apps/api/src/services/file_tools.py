@@ -112,14 +112,7 @@ class FileTools:
                 )
             path, kind, was = file.path, file.content_type, file.sha256
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            raise ToolFailed(
-                f"{path} isn't saved as UTF-8 text, so changing a part could damage the rest. Save a new file instead.",
-                retry=Retry.never(),
-            ) from None
-        changed, line = replace_once(text, before, after, path=path)
+        changed, line = await asyncio.to_thread(_changed, data, before, after, path)
         file = await self._write(ctx, path, changed, shared=shared, kind=kind, instead_of=was)
         return {"changed": path, "line": line, **_entry(file)}
 
@@ -192,6 +185,18 @@ class FileTools:
     async def _storage(self, db: AsyncSession, org_id: uuid.UUID) -> OrgStorage:
         row = await storage_service.find(db, org_id)
         return await _call(storage_service.open_storage(row, org_id, self._settings, self._vault, db=db))
+
+
+def _changed(data: bytes, before: str, after: str, path: str) -> tuple[str, int]:
+    """The file's text with that part changed, and the line. It reads the whole file, so call it in a thread."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ToolFailed(
+            f"{path} isn't saved as UTF-8 text, so changing a part could damage the rest. Save a new file instead.",
+            retry=Retry.never(),
+        ) from None
+    return replace_once(text, before, after, path=path)
 
 
 async def _call[T](work: Awaitable[T]) -> T:

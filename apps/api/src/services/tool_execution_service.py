@@ -159,7 +159,7 @@ async def claim(db: AsyncSession, execution_id: uuid.UUID, *, from_status: str =
     result = await db.execute(
         update(ToolExecution)
         .where(ToolExecution.id == execution_id, ToolExecution.status == from_status)
-        .values(status="started", started_at=utcnow())
+        .values(status="started", started_at=utcnow(), attempts=ToolExecution.attempts + 1)
         .returning(ToolExecution.id)
     )
     return result.first() is not None

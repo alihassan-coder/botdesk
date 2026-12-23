@@ -209,7 +209,7 @@ GitHub looks for these by name. Locations are the ones GitHub recognises.
 
 **DCO, not a CLA.** A CLA (n8n and Open WebUI use one) exists so a company can relicense contributions later. BotDesk is plain MIT with no such plan, so the lighter Developer Certificate of Origin is enough: contributors add `Signed-off-by` with `git commit -s`. Fewer people walk away at the door.
 
-**Licence checks in CI.** AGENTS.md already says "MIT-compatible only". Make a machine check it: a CI job lists every dependency's licence (npm and Python) and fails on anything outside the allow list (MIT, Apache-2.0, BSD, ISC, plus psycopg's LGPL as the one recorded exception). Things to keep out by name: Redis ≥ 7.4 (use Valkey), `langgraph-api` (Elastic licence), Arize Phoenix (Elastic licence).
+**Licence checks in CI.** AGENTS.md already says "MIT-compatible only". Make a machine check it: a CI job lists every dependency's licence (npm and Python) and fails on anything outside the allow list (MIT, Apache-2.0, BSD, ISC, plus psycopg's LGPL as the one recorded exception). `regex` says "Apache-2.0 AND CNRI-Python": the second is an old licence of Python itself, permissive too, so it's fine. Things to keep out by name: Redis ≥ 7.4 (use Valkey), `langgraph-api` (Elastic licence), Arize Phoenix (Elastic licence).
 
 ### CI (GitHub Actions)
 

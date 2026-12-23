@@ -3,6 +3,7 @@ thought signature (Gemini 3 and later answer 400 without it) and OpenRouter's `r
 The answers have the shape of Google's and OpenRouter's docs."""
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from langchain_core.messages import (
     AIMessageChunk,
     BaseMessage,
     HumanMessage,
+    SystemMessage,
     ToolMessage,
     message_chunk_to_message,
     message_to_dict,
@@ -19,6 +21,7 @@ from langchain_core.messages import (
 )
 
 from src.model_providers.openai_chat import SIGNATURE_FROM_ELSEWHERE
+from src.model_providers.prompt_cache import cache_point
 from tests.support.openai_fake import FakeChatApi
 
 WEATHER = {
@@ -43,10 +46,12 @@ def _gemini_call(call_id: str, city: str, signature: str | None = None, index: i
     return {"tool_calls": [call]}
 
 
-async def _ask(model: BaseChatModel, messages: list[BaseMessage]) -> AIMessage:
+async def _ask(
+    model: BaseChatModel, messages: list[BaseMessage], tools: Sequence[dict[str, Any]] = (WEATHER,)
+) -> AIMessage:
     """One model step as a run makes it: streamed, then saved in a checkpoint and read back."""
     whole: AIMessageChunk | None = None
-    async for chunk in model.bind_tools([WEATHER]).astream(messages):
+    async for chunk in model.bind_tools(tools).astream(messages):
         assert isinstance(chunk, AIMessageChunk)
         whole = chunk if whole is None else whole + chunk
     assert whole is not None
@@ -178,6 +183,65 @@ async def test_openrouter_reasoning_stays_with_the_model_that_thought_it() -> No
     answer = await _ask(api.model("openrouter", "google/gemini-3-flash-preview"), [question])
     await _ask(api.model("openrouter", "openai/gpt-oss-120b"), [question, answer, *_results(answer)])
     assert "reasoning_details" not in api.sent[1]["messages"][1]
+
+
+CLAUDE = "anthropic/claude-opus-5.5"
+LOOKED_UP = {**WEATHER, "function": {**WEATHER["function"], "name": "get_news"}}
+
+
+def _thinks(text: str, call_id: str, city: str) -> list[dict[str, Any]]:
+    sealed = {"type": "reasoning.text", "text": text, "signature": f"SIG-{call_id}", "index": 0}
+    return [{"content": "", "reasoning_details": [sealed]}, _gemini_call(call_id, city)]
+
+
+def _sent_back(request: dict[str, Any]) -> list[str]:
+    """The thinking each of the bot's turns carries, "" when it was left out."""
+    turns = [message for message in request["messages"] if message["role"] == "assistant"]
+    return ["".join(detail["text"] for detail in turn.get("reasoning_details", [])) for turn in turns]
+
+
+async def test_claude_through_openrouter_gets_its_thinking_back_while_the_prompt_only_grows() -> None:
+    api = FakeChatApi(_thinks("one", "call-1", "Paris"), _thinks("two", "call-2", "Rome"), [{"content": "Done."}])
+    model = api.model("openrouter", CLAUDE)
+    turns: list[BaseMessage] = [cache_point(SystemMessage("You are Scout.")), cache_point(HumanMessage("Paris?"))]
+    for _ in range(2):
+        answer = await _ask(model, turns)
+        turns += [answer, *_results(answer)]
+    await _ask(model, turns)
+    assert [_sent_back(request) for request in api.sent] == [[], ["one"], ["one", "two"]]
+
+
+async def test_claude_through_openrouter_isnt_sent_thinking_from_before_a_new_tool() -> None:
+    """It's sealed to the tools it was written with: Claude would refuse the whole request."""
+    api = FakeChatApi(_thinks("one", "call-1", "Paris"), _thinks("two", "call-2", "Rome"), [{"content": "Done."}])
+    model = api.model("openrouter", CLAUDE)
+    turns: list[BaseMessage] = [HumanMessage("Paris?")]
+    for tools in ([WEATHER], [WEATHER, LOOKED_UP]):
+        answer = await _ask(model, turns, tools)
+        turns += [answer, *_results(answer)]
+    await _ask(model, turns, [WEATHER, LOOKED_UP])
+    assert [_sent_back(request) for request in api.sent] == [[], [""], ["", "two"]]
+
+
+async def test_claude_through_openrouter_isnt_sent_thinking_after_a_result_that_was_cut_short() -> None:
+    api = FakeChatApi(_thinks("one", "call-1", "Paris"), _thinks("two", "call-2", "Rome"), [{"content": "Done."}])
+    model = api.model("openrouter", CLAUDE)
+    question = HumanMessage("Paris?")
+    first = await _ask(model, [question])
+    second = await _ask(model, [question, first, *_results(first)])
+    shortened = ToolMessage(content="[cut]", tool_call_id="call-1", name="get_weather")
+    await _ask(model, [question, first, shortened, second, *_results(second)])
+    assert _sent_back(api.sent[2]) == ["one", ""]
+
+
+async def test_gemini_through_openrouter_always_gets_its_reasoning_back() -> None:
+    """It isn't sealed to the prompt, and Gemini refuses a request without it."""
+    api = FakeChatApi([*THINKING, _gemini_call("call-1", "Paris")], [{"content": "Done."}])
+    model = api.model("openrouter", "google/gemini-3-flash-preview")
+    question = HumanMessage(content="Paris?")
+    answer = await _ask(model, [question])
+    await _ask(model, [question, answer, *_results(answer)], [WEATHER, LOOKED_UP])
+    assert api.sent[1]["messages"][1]["reasoning_details"] == THOUGHT
 
 
 async def test_a_whole_answer_keeps_the_signature_too() -> None:

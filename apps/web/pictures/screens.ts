@@ -41,7 +41,9 @@ export const SCREENS: Screen[] = [
     name: "helpers-done",
     path: "/chat/t_expense",
     first: async (page) => {
-      await page.getByRole("button", { name: /^Read \d+ pages with/ }).first().click();
+      const line = page.getByRole("button", { name: /^Read \d+ pages with/ }).first();
+      await line.click();
+      await line.evaluate((button) => button.scrollIntoView({ block: "center" }));
     },
   },
   {

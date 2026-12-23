@@ -279,8 +279,9 @@ async def undo(
         await take_turns(db)
     there = await file_service.find_by_path(db, bot.org_id, owner.id if owner else None, path, to_write=True)
     now = there.sha256 if there else None
-    if await _changed_again(db, bot, result, run_id, tool_call_id) or (
-        now != left and await _being_changed(db, bot, path, shared=shared)
+    # In this order: a change that ends between the two questions has its record by the second.
+    if (now != left and await _being_changed(db, bot, path, shared=shared)) or await _changed_again(
+        db, bot, result, run_id, tool_call_id
     ):
         raise Conflict(UNDO_LATER_FIRST)
     if before == NOTHING:

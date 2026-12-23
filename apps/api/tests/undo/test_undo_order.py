@@ -10,6 +10,7 @@ import pytest
 
 from src.core.database import utcnow
 from src.models import Run, ToolExecution
+from src.services import file_undo
 from src.services.undo_marks import UNDO_LATER_FIRST
 from src.services.undo_service import STILL_WORKING
 from tests.checking.test_check_step import Office
@@ -162,6 +163,30 @@ async def test_a_change_that_isnt_written_down_yet_goes_first_too(files: Files) 
     for row in (second, first):
         assert (await files.press(*row["actionIds"]))[0][0] == "undone"
     assert await files.text() == WORDS
+
+
+async def test_nor_one_that_is_written_down_while_the_undo_looks(files: Files, monkeypatch: pytest.MonkeyPatch) -> None:
+    (first,) = await files.did(save("Monday's plan"))
+    (second,) = await files.did(save("Tuesday's plan"))
+    async with files.office.app.state.sessionmaker() as db:
+        call = await db.get(ToolExecution, uuid.UUID(second["actionIds"][0]))
+        run = await db.get(Run, call.run_id) if call else None
+        assert call is not None and run is not None
+        result, call.status, call.result, run.status = call.result, "started", None, "running"
+        await db.commit()
+
+        def then_it_ends(question: Any) -> Any:
+            async def asked(*args: Any, **more: Any) -> bool:
+                answer: bool = await question(*args, **more)
+                call.status, call.result, run.status = "succeeded", result, "succeeded"
+                await db.commit()
+                return answer
+
+            return asked
+
+        for name in ("_being_changed", "_changed_again"):
+            monkeypatch.setattr(file_undo, name, then_it_ends(getattr(file_undo, name)))
+        assert await files.press(*first["actionIds"]) == [AGAIN]
 
 
 async def test_the_bots_own_file_and_the_shared_one_are_two(files: Files) -> None:

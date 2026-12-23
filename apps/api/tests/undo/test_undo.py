@@ -155,6 +155,7 @@ async def test_an_account_that_needs_reconnecting_can_be_tried_again(desk: Desk)
     (book,) = await desk.did("a book", account=used)
     async with desk.team.db() as db:
         connection = await db.get(Connection, used)
+        assert connection is not None
         connection.status = "needs_reconnect"
         await db.commit()
     (result,) = (await desk.undone(book))["results"]
@@ -402,7 +403,7 @@ async def test_a_reply_that_was_deleted_since_is_no_problem(desk: Desk) -> None:
     assert states(await desk.undone(book)) == ["undone"]
     async with desk.team.db() as db:
         (run,) = await db.scalars(select(Run))
-    assert run.receipt["rows"][0]["undone"]["count"] == 1
+    assert run.receipt is not None and run.receipt["rows"][0]["undone"]["count"] == 1
 
 
 async def test_receipts_from_before_this_stay_as_they_are(desk: Desk) -> None:

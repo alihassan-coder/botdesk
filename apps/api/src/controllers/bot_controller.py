@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import Access
 from src.core.config import Settings
 from src.core.errors import Forbidden
-from src.models import Bot, BotTool
+from src.models import Bot, BotTool, File, FileVersion
 from src.models.bot import SecurityLevel
 from src.plugins.registry import ToolRegistry
 from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, looser_than
@@ -141,7 +141,7 @@ async def delete_bot(
         runs.bus.announce(parent.thread_id)
     for run_id in dict.fromkeys([*aftermath.stop, *going]):
         await runs.stop(run_id)  # announces each run's chat (a task's child works in its parent's)
-    files = [
+    files: list[File | FileVersion] = [
         *await file_service.list_files(db, access.org.id, bot_id),
         *await file_history.of_bot(db, access.org.id, bot_id),
     ]

@@ -203,7 +203,7 @@ async def _take_trust_back(
     db: AsyncSession, calls: Sequence[tuple[ToolExecution, Run]], undoer: uuid.UUID | None
 ) -> None:
     """It counts as a no to that kind of action (ADR 0041 §3): once for each kind, however many went together."""
-    kinds = {}
+    kinds: dict[tuple[uuid.UUID, str, approval_rules.Kind | None], ToolExecution] = {}
     for call, run in calls:
         kind = approval_rules.kind_of(call.tool_name, call.args, call.connection_id)
         kinds.setdefault((run.bot_id, call.tool_name, kind), call)

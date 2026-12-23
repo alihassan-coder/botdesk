@@ -51,7 +51,7 @@ const codex: OwnTool = {
       "feedback.enabled = false",
     ];
     writeFileSync(join(env.CODEX_HOME, "config.toml"), settings.join("\n"));
-    execFileSync(join(programs, "codex"), ["login", "--with-api-key"], { input: ai.key, env: { PATH: process.env.PATH, HOME: home, ...env }, stdio: ["pipe", "ignore", "inherit"] });
+    execFileSync(join(programs, "codex"), ["login", "--with-api-key"], { input: ai.key, env: { ...process.env, HOME: home, USERPROFILE: home, ...env }, stdio: ["pipe", "ignore", "inherit"] });
     return env;
   },
   // Its models write JavaScript for one tool, `exec`, and most others are functions in it. BotDesk's are called directly.

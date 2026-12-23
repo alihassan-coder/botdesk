@@ -47,6 +47,8 @@ async def save_reply(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         )
         if plan := state.get("plan"):  # its checklist goes first, as it showed live
             cards = [plan_part(plan), *cards]
+        if waited := state.get("waited"):
+            cards = [*cards, waited]
         saved = await run_service.save_reply(
             db,
             run_id=deps.run_id,

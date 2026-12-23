@@ -54,6 +54,8 @@ export function sanitizeEvent(event: TurnEvent): TurnEvent[] {
     }
     case "session":
       return isSessionId(event.id) ? [event] : [];
+    case "parked":
+      return [event];
   }
 }
 

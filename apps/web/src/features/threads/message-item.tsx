@@ -4,6 +4,7 @@ import { ClockTime } from "@/components/time-ago";
 import { useBot, useCurrentUser, useParticipantName } from "@/data/store";
 import type { Message } from "@/data/types";
 import { BotAvatar, MemberAvatar } from "@/features/bots/bot-avatar";
+import { LocalTurnWait } from "@/features/local-turns/local-turn-wait";
 import { MessageActions } from "@/features/messages/message-actions";
 import { MessageParts } from "@/features/messages/message-parts";
 import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
@@ -34,7 +35,7 @@ export function MessageItem({ message, isGroup, dmBotId, movedOn }: { message: M
       <div className={cn("flex min-w-0 flex-1 flex-col gap-2", isOwn && "items-end")}>
         {showAuthor && <AuthorLine message={message} />}
         <MessageParts message={message} isOwn={isOwn} />
-        {isThinking && <ThinkingIndicator botId={message.author.id} />}
+        <LocalTurnWait message={message}>{isThinking && <ThinkingIndicator botId={message.author.id} />}</LocalTurnWait>
         {/* Where the work is happening, when a tool on someone's computer is doing it (ADR 0033). */}
         {message.status === "streaming" && <LocalTurnChip messageId={message.id} />}
         {/* A reply can be whole and still have stopped at its limit: the bot answered with what it had. */}

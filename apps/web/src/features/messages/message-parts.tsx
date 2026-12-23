@@ -1,3 +1,4 @@
+import { useWaitingRun } from "@/data/store";
 import type { Message, MessagePart, SlashCommandPart, ToolCallPart as ToolCallPartData } from "@/data/types";
 import { standsOut } from "@/lib/tool-words";
 import { ApprovalCard } from "@/features/approvals/approval-card";
@@ -25,6 +26,7 @@ const folds = (part: MessagePart | undefined): part is ToolCallPartData =>
  */
 export function MessageParts({ message, isOwn }: { message: Message; isOwn: boolean }) {
   const isStreaming = message.status === "streaming";
+  const isWaiting = useWaitingRun(message.id) !== undefined;
   const slashCommand = message.parts.find((p): p is SlashCommandPart => p.type === "slash-command")?.name;
 
   const parts = message.parts.map((part, index) => {
@@ -46,7 +48,7 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
       case "reasoning":
         return <ReasoningPart key={key} part={part} />;
       case "work-log":
-        return <WorkLogPart key={key} part={part} isWorking={isStreaming} />;
+        return <WorkLogPart key={key} part={part} isWorking={isStreaming && !isWaiting} />;
       case "computer-task":
         return <ComputerTaskPart key={key} part={part} />;
       case "approval":

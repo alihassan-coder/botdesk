@@ -38,6 +38,12 @@ class PayloadTooLarge(AppError):
     status_code = 413
 
 
+class Unprocessable(AppError):
+    """Well formed, but nothing this caller may send now."""
+
+    status_code = 422
+
+
 class Unavailable(AppError):
     """Something the API depends on (e.g. the memory store) isn't answering. Try again later."""
 

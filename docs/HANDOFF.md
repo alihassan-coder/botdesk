@@ -58,6 +58,8 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 
 `ng/proof-next`: a second opinion on an approval that doesn't fit the request. The other `ng/*` branches are the history behind the one commit on `main` (`ng/join` holds all of it). After what is being built: smaller photos before upload, `searchesWeb` in Models & keys.
 
+Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backend](backend/README.md#local-turns-wait-and-carry-on-adr-0040)) were finished on `next/waiting-server`; `ng/server-waiting`, `ng/desktop-waiting` and `ng/waiting` aren't needed any more. Not tried yet with a real Claude Code or Codex: a limit reached for real, a computer that sleeps in the middle, an agent ended while it waits for an answer.
+
 ## 6. Working on this
 
 - The owner isn't a developer: plain words and short progress reports.

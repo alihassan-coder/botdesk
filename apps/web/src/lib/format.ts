@@ -29,9 +29,9 @@ export function formatDay(iso: string, now: number, on = ""): string {
   return `${on && `${on} `}${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
 }
 
-/** Clock time for a message, e.g. "9:41 AM". */
-export function formatClockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+/** Clock time for a message, e.g. "9:41 AM", where you are (or in `timeZone`). */
+export function formatClockTime(iso: string, timeZone?: string): string {
+  return new Date(iso).toLocaleTimeString("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
 }
 
 /** A moment on another place's clock, e.g. a routine's next run in its time zone: "Mon, Nov 16, 9:00 AM". */

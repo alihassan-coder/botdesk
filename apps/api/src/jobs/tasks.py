@@ -9,9 +9,11 @@
   crashed worker) get one again.
 - `expire_tasks` (every minute): handed-off tasks past their deadline fail as timed out, their
   children are stopped, and parents whose last task that was resume (ADR 0014).
-- `expire_local_turns` (every minute): local turns nobody's desktop took in LOCAL_TURN_WAIT_SECONDS
-  expire, and those whose desktop went quiet for LOCAL_TURN_LOST_SECONDS (or ran far past
-  LOCAL_TURN_MAX_SECONDS) fail; their runs carry on with the backup model or fail (ADR 0033).
+- `expire_local_turns` (every minute): open local turns move on (ADR 0033, 0040): one whose limit has reset
+  goes back in the queue; one nobody's desktop took, or whose desktop went quiet, waits for it, or goes
+  to the backup model; one that waited or worked too long ends.
+- `settle_local_turn` (deferred when something a local turn waits for was decided or done and no agent is
+  there to hear it): its approved calls are made, and it goes on (`local_tool_service.settle`).
 - `fire_routines` (every minute): each routine that is due starts a run in its creator's DM
   (`routine_service`).
 - `poll_triggers` (every minute): each bot trigger that is on ("React to new email") is polled;
@@ -48,14 +50,16 @@ from src.jobs.queue import JobEnv, JobRegistry
 from src.models import Bot, Membership, Organization, Run, Task, User
 from src.runtime import summarizer
 from src.runtime.chat_model import describe_model_error
-from src.runtime.runner import RUN_BOT, run_job
+from src.runtime.runner import RUN_BOT, SETTLE_LOCAL_TURN, run_job
 from src.services import (
     approval_service,
     away_email,
     away_service,
     email_service,
     history_service,
-    local_turn_service,
+    local_tool_service,
+    local_turn_core,
+    local_turn_waits,
     mcp_server_service,
     routine_service,
     run_event_service,
@@ -194,20 +198,31 @@ async def recover_runs(env: JobEnv, timestamp: int) -> None:
 
 @JOBS.task("expire_local_turns", cron="* * * * *")
 async def expire_local_turns(env: JobEnv, timestamp: int) -> None:
-    """Each overdue local turn in its own short transaction: ended (with its event), and the job that
-    resumes its run, which reads how it ended."""
+    """Each local turn that may have to move on in its own short transaction: what changed with its event, and
+    the job that resumes its run if it ended. One that fails is logged and left for the next minute."""
     now = datetime.fromtimestamp(timestamp, UTC)
     async with env.sessionmaker() as db:
-        overdue = await local_turn_service.overdue(db, env.settings, now)
-    for turn_id in overdue:
-        async with env.sessionmaker() as db:
-            run = await local_turn_service.end_overdue(db, turn_id, env.settings, now)
-            thread_id = await local_turn_service.thread_of_turn(db, turn_id)
-            if run is not None:
-                await env.runs.resume(db, run)
-            await db.commit()
-        if thread_id is not None:
-            env.runs.bus.announce(thread_id)
+        due = await local_turn_waits.due(db, env.settings, now)
+    for turn_id in due:
+        try:
+            async with env.sessionmaker() as db:
+                moved = await local_turn_waits.move_on(db, turn_id, env.settings, now)
+                if moved.resume is not None:
+                    await env.runs.resume(db, moved.resume)
+                if moved.settle:
+                    await env.runs.settle_local_turn(db, turn_id)
+                wake = await local_turn_core.who_waits(db, turn_id)
+                await db.commit()
+        except Exception:
+            log.exception("Couldn't move local turn %s on; the next minute tries again.", turn_id)
+            continue
+        for key in wake:
+            env.runs.bus.announce(key)
+
+
+@JOBS.task(SETTLE_LOCAL_TURN)
+async def settle_local_turn(env: JobEnv, turn_id: str) -> None:
+    await local_tool_service.settle(local_tool_service.tool_deps(env.runs), uuid.UUID(turn_id))
 
 
 @JOBS.task("expire_tasks", cron="* * * * *")

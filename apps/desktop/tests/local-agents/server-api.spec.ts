@@ -10,3 +10,9 @@ test("a turn's time limit is kept between 60 seconds and 24 hours", () => {
   expect(limit(90.7)).toBe(90);
   for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => parseLocalTurn({ ...localTurn(), maxSeconds: bad }), String(bad)).toThrow(MalformedTurnError);
 });
+
+test("a turn says whether it was worked on before; a server that doesn't say so means no", () => {
+  const { continues: _continues, ...older } = localTurn();
+  expect(parseLocalTurn(older).continues).toBe(false);
+  expect(parseLocalTurn({ ...localTurn(), continues: true }).continues).toBe(true);
+});

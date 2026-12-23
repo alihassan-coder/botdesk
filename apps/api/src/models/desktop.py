@@ -41,8 +41,13 @@ _LOCAL_MODEL = re.compile(LOCAL_MODEL_PATTERN)
 # BotDesk's tools it calls (ADR 0036) keep theirs ("gmail.send_email").
 LOCAL_TOOL_PREFIX = "local."
 
-LocalTurnState = Literal["queued", "working", "succeeded", "failed", "cancelled", "expired"]
-OPEN_TURN_STATES = ("queued", "working")
+LocalTurnState = Literal[
+    "queued", "working", "waiting_limit", "interrupted", "parked", "succeeded", "failed", "cancelled", "expired"
+]
+OPEN_TURN_STATES = ("queued", "working", "waiting_limit", "interrupted", "parked")
+# Why an open turn waits (ADR 0040): the member's plan reached its limit (`ask`: too often to go on by itself),
+# their desktop is away, or went quiet in the middle; a person has to decide, or a teammate works.
+WaitingReason = Literal["limit", "ask", "offline", "lost", "approval", "teammate"]
 
 
 @dataclass(frozen=True)
@@ -101,9 +106,15 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
         queued ──→ working ──→ succeeded | failed | cancelled
            └──────────────────→ expired (never picked up) | cancelled
 
-    `queued` and `working` are open. A run has at most one (its id is the idempotency key). Only
-    `services/local_turn_service.py` changes these rows, each change one conditional UPDATE under the
-    run's row lock."""
+    and, waiting to carry on (ADR 0040):
+
+        working ──→ waiting_limit ──→ queued     its plan reached its limit, until that resets
+        working ──→ interrupted ──→ working      its desktop went quiet, and is back
+        working ──→ parked ──→ queued            its agent was ended because it only waited for someone
+
+    These five are open. A run has at most one turn (its id is the idempotency key). Only
+    `services/local_turn_service.py` and `services/local_turn_waits.py` change these rows, under the run's
+    row lock."""
 
     __tablename__ = "local_turns"
     __table_args__ = (
@@ -140,6 +151,31 @@ class LocalTurn(IdMixin, CreatedAtMixin, Base):
     # The agent has read something on the computer (a file, a command's output), in this turn or earlier in
     # the session it continues: from then on it asks before it opens a web address (ADR 0042).
     has_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    started_at: Mapped[datetime | None]
+    started_at: Mapped[datetime | None]  # when the stretch of work going on began
     finished_at: Mapped[datetime | None]
-    last_event_at: Mapped[datetime | None]  # moves on every events call, empty heartbeats too
+    # The last sign of life of its agent: every events call (empty heartbeats too), and every answer it got.
+    last_event_at: Mapped[datetime | None]
+
+    # Waiting and carrying on (ADR 0040).
+    # The app that took it says which turns it still runs, so it can be handed this one again.
+    can_resume: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # how often it was taken
+    cut_offs: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))  # … because its agent was gone
+    # How many of the plan's windows it used up; past `LIMITS_BEFORE_ASKING` it asks before the next one.
+    limits_used: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    # What its earlier stretches of work came to. The one going on began at `started_at`.
+    worked_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    waiting_reason: Mapped[str | None] = mapped_column(String(20))
+    waiting_since: Mapped[datetime | None]  # empty for a turn that waits since it was made
+    resume_at: Mapped[datetime | None]  # `waiting_limit`: when it goes back in the queue
+    resets_at: Mapped[datetime | None]  # when the agent said its limit resets; empty when it didn't say
+    # When its desktop last took it: the agent working on it now was started then.
+    taken_at: Mapped[datetime | None]
+    # The whole chat as a prompt, when `prompt` holds less: for an agent that starts without the session.
+    full_prompt: Mapped[str | None] = mapped_column(Text)
+    switched_to: Mapped[str | None] = mapped_column(String(200))  # the API model its requester chose instead
+    # Its waits that are over, for its reply to say once: [{"reason", "agent", "desktopName", "seconds"}].
+    waited: Mapped[list[dict[str, Any]] | None]
+    # What its agent asked again since it was taken and was answered from the record: {tool call id: the tool
+    # execution that answered it}.
+    reminded: Mapped[dict[str, Any] | None]

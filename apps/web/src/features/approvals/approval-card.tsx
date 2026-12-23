@@ -105,7 +105,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   }
 
   return (
-    <PartCard className={isPending ? "border-brand/40 ring-4 ring-brand/5" : undefined} aria-label={`Approval: ${approval.title}`} role="group">
+    // The id lets a waiting line's "See what it asks" bring it into view and focus it (ADR 0040).
+    <PartCard id={`approval-${approvalId}`} tabIndex={-1} className={isPending ? "border-brand/40 ring-4 ring-brand/5" : undefined} aria-label={`Approval: ${approval.title}`} role="group">
       <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-brand">
         <risk.icon className="size-3.5" /> {risk.label}
         {isPending && approval.expiresAt && <Expiry iso={approval.expiresAt} />}

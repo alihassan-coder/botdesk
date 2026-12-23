@@ -117,7 +117,7 @@ async def delete(
     file = await file_service.get_file(db, access.org.id, file_id)
     storage = await _storage_if_open(db, access, settings, vault)
     await file_service.delete(db, storage, file, settings)
-    await file_history.commit(db)
+    await db.commit()
 
 
 async def _open(db: AsyncSession, access: Access, settings: Settings, vault: CredentialVault) -> OrgStorage:

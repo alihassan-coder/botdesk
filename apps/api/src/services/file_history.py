@@ -231,20 +231,6 @@ async def drop(
             db.info.setdefault(_GOING, []).append((storage, key))
 
 
-async def drop_all(
-    db: AsyncSession,
-    storage: OrgStorage | None,
-    *,
-    org_id: uuid.UUID,
-    bot_id: uuid.UUID | None,
-    path: str,
-    settings: Settings,
-) -> None:
-    """A person deleted the file: what it held before goes with it."""
-    versions = await db.scalars(select(FileVersion).where(*_of_path(org_id, bot_id, path)).order_by(FileVersion.id))
-    await drop(db, storage, list(versions), settings)
-
-
 async def of_bot(db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID) -> list[FileVersion]:
     """All of a bot's, for when it's removed: their rows go with it, their bytes are the caller's to remove."""
     return list(await db.scalars(select(FileVersion).where(FileVersion.org_id == org_id, FileVersion.bot_id == bot_id)))

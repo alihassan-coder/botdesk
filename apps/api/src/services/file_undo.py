@@ -31,7 +31,6 @@ from src.storage.database import take_turns
 
 NOTHING_CHANGED = "The file already held this, so there's nothing to put back."
 CHANGED = "This file was changed since, so it stays."
-DELETED = "This file was deleted since, so it stays that way."
 NEWER = "There's a new file with this name since, so that one stays."
 NOT_KEPT = "BotDesk doesn't have the version before this any more, so it can't come back."
 BACK = "The file is back the way it was."
@@ -240,7 +239,7 @@ async def delete(
         return LOST  # someone deleted it at the same moment
     version = await _keep(db, storage, there, settings, aside, writes=None, undoing=undoing)
     with _writing(aside):
-        await file_service.delete(db, storage, there, settings, with_history=False)
+        await file_service.delete(db, storage, there, settings)
     return await _still_kept(db, version)
 
 
@@ -292,8 +291,8 @@ async def undo(
     version = await _version(db, before, bot.org_id, owner, path)
     if version is not None and now == version.sha256:
         return True, BACK  # an earlier try got this far
-    if now != left:
-        return False, DELETED if now is None else NEWER if left is None else CHANGED
+    if now is not None and now != left:  # none there: what the bot left was deleted since, and nothing is in the way
+        return False, NEWER if left is None else CHANGED
     if version is None:
         return False, NOT_KEPT
     try:

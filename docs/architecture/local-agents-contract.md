@@ -66,9 +66,12 @@ A bot's `modelId` for a local agent is `desktop:<agent>/<model>`:
 | `token_hash` | String(64), unique | SHA-256 hex of the desktop token (`security.hash_token`). |
 | `token_hint` | String(8) | Last 4 characters, to tell tokens apart. |
 | `agents` | JSON, default `[]` | The last report, as `LocalAgentOut` items. |
+| `always_on` | boolean, default false | *Built (2026-12-23):* linked with the `botdesk` command, on a computer that's always on ([ADR 0052](../adr/0052-bots-that-work-while-your-laptop-is-closed.md)). |
 | `created_at`, `last_seen_at` | timestamptz | `last_seen_at` moves on every runner call. **Online** = seen in the last 90 s. |
 
 At most 10 desktops per user (`409` beyond).
+
+*Built (2026-12-23):* `desktop_link_codes` has at most one row per user: the hash of their open link code, and until when it works.
 
 ### `local_turns`
 
@@ -110,7 +113,11 @@ At most 10 desktops per user (`409` beyond).
 | `PATCH /desktops/{id}` | `{name}` | `DesktopOut` |
 | `DELETE /desktops/{id}` | | `204`. Fails its `working` turns ("Ali's PC was unlinked") and cancels `queued` ones. |
 
+| `POST /desktops/link-code` | | *Built (2026-12-23):* `201 {code, expiresAt}`, for a computer that's always on. It works once, for 10 minutes; a new one, or a new password, ends it. `409` with 10 desktops. |
+
 Only the owner sees or changes their desktops. Anyone else's id answers `404`.
+
+**Linking with a code** (*built 2026-12-23*, ADR 0052). `POST /desktop/link {code, name, platform, appVersion}` has no session and no token, and answers as `POST /desktops` does. A wrong, a used and an expired code get the same `400`, and an address gets 10 tries a minute.
 
 ```jsonc
 // DesktopOut
@@ -123,6 +130,7 @@ Only the owner sees or changes their desktops. Anyone else's id answers `404`.
   "lastSeenAt": "2026-12-18T10:00:00Z",   // null until the app first calls in
   "createdAt": "2026-12-18T09:58:00Z",
   "tokenHint": "x9Qa",
+  "alwaysOn": false,                      // linked with the botdesk command (ADR 0052)
   "agents": [LocalAgentOut]
 }
 // LocalAgentOut (the app reports these; the server stores and returns them)
@@ -157,6 +165,7 @@ Header: `Authorization: Bearer <desktop token>`.
 | Route | Body | Answer |
 |---|---|---|
 | `GET /desktop` | | `DesktopOut` (checks the link) |
+| `DELETE /desktop` | | `204`: unlinks itself, as `DELETE /desktops/{id}` does (*built 2026-12-23*, `botdesk unlink`) |
 | `PUT /desktop/agents` | `{appVersion, agents: LocalAgentOut[]}` (≤ 10 agents) | `DesktopOut` |
 | `GET /desktop/turns/next?wait=0..25` | | `200 LocalTurnOut` or `204` |
 | `POST /desktop/turns/{id}/events` | `{events: TurnEvent[]}` (≤ 200; `[]` is a heartbeat) | `{stop: boolean}` |
@@ -218,7 +227,7 @@ Rules for the turn routes:
 ## How a run uses a local turn (server)
 
 1. **Pick the desktop.** The run's model (the bot's `modelId`) is `desktop:<agent>/<model>`. The candidates are the **requester's** desktops whose report has that agent `ready`, newest `last_seen_at` first.
-   - If a candidate is online, the turn goes to it.
+   - *Built (2026-12-23, ADR 0052):* first the one where this bot's last turn in this chat ran with this agent, if it's online. Then one that's always on and online, then any other that's online.
    - If none is online, the turn goes to the newest candidate and waits for it.
    - If there are no candidates (or no requester), there is no turn: run the bot's backup model as a normal model step. Without a backup, fail the run with `error_code` `local_agent_unavailable` and a sentence. For example: "@coder works through Claude Code on the computer of whoever asks, and Sara has no BotDesk desktop app with Claude Code ready. Set a backup model in the bot's settings to cover this."
 2. **Hand it over.** Add a graph node (for example `desktop_turn`; never rename existing nodes). It runs where the model step would, when the effective model is a local agent.
@@ -557,6 +566,19 @@ interface UpdateState {
   - queued: "Waiting for Ali's PC…"
   - working: "Working in Claude Code on Ali's PC · 1:12", plus the last status.
 - **Approvals:** for an approval with `desktop`, show "On Ali's PC · Claude Code" and hide Edit and "Always allow".
+
+*Built (2026-12-23, ADR 0052):* **Add a computer that's always on**, in both modes (`features/local-agents/always-on-card.tsx`). Opening it asks for a link code (`actions.newLinkCode`) and shows what's needed and one command (`lib/always-on.ts`). While it's open the page asks for the desktops every 2.5 seconds, until there's an always-on one that wasn't there before and has reported its tools. Such computers have an "Always on" badge, and say to run `botdesk status` when they're offline.
+
+## The `botdesk` command (ADR 0052)
+
+*Built (2026-12-23).* `apps/desktop/src/command/` runs the same `LocalAgents` as the app, without Electron, on any computer with Node.js 22. What it's for and how people use it: [always-on-computer.md](../always-on-computer.md).
+
+- **To the server it's a desktop like any other**: the same token, routes, polling and turns. Only linking differs (above), and `alwaysOn`.
+- **The token** is in `~/.config/botdesk/botdesk-link.json` (mode 0600, in a folder of 0700). It's never printed. Only the command keeps it that way: the desktop app still has the keychain or nothing. An agent's question that touches the file is asked as the riskiest kind, like a tool's own settings.
+- **One at a time:** the running one holds a socket (`~/.config/botdesk/live.sock`), which only that user can open. `status`, `start` and `stop` ask it how it's doing.
+- **`start`** writes a systemd user unit or a launch agent, with the `PATH` the tools were found on and a few settings (`serviceEnv`), never a key. A crash or a restart of the computer starts it again; turns go on as after closing the app (ADR 0040).
+- **The archive:** `node scripts/pack-command.mjs` packs what `dist/command/main.js` loads, with no dependencies. A desktop release holds it as `botdesk-command.tgz`, and every BotDesk web app leads there from `/downloads/botdesk-command.tgz`.
+- **Tests:** `apps/desktop/tests/command/` runs the compiled command against the fake server; on GitHub also with the real systemd and launchd (the job **The command**). `apps/web/journeys/always-on.spec.ts` walks whole jobs with the packed command and the real Claude Code and Codex, stopped halfway and started again.
 
 ## Tool logos (added 2026-12-18, at the owner's request)
 

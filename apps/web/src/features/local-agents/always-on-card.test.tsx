@@ -66,10 +66,10 @@ describe("Add a computer that's always on", () => {
 
     api.routes["POST /api/v1/desktops/link-code"] = code("2222-2222-2222-2222");
     await user.click(screen.getByRole("button", { name: "Make a new code" }));
-    expect(await screen.findByText(/link 2222-2222-2222-2222/)).toBeInTheDocument();
+    expect(await screen.findByText("2222-2222-2222-2222")).toBeInTheDocument();
     api.routes["POST /api/v1/desktops/link-code"] = code("3333-3333-3333-3333");
     await user.click(screen.getByRole("button", { name: "New code" }));
-    expect(await screen.findByText(/link 3333-3333-3333-3333/)).toBeInTheDocument();
+    expect(await screen.findByText("3333-3333-3333-3333")).toBeInTheDocument();
     expect(screen.queryByText(/2222/)).not.toBeInTheDocument();
   }, 15_000);
 
@@ -100,7 +100,7 @@ describe("Add a computer that's always on, in the demo", () => {
   it("shows the command with no code in it, nothing to copy, and the way to an account", async () => {
     const { user } = renderUI(<AlwaysOnCard />);
     await user.click(screen.getByRole("button", { name: ADD }));
-    expect(await screen.findByText(/link XXXX-XXXX-XXXX-XXXX --start$/)).toBeInTheDocument();
+    expect(await screen.findByLabelText("Command to run on the other computer")).toHaveTextContent(/link XXXX-XXXX-XXXX-XXXX --start$/);
     expect(screen.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/sign-up");
     expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Waiting for the computer/)).not.toBeInTheDocument();

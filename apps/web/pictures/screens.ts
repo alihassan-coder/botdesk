@@ -131,7 +131,7 @@ export const SCREENS: Screen[] = [
     path: "/settings/local-agents",
     first: async (page) => {
       await page.getByRole("button", { name: "Add a computer that's always on" }).click();
-      await page.getByRole("dialog").getByText("npx -y").waitFor();
+      await page.getByRole("dialog").getByLabel("Command to run on the other computer").waitFor();
     },
   },
   ...settings.map((name) => ({ name: `settings-${name}`, path: `/settings/${name}`, whole: true as const })),

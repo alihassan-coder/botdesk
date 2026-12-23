@@ -1,6 +1,6 @@
 # ADR 0052: Bots that work while your laptop is closed
 
-Status: accepted, 2026-12-23. Not built yet. Builds on [ADR 0033](0033-local-agents-on-the-desktop.md) (local agents), [ADR 0036](0036-local-agents-use-botdesks-tools.md) (their BotDesk tools), [ADR 0040](0040-local-turns-wait-and-resume.md) (turns wait and carry on) and [ADR 0042](0042-a-local-agent-that-read-the-computer-asks-before-the-web.md). Changes ADR 0033 decision 2: the desktop app is no longer the only program that runs local agents.
+Status: accepted, 2026-12-23; built the same day, with [five things settled while building](#settled-while-building). For people: [Bots that work while your laptop is closed](../always-on-computer.md). Builds on [ADR 0033](0033-local-agents-on-the-desktop.md) (local agents), [ADR 0036](0036-local-agents-use-botdesks-tools.md) (their BotDesk tools), [ADR 0040](0040-local-turns-wait-and-resume.md) (turns wait and carry on) and [ADR 0042](0042-a-local-agent-that-read-the-computer-asks-before-the-web.md). Changes ADR 0033 decision 2: the desktop app is no longer the only program that runs local agents.
 
 ## Context
 
@@ -70,6 +70,16 @@ OpenAI's Codex app server is for local use and not for hosted services, and Anth
 - **A package shared by the app and the command.** Cleaner on paper, but electron-builder and pnpm workspaces would need their own packing step for the installers that already work. Two entry points in one folder do the same.
 - **A Docker image.** The tools, their sign-ins and the bots' files are on the computer, not in a container. Maybe later, for people who ask.
 - **Electron without a window.** 200 MB, and it needs a display on Linux.
+
+## Settled while building
+
+- **npm 12 doesn't run a program from an address unless it's told to** (`EALLOWREMOTE`; `allow-remote` is `none` by default). So the command the page shows is `npx -y --allow-remote=all <address> link <code> --start`. Older versions of npm ignore the word.
+- **On macOS, `start` lasts as long as the person is signed in**, not after sign-out: a launch agent belongs to a login session, and only a daemon that an administrator installs would outlast it. It starts at every sign-in, and the command and the docs say to turn on automatic login on a Mac nobody sits at. On Linux it does last after sign-out ("lingering"), which some systems let only an administrator turn on; `start` says so then.
+- **"The computer where this chat's last turn ran"** means this bot's last turn in this chat, for this person, with this tool: that's whose session and files are there.
+- **`unlink` needed a route of its own**, `DELETE /api/v1/desktop`, with the desktop's token.
+- **A new or reset password ends an open link code**, as it ends sessions.
+
+npx also keeps what it once got from an address, so the same command would start the old version for good. That's why "a newer version exists" comes with that release's own address, and why `link` copies the program to a place that lasts.
 
 ## What stays the same
 

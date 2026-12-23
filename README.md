@@ -38,6 +38,7 @@ You give a bot a job in a chat, the way you'd ask a colleague. It splits the wor
 
 - **In your browser:** open **[botdesk-team.vercel.app](https://botdesk-team.vercel.app)** and click **Try the demo**: sample data, no account needed. Or create an account and bring your own AI.
 - **On your computer:** the desktop app for Windows, macOS and Linux lets bots work through the Claude Code, Codex or OpenCode you already have. **[Download it](https://github.com/alihassan-coder/botdesk/releases/latest)**.
+- **While your laptop is closed:** have a mini PC or an old laptop that's always on? One command links it, and your bots work there on your own AI plan. **[How to](docs/always-on-computer.md)**.
 - **On your own server:** see [Self-host it](#self-host-it) below.
 
 ## See it
@@ -75,6 +76,7 @@ BotDesk is **early, and it works**: the web app runs on the real API, bots do re
 | Apps: Gmail, any MCP server, web search, files, pictures, a browser of its own | ✅ Works (Gmail and MCP tested against fakes) |
 | Receipts, a second check by another model, earned trust | ✅ Works |
 | Your own Claude Code, Codex, OpenCode and more, through the desktop app | ✅ Works (waiting for a plan's limit tested against stand-ins) |
+| The same on a computer that's always on, with one command (Linux and macOS) | 🧪 New: tested on GitHub's machines, not on many people's computers yet |
 | Notifications on your phone | 🧪 New: not tried on many phones yet |
 | Work on its own: routines on a schedule, new email, webhooks from any app | ✅ Works |
 | Memory (mem0), backup model, Continue after a limit | ✅ Works |

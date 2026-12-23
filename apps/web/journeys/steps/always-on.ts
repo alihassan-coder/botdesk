@@ -1,5 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { API_URL, WEB_URL } from "../addresses";
@@ -9,7 +11,7 @@ import type { OwnTool } from "./own-tools";
 
 /** The `botdesk` command as a release holds it (apps/desktop/scripts/pack-command.mjs). */
 const ARCHIVE = resolve("../desktop/release/botdesk-command.tgz");
-/** Where the page's command gets it: from here, the newest release's. That's the one thing changed in the command. */
+/** Where the page's command gets it: there it would be the newest release's, so the journey puts its own address in. */
 const ADDRESS = `${WEB_URL}/downloads/botdesk-command.tgz`;
 
 /**
@@ -113,6 +115,14 @@ function startedBy(pid: number): number[] {
   return below(pid);
 }
 
+/** The packed command at an address, as a release has it: npx gets a program from there otherwise than from a file. */
+async function offerDownload() {
+  const server = createServer((_, response) => createReadStream(ARCHIVE).pipe(response.writeHead(200, { "content-type": "application/octet-stream" })));
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  const { port } = server.address() as AddressInfo;
+  return { address: `http://127.0.0.1:${port}/botdesk-command.tgz`, end: () => void server.close() };
+}
+
 /** Settings → Local agents, in any browser: gets the one command, pastes it there, and sees the computer appear. */
 export async function addAlwaysOnComputer(page: Page, computer: AlwaysOnComputer) {
   await test.step("Adds a computer that's always on, with the one command the page shows", async () => {
@@ -121,8 +131,10 @@ export async function addAlwaysOnComputer(page: Page, computer: AlwaysOnComputer
     const command = await page.getByRole("dialog").getByLabel("Command to run on the other computer").innerText();
     expect(command.startsWith(`npx -y --allow-remote=all ${ADDRESS} link `), command).toBe(true);
     expect(command.endsWith(` --start --server ${API_URL}`), command).toBe(true);
-    // Its service manager would see the real home folder: that half is tried in apps/desktop/tests/command/real-service.spec.ts.
-    const said = await computer.types(command.replace(ADDRESS, `"${ARCHIVE}"`).replace(" --start", ""));
+    // `--start` hands it to the service manager of the computer that runs this, which knows nothing of the made-up
+    // home folder. apps/desktop/tests/command/real-service.spec.ts tries that half.
+    const download = await offerDownload();
+    const said = await computer.types(command.replace(ADDRESS, download.address).replace(" --start", "")).finally(download.end);
     expect(said).not.toContain("bdd_"); // the computer's token
     computer.startsWorking();
 

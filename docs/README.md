@@ -14,6 +14,7 @@ BotDesk is an open-source (MIT) team of always-on AI bots that work in your apps
 | Doc | What it covers |
 |---|---|
 | [getting-started.md](getting-started.md) | Install the tools, run the web app and API, fix common problems |
+| [always-on-computer.md](always-on-computer.md) | For people: bots that work while your laptop is closed, on a computer of your own that's always on |
 | [self-hosting/README.md](self-hosting/README.md) | Run BotDesk on your own server with Docker Compose: install, HTTPS, updates, backups |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Ways to help, branches, commit messages, code style, tests |
 | [../SECURITY.md](../SECURITY.md) | How to report a security problem privately |

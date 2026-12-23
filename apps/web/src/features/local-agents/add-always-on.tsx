@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,9 @@ function Command({ link, onNewCode }: { link: Extract<NewLinkCode, { ok: true }>
   return (
     <>
       <CodeBlock size="sm">
-        <CodeBlockContent wrap translate="no" role="group" aria-label="Command to run on the other computer">{link.command}</CodeBlockContent>
+        <CodeBlockContent wrap translate="no" role="group" aria-label="Command to run on the other computer">
+          <WholeWords text={link.command} />
+        </CodeBlockContent>
       </CodeBlock>
       {link.sample ? (
         <p className="text-pretty text-muted-foreground">
@@ -84,6 +87,20 @@ function Command({ link, onNewCode }: { link: Extract<NewLinkCode, { ok: true }>
         </>
       )}
     </>
+  );
+}
+
+/** Wraps between words only, not at a hyphen in the code: some people type it over. */
+function WholeWords({ text }: { text: string }) {
+  return (
+    <span>
+      {text.split(" ").map((word, index) => (
+        <Fragment key={index}>
+          {index > 0 && " "}
+          <span className="inline-block max-w-full">{word}</span>
+        </Fragment>
+      ))}
+    </span>
   );
 }
 

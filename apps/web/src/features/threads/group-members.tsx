@@ -77,7 +77,7 @@ function BotMember({ id }: { id: string }) {
       <BotAvatar name={bot.name} color={bot.avatarColor} status={bot.status} />
       <span className="min-w-0">
         <span className="block truncate text-sm font-medium">{bot.name}</span>
-        <span className="block truncate text-xs text-muted-foreground">{BOT_STATUS[bot.status].label}</span>
+        <span className="block truncate text-xs text-muted-foreground">{(bot.status === "sleeping" && bot.statusText) || BOT_STATUS[bot.status].label}</span>
       </span>
     </div>
   );

@@ -228,6 +228,12 @@ export interface ApiMessage {
   parts: Record<string, unknown>[];
   status: "streaming" | "complete" | "error";
   createdAt: string;
+  /** What the reply waited for (ADR 0040). Not in the contract yet: read when present. */
+  waited?: {
+    waits: { reason: string; agent: string; agentName: string; desktopName: string }[];
+    seconds: number | null;
+    requesterId?: string | null;
+  } | null;
 }
 
 /** The message you sent, plus one run per bot that will reply. */
@@ -850,7 +856,8 @@ export interface ApiNewDesktop {
 /** A local turn as `local_turn_updated` describes it. `startedAt` isn't in the contract: read when present. */
 export interface ApiLocalTurn {
   id: string;
-  state: "queued" | "working" | "succeeded" | "failed" | "cancelled" | "expired";
+  /** `waiting_limit`, `interrupted` and `parked` are open too: the turn waits, then carries on (ADR 0040). */
+  state: "queued" | "working" | "waiting_limit" | "interrupted" | "parked" | "succeeded" | "failed" | "cancelled" | "expired";
   desktopId: string | null;
   desktopName: string;
   agent: string;
@@ -858,6 +865,15 @@ export interface ApiLocalTurn {
   model: string;
   detail: string | null;
   startedAt?: string | null;
+  /* Waiting and resuming (ADR 0040, local agents tools contract). Older APIs send none of these. */
+  waitingReason?: string | null;
+  /** The limit's reset time plus one minute; null when nobody said when it resets. */
+  resumeAt?: string | null;
+  /** The agent's checklist (ADR 0036). */
+  plan?: { step?: string; text?: string; status?: string }[] | null;
+  /** Not in the contract, read when present: since when it waits, and whose plan and computer it uses. */
+  waitingSince?: string | null;
+  requesterId?: string | null;
 }
 
 /* ---------- While you were away ---------- */

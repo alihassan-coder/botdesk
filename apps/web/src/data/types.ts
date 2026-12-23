@@ -325,6 +325,8 @@ export interface Message {
   reactions?: { emoji: string; count: number }[];
   /** Sent with "send now": the bot that was working read it at its next step (ADR 0022). Known while the chat is open. */
   readWhileWorking?: boolean;
+  /** What this reply waited for on the way (ADR 0040), said once under it when it's finished. */
+  waited?: ReplyWait;
 }
 
 /* ---------- Approvals ---------- */
@@ -1357,8 +1359,18 @@ export interface DesktopList {
   items: Desktop[];
 }
 
-/** `queued` and `working` are open: the run waits for the desktop (`waiting_desktop`). The rest are final. */
-export type LocalTurnState = "queued" | "working" | "succeeded" | "failed" | "cancelled" | "expired";
+/**
+ * `queued`, `working`, `waiting_limit` and `interrupted` are open: the run waits for the desktop
+ * (`waiting_desktop`). The last two wait and then carry on (ADR 0040). The rest are final.
+ */
+export type LocalTurnState = "queued" | "working" | "waiting_limit" | "interrupted" | "parked" | "succeeded" | "failed" | "cancelled" | "expired";
+
+/**
+ * Why a local turn waits (ADR 0040): its plan's limit is reached (`ask`: again, so it asks before it
+ * takes more of the plan), its computer is away, that computer went quiet mid-work, or it's parked
+ * until a person answers its approval or a teammate has finished.
+ */
+export type LocalWaitReason = "limit" | "ask" | "offline" | "lost" | "approval" | "teammate";
 
 /** A run's turn on a member's desktop, as the chat shows it: "Working in Claude Code on Ali's PC · 1:12". */
 export interface LocalTurn {
@@ -1376,8 +1388,27 @@ export interface LocalTurn {
    * working): the chat's clock runs from here. Unknown means no clock, rather than a wrong one.
    */
   startedAt?: ISODate;
-  /** While queued: since when it's been waiting for the desktop (the event, or the run's start). */
+  /**
+   * While it isn't working: since when it has waited for what it waits for now (the event, or the
+   * run's start for a queued one). Missing when this page can't know: joined in the middle of a wait.
+   */
   waitingSince?: ISODate;
+  waitingReason?: LocalWaitReason;
+  /** `waiting_limit`: when it goes back in the queue. Missing when nobody said when the limit resets: it tries every hour. */
+  resumeAt?: ISODate;
+  /** The agent's own checklist, when the API sends it with the turn. */
+  plan?: { step: string; done: boolean }[];
+  /** Whose computer and plan it uses: the run's requester, when the API says. */
+  requesterId?: ID;
+}
+
+/** What a reply waited for before it was finished (ADR 0040): "Waited 2 h 10 min for your Claude limit". */
+export interface ReplyWait {
+  /** What it waited for, each once, in the order they came. */
+  waits: { reason: "limit" | "offline" | "lost"; agent: string; agentName: string; desktopName: string }[];
+  /** All its waits together. Missing when this page didn't see one of them begin. */
+  ms?: number;
+  requesterId?: ID;
 }
 
 /**

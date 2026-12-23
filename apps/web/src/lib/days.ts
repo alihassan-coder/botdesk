@@ -1,3 +1,5 @@
+import { formatClockTime } from "./format";
+
 /**
  * Days in a chat, the way a messaging app shows them: "Today", "Yesterday", the weekday within the
  * last week, then the date. Calendar days where you are (your time zone), not 24-hour spans: a
@@ -41,6 +43,20 @@ export function dayLabel(iso: string, now: number, timeZone?: string): string {
   if (daysAgo < 7) return date.toLocaleDateString("en-US", { timeZone, weekday: "long" });
   const sameYear = day.slice(0, 4) === today.slice(0, 4);
   return date.toLocaleDateString("en-US", { timeZone, month: "long", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
+/**
+ * A moment near now, as part of a sentence: "at 2:00 PM", "tomorrow at 9:00 AM", "yesterday at 9:00 AM",
+ * "on Friday at 9:00 AM" (less than a week away), else "on January 4 at 9:00 AM".
+ */
+export function whenWords(iso: string, now: number, timeZone?: string): string {
+  const time = `at ${formatClockTime(iso, timeZone)}`;
+  const daysAway = dayNumber(dayKey(iso, timeZone)) - dayNumber(dayKey(now, timeZone));
+  if (daysAway === 0) return time;
+  if (daysAway === 1) return `tomorrow ${time}`;
+  if (daysAway === -1) return `yesterday ${time}`;
+  const day: Intl.DateTimeFormatOptions = Math.abs(daysAway) < 7 ? { weekday: "long" } : { month: "long", day: "numeric" };
+  return `on ${new Date(iso).toLocaleDateString("en-US", { timeZone, ...day })} ${time}`;
 }
 
 /** For each message, whether it's the first of its day in the list (the first one always is). */

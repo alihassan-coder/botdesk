@@ -7,6 +7,9 @@ answer is sent back:
   answer in a request without tools);
 - a call it makes anyway is dropped where it arrives (`call_model`), and no route leads to a tool
   (`routing._next_call`), also after a restart, from a checkpoint;
+- a call that was already on its way, in a checkpoint of a version that let it act, is refused by the node it
+  waits at (`tool_calls.py`, `hand_off`), also when a person approves it. One that had begun is left to the
+  record, which knows whether it was done;
 - an answer that comes with a call isn't finished, so the first one stands, with its receipt (`check_answer`).
 """
 
@@ -19,6 +22,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from src.runtime.graph.state import RunState
 
 SENT_BACK = "sent_back"
+TOO_LATE = "Not done: the bot was correcting its answer after a check, and then it can only change its words."
 
 CORRECT_REQUEST = """\
 [BotDesk] The person hasn't got your answer yet: {who} checked it first, against what was asked and what you \

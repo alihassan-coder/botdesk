@@ -385,8 +385,8 @@ def looked_up(action: Action) -> str:
 def sources_text(sources: SourceCheck) -> str:
     says = {
         "opened": "the bot opened it",
-        "returned": "a tool's answer held it",
-        "known": "the bot had it from the chat or a file",
+        "returned": "it stood in a tool's answer, and the bot didn't open it",
+        "known": "the bot had it from the chat or a file, or called an app with it",
         "not_seen": "the bot never saw it in this task",
     }
     lines = [f"- {link.url}: {says[link.state]}" for link in sources.links]

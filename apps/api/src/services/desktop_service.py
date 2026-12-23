@@ -1,11 +1,13 @@
-"""Desktops (ADR 0033): a member's computer with the BotDesk desktop app linked.
+"""Desktops (ADR 0033): a member's computer linked by the BotDesk desktop app, or, when it's always on, by the
+`botdesk` command (ADR 0052).
 
-A member links one from the desktop app (at most `MAX_PER_USER`), renames or unlinks it; nobody else sees
-it, and anyone else's id is "not found". Linking makes a desktop token (`bdd_…`), shown once and kept only as
-its SHA-256 (`token_hint` is its last 4 characters). The token authenticates the desktop app's own routes and
-nothing else (`authenticate`); every call moves `last_seen_at`, and a desktop seen in the last
-`ONLINE_SECONDS` is online. The app reports which local agents are ready (`report_agents`); the model lists
-show those agents' models to their owner only (`ready_models`). Callers commit.
+A member links one from the desktop app, or makes a link code that the command uses once (at most `MAX_PER_USER`
+either way), renames or unlinks it; nobody else sees it, and anyone else's id is "not found". Linking makes a
+desktop token (`bdd_…`), shown once and kept only as its SHA-256 (`token_hint` is its last 4 characters). The
+token authenticates the desktop app's own routes and nothing else (`authenticate`); every call moves
+`last_seen_at`, and a desktop seen in the last `ONLINE_SECONDS` is online. The app reports which local agents
+are ready (`report_agents`); the model lists show those agents' models to their owner only (`ready_models`), and
+`ready_desktop` says which computer takes a turn. Callers commit.
 """
 
 import uuid
@@ -13,21 +15,27 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core import security
 from src.core.database import as_utc, utcnow
-from src.core.errors import Conflict, NotFound, Unauthorized
-from src.models import Desktop
+from src.core.errors import BadRequest, Conflict, NotFound, Unauthorized
+from src.models import Desktop, DesktopLinkCode, LocalTurn
 from src.models.desktop import LOCAL_AGENTS, LocalAgentModel
 from src.schemas.desktop import AgentsReportIn, DesktopIn, DesktopOut, LocalAgentOut
 
 MAX_PER_USER = 10
 ONLINE_SECONDS = 90
+LINK_CODE_LASTS = timedelta(minutes=10)
 TOO_MANY = f"You can link up to {MAX_PER_USER} computers. Unlink one first."
 NOT_FOUND = "That computer isn't linked to your account."
 NOT_LINKED = "This computer isn't linked any more. Link it again in Settings → Local agents."
+LINK_CODE_INVALID = (
+    "This link code doesn't work: it may be mistyped, used already, or older than 10 minutes. "
+    "Make a new one in BotDesk, in Settings → Local agents."
+)
 
 
 def is_online(desktop: Desktop, now: datetime | None = None) -> bool:
@@ -45,6 +53,7 @@ def desktop_out(desktop: Desktop) -> DesktopOut:
         last_seen_at=desktop.last_seen_at,
         created_at=desktop.created_at,
         token_hint=desktop.token_hint,
+        always_on=desktop.always_on,
         agents=[LocalAgentOut.model_validate(agent) for agent in desktop.agents],
     )
 
@@ -52,11 +61,17 @@ def desktop_out(desktop: Desktop) -> DesktopOut:
 # People (session cookie)
 
 
-async def link(db: AsyncSession, user_id: uuid.UUID, data: DesktopIn) -> tuple[Desktop, str]:
-    """A new desktop for this member, and its token (the caller shows it once)."""
+async def _require_room(db: AsyncSession, user_id: uuid.UUID) -> None:
     owned = await db.scalars(select(Desktop.id).where(Desktop.user_id == user_id))
     if len(owned.all()) >= MAX_PER_USER:
         raise Conflict(TOO_MANY)
+
+
+async def link(
+    db: AsyncSession, user_id: uuid.UUID, data: DesktopIn, *, always_on: bool = False
+) -> tuple[Desktop, str]:
+    """A new desktop for this member, and its token (the caller shows it once)."""
+    await _require_room(db, user_id)
     token = security.new_desktop_token()
     desktop = Desktop(
         user_id=user_id,
@@ -66,11 +81,41 @@ async def link(db: AsyncSession, user_id: uuid.UUID, data: DesktopIn) -> tuple[D
         token_hash=security.hash_token(token),
         token_hint=token[-4:],
         agents=[],
+        always_on=always_on,
         created_at=utcnow(),
     )
     db.add(desktop)
     await db.flush()
     return desktop, token
+
+
+async def new_link_code(db: AsyncSession, user_id: uuid.UUID) -> tuple[str, datetime]:
+    """A code this member can link one more computer with, and until when. Their code from before stops working."""
+    await _require_room(db, user_id)
+    code, now = security.new_link_code(), utcnow()
+    kept = {"code_hash": security.hash_link_code(code), "expires_at": now + LINK_CODE_LASTS, "created_at": now}
+    replace = update(DesktopLinkCode).where(DesktopLinkCode.user_id == user_id).values(**kept)
+    if await db.scalar(replace.returning(DesktopLinkCode.user_id)) is None:
+        try:
+            async with db.begin_nested():
+                db.add(DesktopLinkCode(user_id=user_id, **kept))
+        except IntegrityError:  # a double click: the other press made the row
+            await db.execute(replace)
+    return code, now + LINK_CODE_LASTS
+
+
+async def link_with_code(db: AsyncSession, code: str, data: DesktopIn) -> tuple[Desktop, str]:
+    """A computer that's always on, for whoever made this code. One DELETE finds the code and uses it up, so two
+    callers can't both have it, and a wrong, a used and an expired one are the same to us and to the caller.
+    When there's no room for the computer nothing is committed: the code stays good."""
+    user_id = await db.scalar(
+        delete(DesktopLinkCode)
+        .where(DesktopLinkCode.code_hash == security.hash_link_code(code), DesktopLinkCode.expires_at > utcnow())
+        .returning(DesktopLinkCode.user_id)
+    )
+    if user_id is None:
+        raise BadRequest(LINK_CODE_INVALID)
+    return await link(db, user_id, data, always_on=True)
 
 
 async def list_mine(db: AsyncSession, user_id: uuid.UUID) -> list[Desktop]:
@@ -84,6 +129,11 @@ async def get_mine(db: AsyncSession, user_id: uuid.UUID, desktop_id: uuid.UUID) 
     if desktop is None or desktop.user_id != user_id:
         raise NotFound(NOT_FOUND)
     return desktop
+
+
+async def forget_link_code(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """The member's open code stops working."""
+    await db.execute(delete(DesktopLinkCode).where(DesktopLinkCode.user_id == user_id))
 
 
 async def remove(db: AsyncSession, desktop: Desktop) -> None:
@@ -152,27 +202,86 @@ async def ready_models(db: AsyncSession, user_id: uuid.UUID) -> list[ReadyModel]
     return list(found.values())
 
 
+# Which computer takes a turn (ADR 0052)
+
+
+@dataclass(frozen=True)
+class BotInChat:
+    """One bot in one chat: what an agent's session, and the computer it's on, belongs to."""
+
+    thread_id: uuid.UUID
+    bot_id: uuid.UUID
+
+
+async def ready_desktop(
+    db: AsyncSession, user_id: uuid.UUID, agent: str, chat: BotInChat | None = None
+) -> Desktop | None:
+    """The member's computer that takes a turn for `agent`, of those whose last report has it ready:
+
+    1. the one this bot's last turn for them in this chat ran on, while it's online: the agent's session and
+       files are there;
+    2. an always-on one that's online, else any other that is;
+    3. the one seen last, which the turn waits for."""
+    return await _takes_the_turn(db, await list_mine(db, user_id), agent, chat)
+
+
+async def _takes_the_turn(
+    db: AsyncSession, desktops: list[Desktop], agent: str, chat: BotInChat | None
+) -> Desktop | None:
+    ready = sorted((desktop for desktop in desktops if _reported(desktop, agent)), key=_comes_first)
+    online = [desktop for desktop in ready if is_online(desktop)]
+    if chat is not None and len(online) > 1:
+        ran_on = await _ran_last_on(db, online[0].user_id, agent, chat)
+        ready = [desktop for desktop in online if desktop.id == ran_on] or ready
+    return ready[0] if ready else None
+
+
+def _comes_first(desktop: Desktop) -> tuple[bool, bool, float]:
+    """Online, then always on, then linked last: with several online it's always the same one, though each of them
+    calls in all the time. Among those that are away, the one seen last."""
+    if is_online(desktop):
+        return False, not desktop.always_on, -as_utc(desktop.created_at).timestamp()
+    return True, False, -as_utc(desktop.last_seen_at or desktop.created_at).timestamp()
+
+
+def _reported(desktop: Desktop, agent: str) -> dict[str, Any] | None:
+    """The computer's last report of `agent`, if it was ready."""
+    return next((a for a in desktop.agents if a.get("id") == agent and a.get("status") == "ready"), None)
+
+
+async def _ran_last_on(db: AsyncSession, user_id: uuid.UUID, agent: str, chat: BotInChat) -> uuid.UUID | None:
+    return await db.scalar(
+        select(LocalTurn.desktop_id)
+        .where(
+            LocalTurn.thread_id == chat.thread_id,
+            LocalTurn.bot_id == chat.bot_id,
+            LocalTurn.requester_id == user_id,
+            LocalTurn.agent == agent,
+            LocalTurn.started_at.is_not(None),  # one that nobody took left nothing anywhere
+        )
+        .order_by(LocalTurn.created_at.desc())
+        .limit(1)
+    )
+
+
 @dataclass(frozen=True)
 class ReadyAgent:
     model: LocalAgentModel  # on its own default model
     on_a_plan: bool  # False: it bills an API key there, which is spent only when someone chose the agent
 
 
-async def ready_agents(db: AsyncSession, user_id: uuid.UUID) -> list[ReadyAgent]:
-    """The member's ready local agents, each once, for the default model (`default_model`). The desktop
-    seen last comes first, as when a turn is handed over."""
-    seen_last = sorted(
-        await list_mine(db, user_id),
-        key=lambda desktop: (desktop.last_seen_at is not None, desktop.last_seen_at or desktop.created_at),
-        reverse=True,
-    )
-    on_a_plan: dict[str, bool] = {}
-    for desktop in seen_last:
-        reported = {agent.get("id"): agent for agent in desktop.agents if agent.get("status") == "ready"}
-        for agent_id in LOCAL_AGENTS:
-            if agent_id in reported:
-                on_a_plan.setdefault(agent_id, not reported[agent_id].get("usesApiKey"))
-    return [ReadyAgent(LocalAgentModel(agent_id, "default"), plan) for agent_id, plan in on_a_plan.items()]
+async def ready_agents(db: AsyncSession, user_id: uuid.UUID, chat: BotInChat | None = None) -> list[ReadyAgent]:
+    """The member's ready local agents, each once, for the default model (`default_model`): each as it is on the
+    computer that would take its turn (`ready_desktop`), the best computer's first."""
+    desktops = await list_mine(db, user_id)
+    found: list[tuple[Desktop, ReadyAgent]] = []
+    for agent in LOCAL_AGENTS:
+        desktop = await _takes_the_turn(db, desktops, agent, chat)
+        reported = _reported(desktop, agent) if desktop else None
+        if desktop and reported:
+            model = LocalAgentModel(agent, "default")
+            found.append((desktop, ReadyAgent(model, on_a_plan=not reported.get("usesApiKey"))))
+    return [ready for _, ready in sorted(found, key=lambda pair: _comes_first(pair[0]))]
 
 
 async def has_desktop(db: AsyncSession, user_id: uuid.UUID) -> bool:

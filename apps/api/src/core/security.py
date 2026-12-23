@@ -70,3 +70,19 @@ def new_desktop_token() -> str:
 
 def is_desktop_token(token: str) -> bool:
     return token.startswith(DESKTOP_TOKEN_PREFIX)
+
+
+# A code that links a computer (ADR 0052): 80 random bits, in letters and digits nobody mixes up, so it can be
+# typed by hand on a computer where nothing can be pasted.
+_LINK_CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+_READ_AS = str.maketrans("OIL", "011")
+
+
+def new_link_code() -> str:
+    """`K7QM-2F9X-0TBD-R4WS`."""
+    return "-".join("".join(secrets.choice(_LINK_CODE_LETTERS) for _ in range(4)) for _ in range(4))
+
+
+def hash_link_code(code: str) -> str:
+    """The same for a code however it was typed: small letters, no dashes, O for 0."""
+    return hash_token("".join(c for c in code.upper().translate(_READ_AS) if c in _LINK_CODE_LETTERS))

@@ -28,6 +28,7 @@ from src.model_providers.preferred import preferred_model
 from src.models import Organization
 from src.models.desktop import LocalAgentModel, is_local_agent_model, parse_local_agent_model
 from src.services import desktop_service, provider_service
+from src.services.desktop_service import BotInChat
 from src.services.model_catalog import ModelCatalog
 from src.services.provider_service import ProviderAccess
 
@@ -107,10 +108,11 @@ async def choices_for(
     member_id: uuid.UUID | None,
     *,
     local_agents: LocalAgents = "any",
+    chat: BotInChat | None = None,
 ) -> Choices:
     """What a run `member_id` asks for can use (None: nobody in particular, so only the organization's
     keys). Local agents only ever take a run's first step, and a plan nobody chose starts only for a
-    message its owner wrote (`LocalAgents`)."""
+    message its owner wrote (`LocalAgents`). `chat`: where the run is, which decides the computer a turn goes to."""
     org = await db.get(Organization, org_id)
     chosen = [org.default_model_id or "" if org else "", settings.default_model_id]
     keys, unreadable = await provider_service.connections(db, org_id, settings, secrets)
@@ -118,7 +120,7 @@ async def choices_for(
         return Choices(chosen, keys, unreadable=_first_problem(unreadable))
     own, own_unreadable = await provider_service.connections(db, org_id, settings, secrets, member_id=member_id)
     shared = {key.provider_id for key in keys}
-    ready = await desktop_service.ready_agents(db, member_id) if local_agents != "none" else []
+    ready = await desktop_service.ready_agents(db, member_id, chat) if local_agents != "none" else []
     return Choices(
         chosen,
         keys,

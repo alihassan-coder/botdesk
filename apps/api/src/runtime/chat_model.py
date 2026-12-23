@@ -59,6 +59,7 @@ from src.model_providers.problems import (
 from src.runtime.prompt import from_another_bot, tells_the_time
 from src.services import default_model, pricing, provider_service
 from src.services.default_model import LocalAgents
+from src.services.desktop_service import BotInChat
 from src.services.model_catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
@@ -377,14 +378,19 @@ class ModelResolver:
             return models, True
 
     async def default(
-        self, org_id: uuid.UUID, requester_id: uuid.UUID | None = None, *, local_agents: LocalAgents = "any"
+        self,
+        org_id: uuid.UUID,
+        requester_id: uuid.UUID | None = None,
+        *,
+        local_agents: LocalAgents = "any",
+        chat: BotInChat | None = None,
     ) -> str | None:
         """The id of the model a bot without one uses for this requester, or None when there's nothing.
         `local_agents`: which of their own may be it. Raises `ModelUnavailable` when all there is is a
         saved key that can't be read: whoever added it must hear that, not "there's no key"."""
         async with self.sessionmaker() as db:
             choices = await default_model.choices_for(
-                db, self.settings, self.secrets, org_id, requester_id, local_agents=local_agents
+                db, self.settings, self.secrets, org_id, requester_id, local_agents=local_agents, chat=chat
             )
         if found := await default_model.pick(org_id, choices, self.catalog):
             return found.id

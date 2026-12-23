@@ -36,6 +36,7 @@ from src.schemas.desktop import TurnLimit
 from src.services import local_turn_core as core
 from src.services import local_turn_record as record
 from src.services import run_service, tool_execution_service
+from src.services.desktop_service import BotInChat, ready_desktop
 from src.services.run_event_service import add_event
 
 RESET_MARGIN = timedelta(minutes=1)  # a limit's clock and ours aren't the same
@@ -528,7 +529,8 @@ async def switch(db: AsyncSession, run: Run, *, model_id: str, now: datetime) ->
         agent, _ = _names(turn, None)
         await core.end(db, turn, state="failed", error=f"{agent} was waiting, so another model was chosen.")
         return turn, run if run.status == "waiting_desktop" else None
-    desktop = await ready_desktop(db, turn.requester_id, local.agent) if turn.requester_id else None
+    chat = BotInChat(turn.thread_id, run.bot_id)
+    desktop = await ready_desktop(db, turn.requester_id, local.agent, chat) if turn.requester_id else None
     if desktop is None:
         raise BadRequest(f"None of your computers has {local.agent_name} ready. Choose another model.")
     if local.agent == turn.agent and desktop.id == turn.desktop_id and (turn.agent_session_id or not turn.attempts):
@@ -562,18 +564,3 @@ async def _waiting_turn(db: AsyncSession, run: Run) -> LocalTurn:
     if found is None or found[0].state not in OPEN_TURN_STATES or found[0].state == "working":
         raise Conflict(NOT_WAITING)
     return found[0]
-
-
-async def ready_desktop(db: AsyncSession, user_id: uuid.UUID, agent: str) -> Desktop | None:
-    """The member's desktop to hand a turn for `agent` to: of those whose last report has it ready, the
-    one seen most recently. That's an online one when any is online; else the newest, which the turn
-    waits for."""
-    desktops = await db.scalars(
-        select(Desktop)
-        .where(Desktop.user_id == user_id)
-        .order_by(Desktop.last_seen_at.desc().nulls_last(), Desktop.created_at.desc())
-    )
-    for desktop in desktops:
-        if any(a.get("id") == agent and a.get("status") == "ready" for a in desktop.agents):
-            return desktop
-    return None

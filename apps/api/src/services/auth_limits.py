@@ -1,4 +1,4 @@
-"""Rate limits on the routes people could abuse: guessing passwords, mass sign-ups, flooding
+"""Rate limits on the routes people could abuse: guessing passwords and link codes, mass sign-ups, flooding
 someone's inbox with reset emails, and creating organizations by the hundred.
 
 Keyed by the client's address, and for sign-in and forgot-password also by the email (lowercased),
@@ -21,6 +21,8 @@ SIGN_UP_PER_IP = Limit(hits=20, seconds=HOUR)
 FORGOT_PASSWORD_PER_IP = Limit(hits=20, seconds=HOUR)
 FORGOT_PASSWORD_PER_EMAIL = Limit(hits=5, seconds=HOUR)
 RESET_PASSWORD_PER_IP = Limit(hits=20, seconds=HOUR)
+# The only thing a computer without a token can do (ADR 0052).
+USE_LINK_CODE_PER_IP = Limit(hits=10, seconds=MINUTE)
 # The link that confirms a daily email goes to an address nobody has proved is theirs.
 CONFIRM_EMAIL_PER_ADDRESS = Limit(hits=3, seconds=24 * HOUR)
 # Each makes the server call an address a browser gave (ADR 0048).
@@ -62,6 +64,10 @@ def forgot_password(limiter: RateLimiter, *, ip: str, email: str) -> None:
 
 def reset_password(limiter: RateLimiter, *, ip: str) -> None:
     _check(limiter, (f"reset:ip:{ip}", RESET_PASSWORD_PER_IP))
+
+
+def use_link_code(limiter: RateLimiter, *, ip: str) -> None:
+    _check(limiter, (f"link-code:ip:{ip}", USE_LINK_CODE_PER_IP))
 
 
 def create_org(limiter: RateLimiter, *, user_id: uuid.UUID) -> None:

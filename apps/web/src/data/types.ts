@@ -260,6 +260,8 @@ export interface HelpersPart {
   /** The `web.helpers` call. */
   id: ID;
   helpers: Helper[];
+  /** In a saved reply: how many pages they read together, which may be more than it had room to list. */
+  pagesRead?: number;
 }
 
 export interface Helper {

@@ -87,7 +87,7 @@ function Current({ storage }: { storage: FileStorage }) {
         </p>
         <p className="text-sm text-pretty text-muted-foreground">
           {serverFull
-            ? "The built-in storage on this server has no room left, so nothing more can be saved here. An owner or admin can add your own storage."
+            ? "The built-in storage on this server has no room left, so nothing more can be saved here. An owner or admin can connect your team's own storage."
             : `Nothing to set up. Files up to ${size(fileMaxBytes)} each, kept in BotDesk's database.`}
         </p>
       </div>

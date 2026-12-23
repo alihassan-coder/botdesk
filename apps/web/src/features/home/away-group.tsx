@@ -24,7 +24,7 @@ export function AwayGroup({ title, total, foldAt = 4, children }: { title: strin
           {open ? "Show less" : `Show ${rows.length - foldAt} more`}
         </Button>
       )}
-      {open && unlisted > 0 && <p className="text-xs text-muted-foreground">The {rows.length} newest are here. {unlisted} more are in their chats.</p>}
+      {(open || !folds) && unlisted > 0 && <p className="text-xs text-muted-foreground">The {rows.length} newest are here. {unlisted} more are in their chats.</p>}
     </section>
   );
 }

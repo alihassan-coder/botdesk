@@ -2,11 +2,14 @@
 
 `check_sources` takes the reply and the run's tool records and says:
 
-- for each **link** in the reply, whether a tool opened it in this run, an outside answer held it, or the
+- for each **link** in the reply, whether BotDesk opened it in this run, an outside answer held it, or the
   bot had it from the chat or its own files; else nobody saw it: it came out of the model's head;
 - for each **number and quoted passage next to a link**, whether it is on the page behind that very link.
   Only for a page the run opened and read to its end: about any other (a search result, a long page read in
   part, one that needed a sign-in) it says nothing, for or against.
+
+Opened is only where BotDesk's own page tools went. A page writes its own title, text and links, and an app
+its whole answer: an address in there was read, not opened, however it's laid out.
 
 Only what came from outside BotDesk is proof. What the bot wrote, saved or was told is not: a number it
 made up, saved in a file and read back is still made up.
@@ -25,7 +28,8 @@ from decimal import Decimal
 from typing import Any, Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-# opened: a tool went there; returned: an outside answer held it; known: from the chat, or a file it was given.
+# opened: BotDesk went there; returned: an outside answer held it, so it's no invention, and no proof;
+# known: from the chat, a file it was given, or what it called an app with.
 LinkState = Literal["opened", "returned", "known", "not_seen"]
 ClaimKind = Literal["quote", "number"]
 
@@ -66,8 +70,8 @@ class SourceCheck:
     claims: tuple[ClaimCheck, ...] = ()
 
     @property
-    def seen(self) -> tuple[LinkCheck, ...]:
-        return tuple(link for link in self.links if link.state in ("opened", "returned"))
+    def opened(self) -> tuple[LinkCheck, ...]:
+        return tuple(link for link in self.links if link.state == "opened")
 
     @property
     def not_seen(self) -> tuple[LinkCheck, ...]:
@@ -148,19 +152,22 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(inner)
 
 
-def _own_addresses(values: dict[str, Any]) -> set[str]:
-    """The addresses these fields are about: a field that holds one web address and nothing else."""
-    return {_address(text) for text in values.values() if isinstance(text, str) and _ONE_LINK.fullmatch(text.strip())}
+def _addresses_in(*values: Any) -> set[str]:
+    """The ones among these that are a web address and nothing else."""
+    return {_address(text) for text in values if isinstance(text, str) and _ONE_LINK.fullmatch(text.strip())}
 
 
 # What a tool says about its own answer, not what the page says.
 _ABOUT_THE_ANSWER = frozenset({"next_start", "more_text_from", "start", "status", "note", "query"})
 
 
+_NUMBERED = re.compile(r"^\[\d+\] ")  # "[57] link "Prices" → https://…": the 57 is BotDesk's, not the page's
+
+
 def _on_the_page(answer: dict[str, Any]) -> list[str]:
     """What the page itself says. Its address isn't: a year in a link confirms nothing."""
     said = {key: value for key, value in answer.items() if key not in _ABOUT_THE_ANSWER}
-    return [text for text in _strings(said) if not _ONE_LINK.fullmatch(text.strip())]
+    return [_NUMBERED.sub("", text) for text in _strings(said) if not _ONE_LINK.fullmatch(text.strip())]
 
 
 # A click changes something and answers with the page it landed on. (Typing into one isn't here: the page
@@ -169,6 +176,15 @@ _CLICK = "browser.click"
 # Tools whose answer is a page's own text, from `start` on, and says where it goes on if that wasn't all.
 _SHOWS_PAGES = frozenset({"web.read", "browser.open", "browser.read", "browser.follow", "browser.back", _CLICK})
 _GOES_ON_AT = ("next_start", "more_text_from")
+# Tools that go to a page: these, and a site's search, whose page shows the bot's own words again.
+_GOES_TO_PAGES = _SHOWS_PAGES | {"browser.search"}
+
+
+def _went_to(record: ToolRecord) -> set[str]:
+    """The page BotDesk's own tool went to: the address it was given, and the one it ended up at."""
+    if record.tool not in _GOES_TO_PAGES:
+        return set()
+    return _addresses_in(record.args.get("url"), record.result.get("url"))
 
 
 @dataclass
@@ -191,7 +207,8 @@ class _Read:
             addresses = {_address(url) for text in answer for url in _urls(text)} - wrote
             if record.risk != "read":
                 in_a_command = {_address(url) for text in _strings(record.args) for url in _urls(text)}
-                read.known |= in_a_command if record.tool.startswith("computer.") else _own_addresses(record.args)
+                given_to_it = _addresses_in(*record.args.values())
+                read.known |= in_a_command if record.tool.startswith("computer.") else given_to_it
                 wrote |= {_address(url) for text in _strings(record.args) for url in _urls(text)}
             if record.risk != "read" and record.tool != _CLICK:
                 continue
@@ -199,8 +216,9 @@ class _Read:
                 read.known |= addresses
                 continue
             read.returned |= addresses
-            went_to = _own_addresses(record.args) | _own_addresses(record.result)
+            went_to = _went_to(record)
             read.opened |= went_to
+            read.known |= _addresses_in(*record.args.values())  # what an app did with it, only the app knows
             if record.tool not in _SHOWS_PAGES or not str(record.result.get("text") or "").strip():
                 continue
             for address in went_to:
@@ -396,7 +414,7 @@ class _Numbers:
     def of(cls, texts: Iterable[str]) -> "_Numbers":
         values: set[Decimal] = set()
         for text in texts:
-            for match in _NUMBER.finditer(unicodedata.normalize("NFKC", text)):
+            for match in _NUMBER.finditer(unicodedata.normalize("NFKC", _words_of(text))):
                 values |= _read_number(match).values
                 # "12 300" in a table may be two cells.
                 values |= {Decimal(part) for part in re.split(_BETWEEN_THOUSANDS, match["digits"]) if part.isdecimal()}

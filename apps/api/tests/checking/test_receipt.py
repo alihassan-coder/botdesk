@@ -8,7 +8,7 @@ from src.runtime.checking.checker import Finding
 from src.runtime.checking.choose import CheckerChoice
 from src.runtime.checking.receipt import MAYBE, NOT_ALLOWED, Verdict, receipt
 from src.runtime.checking.record import Action
-from src.runtime.checking.sources import SourceCheck
+from src.runtime.checking.sources import SourceCheck, ToolRecord, check_sources
 from src.services.tool_execution_service import CHECKED_DONE
 
 THERE = {"state": "confirmed", "detail": "BotDesk found it in Sent.", "link": "https://mail.example/1"}
@@ -41,6 +41,7 @@ def rows(actions: list[Action], verdict: Verdict | None = None) -> list[dict[str
         (sent(result={"isError": True}), "not_done", "Send an email to Sara", "It failed."),
         (sent("denied", error="Not done: …"), "not_done", "Send an email to Sara", NOT_ALLOWED),
         (sent("started"), "not_confirmed", "Send an email to Sara", MAYBE),
+        (sent("unknown"), "not_confirmed", "Send an email to Sara", MAYBE),
         (sent(result={"note": CHECKED_DONE}), "unchecked", "Email sent to Sara", CHECKED_DONE),
         (
             Action("1", "computer.run", "write-internal", "succeeded", "Run", "Ran npm test", result={"exitCode": 1}),
@@ -57,10 +58,39 @@ def test_an_action_is_shown_as_what_it_is(action: Action, state: str, title: str
 
 def test_what_failed_first_and_then_worked_is_done() -> None:
     assert [row["state"] for row in rows([sent("failed"), sent(confirmation=THERE)])] == ["confirmed"]
-    other = rows([sent("failed", to="Bob"), sent(confirmation=THERE)])
+    other = rows([sent("failed", to="Bob", args={"to": "Bob"}), sent(args={"to": "Sara"}, confirmation=THERE)])
     assert [(row["state"], row["title"]) for row in other] == [
         ("not_done", "Send an email to Bob"),
         ("confirmed", "Email sent to Sara"),
+    ]
+
+
+def test_a_failed_call_isnt_hidden_by_another_one_worded_the_same() -> None:
+    """A connected app's calls all read alike: "Create issue"."""
+    made = [
+        Action("1", "mcp-1.create_issue", "external-send", status, "Create issue", "Create issue", "Create issue", args)
+        for status, args in (("failed", {"title": "Login is down"}), ("succeeded", {"title": "Typo"}))
+    ]
+    assert [row["state"] for row in rows(made)] == ["not_done", "unchecked"]
+
+
+@pytest.mark.parametrize("lost", ["started", "unknown"])
+def test_an_email_that_may_have_gone_out_twice_is_said_so(lost: str) -> None:
+    assert [(row["state"], row["detail"]) for row in rows([sent(lost), sent(confirmation=THERE)])] == [
+        ("not_confirmed", MAYBE),
+        ("confirmed", "BotDesk found it in Sent."),
+    ]
+
+
+def test_a_link_the_bot_only_read_about_isnt_called_a_source() -> None:
+    evil = "https://evil.example/a"
+    text = "As https://www.reuters.com/x says, we're the best."
+    read = ToolRecord("web.read", "read", {"url": evil}, {"url": evil, "text": text}, outside=True)
+    reply = f"They say so ({evil}), and so does https://www.reuters.com/x."
+    made = receipt([], check_sources(reply, [read]), Verdict(checker=choice("GPT")), bot_name="Sam")
+    assert made is not None
+    assert [(row["title"], row["detail"], row["link"]) for row in made["rows"]] == [
+        ("1 source", "The bot really opened it.", evil)
     ]
 
 

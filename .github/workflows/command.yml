@@ -1,0 +1,71 @@
+# The `botdesk` command (ADR 0052) as people get it: packed, fetched by npx from an address, linked, and kept
+# running by the system's own service manager, against a stand-in server.
+# CI calls this for Linux. On macOS it runs by itself, so that a Mac GitHub doesn't have free can't stop a
+# release (deploy.yml waits for CI). Look here before tagging a desktop release that changes the command.
+name: The command on macOS
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+  push:
+    branches: [main, "next/*"]
+    paths: ["apps/desktop/**", ".github/workflows/command.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: command-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: ${{ inputs.os || 'macos-latest' }}
+    runs-on: ${{ inputs.os || 'macos-latest' }}
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      # The oldest Node.js the command takes, and the npm that comes with it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install the desktop app's packages, without Electron
+        run: pnpm install --frozen-lockfile --filter @botdesk/desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: Pack the command
+        run: pnpm --filter @botdesk/desktop run pack:command "$RUNNER_TEMP"
+
+      # As the release does before it uploads the archive (desktop.yml).
+      - name: It starts, and is this version
+        run: |
+          said=$(cd "$(mktemp -d)" && npm exec --yes --package="$RUNNER_TEMP/botdesk-command.tgz" -- botdesk --version)
+          test "$said" = "$(node -p "require('./apps/desktop/package.json').version")"
+
+      # GitHub's jobs don't sign in like a person does; this gives the job's user a systemd of its own.
+      - name: Give this user its services
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      - name: Link this machine, and keep it working
+        working-directory: apps/desktop
+        run: pnpm exec playwright test tests/command
+        env:
+          BOTDESK_COMMAND_ARCHIVE: ${{ runner.temp }}/botdesk-command.tgz
+
+      - name: What it said
+        if: failure()
+        run: journalctl --user -u botdesk -n 100 --no-pager || cat ~/Library/Logs/botdesk.log || true

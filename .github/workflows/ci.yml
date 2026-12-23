@@ -2,8 +2,8 @@
 # The checks run as separate jobs at the same time (a public repo gets up to 20 jobs at once, 4 CPUs
 # each): the API's lint, types and plugin checks; its SQLite tests on 3 machines; its Postgres tests; the
 # web app's type check and lint; its tests; the web app in a real browser on its demo data; the whole app,
-# web and API together, used the way a stranger would; the desktop app; the `botdesk` command on Linux and
-# macOS; and the self-hosting smoke test.
+# web and API together, used the way a stranger would; the desktop app; the `botdesk` command; and the
+# self-hosting smoke test.
 # On your machine, `pnpm check` runs the same checks, `pnpm test:e2e` the demo-data browser ones and
 # `pnpm test:journeys` the whole app.
 name: CI
@@ -419,60 +419,15 @@ jobs:
       - name: Test
         run: xvfb-run --auto-servernum pnpm --filter @botdesk/desktop test
 
-  # The `botdesk` command (ADR 0052) as people get it: packed, fetched by npx from an address, linked, and kept
-  # running by the system's own service manager, on Linux and on macOS, against a stand-in server.
+  # The `botdesk` command (ADR 0052) as people get it, on Linux. On macOS it runs beside this (command.yml):
+  # GitHub sometimes has no Mac free for a long time, and that mustn't hold up a release.
   command:
-    name: The command (${{ matrix.os }})
+    name: The command
     needs: changed
     if: needs.changed.outputs.desktop == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-
-      # The oldest Node.js the command takes, and the npm that comes with it.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install the desktop app's packages, without Electron
-        run: pnpm install --frozen-lockfile --filter @botdesk/desktop
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-
-      - name: Pack the command
-        run: pnpm --filter @botdesk/desktop run pack:command "$RUNNER_TEMP"
-
-      # As the release does before it uploads the archive (desktop.yml).
-      - name: It starts, and is this version
-        run: |
-          said=$(cd "$(mktemp -d)" && npm exec --yes --package="$RUNNER_TEMP/botdesk-command.tgz" -- botdesk --version)
-          test "$said" = "$(node -p "require('./apps/desktop/package.json').version")"
-
-      # GitHub's jobs don't sign in like a person does; this gives the job's user a systemd of its own.
-      - name: Give this user its services
-        if: runner.os == 'Linux'
-        run: |
-          sudo loginctl enable-linger "$USER"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-
-      - name: Link this machine, and keep it working
-        working-directory: apps/desktop
-        run: pnpm exec playwright test tests/command
-        env:
-          BOTDESK_COMMAND_ARCHIVE: ${{ runner.temp }}/botdesk-command.tgz
-
-      - name: What it said
-        if: failure()
-        run: journalctl --user -u botdesk -n 100 --no-pager || cat ~/Library/Logs/botdesk.log || true
+    uses: ./.github/workflows/command.yml
+    with:
+      os: ubuntu-latest
 
   # Self-hosting (docs/self-hosting): build both images, start deploy/docker-compose.yml, and check
   # that migrations ran, the API answers and can use the database, and the web app serves pages.

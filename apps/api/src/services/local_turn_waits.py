@@ -441,11 +441,14 @@ async def take_next(
             func.coalesce(LocalTurn.last_event_at, LocalTurn.started_at) < asked_at,
         )
         mine = and_(LocalTurn.id.not_in(running), or_(queued, gone))
+    this = await db.get(Desktop, desktop_id)
+    can_do = [agent.get("id") for agent in this.agents if agent.get("status") == "ready"] if this else []
     elsewhere = and_(
         queued,
         LocalTurn.attempts == 0,
+        LocalTurn.agent.in_(can_do),
         LocalTurn.desktop_id != desktop_id,
-        LocalTurn.requester_id == select(Desktop.user_id).where(Desktop.id == desktop_id).scalar_subquery(),
+        LocalTurn.requester_id == (this.user_id if this else None),
         exists().where(
             Desktop.id == LocalTurn.desktop_id, Desktop.last_seen_at < utcnow() - timedelta(seconds=ONLINE_SECONDS)
         ),
@@ -453,8 +456,9 @@ async def take_next(
     ids = await db.scalars(
         select(LocalTurn.id)
         .where(or_(and_(LocalTurn.desktop_id == desktop_id, mine), elsewhere), core.REQUESTER_IS_THERE)
-        .order_by(LocalTurn.created_at, LocalTurn.id)
-        .limit(5)
+        # Its own first: however many wait for a computer that's off, they hold up nothing here.
+        .order_by(LocalTurn.desktop_id != desktop_id, LocalTurn.created_at, LocalTurn.id)
+        .limit(20)
     )
     for turn_id in ids.all():
         found = await core.locked(db, turn_id)

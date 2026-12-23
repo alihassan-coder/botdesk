@@ -7,8 +7,9 @@ Read this first if you are picking up the work. Delete it when its list is done 
 - **Release 1 is live since 2026-12-23** (`main` cbd9589, <https://botdesk-team.vercel.app>): the "next generation" work of 2026-12-22 (section 4), reviewed and green.
 - **Release 2 is live since 2026-12-23** (`main` afd51da, section 2).
 - **Release 3 is live since 2026-12-23, 14:55** (`main` 74e2caa, section 5), and so is the **desktop app 0.3.0** (tag `desktop-v0.3.0`), which goes with releases 2 and 3.
-- **Undo for files** is joined on `next/green` and on there (`undo_files`). Release 3 has it off, because a review showed three ways it could lose a person's words. Those are fixed (ADR 0051), and it goes to `main` once the same reviewer agrees.
-- **Then release 4** (`next/always-on`): bots that work while your laptop is closed, on a computer of your own that's always on (ADR 0052, on that branch). It needs a desktop release right after the merge, because the command people run is attached to it.
+- **Undo for files** is on `main` since 2026-12-23 (8a6625d). It waited one release, because a review showed three ways it could lose a person's words (ADR 0051).
+- **Release 4** is joined on `next/green`: bots that work while your laptop is closed, on a computer of your own that's always on ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md)). After the merge, tag `desktop-v0.4.0`: the command people run is attached to that release, and the website offers it by itself once it's there.
+- **The Mac test of that command has its own workflow** ("The command on macOS"), because GitHub sometimes has no Mac free and CI must be green to deploy. Look at it before a desktop release.
 - **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
 - New work is built on `next/*` branches, each cut from `next/green`. CI and the ["Pictures"](../apps/web/pictures/README.md) workflow (every screen, computer and phone, light and dark) run on each push there, without a pull request.

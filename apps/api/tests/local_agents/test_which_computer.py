@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import update
 
 from src.core.database import utcnow
-from src.models import Desktop
+from src.models import Bot, Desktop
 from src.models.desktop import LocalAgentModel
 from src.services import desktop_service
 from src.services.desktop_service import ReadyAgent
@@ -158,6 +158,30 @@ async def test_a_turn_nobody_took_moves_when_its_computer_goes_off(desk: Desk, c
     assert "Fix the failing test" in taken["prompt"] and "Now the docs" in taken["prompt"]
     await computers.seen({mini: 2, laptop: 0})
     assert (await desk.take(running=[])).status_code == 204  # begun: it stays where its files are
+
+
+async def test_what_waits_for_a_computer_that_is_off_holds_up_nothing_here(desk: Desk, computers: Computers) -> None:
+    """The laptop is closed, with turns only it can do."""
+    laptop = desk.desktop["id"]
+    await report(desk.client, desk.token, agent("opencode", name="OpenCode", models=[("anthropic/big", "Big")]))
+    free = {"id": "opencode/free", "name": "Free"}
+    mini = await computers.add_mini_pc(id="opencode", name="OpenCode", models=[free])
+
+    async def ask(name: str, model: str) -> uuid.UUID:
+        bot_id = await desk.sales(f"desktop:opencode/{model}")
+        async with desk.db() as db:
+            await db.execute(update(Bot).where(Bot.id == uuid.UUID(bot_id)).values(name=name, handle=name))
+            await db.commit()
+        thread = (await desk.client.post(f"{desk.org}/threads/dm", json={"botId": bot_id})).json()
+        return await desk.send(f"{desk.org}/threads/{thread['id']}", "Fix the failing test")
+
+    for number in range(5):
+        assert await computers.handed_to(await ask(f"big{number}", "anthropic/big")) == laptop
+    await computers.seen({laptop: 30, mini: 0})
+    own = await ask("small", "opencode/free")
+
+    taken = await desk.take(computers.tokens[mini], running=[])
+    assert taken.status_code == 200 and taken.json()["runId"] == str(own)
 
 
 async def test_a_computer_without_the_tool_never_takes_the_turn(desk: Desk, computers: Computers) -> None:

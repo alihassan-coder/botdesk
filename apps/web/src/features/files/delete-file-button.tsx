@@ -29,7 +29,7 @@ export function DeleteFileButton({ folder, file }: { folder: FileFolder; file: B
           <AlertDialogTitle className="break-all">Delete {file.path}?</AlertDialogTitle>
           <AlertDialogDescription>
             {file.available
-              ? `It's removed from ${folder.phrase} and from your storage. This can't be undone.`
+              ? `It's removed from ${folder.phrase} and from your storage. This can't be undone. If a bot changed it, its older copies stay up to 30 days, only to undo what the bot did.`
               : "It leaves this list. The copy in the storage you used before stays there."}
           </AlertDialogDescription>
         </AlertDialogHeader>

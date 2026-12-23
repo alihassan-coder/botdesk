@@ -179,7 +179,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Skills: one library per organization (write one, or find and import one from skills.sh), switched on for any bot, read by the bot when a task matches ([ADR 0025](adr/0025-skills.md))
 - [x] Always allow: approve a tool, or the commands that start with given words, once for a bot; never for logins, deletes or spending, and a run that read outside content still asks before sending ([ADR 0026](adr/0026-always-allow-approval-rules.md))
 - [x] Earned trust: after enough approvals in a row without a change, a bot asks to do that kind of action by itself; one correction takes it back; its details show its record ([ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md) part 3)
-- [x] Undo: one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it is built but off (`undo_files`) while its review is being fixed on `next/undo`
+- [x] Undo: one click takes back a label, an archive, a draft or a file a bot made or changed, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md))
 - [ ] Undo, later: settings, bots and routines a bot changed; one try with a real Gmail account
 - [x] A backup model per bot, used when its model's provider is down or over its limit; Continue picks a run that stopped at its limit up where it stopped
 - [x] A bot's own limits per task (steps and minutes), and approval reminders by email before an approval expires

@@ -7,7 +7,7 @@ Read this first if you are picking up the work. Delete it when its list is done 
 - **Release 1 is live since 2026-12-23** (`main` cbd9589, <https://botdesk-team.vercel.app>): the "next generation" work of 2026-12-22 (section 4), reviewed and green.
 - **Release 2 is live since 2026-12-23** (`main` afd51da, section 2).
 - **Release 3 is live since 2026-12-23, 14:55** (`main` 74e2caa, section 5), and so is the **desktop app 0.3.0** (tag `desktop-v0.3.0`), which goes with releases 2 and 3.
-- **Next: Undo for files** (`next/undo`). Built, but off on the live site (`undo_files`): a review showed three ways it could lose a person's words. The fixes are being checked.
+- **Undo for files** is joined on `next/green` and on there (`undo_files`). Release 3 has it off, because a review showed three ways it could lose a person's words. Those are fixed (ADR 0051), and it goes to `main` once the same reviewer agrees.
 - **Then release 4** (`next/always-on`): bots that work while your laptop is closed, on a computer of your own that's always on (ADR 0052, on that branch). It needs a desktop release right after the merge, because the command people run is attached to it.
 - **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
@@ -68,7 +68,7 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 ## 5. Release 3, live
 
 - **Second opinion:** before you approve, another AI says when an action doesn't fit what you asked, in two exact quotes. An owner or admin says which company's AI may read bots' work (ADR 0041).
-- **Undo:** one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it is built but off (`undo_files`) while its review is being fixed on `next/undo`. After an undo, Continue and Try again don't take that run up again, because its saved work still says the undone thing is done: the person tells the bot what to do now. What bots did before this release can't be undone. Its migration is `e3b7a90d5c24`.
+- **Undo:** one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it came after release 3 (section "In one minute"). After an undo, Continue and Try again don't take that run up again, because its saved work still says the undone thing is done: the person tells the bot what to do now. What bots did before this release can't be undone. Its migration is `e3b7a90d5c24`.
 - **Desktop app:** models that OpenCode lists a moment after it starts are shown; an OpenCode older than 2.0.25 can't list them, so the app says to update it.
 - **Models & keys says when bots can't search the web** with the keys there are (Gemini or Groq alone), and what fixes it (ADR 0038).
 - **Photos:** one that's too big is sent as a smaller copy instead of being refused (ADR 0039).

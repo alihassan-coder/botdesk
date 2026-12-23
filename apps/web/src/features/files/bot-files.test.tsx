@@ -40,6 +40,7 @@ describe("BotFiles in the demo", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Delete reports/inbox-this-week.md?");
     expect(dialog).toHaveTextContent("It's removed from Inbox Manager's folder and from your storage.");
+    expect(dialog).toHaveTextContent("its older copies stay up to 30 days");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(screen.queryByTitle("reports/inbox-this-week.md")).not.toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);

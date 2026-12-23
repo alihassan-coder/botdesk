@@ -97,6 +97,14 @@ test.describe("a Codex turn", () => {
     }
   });
 
+  test("a Codex from before 0.142 isn't given the name for calling them directly: it would refuse the thread", async () => {
+    const env = fakeEnv(codex, { FAKE_RECORD: record.file });
+    await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.141.0", env }, fakeIO(undefined, botTools().tools).io);
+    const config = received("thread/start")?.params?.config;
+    expect(config).toHaveProperty(["mcp_servers.botdesk_tools"]);
+    expect(config).not.toHaveProperty(["features.code_mode.direct_only_tool_namespaces"]);
+  });
+
   test("a question it asks while it goes on working stays in its answer", async () => {
     const io = fakeIO();
     const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_SCENARIO: "question" }) }, io.io);

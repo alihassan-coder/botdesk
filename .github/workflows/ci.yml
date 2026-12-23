@@ -328,7 +328,7 @@ jobs:
       - name: Install the packages, Python's and JavaScript's side by side
         run: |
           uv sync --frozen --all-packages & python=$!
-          pnpm install --frozen-lockfile # with Electron: some journeys are in the desktop app
+          pnpm install --frozen-lockfile
           wait "$python"
 
       - uses: actions/cache@v4
@@ -348,10 +348,12 @@ jobs:
       - name: Get the desktop app and people's own AI tools ready
         run: |
           pnpm --filter @botdesk/desktop build & app=$!
+          # Electron comes with its first use: two journeys at once would start it while the other still writes it.
+          pnpm --filter @botdesk/desktop exec install-electron & electron=$!
           npm install --prefix "$OWN_TOOLS/claude-code" --no-audit --no-fund @anthropic-ai/claude-code@2.1.357 & claude=$!
           npm install --prefix "$OWN_TOOLS/codex" --no-audit --no-fund @openai/codex@0.180.0 & codex=$!
           npm install --prefix "$OWN_TOOLS/opencode" --no-audit --no-fund @opencode/cli@2.6.7 & opencode=$!
-          wait "$app"; wait "$claude"; wait "$codex"; wait "$opencode"
+          wait "$app"; wait "$electron"; wait "$claude"; wait "$codex"; wait "$opencode"
           "$OWN_TOOLS/claude-code/node_modules/.bin/claude" --version
           "$OWN_TOOLS/codex/node_modules/.bin/codex" --version
           "$OWN_TOOLS/opencode/node_modules/.bin/opencode" --version

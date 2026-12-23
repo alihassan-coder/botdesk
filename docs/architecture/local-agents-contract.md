@@ -430,7 +430,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   - **Its helpers** (sub-agents) work on threads of their own, reported on the same connection. Their steps, questions and tokens belong to the turn; their words, plans and errors don't reach the chat.
   - **A message sent while it goes on working** (`delivery: "async"`, such as a question) is part of the reply, before its last words.
   - **`thread/resume` repeats the last turn's token usage**, so tokens are counted by turn id.
-  - **Off, with the thread's `config`:** `features.goals` (a goal has Codex begin turns by itself), and `features.unified_exec_tty` (a program open for typing is asked about once, and then runs all that's typed into it).
+  - **Off, with the thread's `config`:** `features.goals` (a goal has Codex begin turns by itself), and `features.unified_exec_tty` (a program open for typing is asked about once, and then runs all that's typed into it; known from 0.154 on, ignored before).
 - **Check every method and field name against the installed version first.** `codex app-server generate-ts --out <dir>` writes the exact types; read them, and don't trust this list over them.
 
 **ACP agents:**

@@ -17,6 +17,7 @@ import {
   cut,
   DETECT_TIMEOUTS,
   errorMessage,
+  isAtLeast,
   isoTime,
   isRecord,
   lastLine,
@@ -45,6 +46,8 @@ const OFF = {
   // A program that's open for typing (a shell, Python) is asked about once, and then runs all that's typed into it.
   "features.unified_exec_tty": false,
 };
+/** From here on, tools can be kept out of the model's JavaScript. Before, Codex refuses a thread that asks for it. */
+const DIRECT_TOOLS_SINCE = [0, 142];
 
 export function createCodexAdapter({ timeouts = DETECT_TIMEOUTS }: { timeouts?: DetectTimeouts } = {}): AgentAdapter {
   return {
@@ -116,7 +119,7 @@ function capitalize(text: string): string {
 
 /* ---------- A turn ---------- */
 
-async function runTurn({ turn, folder, env }: Omit<TurnInput, "version">, io: TurnIO): Promise<TurnResult> {
+async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): Promise<TurnResult> {
   const exe = await env.findExecutable(PROGRAMS);
   if (!exe) return { status: "failed", reply: "", error: "Codex isn't installed on this computer any more." };
   const state = new CodexTurn(io);
@@ -127,7 +130,7 @@ async function runTurn({ turn, folder, env }: Omit<TurnInput, "version">, io: Tu
     onRequest: (method, params, id) => state.request(method, params, id),
   });
   try {
-    return await drive(program, state, { turn, folder, env, toolsUrl: mcp?.urls[TOOLS_SERVER] ?? null }, io);
+    return await drive(program, state, { turn, folder, env, version, toolsUrl: mcp?.urls[TOOLS_SERVER] ?? null }, io);
   } catch (error) {
     if (io.signal.aborted) return { status: "cancelled", reply: state.reply(), ...state.session() };
     const why = lastLine(program.stderrTail()) || errorMessage(error);
@@ -138,12 +141,12 @@ async function runTurn({ turn, folder, env }: Omit<TurnInput, "version">, io: Tu
   }
 }
 
-interface DriveInput extends Omit<TurnInput, "version"> {
+interface DriveInput extends TurnInput {
   /** The bot's tools' local server; null without tools. */
   toolsUrl: string | null;
 }
 
-async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env, toolsUrl }: DriveInput, io: TurnIO): Promise<TurnResult> {
+async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env, version, toolsUrl }: DriveInput, io: TurnIO): Promise<TurnResult> {
   const { peer } = program;
   const signal = io.signal;
   await initialize(peer, env.appVersion, signal);
@@ -169,7 +172,7 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
             },
             // Called from the model's JavaScript ("code mode"), a tool that waits for a person is left behind after
             // 30 seconds, and the model pays to look again or ends its turn. Called directly, it's waited for.
-            "features.code_mode.direct_only_tool_namespaces": [`mcp__${TOOLS_SERVER}`],
+            ...(isAtLeast(version, DIRECT_TOOLS_SINCE) ? { "features.code_mode.direct_only_tool_namespaces": [`mcp__${TOOLS_SERVER}`] } : {}),
           }
         : {}),
     },

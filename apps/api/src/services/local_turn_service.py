@@ -722,7 +722,8 @@ async def finish(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, bo
         )
     agent = LOCAL_AGENTS.get(turn.agent, turn.agent)
     error = (body.error or f"{agent} stopped without saying why.") if body.status == "failed" else None
-    if body.status == "failed" and body.limit is not None and not _is_stopped(run):
+    # An app that can't go on with a turn it had would get this one never again, or start it from the beginning.
+    if body.status == "failed" and body.limit is not None and turn.can_resume and not _is_stopped(run):
         turn.agent_session_id = body.session_id or turn.agent_session_id
         now = await run_service.bot_now(db, run.id)
         if now is not None and not now.backup_model_id:

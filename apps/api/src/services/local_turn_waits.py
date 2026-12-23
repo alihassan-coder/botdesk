@@ -46,7 +46,8 @@ UNKNOWN_RESET_GIVES_UP = timedelta(hours=24)
 LONGEST_LIMIT = timedelta(days=8)
 # An agent told to wait again before it worked this long never got a new window: the same wait goes on.
 REAL_WORK = timedelta(minutes=1)
-SAME_LIMIT_RETRY = timedelta(minutes=5)
+# How long it then waits before the next try: each time longer, and at the end every hour.
+SAME_LIMIT_RETRIES = (timedelta(minutes=5), timedelta(minutes=15), timedelta(hours=1))
 LIMITS_BEFORE_ASKING = 3  # it goes on by itself after two; at the third it asks first
 # No tool may run longer. A call that says it's being made since before that isn't: whoever made it died.
 LONGEST_CALL = timedelta(minutes=15)
@@ -75,7 +76,7 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
     stretch = await core.stop_the_clock(db, turn, now)
     await core.end_steps(db, turn, error=core.CUT_OFF)
     same_wait = _limit_wait_goes_on(turn, stretch, now)
-    since = same_wait or now
+    since, again = same_wait or (now, 0)
     resets_at = as_utc(limit.resets_at) if limit.resets_at else None
     if resets_at is not None and resets_at > now + LONGEST_LIMIT:
         resets_at = None
@@ -84,7 +85,7 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
     if same_wait is None:
         turn.limits_used += 1
     turn.state, turn.resets_at = "waiting_limit", resets_at
-    soonest = now + (SAME_LIMIT_RETRY if same_wait else RESET_MARGIN)
+    soonest = now + (SAME_LIMIT_RETRIES[min(again, len(SAME_LIMIT_RETRIES)) - 1] if again else RESET_MARGIN)
     turn.resume_at = max(resets_at + RESET_MARGIN, soonest) if resets_at else now + UNKNOWN_RESET_RETRY
     asks = same_wait is None and turn.limits_used >= LIMITS_BEFORE_ASKING
     turn.waiting_reason, turn.waiting_since = "ask" if asks else "limit", since
@@ -92,14 +93,16 @@ async def limit_reached(db: AsyncSession, turn: LocalTurn, limit: TurnLimit, now
     return None
 
 
-def _limit_wait_goes_on(turn: LocalTurn, stretch: timedelta, now: datetime) -> datetime | None:
-    """Since when it has waited for its limit, if it only came back to hear that it's still reached. The wait
-    that seemed over goes on, then."""
-    waited = turn.waited or []
+def _limit_wait_goes_on(turn: LocalTurn, stretch: timedelta, now: datetime) -> tuple[datetime, int] | None:
+    """Since when it has waited for its limit, if it only came back to hear that it's still reached, and how
+    often it has by now. The wait that seemed over goes on, then: of its earlier end only that count is kept."""
+    waited = list(turn.waited or [])
     if not waited or waited[-1]["reason"] != "limit" or stretch >= REAL_WORK:
         return None
-    last, turn.waited = waited[-1], waited[:-1]
-    return now - stretch - timedelta(seconds=int(last["seconds"]))
+    last = waited.pop()
+    again = 1 + (int(waited.pop()["again"]) if waited and "again" in waited[-1] else 0)
+    turn.waited = [*waited, {**last, "seconds": 0, "again": again}]
+    return now - stretch - timedelta(seconds=int(last["seconds"])), again
 
 
 def _whole_hours(waited: timedelta) -> int:

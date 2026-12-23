@@ -400,11 +400,16 @@ async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UU
     who left the organization: their computer keeps its token, not the bot's accounts."""
     turn, run = await _desktops_turn(db, desktop_id, turn_id)
     await _take_up_again(db, turn)
-    if turn.state != "working" or run.stop_requested or run.status not in ("running", "waiting_desktop"):
+    if turn.state != "working" or _is_stopped(run):
         raise Conflict(NOT_WORKING)
     if not await requester_is_a_member(db, turn):
         raise Conflict(NOT_A_MEMBER)
     return turn, run
+
+
+def _is_stopped(run: Run) -> bool:
+    """Nobody waits for the run's turn any more, or won't in a moment."""
+    return run.stop_requested or run.status not in ("running", "waiting_desktop")
 
 
 async def requester_is_a_member(db: AsyncSession, turn: LocalTurn) -> bool:
@@ -440,7 +445,7 @@ async def add_events(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID
     await _take_up_again(db, turn)
     if turn.state != "working":
         raise Conflict(NOT_WORKING)
-    if run.stop_requested or run.status not in ("running", "waiting_desktop"):
+    if _is_stopped(run):
         await end(db, turn, state="cancelled")
         turn.last_event_at = utcnow()
         return Heard(stop=True)
@@ -717,7 +722,7 @@ async def finish(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, bo
         )
     agent = LOCAL_AGENTS.get(turn.agent, turn.agent)
     error = (body.error or f"{agent} stopped without saying why.") if body.status == "failed" else None
-    if body.status == "failed" and body.limit is not None:
+    if body.status == "failed" and body.limit is not None and not _is_stopped(run):
         turn.agent_session_id = body.session_id or turn.agent_session_id
         now = await run_service.bot_now(db, run.id)
         if now is not None and not now.backup_model_id:

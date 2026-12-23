@@ -349,6 +349,20 @@ async def test_a_run_that_waits_can_be_stopped(desk: Desk) -> None:
     assert outbox(desk) == []
 
 
+async def test_a_limit_reached_while_it_is_being_stopped_starts_no_wait(desk: Desk) -> None:
+    _, turn, run_id = await working(desk, SESSION)
+    async with desk.db() as db:  # Stop was pressed, and the run is about to end
+        await db.execute(update(Run).values(stop_requested=True))
+        await db.commit()
+
+    await out_of_plan(desk, turn["id"], datetime.now(UTC) + HOUR)
+    await desk.idle()
+
+    assert (await desk.turn(run_id)).state == "failed"
+    await cron(desk, later=2 * HOUR)
+    assert (await desk.take(running=[])).status_code == 204
+
+
 async def test_a_waiting_run_holds_no_job(desk: Desk) -> None:
     _, turn, run_id = await working(desk, SESSION)
     await out_of_plan(desk, turn["id"], datetime.now(UTC) + 5 * HOUR)

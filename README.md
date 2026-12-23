@@ -28,7 +28,7 @@ They do jobs in your apps, ask before anything risky, and show what was checked.
 You give a bot a job in a chat, the way you'd ask a colleague. It splits the work, uses your apps, and **stops to ask you before anything risky**, like sending an email. Under its answer is a **receipt**: what BotDesk looked up and confirmed, and what it couldn't.
 
 - **Shows its work.** After a bot sends an email, BotDesk looks in your Sent folder itself. With a second AI key, another company's model checks the answer against what was really read.
-- **Earns trust.** A new bot asks about everything. After enough yeses to the same small job it may ask to do it alone, and one change takes that back. Sending, spending and deleting for good always ask.
+- **Earns trust.** A new bot asks about everything. After enough yeses to the same small job it may ask to do it alone, and one change takes that back. Sending, spending and deleting for good can't be earned.
 - **On the AI you already pay for.** Your own Claude Code, Codex or OpenCode on your computer, or a key from Anthropic, OpenAI, Google, OpenRouter, Groq or your own server.
 - **Nothing gets lost.** When your plan runs out, your computer sleeps or a question waits for you, the work waits and carries on where it was.
 - **Finds you.** Put it on your phone's home screen, and it buzzes when a bot needs your yes.

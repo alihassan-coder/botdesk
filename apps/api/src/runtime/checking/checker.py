@@ -329,14 +329,16 @@ def _cut(text: str, limit: int, *, keep_end: bool = False) -> str:
 
 
 def _record(actions: Sequence[Action]) -> str:
+    """In the order they happened. What the bot did gets its room before what it read: many long pages (its
+    helpers' too) must not push an email it sent out of sight."""
     if not actions:
         return "The bot used no tools."
-    lines, room = [], RECORD_CHARS
-    for number, action in enumerate(actions, 1):
-        line = _action_text(number, action, brief=room <= 0)
-        room -= len(line)
-        lines.append(line)
-    return "\n\n".join(lines)
+    lines: dict[int, str] = {}
+    room = RECORD_CHARS
+    for number, action in sorted(enumerate(actions, 1), key=lambda numbered: numbered[1].risk == "read"):
+        lines[number] = _action_text(number, action, brief=room <= 0)
+        room -= len(lines[number])
+    return "\n\n".join(lines[number] for number in sorted(lines))
 
 
 def _action_text(number: int, action: Action, *, brief: bool) -> str:

@@ -3,7 +3,7 @@ import { Check, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { Helper, HelpersPart as HelpersPartData } from "@/data/types";
-import { helperNow, helpersAside, helpersSummary } from "@/lib/helper-words";
+import { helperNow, helpersAside, helpersSummary, pagesNotListed, siteOf } from "@/lib/helper-words";
 import { cn } from "@/lib/utils";
 
 /**
@@ -15,6 +15,7 @@ export function HelpersPart({ part }: { part: HelpersPartData }) {
   // Open while they work, unless someone folded it (or opened it again).
   const [chosen, setChosen] = useState<boolean>();
   const aside = helpersAside(part.helpers);
+  const notListed = pagesNotListed(part);
   const Outcome = part.helpers.every((h) => h.status === "failed") ? X : Check;
 
   return (
@@ -22,7 +23,7 @@ export function HelpersPart({ part }: { part: HelpersPartData }) {
       <TraceCollapsibleTrigger>
         <TraceLine status={isWorking ? "running" : undefined} className="text-[13px]">
           <TraceIcon>{isWorking ? <Spinner className="size-3.5 motion-reduce:animate-none" /> : <Outcome className="size-3.5" />}</TraceIcon>
-          <TraceTitle>{helpersSummary(part.helpers)}</TraceTitle>
+          <TraceTitle>{helpersSummary(part)}</TraceTitle>
           {/* The space is for screen readers, which run the two together without it. */}
           {aside && <>{" "}<span className="shrink-0 tabular-nums">· {aside}</span></>}
         </TraceLine>
@@ -31,6 +32,7 @@ export function HelpersPart({ part }: { part: HelpersPartData }) {
         <ul className="flex flex-col gap-2.5 py-0.5 text-[13px] leading-snug">
           {part.helpers.map((helper) => <HelperRow key={helper.n} helper={helper} />)}
         </ul>
+        {notListed && <p className="pt-1.5 text-xs">{notListed}</p>}
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
@@ -62,17 +64,10 @@ function PagesRead({ pages }: { pages: Helper["pages"] }) {
       {pages.map(({ title, url }) => (
         <li key={url} className="flex min-w-0 gap-1.5">
           <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="truncate underline decoration-border underline-offset-2 hover:text-foreground hover:decoration-current">{title}</a>
-          <span className="shrink-0">{siteOf(url)}</span>
+          {/* Without room for all of it, its start goes: never its end, and never the whole title. */}
+          <span className="flex max-w-3/5 shrink-0 justify-end overflow-hidden whitespace-nowrap">{siteOf(url)}</span>
         </li>
       ))}
     </ul>
   );
-}
-
-function siteOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
 }

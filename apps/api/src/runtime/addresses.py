@@ -29,6 +29,7 @@ _KEPT_AFTER_IT = 3  # enough for the ")**" or ")." that ends a sentence with a l
 _PARTS = re.compile(r"(https?)://([^/?#]*)(.*)", re.IGNORECASE | re.DOTALL)
 _PLAIN_HOST = re.compile(r"[a-z0-9.-]+(?::\d+)?", re.IGNORECASE)
 _DEFAULT_PORT = {"http": ":80", "https": ":443"}
+_LINK_WITHOUT_ADDRESS = re.compile(r"\[[^\[\]]*\]\($")  # "[Xero](", when its address was cut
 LEFT_OUT = "(an address none of the pages has)"
 _SMALL = 1_000_000  # a page, a limit, a position in a text; a longer number could be someone's data
 
@@ -71,6 +72,16 @@ def only_these_addresses(text: str, known: Iterable[str]) -> str:
         return address + match[0][len(address) :][:_KEPT_AFTER_IT]
 
     return _ADDRESS.sub(kept, text)
+
+
+def shortened(text: str, limit: int) -> str:
+    """`text` in at most `limit` characters, with a "…" where it was cut. An address that doesn't fit is left
+    out whole: half of one is a dead link, and would count as given."""
+    if len(text) <= limit:
+        return text
+    end = max(limit - 1, 0)
+    end = next((match.start() for match in _ADDRESS.finditer(text) if match.start() < end < match.end()), end)
+    return _LINK_WITHOUT_ADDRESS.sub("", text[:end]).rstrip() + "…"
 
 
 def addresses_a_person_wrote(text: str) -> list[str]:

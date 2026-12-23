@@ -29,6 +29,15 @@ describe("HelpersPart", () => {
     expect(row("Xero: price for two").getByText("xero.com")).toBeInTheDocument();
   });
 
+  it("in a saved reply, counts all the pages they read and shows whose site a look-alike really is", async () => {
+    const url = "https://xero.com.account-login-uk-pricing-plans.evil.example/";
+    const page = { title: "Xero pricing plans", url };
+    render(<HelpersPart part={{ ...part({ ...xero, pages: [page] }), pagesRead: 9 }} />);
+    await userEvent.click(screen.getByRole("button", { name: /Read 9 pages with 1 helper/ }));
+    expect(screen.getByText("and 8 more pages")).toBeInTheDocument();
+    expect(row("Xero pricing plans").getByText(/^….*\.evil\.example$/)).toBeInTheDocument();
+  });
+
   it("stays folded for someone who folded it while they work", async () => {
     const { rerender } = render(<HelpersPart part={part(xero, sage)} />);
     await userEvent.click(screen.getByRole("button"));

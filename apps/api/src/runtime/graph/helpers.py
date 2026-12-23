@@ -30,7 +30,7 @@ from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import RegisteredTool
 from src.plugins.web import WEB_HELPERS, WEB_READ, HelpersArgs
 from src.runtime import tool_pipeline, tool_search
-from src.runtime.chat_model import ModelPrice
+from src.runtime.chat_model import ModelPrice, passes_by_itself
 from src.runtime.compaction import compact
 from src.runtime.graph.context import _level_now, _openings, _toolset
 from src.runtime.graph.deps import RunDeps
@@ -62,16 +62,19 @@ from src.runtime.helpers import (
 from src.runtime.limits import wrap_up_seconds
 from src.runtime.prompt import now_text
 from src.runtime.reporter import RunReporter
-from src.runtime.tool_pipeline import Openings, ToolCallRequest
+from src.runtime.tool_pipeline import ExecuteDeps, Openings, ToolCallRequest, ToolOutcome
 from src.runtime.toolset import Toolset
 from src.services import tool_execution_service as executions
 
 logger = logging.getLogger(__name__)
 
+A_MOMENT = 2.0  # seconds before a model with a brief trouble is asked again; its SDK has already waited too
+
 NO_REPORT = "It stopped without a report."
 TOOK_TOO_LONG = "It ran out of time."
 WENT_WRONG = "Something went wrong while it was reading."
 STARTED_AGAIN = "BotDesk restarted while this was going on."
+NOT_IN_TIME = "Not finished: the time for reading was up."
 
 
 async def start_helpers(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
@@ -201,10 +204,11 @@ class _Helper:
         self.given = helper_addresses(job)
         self.opened = 0
         self.tainted = job["tainted"]
-        # The small one first; the bot's own when that one can't answer.
+        # The small one first; the bot's own (about ten times the price) when that one can't answer.
         self.models = [model for model in (smaller_model(job["model_id"]), job["model_id"]) if model]
         self.seconds = max(1.0, min(HELPER_SECONDS, _seconds_left(deps)))
         self.report_at = time.monotonic() + self.seconds * (1 - REPORT_SHARE)
+        self.out_of_time = False  # its reading was cut short, so what's left is its report
 
     async def work(self) -> Finding:
         await self._close_unfinished(STARTED_AGAIN)  # it's running again after a restart
@@ -254,7 +258,7 @@ class _Helper:
         ]
         went_quiet = False
         for step in range(1, HELPER_STEPS + 1):
-            last = went_quiet or step == HELPER_STEPS or time.monotonic() > self.report_at
+            last = went_quiet or self.out_of_time or step == HELPER_STEPS or time.monotonic() > self.report_at
             if last:
                 messages.append(HumanMessage(content=REPORT_NOW))
             tools = for_helpers(await _toolset(self.deps))
@@ -280,6 +284,7 @@ class _Helper:
         )
 
     async def _ask(self, messages: list[BaseMessage], tools: list[RegisteredTool], *, only_words: bool) -> AIMessage:
+        tried_again = False
         while True:
             model_id = self.models[0]
             price = await self.deps.price_for(model_id)
@@ -300,6 +305,11 @@ class _Helper:
             try:
                 return await ask_model(self.deps, call, model_id, price)
             except ModelCallFailed as failed:
+                if passes_by_itself(failed) and not tried_again:
+                    logger.info("Run %s: a helper's %s failed (%s); trying again", self.deps.run_id, model_id, failed)
+                    tried_again = True
+                    await asyncio.sleep(A_MOMENT)
+                    continue
                 if len(self.models) == 1:
                     raise
                 logger.info(
@@ -351,8 +361,10 @@ class _Helper:
             self.given.asked_by_the_bot(call["args"])
         run_deps = _execute_deps(deps, tools)
         outcomes = await asyncio.gather(
-            *(tool_pipeline.execute(run_deps, execution_id) for _, execution_id in ready), return_exceptions=True
+            *(self._in_time(run_deps, execution_id) for _, execution_id in ready), return_exceptions=True
         )
+        if self.out_of_time:
+            await self._close_unfinished(NOT_IN_TIME)
         for (i, _), outcome in zip(ready, outcomes, strict=True):  # all have ended before one's error ends the helper
             if isinstance(outcome, BaseException):
                 raise outcome
@@ -365,6 +377,15 @@ class _Helper:
             ToolMessage(content=answers[i], tool_call_id=call["id"] or "", name=call["name"])
             for i, call in enumerate(calls)
         ]
+
+    async def _in_time(self, run_deps: ExecuteDeps, execution_id: uuid.UUID) -> ToolOutcome:
+        """One lookup, for as long as there's time to read: a slow page mustn't cost the helper its report."""
+        try:
+            async with asyncio.timeout(self.report_at - time.monotonic()):
+                return await tool_pipeline.execute(run_deps, execution_id)
+        except TimeoutError:
+            self.out_of_time = True
+            return ToolOutcome(text=NOT_IN_TIME, tainted=False, failed=True)
 
 
 def _one_at_a_time(deps: RunDeps) -> RunDeps:

@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import httpx
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.exceptions import ContextOverflowError
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -453,7 +454,8 @@ def keys_in(error: BaseException) -> list[str]:
 
 # Its own trouble (500 to 504, Anthropic's 529 "overloaded"), a timeout (408) or a door it keeps shut for
 # this account (403: a country, an API that's switched off), whatever we send.
-_TROUBLE_STATUSES = frozenset({403, 408, 500, 502, 503, 504, 529})
+_PASSING_STATUSES = frozenset({408, 500, 502, 503, 504, 529})
+_TROUBLE_STATUSES = _PASSING_STATUSES | {403}
 # The same, said by an exception's type: SDKs name connection trouble and timeouts this way.
 _UNREACHABLE_NAMES = (
     "ConnectError",
@@ -498,6 +500,19 @@ def provider_unavailable(error: BaseException) -> bool:
         if any(name in type(cause).__name__ for name in _UNAVAILABLE_NAMES):
             return True
     return model_error_code(error) in _UNAVAILABLE_CODES
+
+
+def passes_by_itself(error: BaseException) -> bool:
+    """Whether the same model may well answer in a moment: too much at once, the provider's own trouble, or a
+    connection that dropped. Not a key, a model or a request it refuses. Follows `__cause__`/`__context__`."""
+    if (code := model_error_code(error)) is not None:
+        return code == "provider_rate_limited"
+    return any(
+        status_of(cause) in _PASSING_STATUSES
+        or isinstance(cause, httpx.TransportError)
+        or any(name in type(cause).__name__ for name in _UNAVAILABLE_NAMES)
+        for cause in causes(error)
+    )
 
 
 # How a provider says it refused a tool call the model made (its name or arguments didn't fit the

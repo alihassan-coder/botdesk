@@ -25,7 +25,7 @@ from src.core.config import Settings
 from src.core.errors import AppError
 from src.models import Bot
 from src.plugins.computer import home_path
-from src.services import file_service, storage_service
+from src.services import file_history, file_service, storage_service
 from src.services.computer_service import GONE_NOW, NOT_FOUND_NOW, Computers, Ready
 from src.services.credential_vault import CredentialVault
 from src.services.picture_service import PICTURE
@@ -293,7 +293,7 @@ class ComputerTools:
                 )
             except AppError as error:
                 raise not_done(error) from None
-            await db.commit()
+            await file_history.commit(db)
             shown = {PICTURE: str(file.id)} if show else {}
             entry = {"path": file.path, "type": file.content_type, "size": file.size_bytes}
             return {"saved": file.storage_key, **entry, **shown}

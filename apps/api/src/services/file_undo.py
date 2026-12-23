@@ -2,12 +2,12 @@
 
 The rules for files stay `file_service`'s; this keeps what was there first (`file_history`) and notes it in the
 call's result. An undo goes only by that note, and only while the file is still as the bot left it: what a
-person saved since is never overwritten, and what a bot did to it since is undone first. It keeps what it replaces
-too, so an undo itself loses nothing. A second try after a crash finds the file back, and says so.
+person saved since is never overwritten, and what a bot did to it since is undone first. Nor is anything it can't
+account for, or can't keep: it changes nothing then. A second try after a crash finds the file back, and says so.
 
-The caller opens the session, commits, and settles what was put `Aside` when it fails (`file_tools`)."""
+The caller opens the session, commits, and settles what was put `Aside` when it fails (`file_tools`). In storage
+outside BotDesk this commits once by itself, before it writes over a file (`_list_first`)."""
 
-import hashlib
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,9 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.errors import AppError, Conflict
 from src.models import Bot, File, FileVersion, Run, ToolExecution
+from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.plugins.files import LOST, NOTHING, THE_SAME, changed
 from src.services import file_history, file_service, storage_service
-from src.services.file_history import Aside
+from src.services.file_history import Aside, NotKept, sha256_of
 from src.services.storage_service import DATABASE, OrgStorage
 from src.services.undo_marks import SETTLED, UNDO_LATER_FIRST
 from src.storage import FileGone
@@ -30,12 +31,15 @@ from src.storage.database import take_turns
 
 NOTHING_CHANGED = "The file already held this, so there's nothing to put back."
 CHANGED = "This file was changed since, so it stays."
-DELETED = "This file was deleted since, so it stays that way."
 NEWER = "There's a new file with this name since, so that one stays."
 NOT_KEPT = "BotDesk doesn't have the version before this any more, so it can't come back."
 BACK = "The file is back the way it was."
 GONE_AGAIN = "The file is gone again."
 CANT_KEEP = "BotDesk couldn't keep a copy of this file, so it left it there. Try again later, or delete it in Files."
+CANT_KEEP_THIS = "BotDesk couldn't keep a copy of what's in this file now, so it changed nothing. Try again later."
+UNKNOWN = (
+    "There's something in this file that BotDesk didn't save there, so it stays. Open it in your storage to check."
+)
 
 CHANGES = ("files.save", "files.edit", "files.delete")  # the tools whose undo this is
 
@@ -53,6 +57,19 @@ class Saved:
         return {"sha256": self.file.sha256, "before": self.before, **shared}
 
 
+@dataclass(frozen=True)
+class Back:
+    """What an undo puts back, and what it saw when it decided to."""
+
+    version: FileVersion
+    over: str | None  # the SHA-256 of the file that was there; None: there was none
+    left: str | None  # and of what the bot left there
+
+
+class _Since(Conflict):
+    """Someone saved a file here after the undo decided. Nothing was touched."""
+
+
 async def save(
     db: AsyncSession,
     storage: OrgStorage,
@@ -67,11 +84,10 @@ async def save(
     aside: Aside,
     user_id: uuid.UUID | None = None,
     instead_of: str | None = None,
-    file_id: uuid.UUID | None = None,
-    undoing: bool = False,
+    back: Back | None = None,
 ) -> Saved:
-    """`file_service.save`, with what was there kept. `file_id`: the id a new file gets, if it's free."""
-    if not (settings.undo_files or undoing):
+    """`file_service.save`, with what was there kept. `back`: it's an undo that saves."""
+    if not (settings.undo_files or back):
         file = await file_service.save(
             db,
             storage,
@@ -88,14 +104,21 @@ async def save(
         return Saved(file, None)
     if storage.name == DATABASE:
         await take_turns(db)  # before any row is locked, as in `file_service.save`
-    there = await file_service.find_by_path(
-        db, org_id, bot.id if bot else None, file_service.clean_path(path), to_write=True
-    )
-    same = there is not None and there.sha256 == hashlib.sha256(data).hexdigest()
+    path, sha256 = file_service.clean_path(path), sha256_of(data)
+    there = await file_service.find_by_path(db, org_id, bot.id if bot else None, path, to_write=True)
+    if back and (there.sha256 if there else None) != back.over:
+        raise _Since(NEWER if back.over is None else CHANGED)
+    if instead_of is not None and (there is None or there.sha256 != instead_of):
+        raise Conflict(file_service.CHANGED_MEANWHILE)  # before anything is kept
+    same = there is not None and there.sha256 == sha256
     version = None
     if there is not None and not same:
-        version = await file_history.keep(db, storage, there, settings, aside, spare=undoing)
-    new_id = file_id or aside.file_id
+        version = await _keep(db, storage, there, settings, aside, writes=sha256, undoing=back is not None)
+    if back and there is None:
+        await _refuse_what_isnt_listed(db, storage, org_id, bot, path, back)
+    if back:
+        back.version.spare = True  # nobody needs it any more, so it makes room before what the next undo needs
+    new_id = back.version.file_id if back else aside.file_id
     taken = await db.get(File, new_id) is not None
     with _writing(aside):
         file = await file_service.save(
@@ -112,22 +135,71 @@ async def save(
             instead_of=instead_of,
             file_id=None if taken else new_id,
         )
+    if version is not None and not back:
+        await file_history.drop_too_many(db, storage, version, settings)
     if there is None:
         return Saved(file, NOTHING)
     return Saved(file, await _noted_before(db, file, aside) if same else await _still_kept(db, version))
+
+
+async def _keep(
+    db: AsyncSession,
+    storage: OrgStorage | None,
+    there: File,
+    settings: Settings,
+    aside: Aside,
+    *,
+    writes: str | None,
+    undoing: bool,
+) -> FileVersion | None:
+    """What this file holds, put aside. When it can't be, a bot goes on all the same (None), and an undo stops
+    unless there's nothing to lose."""
+    kept = await file_history.keep(db, storage, there, settings, aside, writes=writes)
+    if isinstance(kept, NotKept):
+        if undoing and kept is not NotKept.GONE:
+            raise Conflict(UNKNOWN if kept is NotKept.UNKNOWN else CANT_KEEP if writes is None else CANT_KEEP_THIS)
+        return None
+    if kept.storage != DATABASE:
+        await _list_first(db, there, kept)
+    if not undoing:
+        kept.spare = False
+    return kept
+
+
+async def _list_first(db: AsyncSession, there: File, version: FileVersion) -> None:
+    """Commit the version before the file is written over: when the server goes down right after that, the last copy
+    of what a person wrote is one the list knows of. That lets go of the file for a moment, so look again."""
+    was = there.sha256
+    await db.commit()
+    now = await file_service.find_by_path(db, there.org_id, there.bot_id, there.path, to_write=True)
+    kept = select(FileVersion.id).where(FileVersion.id == version.id).with_for_update()  # nobody drops it meanwhile
+    if now is None or now.sha256 != was or await db.scalar(kept) is None:
+        raise Conflict(file_service.CHANGED_MEANWHILE)
+
+
+async def _refuse_what_isnt_listed(
+    db: AsyncSession, storage: OrgStorage, org_id: uuid.UUID, bot: Bot | None, path: str, back: Back
+) -> None:
+    """No file is listed here. In storage outside BotDesk there can be one all the same: put there by hand, or by an
+    upload whose answer got lost. (Built in, the bytes and the list are saved together.)"""
+    if storage.name == DATABASE:
+        return
+    data = await file_history.read(storage, await file_service.free_key(db, org_id, storage, bot, path))
+    if data is not None and sha256_of(data) not in (back.version.sha256, back.left):
+        raise Conflict(UNKNOWN)
 
 
 @contextmanager
 def _writing(aside: Aside) -> Iterator[None]:
     """Around a write to the file's own key. Refused before it: nothing was touched. After any other end nobody
     can tell, so the copy put aside may be the last one."""
-    was, aside.only = aside.only, True
+    aside.only = True
     try:
         yield
     except file_service.NotStored:
         raise
     except AppError:
-        aside.only = was
+        aside.only = False
         raise
 
 
@@ -165,11 +237,11 @@ async def delete(
     there = await file_service.find_by_path(db, file.org_id, file.bot_id, file.path, to_write=True)
     if there is None:
         return LOST  # someone deleted it at the same moment
-    version = await file_history.keep(db, storage, there, settings, aside, spare=undoing)
-    if undoing and version is None:
-        raise Conflict(CANT_KEEP)
+    version = await _keep(db, storage, there, settings, aside, writes=None, undoing=undoing)
     with _writing(aside):
-        await file_service.delete(db, storage, there, settings, with_history=False)
+        await file_service.delete(db, storage, there, settings)
+    if version is not None and not undoing:
+        await file_history.drop_too_many(db, storage, version, settings)
     return await _still_kept(db, version)
 
 
@@ -206,9 +278,11 @@ async def undo(
     if storage.name == DATABASE:
         await take_turns(db)
     there = await file_service.find_by_path(db, bot.org_id, owner.id if owner else None, path, to_write=True)
-    if await _changed_again(db, bot, result, run_id, tool_call_id):
-        raise Conflict(UNDO_LATER_FIRST)
     now = there.sha256 if there else None
+    if await _changed_again(db, bot, result, run_id, tool_call_id) or (
+        now != left and await _being_changed(db, bot, path, shared=shared)
+    ):
+        raise Conflict(UNDO_LATER_FIRST)
     if before == NOTHING:
         if there is None:
             return True, GONE_AGAIN
@@ -219,8 +293,8 @@ async def undo(
     version = await _version(db, before, bot.org_id, owner, path)
     if version is not None and now == version.sha256:
         return True, BACK  # an earlier try got this far
-    if now != left:
-        return False, DELETED if now is None else NEWER if left is None else CHANGED
+    if now is not None and now != left:  # none there: what the bot left was deleted since, and nothing is in the way
+        return False, NEWER if left is None else CHANGED
     if version is None:
         return False, NOT_KEPT
     try:
@@ -229,23 +303,25 @@ async def undo(
         return False, NOT_KEPT
     if data is None:
         return False, file_service.ELSEWHERE
-    if not file_history.is_these(data, version.sha256):
+    if sha256_of(data) != version.sha256:
         return False, NOT_KEPT
-    await save(
-        db,
-        storage,
-        org_id=bot.org_id,
-        bot=owner,
-        path=path,
-        data=data,
-        content_type=version.content_type,
-        settings=settings,
-        run_id=version.run_id,
-        aside=aside,
-        user_id=version.user_id,
-        file_id=version.file_id,
-        undoing=True,
-    )
+    try:
+        await save(
+            db,
+            storage,
+            org_id=bot.org_id,
+            bot=owner,
+            path=path,
+            data=data,
+            content_type=version.content_type,
+            settings=settings,
+            run_id=version.run_id,
+            aside=aside,
+            user_id=version.user_id,
+            back=Back(version, over=now, left=left),
+        )
+    except _Since as since:
+        return False, since.message
     return True, BACK
 
 
@@ -277,6 +353,25 @@ async def _changed_again(
     if kind != "shared":
         later = later.where(Run.bot_id == bot.id)
     return any(changed(other or {}) == place for other in await db.scalars(later))
+
+
+async def _being_changed(db: AsyncSession, bot: Bot, path: str, *, shared: bool) -> bool:
+    """Whether a run is changing this file right now. What it saves is there a moment before its record says so, or
+    for longer while the server is down: that's no reason to give up on the undo for good."""
+    calls = (
+        select(ToolExecution.args)
+        .join(Run, Run.id == ToolExecution.run_id)
+        .where(
+            ToolExecution.org_id == bot.org_id,
+            ToolExecution.tool_name.in_(CHANGES),
+            ToolExecution.status == "started",
+            Run.status.in_((*ACTIVE_STATUSES, *PAUSED_STATUSES)),
+        )
+    )
+    if not shared:
+        calls = calls.where(Run.bot_id == bot.id)
+    here = (path, shared)
+    return any((str(args.get("path")).strip(), bool(args.get("shared"))) == here for args in await db.scalars(calls))
 
 
 async def _version(db: AsyncSession, noted: str, org_id: uuid.UUID, owner: Bot | None, path: str) -> FileVersion | None:

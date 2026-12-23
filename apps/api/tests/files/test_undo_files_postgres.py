@@ -2,6 +2,7 @@
 once lose nothing, wait for each other in one order, and leave no bytes nobody lists."""
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -14,12 +15,14 @@ from sqlalchemy import func, select, update
 
 from src.core.config import Settings
 from src.core.database import utcnow
-from src.models import File, FileBlob, FileVersion
+from src.models import Bot, File, FileBlob, FileVersion
 from src.services import file_history, file_service, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.file_tools import FileTools, ToolFailed
 from src.services.storage_service import DATABASE, OrgStorage
 from tests.conftest import Postgres, pg_settings
+from tests.files.test_undo_files import _in
+from tests.files.test_undo_interrupted import Bucket
 from tests.runs.test_runs_postgres import _send
 from tests.tools.test_approvals_postgres import _chat
 
@@ -55,6 +58,20 @@ class Shelf:
                 return
             built_in = storage_service.database_storage(db, self.ctx.org_id, self.settings)
             await file_service.delete(db, OrgStorage(built_in, DATABASE), file, self.settings)
+            await db.commit()
+
+    async def save_as_a_person(self, storage: OrgStorage, text: str, path: str = "plan.md") -> None:
+        async with self.pg.runs.sessionmaker() as db:
+            await file_service.save(
+                db,
+                storage,
+                org_id=self.ctx.org_id,
+                bot=await db.get(Bot, self.ctx.bot_id),
+                path=path,
+                data=text.encode(),
+                content_type="text/markdown",
+                settings=self.settings,
+            )
             await db.commit()
 
     async def counts(self) -> tuple[int, int, int]:
@@ -97,6 +114,26 @@ async def test_kept_undone_and_gone_after_thirty_days(shelf: Shelf, monkeypatch:
         await db.commit()
     assert await shelf.tools.drop_old_versions(utcnow()) == 4
     assert await shelf.counts() == (1, 0, 1)
+
+
+async def test_an_upload_at_the_moment_an_undo_writes(shelf: Shelf, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a bucket no transaction holds the bytes. Whoever is told "saved" finds their own words there."""
+    bucket = Bucket()
+    storage = OrgStorage(bucket.storage(), "s3:r2.example.com/files/team")
+    monkeypatch.setattr(storage_service, "open_storage", _in(storage.files, storage.name))
+    await shelf.save_as_a_person(storage, "Ali's plan")
+    deleted = await shelf.delete()
+    uploads: list[asyncio.Task[None]] = []
+
+    async def sara_uploads() -> None:
+        uploads.append(asyncio.create_task(shelf.save_as_a_person(storage, "Sara's plan")))
+        await asyncio.wait(uploads, timeout=5)  # either she's done, or she waits for the undo
+
+    bucket.meanwhile = ("PUT", "/plan.md", sara_uploads)
+    with contextlib.suppress(ToolFailed):
+        await shelf.undo(deleted)
+    (refused,) = await asyncio.gather(*uploads, return_exceptions=True)
+    assert await shelf.read() == ("Ali's plan" if refused else "Sara's plan")
 
 
 async def test_everybody_at_the_same_file_at_once(shelf: Shelf) -> None:

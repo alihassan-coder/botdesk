@@ -8,8 +8,10 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from src.core.errors import Conflict
 from src.models import Run, ToolExecution
 from src.models.run import FINISHED_STATUSES
+from src.services import run_retry_service
 from tests.checking.test_check_step import Office
 from tests.undo.conftest import Desk, states
 
@@ -137,3 +139,18 @@ async def test_what_a_teammate_did_counts_too(desk: Desk) -> None:
     (book,) = await desk.did("a book", account=await desk.connect(), parent_run_id=asked)
     assert states(await desk.undone(book)) == ["undone"]
     assert await _retry(desk, asked) == (409, CANT_GO_ON, "send_instead")
+
+
+async def test_an_undo_whose_answer_got_lost_counts_too(desk: Desk) -> None:
+    """The app may have done it: the run would go on as if nothing had happened."""
+    (book,) = await desk.did("a book", account=await desk.connect(), error_code="limit", steps_used=3)
+    desk.shelf.says["a book"] = 503
+    assert states(await desk.undone(book)) == ["failed"]
+    runs = desk.team.app.state.runs
+    async with desk.team.db() as db:
+        run = await db.get(Run, (await desk.call(book)).run_id)
+        assert run is not None
+        with pytest.raises(Conflict, match="it may be undone all the same"):
+            await run_retry_service.carry_on(
+                db, run, user_id=desk.team.ali, saved_step=True, registry=runs.registry, settings=runs.settings
+            )

@@ -24,7 +24,12 @@ export interface DesktopRelease {
   /** The release's page on GitHub, with its notes. */
   notesUrl: string;
   files: DesktopFile[];
+  /** Where the `botdesk` command's archive is (ADR 0052). Releases from before it have none. */
+  commandUrl?: string;
 }
+
+/** The `botdesk` command's archive, by its name in a release and in its stable link, /downloads/botdesk-command.tgz. */
+export const COMMAND_ARCHIVE = "botdesk-command.tgz";
 
 /** Desktop releases carry this tag; the plugin SDK's releases in the same repository don't. */
 const TAG_PREFIX = "desktop-v";
@@ -68,7 +73,11 @@ export function readDesktopRelease(releases: unknown): DesktopRelease | null {
   for (const release of newestFirst) {
     const files = installersIn(release.assets);
     if (files.length === 0) continue;
-    return { version: release.tag_name.slice(TAG_PREFIX.length), publishedAt: release.published_at, notesUrl: release.html_url, files };
+    const command = release.assets.find((each) => each?.name === COMMAND_ARCHIVE);
+    return {
+      version: release.tag_name.slice(TAG_PREFIX.length), publishedAt: release.published_at, notesUrl: release.html_url, files,
+      ...(command ? { commandUrl: command.browser_download_url } : {}),
+    };
   }
   return null;
 }

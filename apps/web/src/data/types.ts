@@ -1411,13 +1411,15 @@ export interface LocalAgent {
 
 export type DesktopPlatform = "win32" | "darwin" | "linux";
 
-/** A member's computer linked in the desktop app to run their local agents. Theirs only, in every org. */
+/** A member's computer linked to run their local agents, with the desktop app or the `botdesk` command. Theirs only, in every org. */
 export interface Desktop {
   id: ID;
   /** "Ali's PC": the computer's name, which people can change. */
   name: string;
   platform: DesktopPlatform;
   appVersion: string;
+  /** Linked with the `botdesk` command, on a computer that's always on (ADR 0052): bots work there first. */
+  alwaysOn: boolean;
   /** The app called in during the last 90 seconds. */
   online: boolean;
   /** Missing until the app first calls in. */

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { actions, useAuthStatus, useLocalAgentsBridge, type LocalAgentsBridge } from "@/data/store";
 import { SettingsSection } from "@/features/settings/settings-shell";
+import { AlwaysOnCard } from "./always-on-card";
 import { AppUnreachable } from "./app-unreachable";
 import { AppVersionCard } from "./app-version-card";
 import { LinkedDesktops } from "./linked-desktops";
@@ -17,6 +18,7 @@ import { ThisComputerCard } from "./this-computer-card";
  * Settings → Local agents (ADR 0033): the coding tools on your own computers (Claude Code, Codex…)
  * working for your bots. In a browser it explains them and lists your linked computers; in the
  * desktop app it's about this computer first: link it, its folder, its tools, then the app's version.
+ * Both add a computer that's always on (ADR 0052).
  */
 export function LocalAgentsSettings() {
   const bridge = useLocalAgentsBridge();
@@ -37,6 +39,7 @@ export function LocalAgentsSettings() {
       </SettingsSection>
       <SettingsSection title="Your other computers">
         <LinkedDesktops except={bridge.state?.desktopId} empty="No other computers. Open the desktop app on another one to link it." />
+        <AlwaysOnCard />
       </SettingsSection>
       <SettingsSection title="Desktop app">
         <AppVersionCard appVersion={bridge.appVersion} />
@@ -95,6 +98,7 @@ function InABrowser() {
       </SettingsSection>
       <SettingsSection title="Your computers">
         <LinkedDesktops empty="No computer is linked yet. Open the desktop app and choose Use this computer." />
+        <AlwaysOnCard />
       </SettingsSection>
       <Ownership />
     </div>

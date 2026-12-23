@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DESKTOP_RELEASE, GITHUB_RELEASES } from "@/test/desktop-release";
-import { downloadPath, fetchDesktopRelease, fileFor, fileForSlug, formatReleaseDate, readDesktopRelease, recommendedDownload } from "./desktop-release";
+import { COMMAND_ARCHIVE, downloadPath, fetchDesktopRelease, fileFor, fileForSlug, formatReleaseDate, readDesktopRelease, recommendedDownload } from "./desktop-release";
 
 describe("readDesktopRelease", () => {
   it("takes the newest published desktop release, with one installer per system and build", () => {
@@ -22,6 +22,13 @@ describe("readDesktopRelease", () => {
     expect(readDesktopRelease({ message: "API rate limit exceeded" })).toBeNull();
     expect(readDesktopRelease(null)).toBeNull();
     expect(readDesktopRelease([{ tag_name: "desktop-v1.0.0" }])).toBeNull();
+  });
+
+  it("knows where the botdesk command's archive is, in a release that has it", () => {
+    const [, , release] = GITHUB_RELEASES;
+    const url = "https://github.com/alihassan-coder/botdesk/releases/download/desktop-v0.4.0/botdesk-command.tgz";
+    const withCommand = { ...release, assets: [...release.assets, { name: COMMAND_ARCHIVE, size: 74_000, browser_download_url: url }] };
+    expect(readDesktopRelease([withCommand])).toEqual({ ...DESKTOP_RELEASE, commandUrl: url });
   });
 
   it("gives nothing for a desktop release with no installers in it yet", () => {

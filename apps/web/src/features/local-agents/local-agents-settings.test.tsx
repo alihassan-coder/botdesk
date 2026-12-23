@@ -13,14 +13,19 @@ describe("Settings → Local agents in a browser", () => {
 
     expect(screen.getByText(/use the Claude Code, Codex or OpenCode you already pay for/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Get the desktop app" })).toHaveAttribute("href", "/downloads");
-    const computers = screen.getByRole("list", { name: "Your computers" });
-    expect(within(computers).getByText("Ali's PC")).toBeInTheDocument();
-    expect(within(computers).getByText("Online")).toBeInTheDocument();
-    expect(within(computers).getByText(/Claude Code, Codex/)).toBeInTheDocument();
+    const [pc, mini] = within(screen.getByRole("list", { name: "Your computers" })).getAllByRole("listitem");
+    expect(within(pc).getByText("Ali's PC")).toBeInTheDocument();
+    expect(within(pc).getByText("Online")).toBeInTheDocument();
+    expect(within(pc).getByText(/Claude Code, Codex/)).toBeInTheDocument();
+    expect(within(pc).queryByText("Always on")).not.toBeInTheDocument();
+    expect(within(mini).getByText("Mini PC")).toBeInTheDocument();
+    expect(within(mini).getByText("Always on")).toBeInTheDocument();
 
-    await user.click(within(computers).getByRole("button", { name: "Unlink" }));
-    expect(screen.getByRole("alertdialog", { name: "Unlink Ali's PC?" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Unlink" }));
+    for (const [row, name] of [[pc, "Ali's PC"], [mini, "Mini PC"]] as const) {
+      await user.click(within(row).getByRole("button", { name: "Unlink" }));
+      expect(screen.getByRole("alertdialog", { name: `Unlink ${name}?` })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Unlink" }));
+    }
     expect(await screen.findByText(/No computer is linked yet/)).toBeInTheDocument();
   }, 15_000);
 
@@ -83,8 +88,9 @@ describe("Settings → Local agents in the desktop app", () => {
     app.install({ state: { ...linkedHere, connection: "connecting" } });
     renderUI(<LocalAgentsSettings />);
     expect(await screen.findByText("Connecting…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unlink" })).toBeInTheDocument();
-    expect(screen.getByText(/No other computers/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename Ali's PC" })).toBeInTheDocument();
+    const others = within(screen.getByRole("list", { name: "Your computers" })).getAllByRole("listitem");
+    expect(others.map((row) => within(row).getByRole("button", { name: /^Rename/ }).getAttribute("aria-label"))).toEqual(["Rename Mini PC"]);
 
     app.emit({ ...linkedHere, activeTurns: [{ id: "lt1", botName: "Scout", agent: "claude-code", startedAt: "2026-12-18T10:00:00Z" }] });
     expect(await screen.findByText("Connected: your bots can work here")).toBeInTheDocument();

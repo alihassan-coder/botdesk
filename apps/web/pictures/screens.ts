@@ -126,5 +126,13 @@ export const SCREENS: Screen[] = [
       await page.reload({ waitUntil: "networkidle" });
     },
   },
+  {
+    name: "add-always-on",
+    path: "/settings/local-agents",
+    first: async (page) => {
+      await page.getByRole("button", { name: "Add a computer that's always on" }).click();
+      await page.getByRole("dialog").getByText("npx -y").waitFor();
+    },
+  },
   ...settings.map((name) => ({ name: `settings-${name}`, path: `/settings/${name}`, whole: true as const })),
 ];

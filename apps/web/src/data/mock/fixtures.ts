@@ -199,7 +199,7 @@ export const approvals: Approval[] = [
   {
     id: "a_4", botId: "b_expense", threadId: "t_expense", riskClass: "spend", status: "approved",
     title: "Reimburse $742 to Omar", summary: "Conference travel, receipts attached.",
-    reason: "level=Autonomous within limits · risk=spend · tainted=no → ask", tainted: false,
+    reason: "level=Ask before acting · risk=spend · tainted=no → ask", tainted: false,
     args: { amount: 742, to: "Omar Farooq" }, finalArgs: { amount: 742, to: "Omar Farooq" },
     preview: [{ label: "Amount", value: "$742.00" }, { label: "To", value: "Omar Farooq" }],
     requestedAt: ago(60 * 26), decidedBy: "u_me", decidedAt: ago(60 * 25),

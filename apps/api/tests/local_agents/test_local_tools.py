@@ -2,7 +2,6 @@
 same policy, approvals and record as any bot's. A call runs at most once however often the app asks, never
 after the turn ended, and never for another computer's turn."""
 
-import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -237,19 +236,7 @@ async def test_a_risky_call_waits_for_a_person_then_runs_once(desk: Desk) -> Non
     assert [part["type"] for part in reply["parts"]] == ["approval", "tool-call", "text", "receipt"]
 
 
-async def test_a_waiting_call_wakes_when_someone_decides(desk: Desk) -> None:
-    _, turn, _ = await working(desk)
-    waiting = asyncio.create_task(call(desk, turn, "demo__send_email", EMAIL, wait=20))
-    for _ in range(200):
-        if (await desk.client.get(f"{desk.org}/approvals")).json():
-            break
-        await asyncio.sleep(0.05)
-
-    await decide(desk, (await the_approval(desk))["id"])
-    answer = await asyncio.wait_for(waiting, 10)
-
-    assert answer["status"] == "done"
-    assert len(outbox(desk)) == 1
+# A call that waits and is woken by the decision: test_local_tools_postgres.py, where each has its own connection.
 
 
 async def test_a_denied_call_tells_the_agent_a_person_said_no(desk: Desk) -> None:

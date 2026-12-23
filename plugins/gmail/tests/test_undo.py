@@ -133,6 +133,32 @@ async def test_a_label_the_thread_had_before_stays() -> None:
     assert mailbox.messages == {"m1": {"INBOX", "STARRED"}} and mailbox.changes == changes
 
 
+def places(tool: str, result: ToolResult) -> list[tuple[str, ...]]:
+    (spec,) = [spec for spec in gmail_plugin().tools if spec.name == tool]
+    assert spec.changed is not None
+    return list(spec.changed(result))
+
+
+async def test_each_tool_says_which_place_it_changed() -> None:
+    """What BotDesk goes by to undo the last change of a thread first: Trash takes all of it, a label only itself."""
+    mailbox = Mailbox(m1={"INBOX", "Label_7"}, m2={"INBOX"})
+    added = await do(mailbox, "add_labels", labels("Label_7", "STARRED"))
+    assert places("add_labels", added) == [("18f0a0", "Label_7"), ("18f0a0", "STARRED")]
+    removed = await do(mailbox, "remove_labels", labels("Label_7", "UNREAD"))
+    assert places("remove_labels", removed) == [("18f0a0", "Label_7")]  # it had no UNREAD
+    assert places("archive", await do(mailbox, "archive", THREAD)) == [("18f0a0", "INBOX")]
+    assert places("trash", await do(mailbox, "trash", THREAD)) == [("18f0a0",)]
+    assert places("create_draft", await do(mailbox, "create_draft", MAIL)) == [("d1", "d1")]
+
+
+async def test_a_call_that_changed_nothing_names_no_place() -> None:
+    mailbox = Mailbox(m1={"STARRED", "TRASH"})
+    for tool, args in (("add_labels", labels("STARRED")), ("archive", THREAD), ("trash", THREAD)):
+        assert places(tool, await do(mailbox, tool, args)) == []
+        assert places(tool, {"threadId": "18f0a0"}) == []  # from before changes were noted
+    assert places("create_draft", {"draftId": "r-1"}) == []
+
+
 async def test_a_call_from_before_changes_were_noted_is_left_alone() -> None:
     mailbox = Mailbox(m1={"STARRED"})
     for tool, args in (("add_labels", labels("STARRED")), ("archive", THREAD), ("trash", THREAD)):

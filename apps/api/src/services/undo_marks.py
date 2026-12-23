@@ -7,6 +7,7 @@ still undo, and what somebody undid. Pure: from what is recorded about each tool
 Both can be there: a line for a dozen actions can be undone in part. `count` 0 with a `detail`: nothing was
 undone, because it changed since."""
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,9 +18,14 @@ from botdesk_plugin_sdk import show_hidden
 from src.core.database import as_utc
 from src.plugins.registry import RegisteredTool
 
+logger = logging.getLogger(__name__)
+
 TOGETHER = 100  # one click undoes at most this many
 SOMEONE = "Someone"  # their account is gone
 SETTLED = ("undone", "kept")  # for good; "failed" may be tried again
+UNDO_LATER_FIRST = "The bot changed this again after that. Undo that first."
+
+Place = tuple[str, ...]  # something in an app, from the whole to the part (`ToolSpec.changed`)
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,22 @@ def mark(row: Any, tool: RegisteredTool | None, *, worked: bool, by_name: str | 
 
 def has_undo(tool: RegisteredTool | None) -> bool:
     return tool is not None and tool.spec.undo is not None
+
+
+def places(tool: RegisteredTool | None, result: Mapping[str, Any] | None) -> Sequence[Place]:
+    """What this call changed, as its tool names it. None for a tool that doesn't say."""
+    if tool is None or tool.spec.changed is None:
+        return ()
+    try:
+        return tool.spec.changed(dict(result or {}))
+    except Exception:  # a result of an older version of the plugin
+        logger.warning("%s couldn't say what it changed", tool.name, exc_info=True)
+        return ()
+
+
+def touch(these: Sequence[Place], those: Sequence[Place]) -> bool:
+    """Whether one of these places is one of those, or around or inside it."""
+    return any(all(mine == other for mine, other in zip(a, b, strict=False)) for a in these for b in those)
 
 
 def shown(marks: Sequence[Mark]) -> dict[str, Any]:

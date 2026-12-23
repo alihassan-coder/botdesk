@@ -27,13 +27,16 @@ from src.storage.database import HISTORY, MB, bytes_over, take_turns
 logger = logging.getLogger(__name__)
 
 KEPT_FOR = timedelta(days=30)
-KEPT_PER_FILE = 10
+KEPT_PER_FILE = 30  # a run that changes one file a dozen times can still be undone whole
 DROPPED_TOGETHER = 500
 
 
-async def keep(db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings) -> FileVersion | None:
+async def keep(
+    db: AsyncSession, storage: OrgStorage | None, file: File, settings: Settings, *, spare: bool = False
+) -> FileVersion | None:
     """Put the file's bytes aside, just before a bot replaces or deletes it (its row is locked). None when they
-    can't be. In the caller's transaction; when that fails after this, `forget` what was copied."""
+    can't be. In the caller's transaction; when that fails after this, `forget` what was copied. `spare`: an undo
+    replaces it. That pushes no other version out: the next one to go is what the next undo needs."""
     version = FileVersion(
         id=uuid.uuid4(),
         org_id=file.org_id,
@@ -46,6 +49,7 @@ async def keep(db: AsyncSession, storage: OrgStorage | None, file: File, setting
         sha256=file.sha256,
         run_id=file.run_id,
         user_id=file.user_id,
+        spare=spare,
     )
     version.storage_key = f"{HISTORY}{version.id}/{file.path.rsplit('/', 1)[-1]}"
     try:
@@ -56,13 +60,14 @@ async def keep(db: AsyncSession, storage: OrgStorage | None, file: File, setting
         return None
     db.add(version)
     await db.flush()
-    older = await db.scalars(
-        select(FileVersion)
-        .where(*_of_path(file.org_id, file.bot_id, file.path))
-        .order_by(FileVersion.created_at.desc(), FileVersion.id.desc())
-        .offset(KEPT_PER_FILE)
-    )
-    await drop(db, storage, list(older), settings)
+    if not spare:
+        too_many = await db.scalars(
+            select(FileVersion)
+            .where(*_of_path(file.org_id, file.bot_id, file.path))
+            .order_by(FileVersion.spare, FileVersion.created_at.desc(), FileVersion.id.desc())
+            .offset(KEPT_PER_FILE)
+        )
+        await drop(db, storage, list(too_many), settings)
     return version
 
 
@@ -122,7 +127,8 @@ async def of_bot(db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID) -> list
 
 
 async def make_room(db: AsyncSession, storage: OrgStorage, org_id: uuid.UUID, settings: Settings) -> None:
-    """After a file was saved: the oldest versions go until everything fits again, first this organization's.
+    """After a file was saved: old versions go until everything fits again, the spare ones and then the oldest,
+    first this organization's.
     A server that is full altogether then takes anyone's oldest. (Built in: the caller has its turn.)"""
     if storage.name == LOCAL:
         limit = settings.local_files_quota_mb * MB
@@ -146,7 +152,7 @@ async def _free(
             await db.scalars(
                 select(FileVersion)
                 .where(FileVersion.storage == storage.name, *where)
-                .order_by(FileVersion.created_at, FileVersion.id)
+                .order_by(FileVersion.spare.desc(), FileVersion.created_at, FileVersion.id)
                 .limit(KEPT_PER_FILE)
             )
         )

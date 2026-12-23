@@ -158,14 +158,22 @@ class FileTools:
             storage = None if file.storage == DATABASE else await self._storage(db, ctx.org_id)
             before = await _call(file_undo.delete(db, storage, file, self._settings))
             await db.commit()
-        return {"deleted": file.path, "before": before}
+        return {"deleted": file.path, "before": before, **({"shared": True} if shared else {})}
 
     async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
         async with self._sessionmaker() as db:
             bot = await self._bot(db, ctx)
             storage = await self._storage(db, ctx.org_id)
             work = file_undo.undo(
-                db, storage, bot=bot, shared=shared, path=path, result=result, settings=self._settings
+                db,
+                storage,
+                bot=bot,
+                shared=shared,
+                path=path,
+                result=result,
+                settings=self._settings,
+                run_id=ctx.run_id,
+                tool_call_id=ctx.tool_call_id,
             )
             try:
                 undone, detail = await _call(work)

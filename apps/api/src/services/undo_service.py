@@ -6,7 +6,8 @@ else starts one: no bot, no page, no event that comes twice.
 
 One call moves `undo_state`: empty → started → undone | kept | failed. The move to `started` is a conditional
 update, so of two people who click only one does it. A crash leaves it `started`; after `CLAIMED_FOR` anyone who
-may can press again, and a tool's `undo` is safe to repeat. What the chat is told comes in a transaction of its
+may can press again, and a tool's `undo` is safe to repeat. Of a run's calls that changed the same thing, the last
+goes first (`not_yet`): in another order the way back would be lost. What the chat is told comes in a transaction of its
 own (`tell`) that finishes whatever an earlier try left unsaid.
 
 Callers own the transactions: `controllers.undo_controller` commits between these steps, so no connection is
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, and_, or_, select, update
+from sqlalchemy import CursorResult, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
@@ -32,7 +33,7 @@ from src.runtime.checking.record import action_of
 from src.services import approval_service, trust_service, undo_marks
 from src.services.run_event_service import add_event, lock_chat
 from src.services.thread_service import message_out, text_part
-from src.services.undo_marks import SOMEONE, Mark, plain_line
+from src.services.undo_marks import SETTLED, SOMEONE, UNDO_LATER_FIRST, Mark, plain_line
 
 CLAIMED_FOR = timedelta(seconds=60)  # longer than one undo may take (`runtime.undoing.SECONDS`)
 LINE_CHARS = 300
@@ -43,14 +44,20 @@ STILL_WORKING = "The bot is still working on this. Undo it when it's done."
 NO_UNDO = "This can't be undone."
 BEING_UNDONE = "Someone is undoing this right now."
 
+# When a call did what it did: of two asked for together, the first can wait for a person.
+_ENDED = func.coalesce(ToolExecution.finished_at, ToolExecution.created_at)
+_UNSETTLED = or_(ToolExecution.undo_state.is_(None), ToolExecution.undo_state.not_in(SETTLED))
+
 
 @dataclass(frozen=True)
 class Asked:
-    """One call somebody wants undone. `answer`: what they're told without trying, if so."""
+    """One call somebody wants undone. `answer`: what they're told without trying, if so. `first`: later calls
+    of its run that changed the same thing."""
 
     call: ToolExecution
     run: Run
     answer: tuple[str, str] | None = None
+    first: tuple[uuid.UUID, ...] = ()
 
 
 async def asked_for(
@@ -71,7 +78,7 @@ async def asked_for(
                 ),
             )
             .where(ToolExecution.id.in_(ids), ToolExecution.org_id == org_id, Run.org_id == org_id)
-            .order_by(ToolExecution.created_at.desc(), ToolExecution.id.desc())
+            .order_by(_ENDED.desc(), ToolExecution.created_at.desc(), ToolExecution.id.desc())
         )
     ).all()
     if len(rows) != len(ids):
@@ -83,7 +90,39 @@ async def asked_for(
     for call in alike.values():
         if refusal := await approval_service.refuses(db, call, user_id):
             raise Forbidden(refusal)
-    return [Asked(call, run, _without_trying(call, run, registry)) for call, run in rows]
+    first = await _later_at_the_same_place(db, {run.id for _, run in rows}, registry)
+    return [Asked(call, run, _without_trying(call, run, registry), first.get(call.id, ())) for call, run in rows]
+
+
+async def _later_at_the_same_place(
+    db: AsyncSession, run_ids: set[uuid.UUID], registry: ToolRegistry
+) -> dict[uuid.UUID, tuple[uuid.UUID, ...]]:
+    """For each call of these runs, the later ones of the same run and account that changed the same thing and
+    can still be undone."""
+    call = ToolExecution
+    rows = await db.execute(
+        select(call.id, call.run_id, call.tool_name, call.connection_id, call.status, call.result, call.undo_state)
+        .where(call.run_id.in_(run_ids), call.status == "succeeded", call.risk != "read")
+        .order_by(_ENDED.desc(), call.created_at.desc(), call.id.desc())
+    )
+    later: dict[tuple[uuid.UUID, str, uuid.UUID | None], list[tuple[uuid.UUID, Sequence[undo_marks.Place]]]] = {}
+    first: dict[uuid.UUID, tuple[uuid.UUID, ...]] = {}
+    for row in rows:  # newest first
+        tool = registry.get(row.tool_name)
+        if tool is None or not (mine := undo_marks.places(tool, row.result)):
+            continue
+        same_app = later.setdefault((row.run_id, tool.plugin_id, row.connection_id), [])
+        first[row.id] = tuple(other for other, theirs in same_app if undo_marks.touch(mine, theirs))
+        if row.undo_state not in SETTLED and really_succeeded(row.status, row.result):
+            same_app.append((row.id, mine))
+    return first
+
+
+async def not_yet(db: AsyncSession, one: Asked) -> tuple[str, str] | None:
+    """Why this one can't be undone right now, asked when its turn comes: those asked for with it went before."""
+    if one.first and await db.scalar(select(exists().where(ToolExecution.id.in_(one.first), _UNSETTLED))):
+        return "failed", UNDO_LATER_FIRST
+    return None
 
 
 def _without_trying(call: ToolExecution, run: Run, registry: ToolRegistry) -> tuple[str, str] | None:

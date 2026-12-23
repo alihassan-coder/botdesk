@@ -31,6 +31,7 @@ from botdesk_plugin_sdk.risk import EGRESS_KINDS, RISK_CLASSES, Egress, RiskClas
 from botdesk_plugin_sdk.tool import (
     Confirmation,
     NoArgs,
+    ToolChanged,
     ToolConfirm,
     ToolContext,
     ToolHandler,
@@ -72,6 +73,7 @@ __all__ = [
     "ResponseTooLarge",
     "Retry",
     "RiskClass",
+    "ToolChanged",
     "ToolConfirm",
     "ToolContext",
     "ToolError",

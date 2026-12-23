@@ -314,6 +314,8 @@ def test_an_undo_that_blocks_the_server_or_has_nothing_to_undo_is_refused() -> N
 
     problems = manifest_problems(api_key_plugin(tools=(whoami_tool(risk="write-external", undo=blocking),)))
     assert problems == ["tool 'whoami': undo must be an async function"]
+    problems = manifest_problems(api_key_plugin(tools=(whoami_tool(changed=lambda _result: []),)))
+    assert problems == ["tool 'whoami': changed only says what an undo puts back, so it needs an undo"]
     problems = manifest_problems(api_key_plugin(tools=(whoami_tool(risk="read", undo=take_back),)))
     assert problems == ["tool 'whoami': a read tool changes nothing, so it can't have an undo"]
 

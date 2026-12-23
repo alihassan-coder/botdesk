@@ -352,6 +352,7 @@ WRITE_TOOLS = (
         summarize=_labels_summary("Add", "to"),
         confirm=confirm.labels_added,
         undo=undo.add_labels,
+        changed=undo.changed_labels,
         done=_labels_done("added to"),
         earnable=True,
     ),
@@ -367,6 +368,7 @@ WRITE_TOOLS = (
         summarize=_labels_summary("Remove", "from"),
         confirm=confirm.labels_removed,
         undo=undo.remove_labels,
+        changed=undo.changed_labels,
         done=_labels_done("removed from"),
     ),
     ToolSpec(
@@ -381,6 +383,7 @@ WRITE_TOOLS = (
         summarize=lambda args: f"Archive email thread {args.thread_id}",
         confirm=confirm.archived,
         undo=undo.archive,
+        changed=undo.changed_labels,
         done=lambda _args: "Email thread archived",
     ),
     ToolSpec(
@@ -397,6 +400,7 @@ WRITE_TOOLS = (
         summarize=_mail_summary(draft=True),
         confirm=confirm.drafted,
         undo=undo.create_draft,
+        changed=undo.made_draft,
         done=lambda args: f"Draft saved for {recipients_line(args)}",
         earnable=True,
     ),
@@ -427,6 +431,7 @@ WRITE_TOOLS = (
         summarize=lambda args: f"Move email thread {args.thread_id} to Trash",
         confirm=confirm.trashed,
         undo=undo.trash,
+        changed=undo.changed_thread,
         done=lambda _args: "Email thread moved to Trash",
     ),
 )

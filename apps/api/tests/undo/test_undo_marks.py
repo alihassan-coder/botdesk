@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.services import undo_marks
-from src.services.undo_marks import Mark, refreshed, shown
+from src.services.undo_marks import Mark, refreshed, shown, touch
 
 NOON = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 
@@ -41,6 +41,12 @@ def test_what_stays_is_said_with_its_own_words_for_one_and_counted_for_more() ->
         0,
         "All 3 stay as they are: they changed since, or can't be put back any more.",
     )
+
+
+def test_places_touch_when_one_is_around_the_other() -> None:
+    thread, inbox, starred = ("t1",), ("t1", "INBOX"), ("t1", "STARRED")
+    assert touch([thread], [inbox]) and touch([inbox], [thread]) and touch([starred, inbox], [inbox])
+    assert not touch([inbox], [starred]) and not touch([inbox], [("t2",)]) and not touch([], [thread])
 
 
 def test_only_rows_that_speak_of_undoing_change() -> None:

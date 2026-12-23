@@ -15,7 +15,7 @@ from sqlalchemy import func, select, update
 from src.core.config import Settings
 from src.core.database import utcnow
 from src.models import File, FileBlob, FileVersion
-from src.services import file_service, storage_service
+from src.services import file_history, file_service, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.file_tools import FileTools, ToolFailed
 from src.services.storage_service import DATABASE, OrgStorage
@@ -78,15 +78,15 @@ async def shelf(pg: Postgres) -> AsyncIterator[Shelf]:
 
 
 async def test_kept_undone_and_gone_after_thirty_days(shelf: Shelf) -> None:
-    results = [await shelf.save(f"day {day}") for day in range(12)]
-    assert await shelf.counts() == (1, 10, 11)
-    assert await shelf.undo(results[-1]) and await shelf.read() == "day 10"
+    results = [await shelf.save(f"day {day}") for day in range(32)]
+    assert await shelf.counts() == (1, 30, 31)
+    assert await shelf.undo(results[-1]) and await shelf.read() == "day 30"
     deleted = await shelf.tools.delete(shelf.ctx, path="plan.md", shared=False)
-    assert await shelf.undo(deleted) and await shelf.read() == "day 10"
+    assert await shelf.undo(deleted) and await shelf.read() == "day 30"
     async with shelf.pg.runs.sessionmaker() as db:
         await db.execute(update(FileVersion).values(created_at=utcnow() - timedelta(days=31)))
         await db.commit()
-    assert await shelf.tools.drop_old_versions(utcnow()) == 10
+    assert await shelf.tools.drop_old_versions(utcnow()) == 30
     assert await shelf.counts() == (1, 0, 1)
 
 
@@ -109,4 +109,4 @@ async def test_everybody_at_the_same_file_at_once(shelf: Shelf) -> None:
 
     await asyncio.wait_for(asyncio.gather(work(1), work(2), work(3), tidy()), 60)
     files, versions, blobs = await shelf.counts()
-    assert files + versions == blobs and versions <= 10
+    assert files + versions == blobs and versions <= file_history.KEPT_PER_FILE

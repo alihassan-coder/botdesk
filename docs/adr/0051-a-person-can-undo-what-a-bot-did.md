@@ -18,12 +18,13 @@ ADR 0041 already lists "undone" as a reason to lose trust. Nothing can set it.
 - An undo puts back **what was there before**, not the opposite of the action. "Add the label Customers" on a thread that had it already changes nothing, so its undo must change nothing. The tool therefore records what it really changed.
 - An undo **never overwrites a person**. It first looks whether the thing is still as the bot left it. A draft you edited since stays, and the row says so: "This draft was edited since, so it stays."
 - An undo **never destroys for good**. A draft goes to Gmail's Trash (its message is trashed; `drafts.delete` is never called), and a file the bot made is kept like any replaced file for 30 days.
+- **The last change goes first.** When a bot changed the same file, email or draft twice, undoing the first change alone would put back what the second was built on, and the way back to the original would be lost. So the earlier one isn't undone yet: "The bot changed this again after that. Undo that first." Its button stays. One click on several goes newest first by itself. A tool says which place it changed (`ToolSpec.changed`), from the whole to the part: moving a thread to Trash goes before the label it got earlier, but a label and an archive have nothing to do with each other. That goes for one run; for files, for every bot and every run after it. A change a person made since is never in the way of this: it stays, and so does what's under it.
 - First: Gmail labels added and removed, archiving, moving to Trash, drafts; files saved, changed and deleted. Then: settings, bots and routines a bot changed in BotDesk.
 - Never: a sent email, a payment, a click on a website, a command on a computer, another company's MCP tools. The receipt says nothing about undoing those. The approval before them stays the protection.
 
 ### Files keep what they replaced
 
-Saving, changing or deleting a file keeps the bytes that were there for 30 days, at most 10 per file. They count towards the organization's storage, and the oldest go first when room is needed: keeping history never stops a bot from saving. Uploads by people are kept the same way when a bot replaces them. Whether a new file fits is decided without the history; when something can't be kept, the save goes ahead and its undo says there's nothing left to put back. Only the Files plugin's own tools keep it, not a file a browser or a computer saved over.
+Saving, changing or deleting a file keeps the bytes that were there for 30 days, at most 30 per file, so a run that changes one file a dozen times can still be undone whole. They count towards the organization's storage, and the oldest go first when room is needed: keeping history never stops a bot from saving. What an undo itself replaces is kept too, but pushes nothing out: it isn't counted among the 30, and it's the first to go when room is needed. Uploads by people are kept the same way when a bot replaces them. Whether a new file fits is decided without the history; when something can't be kept, the save goes ahead and its undo says there's nothing left to put back. Only the Files plugin's own tools keep it, not a file a browser or a computer saved over.
 
 ### Who, and what happens then
 
@@ -45,6 +46,6 @@ Saving, changing or deleting a file keeps the bytes that were there for 30 days,
 ## Consequences
 
 - `tool_executions` gets who undid it, when, what came of it and the chat's line about it; a new table (`file_versions`) keeps replaced files. One migration.
-- Plugin authors get one more optional function, with the same small context as `confirm`, but allowed to write.
+- Plugin authors get two more optional functions: `undo`, with the same small context as `confirm`, but allowed to write, and `changed`, which only reads the call's result.
 - Results of a few tools grow by what they really changed ("these 3 messages got the label"). What a bot did before that has no such note and can't be undone.
 - Whether Gmail lets a draft's message be moved to Trash is from its docs, which name no limit; it hasn't been tried with a real account. If Gmail refuses, the draft stays and whoever pressed Undo is told why.

@@ -64,6 +64,24 @@ def _noted(result: ToolResult) -> list[tuple[list[str], list[str]]]:
     return [(list(c["labels"]), list(c["messages"])) for c in changed] if isinstance(changed, list) else []
 
 
+# Where that is, for the order of undoing (`ToolSpec.changed`): a label on a thread is a place of its own, a
+# draft is one in its thread, and Trash takes the whole thread.
+
+
+def changed_labels(result: ToolResult) -> list[tuple[str, ...]]:
+    return [(str(result.get("threadId")), label) for labels, _ in _noted(result) for label in labels]
+
+
+def changed_thread(result: ToolResult) -> list[tuple[str, ...]]:
+    changed = result.get("changed")
+    return [(str(result.get("threadId")),)] if isinstance(changed, dict) and any(changed.values()) else []
+
+
+def made_draft(result: ToolResult) -> list[tuple[str, ...]]:
+    thread, draft, message = (str(result.get(key) or "") for key in ("threadId", "draftId", "messageId"))
+    return [(thread, message)] if draft and message else []
+
+
 # Undoing it
 
 

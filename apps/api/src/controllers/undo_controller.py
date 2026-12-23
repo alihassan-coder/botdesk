@@ -48,6 +48,8 @@ async def _undo(
     left = until - time.monotonic()
     if left < 1:
         return "failed", NO_TIME
+    if why := await undo_service.not_yet(db, one):
+        return why
     now = utcnow()
     mine = await undo_service.claim(db, one.call.id, user_id=user_id, now=now)
     await db.commit()

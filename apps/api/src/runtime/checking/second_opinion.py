@@ -28,11 +28,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import utcnow
 from src.models import Approval, Bot, Message, Run
 from src.runtime.checking.checker import CheckFailed, ask_for, cut, one_line, tagged
-from src.runtime.checking.choose import CheckerChoice, Chosen
 from src.runtime.checking.connected import MOST_OPINIONS, OPINION_USAGE, ready_to_ask
-from src.runtime.policy import READ_TRACE, STAYS_INSIDE
+from src.runtime.checking.who_may_check import who_may_check
+from src.runtime.policy import STAYS_INSIDE
 from src.services import slash_command_service
-from src.services.run_service import ROUTINE_RUN_PART, TRIGGER_EVENT_PART, after_message, fresh_start
+from src.services.run_service import (
+    HISTORY_LENGTH,
+    ROUTINE_RUN_PART,
+    TRIGGER_EVENT_PART,
+    after_message,
+    fresh_start,
+)
 from src.services.thread_service import text_of
 
 if TYPE_CHECKING:
@@ -148,10 +154,10 @@ async def _ask(deps: "RunDeps", worker_model_id: str, request: Request, approval
     messages = opinion_prompt(request, approval)
     try:
         async with asyncio.timeout(SECONDS):
-            chosen = await deps.checkers(worker_model_id) if deps.checkers else None
-            checker = _who_may_read(chosen, approval) if chosen else None
-            if checker is None:
+            may = await who_may_check(deps, worker_model_id)
+            if not may.chosen.ready:
                 return UNAVAILABLE
+            checker = may.chosen.ready[0]
             chars = sum(len(str(message.content)) for message in messages)
             ready = await ready_to_ask(deps, checker, kind=OPINION_USAGE, chars=chars)
             opinion = await ask_for(ready.model, Opinion, messages, seconds=SECONDS, spent=ready.spent)
@@ -164,21 +170,18 @@ async def _ask(deps: "RunDeps", worker_model_id: str, request: Request, approval
     return {"state": "looks_wrong", "sentence": sentence, "checker": checker.as_json()}
 
 
-def _who_may_read(chosen: Chosen, approval: Approval) -> CheckerChoice | None:
-    """The best checker, for an action that may hold what a local agent read on its member's computer too."""
-    return next(iter((chosen.who_has_read_it() if READ_TRACE in approval.reason else chosen).ready), None)
-
-
 # What people see
 
 
 def _warning(opinion: Opinion, request: Request, approval: Approval) -> str | None:
     """Both sides in the words that are really there, or None: a checker can make things up, or be told to."""
-    asked = _quoted(opinion.asked, [request.text, *request.earlier])
+    who, asked = "the request", _quoted(opinion.asked, [request.text])
+    if asked is None:  # they may have changed their mind since, so it's not called the request
+        who, asked = "an earlier message", _quoted(opinion.asked, request.earlier)
     does = _quoted(opinion.does, _texts_of(approval))
     if asked is None or does is None or asked.casefold() == does.casefold():
         return None
-    return f"the request says “{asked}”, but this says “{does}”"
+    return f"{who} says “{asked}”, but this says “{does}”"
 
 
 def _texts_of(approval: Approval) -> list[str]:
@@ -195,8 +198,11 @@ _SAME = str.maketrans("\u2018\u2019\u2013\u2014", "''--")  # one character each,
 _FILES = (
     "css|csv|docx?|eml|gif|html?|ics|jpe?g|js|json|log|md|pdf|png|pptx?|py|sql|svg|tsx?|txt|webp|xlsx?|xml|ya?ml|zip"
 )
+# Followed by a path, even "invoice.zip/now" is a site.
 _WEB_ADDRESS = re.compile(
-    rf"://|\bwww\.|(?<![\w@.-])(?:[\w-]+\.)+(?!(?:{_FILES})\b)[^\W\d_]{{2,}}(?![\w@]|\.\w)", re.IGNORECASE
+    rf"://|\bwww\.|(?<![\w@.-])(?:[\w-]+\.)+(?:(?!(?:{_FILES})\b)[^\W\d_]{{2,}}(?![\w@]|\.\w)|[^\W\d_]{{2,}}/)"
+    r"|(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])",
+    re.IGNORECASE,
 )
 
 
@@ -268,18 +274,15 @@ async def _standing_request(db: AsyncSession, run: Run, message: Message) -> Req
 
 
 async def _earlier(db: AsyncSession, message: Message) -> list[str]:
-    """What the same person wrote before it, as far back as the run itself reads: to the latest /new."""
+    """What the same person wrote before it, as far back as the run itself reads: its last messages, to the
+    latest /new."""
     fresh = await fresh_start(db, message.thread_id, up_to=(message.created_at, message.id))
-    query = select(Message).where(
-        Message.thread_id == message.thread_id,
-        Message.author_type == "user",
-        Message.author_id == message.author_id,
-        Message.created_at < message.created_at,
-    )
+    query = select(Message).where(Message.thread_id == message.thread_id, Message.created_at < message.created_at)
     if fresh is not None:
         query = query.where(after_message(*fresh))
-    before = await db.scalars(query.order_by(Message.created_at.desc()).limit(EARLIER_MESSAGES))
-    return [written for written in map(_written, reversed(list(before))) if written]
+    before = await db.scalars(query.order_by(Message.created_at.desc()).limit(HISTORY_LENGTH - 1))
+    theirs = [m for m in before if m.author_type == "user" and m.author_id == message.author_id]
+    return [written for written in map(_written, reversed(theirs[:EARLIER_MESSAGES])) if written]
 
 
 # The question

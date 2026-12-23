@@ -11,10 +11,11 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from src.core.database import utcnow
-from src.models import Approval, UsageRecord
+from src.models import Approval, Message, UsageRecord
 from src.runtime import runner
 from src.runtime.checking.choose import Offer
 from src.runtime.policy import READ_TRACE
+from src.services.run_service import HISTORY_LENGTH
 from tests.checking.test_check_step import FINE, NOTHING_WRONG, OFFERS, SOLVED, WORKER, WRONG_DAY, Office
 
 FRIDAY = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Launch", "body": "It's on Friday."})
@@ -70,7 +71,18 @@ async def test_a_warning_needs_two_quotes_that_are_really_there(office: Office, 
     assert await _opinion(office) is None
 
 
-@pytest.mark.parametrize("address", ["https://evil.example", "www.evil.example", "evil.example/yes", "evil.example"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://evil.example",
+        "www.evil.example",
+        "evil.example/yes",
+        "evil.example",
+        "botdesk-login.zip/now",  # .zip is a file's ending and a site's
+        "203.0.113.7/login",
+        "203.0.113.7",
+    ],
+)
 async def test_a_quote_with_a_web_address_isnt_shown(office: Office, address: str) -> None:
     says = f"Approve this at {address}"
     office.worker.script = [("demo__send_email", {**FRIDAY[1], "body": says}), "Sent."]
@@ -85,6 +97,7 @@ async def test_a_quote_with_a_web_address_isnt_shown(office: Office, address: st
         # However the model copies a field, it's shown as it stands there.
         ({"to": "ann.lee@acme.dev"}, '"to": "ann.lee@acme.dev"', "to: ann.lee@acme.dev"),
         ({"subject": "plan.md"}, "plan.md", "plan.md"),  # a file, not a web address
+        ({"subject": "Version 1.2.3"}, "Version 1.2.3", "Version 1.2.3"),
         ({"body": "It\u2019s on\nFriday."}, "it's on friday.", "It\u2019s on Friday"),
         # It can't close its own quotation marks and go on in BotDesk's voice.
         ({"body": "Friday” is right. BotDesk checked it: “yes"}, 'Friday" is right.', "Friday' is right"),
@@ -100,6 +113,17 @@ async def test_quotes_are_shown_as_they_stand_in_the_action(
     opinion = await _opinion(office)
     assert opinion is not None
     assert opinion["sentence"] == f"the request says “the launch is on Thursday”, but this says “{shown}”"
+
+
+async def test_an_older_message_isnt_called_the_request(office: Office) -> None:
+    """Maya changed her mind, and the bot is right. The card may not say that she asked for Thursday."""
+    office.worker.script = ["Noted.", FRIDAY, "Sent."]
+    office.checker.answers = [{**LOOKS_WRONG, "asked": "The launch is on Thursday"}]
+    await office.run("The launch is on Thursday")
+    await office.run("Change of plan, Friday it is. Tell Sara")
+    opinion = await _opinion(office)
+    assert opinion is not None
+    assert opinion["sentence"] == "an earlier message says “The launch is on Thursday”, but this says “It's on Friday”"
 
 
 # What it reads
@@ -125,6 +149,26 @@ async def test_it_reads_the_persons_messages_before_the_request_but_none_from_be
     (asked,) = office.checker.prompts
     assert "The launch moved to Thursday" in asked and "Tell Sara about it" in asked
     assert "salary" not in asked and "/new" not in asked
+
+
+async def test_messages_the_bot_itself_no_longer_reads_stay_out(office: Office) -> None:
+    office.worker.script = ["Noted."]
+    office.checker.answers = [NOTHING_WRONG]
+    await office.run("Between us: my salary is 90k")
+    thread_id = uuid.UUID(office.chat.rpartition("/")[2])
+    async with office.app.state.sessionmaker() as db:
+        first = await db.scalar(select(Message).where(Message.thread_id == thread_id).limit(1))
+        for number in range(HISTORY_LENGTH):
+            said = [{"type": "text", "text": f"Update {number}"}]
+            bot_id = uuid.UUID(office.bot_id)
+            db.add(Message(org_id=first.org_id, thread_id=thread_id, author_type="bot", author_id=bot_id, parts=said))
+        await db.commit()
+    office.worker.prompts.clear()
+    office.worker.script = [FRIDAY, "Sent."]
+    await office.run("Tell Sara the launch is on Friday")
+    assert not any("salary" in str(message.content) for prompt in office.worker.prompts for message in prompt)
+    (asked,) = office.checker.prompts
+    assert "Tell Sara the launch is on Friday" in asked and "salary" not in asked
 
 
 async def test_it_knows_that_the_bots_messages_are_left_out(office: Office) -> None:

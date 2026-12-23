@@ -1,6 +1,7 @@
-"""How long a local turn may wait (ADR 0033): a turn nobody's desktop takes in time expires, and a desktop
-that stops calling in about the turn it works on has lost it. Either way the run carries on with the backup
-model, or fails saying why. A run whose turn ended while nobody resumed it is picked up again."""
+"""How long a local turn may take (ADR 0033), and how a run hears that its turn ended. A turn the desktop app
+from before ADR 0040 works on is lost when that stops calling in: the run carries on with the backup model, or
+fails saying why. (Waiting instead: `test_waiting_for_a_computer.py`.) A run whose turn ended while nobody
+resumed it is picked up again."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -21,21 +22,6 @@ async def _cron(desk: Desk, *, later: timedelta) -> None:
     now = datetime.now(UTC) + later
     await expire_local_turns(JobEnv(runs, runs.queue, runs.sessionmaker, runs.settings), int(now.timestamp()))
     await desk.idle()
-
-
-async def test_a_turn_nobody_takes_in_five_minutes_expires_and_the_run_fails_saying_why(desk: Desk) -> None:
-    thread = await desk.dm()
-    run_id = await desk.send(thread, "Fix the failing test")
-
-    await _cron(desk, later=timedelta(minutes=4))
-    assert (await desk.run(run_id)).status == "waiting_desktop"  # not yet
-
-    await _cron(desk, later=timedelta(minutes=5, seconds=1))
-    assert (await desk.turn(run_id)).state == "expired"
-    failed = await desk.run(run_id)
-    assert (failed.status, failed.error_code) == ("failed", "local_agent_unavailable")
-    assert failed.error == "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?"
-    assert (await desk.take()).status_code == 204  # too late to take it
 
 
 async def test_with_a_backup_an_expired_turn_is_answered_by_the_backup(desk: Desk) -> None:

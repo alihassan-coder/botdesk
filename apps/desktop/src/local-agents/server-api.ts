@@ -38,8 +38,11 @@ export class MalformedTurnError extends Error {
 export interface DesktopApi {
   getDesktop(): Promise<DesktopOut>;
   reportAgents(body: { appVersion: string; agents: DetectedAgent[] }): Promise<DesktopOut>;
-  /** The oldest queued turn, now working; null when none came within `waitSeconds`. */
-  nextTurn(waitSeconds: number, signal?: AbortSignal): Promise<LocalTurn | null>;
+  /**
+   * The oldest turn for this computer, now working; null when none came within `waitSeconds`. `running` are the
+   * turns this app still runs an agent for: one that isn't among them and that it had is handed out again.
+   */
+  nextTurn(waitSeconds: number, running: string[], signal?: AbortSignal): Promise<LocalTurn | null>;
   sendEvents(turnId: string, events: TurnEvent[]): Promise<{ stop: boolean }>;
   askPermission(turnId: string, ask: PermissionAsk, waitSeconds: number, signal?: AbortSignal): Promise<PermissionAnswer>;
   /** The agent stopped waiting for this question: if nobody answered it, it expires on the server. */
@@ -105,9 +108,9 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
     async reportAgents(body) {
       return parseDesktop((await call("PUT", "/desktop/agents", { body })).data);
     },
-    async nextTurn(waitSeconds, signal) {
+    async nextTurn(waitSeconds, running, signal) {
       const seconds = wait(waitSeconds);
-      const { status, data } = await call("GET", `/desktop/turns/next?wait=${seconds}`, { signal, timeoutMs: seconds * 1000 + SLACK_MS });
+      const { status, data } = await call("GET", `/desktop/turns/next?wait=${seconds}&running=${running.map(encodeURIComponent).join(",")}`, { signal, timeoutMs: seconds * 1000 + SLACK_MS });
       if (status === 204 || data === null) return null;
       return parseLocalTurn(data);
     },

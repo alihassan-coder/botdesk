@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { AgentAdapter, TurnInput, TurnIO, TurnResult } from "../../src/local-agents/agents/adapter";
 import { createClaudeCodeAdapter } from "../../src/local-agents/agents/claude-code";
 import { awakeTimeout, Runner, type RunnerOptions } from "../../src/local-agents/runner";
-import { createDesktopApi } from "../../src/local-agents/server-api";
+import { createDesktopApi, NetworkError } from "../../src/local-agents/server-api";
 import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
 import { FakeDesktopServer, TOKEN } from "./fake-server";
 import { fakeEnv, localTurn, tempFolder } from "./helpers";
@@ -318,8 +318,8 @@ test("network trouble backs off, then the runner is online again and takes the t
 /** Turns from the server are at least 60 seconds long; these are cut to 1 second after they arrive. */
 function oneSecondTurns(): RunnerOptions["api"] {
   const api = createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch });
-  const nextTurn: typeof api.nextTurn = async (wait, signal) => {
-    const turn = await api.nextTurn(wait, signal);
+  const nextTurn: typeof api.nextTurn = async (wait, running, signal) => {
+    const turn = await api.nextTurn(wait, running, signal);
     return turn && { ...turn, maxSeconds: 1 };
   };
   return { ...api, nextTurn };
@@ -375,6 +375,52 @@ test("a plan's limit goes to the server with the failure, so the turn can wait f
   startRunner(scripted(async () => ({ status: "failed", reply: "Halfway there.", error: "You've hit your session limit", sessionId: "sess-1", limit })));
   server.addTurn(localTurn({ id: "t-20" }));
   await expect.poll(() => server.finished.get("t-20")).toEqual({ status: "failed", reply: "Halfway there.", error: "You've hit your session limit", sessionId: "sess-1", usage: null, limit });
+});
+
+test("a limit is only told once the server has everything the agent did before it", async () => {
+  const limit = { resetsAt: null, name: "plan" } as const;
+  const r = startRunner(
+    scripted(async (_input, io) => {
+      io.emit({ type: "session", id: "sess-1" });
+      await expect.poll(() => server.events("t-23").length).toBe(1);
+      server.failEvents = 1_000;
+      io.emit({ type: "step", id: "toolu_0", title: "Read .env", kind: "read", status: "succeeded" });
+      return { status: "failed", reply: "", error: "You've hit your session limit", limit };
+    }),
+    { timing: { backoffMinMs: 10, backoffMaxMs: 20 } },
+  );
+  server.addTurn(localTurn({ id: "t-23" }));
+  await expect.poll(() => server.events("t-23").length).toBe(1);
+  await expect.poll(() => r.activeTurns(), { timeout: 10_000 }).toEqual([]);
+  expect(server.finished.has("t-23")).toBe(false); // it hands the turn out again, knowing it was cut off
+});
+
+test("asking for the next turn, the app says which ones it still runs an agent for", async () => {
+  let end = () => undefined as void;
+  startRunner(scripted(() => new Promise((resolve) => (end = () => resolve({ status: "succeeded", reply: "ok" })))));
+  const asked = () => server.urls.filter((url) => url.includes("/turns/next")).map((url) => new URL(url, server.url).searchParams.get("running"));
+  await expect.poll(() => asked()[0]).toBe("");
+  server.addTurn(localTurn({ id: "t-24" }));
+  await expect.poll(() => asked().at(-1), { timeout: 10_000 }).toBe("t-24");
+  end();
+  await expect.poll(() => asked().at(-1), { timeout: 10_000 }).toBe("");
+});
+
+test("an agent isn't started before the server has heard of it", async () => {
+  server.tools = { tools: [], instructions: "" };
+  server.failEvents = 3;
+  let heard = 0;
+  const api = createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch });
+  startRunner(
+    scripted(async () => {
+      heard = server.batches.get("t-25")?.length ?? 0;
+      return { status: "succeeded", reply: "ok" };
+    }),
+    { api: { ...api, listTools: () => Promise.reject(new NetworkError("Couldn't reach the BotDesk server.")) }, timing: { backoffMinMs: 10, backoffMaxMs: 20 } },
+  );
+  server.addTurn(localTurn({ id: "t-25" }));
+  await expect.poll(() => server.finished.get("t-25"), { timeout: 10_000 }).toMatchObject({ status: "succeeded" });
+  expect(heard).toBeGreaterThan(0);
 });
 
 test("a server that refuses the limit still hears that the turn failed", async () => {

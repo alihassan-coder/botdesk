@@ -106,13 +106,17 @@ class Desk:
 
     # Ali's desktop app
 
-    async def take(self, token: str | None = None, *, wait: int = 0) -> httpx.Response:
-        return await self.client.get(
-            f"{DESKTOP}/turns/next", params={"wait": wait}, headers=bearer(token or self.token)
-        )
+    async def take(
+        self, token: str | None = None, *, wait: int = 0, running: list[str] | None = None
+    ) -> httpx.Response:
+        """`running`: an app that can go on with a turn (ADR 0040) says which ones it still has. None: 0.2.1."""
+        params: dict[str, Any] = {"wait": wait}
+        if running is not None:
+            params["running"] = ",".join(running)
+        return await self.client.get(f"{DESKTOP}/turns/next", params=params, headers=bearer(token or self.token))
 
-    async def take_turn(self) -> dict[str, Any]:
-        taken = await self.take()
+    async def take_turn(self, *, running: list[str] | None = None) -> dict[str, Any]:
+        taken = await self.take(running=running)
         assert taken.status_code == 200, taken.text
         turn: dict[str, Any] = taken.json()
         return turn

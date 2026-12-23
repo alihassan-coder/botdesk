@@ -75,7 +75,7 @@ async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:
     async with pg.runs.sessionmaker() as db:
         assert run_id not in {str(r) for r, _ in await run_service.runs_to_pick_up(db)}
 
-    later = datetime.now(UTC) + timedelta(minutes=6)
+    later = datetime.now(UTC) + timedelta(hours=24, minutes=1)
     await expire_local_turns(
         JobEnv(pg.runs, pg.runs.queue, pg.runs.sessionmaker, pg.runs.settings), int(later.timestamp())
     )
@@ -83,7 +83,7 @@ async def test_recovery_and_expiry_on_postgres(pg: Postgres) -> None:
 
     await _wait_for_status(pg.client, org, run_id, "failed")
     run = (await pg.client.get(f"{org}/runs/{run_id}")).json()
-    assert run["error"] == "Ali's PC didn't pick this up in 5 minutes. Is the BotDesk app open?"
+    assert run["error"] == "Ali's PC didn't pick this up in 24 hours. Is the BotDesk app open?"
 
 
 async def test_a_message_written_meanwhile_waits_and_starts_when_the_turn_ends(pg: Postgres) -> None:
@@ -103,3 +103,48 @@ async def test_a_message_written_meanwhile_waits_and_starts_when_the_turn_ends(p
     await _wait_for_status(pg.client, org, first, "succeeded")
     taken = await _desktop(pg, token, "/turns/next", wait=20)
     assert (taken.status_code, taken.json()["runId"]) == (200, second)
+
+
+async def test_a_turn_waits_for_its_limit_and_an_approval_and_goes_on_with_real_workers(pg: Postgres) -> None:
+    """ADR 0040: the whole way round. The plan's limit is reached with a question open; the answer sets a job off
+    that makes the call; the cron queues the turn at the reset; and the app's waiting `next` call wakes."""
+    org, thread, token = await _setup(pg)
+    run_id = await _send(pg.client, thread, "Tell the team we launch")
+    await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
+    turn = (await _desktop(pg, token, "/turns/next", wait=10, running="")).json()
+    session = {"events": [{"type": "session", "id": "session-1"}]}
+    await _desktop(pg, token, f"/turns/{turn['id']}/events", session)
+    email = {"to": "team@acme.dev", "subject": "Launch", "body": "Friday."}
+    asked = await _desktop(
+        pg, token, f"/turns/{turn['id']}/tool-calls", {"callId": "c1", "name": "demo__send_email", "arguments": email}
+    )
+    assert asked.json()["waitingFor"] == "approval"
+    resets = datetime.now(UTC) + timedelta(hours=1)
+    limit = {"status": "failed", "error": "Limit reached.", "limit": {"resetsAt": resets.isoformat()}}
+    assert (await _desktop(pg, token, f"/turns/{turn['id']}/finish", limit)).status_code == 204
+
+    [approval] = (await pg.client.get(f"{org}/approvals", params={"status": "pending"})).json()
+    decided = await pg.client.post(f"{org}/approvals/{approval['id']}/decide", json={"decision": "approve"})
+    assert decided.status_code == 200, decided.text
+    await pg.runs.wait_until_idle()
+    waiting = asyncio.create_task(_desktop(pg, token, "/turns/next", wait=25, running=""))
+    await asyncio.sleep(0.2)
+    assert not waiting.done()  # it waits for the reset, not only for the answer
+    later = int((resets + timedelta(minutes=2)).timestamp())
+    await expire_local_turns(JobEnv(pg.runs, pg.runs.queue, pg.runs.sessionmaker, pg.runs.settings), later)
+
+    again = (await asyncio.wait_for(waiting, 30)).json()
+    assert (again["id"], again["continues"], again["resumeSessionId"]) == (turn["id"], True, "session-1")
+    assert "demo.send_email" in again["prompt"] and ": done" in again["prompt"]
+    await _desktop(pg, token, f"/turns/{turn['id']}/finish", {"status": "succeeded", "reply": "Told them."})
+    await _wait_for_status(pg.client, org, run_id, "succeeded")
+
+
+async def test_two_polls_of_one_desktop_never_take_the_same_turn(pg: Postgres) -> None:
+    org, thread, token = await _setup(pg)
+    run_id = await _send(pg.client, thread, "Fix the failing test")
+    await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
+
+    polls = await asyncio.gather(*(_desktop(pg, token, "/turns/next", running="") for _ in range(5)))
+
+    assert sorted(poll.status_code for poll in polls) == [200, 204, 204, 204, 204]

@@ -71,6 +71,8 @@ class RunState(TypedDict, total=False):
     backup_model_id: str
     # Its plan as last shown (`update_plan`): [{"step", "status"}] (missing in older checkpoints: none).
     plan: list[dict[str, str]]
+    # What its local turn waited for, as a part of the reply (ADR 0040); missing or None: nothing.
+    waited: dict[str, Any] | None
     # Steps not counted against the step limit (FREE_STEPS; missing in older checkpoints: none).
     free_steps: int
     # The model answered with nothing and was reminded to answer (`ANSWER_REMINDER`, once per run):

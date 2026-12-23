@@ -151,6 +151,11 @@ export class Runner {
     if (!this.running) return;
     this.report(this.options.agents());
     for (const { batch } of this.turns.values()) void batch?.heartbeat();
+    this.pollAgain();
+  }
+
+  /** Asks for the next turn anew: the last ask may hang, or says that a turn runs here which doesn't any more. */
+  private pollAgain(): void {
     const { nudge } = this;
     this.nudge = new AbortController();
     nudge.abort();
@@ -185,7 +190,7 @@ export class Runner {
           continue;
         }
         const asked = Date.now();
-        const turn = await this.options.api.nextTurn(this.timing.pollWaitSeconds, signal);
+        const turn = await this.options.api.nextTurn(this.timing.pollWaitSeconds, [...this.turns.keys()], signal);
         this.setConnection("online");
         backoff = this.timing.backoffMinMs;
         if (turn && this.running) this.startTurn(turn);
@@ -274,6 +279,7 @@ export class Runner {
       this.turns.delete(turn.id);
       this.options.onChange();
       this.wakeSlotWaiters();
+      if (running.reason === "parked") this.pollAgain(); // it may be decided by now
     });
   }
 
@@ -332,22 +338,32 @@ export class Runner {
       running.controller.abort(); // the agent is done: anything still waiting on this turn lets go
     }
     const { reason } = running;
-    if (reason === "parked" && result.status === "cancelled") return this.reportParked(batch);
+    if (reason === "parked" && result.status === "cancelled") {
+      // The agent has ended because it only waited. If that can't be said, the server finds out by losing contact.
+      batch.push({ type: "parked" });
+      await this.deliver(batch);
+      return batch.close();
+    }
+    if (result.limit && reason === null && !(await this.deliver(batch))) {
+      // The server would go on from less than was done. It finds out by losing contact, and then knows it doesn't know.
+      if (running.sessionKept) return batch.close();
+      result = { ...result, limit: undefined };
+    }
     await batch.close();
     if (reason === "gone" || reason === "unlinked") return;
     if (reason === "quit" && running.sessionKept) return; // the server gives it back once the app is open again
     await this.finish(turn.id, this.toFinish(turn, result, reason));
   }
 
-  /** Says the agent has ended because it only waited. If that can't be said, the server finds out by losing contact. */
-  private async reportParked(batch: EventBatch): Promise<void> {
-    batch.push({ type: "parked" });
+  /** Sends all that's left of a turn whose agent has ended. False when the server can't be reached for it. */
+  private async deliver(batch: EventBatch): Promise<boolean> {
     let wait = this.timing.backoffMinMs;
-    for (let attempt = 1; !(await batch.flush()) && attempt < FINISH_ATTEMPTS; attempt++) {
+    for (let attempt = 1; ; attempt++) {
+      if (await batch.flush()) return true;
+      if (attempt >= FINISH_ATTEMPTS) return false;
       await sleep(this.jitter(wait));
       wait = Math.min(wait * 2, this.timing.backoffMaxMs);
     }
-    await batch.close();
   }
 
   /** The agent that runs this turn, or why it may not run here, in a sentence. */
@@ -449,6 +465,8 @@ export class Runner {
         else if (attempt < LIST_TOOLS_ATTEMPTS) await sleep(this.jitter(this.timing.backoffMinMs * attempt), signal);
         else {
           batch.push({ type: "status", text: "BotDesk's tools couldn't be loaded, so this turn runs without them." });
+          // Never at work without the server knowing: it would take the turn for one that was never begun.
+          for (let wait = this.timing.backoffMinMs; !signal.aborted && !(await batch.flush()); wait = Math.min(wait * 2, this.timing.backoffMaxMs)) await sleep(this.jitter(wait), signal);
           return null;
         }
       }

@@ -73,6 +73,7 @@ from src.services import (
     approval_service,
     history_service,
     local_turn_service,
+    local_turn_waits,
     run_event_service,
     run_service,
     task_service,
@@ -93,6 +94,7 @@ from src.services.web_tools import WebTools
 logger = logging.getLogger(__name__)
 
 RUN_BOT = "run_bot"  # the job that moves one run forward (src/jobs/tasks.py)
+SETTLE_LOCAL_TURN = "settle_local_turn"  # the job that moves on a local turn without an agent (ADR 0040)
 RECONCILE_BATCH = 100  # parents `reconcile_tasks` looks at per pass
 KEEP_ANSWER_SECONDS = 20.0  # to save an answer that was already written when its run ended
 SOMETHING_WENT_WRONG = "Something went wrong while replying. Try again."
@@ -239,10 +241,30 @@ class RunManager:
         task, for a handoff (the job reads the tasks' results)."""
         await self.start(db, [run])
 
+    async def settle_local_turn(self, db: AsyncSession, turn_id: uuid.UUID) -> None:
+        """Defer the job that moves on a local turn whose agent isn't there to do it (ADR 0040), in `db`'s
+        transaction: something it waits for was decided or done."""
+        if self.enabled:
+            await self.queue.defer(settle_turn_job(turn_id), db=db)
+
+    async def _settle_parked_parent(self, db: AsyncSession, child_run_id: uuid.UUID) -> None:
+        """This run ended: a parked turn whose agent handed it over may go on."""
+        if (turn_id := await local_turn_waits.parked_turn_of_task(db, child_run_id)) is not None:
+            await self.settle_local_turn(db, turn_id)
+
     async def _start_queued_behind(self, db: AsyncSession, run: Run) -> None:
-        """Messages written to the bot while its local turn was open: their runs take their turn now, after
-        this one. The caller commits."""
-        await self.start(db, await run_service.queued_behind(db, run))
+        """Messages written to the bot while its local turn was open take their turn now, after this one: one run
+        answers all a person wrote, and the others end as read. The caller commits."""
+        queued = await run_service.queued_behind(db, run)
+        read = await run_service.read_together(db, queued)
+        for ended, reader, message_id in read:
+            where = {"org_id": ended.org_id, "thread_id": ended.thread_id}
+            done = {"status": "cancelled"}
+            run_event_service.add_event(db, **where, run_id=ended.id, kind="run_finished", data=done)
+            data = {"messageId": str(message_id)}
+            run_event_service.add_event(db, **where, run_id=reader.id, kind="message_read", data=data)
+        ended_ids = {ended.id for ended, _, _ in read}
+        await self.start(db, [run for run in queued if run.id not in ended_ids])
 
     async def stop(self, run_id: uuid.UUID) -> None:
         """Stop button (and the cascade, and the task timeout). A queued or paused run is cancelled
@@ -280,6 +302,7 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
+                await self._settle_parked_parent(db, run.id)
                 if waited_for_desktop:
                     await self._start_queued_behind(db, run)
             await db.commit()
@@ -709,6 +732,7 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, ticket.id)  # a turn still open is cancelled
+                await self._settle_parked_parent(db, ticket.id)
             await db.commit()
         reporter.announce()
         for child_id in aftermath.stop:
@@ -761,6 +785,11 @@ def _started(ticket: RunTicket) -> dict[str, Any]:
 
 def recursion_limit(max_steps: int) -> int:
     return GRAPH_STEPS_TO_START + max_steps * GRAPH_STEPS_PER_MODEL_STEP
+
+
+def settle_turn_job(turn_id: uuid.UUID) -> Job:
+    key = f"settle-local-turn:{turn_id}"  # one at a time, and at most one waiting
+    return Job(SETTLE_LOCAL_TURN, {"turn_id": str(turn_id)}, lock=key, queueing_lock=key)
 
 
 def run_job(run_id: uuid.UUID, thread_id: uuid.UUID) -> Job:

@@ -9,13 +9,18 @@ same `callId` until it's `done`: whoever asks first after it may run, runs it, i
 Each ask holds the run's and the turn's locks for one short transaction, where it's checked that the turn is
 still being worked on, and where the call is claimed: so a call never starts after its turn ended, and two
 asks never both run it. The tool then runs with no transaction open.
+
+An agent that goes on after it was stopped (ADR 0040) may make a call it made before: it's answered from the
+record the first time, not made again (`_made_before`). A call approved while no agent was there to ask for it is
+made here all the same (`settle`), and the agent hears what came of it.
 """
 
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any, cast
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from botdesk_plugin_sdk import RiskClass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -36,21 +41,37 @@ from src.runtime.prompt import results_text
 from src.runtime.reporter import RunReporter
 from src.runtime.skills import READ_SKILL, not_found_text, read_text
 from src.runtime.tool_access import ToolAccessProvider
-from src.runtime.tool_pipeline import ExecuteDeps, NeedsAttention, StartedCall, ToolCallRequest, finished_event
+from src.runtime.tool_pipeline import (
+    ExecuteDeps,
+    NeedsAttention,
+    PreparedCall,
+    StartedCall,
+    ToolCallRequest,
+    finished_event,
+)
 from src.runtime.tool_search import FIND_TOOLS
 from src.schemas.desktop import ToolCallAnswer, ToolCallIn, TurnToolsOut
 from src.services import (
     approval_service,
+    local_turn_record,
     local_turn_service,
+    local_turn_waits,
     run_service,
     skill_service,
     task_service,
     tool_execution_service,
 )
+from src.services import local_turn_core as core
 from src.services.mcp_server_service import McpRuntime
 from src.services.tool_execution_service import Recorded, RunRef
 
-NOT_KNOWN = "It isn't known whether this was done. Check before you try again."
+if TYPE_CHECKING:
+    from src.runtime.runner import RunManager
+
+MADE_BEFORE = (
+    "You made this same call before you were stopped, so it wasn't made again. Below is what came of it. If you "
+    "really mean it a second time, make the call once more."
+)
 # How long past its tool's time limit a call may stay `started` before nobody can still be running it.
 GRACE_SECONDS = 15
 
@@ -69,10 +90,25 @@ class ToolDeps:
     start_runs: Callable[[AsyncSession, list[Run]], Awaitable[None]]
 
 
+def tool_deps(runs: "RunManager") -> ToolDeps:
+    return ToolDeps(
+        sessionmaker=runs.sessionmaker,
+        bus=runs.bus,
+        settings=runs.settings,
+        registry=runs.registry,
+        mcp=runs.mcp,
+        access=runs.tool_access,
+        start_runs=runs.start,
+    )
+
+
 async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> TurnToolsOut:
     """The tools the turn's agent may use now, and what it's told about them."""
     async with deps.sessionmaker() as db:
-        _, run = await local_turn_service.working_turn(db, desktop_id, turn_id)
+        # The app starts the agent after this: once it did, an agent that's gone may have done something.
+        turn, run = await local_turn_service.working_turn(db, desktop_id, turn_id)
+        turn.last_event_at = utcnow()
+        await db.commit()
         tools = await _toolset(deps, db, run)
         since = utcnow() - tool_search.MOST_USED_WINDOW
         most_used = await tool_execution_service.most_used(
@@ -99,6 +135,32 @@ async def call(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: 
     except NeedsAttention as unknown:  # it may have been done: its agent checks, instead of a person
         return _done(str(unknown), failed=True)
     return _done(outcome.text, failed=outcome.failed)
+
+
+async def settle(deps: ToolDeps, turn_id: uuid.UUID) -> None:
+    """Something was decided, or done, that a turn without an agent waits for (ADR 0040): its approved calls are
+    made now, once, and then it goes on if nothing keeps it. Safe to run again at any point: a call is claimed
+    before it's made, and one whose maker died is never made again."""
+    while True:
+        async with deps.sessionmaker() as db:
+            found = await core.locked(db, turn_id)
+            if found is None or found[0].state not in ("parked", "waiting_limit"):
+                return
+            turn, run = found
+            reporter = RunReporter(deps.sessionmaker, deps.bus, run.org_id, run.thread_id, run.id)
+            asked = _Asked(deps, db, turn, run, reporter)
+            step = await asked.make_an_approved_call()
+            if step is None:
+                await local_turn_waits.settled(db, turn, utcnow())
+            await db.commit()
+            wake = [turn.thread_id, *([turn.desktop_id] if turn.desktop_id else [])]
+        for key in wake:
+            deps.bus.announce(key)
+        if step is None:
+            return
+        if isinstance(step, _ToRun):
+            with suppress(NeedsAttention):  # it may have been done: the record says so, and its agent checks
+                await tool_pipeline.run_started(step.deps, step.call)
 
 
 @dataclass(frozen=True)
@@ -129,24 +191,40 @@ class _Asked:
         if name == READ_SKILL:
             return await self._read_skill(arguments)
         tool_call_id = local_turn_service.botdesk_call_id(body.call_id)
-        recorded = await tool_execution_service.find(self.db, self.run.id, tool_call_id)
+        before = await local_turn_record.told_before(self.db, self.turn, tool_call_id)
+        recorded = before or await tool_execution_service.find(self.db, self.run.id, tool_call_id)
         if recorded is not None and recorded.execution.status == "waiting_approval":
-            return ToolCallAnswer(status="pending", waiting_for="approval")
-        if recorded is not None and _handed_off(recorded.execution):
+            return self._waits_for_approval(recorded)
+        if recorded is not None and before is None and _handed_off(recorded.execution):
             return await self._teammates_answer(recorded.execution)
         tools = await _toolset(self.deps, self.db, self.run)
         if recorded is None:
-            request = ToolCallRequest(id=tool_call_id, name=name, args=arguments)
-            recorded = await self._record(request, tools)
+            prepared = await self._prepare(ToolCallRequest(id=tool_call_id, name=name, args=arguments), tools)
+            args_hash = tool_execution_service.args_hash(prepared.args)
+            before = await local_turn_record.earlier_call(self.db, self.turn, prepared.tool_name, args_hash)
+            if before is None:
+                recorded = await self._record(prepared, tools)
+            else:
+                local_turn_record.tell(self.turn, tool_call_id, before)
+        if before is not None:
+            return await self._made_before(before, tools)
+        assert recorded is not None
         match recorded.execution.status:
             case "waiting_approval":
-                return ToolCallAnswer(status="pending", waiting_for="approval")
+                return self._waits_for_approval(recorded)
             case "ready":
                 return await self._start(recorded.execution, tools)
             case "started":
                 return await self._still_running(recorded.execution, tools)
             case _:
                 return self._how_it_ended(recorded, tools)
+
+    async def make_an_approved_call(self) -> ToolCallAnswer | _ToRun | None:
+        """The oldest of the turn's calls that a person approved and nobody made yet. None: there's none."""
+        for call in await local_turn_record.unfinished_calls(self.db, self.turn):
+            if call.status == "ready":
+                return await self._start(call, await _toolset(self.deps, self.db, self.run))
+        return None
 
     async def _read_skill(self, arguments: dict[str, Any]) -> ToolCallAnswer:
         """One of the bot's skills (ADR 0025), as the graph's `read_skill` reads it."""
@@ -158,10 +236,31 @@ class _Asked:
             return _done(not_found_text(name, file, [skill.name for skill in skills]), failed=True)
         return _done(read_text(name, file, found.contents, found.other_files))
 
-    async def _record(self, request: ToolCallRequest, tools: toolset.Toolset) -> Recorded:
-        """Validate, classify, ask the policy, and save the decision, as the graph's `prepare_call` does."""
+    def _waits_for_approval(self, recorded: Recorded) -> ToolCallAnswer:
+        since = recorded.approval.created_at if recorded.approval else recorded.execution.created_at
+        return self._waits("approval", since)
+
+    def _waits(self, waiting_for: Literal["approval", "teammate"], since: datetime) -> ToolCallAnswer:
+        park = local_turn_waits.may_park(self.turn, since, self.deps.settings)
+        return ToolCallAnswer(status="pending", waiting_for=waiting_for, park=park)
+
+    async def _made_before(self, before: Recorded, tools: toolset.Toolset) -> ToolCallAnswer:
+        """The agent made this very call before it was stopped, and makes it again: it hears what came of it."""
+        call = before.execution
+        if _handed_off(call):
+            answer = await self._teammates_answer(call)
+        elif call.status == "started":
+            answer = await self._still_running(call, tools)
+        else:
+            answer = self._how_it_ended(before, tools)
+        if answer.status != "done":
+            return answer
+        return answer.model_copy(update={"text": f"{MADE_BEFORE}\n\n{answer.text or ''}"})
+
+    async def _prepare(self, request: ToolCallRequest, tools: toolset.Toolset) -> PreparedCall:
+        """Validate, classify and ask the policy, as the graph's `prepare_call` does."""
         level, capped = await self._level()
-        prepared = tool_pipeline.prepare(
+        return tool_pipeline.prepare(
             tools,
             request,
             level=level,
@@ -170,6 +269,9 @@ class _Asked:
             capped_by_ceiling=capped,
             has_read=self.turn.has_read,
         )
+
+    async def _record(self, prepared: PreparedCall, tools: toolset.Toolset) -> Recorded:
+        """Save the decision, and ask for the approval it needs."""
         recorded = await tool_pipeline.record(
             self.db,
             self._run_ref(),
@@ -246,7 +348,7 @@ class _Asked:
         """The task's result once its teammate finished, as another bot's output; until then the call waits."""
         result = await task_service.result_of_call(self.db, self.run.id, call.tool_call_id)
         if result is None:
-            return ToolCallAnswer(status="pending", waiting_for="teammate")
+            return self._waits("teammate", call.created_at)
         return _done(results_text([result]), failed=result["status"] != "done")
 
     async def _still_running(self, call: ToolExecution, tools: toolset.Toolset) -> ToolCallAnswer:
@@ -260,9 +362,9 @@ class _Asked:
         started_at = as_utc(call.started_at or call.created_at)
         if utcnow() < started_at + timedelta(seconds=limit + GRACE_SECONDS):
             return ToolCallAnswer(status="pending", waiting_for="running")
-        await tool_execution_service.note_unknown_outcome(self.db, call.id, error=NOT_KNOWN)
-        self._say_finished(call, "unknown", NOT_KNOWN)
-        return _done(NOT_KNOWN, failed=True)
+        await tool_execution_service.note_unknown_outcome(self.db, call.id, error=core.NOT_KNOWN)
+        self._say_finished(call, "unknown", core.NOT_KNOWN)
+        return _done(core.NOT_KNOWN, failed=True)
 
     def _how_it_ended(self, recorded: Recorded, tools: toolset.Toolset) -> ToolCallAnswer:
         """The answer of a call that ended, again: exactly what a model would read."""

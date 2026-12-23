@@ -72,6 +72,7 @@ MADE_BEFORE = (
     "You made this same call before you were stopped, so it wasn't made again. Below is what came of it. If you "
     "really mean it a second time, make the call once more."
 )
+REQUESTER_LEFT = "Whoever asked for this isn't in the organization any more, so it stopped."
 # How long past its tool's time limit a call may stay `started` before nobody can still be running it.
 GRACE_SECONDS = 15
 
@@ -88,6 +89,8 @@ class ToolDeps:
     access: ToolAccessProvider
     # Defer a new run's job, in the caller's transaction (a handed-off task's child run).
     start_runs: Callable[[AsyncSession, list[Run]], Awaitable[None]]
+    # Defer the job of a run whose turn ended, in the caller's transaction.
+    resume_run: Callable[[AsyncSession, Run], Awaitable[None]]
 
 
 def tool_deps(runs: "RunManager") -> ToolDeps:
@@ -99,6 +102,7 @@ def tool_deps(runs: "RunManager") -> ToolDeps:
         mcp=runs.mcp,
         access=runs.tool_access,
         start_runs=runs.start,
+        resume_run=runs.resume,
     )
 
 
@@ -147,6 +151,13 @@ async def settle(deps: ToolDeps, turn_id: uuid.UUID) -> None:
             if found is None or found[0].state not in ("parked", "waiting_limit"):
                 return
             turn, run = found
+            if not await local_turn_service.requester_is_a_member(db, turn):
+                await core.end(db, turn, state="failed", error=REQUESTER_LEFT)
+                if run.status == "waiting_desktop":
+                    await deps.resume_run(db, run)
+                await db.commit()
+                deps.bus.announce(turn.thread_id)
+                return
             reporter = RunReporter(deps.sessionmaker, deps.bus, run.org_id, run.thread_id, run.id)
             asked = _Asked(deps, db, turn, run, reporter)
             step = await asked.make_an_approved_call()

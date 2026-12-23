@@ -408,7 +408,10 @@ async def _second_look(state: RunState, deps: RunDeps, done: _Done, mine: list[F
         if checker:
             note = f"{checker.name} checked the first answer. {done.bot_name} changed it, and nobody looked again."
         return replace(ours, note=note, unsure=asked, offer=looked.offer)
-    unsolved = [finding for index, finding in enumerate(asked) if index not in looked.solved]
+    # Called solved and found again under the same name: not solved.
+    again = {finding.title.casefold() for finding in looked.findings}
+    solved = [f for index, f in enumerate(asked) if index in looked.solved and f.title.casefold() not in again]
+    unsolved = [finding for finding in asked if finding not in solved]
     known = {finding.title.casefold() for finding in unsolved}
     fresh = [finding for finding in looked.findings if finding.title.casefold() not in known]
     return replace(
@@ -416,7 +419,7 @@ async def _second_look(state: RunState, deps: RunDeps, done: _Done, mine: list[F
         checker=looked.checker,
         open=[*fresh, *_not_said_yet(list(ours.open), fresh)],
         stayed=[*unsolved, *ours.stayed],
-        fixed=[*(finding for index, finding in enumerate(asked) if index in looked.solved), *ours.fixed],
+        fixed=[*solved, *ours.fixed],
         offer=looked.offer,
     )
 

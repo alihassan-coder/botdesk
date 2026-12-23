@@ -309,7 +309,7 @@ class RunManager:
             thread_id = run.thread_id
         self.bus.announce(thread_id)
         await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
-        if cancelled_here:  # it may have paused while fixing an answer, say for an approval
+        if cancelled_here:  # its answer may be written already, and its check cut off by a restart
             await self._keep_answer(ticket, self._deps(ticket, self._reporter(ticket)), Outcome("cancelled"))
         for child_id in aftermath.stop:
             await self.stop(child_id)

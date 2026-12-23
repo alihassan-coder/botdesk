@@ -5,11 +5,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from src.jobs.queue import JobEnv
 from src.jobs.tasks import expire_approvals
-from src.models import Approval, LocalTurn, ToolExecution
+from src.models import Approval, LocalTurn, Membership, ToolExecution
 from tests.local_agents.conftest import Desk
 from tests.local_agents.test_local_tools import outbox
 from tests.local_agents.waiting import (
@@ -142,6 +142,27 @@ async def test_a_call_whose_maker_died_is_never_made_again(desk: Desk) -> None:
 
     assert "It isn't known whether this was done." in (await desk.take_turn(running=[]))["prompt"]
     assert outbox(desk) == []
+
+
+async def test_nothing_is_done_in_the_name_of_someone_who_left(desk: Desk) -> None:
+    _, _, run_id = await parks(desk, "tool-calls", SEND)
+    runs = desk.app.state.runs
+    runs.enabled = False
+    await answer(desk)
+    runs.enabled = True
+    async with desk.db() as db:
+        await db.execute(delete(Membership).where(Membership.role == "owner"))
+        await db.commit()
+
+    await cron(desk)
+    await desk.idle()
+
+    assert outbox(desk) == []
+    ended = await desk.run(run_id)
+    assert (ended.status, ended.error) == (
+        "failed",
+        "Whoever asked for this isn't in the organization any more, so it stopped.",
+    )
 
 
 async def test_an_answer_that_came_while_the_agent_was_ending_isnt_lost(desk: Desk) -> None:

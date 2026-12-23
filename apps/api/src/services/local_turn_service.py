@@ -402,12 +402,17 @@ async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UU
     await _take_up_again(db, turn)
     if turn.state != "working" or run.stop_requested or run.status not in ("running", "waiting_desktop"):
         raise Conflict(NOT_WORKING)
-    member = turn.requester_id and await organization_service.get_membership(
-        db, org_id=turn.org_id, user_id=turn.requester_id
-    )
-    if not member:
+    if not await requester_is_a_member(db, turn):
         raise Conflict(NOT_A_MEMBER)
     return turn, run
+
+
+async def requester_is_a_member(db: AsyncSession, turn: LocalTurn) -> bool:
+    """Whether whoever the turn is for is still in its organization: else nothing is done in their name."""
+    if turn.requester_id is None:
+        return False
+    found = await organization_service.get_membership(db, org_id=turn.org_id, user_id=turn.requester_id)
+    return found is not None
 
 
 async def _take_up_again(db: AsyncSession, turn: LocalTurn) -> None:

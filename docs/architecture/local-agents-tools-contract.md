@@ -209,7 +209,7 @@ A waiting turn is a row in the database: no worker, connection or job is held. T
 - **The same call again:** a call that isn't a read, with the same tool and arguments as one made before the agent was ended, is answered from the record once, and says it wasn't made again. Asked for once more, it's a new call.
 - **A question answered while the agent was away** is answered from the record when the agent asks it again: a person isn't asked twice.
 - Taint (`Run.tainted`) and `has_read` are the run's and the turn's, so they outlast every wait. A turn whose agent was cut off counts as having read the computer.
-- `next` checks membership of the organization each time.
+- `next`, and every call made for the turn, checks that its requester is still in the organization. A parked turn of someone who left ends.
 
 ### The clock
 

@@ -33,7 +33,9 @@ export function AttachmentChips({
 }
 
 function AttachmentChip({ draft, onRemove, onRetry }: { draft: DraftAttachment; onRemove: () => void; onRetry: () => void }) {
-  const name = fileNameOf(draft.path);
+  // Once it's saved, what was saved: a photo may have become a smaller one, under another name.
+  const path = draft.saved?.path ?? draft.path;
+  const name = fileNameOf(path);
   const failed = draft.status === "failed";
   const state = failed ? "error" : draft.status === "uploading" ? "uploading" : "done";
   const thumbnail = draft.saved?.url && hasThumbnail(draft.saved.contentType) ? draft.saved.url : "";
@@ -53,9 +55,9 @@ function AttachmentChip({ draft, onRemove, onRetry }: { draft: DraftAttachment; 
         )}
       </AttachmentMedia>
       <AttachmentContent>
-        <AttachmentTitle title={draft.path}>{name}</AttachmentTitle>
+        <AttachmentTitle title={path}>{name}</AttachmentTitle>
         <AttachmentDescription title={draft.error} className={failed ? "line-clamp-2 whitespace-normal" : undefined}>
-          {failed ? draft.error : draft.status === "uploading" ? "Uploading…" : formatBytes(draft.file.size)}
+          {failed ? draft.error : draft.status === "uploading" ? "Uploading…" : formatBytes(draft.saved?.sizeBytes ?? draft.file.size)}
         </AttachmentDescription>
       </AttachmentContent>
       <AttachmentActions>

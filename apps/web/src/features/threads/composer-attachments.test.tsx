@@ -34,7 +34,7 @@ describe("Composer attachments on the API", () => {
 
     await user.upload(picker(), new File(["# Plan"], "plan.md", { type: "text/markdown" }));
 
-    expect(await within(chips()).findByText("6 B")).toBeInTheDocument(); // uploaded: its size
+    expect(await within(chips()).findByText("2 KB")).toBeInTheDocument(); // uploaded: its size
     expect(within(chips()).getByText("plan.md")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("plan.md attached.");
     expect(sent(upload)[0]).toMatchObject({ botId: "b1", path: "chat/plan.md" });
@@ -74,7 +74,7 @@ describe("Composer attachments on the API", () => {
 
     await user.upload(picker(), new File(["brief"], "brief.md", { type: "text/markdown" }));
 
-    await within(chips()).findByText("5 B");
+    await within(chips()).findByText("2 KB");
     expect(sent(upload)).toHaveLength(1);
     expect(sent(upload)[0]).toMatchObject({ path: "chat/brief.md" });
     expect(sent(upload)[0]).not.toHaveProperty("botId");

@@ -1,9 +1,25 @@
 import { screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, getStoreSnapshot } from "@/data/store";
 import { renderUI } from "@/test/render";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
+import { Toaster } from "@/components/ui/sonner";
 import { FilesScreen } from "./files-screen";
+
+const MB = 1024 * 1024;
+
+/**
+ * jsdom can't open or draw a picture (e2e/files.desktop.spec.ts does it in a real browser). Here every picture
+ * opens as a 6000 × 4000 one, and drawing it gives a JPEG whose size follows from its width.
+ */
+function pretendToDraw(bytesFor: (width: number) => number) {
+  vi.stubGlobal("Image", class { src = ""; naturalWidth = 6000; naturalHeight = 4000; decode = async () => {}; });
+  vi.stubGlobal("URL", class extends URL { static createObjectURL = () => "blob:photo"; static revokeObjectURL = () => {}; });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fillRect() {}, drawImage() {} } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done, type) {
+    done(new Blob([new Uint8Array(bytesFor(this.width))], { type }));
+  });
+}
 
 const folderNames = () =>
   within(screen.getByRole("list", { name: "Folders" })).getAllByRole("button").map((b) => b.querySelector(".truncate")?.textContent);
@@ -52,6 +68,12 @@ describe("FilesScreen in the demo", () => {
 
 describe("FilesScreen on the API", () => {
   const api = withFakeApi();
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const builtInStorage = { status: 200, body: { provider: "database", s3: null, cloudinary: null, builtIn: { usedBytes: 0, quotaBytes: 100 * MB, fileMaxBytes: 4 * MB }, localAvailable: false, checkedAt: null } };
+  const upload = "POST /api/v1/orgs/o1/files";
   const apiFile = (id: string, path: string, botId?: string) => ({
     id, ...(botId ? { botId } : {}), path, folder: botId ? "botdesk/scout" : "botdesk/_shared", contentType: "text/markdown",
     sizeBytes: 2048, available: true, createdAt: "2026-11-23T08:00:00", updatedAt: "2026-11-23T08:00:00",
@@ -72,5 +94,33 @@ describe("FilesScreen on the API", () => {
     expect(await screen.findByRole("link", { name: "brand.md" })).toBeInTheDocument();
     const upload = api.sent.find((r) => r.key === "POST /api/v1/orgs/o1/files");
     expect(upload?.body).not.toHaveProperty("botId");
+  });
+
+  it("sends a smaller copy of a photo that's too big for the built-in storage, and says so", async () => {
+    pretendToDraw((width) => (width > 2000 ? 5 * MB : 2 * MB));
+    api.routes["GET /api/v1/orgs/o1/files"] = { status: 200, body: [] };
+    api.routes["GET /api/v1/orgs/o1/storage"] = builtInStorage;
+    api.routes[upload] = { status: 201, body: apiFile("f5", "receipt.jpg") };
+    await signInOnApi();
+    const { user } = renderUI(<><FilesScreen /><Toaster /></>);
+
+    const photo = new File([new Uint8Array(6 * MB)], "receipt.png", { type: "image/png" });
+    await user.upload(screen.getByLabelText("Upload files to Shared"), photo);
+    expect(await screen.findByText("A photo was made smaller to fit.")).toBeInTheDocument();
+    const sent = api.sent.find((request) => request.key === upload)?.body as { file: File; path: string; keepBoth: string };
+    expect(sent.file).toMatchObject({ size: 2 * MB, type: "image/jpeg" }); // the largest that fits
+    // Under a new name, so it never replaces another file that's already called so.
+    expect(sent).toMatchObject({ path: "receipt.jpg", keepBoth: "true" });
+  });
+
+  it("still says why when a big file can't be made smaller, and sends nothing", async () => {
+    api.routes["GET /api/v1/orgs/o1/files"] = { status: 200, body: [] };
+    api.routes["GET /api/v1/orgs/o1/storage"] = builtInStorage;
+    await signInOnApi();
+    const { user } = renderUI(<><FilesScreen /><Toaster /></>);
+
+    await user.upload(screen.getByLabelText("Upload files to Shared"), new File([new Uint8Array(6 * MB)], "report.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText("report.pdf: That file is 6.0 MB, and files here can be up to 4.0 MB. Choose a smaller one.")).toBeInTheDocument();
+    expect(api.sent.some((request) => request.key === upload)).toBe(false);
   });
 });

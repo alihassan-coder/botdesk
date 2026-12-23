@@ -447,7 +447,7 @@ async def test_someone_who_left_the_organization_loses_its_tools_mid_turn(desk: 
     refused = await desk.post(turn, "tool-calls", body)
 
     assert refused.status_code == 409
-    assert refused.json()["detail"].startswith("You aren't in this bot's organization any more")
+    assert refused.json()["detail"].startswith("You aren't in this chat any more")
     assert await calls(desk, run_id) == []
 
 

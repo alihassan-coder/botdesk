@@ -1157,12 +1157,14 @@ async def resolve_attention(db: AsyncSession, run: Run, *, user_id: uuid.UUID, d
     return settled
 
 
-async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stopping", "nothing"]:
-    """Stop button. A queued or paused run is cancelled on the spot ("cancelled"); a running one gets a "stop
-    requested" flag that it checks between steps ("stopping"). Pressed again, or on a run that ended: "nothing"
-    (it's stopping already). The caller commits."""
-    if await cancel_if_not_running(db, run.id):
-        return "cancelled"
+async def request_stop(
+    db: AsyncSession, run: Run, *, why: str | None = None
+) -> Literal["ended", "stopping", "nothing"]:
+    """Stop button. A queued or paused run ends on the spot ("ended"): cancelled, or failed with `why` when it
+    wasn't a person who stopped it. A running one gets a "stop requested" flag that it checks between steps
+    ("stopping"). Pressed again, or on a run that ended: "nothing" (it's stopping already). The caller commits."""
+    if await end_if_not_running(db, run.id, why=why):
+        return "ended"
     first = await db.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == "running", Run.stop_requested.is_(False))
@@ -1172,11 +1174,12 @@ async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stop
     return "stopping" if first.first() is not None else "nothing"
 
 
-async def cancel_if_not_running(db: AsyncSession, run_id: uuid.UUID) -> bool:
+async def end_if_not_running(db: AsyncSession, run_id: uuid.UUID, *, why: str | None) -> bool:
+    how = {"status": "failed", "error": why} if why else {"status": "cancelled"}
     result = await db.execute(
         update(Run)
         .where(Run.id == run_id, Run.status.in_(("queued", *PAUSED_STATUSES)))
-        .values(status="cancelled", finished_at=utcnow())
+        .values(**how, finished_at=utcnow())
         .returning(Run.id)
     )
     return result.first() is not None

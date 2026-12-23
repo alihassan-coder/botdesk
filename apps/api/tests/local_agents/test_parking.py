@@ -161,7 +161,7 @@ async def test_nothing_is_done_in_the_name_of_someone_who_left(desk: Desk) -> No
     ended = await desk.run(run_id)
     assert (ended.status, ended.error) == (
         "failed",
-        "Whoever asked for this isn't in the organization any more, so it stopped.",
+        "Whoever asked for this isn't in this chat any more, so it stopped.",
     )
 
 

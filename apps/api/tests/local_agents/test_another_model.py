@@ -90,8 +90,8 @@ async def test_someone_else_cant_choose(desk: Desk) -> None:
     run_id = await desk.send(f"{desk.org}/threads/{group.json()['id']}", "@coder fix it")
     members = (await desk.client.get(f"{desk.org}/members")).json()
     sara = next(member for member in members if member["email"] != "ali@acme.dev")
-    path = f"{desk.org}/threads/{group.json()['id']}/people"
-    await desk.client.post(path, json={"userIds": [sara["id"]]})
+    path = f"{desk.org}/threads/{group.json()['id']}/participants"
+    assert (await desk.client.post(path, json={"userIds": [sara["id"]], "botIds": []})).status_code == 200
     await desk.as_member(sara["email"])
 
-    assert await _switch(desk, run_id, "desktop:claude-code/default") in (403, 404)
+    assert await _switch(desk, run_id, "desktop:claude-code/default") == 403

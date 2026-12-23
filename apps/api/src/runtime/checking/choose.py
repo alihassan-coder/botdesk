@@ -117,6 +117,7 @@ class CheckerChoice:
 class Chosen:
     ready: Sequence[CheckerChoice] = ()  # who may check now, best first
     offer: CheckerChoice | None = None  # who could, if an owner or admin said yes; None once anyone answered
+    already: str | None = None  # who read the work by doing it; None: we can't tell
 
 
 # (the model that did the work) → who may check it. The run's own organization and requester are in it.
@@ -160,11 +161,19 @@ def is_reader(reader: str) -> bool:
     return company in COMPANIES if through == "openrouter" else not slash and company in _RUN_THEIR_OWN.values()
 
 
+# What OpenRouter gets from the maker alone. Models with open weights (gpt-oss, Gemma, Llama and most others) are
+# served by whichever company is free, so their maker may never see the work. A name that isn't here may be one.
+_SERVED_BY_THEIR_MAKER = re.compile(r"anthropic/claude-|openai/(gpt-\d|o\d)|google/gemini-")
+
+
 def _reads_already(worker_model_id: str) -> str | None:
     """Who has read this work already, by doing it. None: we can't tell, so everyone needs a yes."""
     if local := parse_local_agent_model(worker_model_id):
         return _AGENTS_MADE_BY.get(local.agent)
-    return reader_of(worker_model_id.partition(":")[0], _made_by(worker_model_id))
+    provider, _, model = worker_model_id.partition(":")
+    if provider == "openrouter" and not _SERVED_BY_THEIR_MAKER.match(model.lower()):
+        return None
+    return reader_of(provider, _made_by(worker_model_id))
 
 
 def choose_checkers(worker_model_id: str, offers: Sequence[Offer], allowed: Collection[str] | None = None) -> Chosen:
@@ -184,7 +193,7 @@ def choose_checkers(worker_model_id: str, offers: Sequence[Offer], allowed: Coll
         same += [choice for choice in ready if choice.same_company]
         offered += [choice for choice in choices if choice not in ready and not choice.same_company][:1]
     same.sort(key=lambda choice: _line(choice.model_id) == _line(worker_model_id))
-    return Chosen([*others, *same], offered[0] if offered and allowed is None else None)
+    return Chosen([*others, *same], offered[0] if offered and allowed is None else None, already)
 
 
 def readers_offered(offers: Sequence[Offer]) -> list[CheckerChoice]:

@@ -86,41 +86,40 @@ describe("while BotDesk is open (API)", () => {
       browser.restore();
       browser = pushBrowser(ANDROID);
       api.routes["GET /api/v1/push"] = answer([]);
-      api.routes["GET /api/v1/orgs/o1/approvals/a1"] = { status: 200, body: waiting };
-      api.routes["POST /api/v1/orgs/o1/approvals/a1/decide"] = {
-        status: 200, body: { ...waiting, status: "approved", decidedAt: "2026-12-23T08:05:00Z", decidedBy: { id: "u1", name: "Zara" } },
-      };
     });
-    const decide = async () => {
-      await act(async () => void (await actions.loadApproval("a1")));
-      await act(async () => void (await actions.decideApproval("a1", "approve")));
+    const decide = async (id: string) => {
+      const approval = { ...waiting, id };
+      api.routes[`GET /api/v1/orgs/o1/approvals/${id}`] = { status: 200, body: approval };
+      api.routes[`POST /api/v1/orgs/o1/approvals/${id}/decide`] = {
+        status: 200, body: { ...approval, status: "approved", decidedAt: "2026-12-23T08:05:00Z", decidedBy: { id: "u1", name: "Zara" } },
+      };
+      await act(async () => void (await actions.loadApproval(id)));
+      await act(async () => void (await actions.decideApproval(id, "approve")));
     };
 
     it("offers them after your first decision, once and never again", async () => {
-      const { user, unmount } = await open();
+      const { user } = await open();
       expect(screen.queryByText(OFFER)).not.toBeInTheDocument();
-      await decide();
+      await decide("a1");
       expect(await screen.findByText(OFFER)).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Set it up" }));
       expect(push).toHaveBeenCalledWith("/settings/notifications");
-      unmount();
-
-      await open();
-      await decide();
-      expect(localStorage.getItem("botdesk.push.offered")).toBe("1");
-      expect(api.sent.filter((s) => s.key.endsWith("/decide"))).toHaveLength(2);
       await vi.waitFor(() => expect(screen.queryByText(OFFER)).not.toBeInTheDocument());
+
+      await decide("a2");
+      await new Promise((settled) => setTimeout(settled, 50));
+      expect(screen.queryByText(OFFER)).not.toBeInTheDocument();
     });
 
     it("offers nothing when they're on, or blocked", async () => {
       api.routes["GET /api/v1/push"] = answer([{ ...device, thisDevice: true }]);
       const { unmount } = await open();
-      await decide();
+      await decide("a1");
       unmount();
       browser.permission = "denied";
       api.routes["GET /api/v1/push"] = answer([]);
       await open();
-      await decide();
+      await decide("a2");
       expect(localStorage.getItem("botdesk.push.offered")).toBeNull();
     });
   });

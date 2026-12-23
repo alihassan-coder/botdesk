@@ -779,7 +779,7 @@ export interface Routine {
   description: string;
   /** The schedule in words: "Weekdays at 7 AM". */
   schedule: string;
-  source: "recording" | "chat" | "edit";
+  source: "chat" | "edit";
   /** The demo's step list. API routines have none: `description` says what to do. */
   steps: string[];
   lastRunAt?: ISODate;

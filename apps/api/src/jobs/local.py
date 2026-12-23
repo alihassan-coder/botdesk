@@ -122,11 +122,13 @@ class LocalQueue:
             self._running[job.queueing_lock] = task
         try:
             await asyncio.wait({task})  # not `await task`: an aborted or failed job doesn't stop its line
+        except asyncio.CancelledError:  # the line itself was cancelled (shutdown)
+            task.cancel()
+            await asyncio.wait({task})  # it says goodbye to the database, which closes after `close`
+            raise
         finally:
             if job.queueing_lock is not None and self._running.get(job.queueing_lock) is task:
                 del self._running[job.queueing_lock]
-            if not task.done():  # the line itself was cancelled (shutdown)
-                task.cancel()
 
     async def _call(self, task: TaskDef, args: dict[str, Any]) -> None:
         try:

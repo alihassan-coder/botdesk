@@ -528,11 +528,13 @@ export function awakeTimeout(ms: number, done: () => void, { tickMs = 5_000, now
   let left = ms;
   let timer: NodeJS.Timeout;
   const wait = () => {
-    const tick = Math.min(tickMs, left);
+    const resting = paused();
+    // With a moment left, a paused clock still looks only now and then: a card can wait for days.
+    const tick = resting ? tickMs : Math.min(tickMs, left);
     const started = now();
     timer = setTimeout(() => {
       const passed = Math.min(Math.max(now() - started, tick), tick * 2); // much later than asked: it slept
-      if (!paused()) left -= passed;
+      if (!resting && !paused()) left -= passed;
       if (left > 0) wait();
       else done();
     }, tick);

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { actions, useCurrentUser, useDailyEmail, useIsDemo } from "@/data/store";
+import { actions, useAuthStatus, useCurrentUser, useDailyEmail, useIsDemo, useOrg } from "@/data/store";
 import { confirmFirst, DEFAULT_EMAIL_TIME } from "@/features/home/daily-email-switch";
 import { useUtcOffset } from "@/features/home/use-utc-offset";
 import { fromUtcMinute, toUtcMinute } from "@/lib/away";
@@ -17,9 +17,12 @@ export function NotificationsSettings() {
   const email = useDailyEmail();
   const isDemo = useIsDemo();
   const offset = useUtcOffset();
+  const signedIn = useAuthStatus() === "signed-in";
+  const orgId = useOrg().id;
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!signedIn) return; // reloaded, or opened from a link: the page is here before the session is (`AuthGate`)
     let left = false;
     void actions.loadDailyEmail().then((result) => {
       if (!left) setProblem(result.ok ? null : result.error);
@@ -27,7 +30,7 @@ export function NotificationsSettings() {
     return () => {
       left = true;
     };
-  }, []);
+  }, [signedIn, orgId]);
 
   return (
     <SettingsSection title="Daily email" description="What your bots did, what needs you and what didn't work, once a day. Nothing is sent on a day when nothing happened.">

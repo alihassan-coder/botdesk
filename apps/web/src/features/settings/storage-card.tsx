@@ -55,7 +55,7 @@ export function StorageCard() {
         <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted text-muted-foreground">
           <Icon className="size-4.5" aria-hidden />
         </span>
-        <Current storage={load.current} />
+        <Current storage={load.current} canManage={canManage} />
         {canManage && !changing && (
           <Button ref={changeButton} size="sm" variant="outline" onClick={() => setChanging(true)}>
             {provider === "database" ? "Use your own storage" : "Change"}
@@ -77,7 +77,7 @@ export function StorageCard() {
   );
 }
 
-function Current({ storage }: { storage: FileStorage }) {
+function Current({ storage, canManage }: { storage: FileStorage; canManage: boolean }) {
   if (storage.provider === "database" && storage.builtIn) {
     const { usedBytes, quotaBytes, fileMaxBytes, serverFull } = storage.builtIn;
     return (
@@ -87,7 +87,7 @@ function Current({ storage }: { storage: FileStorage }) {
         </p>
         <p className="text-sm text-pretty text-muted-foreground">
           {serverFull
-            ? "The built-in storage on this server has no room left, so nothing more can be saved here. An owner or admin can add your own storage."
+            ? `This server's built-in storage has no room left, so nothing more can be saved here. ${canManage ? "Use your own storage to save more." : "Ask an owner or admin to connect your team's own storage."}`
             : `Nothing to set up. Files up to ${size(fileMaxBytes)} each, kept in BotDesk's database.`}
         </p>
       </div>

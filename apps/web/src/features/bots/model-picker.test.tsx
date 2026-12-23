@@ -1,6 +1,7 @@
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { actions } from "@/data/store";
+import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { renderUI } from "@/test/render";
 import { ModelPicker } from "./model-picker";
 
@@ -73,4 +74,20 @@ describe("ModelPicker and local agents (ADR 0033)", () => {
     expect(screen.queryByRole("option", { name: /Claude Code · Sonnet/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /use your own Claude Code/i })).not.toBeInTheDocument();
   }, 15_000);
+});
+
+describe("ModelPicker when the models don't load", () => {
+  const api = withFakeApi();
+
+  it("says that, with Try again, instead of saying that there's no model", async () => {
+    api.routes["GET /api/v1/orgs/o1/models"] = { status: 503, body: { detail: "Down for a moment." } };
+    const { user } = renderUI(<ModelPicker id="m" value="" onChange={() => {}} />);
+    await act(signInOnApi);
+    expect(await screen.findByText("The models didn't load.")).toBeInTheDocument();
+    expect(screen.queryByText(/no AI model to use yet/)).not.toBeInTheDocument();
+
+    api.routes["GET /api/v1/orgs/o1/models?refresh=true"] = { status: 200, body: { models: [], errors: [], default: null } };
+    await user.click(screen.getByRole("button", { name: "Try again to load the models" }));
+    expect(await screen.findByText(/no AI model to use yet/)).toBeInTheDocument();
+  });
 });

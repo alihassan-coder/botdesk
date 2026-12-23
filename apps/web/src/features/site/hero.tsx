@@ -28,7 +28,7 @@ export function Hero() {
               </Button>
             </div>
             <p className="mt-4 text-[15px] text-pretty text-(--site-field-muted)">
-              The demo needs no account. BotDesk is free, and runs on the AI you already pay for.
+              Free, and on the AI you already pay for. The demo needs no account.
             </p>
           </div>
         </JobScene>

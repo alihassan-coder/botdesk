@@ -12,7 +12,6 @@ export function AiSection({ release }: { release: DesktopRelease | null }) {
           </h2>
           <p className="site-body max-w-[52ch] text-(--site-muted) lg:col-span-6">
             BotDesk is free and has no paid version. The bots think with an AI you choose, and that&apos;s all you pay for.
-            What do you have?
           </p>
         </div>
         <AiPicker release={release} />

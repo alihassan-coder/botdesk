@@ -9,11 +9,11 @@ export function TrustSection() {
           <h2 id="trust-title" className="site-heading">
             Treat it like a new hire.
           </h2>
-          <p className="site-body mt-6 max-w-[46ch] text-(--site-muted)">
+          <p className="site-body mt-6 max-w-[43ch] text-(--site-muted)">
             A new bot asks before it changes or sends anything in your apps. Say yes to the same small job five times, over at least
             two days, and it may ask to do that one alone.
           </p>
-          <p className="site-body mt-4 max-w-[46ch] text-(--site-muted)">Change a single one, and it goes back to asking. Try it.</p>
+          <p className="site-body mt-4 max-w-[43ch] text-(--site-muted)">Change a single one, and it goes back to asking. Try it.</p>
         </div>
         <div className="lg:col-span-7">
           <TrustDemo />

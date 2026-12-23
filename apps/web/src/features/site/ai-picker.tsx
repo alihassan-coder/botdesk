@@ -38,16 +38,21 @@ export function AiPicker({ release }: { release: DesktopRelease | null }) {
       <Desk
         className="desk-hero"
         beside={
-          <TabsList
-            aria-label="What do you have?"
-            className="h-auto max-w-[34rem] flex-wrap justify-start gap-2.5 bg-transparent p-0 pb-8 group-data-horizontal/tabs:h-auto max-sm:px-2 lg:pb-12"
-          >
-            {AI_CHOICES.map((choice) => (
-              <TabsTrigger key={choice.id} value={choice.id} className={PILL}>
-                {choice.name}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <div className="max-w-[42rem] pb-8 max-sm:px-2 lg:pb-12">
+            <h3 id="ai-have" className="text-2xl font-bold tracking-[-0.02em]">
+              What do you have?
+            </h3>
+            <TabsList
+              aria-labelledby="ai-have"
+              className="mt-4 h-auto flex-wrap justify-start gap-2.5 bg-transparent p-0 group-data-horizontal/tabs:h-auto"
+            >
+              {AI_CHOICES.map((choice) => (
+                <TabsTrigger key={choice.id} value={choice.id} className={PILL}>
+                  {choice.name}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
         }
         bots={[{ bot: TEAM.chief, mood: id === "nothing" ? "sleeping" : "ready", handle: chief }]}
         botsClassName="[--desk-bot:9rem] sm:[--desk-bot:14rem] lg:[--desk-bot:16rem]"

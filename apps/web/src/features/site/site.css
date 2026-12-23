@@ -251,7 +251,7 @@
   position: absolute;
   bottom: calc(var(--desk-bot, 8rem) * 0.19);
   left: 50%;
-  z-index: 2;
+  z-index: 3;
   translate: -50% 50%;
   border-radius: 6px;
   background: var(--site-plate);
@@ -356,11 +356,11 @@
 @keyframes check-print {
   0%,
   42% {
-    clip-path: inset(0 0 calc(100% - 3.75rem) 0);
+    clip-path: inset(0 0 calc(100% - var(--print-head)) 0);
   }
   66%,
   74% {
-    clip-path: inset(0 0 calc(100% - 8.5rem) 0);
+    clip-path: inset(0 0 calc(100% - var(--print-row)) 0);
   }
   100% {
     clip-path: inset(0 0 0 0);
@@ -372,22 +372,34 @@
 .check-in [data-slot="collapsible-trigger"] {
   animation: check-line 250ms ease 1100ms both;
 }
-.check-in.receipt-paper {
+/* How much paper is out: with the head only, and with the first line. */
+.check-in {
+  --print-head: 3.75rem;
+  --print-row: 8.5rem;
+}
+@media (min-width: 40rem) {
+  .check-in {
+    --print-head: 3rem;
+    --print-row: 6.5rem;
+  }
+}
+.check-in .receipt-paper {
   animation: check-print 2600ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 /* Below the screen: it waits there, and starts when it's seen (check-in.tsx). */
-.check-in[data-waiting],
-.check-in[data-waiting] * {
-  animation: none;
-}
-.check-in[data-waiting].receipt-paper {
-  clip-path: inset(0 0 calc(100% - 3.75rem) 0);
-}
-.check-in[data-waiting] [data-slot="collapsible-trigger"] {
-  opacity: 0;
-}
-.check-in[data-waiting] .check-in-wait {
-  opacity: 1;
+@media (prefers-reduced-motion: no-preference) {
+  .check-in[data-waiting] :is(.receipt-paper, .check-in-wait, [data-slot="collapsible-trigger"]) {
+    animation: none;
+  }
+  .check-in[data-waiting] .receipt-paper {
+    clip-path: inset(0 0 calc(100% - var(--print-head)) 0);
+  }
+  .check-in[data-waiting] [data-slot="collapsible-trigger"] {
+    opacity: 0;
+  }
+  .check-in[data-waiting] .check-in-wait {
+    opacity: 1;
+  }
 }
 
 /* Words that change in place: a quick cross-fade so the change is seen, never a jump. */
@@ -541,21 +553,11 @@
     transition: none;
     translate: none;
   }
-  .check-in,
-  .check-in.receipt-paper,
+  .check-in .receipt-paper,
   .check-in-wait,
   .check-in [data-slot="collapsible-trigger"],
   .site-swap {
     animation: none;
-  }
-  .check-in[data-waiting].receipt-paper {
-    clip-path: none;
-  }
-  .check-in[data-waiting] [data-slot="collapsible-trigger"] {
-    opacity: 1;
-  }
-  .check-in[data-waiting] .check-in-wait {
-    opacity: 0;
   }
   .site-underline {
     transition-property: color;

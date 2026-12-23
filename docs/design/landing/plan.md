@@ -12,15 +12,17 @@ Someone who isn't technical, has heard of AI agents, and doesn't trust them with
 
 **The picture is a desk** (`desk.tsx`, `.desk` in `site.css`). Bots stand behind it, their name plates on its edge, and on it lies the work they're doing, drawn with the app's own parts. Their faces follow the work: approving a draft, a night's failure, a receipt coming in. Every product picture on the page is this one, so nothing else competes with it.
 
+**The one loud thing is the receipt.** It's printed on paper (`.receipt-paper`): the same pale paper in light and dark, torn off in teeth, hanging over the desk's edge in the hero and over the footer at the end. Everything around it stays quiet.
+
 ## 3. The sections
 
 | Section | What it says | What there is to try |
 |---|---|---|
 | Hero (`hero.tsx`, `job-scene.tsx`) | What it is, in one line, and one job from question to receipt | *Play it from the start*: the job runs and the email waits for the visitor's own yes or no |
 | *Treat it like a new hire* (`trust-demo.tsx`) | A bot asks first, earns a small job with five yeses, and loses it over one change | Approve, change, answer its question |
-| *People and bots in one chat* (`team-desk.tsx`) | A team with names and jobs, for you and the people you work with | Name a bot; its name picks its shape, as in the app |
+| *People and bots in one chat* (`team-desk.tsx`) | A team with names and jobs, for you and the people you work with | Name a bot; its name picks its shape, as in the app. It stands behind the page's last receipt too (`your-bot.ts`) |
 | *Come back to what was really done* (`away-desk.tsx`) | Routines, and a report made from records | Nothing: the night's three faces match its three lines |
-| *Bring the AI you already pay for* (`ai-picker.tsx`) | Free, on your own Claude Code, Codex, OpenCode or key | Pick what you have: what to do, what it costs, when it works; the desktop download |
+| *Bring the AI you already pay for* (`ai-picker.tsx`) | Free, on your own Claude Code, Codex, OpenCode or key | Pick what you have: what to do, what it costs, when it works; the desktop download. With nothing yet, Chief is asleep |
 | *Good questions* | What a careful person asks | |
 | *This page shows its work, too* (`close-section.tsx`) | The page's own receipt, then the two buttons again | Each confirmed line opens the file that says so |
 
@@ -40,7 +42,7 @@ Only what the code does today. The words are *receipt*, *looked up*, *confirmed*
 
 Colours, type and light are in `site.css`. Ultramarine opens and closes the page, in dark mode too (the owner's call); night is only for the section about the night, and the footer. Outfit speaks for BotDesk; Geist only appears on a desk, inside product UI. The headline's full stop is the logo's online light.
 
-**One thing moves by itself:** the hero's receipt comes in, "Checking the work…" and then line after line (CSS alone, about two seconds; without motion it's simply there). Everything else moves because the visitor did something. The bots blink and look around, as everywhere.
+**One thing moves by itself:** the hero's receipt, "Checking the work…" and then the paper prints out line by line (CSS, under three seconds, once it's on the screen; without motion it's simply there). Everything else moves because the visitor did something. The bots blink and look around, as everywhere.
 
 The server sends the finished page, so nothing waits for a script.
 

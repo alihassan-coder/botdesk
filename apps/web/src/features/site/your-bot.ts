@@ -27,5 +27,5 @@ export function nameYourBot(next: string) {
 export function useYourBot(): { typed: string; bot: SiteBot } {
   const typed = useSyncExternalStore(subscribe, () => name, () => NAMES[0]);
   const shown = typed.trim() || "Your bot";
-  return { typed, bot: { name: shown, role: "", shape: shapeForName(shown), color: PALETTE.lilac.hex } };
+  return { typed, bot: { name: shown, role: "", shape: shapeForName(shown), color: PALETTE.lime.hex } };
 }

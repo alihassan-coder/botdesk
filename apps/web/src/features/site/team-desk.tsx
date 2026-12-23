@@ -16,7 +16,7 @@ import { NAMES, nameYourBot, useYourBot } from "./your-bot";
 /* Five bots don't fit on a phone's desk: there it's Chief, one teammate and yours. */
 const TASKS: { bot: SiteBot; mood: Mood; task: string; status: TaskStatus; hidden?: string }[] = [
   { bot: TEAM.researcher, mood: "done", task: "Compare our prices with two rivals", status: "done", hidden: "max-sm:hidden" },
-  { bot: TEAM.bugs, mood: "working", task: "Find out why the welcome email is late", status: "working" },
+  { bot: TEAM.bugs, mood: "thinking", task: "Find out why the welcome email is late", status: "working" },
   { bot: TEAM.sales, mood: "ready", task: "Write to the 12 people who asked first", status: "queued", hidden: "max-lg:hidden" },
 ];
 

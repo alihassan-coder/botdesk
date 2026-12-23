@@ -66,7 +66,7 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 ## 5. Release 3, joined on `next/green`
 
 - **Second opinion:** before you approve, another AI says when an action doesn't fit what you asked, in two exact quotes. An owner or admin says which company's AI may read bots' work (ADR 0041).
-- **Undo:** one click takes back a label, an archive, a draft or a file change a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)). After an undo, Continue and Try again don't take that run up again, because its saved work still says the undone thing is done: the person tells the bot what to do now. What bots did before this release can't be undone. Its migration is `e3b7a90d5c24`.
+- **Undo:** one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it is built but off (`undo_files`) while its review is being fixed on `next/undo`. After an undo, Continue and Try again don't take that run up again, because its saved work still says the undone thing is done: the person tells the bot what to do now. What bots did before this release can't be undone. Its migration is `e3b7a90d5c24`.
 - **Desktop app:** models that OpenCode lists a moment after it starts are shown; an OpenCode older than 2.0.25 can't list them, so the app says to update it.
 - **Models & keys says when bots can't search the web** with the keys there are (Gemini or Groq alone), and what fixes it (ADR 0038).
 - **Photos:** one that's too big is sent as a smaller copy instead of being refused (ADR 0039).

@@ -6,12 +6,15 @@ the first time a run talks to Claude, not when the API starts.
 
 import asyncio
 from functools import cached_property
+from typing import Any
 
 import anthropic
 import httpx2
 from langchain_anthropic import ChatAnthropic
+from langchain_core.language_models import LanguageModelInput
 
 from src.model_providers.base import CHAT_TIMEOUT
+from src.model_providers.prompt_cache import CACHE_CONTROL, has_cache_points, with_cache_control
 
 # The Anthropic SDK runs on httpx2 (and refuses httpx objects), so its timeout is its own type.
 _SDK_TIMEOUT = anthropic.Timeout(**CHAT_TIMEOUT.as_dict())
@@ -68,3 +71,15 @@ class SafeChatAnthropic(ChatAnthropic):
         params = {**self._client_params, "timeout": _SDK_TIMEOUT}
         http = _NoRedirectAsyncClient(base_url=params["base_url"], timeout=_SDK_TIMEOUT, follow_redirects=False)
         return _AsyncClient(**params, http_client=http)
+
+    def _get_request_payload(
+        self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        """A prompt that will be sent again (`prompt_cache.py`) is kept: up to each of its marks, and up to its
+        end, which Anthropic moves along as the run grows (the top-level `cache_control`)."""
+        messages = self._convert_input(input_).to_messages()
+        if has_cache_points(messages):
+            messages = with_cache_control(messages)
+            kwargs = {"cache_control": dict(CACHE_CONTROL), **kwargs}
+        payload: dict[str, Any] = super()._get_request_payload(messages, stop=stop, **kwargs)
+        return payload

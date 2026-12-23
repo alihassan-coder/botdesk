@@ -40,7 +40,7 @@ from src.runtime.graph.context import FROM_PERSON, _toolset
 from src.runtime.graph.correcting import CORRECT_REQUEST, SENT_BACK, is_correcting
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
-from src.runtime.prompt import TASK_RESULTS_OPEN
+from src.runtime.prompt import OWN_NOTE, TASK_RESULTS_OPEN
 from src.runtime.skills import READ_SKILL
 from src.services import pricing, run_service, trust_service, usage_service
 
@@ -56,8 +56,6 @@ EARLIER_LINES = 6  # of the chat, for the checker to understand the request
 NOT_CHECKED = "This was saved before another AI could check it."
 
 DONE = "done"
-
-OWN_NOTE = "[BotDesk]"  # how every message BotDesk itself writes into a run starts
 
 
 @dataclass(frozen=True)

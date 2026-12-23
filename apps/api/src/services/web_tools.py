@@ -20,7 +20,7 @@ from dataclasses import replace
 from typing import Any
 
 import httpx
-from botdesk_plugin_sdk import HttpError, NotDone, ToolContext, ToolResult
+from botdesk_plugin_sdk import HttpError, NotDone, Retry, ToolContext, ToolResult
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -88,8 +88,8 @@ class WebTools:
                 logger.info("Web search with %s failed for bot %s: %s", access.kind, ctx.bot_id, error)
                 problems.append(f"{access.name}: {str(error).rstrip('.')}.")
         if problems:
-            raise NotDone(f"The search didn't work. {' '.join(problems)} Try again in a moment, or tell the person.")
-        raise NotDone(self._no_search(on_custom_server))
+            raise NotDone(f"The search didn't work. {' '.join(problems)}", retry=Retry.later())
+        raise NotDone(self._no_search(on_custom_server), retry=Retry.never())
 
     async def _brave_connection(self, ctx: ToolContext) -> uuid.UUID | None:
         """The Brave Search account this run may use: the one chosen for the bot, else the organization's."""
@@ -165,7 +165,7 @@ class WebTools:
                 db, org_id=ctx.org_id, bot_id=ctx.bot_id, estimate_usd=MAX_SEARCHES * searcher.usd_per_search, now=now
             )
         if budget.stop:
-            raise NotDone(budget.stop)
+            raise NotDone(budget.stop, retry=Retry.never())
         async with httpx.AsyncClient(transport=self.transport, follow_redirects=False) as http:
             try:
                 answer = await search_web(http, searcher, access.api_key, query, recency, now=now)

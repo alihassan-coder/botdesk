@@ -1,6 +1,6 @@
 # Evaluations
 
-Two sets, both run by a real model. **The 20 real jobs** (`python -m evals`) are everyday tasks on pretend apps, run before each release: see [docs/testing/real-jobs.md](../../../docs/testing/real-jobs.md). **The basic checks** below (`python -m evals.basics`) are quick single behaviours on the demo tools.
+Two sets, both run by a real model. **The 21 real jobs** (`python -m evals`) are everyday tasks on pretend apps, run before each release: see [docs/testing/real-jobs.md](../../../docs/testing/real-jobs.md). **The basic checks** below (`python -m evals.basics`) are quick single behaviours on the demo tools.
 
 Real tasks run by a bot with a real model, each checked by what the bot did: the tools it used, the approvals it asked for, and, for a few, what it said. The pass rate tells you whether a change to the agent made it better or worse. Run them before and after a change to the runtime or the prompt, with the same model.
 

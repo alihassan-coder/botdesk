@@ -34,6 +34,7 @@ dependencies = [
     "pydantic-settings>=2.16.2",
     "pypdf>=7.1.1",
     "pyyaml>=6.0",
+    "regex>=2026.11.9",
     "sqlalchemy[asyncio]>=2.1.8",
     "trafilatura>=2.4.0,<3",
     "uvicorn[standard]>=0.54.0",
@@ -96,5 +97,5 @@ plugins = ["pydantic.mypy"]
 files = ["src", "tests", "migrations", "evals"]
 
 [[tool.mypy.overrides]]
-module = ["mem0", "mem0.*", "croniter"]  # ship no type hints
+module = ["mem0", "mem0.*", "croniter", "regex"]  # ship no type hints
 ignore_missing_imports = true

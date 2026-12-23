@@ -18,6 +18,7 @@ from langchain_core.messages import (
 from langchain_core.runnables import Runnable
 
 from src.core.database import utcnow
+from src.model_providers.prompt_cache import without_cache_points
 from src.plugins.registry import RegisteredTool
 from src.runtime import tool_search
 from src.runtime.chat_model import (
@@ -144,7 +145,7 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
         seen = shown_to(deps, model_id) and not call.pictures_refused
         messages = await with_pictures(deps, messages, call.pictures, seen=seen)
     if call.only_words:
-        messages = as_words(messages)
+        messages = without_cache_points(as_words(messages))
     streamed = Streamed()
     try:
         return await _stream_reply(

@@ -32,15 +32,19 @@ from src.model_providers.vision import takes_images
 
 # Local servers like Ollama take no key, but the OpenAI client insists on one.
 NO_KEY = "not-needed"
-FREE = Pricing(0.0, 0.0)
 
 ModelReader = Callable[[dict[str, Any]], ModelInfo | None]
 
 
 def _plain(raw: dict[str, Any]) -> ModelInfo | None:
-    """Most servers only give an id."""
+    """Most servers only give an id; some say how much the model reads (vLLM, LM Studio…)."""
     model = str(raw.get("id") or "")
-    return ModelInfo(model=model, name=model) if model else None
+    return ModelInfo(model=model, name=model, context_window=_window(raw)) if model else None
+
+
+def _window(raw: dict[str, Any]) -> int | None:
+    given = (raw.get(name) for name in ("context_window", "context_length", "max_model_len", "max_context_length"))
+    return next((tokens for tokens in given if isinstance(tokens, int) and tokens > 0), None)
 
 
 _NOT_CHAT = ("embedding", "tts", "whisper", "dall-e", "moderation", "audio", "realtime", "transcribe", "image")
@@ -88,14 +92,21 @@ def _openrouter(raw: dict[str, Any]) -> ModelInfo | None:
     reads = (raw.get("architecture") or {}).get("input_modalities")
     pricing = raw.get("pricing") or {}
     prompt, completion = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
-    context = raw.get("context_length")
+    cache_read, cache_write = (_per_million(pricing.get(name)) for name in ("input_cache_read", "input_cache_write"))
     return ModelInfo(
         model=info.model,
         name=str(raw.get("name") or info.model),
-        context_window=context if isinstance(context, int) and context > 0 else None,
-        pricing=Pricing(prompt, completion) if prompt is not None and completion is not None else None,
+        context_window=info.context_window,
+        pricing=Pricing(prompt, completion, cache_read, cache_write)
+        if prompt is not None and completion is not None
+        else None,
         vision="image" in reads if isinstance(reads, list) else None,
     )
+
+
+def _is_free(info: ModelInfo) -> bool:
+    price = info.pricing
+    return price is not None and price.input_per_mtok == 0 and price.output_per_mtok == 0
 
 
 _GROQ_NOT_CHAT = ("whisper", "tts", "orpheus", "guard", "playai")
@@ -106,9 +117,7 @@ def _groq(raw: dict[str, Any]) -> ModelInfo | None:
     info = _plain(raw)
     if info is None or raw.get("active") is False or any(word in info.model for word in _GROQ_NOT_CHAT):
         return None
-    context = raw.get("context_window")
-    window = context if isinstance(context, int) and context > 0 else None
-    return ModelInfo(info.model, info.name, window, vision=takes_images("groq", info.model))
+    return replace(info, vision=takes_images("groq", info.model))
 
 
 def _bearer(api_key: str) -> dict[str, str]:
@@ -128,8 +137,8 @@ class OpenAICompatibleAdapter:
     # False: always Chat Completions. LangChain moves models with some names ("gpt-6…", "…codex") to
     # OpenAI's Responses API by itself, which only OpenAI is sure to have.
     responses_api: bool | None = False
-    # Whose own fields the chat model keeps between a tool call and its result (`openai_chat.py`).
-    keeps_reasoning_of: Literal["gemini", "openrouter"] | None = None
+    # Whose own fields the chat model speaks, beyond Chat Completions (`openai_chat.py`).
+    own_fields_of: Literal["openai", "gemini", "openrouter"] | None = None
 
     def _base(self, base_url: str | None) -> str:
         base = (self.base_url or base_url or "").rstrip("/")
@@ -155,10 +164,10 @@ class OpenAICompatibleAdapter:
         server's requests through `transport` (see `chat_http_client`)."""
         from langchain_openai import ChatOpenAI  # slow SDK: load on first use
 
-        from src.model_providers.openai_chat import GeminiChat, OpenRouterChat
+        from src.model_providers.openai_chat import GeminiChat, OpenAIChat, OpenRouterChat
 
-        classes = {None: ChatOpenAI, "gemini": GeminiChat, "openrouter": OpenRouterChat}
-        chat_class = classes[self.keeps_reasoning_of]
+        classes = {None: ChatOpenAI, "openai": OpenAIChat, "gemini": GeminiChat, "openrouter": OpenRouterChat}
+        chat_class = classes[self.own_fields_of]
         return chat_class(
             model_name=model,
             openai_api_key=SecretStr(api_key or NO_KEY),
@@ -186,13 +195,13 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
             if error.code == "provider_key_invalid":
                 raise
         models = await super().list_models(http, api_key, base_url)
-        return [replace(info, needs_credit=info.pricing != FREE) for info in models] if free_only else models
+        return [replace(info, needs_credit=not _is_free(info)) for info in models] if free_only else models
 
 
-OPENAI = OpenAICompatibleAdapter("https://api.openai.com/v1", _openai, responses_api=None)
+OPENAI = OpenAICompatibleAdapter("https://api.openai.com/v1", _openai, responses_api=None, own_fields_of="openai")
 GEMINI = OpenAICompatibleAdapter(
-    "https://generativelanguage.googleapis.com/v1beta/openai", _gemini, keeps_reasoning_of="gemini"
+    "https://generativelanguage.googleapis.com/v1beta/openai", _gemini, own_fields_of="gemini"
 )
-OPENROUTER = OpenRouterAdapter("https://openrouter.ai/api/v1", _openrouter, keeps_reasoning_of="openrouter")
+OPENROUTER = OpenRouterAdapter("https://openrouter.ai/api/v1", _openrouter, own_fields_of="openrouter")
 GROQ = OpenAICompatibleAdapter("https://api.groq.com/openai/v1", _groq)
 CUSTOM = OpenAICompatibleAdapter(None, stream_usage=False)

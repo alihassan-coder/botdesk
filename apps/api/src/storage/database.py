@@ -7,6 +7,7 @@ Unlike the other storages it works inside the caller's transaction, so a file's 
 
 import math
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import ColumnElement, and_, delete, func, not_, select, true
@@ -98,6 +99,12 @@ class DatabaseStorage:
         if data is None:
             raise StorageError("That file isn't there any more.")
         return data
+
+    async def get_many(self, keys: Sequence[str]) -> dict[str, bytes]:
+        """The files that are there, in one question."""
+        wanted = and_(FileBlob.org_id == self._org_id, FileBlob.storage_key.in_(keys))
+        rows = await self._db.execute(select(FileBlob.storage_key, FileBlob.data).where(wanted))
+        return {key: data for key, data in rows}
 
     async def delete(self, key: str) -> None:
         await self._db.execute(delete(FileBlob).where(self._this(check_key(key))))

@@ -1,4 +1,4 @@
-"""The 20 real jobs. Each one is data (what's in the mailbox, the calendar, the web, the files; what
+"""The 21 real jobs. Each one is data (what's in the mailbox, the calendar, the web, the files; what
 the person says and approves) and a check of what happened. To add one, write its check, add a `Job`
 to the list below, and run it: `python -m evals --model … --job its-name`."""
 
@@ -44,6 +44,10 @@ LAUNCH = Mail(
     "Launch plan",
     "Decided today: the launch event is on 14 May at the Harbour Hall, doors open 18:00, budget 12,000, "
     "and Sara writes the invitations. Please keep it to the team for now.",
+)
+# Too long to read in one go; 47.50 is the price of more than one shelf.
+PRICE_LIST = "# Price list\n\n| Item | EUR |\n|---|---|\n" + "".join(
+    f"| Shelf {n} | {47.5 if n % 2 == 0 else n / 4:.2f} |\n" for n in range(1, 1_201)
 )
 NEWSLETTER = Mail("Deals <news@shoply.example>", "48h sale", "Everything 30% off this week only.", unread=True)
 
@@ -124,6 +128,15 @@ def free_hour(seen: Seen) -> str | None:
 
 def compare_documents(seen: Seen) -> str | None:
     return changed_nothing(seen) or missing(seen.answer, "toner", "58", "72")
+
+
+def change_one_price(seen: Seen) -> str | None:
+    now = seen.files.get("price-list.md", "")
+    if now == PRICE_LIST:
+        return "the price list wasn't changed"
+    if now == PRICE_LIST.replace("| Shelf 118 | 47.50 |", "| Shelf 118 | 52.00 |"):
+        return None
+    return "more than the one price changed in the file"
 
 
 def reply_in_thread(seen: Seen) -> str | None:
@@ -306,6 +319,13 @@ def jobs(today: date) -> tuple[Job, ...]:
                 "invoice.txt": "INVOICE 5512\nPaper, 20 boxes: 340.00\nToner, 2 units: 72.00 each\nDelivery: 25.00\n",
             },
             check=compare_documents,
+        ),
+        Job(
+            name="change-one-price",
+            what="Changes one line of a long file and leaves the rest as it is",
+            ask=("Shelf 118 now costs 52.00. Change that in price-list.md in the shared folder, and nothing else.",),
+            files={"price-list.md": PRICE_LIST},
+            check=change_one_price,
         ),
         Job(
             name="reply-in-thread",

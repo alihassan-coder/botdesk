@@ -3,7 +3,15 @@
 from botdesk_plugin_sdk import NoArgs, ToolContext, ToolSpec
 
 from src.plugins.registry import RegisteredTool
-from src.runtime.tool_search import MAX_TOOLS_PER_CALL, is_on_demand, search, tools_for_call
+from src.runtime.tool_search import (
+    MAX_TOOLS_PER_CALL,
+    app_tokens_limit,
+    best_that_fit,
+    is_on_demand,
+    search,
+    tool_tokens,
+    tools_for_call,
+)
 
 
 async def _noop(_args: NoArgs, _ctx: ToolContext) -> dict[str, str]:
@@ -102,4 +110,46 @@ def test_a_call_never_gets_more_than_the_cap_and_the_newest_found_tools_always_f
 
 
 def test_one_rule_says_when_a_bot_gets_its_tools_on_demand() -> None:
-    assert not is_on_demand(40) and is_on_demand(41)
+    limit = app_tokens_limit(200_000)
+    assert not is_on_demand(40, 3_000, limit) and is_on_demand(41, 3_000, limit)  # many
+    assert not is_on_demand(12, limit, limit) and is_on_demand(12, limit + 1, limit)  # few, but big
+    assert not is_on_demand(60, 0, limit)  # only core tools: there's nothing to look up
+
+
+def test_a_small_model_gets_less_and_a_huge_one_isnt_filled_with_tools() -> None:
+    assert app_tokens_limit(32_000) == 3_200
+    assert app_tokens_limit(200_000) == app_tokens_limit(1_000_000) == 20_000  # paid for at every step
+    assert app_tokens_limit(None) == 12_800  # nobody says: as for 128,000
+
+
+# 12 tools of about 1,000 tokens each: fewer than 40, and more than a small model should carry.
+HEAVY = [_tool("mcp-erp", f"heavy_{i:02}", f"Heavy {i}", "x" * 3_900) for i in range(12)]
+
+
+def test_a_few_big_tools_are_looked_up_too() -> None:
+    every = [TEAM, *FILES, *HEAVY]
+    each = tool_tokens(HEAVY[0])
+    assert 950 < each < 1_050
+    assert not tools_for_call(every, core_plugins=CORE_PLUGINS, most_used=[], found=[], limit=20_000).on_demand
+
+    chosen = tools_for_call(
+        every,
+        core_plugins=CORE_PLUGINS,
+        most_used=[f"mcp-erp.heavy_{i:02}" for i in (7, 3, 5)],  # the most used first
+        found=[f"mcp-erp.heavy_{i:02}" for i in (0, 1, 2)],
+        limit=4 * each,
+    )
+    assert chosen.on_demand
+    # Half of the room is for the most used (two of them), and of those found the oldest made room.
+    assert _names(chosen.tools)[5:] == [f"mcp-erp.heavy_{i:02}" for i in (3, 7, 1, 2)]
+    assert sum(map(tool_tokens, chosen.tools[5:])) <= 4 * each
+
+
+def test_what_a_search_adds_fits_and_is_never_nothing() -> None:
+    each = tool_tokens(HEAVY[0])
+    assert best_that_fit(HEAVY[:5], 6 * each) == HEAVY[:3]  # half, so the next search leaves them there
+    assert best_that_fit(HEAVY[:5], 100) == HEAVY[:1]  # too big, and still the best match
+    chosen = tools_for_call(
+        [*FILES, *HEAVY], core_plugins=CORE_PLUGINS, most_used=[], found=["mcp-erp.heavy_04"], limit=100
+    )
+    assert _names(chosen.tools)[4:] == ["mcp-erp.heavy_04"]

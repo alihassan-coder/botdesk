@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin
 
 import httpx
-from botdesk_plugin_sdk import NotDone
+from botdesk_plugin_sdk import HttpResponse, NotDone, Retry
 
 from src.core.url_guard import PRIVATE_NETWORK, GuardedTransport, UnsafeUrl
 from src.services import document_text
@@ -51,6 +51,7 @@ _ASKS_FOR_JAVASCRIPT = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _LINK_GLUED_TO_A_WORD = re.compile(r"(\]\((?:<[^>]*>|[^()\s]*)\))(?=\w)")
+ANOTHER_ADDRESS = Retry.other_arguments("url")
 
 
 @dataclass(frozen=True)
@@ -82,11 +83,13 @@ async def read(url: str, *, otherwise: str, transport: httpx.AsyncBaseTransport 
     except UnsafeUrl as error:
         private = "That address is on a private network, which bots can't open."
         nowhere = f"We couldn't find {host}, or the address it leads to. Check the address."
-        raise NotDone(private if error.message == PRIVATE_NETWORK else nowhere) from None
+        raise NotDone(private if error.message == PRIVATE_NETWORK else nowhere, retry=ANOTHER_ADDRESS) from None
     except (TimeoutError, httpx.TimeoutException):
-        raise NotDone(f"{host} took too long to answer. Try again in a moment, or read another page.") from None
+        raise NotDone(f"{host} took too long to answer.", retry=Retry.later()) from None
     except httpx.HTTPError as error:
-        raise NotDone(f"Couldn't reach {host} ({type(error).__name__}). Check the address.") from None
+        raise NotDone(
+            f"Couldn't reach {host} ({type(error).__name__}). Check the address.", retry=ANOTHER_ADDRESS
+        ) from None
 
     if fetched.content_type == document_text.PDF:
         return await _pdf(fetched)
@@ -132,7 +135,7 @@ async def _fetch(url: str, otherwise: str, transport: httpx.AsyncBaseTransport) 
                     url = urljoin(str(target), response.headers["location"])
                     continue
                 if refusal := _refusal(response.status_code, site, otherwise):
-                    raise NotDone(refusal)
+                    raise NotDone(refusal, retry=_another_try(response))
                 return await _read_body(response)
     raise NotDone("This address keeps sending us on to another one, so the page can't be read.")
 
@@ -152,6 +155,11 @@ def _refusal(status: int, site: str, otherwise: str) -> str | None:
     if status >= 500:
         return f"{site} has a problem of its own just now ({status}). Try again in a moment, or read another page."
     return f"{site} didn't give the page ({status}). {otherwise}"
+
+
+def _another_try(response: httpx.Response) -> Retry | None:
+    headers = {name.lower(): value for name, value in response.headers.items()}
+    return HttpResponse(response.status_code, headers).retry
 
 
 async def _read_body(response: httpx.Response) -> _Fetched:

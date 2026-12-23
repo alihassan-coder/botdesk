@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 
-from botdesk_plugin_sdk import NotDone, ToolContext, ToolResult
+from botdesk_plugin_sdk import NotDone, Retry, ToolContext, ToolResult
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -27,6 +27,7 @@ from src.schemas.bot_tool import BotToolChange, BotToolsIn
 from src.schemas.routine import RoutineIn, RoutineOut, RoutineUpdate
 from src.services import organization_service
 from src.services.credential_vault import CredentialVault
+from src.services.tool_failures import retry_after
 
 if TYPE_CHECKING:
     from src.runtime.runner import RunManager
@@ -57,11 +58,13 @@ def _plain_errors[**P](
         except ToolFailed:
             raise
         except AppError as refused:  # the app's own checks refuse before anything is saved
-            raise ToolFailed(refused.message) from None
+            raise ToolFailed(refused.message, retry=retry_after(refused)) from None
         except ValidationError as invalid:
             first = invalid.errors()[0]
             where = ".".join(str(part) for part in first["loc"]) or "it"
-            raise ToolFailed(f"That doesn't fit ({where}: {first['msg']}).") from None
+            raise ToolFailed(
+                f"That doesn't fit ({where}: {first['msg']}).", retry=Retry.other_arguments(where.partition(".")[0])
+            ) from None
         except Exception:
             # Unexpected: it may have got partway, so not `NotDone`: the run asks a person to check.
             logger.exception("BotDesk tool %s failed in run %s", method.__name__, ctx.run_id)
@@ -268,14 +271,14 @@ class PlatformTools:
         """The bot with this handle, unless it's the one asking: a bot never changes itself (ADR 0029 §4)."""
         bot = await self._bot(db, access, handle)
         if bot.id == ctx.bot_id:
-            raise ToolFailed(CANT_CHANGE_ITSELF)
+            raise ToolFailed(CANT_CHANGE_ITSELF, retry=Retry.never())
         return bot
 
     async def _access(self, db: AsyncSession, ctx: ToolContext) -> Access:
         """The person who asked, as the web sees them: their organization and their role in it."""
         requester = await db.scalar(select(Run.requester_id).where(Run.id == ctx.run_id, Run.org_id == ctx.org_id))
         if requester is None:
-            raise ToolFailed(NO_PERSON)
+            raise ToolFailed(NO_PERSON, retry=Retry.never())
         found = await organization_service.org_and_role(db, org_id=ctx.org_id, user_id=requester)
         user = await db.get(User, requester)
         if found is None or user is None:

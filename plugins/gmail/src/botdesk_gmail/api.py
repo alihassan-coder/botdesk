@@ -7,7 +7,7 @@ own text only, never Google's answer (which can quote the request) or a header.
 
 from typing import Any
 
-from botdesk_plugin_sdk import HttpClient, HttpResponse
+from botdesk_plugin_sdk import HttpClient, HttpResponse, Retry, ToolError
 from botdesk_plugin_sdk.http import Params
 
 GMAIL_HOST = "gmail.googleapis.com"
@@ -15,11 +15,11 @@ GMAIL_API = f"https://{GMAIL_HOST}"
 USERS_ME = f"{GMAIL_API}/gmail/v1/users/me"
 
 
-class GmailError(Exception):
+class GmailError(ToolError):
     """Gmail said no, or answered something unreadable. The message is safe to show."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
-        super().__init__(message)
+    def __init__(self, message: str, status: int | None = None, *, retry: Retry | None = None) -> None:
+        super().__init__(message, retry=retry)
         self.status = status
 
 
@@ -36,7 +36,7 @@ async def post(http: HttpClient, path: str, *, what: str, account: str | None, b
 
 def _answer(response: HttpResponse, *, what: str, account: str | None) -> Any:
     if not response.ok:
-        raise GmailError(_failure(response, what=what, account=account), response.status_code)
+        raise GmailError(_failure(response, what=what, account=account), response.status_code, retry=response.retry)
     try:
         return response.json()
     except ValueError as error:

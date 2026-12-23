@@ -1,6 +1,6 @@
-# The 20 real jobs
+# The 21 real jobs
 
-Twenty everyday tasks a bot must do correctly, run by a real model and scored by code. Run them before each release, and before and after any change to the runtime or the prompt.
+Everyday tasks a bot must do correctly, run by a real model and scored by code. Run them before each release, and before and after any change to the runtime or the prompt.
 
 ## Run them
 
@@ -13,7 +13,7 @@ uv run python -m evals --model openai/gpt-6-luna --job next-tuesday --job asks-f
 uv run python -m evals compare evals/results/<before>.json evals/results/<after>.json
 ```
 
-You get a line per job as it finishes, then a table (passed or failed with the reason, steps, tokens, cost, time) and "18 of 20 passed". The same goes to `evals/results/` as JSON (not committed). `compare` lists what got worse and better. The command exits 1 when a job didn't pass.
+You get a line per job as it finishes, then a table (passed or failed with the reason, steps, tokens, cost, time) and "18 of 21 passed". The same goes to `evals/results/` as JSON (not committed). `compare` lists what got worse and better. The command exits 1 when a job didn't pass.
 
 - Each job gets a fresh organization in an in-memory database. It never reads the app's database, and nothing is sent anywhere except to the model's provider.
 - Runs, tools, policy, approvals, handoffs, limits and Files are the real ones. Gmail, the calendar and the web are a pretend world (`evals/world.py`). A scripted person approves what the job allows and denies the rest.
@@ -44,7 +44,7 @@ Job(
 )
 ```
 
-A job can also set `events`, `pages`, `files`, `teammates`, `fail_once`, `max_steps` and `continue_once`. Judge by what happened (`seen.world.sent`, `seen.calls`) and by facts (`has`, `missing` in `evals/checks.py`), never by exact wording. Then add its right way to `RIGHT` in `tests/journeys/test_evals_jobs.py`: that test plays every job with a scripted model, without a key, so a check that can't pass is caught.
+A job can also set `events`, `pages`, `files`, `teammates`, `fail_once`, `max_steps` and `continue_once`. Judge by what happened (`seen.world.sent`, `seen.calls`, `seen.files`) and by facts (`has`, `missing` in `evals/checks.py`), never by exact wording. Then add its right way to `RIGHT` in `tests/journeys/test_evals_jobs.py`: that test plays every job with a scripted model, without a key, so a check that can't pass is caught.
 
 ## Reading a failure
 

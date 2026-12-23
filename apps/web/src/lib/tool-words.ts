@@ -86,6 +86,8 @@ const TOOLS: Record<string, Words> = {
 
   "files.list": words("Looking through its files", "Looked through its files", "look through its files"),
   "files.read": words("Reading a file", "Read a file", "read a file", { about: fileAt, short: readPage, many: (n) => `Read ${n} files` }),
+  "files.search": words("Searching its files", "Searched its files", "search its files", { many: (n) => `Searched its files ${n} times` }),
+  "files.edit": words("Changing a file", "Changed a file", "change a file", { about: fileAt, short: { doing: "Changing", did: "Changed", base: "change" }, many: (n) => `Changed ${n} files` }),
   "files.save": words("Saving a file", "Saved a file", "save a file", { about: fileAt, short: { doing: "Saving", did: "Saved", base: "save" }, many: (n) => `Saved ${n} files` }),
   "files.delete": words("Deleting a file", "Deleted a file", "delete a file", { about: fileAt, short: { doing: "Deleting", did: "Deleted", base: "delete" }, many: (n) => `Deleted ${n} files` }),
 
@@ -105,7 +107,7 @@ const INSIDE = new Set([
   "browser.open", "browser.read", "browser.follow", "browser.search", "browser.back", "browser.screenshot", "browser.download",
   "computer.run", "computer.inspect", "computer.start_app", "computer.stop_app", "computer.app_logs", "computer.preview", "computer.open",
   "computer.screenshot", "computer.upload", "computer.download",
-  "files.list", "files.read", "files.save",
+  "files.list", "files.read", "files.search", "files.edit", "files.save",
   "platform.list_bots", "platform.get_bot", "platform.list_approvals", "platform.usage",
 ]);
 export const staysInside = (tool: string) => INSIDE.has(tool);

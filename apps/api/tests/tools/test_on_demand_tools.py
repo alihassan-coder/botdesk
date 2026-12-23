@@ -3,6 +3,7 @@ and that a found tool runs like any other."""
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -19,6 +20,7 @@ from src.core.database import utcnow
 from src.models import ToolExecution
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import ToolRegistry
+from src.runtime.chat_model import ModelPrice
 from src.runtime.graph import routing, tool_offer
 from src.runtime.prompt import PluginTools, build_prompt
 from src.runtime.tool_search import MAX_TOOLS_PER_CALL
@@ -81,6 +83,12 @@ class World:
 @pytest.fixture
 async def world(providers: FakeProviders) -> AsyncIterator[World]:
     """Ali's bot Sam has the CRM plugin's 60 tools on top of the usual ones. Runs really run."""
+    async with _a_world(providers, _crm()) as world:
+        yield world
+
+
+@asynccontextmanager
+async def _a_world(providers: FakeProviders, plugin: PluginManifest) -> AsyncIterator[World]:
     async with api_client(TEST_SETTINGS, providers) as (app, client):
         model = PlannedModel()
 
@@ -89,7 +97,7 @@ async def world(providers: FakeProviders) -> AsyncIterator[World]:
 
         app.state.runs.enabled = True
         app.state.runs.model_for = model_for
-        app.state.runs.registry.register(_crm())
+        app.state.runs.registry.register(plugin)
         me = await sign_up(client)
         org = f"{ORGS}/{me['organizations'][0]['id']}"
         bot = (await client.post(f"{org}/bots", json={"name": "Sam", "securityLevel": "autonomous"})).json()
@@ -108,6 +116,83 @@ async def test_a_bot_with_many_tools_gets_core_tools_and_the_ones_its_message_ne
     assert len(first) <= MAX_TOOLS_PER_CALL
     prompt = world.system_prompt()
     assert "find_tools" in prompt and "CRM (" in prompt  # told what else it can look for
+
+
+def _erp() -> PluginManifest:
+    """12 tools with long manuals, about 1,000 tokens each: too few to count as many."""
+    tools = tuple(
+        ToolSpec(
+            name=name,
+            title=name.replace("_", " "),
+            description=f"{name.replace('_', ' ')}. {'The manual goes on. ' * 190}",
+            args_model=NoArgs,
+            risk="read",
+            handler=_run_tool,
+        )
+        for name in ("close_the_books", "print_payslips", *(f"report_{i:02}" for i in range(10)))
+    )
+    return PluginManifest(id="erp", name="ERP", version="1", description="Books and wages.", tools=tools)
+
+
+@pytest.mark.parametrize(("reads", "on_demand"), [(32_000, True), (200_000, False)])
+async def test_a_few_big_tools_go_with_every_call_only_when_the_model_has_the_room(
+    providers: FakeProviders, reads: int, on_demand: bool
+) -> None:
+    async with _a_world(providers, _erp()) as world:
+
+        async def price_for(_org: uuid.UUID, model_id: str, _requester: uuid.UUID | None = None) -> ModelPrice:
+            return ModelPrice(model_id, "custom-1", None, reads)
+
+        world.app.state.runs.price_for = price_for
+        world.model.plan = [("find_tools", {"query": "print the payslips"})] if on_demand else []
+        await world.send("Please close the books")
+
+        first = world.model.offered[0]
+        assert ("find_tools" in first) is on_demand
+        assert "erp__close_the_books" in first  # its message asked for it
+        assert sum(name.startswith("erp__") for name in first) == (1 if on_demand else 12)
+        if on_demand:
+            assert "erp__print_payslips" in world.model.offered[1]
+            assert first == [name for name in world.model.offered[1] if name in first]  # only added to
+
+
+async def test_a_custom_servers_own_list_says_how_much_its_model_reads(providers: FakeProviders) -> None:
+    async with _a_world(providers, _erp()) as world:
+        org_id = uuid.UUID(world.org.rpartition("/")[2])
+        providers.answer("localhost", {"data": [{"id": "tiny", "max_model_len": 32_000}, {"id": "silent"}]})
+        body = {"label": "vLLM", "baseUrl": "http://localhost:8001/v1"}
+        server = (await world.client.put(f"{world.org}/providers/custom", json=body)).json()["id"]
+        price_for, catalog = world.app.state.runs.price_for, world.app.state.models
+
+        catalog.forget(org_id, server)  # as after a restart: the first run asks once, the others don't
+        asked = providers.calls_to("localhost")
+        assert (await price_for(org_id, f"{server}:tiny", None)).context_window == 32_000
+        assert (await price_for(org_id, f"{server}:silent", None)).context_window is None
+        assert providers.calls_to("localhost") == asked + 1
+
+        catalog.forget(org_id, server)
+        providers.answers.pop("localhost")  # it's down: nobody knows, and nothing breaks
+        assert (await price_for(org_id, f"{server}:tiny", None)).context_window is None
+
+
+async def test_the_tools_tab_knows_a_model_that_was_listed(providers: FakeProviders) -> None:
+    async with _a_world(providers, _erp()) as world:
+        listed = [{"id": "small", "context_window": 32_000}, {"id": "large", "context_window": 200_000}]
+        providers.answer("api.groq.com", {"data": listed})
+        key = {"apiKey": "test-groq-key-not-real-1234"}
+        assert (await world.client.put(f"{world.org}/providers/groq", json=key)).status_code == 200
+        assert (await world.client.get(f"{world.org}/models")).status_code == 200  # someone picks a model
+
+        async def tab(model_id: str) -> bool:
+            changed = await world.client.patch(f"{world.org}/bots/{world.bot_id}", json={"modelId": model_id})
+            assert changed.status_code == 200, changed.text
+            plugins = (await world.client.get(f"{world.org}/bots/{world.bot_id}/tools")).json()["plugins"]
+            assert not next(p for p in plugins if p["pluginId"] == "files")["onDemand"]
+            on_demand: bool = next(p for p in plugins if p["pluginId"] == "erp")["onDemand"]
+            return on_demand
+
+        assert await tab("groq:small") is True
+        assert await tab("groq:large") is False
 
 
 async def test_find_tools_adds_what_it_found_for_the_next_steps_and_a_found_tool_runs(world: World) -> None:

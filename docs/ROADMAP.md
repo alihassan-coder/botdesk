@@ -79,13 +79,13 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] A run at its step or time limit answers with what it did and what's left, instead of stopping mid-task; Continue goes on in the same message
 - [x] An empty answer gets one reminder to answer the person
 - [x] A loop guard: the same call three times, or three failures in a row, and the bot is told to change approach; a misspelt tool name gets the closest real names
-- [ ] Tool errors say whether trying again can help (busy or timed out, or refused for good)
+- [x] Tool errors say whether trying again can help (busy or timed out, or refused for good)
 - [x] A real-model evaluation suite (`apps/api/evals`): 14 real tasks judged by what the bot did, with a pass rate to compare; run before releases with a key
 - [x] Later runs see a digest of the tool work earlier runs did in the chat; bots know today's date and time where the person is; memory learns from the person's words after outside text too ([ADR 0045](adr/0045-learning-after-outside-text.md)); a bot opens the web addresses it was given ([ADR 0037](adr/0037-opening-addresses-a-bot-was-given.md))
 - [x] Read-only lookups in one step run at the same time (`run_reads`)
-- [ ] On-demand tools switch on by the tools' size in tokens, not only their count
-- [ ] Files: edit part of a file and search across files
-- [ ] Prompt order for caching (stable parts first) and caching on providers that support it
+- [x] On-demand tools switch on by the tools' size in tokens, not only their count ([ADR 0049](adr/0049-on-demand-tools-by-size.md))
+- [x] Files: edit part of a file and search across files (`files.edit`, `files.search`)
+- [x] Prompt order for caching (stable parts first) and caching on providers that support it: a run only adds to its prompt ([ADR 0050](adr/0050-a-run-only-adds-to-its-prompt.md))
 - [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
 
 ### Real AI

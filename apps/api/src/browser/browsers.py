@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urljoin, urlsplit
 
-from botdesk_plugin_sdk import NotDone
+from botdesk_plugin_sdk import NotDone, Retry
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, Route, WebSocketRoute, async_playwright
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeout
@@ -212,7 +212,7 @@ class Browsers:
             page = _page(session)
             raw = await page.evaluate(INSPECT_JS, ref)
             if raw is None:
-                raise BrowserUnavailable(GONE.format(ref=ref))
+                raise BrowserUnavailable(GONE.format(ref=ref), retry=Retry.other_arguments("ref"))
             check(Element.from_js(raw))
             target = page.locator(f'[data-botdesk-ref="{ref}"]').first
             if action == "click":
@@ -239,7 +239,7 @@ class Browsers:
             page = _page(session)
             raw = await page.evaluate(INSPECT_JS, ref)
             if raw is None:
-                raise BrowserUnavailable(GONE.format(ref=ref))
+                raise BrowserUnavailable(GONE.format(ref=ref), retry=Retry.other_arguments("ref"))
             element = Element.from_js(raw)
             if not element.is_link:
                 raise BrowserUnavailable(f"[{ref}] is a {element.kind}, not a link to a file.")
@@ -421,7 +421,7 @@ class Browsers:
             try:
                 return await work(session)
             except PlaywrightTimeout:
-                raise BrowserUnavailable("The page didn't answer in time.") from None
+                raise BrowserUnavailable("The page didn't answer in time.", retry=Retry.after_checking()) from None
             except PlaywrightError as error:
                 raise BrowserUnavailable(_explain(error)) from None
             finally:
@@ -464,7 +464,7 @@ class Browsers:
         async with self._local_cap:
             local_open = sum(1 for session in self._sessions.values() if session.provider == "local")
             if local_open + self._local_starting >= self.settings.max_sessions:
-                raise BrowserUnavailable(BUSY)
+                raise BrowserUnavailable(BUSY, retry=Retry.later())
             self._local_starting += 1
         try:
             return await self._launch(playwright, key)
@@ -493,7 +493,7 @@ class Browsers:
             )
         except PlaywrightError as error:
             if "Executable doesn't exist" in str(error) or "is not found" in str(error):
-                raise BrowserUnavailable(NOT_INSTALLED) from None
+                raise BrowserUnavailable(NOT_INSTALLED, retry=Retry.never()) from None
             logger.exception("The browser for bot %s didn't start", bot_id)
             raise BrowserUnavailable("The browser didn't start on this server.") from None
 
@@ -562,7 +562,7 @@ async def _connect(playwright: Playwright, key: BotKey, launch: Launch) -> _Sess
             await asyncio.shield(cloud.release())
         if isinstance(error, PlaywrightError):
             raise BrowserUnavailable(
-                f"BotDesk couldn't connect to the {name} browser. Try again in a moment."
+                f"BotDesk couldn't connect to the {name} browser. Try again in a moment.", retry=Retry.later()
             ) from None
         raise
     # The page runs on the provider's network, not this server's: no address check needed.

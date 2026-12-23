@@ -20,12 +20,13 @@ from botdesk_plugin_sdk.http import (
     HttpClient,
     HttpError,
     HttpResponse,
+    NoAnswer,
     NoHttp,
     NotConnected,
     ResponseTooLarge,
 )
 from botdesk_plugin_sdk.manifest import ENTRY_POINT_GROUP, MANIFEST_VERSION, PluginManifest, manifest_json
-from botdesk_plugin_sdk.outcome import NotDone
+from botdesk_plugin_sdk.outcome import NotDone, Retry, ToolError
 from botdesk_plugin_sdk.risk import EGRESS_KINDS, RISK_CLASSES, Egress, RiskClass
 from botdesk_plugin_sdk.tool import (
     Confirmation,
@@ -57,6 +58,7 @@ __all__ = [
     "HttpClient",
     "HttpError",
     "HttpResponse",
+    "NoAnswer",
     "NoArgs",
     "NoHttp",
     "NotConnected",
@@ -66,9 +68,11 @@ __all__ = [
     "PluginError",
     "PluginManifest",
     "ResponseTooLarge",
+    "Retry",
     "RiskClass",
     "ToolConfirm",
     "ToolContext",
+    "ToolError",
     "ToolHandler",
     "ToolResult",
     "ToolSpec",

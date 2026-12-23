@@ -13,7 +13,7 @@ actions after it ask a person). Open a result with the Browser plugin (`browser.
 import html
 import re
 
-from botdesk_plugin_sdk import ApiKeyAuth, NotDone, PluginManifest, ToolContext, ToolResult, ToolSpec
+from botdesk_plugin_sdk import ApiKeyAuth, NotDone, PluginManifest, Retry, ToolContext, ToolResult, ToolSpec
 from pydantic import BaseModel, Field
 
 API = "https://api.search.brave.com/res/v1/web/search"
@@ -46,11 +46,16 @@ def brave_search_plugin() -> PluginManifest:
         }
         response = await ctx.http.request("GET", API, params=params, headers={"Accept": "application/json"})
         if response.status_code in (401, 403, 422):
-            raise NotDone("Brave Search refused the key. Check it in Connect apps.")
+            raise NotDone("Brave Search refused the key. Check it in Connect apps.", retry=Retry.never())
         if response.status_code == 429:
-            raise NotDone("Brave Search's limit for this key is reached. Try again later, or raise the plan.")
+            raise NotDone(
+                "Brave Search's limit for this key is reached. Try again later, or raise the plan.",
+                retry=response.retry,
+            )
         if not response.ok:
-            raise NotDone(f"Brave Search couldn't search just now (it answered {response.status_code}).")
+            raise NotDone(
+                f"Brave Search couldn't search just now (it answered {response.status_code}).", retry=response.retry
+            )
         web = response.json().get("web") or {}
         results = [
             {

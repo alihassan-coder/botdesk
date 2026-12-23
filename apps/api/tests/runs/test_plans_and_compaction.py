@@ -4,6 +4,7 @@ work, and compaction of long runs (older tool results cut short, the latest whol
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from itertools import pairwise
 
 import httpx
 import pytest
@@ -140,13 +141,13 @@ def test_outside_text_stays_inside_its_label_when_cut() -> None:
     assert first.index("more characters cut") < first.index("</untrusted-content>")
 
 
-def test_from_one_step_to_the_next_only_the_result_that_aged_out_changes() -> None:
-    """Kind to the provider's prompt cache: the earlier messages stay the same, call after call."""
-    before = compact(_turns([30_000] * 10))
-    after = compact(_turns([30_000] * 11))  # one more result
-    changed = [i for i, (a, b) in enumerate(zip(before, after, strict=False)) if a.content != b.content]
-    # Result 7 was one of the latest three (7, 8, 9) and now isn't (8, 9, 10): it alone is cut now.
-    assert changed == [2 + 2 * 7]
+def test_a_long_run_changes_what_it_sent_before_only_now_and_then() -> None:
+    """Kind to the provider's prompt cache: most steps begin with exactly what the step before sent."""
+    steps = [compact(_turns([12_000] * count)) for count in range(1, 41)]  # results as long as they get
+    changed = [step for step, (before, after) in enumerate(pairwise(steps)) if after[: len(before)] != before]
+    assert len(changed) <= 7  # of 39: every fifth or sixth step once the budget is used up
+    for step in steps:  # and never more than the budget
+        assert sum(len(str(m.content)) for m in step if isinstance(m, ToolMessage)) <= MAX_RESULT_CHARS
 
 
 def test_results_that_arent_text_count_and_stay_whole() -> None:

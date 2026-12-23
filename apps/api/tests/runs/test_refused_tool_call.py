@@ -120,7 +120,7 @@ async def test_a_refused_tool_call_is_tried_again_with_the_providers_reason(worl
     assert note.text.startswith("[BotDesk]") and REASON in note.text
     assert retried[:-1] == refused  # the same call, with the reason added
     # The note was for that one call: later steps don't carry it, and the chat never shows it.
-    assert all("[BotDesk]" not in m.text for m in world.model.prompts[-1])
+    assert all(REASON not in m.text for m in world.model.prompts[-1])
     assert "[BotDesk]" not in str(items)
 
 

@@ -4,7 +4,17 @@ line and trigger. Pure functions, no database."""
 from langchain_core.messages import HumanMessage
 
 from src.runtime.chat_model import StandInModel
-from src.runtime.prompt import TaskBrief, Teammate, from_another_bot, handoff_prompt, results_text, roster, system_text
+from src.runtime.prompt import (
+    HistoryLine,
+    TaskBrief,
+    Teammate,
+    build_prompt,
+    from_another_bot,
+    handoff_prompt,
+    results_text,
+    roster,
+    system_text,
+)
 
 
 def test_the_results_message_wraps_each_result_and_says_they_are_not_instructions() -> None:
@@ -117,16 +127,20 @@ def test_the_roster_lists_thirty_teammates_and_says_how_many_more() -> None:
 def test_a_child_is_told_its_task_instead_of_the_guest_and_mention_lines() -> None:
     task = TaskBrief("t1", "Draft openers", None, "Chief", "chief", None)
 
-    text = system_text(bot_name="Sales", instructions="", memories=[], guest=True, asked_by_bot=True, task=task)
+    line = HistoryLine(from_this_bot=False, text=handoff_prompt(task))
+    prompt = build_prompt(
+        bot_name="Sales", instructions="", memories=[], history=[line], guest=True, asked_by_bot=True, task=task
+    )
 
+    text = "\n".join(message.text for message in prompt)
     assert "Chief (@chief) handed you a task for a member of your organization." in text
     assert "guest" not in text and "@mentioned you" not in text
     assert handoff_prompt(task) == "Task from Chief (@chief): Draft openers"
 
 
 def test_only_a_bot_that_can_hand_off_is_told_how() -> None:
-    plain = system_text(bot_name="Chief", instructions="", memories=[])
-    able = system_text(bot_name="Chief", instructions="", memories=[], can_hand_off=True, teammates=[])
+    plain = system_text(bot_name="Chief", instructions="")
+    able = system_text(bot_name="Chief", instructions="", can_hand_off=True, teammates=[])
 
     assert "team__handoff" not in plain
     assert "You can hand tasks to teammates with team__handoff." in able

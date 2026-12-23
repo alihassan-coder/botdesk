@@ -1,16 +1,18 @@
-"""On-demand tools (ADR 0024): a bot with more tools than fit in one model call gets its core
+"""On-demand tools (ADR 0024, 0049): a bot whose tools take too much of a model call gets its core
 tools plus the ones it needs, and looks up the rest with `find_tools`. This module is the search:
 keyword ranking (BM25) over a bot's own tools, in this process. No key, no service, no index to
 keep: the bot's tools are read fresh every step, and a few hundred are ranked in well under a
 millisecond.
 """
 
+import json
 import math
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any
 
 from src.plugins.registry import RegisteredTool
 
@@ -25,11 +27,35 @@ MOST_USED_WINDOW = timedelta(days=30)
 PRESELECTED = 8
 FOUND_PER_SEARCH = 5
 MAX_TOOLS_PER_CALL = 60
+# The apps' tools (all but the core plugins') may take this share of what the model can read at once, and
+# never more than this many tokens, however much it reads: they're paid for with every step.
+WINDOW_SHARE = 0.1
+MAX_APP_TOKENS = 20_000
+UNKNOWN_WINDOW = 128_000  # what a provider's list doesn't say (OpenAI's, many custom servers')
 
 
-def is_on_demand(tool_count: int) -> bool:
-    """Whether a bot with this many tools gets them on demand. The run and the Tools tab both ask here."""
-    return tool_count > SMALL_TOOLSET
+def app_tokens_limit(context_window: int | None) -> int:
+    """How many tokens of apps' tools go with every call of a model that reads `context_window` tokens."""
+    return min(int((context_window or UNKNOWN_WINDOW) * WINDOW_SHARE), MAX_APP_TOKENS)
+
+
+DEFAULT_LIMIT = app_tokens_limit(None)
+
+
+def is_on_demand(tool_count: int, app_tokens: int, limit: int) -> bool:
+    """Whether a bot with this many tools, whose apps' tools take `app_tokens`, gets them on demand. The run
+    and the Tools tab both ask here."""
+    return app_tokens > 0 and (tool_count > SMALL_TOOLSET or app_tokens > limit)
+
+
+def definition_tokens(definition: Mapping[str, Any]) -> int:
+    """About how many tokens a tool's definition takes in a model call: a token is roughly 4
+    characters of its JSON (models' own counts differ a little; this is for comparing)."""
+    return math.ceil(len(json.dumps(definition, separators=(",", ":"), ensure_ascii=False)) / 4)
+
+
+def tool_tokens(tool: RegisteredTool) -> int:
+    return definition_tokens(tool.for_model())
 
 
 # BM25's usual constants: how fast repeats of a word stop adding, and how much a long text is discounted.
@@ -154,29 +180,53 @@ class OfferedTools:
 
 
 def tools_for_call(
-    tools: Sequence[RegisteredTool], *, core_plugins: frozenset[str], most_used: Sequence[str], found: Sequence[str]
+    tools: Sequence[RegisteredTool],
+    *,
+    core_plugins: frozenset[str],
+    most_used: Sequence[str],
+    found: Sequence[str],
+    limit: int = DEFAULT_LIMIT,
 ) -> OfferedTools:
-    """Which of a bot's `tools` (in their steady order) go with a model call. Up to SMALL_TOOLSET,
-    all of them. Above it: the core plugins' tools and the `most_used` (in the tools' order), then
-    the `found` ones in the order they were found, so the start of the list doesn't change between
-    steps (providers cache it). With `find_tools`, at most MAX_TOOLS_PER_CALL: when the found ones
-    don't all fit, the oldest make room, so what a search just found is always offered. Names the
-    bot doesn't have, and repeats, are ignored."""
-    if not is_on_demand(len(tools)):
+    """Which of a bot's `tools` (in their steady order) go with a model call: all of them, unless they're many
+    or big (`is_on_demand`, `limit` tokens for the apps'). Then the core plugins' tools and the `most_used`
+    (the most used first; in the tools' order), then the `found` ones in the order they were found, so the
+    start of the list doesn't change between steps (providers cache it). With `find_tools`, at most
+    MAX_TOOLS_PER_CALL, and `limit` tokens of apps' tools, half of them for the most used: when the found ones
+    don't all fit, the oldest make room, so what a search just found is always offered. Names the bot doesn't
+    have, and repeats, are ignored."""
+    apps = {tool.name: tool for tool in tools if tool.plugin_id not in core_plugins}
+    tokens = {name: tool_tokens(tool) for name, tool in apps.items()}
+    if not is_on_demand(len(tools), sum(tokens.values()), limit):
         return OfferedTools(list(tools))
-    by_name = {tool.name: tool for tool in tools}
-    most_used_names = set(most_used)
+    used = set(_that_fit([name for name in dict.fromkeys(most_used) if name in apps], tokens, limit // 2))
     room = MAX_TOOLS_PER_CALL - 1  # one place is `find_tools`'s
-    always = [tool for tool in tools if tool.plugin_id in core_plugins or tool.name in most_used_names][:room]
+    always = [tool for tool in tools if tool.name not in apps or tool.name in used][:room]
     always_names = {tool.name for tool in always}
-    found_tools: list[RegisteredTool] = []
-    for name in dict.fromkeys(found):  # in order, each once
-        if name in by_name and name not in always_names:
-            found_tools.append(by_name[name])
-    space = room - len(always)
-    offered = always + (found_tools[-space:] if space > 0 else [])
+    newest = [name for name in reversed(list(dict.fromkeys(found))) if name in apps and name not in always_names]
+    left = limit - sum(tokens[name] for name in used)
+    fit = _that_fit(newest[: room - len(always)], tokens, left, at_least=1)
+    offered = always + [apps[name] for name in reversed(fit)]
     offered_names = {tool.name for tool in offered}
     return OfferedTools(offered, on_demand=True, not_offered=[tool for tool in tools if tool.name not in offered_names])
+
+
+def best_that_fit(tools: Sequence[RegisteredTool], limit: int) -> list[RegisteredTool]:
+    """Of a search's `tools`, best first, as many as one search may add: half of what fits a call, so the
+    next search leaves these in place. Always the best one, however big."""
+    names = _that_fit([tool.name for tool in tools], {t.name: tool_tokens(t) for t in tools}, limit // 2, at_least=1)
+    return list(tools[: len(names)])
+
+
+def _that_fit(names: Sequence[str], tokens: Mapping[str, int], limit: int, *, at_least: int = 0) -> list[str]:
+    """`names` from the first on, for as long as they fit `limit` tokens together."""
+    taken: list[str] = []
+    total = 0
+    for name in names:
+        total += tokens[name]
+        if total > limit and len(taken) >= at_least:
+            break
+        taken.append(name)
+    return taken
 
 
 # The search tool a bot with on-demand tools is offered. Handled inside the run's graph, not as a

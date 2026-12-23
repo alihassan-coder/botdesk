@@ -2,10 +2,10 @@
 tool results cut short, so each model call stays within what the model reads well and what it costs.
 The latest results stay whole; the run's state keeps everything, only the call is lighter.
 
-Kind to the provider's prompt cache: once a run's results (whole, as the state keeps them) pass the
-budget, every result older than the latest few is cut, so from one step to the next only the result
-that just stopped being one of the latest changes, near the end of the history. (Cutting "oldest first
-until it fits" would change an early message at almost every step, and miss the cache each time.)
+Kind to the provider's prompt cache, which keeps a prompt only up to the first thing that changed
+(`model_providers/prompt_cache.py`): results are cut in one go. When what the run still sends of them passes
+the budget, every result older than the latest few is cut; then nothing changes until the budget is passed
+again, several results later. (Cutting one more at each step would send the rest anew each time.)
 
 `tight` is the last resort, for a call the provider refused as too big (a small model, or a free tier
 that takes few tokens at once): every result but the latest is cut, and the latest too, and the digests of
@@ -29,28 +29,38 @@ _TOO_BIG = "because the whole result is too big for this model. Ask for a smalle
 
 
 def compact(messages: list[BaseMessage], *, tight: bool = False) -> list[BaseMessage]:
-    """`messages` with every tool result but the latest KEEP_LATEST cut, once all results together
-    pass MAX_RESULT_CHARS; with `tight`, every result but the latest cut, and the latest cut to
-    TIGHT_LATEST. Results that aren't text (images) count, and are kept as they are."""
+    """`messages` with the older tool results cut, each time the results pass MAX_RESULT_CHARS together; with
+    `tight`, every result but the latest cut, and the latest cut to TIGHT_LATEST. Results that aren't text
+    (images) count, and are kept as they are. What was cut for the first messages stays cut when more follow."""
     if tight:
         messages = [message for message in messages if not _is_digest(message)]
     results = [i for i, message in enumerate(messages) if isinstance(message, ToolMessage)]
-    if tight:
-        older, latest = results[:-1], results[-1:]
-    elif sum(len(str(messages[i].content)) for i in results) > MAX_RESULT_CHARS:
-        older, latest = results[:-KEEP_LATEST], []
-    else:
-        return messages
     compacted = list(messages)
-    for i in older:
-        content = compacted[i].content
-        if isinstance(content, str) and len(content) > CUT_TO * 2:
-            compacted[i] = compacted[i].model_copy(update={"content": _cut(content, CUT_TO, _READ_BEFORE)})
-    for i in latest:
-        content = compacted[i].content
-        if isinstance(content, str) and len(content) > TIGHT_LATEST:
-            compacted[i] = compacted[i].model_copy(update={"content": _cut(content, TIGHT_LATEST, _TOO_BIG)})
+    if tight:
+        for i in results[:-1]:
+            compacted[i] = _shortened(compacted[i], CUT_TO, _READ_BEFORE)
+        for i in results[-1:]:
+            compacted[i] = _shortened(compacted[i], TIGHT_LATEST, _TOO_BIG, longer_than=TIGHT_LATEST)
+        return compacted
+    # As the run went: each result came in, and when that was too much, the older ones were cut.
+    sent = 0
+    for count, newest in enumerate(results, start=1):
+        sent += len(str(compacted[newest].content))
+        if sent <= MAX_RESULT_CHARS:
+            continue
+        for i in results[: max(count - KEEP_LATEST, 0)]:
+            whole = len(str(compacted[i].content))
+            compacted[i] = _shortened(compacted[i], CUT_TO, _READ_BEFORE)
+            sent -= whole - len(str(compacted[i].content))
     return compacted
+
+
+def _shortened(message: BaseMessage, keep: int, why: str, *, longer_than: int = CUT_TO * 2) -> BaseMessage:
+    """The message with its text cut to `keep` characters, unless it's hardly longer than that."""
+    content = message.content
+    if not isinstance(content, str) or len(content) <= longer_than:
+        return message
+    return message.model_copy(update={"content": _cut(content, keep, why)})
 
 
 def _is_digest(message: BaseMessage) -> bool:

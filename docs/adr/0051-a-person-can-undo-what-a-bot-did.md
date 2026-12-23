@@ -1,6 +1,6 @@
 # ADR 0051: A person can undo what a bot did
 
-Status: accepted, 2026-12-23; not built yet. Builds on [ADR 0041](0041-bots-prove-their-work-and-earn-trust.md) (receipts, earned trust) and [ADR 0004](0004-agent-runtime-and-safety.md) (tool records).
+Status: accepted, 2026-12-23. The server side is built; settings, bots and routines (below) aren't yet. Builds on [ADR 0041](0041-bots-prove-their-work-and-earn-trust.md) (receipts, earned trust) and [ADR 0004](0004-agent-runtime-and-safety.md) (tool records).
 
 ## Context
 
@@ -16,21 +16,24 @@ ADR 0041 already lists "undone" as a reason to lose trust. Nothing can set it.
 
 - A tool says how it's undone (`ToolSpec.undo`), next to how it's confirmed (`confirm`). No `undo`, no button. BotDesk never guesses an opposite.
 - An undo puts back **what was there before**, not the opposite of the action. "Add the label Customers" on a thread that had it already changes nothing, so its undo must change nothing. The tool therefore records what it really changed.
-- An undo **never overwrites a person**. It first looks whether the thing is still as the bot left it. A draft you edited since stays, and the button says so: "You've changed this draft since, so it stays."
+- An undo **never overwrites a person**. It first looks whether the thing is still as the bot left it. A draft you edited since stays, and the row says so: "This draft was edited since, so it stays."
+- An undo **never destroys for good**. A draft goes to Gmail's Trash (its message is trashed; `drafts.delete` is never called), and a file the bot made is kept like any replaced file for 30 days.
 - First: Gmail labels added and removed, archiving, moving to Trash, drafts; files saved, changed and deleted. Then: settings, bots and routines a bot changed in BotDesk.
 - Never: a sent email, a payment, a click on a website, a command on a computer, another company's MCP tools. The receipt says nothing about undoing those. The approval before them stays the protection.
 
 ### Files keep what they replaced
 
-Saving, changing or deleting a file keeps the bytes that were there for 30 days, at most 10 per file. They count towards the organization's storage, and the oldest go first when room is needed: keeping history never stops a bot from saving. Uploads by people are kept the same way when a bot replaces them.
+Saving, changing or deleting a file keeps the bytes that were there for 30 days, at most 10 per file. They count towards the organization's storage, and the oldest go first when room is needed: keeping history never stops a bot from saving. Uploads by people are kept the same way when a bot replaces them. Whether a new file fits is decided without the history; when something can't be kept, the save goes ahead and its undo says there's nothing left to put back. Only the Files plugin's own tools keep it, not a file a browser or a computer saved over.
 
 ### Who, and what happens then
 
 - Whoever may decide this chat's approvals may undo (`approval_service.may_decide`): one rule for who has a say. A bot can't undo, and can't be talked into it by a page.
 - One click undoes one row of the receipt; alike actions in one row go together, newest first. "2 of 14 stay: you changed them since."
-- It happens once. A second click, or a second person's, finds it undone. After a crash in the middle it can be tried again: every undo is safe to repeat.
-- The receipt's row turns into "Undone by Ali", also for everyone else in the chat, live. The same button is on "While you were away".
-- The chat gets one line, "Ali undid: Draft saved for sara@acme.dev". The bot reads it like any message, so it doesn't build on what's gone.
+- It goes through the account the action used, whatever the bot uses now. When that account was removed it can't be undone any more; another one is never used instead.
+- It happens once. A second click, or a second person's, finds it undone, with who did it. After a crash in the middle it can be tried again: every undo is safe to repeat. When the app can't be reached, the button stays.
+- The receipt's row says "Undone by Ali", also for everyone else in the chat, live. It keeps what it said before (`confirmed` and so on), because a row for several actions can be undone in part. When nothing was undone, because it changed since, the row says that one sentence and has no button any more. The same is on "While you were away".
+- Not while the bot still works on the run: the bot's next step may build on it.
+- The chat gets one line, "Ali undid: Draft saved for sara@acme.dev". The bots of the chat read it, so none builds on what's gone: as data, not as something Ali wrote, because what was undone can quote an email. It carries the taint of the run whose action it names.
 - It counts as a denial of that kind of action (`trust_service.lost_trust`, reason `undone`): what the bot had earned for it is taken back, with the usual one line and "Give it back".
 
 ## Why not
@@ -41,6 +44,7 @@ Saving, changing or deleting a file keeps the bytes that were there for 30 days,
 
 ## Consequences
 
-- `tool_executions` gets who undid it, when and what came of it; a new table keeps replaced files. One migration.
+- `tool_executions` gets who undid it, when, what came of it and the chat's line about it; a new table (`file_versions`) keeps replaced files. One migration.
 - Plugin authors get one more optional function, with the same small context as `confirm`, but allowed to write.
-- Results of a few tools grow by what they really changed ("these 3 messages got the label").
+- Results of a few tools grow by what they really changed ("these 3 messages got the label"). What a bot did before that has no such note and can't be undone.
+- Whether Gmail lets a draft's message be moved to Trash is from its docs, which name no limit; it hasn't been tried with a real account. If Gmail refuses, the draft stays and whoever pressed Undo is told why.

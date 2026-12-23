@@ -718,7 +718,9 @@ def test_long_pages_dont_push_an_email_out_of_the_checkers_sight() -> None:
         for n in range(1, 17)
     ]
     args = {"to": "sara@acme.dev", "body": "We pay 900 pounds."}
-    email = Action("17", "gmail.send_email", "external-send", "succeeded", "Send an email", "Email sent to Sara", args=args)
+    email = Action(
+        "17", "gmail.send_email", "external-send", "succeeded", "Send an email", "Email sent to Sara", args=args
+    )
     work = Work("Sam", "Tell Sara the price", "", "", "I told her.", [*reads, email], SourceCheck(), "Tuesday")
     question = str(check_prompt(work)[1].content)
     assert "We pay 900 pounds." in question

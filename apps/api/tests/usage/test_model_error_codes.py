@@ -3,10 +3,11 @@ messages are the providers' own, from their error pages."""
 
 from typing import Any
 
+import httpx
 import pytest
 
 from src.model_providers.problems import problem_code
-from src.runtime.chat_model import describe_model_error, model_error_code, provider_unavailable
+from src.runtime.chat_model import describe_model_error, model_error_code, passes_by_itself, provider_unavailable
 
 
 class ProviderSaid(Exception):
@@ -98,3 +99,25 @@ def test_a_backup_answers_when_the_account_is_empty_whatever_the_status() -> Non
     assert provider_unavailable(ProviderSaid(400, "API key not valid"))
     assert not provider_unavailable(ProviderSaid(400, "prompt is too long: 9 tokens > 8 maximum"))
     assert not provider_unavailable(ProviderSaid(400, "Invalid schema for function 'x'"))
+
+
+@pytest.mark.parametrize(
+    ("error", "passes"),
+    [
+        (ProviderSaid(429, "Too many requests"), True),
+        (ProviderSaid(529, "Overloaded"), True),
+        (ProviderSaid(500, "Internal server error"), True),
+        (httpx.ReadError("the connection dropped in the middle"), True),
+        (ProviderSaid(404, "model: claude-haiku-5-5"), False),
+        (ProviderSaid(401, "invalid x-api-key"), False),
+        (ProviderSaid(403, "Not available in your country"), False),
+        (ProviderSaid(429, "{'type': 'insufficient_quota'}"), False),
+        (ProviderSaid(400, "Invalid schema for function 'x'"), False),
+        (ProviderSaid(413, "Request too large for model on tokens per minute"), False),
+    ],
+)
+def test_only_a_brief_trouble_is_worth_asking_the_same_model_again(error: Exception, passes: bool) -> None:
+    assert passes_by_itself(error) == passes
+    wrapped = RuntimeError("LangChain's own error")
+    wrapped.__cause__ = error
+    assert passes_by_itself(wrapped) == passes

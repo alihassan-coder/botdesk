@@ -23,7 +23,7 @@ from src.core.config import Settings
 from src.models import Bot, Run, RunEvent, ToolExecution, UsageRecord
 from src.runtime.checking.record import actions_of
 from src.runtime.graph.errors import BudgetReached
-from src.runtime.graph.helpers import NO_REPORT, TOOK_TOO_LONG
+from src.runtime.graph.helpers import NO_REPORT, NOT_IN_TIME, TOOK_TOO_LONG
 from src.runtime.helpers import HELPER_STEPS, NEEDS_A_PERSON, REPORT_NOW
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.helping import (
@@ -231,19 +231,47 @@ async def test_one_that_only_reads_on_is_made_to_report_at_its_last_step(desk: D
 async def test_one_that_takes_too_long_is_ended_and_the_others_answers_stay(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("src.runtime.graph.helpers.HELPER_SECONDS", 1.0)
+    monkeypatch.setattr("src.runtime.graph.helpers.HELPER_SECONDS", 2.0)
     model = a_bot_with_helpers("Xero", "Sage")
+
+    async def forever() -> None:
+        await asyncio.sleep(60)
+
+    model.before["Sage"] = forever
+    run = await desk.run(model)
+    assert run.status == "succeeded"
+    assert TOOK_TOO_LONG in told(model) and "£16 a month ([Xero]" in told(model)
+
+
+async def test_a_page_that_never_loads_costs_a_helper_that_page_and_not_its_report(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("src.runtime.graph.helpers.HELPER_SECONDS", 6.0)
+    monkeypatch.setattr("src.runtime.graph.helpers.REPORT_SHARE", 0.5)
+    model = a_bot_with_helpers("Xero", "Sage")
+    both = ("", [("web.read", {"url": page("Sage")}), ("web.read", {"url": page("Zoho")})])
+    task = f"Sage: compare {page('Sage')} and {page('Zoho')}"
+    model.plans[BOT] = [("", [send_out("Xero", "Sage", Sage=task)])]
+    model.helper("Sage", both, report="Zoho is £10; Sage's page didn't load")
 
     async def forever_for_sage(url: str) -> None:
         if url == page("Sage"):
             await asyncio.sleep(60)
 
-    desk.web.before_read = forever_for_sage
+    async def then_report() -> None:
+        if model.asked("Sage") == 1:
+            model.plans["Sage"] = []
+
+    desk.web.before_read, model.before["Sage"] = forever_for_sage, then_report
     run = await desk.run(model)
     assert run.status == "succeeded"
-    assert TOOK_TOO_LONG in told(model) and "£16 a month ([Xero]" in told(model)
-    unfinished = [row for row in await desk.rows(ToolExecution) if row.status not in ("succeeded", "failed")]
-    assert unfinished == []  # nothing is left looking as if it might still happen
+    assert "Zoho is £10" in told(model) and TOOK_TOO_LONG not in told(model)
+    *_, sage, zoho, last = model.prompts["Sage"][-1]
+    assert NOT_IN_TIME in str(sage.content) and "£16 a month" in str(zoho.content)
+    assert last.content == REPORT_NOW and model.asked("Sage") == 2
+    ended = {str(row.args.get("url")): (row.status, row.error) for row in await desk.rows(ToolExecution)}
+    assert ended[page("Sage")] == ("failed", NOT_IN_TIME)  # not as if it might still happen
+    assert ended[page("Zoho")] == ("succeeded", None)
 
 
 async def test_a_reply_sends_out_eight_at_most(desk: Desk) -> None:
@@ -313,6 +341,41 @@ async def test_when_the_smaller_model_cant_answer_they_use_the_bots_own(desk: De
     desk.use(model, **{HAIKU: Gone()})
     assert (await desk.go()).status == "succeeded"
     assert "£16 a month ([Xero]" in told(model) and "failed" not in told(model)
+
+
+class ProviderError(Exception):
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"Error code: {status_code}")
+        self.status_code = status_code
+
+
+@pytest.mark.parametrize(
+    ("status", "times", "tries", "with_the_bots_own"),
+    [
+        (529, 1, 4, 0),  # busy for a moment: the small one reads on, for a tenth of the price
+        (529, 99, 2, 3),  # busy for longer: tried once more, then the bot's own
+        (404, 99, 1, 3),  # no such model: another try can't help
+    ],
+)
+async def test_a_brief_trouble_of_the_smaller_model_is_no_reason_to_pay_for_the_bots_own(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, status: int, times: int, tries: int, with_the_bots_own: int
+) -> None:
+    monkeypatch.setattr("src.runtime.graph.helpers.A_MOMENT", 0.0)
+    await desk.reads_with(SONNET)
+    own, small = a_bot_with_helpers("Xero", "Sage"), a_bot_with_helpers("Xero", "Sage")
+    tried = 0
+
+    async def trouble() -> None:
+        nonlocal tried
+        tried += 1
+        if tried <= times:
+            raise ProviderError(status)
+
+    small.before["Xero"] = trouble
+    desk.use(own, **{HAIKU: small})
+    assert (await desk.go()).status == "succeeded"
+    assert (tried, own.asked("Xero"), own.asked("Sage")) == (tries, with_the_bots_own, 0)
+    assert "£16 a month ([Xero]" in told(own)
 
 
 async def test_a_helper_stops_at_the_budget_and_says_so(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -47,6 +47,7 @@ const readPage = { doing: "Reading", did: "Read", base: "read" };
 const TOOLS: Record<string, Words> = {
   "web.search": webSearch,
   "brave-search.search": webSearch,
+  "web.helpers": words("Sending out helpers", "Sent out helpers", "send out helpers"),
   "web.read": words("Reading a web page", "Read a web page", "read a web page", { about: siteAt, short: readPage, many: (n) => `Read ${n} web pages` }),
 
   "gmail.search": words("Searching the inbox", "Searched the inbox", "search the inbox", { about: forQuery, many: (n) => `Searched the inbox ${n} times` }),
@@ -100,7 +101,7 @@ const TOOLS: Record<string, Words> = {
 
 /** Tools that only look, or work in the bot's own files and computer. Every other one changes something people care about. */
 const INSIDE = new Set([
-  "web.search", "web.read", "brave-search.search",
+  "web.search", "web.read", "web.helpers", "brave-search.search",
   "gmail.search", "gmail.read_thread", "gmail.read_attachment", "gmail.list_labels", "gmail.list_drafts",
   "browser.open", "browser.read", "browser.follow", "browser.search", "browser.back", "browser.screenshot", "browser.download",
   "computer.run", "computer.inspect", "computer.start_app", "computer.stop_app", "computer.app_logs", "computer.preview", "computer.open",

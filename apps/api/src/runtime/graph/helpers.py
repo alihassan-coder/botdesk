@@ -112,9 +112,10 @@ async def start_helpers(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     return {"helper_jobs": jobs, "helpers_used": used + len(jobs)}
 
 
-async def helper(job: HelperJob, runtime: Runtime[RunDeps]) -> RunState:
-    """One helper, from its task to its finding. It never fails the run: what went wrong is its finding."""
-    return {"findings": {str(job["n"]): await _Helper(_one_at_a_time(runtime.context), job).work()}}
+async def helper(state: HelperJob, runtime: Runtime[RunDeps]) -> RunState:
+    """One helper, from its task (all it's given of the run) to its finding. It never fails the run: what went
+    wrong is its finding."""
+    return {"findings": {str(state["n"]): await _Helper(_one_at_a_time(runtime.context), state).work()}}
 
 
 async def helpers_done(state: RunState, runtime: Runtime[RunDeps]) -> RunState:

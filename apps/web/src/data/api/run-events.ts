@@ -1,4 +1,4 @@
-import { REPLY_ERROR_CODES, type Approval, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type Thread, type ToolCallPart } from "../types";
+import { REPLY_ERROR_CODES, type Approval, type Helper, type HelpersPart, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type Thread, type ToolCallPart } from "../types";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import { staysInside } from "@/lib/tool-words";
 import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
@@ -232,6 +232,9 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       // The bot's checklist, in its reply (one per reply: the newest replaces it).
       return withRunCard(chat, event, event.data.botId, toPart(event.data.part));
 
+    case "helpers_updated":
+      return withRunCard(chat, event, event.data.botId, helpersNow(chat, event.runId, event.data.id, event.data.helpers));
+
     case "run_needs_attention":
       return pauseRun(chat, event.runId, event.threadId, run?.botId, { status: "needs_attention", error: event.data.error });
 
@@ -405,9 +408,15 @@ const whose = (run?: { requesterId?: string | null }): Pick<Message, "requesterI
 
 /** A run that ended takes no more steps: the one it was in the middle of stops spinning, and says it may have been done if that matters. */
 const endedSteps = (parts: MessagePart[]): MessagePart[] =>
-  parts.map((p): MessagePart =>
-    p.type === "tool-call" && p.status === "running" ? { ...p, status: staysInside(p.tool) ? "failed" : "unknown", error: "Stopped before it finished." } : p,
-  );
+  parts.map((p): MessagePart => {
+    if (p.type === "helpers") return { ...p, helpers: p.helpers.map(endedHelper) };
+    return p.type === "tool-call" && p.status === "running" ? { ...p, status: staysInside(p.tool) ? "failed" : "unknown", error: STOPPED } : p;
+  });
+
+const STOPPED = "Stopped before it finished.";
+
+const endedHelper = (helper: Helper): Helper =>
+  helper.status === "working" ? { ...helper, status: "failed", now: undefined, error: STOPPED } : helper;
 
 /** An event leaves out what's only yours to see (ADR 0041): keep what the API told you, until it says otherwise. */
 function fromEvent(chat: ChatSlice, approval: ApiApproval): Approval {
@@ -535,7 +544,7 @@ function replyOf(chat: ChatSlice, runId: string): Message | undefined {
   return chat.messages.find((m) => (messageId !== undefined && m.id === messageId) || m.id === typingId(runId));
 }
 
-const hasCards = (message: Message) => message.parts.some((p) => p.type === "approval" || p.type === "tool-call");
+const hasCards = (message: Message) => message.parts.some((p) => p.type === "approval" || p.type === "tool-call" || p.type === "helpers");
 
 /**
  * Puts a card (an approval, or a tool line) into the run's reply. A run we hadn't heard of
@@ -571,6 +580,7 @@ function putCard(parts: MessagePart[], card: MessagePart): MessagePart[] {
 function sameCard(a: MessagePart, b: MessagePart) {
   if (a.type === "approval" && b.type === "approval") return a.approvalId === b.approvalId;
   if (a.type === "tool-call" && b.type === "tool-call") return a.toolExecutionId === b.toolExecutionId;
+  if (a.type === "helpers" && b.type === "helpers") return a.id === b.id;
   if (a.type === "work-log" && b.type === "work-log") return true; // a reply has one plan
   return false;
 }
@@ -605,6 +615,15 @@ function withShownDetail(part: MessagePart, streamed: ToolCallPart[]): MessagePa
   const shown = streamed.find((p) => p.toolExecutionId === part.toolExecutionId);
   if (!shown || (!shown.args && shown.result === undefined)) return part;
   return { ...part, ...(!part.args && shown.args ? { args: shown.args } : {}), ...(part.result === undefined && shown.result !== undefined ? { result: shown.result } : {}) };
+}
+
+/** The run's helpers as they are now: an event has only the ones that changed. */
+function helpersNow(chat: ChatSlice, runId: string | null, id: string, changed: Helper[]): HelpersPart {
+  const parts = (runId && replyOf(chat, runId)?.parts) || [];
+  const shown = parts.find((p) => p.type === "helpers" && p.id === id);
+  const byPlace = new Map((shown?.type === "helpers" ? shown.helpers : []).map((h) => [h.n, h]));
+  for (const helper of changed) byPlace.set(helper.n, helper);
+  return { type: "helpers", id, helpers: [...byPlace.values()].sort((a, b) => a.n - b.n) };
 }
 
 /** The tool line for this call in the run's reply, if it's shown yet. */

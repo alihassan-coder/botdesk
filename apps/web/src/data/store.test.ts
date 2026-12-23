@@ -159,6 +159,31 @@ describe("the Chief demo: handoffs (mock, ADR 0014)", () => {
   });
 });
 
+describe("the helpers demo (mock)", () => {
+  const helpers = () => lastMessageIn("t_expense").parts.flatMap((p) => (p.type === "helpers" ? p.helpers : []));
+
+  it("asked to compare things, a bot reads with four helpers, then writes one answer", () => {
+    vi.useFakeTimers();
+    actions.sendMessage("t_expense", "Compare the four tools for ten of us");
+    expect(helpers().map((h) => h.status)).toEqual(["working", "working", "working", "working"]);
+
+    finishBotReply();
+    expect(helpers().map((h) => h.status)).toEqual(["done", "done", "done", "failed"]);
+    expect(lastMessageIn("t_expense")).toMatchObject({ status: "complete", parts: [{ type: "helpers" }, { type: "text", text: expect.stringMatching(/Take Ledgerly/) }] });
+    expect(state().runs).toEqual([]);
+  });
+
+  it("Stop ends them all, and no answer is written", async () => {
+    vi.useFakeTimers();
+    actions.sendMessage("t_expense", "Compare the four tools");
+    vi.advanceTimersByTime(2_000);
+    await actions.stopReplies("t_expense");
+    finishBotReply();
+    expect(new Set(helpers().map((h) => h.status))).toEqual(new Set(["failed"]));
+    expect(lastMessageIn("t_expense")).toMatchObject({ status: "complete", parts: [{ type: "helpers" }, { type: "text", text: "" }] });
+  });
+});
+
 describe("group leads (mock)", () => {
   it("a new group is led by the first bot picked, or the one you choose", async () => {
     const first = await actions.createGroup({ title: "Ops", botIds: ["b_sales", "b_bugs"], userIds: [] });

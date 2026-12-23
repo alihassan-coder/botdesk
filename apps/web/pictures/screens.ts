@@ -29,6 +29,22 @@ export const SCREENS: Screen[] = [
   { name: "chat-sales", path: "/chat/t_sales" },
   { name: "chat-expenses", path: "/chat/t_expense" },
   {
+    name: "helpers-live",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      await page.getByRole("textbox", { name: /^Message/ }).fill("Compare the four tools again, for ten of us");
+      await page.keyboard.press("Enter");
+      await page.getByText("Reading tallybook.example").first().waitFor();
+    },
+  },
+  {
+    name: "helpers-done",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      await page.getByRole("button", { name: /^Read \d+ pages with/ }).first().click();
+    },
+  },
+  {
     name: "receipt",
     path: "/chat/t_inbox",
     first: async (page) => {

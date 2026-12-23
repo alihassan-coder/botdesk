@@ -28,6 +28,7 @@ import type {
   UsageDay,
   User,
 } from "../types";
+import * as helpersDemo from "./helpers-demo";
 
 /*
  * Mock timestamps are measured back from a fixed moment, not from the real clock.
@@ -283,6 +284,11 @@ export const messages: Message[] = [
     { type: "file", fileId: "file_4", botId: "b_talent", path: "notes/candidates-week-45.csv", contentType: "text/csv", sizeBytes: 190 },
   ] },
   // Expense
+  { id: "m48", threadId: "t_expense", author: { type: "user", id: "u_me" }, createdAt: ago(60 * 30), parts: [{ type: "text", text: helpersDemo.question }] },
+  { id: "m49", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(60 * 30 - 2), parts: [
+    { type: "helpers", id: "mock-helpers-1", helpers: helpersDemo.helpers },
+    { type: "text", text: helpersDemo.answer },
+  ] },
   { id: "m50", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(400), parts: [
     { type: "work-log", title: "Expense report", items: [
       { label: "Receipts found", detail: "9 in Gmail", done: true },

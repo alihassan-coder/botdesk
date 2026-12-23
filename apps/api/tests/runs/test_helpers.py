@@ -17,10 +17,10 @@ from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGenerationChunk
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.core.config import Settings
-from src.models import Run, RunEvent, ToolExecution, UsageRecord
+from src.models import Bot, Run, RunEvent, ToolExecution, UsageRecord
 from src.runtime.checking.record import actions_of
 from src.runtime.graph.errors import BudgetReached
 from src.runtime.graph.helpers import NO_REPORT, TOOK_TOO_LONG
@@ -56,8 +56,11 @@ class Desk:
     def use(self, model: BaseChatModel, **others: BaseChatModel) -> list[str]:
         return use(self.app.state.runs, model, self.web, others=others)
 
-    async def set_bot(self, **changes: Any) -> None:
-        assert (await self.client.patch(f"{self.org}/bots/{self.bot_id}", json=changes)).status_code == 200
+    async def reads_with(self, model_id: str) -> None:
+        """The bot's model, without connecting its provider."""
+        async with self.app.state.sessionmaker() as db:
+            await db.execute(update(Bot).values(model_id=model_id))
+            await db.commit()
 
     async def start(self, text: str = QUESTION) -> str:
         sent = await self.client.post(f"{self.chat}/messages", json={"text": text})
@@ -73,7 +76,7 @@ class Desk:
         run_id = await self.start(text)
         await self.app.state.runs.wait_until_idle()
         async with self.app.state.sessionmaker() as db:
-            run = await db.get(Run, uuid.UUID(run_id))
+            run: Run | None = await db.get(Run, uuid.UUID(run_id))
         assert run is not None
         return run
 
@@ -290,7 +293,7 @@ SONNET, HAIKU = "anthropic:claude-sonnet-5-6", "anthropic:claude-haiku-5-5"
 
 
 async def test_helpers_read_with_the_smaller_model_of_the_bots_provider_and_all_of_it_is_counted(desk: Desk) -> None:
-    await desk.set_bot(modelId=SONNET)
+    await desk.reads_with(SONNET)
     model = a_bot_with_helpers("Xero", "Sage")
     asked_for = desk.use(Metered(plays=model))
     assert (await desk.go()).status == "succeeded"
@@ -305,7 +308,7 @@ async def test_when_the_smaller_model_cant_answer_they_use_the_bots_own(desk: De
         def _chunks(self, messages: list[BaseMessage]) -> Iterator[ChatGenerationChunk]:
             raise RuntimeError("404: no such model for this account")
 
-    await desk.set_bot(modelId=SONNET)
+    await desk.reads_with(SONNET)
     model = a_bot_with_helpers("Xero", "Sage")
     desk.use(model, **{HAIKU: Gone()})
     assert (await desk.go()).status == "succeeded"

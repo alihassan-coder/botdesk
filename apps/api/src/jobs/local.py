@@ -22,6 +22,7 @@ from src.jobs.queue import Job, JobEnv, JobRegistry, TaskDef
 
 logger = logging.getLogger(__name__)
 
+GOODBYE_SECONDS = 30.0  # for a job to end at shutdown; saving an answer that was written takes up to 20
 _IN_TRANSACTION = "botdesk.local_jobs"  # session.info key: (queue, job) pairs waiting for the commit
 
 
@@ -124,7 +125,10 @@ class LocalQueue:
             await asyncio.wait({task})  # not `await task`: an aborted or failed job doesn't stop its line
         except asyncio.CancelledError:  # the line itself was cancelled (shutdown)
             task.cancel()
-            await asyncio.wait({task})  # it says goodbye to the database, which closes after `close`
+            # It says goodbye to the database, which closes after `close`. Not for ever: a job could ignore this.
+            _, still_going = await asyncio.wait({task}, timeout=GOODBYE_SECONDS)
+            if still_going:
+                logger.warning("Job %s didn't stop in %s seconds", job.task, GOODBYE_SECONDS)
             raise
         finally:
             if job.queueing_lock is not None and self._running.get(job.queueing_lock) is task:

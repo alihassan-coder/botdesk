@@ -256,7 +256,8 @@ class RunManager:
                 return
             ticket = RunTicket.of(run)
             waited_for_desktop = run.status == "waiting_desktop"
-            cancelled_here = await run_service.request_stop(db, run)
+            stop = await run_service.request_stop(db, run)
+            cancelled_here = stop == "cancelled"
             if cancelled_here:  # it wasn't running
                 for approval_id in await approval_service.expire_for_run(db, run.id):
                     view = await approval_service.view_by_id(db, approval_id)
@@ -285,8 +286,9 @@ class RunManager:
             await db.commit()
             thread_id = run.thread_id
         self.bus.announce(thread_id)
-        await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
-        if cancelled_here:  # it may have paused while fixing an answer, say for an approval
+        if stop != "nothing":  # a second press would cut off the saving of the answer it already had
+            await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
+        if cancelled_here:  # its answer may be written already, and its check cut off by a restart
             await self._keep_answer(ticket, self._deps(ticket, self._reporter(ticket)), Outcome("cancelled"))
         for child_id in aftermath.stop:
             await self.stop(child_id)

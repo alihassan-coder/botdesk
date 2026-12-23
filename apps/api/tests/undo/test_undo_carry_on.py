@@ -113,6 +113,7 @@ async def _run_of(desk: Desk, action_id: str) -> uuid.UUID:
     run_id = (await desk.call(action_id)).run_id
     async with desk.team.db() as db:
         run = await db.get(Run, run_id)
+        assert run is not None
         run.reply_message_id = None  # it ended before it answered
         await db.commit()
     return run_id

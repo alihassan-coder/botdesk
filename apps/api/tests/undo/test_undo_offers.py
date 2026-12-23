@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from src.models import Connection, ToolExecution
-from src.storage import database
+from src.storage import StorageError
 from tests.checking.test_check_step import Office
 from tests.undo.conftest import Desk
 
@@ -65,7 +65,7 @@ async def test_what_couldnt_be_kept_offers_nothing(writer: Office, monkeypatch: 
     await writer.run("Write it")
 
     async def not_kept(*_: Any, **__: Any) -> None:
-        raise database.StorageError("The storage doesn't answer.")
+        raise StorageError("The storage doesn't answer.")
 
     monkeypatch.setattr("src.services.file_history._set_aside", not_kept)
     writer.worker.script = [save("report.md", "two"), "Done."]

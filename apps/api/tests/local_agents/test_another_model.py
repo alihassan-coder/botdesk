@@ -34,7 +34,8 @@ async def test_an_api_model_does_the_rest_and_hears_what_was_done(desk: Desk, pr
     told = desk.backup.prompts[0][-1].text
     assert "- Edited app.py: done" in told and "demo.send_email" in told
     assert "another model was chosen" in told
-    assert (await desk.messages(thread))[-1]["parts"][-1]["text"] == "Done."
+    parts = (await desk.messages(thread))[-1]["parts"]
+    assert [part["text"] for part in parts if part["type"] == "text"] == ["Done."]
     assert len(outbox(desk)) == 1
     await cron(desk, later=2 * HOUR)
     assert (await desk.take(running=[])).status_code == 204

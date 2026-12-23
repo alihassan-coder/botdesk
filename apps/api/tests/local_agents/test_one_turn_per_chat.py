@@ -140,3 +140,16 @@ async def test_what_was_written_before_a_fresh_start_keeps_its_own_answer(desk: 
 
     assert (await desk.run(before)).status != "cancelled"
     assert (await desk.run(after)).status in ("queued", "waiting_desktop")
+
+
+async def test_a_slash_command_keeps_its_own_answer(desk: Desk) -> None:
+    thread = await desk.dm()
+    await desk.send(thread, "Fix the failing test")
+    turn = await desk.take_turn()
+    plain = await desk.send(thread, "And run the linter")
+    command = await desk.send(thread, "/summarize the open questions")
+
+    await desk.finish(turn["id"], reply="Fixed it.")
+
+    assert [(await desk.run(run_id)).taken_by_run_id for run_id in (plain, command)] == [None, None]
+    assert "And run the linter" in (await desk.take_turn())["prompt"]

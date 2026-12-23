@@ -214,14 +214,15 @@ async def read_together(db: AsyncSession, queued: Sequence[Run]) -> list[tuple[R
     read: list[tuple[Run, Run, uuid.UUID]] = []
     for run, message in rows.all():
         assert run.requester_id is not None  # as asked
+        if any(part.get("type") == slash_command_service.SLASH_COMMAND_PART for part in message.parts):
+            continue
         if run.requester_id not in newest:
             up_to = (message.created_at, message.id)
             newest[run.requester_id] = run, await fresh_start(db, run.thread_id, up_to=up_to)
             continue
         reader, fresh = newest[run.requester_id]
-        command = any(part.get("type") == slash_command_service.SLASH_COMMAND_PART for part in message.parts)
         before_new = fresh is not None and not is_after(message.created_at, message.id, fresh)
-        if command or before_new or len(read) >= READ_TOGETHER:
+        if before_new or len(read) >= READ_TOGETHER:
             continue
         taken = await db.execute(
             update(Run)

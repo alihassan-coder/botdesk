@@ -85,7 +85,7 @@ async def test_a_try_that_only_hears_the_limit_is_still_reached_is_the_same_wait
 
     for _ in range(3):
         async with desk.db() as db:  # the hour is over
-            await db.execute(update(LocalTurn).values(resume_at=datetime.now(UTC)))
+            await db.execute(update(LocalTurn).values(resume_at=datetime.now(UTC) - MINUTE))
             await db.commit()
         await cron(desk)
         await desk.take_turn(running=[])

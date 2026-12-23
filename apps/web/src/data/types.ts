@@ -318,7 +318,26 @@ export type MessagePart =
  * "not_done" is an action that failed or wasn't allowed. */
 export type ReceiptState = "not_done" | "not_confirmed" | "fixed" | "confirmed" | "unchecked";
 
-export interface ReceiptRow {
+/** Something a bot did that a person can take back (ADR 0051), alone or as a row of alike ones. */
+/** Who took it back. No `id`: their account is gone. */
+export type Undoer = { id: ID | null; name: string };
+
+export interface Undoable {
+  /** What can still be undone; missing when it can't be (any more). */
+  undo?: { actionIds: ID[] } | null;
+  /** Taken back by whom, and how many. `detail`: why some of it stays, or all of it (`count` 0). */
+  undone?: { count: number; by: Undoer; at: ISODate; detail: string | null } | null;
+}
+
+/** What came of an undo. "kept": it changed since, so nothing was touched. "failed": the app couldn't be reached. */
+export interface UndoAnswer {
+  results: { actionId: ID; state: "undone" | "kept" | "failed"; detail: string | null }[];
+  /** Null, like `at`, when none of it could be reached: nothing was saved. */
+  by: Undoer | null;
+  at: ISODate | null;
+}
+
+export interface ReceiptRow extends Undoable {
   state: ReceiptState;
   title: string;
   detail: string;
@@ -1522,8 +1541,10 @@ export interface SlashCommand {
 /* ---------- While you were away ---------- */
 
 /** Something a run's tools really did, from their records: "Sent 3 emails". `looked`: it only read or searched. */
-export interface AwayAction {
+export interface AwayAction extends Undoable {
   text: string;
+  /** How many alike actions it stands for. */
+  count: number;
   looked: boolean;
   /** What it saved is in the item's `files`. */
   savedFiles: boolean;

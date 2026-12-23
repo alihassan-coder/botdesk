@@ -1,9 +1,9 @@
 import { isWaitReason } from "@/lib/local-waits";
-import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -432,13 +432,19 @@ function toTurnPlan(plan: ApiLocalTurn["plan"]): LocalTurn["plan"] {
   });
 }
 
+/* ---------- Undo ---------- */
+
+const toUndoable = ({ undo, undone }: ApiUndoable): Undoable => ({ ...(undo ? { undo } : {}), ...(undone ? { undone: { ...undone, at: asUtc(undone.at) } } : {}) });
+
+export const toUndoAnswer = ({ results, by, at }: ApiUndoAnswer): UndoAnswer => ({ results, by, at: at && asUtc(at) });
+
 /* ---------- While you were away ---------- */
 
 function toAwayItem(item: ApiAwayItem): AwayItem {
   return {
     id: item.id, outcome: item.outcome, source: item.source, title: item.title, helperBotIds: item.helperBotIds,
     at: asUtc(item.at), times: item.times, problems: item.problems,
-    actions: item.actions.map(({ text, looked, savedFiles }) => ({ text, looked, savedFiles })),
+    actions: item.actions.map(({ text, count, looked, savedFiles, undo, undone }) => ({ text, count, looked, savedFiles, ...toUndoable({ undo, undone }) })),
     files: item.files.map((f) => ({ id: f.id, path: f.path, ...(f.botId ? { botId: f.botId } : {}) })),
     tasks: item.tasks.map(({ id, botName, task, status }) => ({ id, botName, task, status })),
     ...(item.botId ? { botId: item.botId } : {}),

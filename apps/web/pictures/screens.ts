@@ -35,6 +35,14 @@ export const SCREENS: Screen[] = [
   { name: "sign-in", path: "/sign-in", signedOut: true },
   { name: "welcome", path: "/welcome" },
   { name: "home", path: "/home", whole: true },
+  {
+    name: "home-done",
+    path: "/home",
+    first: async (page) => {
+      await page.getByRole("button", { name: /^Undo all 6/ }).click();
+      await page.getByRole("region", { name: "Done", exact: true }).evaluate((done) => done.scrollIntoView({ block: "start" }));
+    },
+  },
   { name: "chat-direct", path: "/chat/t_inbox" },
   { name: "chat-group", path: "/chat/t_launch" },
   { name: "chat-chief", path: "/chat/t_chief" },

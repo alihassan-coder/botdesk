@@ -39,10 +39,11 @@ import { firstName } from "@/lib/home";
 import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { afterUndo } from "@/lib/undo";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
@@ -54,10 +55,10 @@ import * as mock from "./mock/fixtures";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings,
-  FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
+  FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
 } from "./types";
 
 /** What you fill in to create a bot; the rest (id, handle, status…) is filled in for you. */
@@ -1180,6 +1181,7 @@ async function checkLeftChats() {
 const FILE_CHANGING_TOOLS = new Set(["files.save", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
+  if (event.kind === "message_saved" && isBeforeLoaded(event.threadId, event.data.message)) return;
   const unread = event.kind === "message_saved" && isNewFromSomeoneElse(event.threadId, event.data.message);
   set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...applyRunEvent(st, event) }) : st));
   if (unread) countUnread(event.threadId);
@@ -1211,6 +1213,13 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
 let viewedThreadId: string | null = null;
 
 const isLookingAt = (threadId: string) => viewedThreadId === threadId && isInUse();
+
+/** An old reply that went out again (what its bot did was undone, ADR 0051), from before the messages this chat
+ *  has loaded: scrolling up brings it, as it is now. */
+function isBeforeLoaded(threadId: string, message: ApiMessage) {
+  const oldest = state.threadLoads[threadId]?.hasOlder ? state.messages.find((m) => m.threadId === threadId) : undefined;
+  return oldest !== undefined && Date.parse(asUtc(message.createdAt)) < Date.parse(oldest.createdAt);
+}
 
 /** A saved message we haven't counted yet (a replay or your own doesn't count). A streamed reply is
  *  already in the store while it's written, so only a saved copy means it was seen before. While a
@@ -3740,6 +3749,41 @@ const checkerActions = {
   },
 };
 
+/* ---------- Undo (ADR 0051) ----------
+ * The same row can be on a receipt and in "While you were away", so both change at once.
+ * MOCK: everything can be undone.
+ */
+
+const undoActions = {
+  /** Take back what a bot did, as far as nobody changed it since. Whoever may decide that chat's approvals may. */
+  async undo(actionIds: string[]): Promise<{ ok: true; answer: UndoAnswer } | { ok: false; error: string }> {
+    const orgId = state.org.id;
+    let answer: UndoAnswer;
+    if (isDemoMode()) {
+      answer = { by: { id: state.currentUserId, name: "You" }, at: now(), results: actionIds.map((actionId) => ({ actionId, state: "undone", detail: null })) };
+    } else {
+      try {
+        answer = toUndoAnswer(await undoApi.undo(orgId, actionIds));
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => (st.org.id === orgId ? withUndone(st, answer) : st));
+    return { ok: true, answer };
+  },
+};
+
+function withUndone(st: State, answer: UndoAnswer): State {
+  const report = st.away.report;
+  const inItem = (item: AwayItem): AwayItem => ({ ...item, actions: item.actions.map((action) => afterUndo(action, answer)) });
+  const inPart = (part: MessagePart): MessagePart => (part.type === "receipt" ? { ...part, rows: part.rows.map((row) => afterUndo(row, answer)) } : part);
+  return {
+    ...st,
+    messages: st.messages.map((m) => (m.parts.some((p) => p.type === "receipt") ? { ...m, parts: m.parts.map(inPart) } : m)),
+    away: report ? { ...st.away, report: { ...report, done: report.done.map(inItem), failed: report.failed.map(inItem) } } : st.away,
+  };
+}
+
 /* ---------- LangSmith tracing (Settings → Models & keys, ADR 0023) ----------
  * The org's own LangSmith key, sent once: the store keeps only its last 4 characters.
  * MOCK: a key "works" unless it starts with "bad".
@@ -4114,6 +4158,7 @@ export const actions = {
   ...computerActions,
   ...voiceActions,
   ...checkerActions,
+  ...undoActions,
   ...tracingActions,
   ...memoryKeyActions,
   ...desktopActions,

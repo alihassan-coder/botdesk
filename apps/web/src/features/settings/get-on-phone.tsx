@@ -16,7 +16,7 @@ import { canInstall, install, subscribeInstallPrompt } from "@/lib/install-promp
 export function HomeScreenSteps() {
   return (
     <div className="flex max-w-xl flex-col gap-5">
-      <p className="text-sm">An iPhone shows notifications from BotDesk once it&apos;s on your home screen. It takes two taps.</p>
+      <p className="text-sm">An iPhone shows notifications from BotDesk once it&apos;s on your home screen. That takes two steps.</p>
       <ol className="grid gap-5 @md:grid-cols-2">
         <Step number={1} title="Tap Share" hint="At the bottom or top of the browser. Can't see it? Tap ••• first." drawing={<ShareBar />} />
         <Step number={2} title="Choose Add to Home Screen" hint="Scroll down in the list if it isn't there yet, then tap Add." drawing={<ShareSheet />} />
@@ -83,7 +83,7 @@ export function InstallOnThisPhone() {
   return (
     <div className="flex max-w-md flex-col items-start gap-3 text-sm">
       <div>
-        <h3 className="font-medium">Put BotDesk on your home screen</h3>
+        <h3 className="text-base font-medium">Put BotDesk on your home screen</h3>
         <p className="mt-0.5 text-muted-foreground">
           {offered ? "It then opens like any other app. Nothing to download from a store." : "In your browser's menu, tap Add to Home screen. It then opens like any other app."}
         </p>
@@ -106,7 +106,7 @@ export function AddressForYourPhone() {
   }
   return (
     <div className="max-w-md text-sm">
-      <h3 className="font-medium">Get BotDesk on your phone</h3>
+      <h3 className="text-base font-medium">Get BotDesk on your phone</h3>
       <p className="mt-0.5 text-muted-foreground">Open this address on your phone and sign in. Then go to Settings, Notifications: it shows the rest.</p>
       <div className="mt-3 flex items-center gap-2">
         <span className="min-w-0 truncate rounded-lg bg-muted px-3 py-1.5 font-medium select-all">{host}</span>

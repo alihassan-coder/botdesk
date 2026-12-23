@@ -6,8 +6,8 @@ the words together from what is true at that moment: an approval someone decided
 
 What's told, each once: an approval waiting for this person, to whoever a reminder email would go to; a run
 that stopped for a person to check, or failed; a routine's run or a long job that finished. Not when they're
-using BotDesk right now, on any device: what still waits is looked at again once they've gone, the rest is
-in front of them. Not what they already read in the chat.
+using BotDesk right now, on any device: what still waits is looked at again until they've gone, the rest once
+(they may just have closed the laptop). Not what they already read in the chat.
 
 **On a lock screen anyone can read it.** So never a message, a summary, an argument, an error, or a name
 something outside BotDesk chose: the bot's name, the kind of action, and the group's name.
@@ -55,7 +55,8 @@ Tell = Callable[[AsyncSession, NoticeKind, uuid.UUID, uuid.UUID], Awaitable[None
 
 TELL_PEOPLE = "tell_people"
 SEND_PUSH = "send_push"
-LOOK_AGAIN = timedelta(minutes=1)  # someone is using BotDesk now: is it still waiting once they've gone?
+# Someone is using BotDesk now: is it still news once they've gone? Longer than `LOOKING`, so a closed laptop counts.
+LOOK_AGAIN = push_service.LOOKING + timedelta(seconds=15)
 RETRY_AFTER = (timedelta(seconds=30), timedelta(minutes=2), timedelta(minutes=10), timedelta(hours=1))
 LONG_JOB = timedelta(minutes=3)
 # A routine every ten minutes, or a bot whose AI is down, is one thing: once an hour is enough.
@@ -69,7 +70,8 @@ def tell_job(kind: NoticeKind, subject_id: uuid.UUID) -> Job:
 
 
 def tell_again(kind: str, subject_id: str, now: datetime) -> Job:
-    return replace(tell_job(cast("NoticeKind", kind), uuid.UUID(subject_id)), run_at=now + LOOK_AGAIN)
+    job = tell_job(cast("NoticeKind", kind), uuid.UUID(subject_id))
+    return replace(job, args={**job.args, "again": True}, run_at=now + LOOK_AGAIN)
 
 
 def send_job(notice_id: uuid.UUID, device_id: uuid.UUID, attempt: int = 0, *, run_at: datetime | None = None) -> Job:
@@ -198,12 +200,12 @@ async def _in_the_chat(db: AsyncSession, run: Run, *, not_read_since: datetime |
 @dataclass(frozen=True)
 class Told:
     to_send: list[Job]
-    look_again: bool = False  # it still waits for someone who is using BotDesk now
+    look_again: bool = False  # someone it's for is using BotDesk now
 
 
-async def tell(db: AsyncSession, kind: str, subject_id: uuid.UUID, *, now: datetime) -> Told:
+async def tell(db: AsyncSession, kind: str, subject_id: uuid.UUID, *, now: datetime, again: bool = False) -> Told:
     """Mark who is told now, and the jobs that send it to their devices. The caller defers those in this
-    transaction, so both happen or neither."""
+    transaction, so both happen or neither. `again`: this is a second look, or a later one."""
     if kind not in get_args(NoticeKind):  # from a newer version, still in the queue after going back
         return Told([])
     thing = await find(db, cast("NoticeKind", kind), subject_id, now)
@@ -220,7 +222,7 @@ async def tell(db: AsyncSession, kind: str, subject_id: uuid.UUID, *, now: datet
         notice_id = await _mark_told(db, user_id, thing, subject_id, now)
         if notice_id is not None:
             to_send += [send_job(notice_id, device_id) for device_id in devices[user_id]]
-    return Told(to_send, look_again=thing.waits and bool(looking))
+    return Told(to_send, look_again=bool(looking) and (thing.waits or not again))
 
 
 async def _devices_of(

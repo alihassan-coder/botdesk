@@ -144,11 +144,11 @@ async def remind_approvals(env: JobEnv, timestamp: int) -> None:
 
 
 @JOBS.task(push_notices.TELL_PEOPLE, retry_after_shutdown=True)
-async def tell_people(env: JobEnv, kind: str, subject_id: str) -> None:
+async def tell_people(env: JobEnv, kind: str, subject_id: str, again: bool = False) -> None:
     """Phone notifications about one thing: who hears it is saved together with the jobs that send it."""
     now = utcnow()
     async with env.sessionmaker() as db:
-        told = await push_notices.tell(db, kind, uuid.UUID(subject_id), now=now)
+        told = await push_notices.tell(db, kind, uuid.UUID(subject_id), now=now, again=again)
         for job in told.to_send:
             await env.queue.defer(job, db=db)
         await db.commit()

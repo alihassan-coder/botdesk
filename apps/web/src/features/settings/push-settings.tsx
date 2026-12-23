@@ -153,7 +153,7 @@ function Kinds({ kinds }: { kinds: PushKinds }) {
   }
   return (
     <FieldSet className="max-w-md">
-      <FieldLegend variant="label">Tell me when</FieldLegend>
+      <FieldLegend className="mb-4">Tell me when</FieldLegend>
       <FieldGroup className="gap-4">
         {KINDS.map(({ id, label, hint }) => (
           <Field key={id} orientation="horizontal">
@@ -178,7 +178,7 @@ function OtherDevices({ devices }: { devices: PushDevice[] }) {
   }
   return (
     <div className="max-w-md">
-      <h3 className="text-sm font-medium">Also on</h3>
+      <h3 className="text-base font-medium">Also on</h3>
       <ul className="mt-1 divide-y">
         {devices.map((device) => {
           const Icon = isPhone(device) ? Smartphone : Laptop;

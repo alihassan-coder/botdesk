@@ -11,7 +11,7 @@ export function ApprovalEntry({ approval }: { approval: Approval }) {
   const thread = useThread(approval.threadId);
 
   return (
-    <article className="flex flex-col gap-2" aria-label={approval.title}>
+    <article className="flex max-w-[560px] flex-col gap-2" aria-label={approval.title}>
       <div className="flex items-center gap-2 text-sm">
         {bot && <BotAvatar name={bot.name} color={bot.avatarColor} size="sm" />}
         <span className="font-medium">{bot?.name ?? "A removed bot"}</span>

@@ -242,8 +242,22 @@ async def test_a_job_they_already_read_or_are_looking_at_is_not_told(phones: Pho
     await phones.team.read_chat(phones.team.ali, phones.team.alis_chat, utcnow() - timedelta(days=1))
     await phones.looked(phones.team.ali, timedelta(seconds=5))
     await phones.tell("finished", await _long_run(phones))
+    await phones.run_jobs(later=True)
 
-    assert phone.shown == [] and phones.queue.jobs == []  # nothing waits for later: it's in front of them
+    assert phone.shown == [] and phones.queue.jobs == []  # still there a while later: it's in front of them
+
+
+async def test_a_job_that_ended_as_they_closed_the_laptop_is_told(phones: Phones) -> None:
+    phone = await phones.switch_on()
+    await phones.looked(phones.team.ali, timedelta(seconds=40))
+    await phones.tell("finished", await _long_run(phones))
+    assert phone.shown == []
+
+    await phones.looked(phones.team.ali, timedelta(minutes=2))
+    await phones.run_jobs(later=True)
+    await phones.run_jobs()
+
+    assert [shown["title"] for shown in phone.shown] == ["Scout is done"]
 
 
 async def test_a_teammates_part_of_a_job_is_not_told_on_its_own(phones: Phones) -> None:

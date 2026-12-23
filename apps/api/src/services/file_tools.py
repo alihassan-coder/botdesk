@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Awaitable
 from dataclasses import asdict
 
-from botdesk_plugin_sdk import ToolContext, ToolResult
+from botdesk_plugin_sdk import NotDone, Retry, ToolContext, ToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import Settings
@@ -22,6 +22,7 @@ from src.services.document_text import is_text
 from src.services.picture_service import PICTURE, is_picture
 from src.services.storage_service import DATABASE, OrgStorage
 from src.services.text_files import Search, replace_once
+from src.services.tool_failures import retry_after
 
 MAX_LISTED = 200
 # One search: how much it reads at most, the newest files first.
@@ -31,8 +32,8 @@ MAX_SEARCHED_BYTES = 10 * 1024 * 1024
 LOAD_SECONDS = 20.0
 
 
-class ToolFailed(Exception):
-    """A message for the bot ("There's no file called x."). The tool pipeline shows it as the failure."""
+class ToolFailed(NotDone):
+    """A message for the bot ("There's no file called x."): it stopped before changing anything."""
 
 
 class FileTools:
@@ -88,7 +89,10 @@ class FileTools:
             try:
                 loaded = await _call(asyncio.wait_for(work, LOAD_SECONDS))
             except TimeoutError:
-                raise ToolFailed("The files took too long to open. Search one folder at a time.") from None
+                raise ToolFailed(
+                    "The files took too long to open. Search one folder at a time.",
+                    retry=Retry.other_arguments("folder"),
+                ) from None
         texts = {file.path: loaded[file.id].decode("utf-8", errors="replace") for file in chosen if file.id in loaded}
         found = await asyncio.to_thread(search.through, texts)
         return {
@@ -103,14 +107,17 @@ class FileTools:
             bot = await self._bot(db, ctx)
             file = await self._find(db, ctx.org_id, bot, path, shared)
             if not is_text(file.content_type):
-                raise ToolFailed(f"{file.path} isn't a text file, so a part of it can't be changed.")
+                raise ToolFailed(
+                    f"{file.path} isn't a text file, so a part of it can't be changed.", retry=Retry.never()
+                )
             path, kind, was = file.path, file.content_type, file.sha256
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             raise ToolFailed(
-                f"{path} isn't saved as UTF-8 text, so changing a part could damage the rest. Save a new file instead."
+                f"{path} isn't saved as UTF-8 text, so changing a part could damage the rest. Save a new file instead.",
+                retry=Retry.never(),
             ) from None
         changed, line = replace_once(text, before, after, path=path)
         file = await self._write(ctx, path, changed, shared=shared, kind=kind, instead_of=was)
@@ -165,18 +172,21 @@ class FileTools:
     async def _bot(self, db: AsyncSession, ctx: ToolContext) -> Bot:
         bot = await db.get(Bot, ctx.bot_id)
         if bot is None or bot.org_id != ctx.org_id:
-            raise ToolFailed("This bot isn't there any more.")
+            raise ToolFailed("This bot isn't there any more.", retry=Retry.never())
         return bot
 
     async def _find(self, db: AsyncSession, org_id: uuid.UUID, bot: Bot, path: str, shared: bool) -> File:
         try:
             clean = file_service.clean_path(path)
         except AppError as error:
-            raise ToolFailed(error.message) from None
+            raise ToolFailed(error.message, retry=Retry.other_arguments("path")) from None
         file = await file_service.find_by_path(db, org_id, None if shared else bot.id, clean)
         if file is None:
             where = "the shared folder" if shared else "your folder"
-            raise ToolFailed(f"There's no file called {clean} in {where}. List the files to see what's there.")
+            raise ToolFailed(
+                f"There's no file called {clean} in {where}. List the files to see what's there.",
+                retry=Retry.other_arguments("path", "shared"),
+            )
         return file
 
     async def _storage(self, db: AsyncSession, org_id: uuid.UUID) -> OrgStorage:
@@ -189,7 +199,7 @@ async def _call[T](work: Awaitable[T]) -> T:
     try:
         return await work
     except AppError as error:
-        raise ToolFailed(error.message) from None
+        raise ToolFailed(error.message, retry=retry_after(error)) from None
 
 
 async def _in_folder(db: AsyncSession, org_id: uuid.UUID, bot: Bot, folder: str, shared: bool) -> list[File]:

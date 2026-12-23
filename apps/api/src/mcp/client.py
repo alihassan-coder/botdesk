@@ -39,6 +39,7 @@ from typing import Any
 import anyio
 import httpx2
 import mcp_types
+from botdesk_plugin_sdk import Retry
 from mcp.client import Client, InputRequiredRoundsExceededError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
@@ -66,22 +67,27 @@ class McpClientError(AppError):
     """Talking to an MCP server failed. The message is safe for people and the model."""
 
     status_code = 502
+    retry: Retry | None = None  # whether calling the tool again can help
 
 
 class McpUnsafeUrl(McpClientError):
     """The guard refused the address: private network, plain http, or off the server's origin."""
 
     status_code = 400
+    retry = Retry.never()
 
 
 class McpUnreachable(McpClientError):
     """The server couldn't be reached, or answered with something that isn't MCP."""
+
+    retry = Retry.later()
 
 
 class McpTimeout(McpClientError):
     """The server took longer than the timeout."""
 
     status_code = 504
+    retry = Retry.later()
 
 
 class McpResponseTooLarge(McpClientError):
@@ -92,6 +98,8 @@ class McpAuthRequired(McpClientError):
     """The server answered 401: it wants an OAuth sign-in (slice 7.3), or the token it had was
     refused. `challenge` is its `WWW-Authenticate` header (not a secret: where to sign in)."""
 
+    retry = Retry.never()
+
     def __init__(self, message: str, challenge: str) -> None:
         super().__init__(message)
         self.challenge = challenge
@@ -100,6 +108,8 @@ class McpAuthRequired(McpClientError):
 class McpInsufficientScope(McpClientError):
     """The server answered 403 `insufficient_scope`: the token works but needs more access (MCP
     step-up authorization). `challenge` is its `WWW-Authenticate` header, naming the scopes."""
+
+    retry = Retry.never()
 
     def __init__(self, message: str, challenge: str) -> None:
         super().__init__(message)
@@ -115,6 +125,8 @@ class McpProtocolError(McpClientError):
 class McpRefused(McpProtocolError):
     """The server refused the call before running anything: JSON-RPC "method not found" or
     "invalid params" (an unknown tool, arguments that don't fit). Nothing ran."""
+
+    retry = Retry.other_arguments()
 
 
 # Inputs and outputs

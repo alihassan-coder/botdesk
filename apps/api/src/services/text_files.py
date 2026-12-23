@@ -9,22 +9,24 @@ import time
 from dataclasses import dataclass, field
 
 import regex
+from botdesk_plugin_sdk import NotDone, Retry
 
 SEARCH_SECONDS = 3.0  # for all files together: a pattern can be written so that it never finishes
 MAX_MATCHES = 40  # lines shown, of all files together
 MATCHES_PER_FILE = 15
 SHOWN_CHARS = 160  # of a line, around what was found
 _CLOSE_ENOUGH_CHARS = 5_000  # a longer text isn't looked for in other spacing
+_BEFORE, _BOTH = Retry.other_arguments("before"), Retry.other_arguments("before", "after")
 
 
-class TextProblem(Exception):
+class TextProblem(NotDone):
     """A message for the bot: nothing was changed, or nothing could be looked for."""
 
 
 def replace_once(text: str, before: str, after: str, *, path: str) -> tuple[str, int]:
     """`text` with `before`, which must stand in it exactly once, replaced by `after`; and the line where."""
     if before == after:
-        raise TextProblem("The new text is the same as the old one, so there's nothing to change.")
+        raise TextProblem("The new text is the same as the old one, so there's nothing to change.", retry=_BOTH)
     if "\r\n" in text and before not in text:  # a file from Windows: the bot reads and writes plain line breaks
         before, after = _windows_lines(before), _windows_lines(after)
     count = text.count(before)
@@ -36,9 +38,10 @@ def replace_once(text: str, before: str, after: str, *, path: str) -> tuple[str,
         where = f"{', '.join(map(str, lines[:5]))}{' and more' if len(lines) > 5 else ''}"
         raise TextProblem(
             f"That text is in {path} {count} times (lines {where}), so nothing was changed. Give more of the text "
-            "around the place you mean, so it fits only there."
+            "around the place you mean, so it fits only there.",
+            retry=_BEFORE,
         )
-    raise TextProblem(f"That text isn't in {path}, so nothing was changed. {_nearly(text, before)}")
+    raise TextProblem(f"That text isn't in {path}, so nothing was changed. {_nearly(text, before)}", retry=_BEFORE)
 
 
 def _windows_lines(text: str) -> str:

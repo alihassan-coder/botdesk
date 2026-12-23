@@ -146,6 +146,7 @@ export function toApproval(a: ApiApproval): Approval {
     ...(a.note ? { note: a.note } : {}),
     ...(a.record ? { record: toApprovalRecord(a.record) } : {}),
     ...(a.promotion ? { promotion: toPromotion(a.promotion) } : {}),
+    ...(a.secondOpinion ? { secondOpinion: a.secondOpinion } : {}),
   };
 }
 

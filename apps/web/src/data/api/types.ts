@@ -346,6 +346,8 @@ export interface ApiApproval {
   /** Yours to see (ADR 0041), so events, which everyone in the chat gets, leave these two out. */
   record?: ApiApprovalRecord | null;
   promotion?: ApiPromotion | null;
+  /** Only when another AI finds the action doesn't fit the request (ADR 0041). Older APIs leave it out. */
+  secondOpinion?: { sentence: string; checker: string } | null;
 }
 
 type ApiPerson = { id: string; name: string };
@@ -449,6 +451,8 @@ export type ApiRunEvent = {
       data: { toolExecutionId: string; tool: string; status: "succeeded" | "failed" | "denied" | "unknown"; result: unknown; error: string | null };
     }
   | { kind: "approval_requested"; data: { approval: ApiApproval } }
+  /** A second opinion came in and something looks wrong: the same approval, with its `secondOpinion`. */
+  | { kind: "approval_opinion"; data: { approval: ApiApproval } }
   | { kind: "approval_decided"; data: { approval: ApiApproval } }
   /** `after` is missing on older events: read it as "approval". "attention": a person said whether a half-run call was done. */
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }

@@ -82,6 +82,13 @@ class PromotionOut(ApiModel):
     can_answer: bool
 
 
+class SecondOpinion(ApiModel):
+    """Another AI held the action against what was asked, and something looks wrong (ADR 0041 §2)."""
+
+    sentence: str  # "you asked for Thursday, but the email says Friday"
+    checker: str  # "GPT"
+
+
 class ApprovalOut(ApiModel):
     """A paused tool call. `args` is what the bot asked for; `finalArgs` what was approved
     (different when someone edited them). `argsSchema` is the tool's JSON Schema, for an edit form.
@@ -116,6 +123,7 @@ class ApprovalOut(ApiModel):
     desktop: ApprovalDesktop | None = None
     record: ApprovalRecordOut | None = None  # while it waits
     promotion: PromotionOut | None = None  # what the decision led to, said under the card
+    second_opinion: SecondOpinion | None = None  # only when something looks wrong
 
 
 class RememberIn(ApiModel):

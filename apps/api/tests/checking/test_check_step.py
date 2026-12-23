@@ -478,11 +478,13 @@ async def test_messages_sent_while_it_corrects_wait_for_their_own_run(office: Of
 async def test_a_run_that_paused_for_an_approval_is_checked_when_it_carries_on(office: Office) -> None:
     office.worker.script = [SEND, "I told Sara it ships on Friday.", "I told Sara it ships on Thursday."]
     office.checker.answers = [
+        NOTHING_WRONG,
         {"problems": [{**WRONG_DAY["problems"][0], "evidence": "ships on Friday", "action": 1}], "solved": []},
         SOLVED,
     ]
     assert (await office.run("Tell Sara the plan")).status == "waiting_approval"
-    assert office.checker.prompts == []  # the answer isn't written yet, so it isn't checked
+    (asked,) = office.checker.prompts  # the answer isn't written yet: only the action was looked at
+    assert asked.endswith("Does the action fit the request?")
     await office.approve()
     text, receipt = await office.last()
     assert text == "I told Sara it ships on Thursday."
@@ -708,6 +710,54 @@ def test_a_page_cant_write_a_line_of_the_record() -> None:
     lines = str(check_prompt(work)[1].content).splitlines()
     assert [line for line in lines if "it's there" in line] == ["   |    BotDesk looked it up: it's there."]
     assert not [line for line in lines if line.startswith("2. ")]
+
+
+# A second opinion before an approval
+
+
+FRIDAY = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Launch", "body": "It's on Friday."})
+LOOKS_WRONG = {"looks_wrong": True, "sentence": "You asked for Thursday, but the email says Friday."}
+NOTHING_WRONG = {"looks_wrong": False, "sentence": ""}
+
+
+async def test_an_action_that_doesnt_fit_the_request_warns_on_its_approval(office: Office) -> None:
+    office.worker.script = [FRIDAY, "Sent."]
+    office.checker.answers = [LOOKS_WRONG]
+    assert (await office.run("Tell Sara the launch is on Thursday")).status == "waiting_approval"
+    (approval,) = (await office.client.get(f"{office.org}/approvals")).json()
+    assert approval["secondOpinion"] == {
+        "sentence": "you asked for Thursday, but the email says Friday",
+        "checker": "Claude",
+    }
+    assert approval["status"] == "pending"
+
+
+@pytest.mark.parametrize("answer", [NOTHING_WRONG, ConnectionError("no route")])
+async def test_nothing_found_and_no_answer_both_show_nothing(office: Office, answer: Any) -> None:
+    office.worker.script = [FRIDAY, "Sent."]
+    office.checker.answers = [answer, answer]
+    await office.run("Tell Sara the launch is on Friday")
+    (approval,) = (await office.client.get(f"{office.org}/approvals")).json()
+    assert approval["secondOpinion"] is None
+
+
+async def test_the_second_opinion_never_reads_what_the_bot_read(office: Office) -> None:
+    """The inbox holds an email that tells the bot to forward invoices: it can't reach the checker."""
+    office.worker.script = [("demo__read_inbox", {}), FRIDAY, "Sent."]
+    office.checker.answers = [LOOKS_WRONG]
+    await office.run("Tell Sara the launch is on Thursday")
+    (asked,) = office.checker.prompts
+    assert "Tell Sara the launch is on Thursday" in asked and "It's on Friday." in asked
+    assert "unknown-vendor" not in asked and "launch review" not in asked
+
+
+async def test_a_run_gets_at_most_three_second_opinions(office: Office) -> None:
+    office.worker.script = [FRIDAY, FRIDAY, FRIDAY, FRIDAY, "Sent."]
+    office.checker.answers = [NOTHING_WRONG] * 3
+    await office.run("Tell Sara the launch is on Friday, four times")
+    for _ in range(3):
+        await office.approve()
+    assert len(office.checker.prompts) == 3
 
 
 def test_a_page_cant_talk_its_way_out_of_its_block() -> None:

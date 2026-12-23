@@ -5,26 +5,31 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from typing import TYPE_CHECKING, NamedTuple
 
+from langchain_core.language_models import BaseChatModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import Settings
+from src.core.database import utcnow
 from src.core.secrets import SecretBox
 from src.models import Organization, UsageRecord
-from src.runtime.chat_model import ModelPrice, cache_tokens
-from src.runtime.checking.checker import Tokens
-from src.runtime.checking.choose import Chosen, Offer, choose_checkers
+from src.runtime.chat_model import ModelPrice, ModelUnavailable, cache_tokens
+from src.runtime.checking.checker import CheckFailed, Spent, Tokens
+from src.runtime.checking.choose import CheckerChoice, Chosen, Offer, choose_checkers
 from src.services import pricing, provider_service, usage_service
 from src.services.model_catalog import ModelCatalog
 from src.services.provider_service import ProviderAccess
+
+if TYPE_CHECKING:  # the graph imports this file
+    from src.runtime.graph.deps import RunDeps
 
 logger = logging.getLogger(__name__)
 
 LIST_SECONDS = 4.0  # a provider's model list is cached; a slow one isn't worth holding a reply for
 CHECK_USAGE = "check"  # `usage_records.kind`
-
-MAX_CALLS = 5  # a run's checks and second opinions together: they're on somebody's bill
+OPINION_USAGE = "second_opinion"
 
 # (organization, the model that did the work, the run's requester) → who may check it.
 CheckersFor = Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[Chosen]]
@@ -68,22 +73,53 @@ class ConnectedCheckers:
         return Offer(access.provider_id, access.kind, models)
 
 
-async def calls_so_far(db: AsyncSession, run_id: uuid.UUID) -> int:
-    query = select(func.count()).where(UsageRecord.run_id == run_id, UsageRecord.kind == CHECK_USAGE)
-    return await db.scalar(query) or 0
+class Ready(NamedTuple):
+    model: BaseChatModel
+    spent: Spent  # to be told what the call used
 
 
-async def record_check(
-    db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID, run_id: uuid.UUID, price: ModelPrice, tokens: Tokens
-) -> None:
-    """What one check used, as its own kind of usage. Commits."""
+async def ready_to_ask(deps: "RunDeps", choice: CheckerChoice, *, kind: str, most: int, chars: int) -> Ready:
+    """The checker's model, when the run may still ask: `most` calls of this `kind` per run, within the
+    bot's and the organization's budgets (the check is on their bill). Raises `CheckFailed`."""
+    async with deps.sessionmaker() as db:
+        calls = select(func.count()).where(UsageRecord.run_id == deps.run_id, UsageRecord.kind == kind)
+        if (await db.scalar(calls) or 0) >= most:
+            raise CheckFailed("this task had its share of checks")
+    try:
+        model = await deps.model_for(choice.model_id)
+    except ModelUnavailable as error:
+        raise CheckFailed("its key doesn't work", unreached=True) from error
+    price = await deps.price_for(choice.model_id)
+    async with deps.sessionmaker() as db:
+        stop = await usage_service.budget_stop(
+            db,
+            org_id=deps.org_id,
+            bot_id=deps.bot_id,
+            estimate_usd=pricing.estimate_usd(price.pricing, chars),
+            now=utcnow(),
+        )
+    if stop:
+        raise CheckFailed("this month's budget is used up")
+
+    async def spent(tokens: Tokens) -> None:
+        async def save() -> None:
+            async with deps.sessionmaker() as db:
+                _record(db, deps, kind, price, tokens)
+                await db.commit()
+
+        await deps.unstoppable(save())
+
+    return Ready(model, spent)
+
+
+def _record(db: AsyncSession, deps: "RunDeps", kind: str, price: ModelPrice, tokens: Tokens) -> None:
     read, written = cache_tokens(tokens.usage)
     usage_service.record(
         db,
-        org_id=org_id,
-        bot_id=bot_id,
-        run_id=run_id,
-        kind=CHECK_USAGE,
+        org_id=deps.org_id,
+        bot_id=deps.bot_id,
+        run_id=deps.run_id,
+        kind=kind,
         provider=price.provider,
         model_id=price.model_id,
         input_tokens=tokens.input_tokens,
@@ -99,4 +135,3 @@ async def record_check(
         ),
         estimated=tokens.estimated,
     )
-    await db.commit()

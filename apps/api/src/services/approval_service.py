@@ -47,6 +47,7 @@ from src.schemas.approval import (
     PreviewLine,
     PromotionOut,
     RememberIn,
+    SecondOpinion,
 )
 from src.services import approval_rule_service
 from src.services.tool_execution_service import args_hash
@@ -542,7 +543,15 @@ def approval_out(
         desktop=view.desktop,
         record=record,
         promotion=promotion,
+        second_opinion=_second_opinion(approval.second_opinion),
     )
+
+
+def _second_opinion(found: dict[str, Any] | None) -> SecondOpinion | None:
+    """Only a finding is shown: "nothing found" next to the buttons would read as a yes (ADR 0041 §2)."""
+    if not found or found.get("state") != "looks_wrong":
+        return None
+    return SecondOpinion(sentence=show_hidden(found["sentence"]), checker=found["checker"]["name"])
 
 
 def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAllowOffer | None:

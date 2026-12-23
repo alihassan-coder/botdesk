@@ -434,6 +434,8 @@ export interface Approval {
   record?: ApprovalRecord;
   /** Once decided: what the bot asks you now, your answer, or what the decision took back (ADR 0041). */
   promotion?: Promotion;
+  /** Another AI held the action against what was asked, and something looks wrong (ADR 0041). It only warns. */
+  secondOpinion?: { sentence: string; checker: string };
 }
 
 export interface Person {

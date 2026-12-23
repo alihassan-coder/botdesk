@@ -192,7 +192,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 description=(
                     "Find words, or a pattern, in all text files of your folder (or the shared folder) at once. You "
                     "get the file, the line's number and text, and `start`: read the file from there with files.read. "
-                    "PDFs aren't searched."
+                    "PDFs aren't searched. In a line of over 10,000 characters, a match longer than about 1,000 can be "
+                    "missed."
                 ),
                 args_model=SearchArgs,
                 risk="read",

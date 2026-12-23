@@ -1,6 +1,7 @@
 """The Files tools a bot calls (ADR 0017 §4), through the app's own registry as a run calls them:
 its folder, the shared one, text and other files, and the same rules as people's uploads."""
 
+import threading
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -163,6 +164,20 @@ async def test_a_file_from_windows_keeps_its_line_breaks(inbox_manager: BotAtWor
     await inbox_manager.call("files.edit", **change)
     assert (await inbox_manager.call("files.read", path="notes.txt"))["text"] == "one\r\nand two\r\nthree\r\n"
     assert (await _confirmed(inbox_manager, "files.edit", **change))[0] is True
+
+
+async def test_a_change_doesnt_hold_up_everyone_else(inbox_manager: BotAtWork, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The text work of a big file runs beside the server's event loop, not on it."""
+    ran_in: list[int] = []
+
+    def noting_the_thread(*args: Any, **kwargs: Any) -> tuple[str, int]:
+        ran_in.append(threading.get_ident())
+        return text_files.replace_once(*args, **kwargs)
+
+    monkeypatch.setattr(file_tools, "replace_once", noting_the_thread)
+    await inbox_manager.call("files.save", path="march.md", text=REPORT)
+    await inbox_manager.call("files.edit", path="march.md", before="42", after="43")
+    assert ran_in and threading.get_ident() not in ran_in
 
 
 async def test_only_text_can_be_changed_in_part(inbox_manager: BotAtWork) -> None:

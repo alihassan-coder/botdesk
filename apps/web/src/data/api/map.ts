@@ -26,8 +26,8 @@ export function toUser({ id, name, email, handle }: ApiUser, role: ApiRole): Use
  * An org from an older API may lack newer settings. No ceiling sent means no ceiling (the API is what
  * enforces it); no chat history settings mean their defaults (summaries on, messages kept forever).
  */
-export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null, defaultModelId = null }: ApiOrg): Org {
-  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays, defaultModelId };
+export function toOrg({ id, name, slug, defaultSecurityLevel, maxSecurityLevel = "autonomous", historySummaries = true, historyRetentionDays = null, defaultModelId = null, checkersAnswered = true }: ApiOrg): Org {
+  return { id, name, slug, defaultSecurityLevel, maxSecurityLevel, historySummaries, historyRetentionDays, defaultModelId, checkersAnswered };
 }
 
 /** An org you belong to, with your role in it (the org switcher's list). */

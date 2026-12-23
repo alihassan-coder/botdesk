@@ -14,7 +14,7 @@ describe("API → web shapes", () => {
     expect(toOrg(apiOrg)).toEqual({
       id: "o1", name: "Acme", slug: "acme", defaultSecurityLevel: "read-only", maxSecurityLevel: "ask-before-acting",
       // Sent without the chat history settings: summaries on, messages kept forever.
-      historySummaries: true, historyRetentionDays: null, defaultModelId: null,
+      historySummaries: true, historyRetentionDays: null, defaultModelId: null, checkersAnswered: true,
     });
     expect(toOrg({ ...apiOrg, historySummaries: false, historyRetentionDays: 90 })).toMatchObject({ historySummaries: false, historyRetentionDays: 90 });
   });

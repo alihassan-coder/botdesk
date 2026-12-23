@@ -5,6 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { actions, useBot } from "@/data/store";
 import type { Message, ReceiptPart as ReceiptPartData, ReceiptRow, ReceiptState } from "@/data/types";
 import { cn } from "@/lib/utils";
+import { MayTheyCheck } from "./may-they-check";
 import { receiptLine } from "./receipt-line";
 
 const LOOK: Record<ReceiptState, { icon: LucideIcon; color: string; says: string }> = {
@@ -23,6 +24,15 @@ const LOOK_AT: ReceiptState[] = ["not_done", "not_confirmed"];
  * open only when there's something to look at.
  */
 export function ReceiptPart({ part, message }: { part: ReceiptPartData; message: Message }) {
+  return (
+    <>
+      <Receipt part={part} message={message} />
+      {part.offer && <MayTheyCheck offer={part.offer} />}
+    </>
+  );
+}
+
+function Receipt({ part, message }: { part: ReceiptPartData; message: Message }) {
   const line = receiptLine(part);
   if (!line) return null;
   if (part.rows.length === 0 && !part.note) return <p className="text-xs text-pretty text-muted-foreground">{line}</p>;

@@ -1,0 +1,37 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { actions, useCurrentUser, useOrg } from "@/data/store";
+import type { ReceiptPart } from "@/data/types";
+
+/**
+ * The question under a receipt when another company's AI could check the work too (ADR 0041). It gets to
+ * read the work, so an owner or admin is asked, by the company's name, until anyone has answered once.
+ */
+export function MayTheyCheck({ offer }: { offer: NonNullable<ReceiptPart["offer"]> }) {
+  const { checkersAnswered } = useOrg();
+  const canAnswer = useCurrentUser().role !== "member";
+  const [saving, setSaving] = useState(false);
+  if (checkersAnswered || !canAnswer) return null;
+
+  const answer = async (allowed: boolean) => {
+    setSaving(true);
+    const result = await actions.answerChecker(offer.reader, allowed);
+    setSaving(false);
+    if (result.ok) toast.success(allowed ? `${offer.name} checks from the next answer on` : `${offer.name} won't check. You can change that in Settings, Models & keys.`);
+    else toast.error(result.error);
+  };
+
+  return (
+    <div role="group" aria-label={`Let ${offer.name} check your bots' work?`} className="mt-2 flex max-w-prose flex-col gap-2 rounded-md border px-3 py-2.5 text-sm">
+      <p className="text-pretty">
+        <span className="font-medium">Let {offer.name} ({offer.company}) check your bots&apos; work?</span>{" "}
+        <span className="text-muted-foreground">Another company&apos;s AI finds more mistakes. It will read the request, the answer and what was done, on the key you already added.</span>
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" className="max-sm:h-11" disabled={saving} onClick={() => void answer(true)}>Yes, let it check</Button>
+        <Button size="sm" variant="outline" className="max-sm:h-11" disabled={saving} onClick={() => void answer(false)}>No</Button>
+      </div>
+    </div>
+  );
+}

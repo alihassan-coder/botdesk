@@ -9,6 +9,7 @@ import type {
   ArgsSchema,
   AwayReport,
   Bot,
+  Checker,
   BotFile,
   BotToolPlugin,
   Connection,
@@ -43,8 +44,14 @@ export const ago = (minutes: number) => new Date(MOCK_NOW - minutes * 60_000).to
 
 export const org: Org = {
   id: "org_1", name: "Acme Labs", slug: "acme", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous",
-  historySummaries: true, historyRetentionDays: null, defaultModelId: null,
+  historySummaries: true, historyRetentionDays: null, defaultModelId: null, checkersAnswered: true,
 };
+
+/** Who may check the demo bots' work: GPT was said yes to, Gemini could be. */
+export const checkers: Checker[] = [
+  { reader: "openai", name: "GPT", model: "GPT-6.2 Sol", company: "OpenAI", allowed: true },
+  { reader: "google", name: "Gemini", model: "Gemini Helium", company: "Google", allowed: false },
+];
 
 export const users: User[] = [
   { id: "u_me", name: "Ali Hassan", email: "ali@acme.dev", handle: "ali", role: "owner", presence: "online" },
@@ -177,6 +184,7 @@ export const approvals: Approval[] = [
     id: "a_2", botId: "b_inbox", threadId: "t_inbox", riskClass: "external-send", status: "pending",
     title: "Decline vendor demo (Initech)", summary: "Politely declines and asks them to check back in Q2.",
     reason: "level=Ask before acting · risk=external-send · tainted=no → ask", tainted: false,
+    secondOpinion: { checker: "GPT", sentence: "you asked for a clear no, but the email offers to talk again in Q2" },
     args: {
       to: "sales@initech.com",
       subject: "Re: Quick demo?",

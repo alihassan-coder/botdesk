@@ -57,6 +57,25 @@ export interface Org {
   historyRetentionDays: HistoryRetentionDays | null;
   /** The model of bots that have none of their own (ADR 0046); null lets BotDesk pick from what's connected. */
   defaultModelId: ID | null;
+  /** An owner or admin has said which other companies' AIs may check bots' work (ADR 0041). Until then a receipt asks. */
+  checkersAnswered: boolean;
+}
+
+/** Another company's AI that could check bots' work, reached with a key that's connected (ADR 0041). */
+export interface Checker {
+  /** Who gets to read the work: "openai", or "openrouter/openai". */
+  reader: ID;
+  /** What people call it: "GPT". Missing: it was allowed, and its key is gone. */
+  name?: string;
+  model?: string;
+  /** The reader in words: "OpenAI", "OpenAI through OpenRouter". */
+  company: string;
+  allowed: boolean;
+}
+
+export interface CheckerLoad {
+  status: "loading" | "ready" | "error";
+  checkers?: Checker[];
 }
 
 /** How long an organization keeps chat messages, in days (Settings → Memory & history). */
@@ -315,6 +334,8 @@ export interface ReceiptPart {
   /** The checker still finds something wrong after the bot had its chance to fix it. */
   disagreement: boolean;
   rows: ReceiptRow[];
+  /** Another company's AI that could check, if an owner or admin says yes. Older receipts leave it out. */
+  offer?: { reader: ID; name: string; company: string } | null;
 }
 
 /**

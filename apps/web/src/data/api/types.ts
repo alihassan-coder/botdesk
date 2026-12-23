@@ -30,6 +30,14 @@ export interface ApiOrg {
   historyRetentionDays?: ApiRetentionDays | null;
   /** null (or left out by an older API) = BotDesk picks. */
   defaultModelId?: string | null;
+  /** Left out by an older API, which can't be answered either. */
+  checkersAnswered?: boolean;
+}
+
+/** `GET /orgs/{id}/checkers` (ADR 0041): who could check bots' work, and who may. */
+export interface ApiCheckers {
+  answered: boolean;
+  checkers: { reader: string; name: string | null; model: string | null; company: string; allowed: boolean }[];
 }
 
 export type ApiRetentionDays = 30 | 90 | 180 | 365;

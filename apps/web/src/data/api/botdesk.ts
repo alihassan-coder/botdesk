@@ -35,6 +35,7 @@ import {
   type ApiStorage,
   type ApiStorageInput,
   type ApiMe,
+  type ApiCheckers,
   type ApiMember,
   type ApiMessage,
   type ApiUsage,
@@ -114,6 +115,10 @@ export const orgApi = {
     },
   ) =>
     apiFetch<ApiOrg>(`/api/v1/orgs/${orgId}`, { method: "PATCH", body: patch }),
+  checkers: (orgId: string) => apiFetch<ApiCheckers>(`/api/v1/orgs/${orgId}/checkers`),
+  /** Let one AI company check bots' work, or stop it. Owners and admins only. */
+  answerChecker: (orgId: string, reader: string, allowed: boolean) =>
+    apiFetch<ApiCheckers>(`/api/v1/orgs/${orgId}/checkers`, { method: "POST", body: { reader, allowed } }),
   members: (orgId: string) => apiFetch<ApiMember[]>(`/api/v1/orgs/${orgId}/members`),
   changeRole: (orgId: string, userId: string, role: ApiRole) =>
     apiFetch<ApiMember>(`/api/v1/orgs/${orgId}/members/${userId}`, { method: "PATCH", body: { role } }),

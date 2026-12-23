@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { actions, useAuthStatus, useCurrentUser, useModelProviders } from "@/data/store";
 import { AddKeyDialog } from "./add-key-dialog";
+import { CheckersSetting } from "./checkers";
 import { DefaultModelSetting } from "./default-model";
 import { ModelList } from "./model-list";
 import { MyKeys } from "./my-keys";
@@ -55,6 +56,13 @@ export function ModelsSettings() {
 
       <SettingsSection title="Models" description="What bots can pick from right now, straight from each provider. Prices are per million tokens, in and out.">
         <ModelList />
+      </SettingsSection>
+
+      <SettingsSection
+        title="Who may check"
+        description="A different model of the same company looks over a bot's bigger work by itself. Another company's AI finds more, and it warns you when something you're asked to approve doesn't fit what you asked for. It reads the request, the answer and what was done, so each needs a yes."
+      >
+        <CheckersSetting canManage={canManage} />
       </SettingsSection>
 
       <SettingsSection

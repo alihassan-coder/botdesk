@@ -46,7 +46,7 @@ import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBr
 import { formatBytes } from "@/lib/format";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
-import type { ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
+import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as helpersDemo from "./mock/helpers-demo";
@@ -54,7 +54,7 @@ import * as mock from "./mock/fixtures";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings,
   FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
@@ -219,6 +219,8 @@ interface State {
   computers: Record<string, CloudComputerLoad>;
   /** Whether the composer's microphone works for you, and with which model (ADR 0021). */
   voice: VoiceLoad;
+  /** Settings → Models & keys: which other companies' AIs may check bots' work (ADR 0041). */
+  checkers: CheckerLoad;
   /** Settings → Models & keys: LangSmith tracing of the org's runs (ADR 0023). */
   tracing: TracingLoad;
   /** Your linked desktops (ADR 0033): yours in every org, so they load with you, not with the org. */
@@ -291,6 +293,7 @@ function seed(): State {
     computers: {},
     // MOCK: voice is written down by a speech model on the API with your own key.
     voice: { status: "ready", current: { available: false, message: VOICE_NEEDS_AN_ACCOUNT } },
+    checkers: { status: "ready", checkers: mock.checkers },
     tracing: { status: "ready", current: NO_TRACING },
     desktops: { status: "ready", items: mock.desktops },
   };
@@ -304,7 +307,7 @@ function apiSeed(): State {
   const blankUser: User = { id: "", name: "", email: "", handle: "", role: "member", presence: "online" };
   return {
     ...seed(),
-    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null },
+    org: { id: "", name: "", slug: "", defaultSecurityLevel: "ask-before-acting", maxSecurityLevel: "autonomous", historySummaries: true, historyRetentionDays: null, defaultModelId: null, checkersAnswered: true },
     orgs: [],
     users: [blankUser],
     currentUserId: "",
@@ -346,6 +349,7 @@ function apiSeed(): State {
     computerProvider: { status: "loading" },
     computers: {},
     voice: { status: "loading" },
+    checkers: { status: "loading" },
     tracing: { status: "loading" },
     desktops: { status: "loading", items: [] },
   };
@@ -584,6 +588,7 @@ function enterOrg(org: Membership) {
     computerProvider: { status: "loading" },
     computers: {},
     voice: { status: "loading" },
+    checkers: { status: "loading" },
     tracing: { status: "loading" },
   }));
   forgetLoad();
@@ -3697,6 +3702,43 @@ async function loadMemoryStatus(): Promise<void> {
   });
 }
 
+/* ---------- Who may check bots' work (Settings → Models & keys, ADR 0041) ---------- */
+
+const toCheckers = (api: ApiCheckers): Checker[] =>
+  api.checkers.map(({ reader, name, model, company, allowed }) => ({
+    reader, company, allowed, ...(name ? { name } : {}), ...(model ? { model } : {}),
+  }));
+
+const checkerActions = {
+  async loadCheckers(): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    const loaded = await orgApi.checkers(orgId).catch(() => null);
+    set((st) => {
+      if (st.org.id !== orgId) return st;
+      return { ...st, checkers: loaded ? { status: "ready", checkers: toCheckers(loaded) } : { ...st.checkers, status: "error" } };
+    });
+  },
+
+  /** Let one AI company check bots' work, or stop it. Any answer ends the question on receipts. Owners and admins. */
+  async answerChecker(reader: string, allowed: boolean): Promise<ActionResult> {
+    const orgId = state.org.id;
+    let checkers = state.checkers.checkers?.map((checker) => (checker.reader === reader ? { ...checker, allowed } : checker));
+    if (!isDemoMode()) {
+      try {
+        checkers = toCheckers(await orgApi.answerChecker(orgId, reader, allowed));
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => ({
+      ...withOrgChange(st, orgId, { checkersAnswered: true }),
+      checkers: st.org.id === orgId ? { status: "ready", checkers } : st.checkers,
+    }));
+    return { ok: true };
+  },
+};
+
 /* ---------- LangSmith tracing (Settings → Models & keys, ADR 0023) ----------
  * The org's own LangSmith key, sent once: the store keeps only its last 4 characters.
  * MOCK: a key "works" unless it starts with "bad".
@@ -4070,6 +4112,7 @@ export const actions = {
   ...browserActions,
   ...computerActions,
   ...voiceActions,
+  ...checkerActions,
   ...tracingActions,
   ...memoryKeyActions,
   ...desktopActions,
@@ -5487,6 +5530,9 @@ export const useMemoryList = (botId?: string) =>
 /** Whether bots can remember here (null while the API is asked). */
 export const useMemoryStatus = () => useStore(useCallback((s: State) => s.memoryStatus, []));
 /** The org's memory key (Settings → Memory). */
+/** Who may check bots' work (Settings → Models & keys); `actions.loadCheckers` fills it. */
+export const useCheckers = () => useStore(useCallback((s: State) => s.checkers, []));
+
 /** LangSmith tracing (Settings → Models & keys); `actions.loadTracing` fills it. */
 export const useTracing = () => useStore(useCallback((s: State) => s.tracing, []));
 export const useMemoryKey = () => useStore(useCallback((s: State) => s.memoryKey, []));

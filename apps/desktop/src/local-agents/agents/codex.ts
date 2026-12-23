@@ -46,6 +46,8 @@ const OFF = {
   // A program that's open for typing (a shell, Python) is asked about once, and then runs all that's typed into it.
   "features.unified_exec_tty": false,
 };
+/** From here on, Codex knows that last name. Before, all its open programs go: each command is one of its own again. */
+const TTY_SWITCH_SINCE = [0, 154];
 /** From here on, tools can be kept out of the model's JavaScript. Before, Codex refuses a thread that asks for it. */
 const DIRECT_TOOLS_SINCE = [0, 142];
 
@@ -178,6 +180,7 @@ async function drive(program: RpcProgram, state: CodexTurn, { turn, folder, env,
     ...(instructions ? { developerInstructions: instructions } : {}),
     config: {
       ...OFF,
+      ...(isAtLeast(version, TTY_SWITCH_SINCE) ? {} : { "features.unified_exec": false }),
       web_search: web,
       ...(toolsUrl
         ? {

@@ -72,7 +72,7 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 - **Photos:** one that's too big is sent as a smaller copy instead of being refused (ADR 0039).
 - **What was read on a member's computer reaches no other AI company through a check:** one rule for both kinds of check, `runtime/checking/who_may_check.py`, for the whole chat back to `/new`. The part of it that mattered on the live site went out first, as pull request 17.
 - **Claude Code and Codex, as they really are:** what they do differently from our stand-ins, found by whole jobs in CI, is in the [contract](architecture/local-agents-contract.md). It reaches people with the desktop app 0.3.0.
-- **A Codex before 0.142** still gives up on a tool that waits for an approval, and before 0.154 it runs what it types into an open program without asking. Updating Codex cures both.
+- **A Codex before 0.142** still gives up on a tool that waits for an approval. Updating Codex cures it.
 - Never tried for real: undoing with a real Gmail account, a second opinion from a real model.
 - After that: undoing settings, bots and routines a bot changed; a second opinion on what a local agent asks; what a bot remembers or saved in a file doesn't carry the mark "read on a member's computer".
 

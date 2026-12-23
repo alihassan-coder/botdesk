@@ -27,6 +27,7 @@ export function BotStep({ onNext, onHired, onLeave }: { onNext: () => void; onHi
   const [hired, setHired] = useState<string[]>([]);
   const [hiring, setHiring] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [notSetUp, setNotSetUp] = useState<{ name: string; problem: string } | null>(null);
 
   async function hire(t: Template) {
     setHiring(t.id);
@@ -35,6 +36,7 @@ export function BotStep({ onNext, onHired, onLeave }: { onNext: () => void; onHi
     setHiring(null);
     if (!result.ok) return setError(result.error);
     setHired((h) => [...h, t.id]);
+    if (result.problem) setNotSetUp({ name: t.name, problem: result.problem });
     if (result.threadId) onHired(result.threadId);
   }
 
@@ -53,6 +55,11 @@ export function BotStep({ onNext, onHired, onLeave }: { onNext: () => void; onHi
         </Alert>
       )}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {notSetUp && (
+        <Alert>
+          <AlertDescription>{notSetUp.name} joined your team, but not everything is set up. {notSetUp.problem}</AlertDescription>
+        </Alert>
+      )}
       {status === "loading" && picks.length === 0 && <Skeleton className="h-28 rounded-2xl" aria-label="Loading the marketplace" />}
       {status === "error" && picks.length === 0 && (
         <Alert>

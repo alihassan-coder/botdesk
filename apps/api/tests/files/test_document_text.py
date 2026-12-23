@@ -43,16 +43,21 @@ async def test_a_page_that_draws_the_same_words_over_and_over_is_stopped_halfway
     part = b"BT /F1 12 Tf 20 100 Td (Thirty days notice) Tj ET"
     twice = await text_of(redrawn_pdf(part, times=2), PDF)
     monkeypatch.setattr(document_text, "MAX_PAGE_TEXT", 1_000)
-    drawn: list[str] = []
-    count = document_text._Watch.words
-    monkeypatch.setattr(document_text._Watch, "words", lambda self, text, *_: drawn.append(text) or count(self, text))
+    watches: list[document_text._Watch] = []
+
+    class Seen(document_text._Watch):
+        def __init__(self, ends: float) -> None:
+            super().__init__(ends)
+            watches.append(self)
+
+    monkeypatch.setattr(document_text, "_Watch", Seen)
 
     read = await text_of(redrawn_pdf(part, times=3_000), PDF)
 
     assert twice is not None and twice.text.count("Thirty days notice") == 2
     assert read is not None
     assert (read.text, read.note) == ("", "1 of its pages was too big to read, and left out.")
-    assert len("".join(drawn)) < 1_100  # not all 54,000 characters
+    assert watches[0].size < 1_100  # not all 54,000 characters
 
 
 async def test_an_ordinary_pdf_is_read_whole() -> None:

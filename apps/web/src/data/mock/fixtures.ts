@@ -356,8 +356,8 @@ export const botToolPlugins: BotToolPlugin[] = [
 
 export const routines: Routine[] = [
   { id: "r_1", botId: "b_chief", name: "Overnight outbound", description: "Pull hot accounts, queue openers, send the top 10 after approval.", schedule: "Every Monday at 11 PM", source: "chat", steps: ["Collect priority threads from Inbox Manager", "Ask Sales Outbound for openers", "Skip anyone contacted in the last 30 days", "Ask for approval, then send the top 10"], enabled: true },
-  { id: "r_2", botId: "b_inbox", name: "Morning triage", description: "Archive noise, label, draft replies, park what needs you.", schedule: "Weekdays at 7 AM", source: "recording", steps: ["Open Gmail", "Archive newsletters", "Label customer threads", "Draft replies", "Post a summary"], lastRunAt: ago(25), lastOutcome: "needs-approval", enabled: true },
-  { id: "r_3", botId: "b_expense", name: "Weekly expenses", description: "Find receipts and file the report.", schedule: "Fridays at 5 PM", source: "recording", steps: ["Search Gmail for receipts", "Extract amounts", "File the report", "Flag anything over $500"], lastRunAt: ago(400), lastOutcome: "success", enabled: true },
+  { id: "r_2", botId: "b_inbox", name: "Morning triage", description: "Archive noise, label, draft replies, park what needs you.", schedule: "Weekdays at 7 AM", source: "chat", steps: ["Open Gmail", "Archive newsletters", "Label customer threads", "Draft replies", "Post a summary"], lastRunAt: ago(25), lastOutcome: "needs-approval", enabled: true },
+  { id: "r_3", botId: "b_expense", name: "Weekly expenses", description: "Find receipts and file the report.", schedule: "Fridays at 5 PM", source: "edit", steps: ["Search Gmail for receipts", "Extract amounts", "File the report", "Flag anything over $500"], lastRunAt: ago(400), lastOutcome: "success", enabled: true },
 ];
 
 /** The demo org's model providers: four with keys, Groq not yet, and a GPU box in the office. */

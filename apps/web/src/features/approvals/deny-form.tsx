@@ -47,8 +47,8 @@ export function DenyForm({ botName, denying, onDeny, onBack }: DenyFormProps) {
         <FieldDescription id={`${id}-help`} className="text-xs">{botName} reads this before it carries on.</FieldDescription>
       </Field>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={denying}>{denying && <Spinner />} Deny</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onBack} disabled={denying}>Back</Button>
+        <Button type="submit" size="sm" className="max-sm:h-11" disabled={denying}>{denying && <Spinner />} Deny</Button>
+        <Button type="button" size="sm" variant="ghost" className="max-sm:h-11" onClick={onBack} disabled={denying}>Back</Button>
       </div>
     </form>
   );

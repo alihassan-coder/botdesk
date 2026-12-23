@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { actions, useAccountConnections, useBotTools, useCurrentUser } from "@/data/store";
 import type { AccountConnection, Bot, BotToolPlugin, BotTrigger } from "@/data/types";
 import { ToolList } from "@/features/apps/tool-list";
-import { bindableConnections } from "@/lib/connections";
+import { bindableConnections, givableConnections } from "@/lib/connections";
 import { aboutTokens } from "@/lib/tool-weight";
 import { BotWebhooks } from "./bot-webhooks";
 import { ToolsWeightNote } from "./tools-weight-note";
@@ -44,6 +44,12 @@ export function BotTools({ bot }: { bot: Bot }) {
     );
   }
 
+  /** The organization's account for this app: the one it uses, else the first there is. */
+  function orgAccountFor({ pluginId, connectionId }: BotToolPlugin) {
+    const orgs = bindableConnections(accounts, pluginId, bot.id, me).filter((c) => c.ownerKind === "org");
+    return orgs.find((c) => c.id === connectionId) ?? orgs[0];
+  }
+
   async function change(plugin: BotToolPlugin, patch: Partial<Pick<BotToolPlugin, "enabled" | "connectionId">>) {
     setError("");
     const result = await actions.setBotTools(bot.id, [
@@ -68,7 +74,8 @@ export function BotTools({ bot }: { bot: Bot }) {
         <PluginCard
           key={plugin.pluginId}
           plugin={plugin}
-          choices={plugin.authType ? bindableConnections(accounts, plugin.pluginId, bot.id, me) : []}
+          choices={plugin.authType ? givableConnections(accounts, plugin.pluginId, bot.id, user) : []}
+          orgAccount={isAdmin || !plugin.authType ? undefined : orgAccountFor(plugin)}
           onChange={(patch) => void change(plugin, patch)}
           botName={bot.name}
           me={me}
@@ -84,6 +91,7 @@ export function BotTools({ bot }: { bot: Bot }) {
 function PluginCard({
   plugin: p,
   choices,
+  orgAccount,
   onChange,
   botName,
   me,
@@ -91,7 +99,10 @@ function PluginCard({
   onTrigger,
 }: {
   plugin: BotToolPlugin;
+  /** The accounts you may give it yourself. */
   choices: AccountConnection[];
+  /** For a member: the organization's account, which only owners and admins give or take away. */
+  orgAccount?: AccountConnection;
   onChange: (patch: Partial<Pick<BotToolPlugin, "enabled" | "connectionId">>) => void;
   botName: string;
   me: string;
@@ -100,9 +111,11 @@ function PluginCard({
 }) {
   // The account in use may be another member's (it isn't offered, but it's still shown).
   const current = p.connectionId && !choices.some((c) => c.id === p.connectionId) ? p.connectionId : null;
+  const usesOrgAccount = orgAccount !== undefined && orgAccount.id === p.connectionId;
   const selectId = `account-${p.pluginId}`;
   // An MCP server with the organization's key or sign-in: switching it binds an org account (owners and admins).
   const locked = Boolean(p.mcp?.orgAccount) && !isAdmin;
+  const orgNote = orgAccount && !locked; // a locked MCP server says it in its own note
 
   return (
     <article className="flex flex-col gap-3 rounded-xl border p-3" aria-label={p.name}>
@@ -124,11 +137,11 @@ function PluginCard({
       {p.authType && (
         <div className="flex flex-col gap-1.5">
           <label htmlFor={selectId} className="text-xs font-medium text-muted-foreground">Account</label>
-          <Select value={p.connectionId ?? NO_ACCOUNT} onValueChange={(value) => onChange({ connectionId: value === NO_ACCOUNT ? null : value })}>
-            <SelectTrigger id={selectId} size="sm" className="w-full"><SelectValue /></SelectTrigger>
+          <Select value={p.connectionId ?? NO_ACCOUNT} disabled={usesOrgAccount || locked} onValueChange={(value) => onChange({ connectionId: value === NO_ACCOUNT ? null : value })}>
+            <SelectTrigger id={selectId} size="sm" className="w-full" aria-describedby={orgNote ? `${selectId}-org` : undefined}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={NO_ACCOUNT}>No account</SelectItem>
-              {current && <SelectItem value={current}>Someone else&apos;s account</SelectItem>}
+              {current && <SelectItem value={current}>{usesOrgAccount ? `${orgAccount.accountLabel} (organization)` : "Someone else's account"}</SelectItem>}
               {choices.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   {c.accountLabel} ({c.ownerKind === "member" ? "yours" : c.ownerKind === "bot" ? "this bot's" : "organization"})
@@ -136,9 +149,17 @@ function PluginCard({
               ))}
             </SelectContent>
           </Select>
-          {choices.length === 0 && (
+          {orgNote && (
+            <p id={`${selectId}-org`} className="text-xs text-pretty text-muted-foreground">
+              {usesOrgAccount
+                ? "This is the organization's account, so only an owner or admin can change it."
+                : `Only an owner or admin can let ${botName} use the organization's account (${orgAccount.accountLabel}).`}
+            </p>
+          )}
+          {choices.length === 0 && !usesOrgAccount && !locked && (
             <p className="text-xs text-muted-foreground">
-              No account connected yet. <Link href="/apps" className="font-medium text-foreground underline underline-offset-4">Connect one</Link>
+              {orgAccount ? "You can use your own instead." : "No account connected yet."}{" "}
+              <Link href="/apps" className="font-medium text-foreground underline underline-offset-4">{orgAccount ? "Connect yours" : "Connect one"}</Link>
             </p>
           )}
         </div>

@@ -265,8 +265,13 @@ def postgres_url() -> str:
 
 
 def pg_settings(**changes: Any) -> Settings:
-    changes = {"files_dir": TEST_SETTINGS.files_dir, "demo_tools_by_default": True, "stand_in_model": True, **changes}
-    return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **changes)
+    usual = {
+        "files_dir": TEST_SETTINGS.files_dir,
+        "demo_tools_by_default": True,
+        "undo_files": True,
+        "stand_in_model": True,
+    }
+    return Settings(environment="test", database_url=TEST_DATABASE_URL, _env_file=None, **{**usual, **changes})
 
 
 @pytest.fixture

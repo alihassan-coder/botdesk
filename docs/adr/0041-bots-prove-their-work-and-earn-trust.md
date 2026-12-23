@@ -61,7 +61,7 @@ Not built:
 
 - **A second opinion on what a local agent asks.** Its approvals are asked while its member's coding tool waits, outside the run's own job, so the check would need a job of its own.
 - **A local agent as the checker**, or one that corrects its own answer (above). For a local agent's work the receipt says what was found, with a button that asks for it.
-- **Undo.** There's no undo for what a bot did, so nothing is taken back because of one.
+- **Undo**, so nothing is taken back because of one. Decided in [ADR 0051](0051-a-person-can-undo-what-a-bot-did.md).
 - **Looking actions up in other apps.** MCP servers (Slack, GitHub and the like), websites and the bot's computer have no `confirm`: their rows say "This app has no way to check it".
 - **Quotes without a link**, and pages the bot read only in part: BotDesk says nothing about them.
 

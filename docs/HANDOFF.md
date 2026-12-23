@@ -7,8 +7,9 @@ Read this first if you are picking up the work. Delete it when its list is done 
 - **Release 1 is live since 2026-12-23** (`main` cbd9589, <https://botdesk-team.vercel.app>): the "next generation" work of 2026-12-22 (section 4), reviewed and green.
 - **Release 2 is live since 2026-12-23** (`main` afd51da, section 2).
 - **Release 3 is live since 2026-12-23, 14:55** (`main` 74e2caa, section 5), and so is the **desktop app 0.3.0** (tag `desktop-v0.3.0`), which goes with releases 2 and 3.
-- **Undo for files** is on `main` since 2026-12-23 (8a6625d). It waited one release, because a review showed three ways it could lose a person's words (ADR 0051).
-- **Release 4** is joined on `next/green`: bots that work while your laptop is closed, on a computer of your own that's always on ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md)). After the merge, tag `desktop-v0.4.0`: the command people run is attached to that release, and the website offers it by itself once it's there.
+- **Undo for files is live since 2026-12-23** (`main` 8a6625d). It waited one release, because a review showed three ways it could lose a person's words (ADR 0051).
+- **Release 4 is live since 2026-12-23, 16:09** (`main` d59915c): bots that work while your laptop is closed, on a computer of your own that's always on ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md)). The command people run is attached to the desktop release **0.4.0** (tag `desktop-v0.4.0`), and the website offers it by itself while the newest release holds it.
+- **Nothing is waiting to be merged.** What comes next is for the owner to choose; the suggestions are in section 7.
 - **The Mac test of that command has its own workflow** ("The command on macOS"), because GitHub sometimes has no Mac free and CI must be green to deploy. Look at it before a desktop release.
 - **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
@@ -93,3 +94,11 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 - A full run for a branch: push it as `next/<name>`.
 - Sibling folders `botdesk-wt-*` are git worktrees, one per branch. Remove them after checking that nothing in them is unsaved.
 - Waiting on the owner: Claude logo and Anthropic's Commercial Terms; hosting that stays up, needed before about 18 January 2027; an AI key for the scored jobs.
+
+## 7. What could come next
+
+1. **One real try of everything nobody has tried for real,** with the owner: Undo in a real Gmail account, approvals on a real phone, a real plan that reaches its limit, `botdesk` on a real computer that's always on. The lists are in sections 1, 2 and 5 and in ADR 0052 ("Known").
+2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.
+3. **Hosting that stays up,** before about 18 January 2027 (section 6).
+4. **First real users,** and the scored jobs (`apps/api/evals`) with a real model.
+5. **Smaller:** a bot's time limit starts again after each pause, though the step limit counts the whole run; a person isn't told when a computer is linked to their account; "Put it back" for a file after an undo.

@@ -35,10 +35,14 @@ async def continue_run(
     """Continue, on a run that stopped at its limit: it goes on from where it stopped. Only for the person it
     works for. The run and its job are saved in one transaction."""
     run = await run_service.get_run(db, org_id=access.org.id, user_id=access.user.id, run_id=run_id)
-    saved_step = await runs.has_saved_step(run.id)
-    if await run_service.continue_run(db, run, user_id=access.user.id, settings=settings):
-        if not saved_step:  # its last step is gone (a restart, on SQLite): it would start from nothing
-            await run_retry_service.refuse_to_repeat(db, run, runs.registry)
+    if await run_retry_service.carry_on(
+        db,
+        run,
+        user_id=access.user.id,
+        saved_step=await runs.has_saved_step(run.id),
+        registry=runs.registry,
+        settings=settings,
+    ):
         await runs.start(db, [run])
     await db.commit()
     runs.bus.announce(run.thread_id)

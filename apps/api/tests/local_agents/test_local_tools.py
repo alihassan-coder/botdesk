@@ -14,6 +14,7 @@ from sqlalchemy import delete, select, update
 
 from src.core.database import utcnow
 from src.models import Approval, Bot, BotSkill, BotTool, Membership, Organization, Run, Skill, Task, ToolExecution
+from src.services.approval_service import NOT_YOUR_COMPUTER
 from tests.local_agents.conftest import BACKUP, CODER_MODEL, Desk
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 
@@ -830,6 +831,13 @@ async def test_a_bot_the_reply_mentions_asks_before_it_sends_what_was_read(desk:
         sales = (await db.scalars(select(Bot).where(Bot.handle == "sales"))).one()
         [mentioned] = await db.scalars(select(Run).where(Run.bot_id == sales.id))
     assert (mentioned.has_read, mentioned.status) == (True, "waiting_approval")
+
+    # What may go out was read on Ali's computer: nobody else in the chat can let it.
+    approval = await the_approval(desk)
+    await desk.as_member("sara@acme.dev")
+    refused = await decide(desk, approval["id"])
+    assert (refused.status_code, refused.json()["detail"]) == (403, NOT_YOUR_COMPUTER)
+    await desk.as_member("ali@acme.dev")
 
     desk.backup.plan = [("site__post", {})]
     assert (await desk.client.post(f"{desk.org}/runs/{mentioned.id}/cancel")).status_code == 200

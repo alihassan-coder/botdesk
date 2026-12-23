@@ -388,6 +388,8 @@ export interface Message {
   checking?: "checking" | "fixing";
   /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
+  /** API only: why Continue is off: something that run did was undone since (ADR 0051), and its saved work says it's done. */
+  cantContinue?: string;
   /** API only: the person that run works for. It acts with their rights, so only they may continue it or try it again. */
   requesterId?: ID;
   reactions?: { emoji: string; count: number }[];

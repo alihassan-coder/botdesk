@@ -103,11 +103,12 @@ function toReplyWait(parts: Record<string, unknown>[]): ReplyWait | undefined {
 }
 
 /** A reply its run wrote when it reached its limit says so in a part of its own: Continue goes on from there. */
-function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId" | "requesterId"> {
+function limitStop(parts: Record<string, unknown>[]): Pick<Message, "error" | "errorCode" | "stoppedRunId" | "requesterId" | "cantContinue"> {
   const stop = parts.find((part) => part.type === "limit-stop");
   if (!stop) return {};
   const whose = typeof stop.requesterId === "string" ? { requesterId: stop.requesterId } : {};
-  return { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId), ...whose };
+  const not = typeof stop.cantContinue === "string" ? { cantContinue: stop.cantContinue } : {};
+  return { error: String(stop.text), errorCode: "limit", stoppedRunId: String(stop.runId), ...whose, ...not };
 }
 
 /**

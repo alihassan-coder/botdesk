@@ -3706,8 +3706,8 @@ async function loadMemoryStatus(): Promise<void> {
 /* ---------- Who may check bots' work (Settings → Models & keys, ADR 0041) ---------- */
 
 const toCheckers = (api: ApiCheckers): Checker[] =>
-  api.checkers.map(({ reader, name, model, company, allowed }) => ({
-    reader, company, allowed, ...(name ? { name } : {}), ...(model ? { model } : {}),
+  api.checkers.map(({ reader, name, model, company, allowed, onMembersKeys }) => ({
+    reader, company, allowed, ...(name ? { name } : {}), ...(model ? { model } : {}), ...(onMembersKeys ? { onMembersKeys } : {}),
   }));
 
 const checkerActions = {
@@ -5533,6 +5533,14 @@ export const useMemoryStatus = () => useStore(useCallback((s: State) => s.memory
 /** The org's memory key (Settings → Memory). */
 /** Who may check bots' work (Settings → Models & keys); `actions.loadCheckers` fills it. */
 export const useCheckers = () => useStore(useCallback((s: State) => s.checkers, []));
+/** Whether this reply is the newest in its chat whose receipt offers another company's AI: BotDesk asks once, there. */
+export const useIsNewestOffer = ({ id, threadId }: Message) =>
+  useStore(
+    useCallback(
+      (s: State) => s.messages.findLast((m) => m.threadId === threadId && m.parts.some((p) => p.type === "receipt" && p.offer))?.id === id,
+      [id, threadId],
+    ),
+  );
 
 /** LangSmith tracing (Settings → Models & keys); `actions.loadTracing` fills it. */
 export const useTracing = () => useStore(useCallback((s: State) => s.tracing, []));

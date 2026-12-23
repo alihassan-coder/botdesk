@@ -13,19 +13,34 @@ from src.runtime.checking.choose import CheckerChoice, Offer, is_reader, reader_
 from src.schemas.organization import CheckerOut, CheckersOut
 
 
-def checkers_out(allowed: Sequence[str] | None, offers: Sequence[Offer]) -> CheckersOut:
-    """Everyone the connected providers could have check. One that was said yes to stays listed when its
-    key is gone: the yes would count again with the next key, so people must be able to take it back."""
-    offered = readers_offered(offers)
-    known = {choice.reader for choice in offered}
-    checkers = [_offered(choice, choice.reader in (allowed or ())) for choice in offered]
-    checkers += [_gone(reader) for reader in allowed or () if reader not in known and is_reader(reader)]
-    return CheckersOut(answered=allowed is not None, checkers=checkers)
+def checkers_out(allowed: Sequence[str] | None, offers: Sequence[Offer], members: Sequence[Offer] = ()) -> CheckersOut:
+    """Everyone who could check a run's work here: with the keys every run may use (`offers`), and with those
+    members added for themselves (`members`). One that was said yes to stays listed when its key is gone:
+    the yes would count again with the next key, so people must be able to take it back."""
+    yes = allowed or ()
+    checkers = {choice.reader: _offered(choice, choice.reader in yes) for choice in readers_offered(offers)}
+    for choice in readers_offered(members):
+        checkers.setdefault(choice.reader, _on_members_keys(choice, choice.reader in yes))
+    for reader in yes:
+        if is_reader(reader):
+            checkers.setdefault(reader, _gone(reader))
+    return CheckersOut(answered=allowed is not None, checkers=list(checkers.values()))
 
 
 def _offered(choice: CheckerChoice, allowed: bool) -> CheckerOut:
     return CheckerOut(
         reader=choice.reader, name=choice.name, model=choice.model, company=choice.reader_name, allowed=allowed
+    )
+
+
+def _on_members_keys(choice: CheckerChoice, allowed: bool) -> CheckerOut:
+    return CheckerOut(
+        reader=choice.reader,
+        name=choice.name,
+        model=None,
+        company=choice.reader_name,
+        allowed=allowed,
+        on_members_keys=True,
     )
 
 

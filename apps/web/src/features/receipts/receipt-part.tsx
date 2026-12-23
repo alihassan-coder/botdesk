@@ -27,7 +27,7 @@ export function ReceiptPart({ part, message }: { part: ReceiptPartData; message:
   return (
     <>
       <Receipt part={part} message={message} />
-      {part.offer && <MayTheyCheck offer={part.offer} />}
+      {part.offer && <MayTheyCheck offer={part.offer} message={message} />}
     </>
   );
 }

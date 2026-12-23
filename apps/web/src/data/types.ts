@@ -71,6 +71,8 @@ export interface Checker {
   /** The reader in words: "OpenAI", "OpenAI through OpenRouter". */
   company: string;
   allowed: boolean;
+  /** Only members' own keys reach it, so it looks at work for those members only. BotDesk never says whose. */
+  onMembersKeys?: boolean;
 }
 
 export interface CheckerLoad {

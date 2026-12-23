@@ -28,6 +28,13 @@ describe("CheckersSetting", () => {
     expect(screen.getByText("There's no key for it now, so it doesn't look.")).toBeInTheDocument();
   });
 
+  it("says when only some members' work is looked at, and never whose key that takes", () => {
+    vi.spyOn(store, "useCheckers").mockReturnValue({ status: "ready", checkers: [{ reader: "openai", name: "GPT", company: "OpenAI", allowed: true, onMembersKeys: true }] });
+    renderUI(<CheckersSetting canManage />);
+    expect(screen.getByRole("switch", { name: "GPT (OpenAI)" })).toBeEnabled();
+    expect(screen.getByText("Looks only at work for members who added their own key for it.")).toBeInTheDocument();
+  });
+
   it("says what to do when no connected AI could check", () => {
     vi.spyOn(store, "useCheckers").mockReturnValue({ status: "ready", checkers: [] });
     renderUI(<CheckersSetting canManage />);

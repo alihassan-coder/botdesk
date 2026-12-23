@@ -133,6 +133,14 @@ async def list_credentials(
     return list(await db.scalars(query.order_by(ProviderCredential.created_at)))
 
 
+async def members_providers(db: AsyncSession, org_id: uuid.UUID) -> list[str]:
+    """The providers some member has a key of their own for. Never whose: that's theirs to know."""
+    kinds = select(ProviderCredential.provider).where(
+        ProviderCredential.org_id == org_id, ProviderCredential.user_id.is_not(None)
+    )
+    return list(await db.scalars(kinds.distinct().order_by(ProviderCredential.provider)))
+
+
 async def find_credential(
     db: AsyncSession, org_id: uuid.UUID, target: Target, *, member_id: uuid.UUID | None = None
 ) -> ProviderCredential | None:

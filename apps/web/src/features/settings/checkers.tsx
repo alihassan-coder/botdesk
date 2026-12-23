@@ -44,6 +44,12 @@ export function CheckersSetting({ canManage }: { canManage: boolean }) {
   );
 }
 
+function howItLooks({ model, onMembersKeys }: Checker): string {
+  if (model) return `Looks with ${model}.`;
+  if (onMembersKeys) return "Looks only at work for members who added their own key for it.";
+  return "There's no key for it now, so it doesn't look.";
+}
+
 function CheckerSwitch({ checker, canManage }: { checker: Checker; canManage: boolean }) {
   const [saving, setSaving] = useState(false);
   const id = `checker-${checker.reader.replace("/", "-")}`;
@@ -61,7 +67,7 @@ function CheckerSwitch({ checker, canManage }: { checker: Checker; canManage: bo
     <Field orientation="horizontal">
       <FieldContent>
         <FieldLabel htmlFor={id}>{name}</FieldLabel>
-        <FieldDescription>{checker.model ? `Looks with ${checker.model}.` : "There's no key for it now, so it doesn't look."}</FieldDescription>
+        <FieldDescription>{howItLooks(checker)}</FieldDescription>
       </FieldContent>
       <Switch id={id} checked={checker.allowed} disabled={saving || !canManage} onCheckedChange={(next) => void change(next)} />
     </Field>

@@ -1,8 +1,12 @@
 """Who may read bots' work to check it (ADR 0041 §2): the question, the answer, and taking it back."""
 
+import httpx
+
 from tests.account.test_member_keys import _team
+from tests.account.test_members import _sign_in
 from tests.checking.test_check_step import SAVE, Office
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client
+from tests.usage.test_providers import OPENAI_KEY
 
 
 async def _checkers(office: Office) -> dict[str, bool]:
@@ -51,7 +55,8 @@ async def test_a_company_whose_key_is_gone_can_still_be_taken_back(office: Offic
     await _answer(office, "groq", True)
     office.app.state.runs.connected_checkers.offers = _nobody
     found = (await office.client.get(f"{office.org}/checkers")).json()["checkers"]
-    assert found == [{"reader": "groq", "name": None, "model": None, "company": "Groq", "allowed": True}]
+    gone = {"reader": "groq", "name": None, "model": None, "company": "Groq", "allowed": True}
+    assert found == [{**gone, "onMembersKeys": False}]
 
 
 async def _nobody(*_: object) -> list[object]:
@@ -62,6 +67,26 @@ async def test_only_companies_botdesk_can_name_are_answered(office: Office) -> N
     for reader in ("everyone", "openrouter/everyone", "openai/x", "/openai", "mistral"):
         assert await _answer(office, reader, True) == 400, reader
     assert not await _answered(office)
+
+
+async def test_a_key_a_member_added_for_themselves_is_said_to_everyone_the_same_and_never_whose(
+    providers: FakeProviders,
+) -> None:
+    """Sara's own OpenAI key checks work Sara asks for: nobody may read "nobody looks", nor that it's hers."""
+    async with api_client(TEST_SETTINGS, providers) as (_, client):
+        path, _, _ = await _team(client)
+        models = {"data": [{"id": "gpt-6.2-sol", "object": "model"}]}
+        providers.answer("api.openai.com", handler=lambda _: httpx.Response(200, json=models))
+        assert (await client.put(f"{path}/me/providers/openai", json={"apiKey": OPENAI_KEY})).status_code == 200
+        sara_sees = (await client.get(f"{path}/checkers")).json()
+        await _sign_in(client, "ali@acme.dev")
+        ali_sees = (await client.get(f"{path}/checkers")).json()
+        found = {"reader": "openai", "name": "GPT", "model": None, "company": "OpenAI", "allowed": False}
+        assert sara_sees == ali_sees == {"answered": False, "checkers": [{**found, "onMembersKeys": True}]}
+
+        assert (await client.put(f"{path}/providers/openai", json={"apiKey": OPENAI_KEY})).status_code == 200
+        (shared,) = (await client.get(f"{path}/checkers")).json()["checkers"]
+        assert shared["model"] and not shared["onMembersKeys"]  # now it looks at everyone's
 
 
 async def test_members_see_who_may_check_but_only_owners_and_admins_answer() -> None:

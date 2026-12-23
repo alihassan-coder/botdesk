@@ -43,9 +43,10 @@ class CheckerOut(ApiModel):
 
     reader: str  # "openai", or "openrouter/openai": who gets to read the work
     name: str | None  # what people call it: "GPT". None: it was allowed, and its key is gone
-    model: str | None  # the model that would look: "GPT-6.2 Sol"
+    model: str | None  # the model that would look: "GPT-6.2 Sol"; None without a key for everyone
     company: str  # the reader in words: "OpenAI", "OpenAI through OpenRouter"
     allowed: bool
+    on_members_keys: bool = False  # only members' own keys reach it: it looks at work for them alone. Never whose
 
 
 class CheckersOut(ApiModel):

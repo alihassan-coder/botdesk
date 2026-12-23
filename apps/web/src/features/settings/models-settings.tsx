@@ -60,7 +60,7 @@ export function ModelsSettings() {
 
       <SettingsSection
         title="Who may check"
-        description="A different model of the same company looks over a bot's bigger work by itself. Another company's AI finds more, and it warns you when something you're asked to approve doesn't fit what you asked for. It reads the request, the answer and what was done, so each needs a yes."
+        description="A different model of the same company looks over a bot's bigger work by itself. Another company's AI finds more, and it warns you when something you're asked to approve doesn't fit what you asked for. Each needs a yes, because it reads the work: what was asked and the chat before it, the bot's instructions, what the bot read, did and answered, and what it asks you to approve."
       >
         <CheckersSetting canManage={canManage} />
       </SettingsSection>

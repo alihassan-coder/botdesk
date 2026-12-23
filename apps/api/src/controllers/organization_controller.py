@@ -1,6 +1,7 @@
 """Handles organization requests: read, rename, members and their roles."""
 
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,15 +71,21 @@ async def update(db: AsyncSession, access: Access, body: OrgUpdate, settings: Se
 
 
 async def checkers(access: Access, runs: RunManager) -> CheckersOut:
-    offers = await runs.connected_checkers.offers(access.org.id, access.user.id)
-    return checker_service.checkers_out(access.org.checker_companies, offers)
+    return await _checkers_out(access, runs, access.org.checker_companies)
 
 
 async def answer_checker(db: AsyncSession, access: Access, body: CheckerAnswer, runs: RunManager) -> CheckersOut:
     access.require_admin()
     allowed = await checker_service.answer(db, access.org.id, body.reader, allowed=body.allowed)
     await db.commit()
-    return checker_service.checkers_out(allowed, await runs.connected_checkers.offers(access.org.id, access.user.id))
+    return await _checkers_out(access, runs, allowed)
+
+
+async def _checkers_out(access: Access, runs: RunManager, allowed: Sequence[str] | None) -> CheckersOut:
+    """As runs find them, whoever asked for the run: not with the keys of the person looking."""
+    everyones = await runs.connected_checkers.offers(access.org.id, None)
+    members = await runs.connected_checkers.brought_by_members(access.org.id)
+    return checker_service.checkers_out(allowed, everyones, members)
 
 
 async def members(db: AsyncSession, access: Access) -> list[MemberOut]:

@@ -37,7 +37,7 @@ export interface ApiOrg {
 /** `GET /orgs/{id}/checkers` (ADR 0041): who could check bots' work, and who may. */
 export interface ApiCheckers {
   answered: boolean;
-  checkers: { reader: string; name: string | null; model: string | null; company: string; allowed: boolean }[];
+  checkers: { reader: string; name: string | null; model: string | null; company: string; allowed: boolean; onMembersKeys?: boolean }[];
 }
 
 export type ApiRetentionDays = 30 | 90 | 180 | 365;

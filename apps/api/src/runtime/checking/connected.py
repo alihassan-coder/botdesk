@@ -66,6 +66,12 @@ class ConnectedCheckers:
             )
         return await asyncio.gather(*(self._offer(org_id, access) for access in connected if access.kind != "custom"))
 
+    async def brought_by_members(self, org_id: uuid.UUID) -> Sequence[Offer]:
+        """Providers members added their own key for: they check those members' work only. Without their models,
+        since listing those would use someone's key for somebody else."""
+        async with self._sessionmaker() as db:
+            return [Offer(kind, kind) for kind in await provider_service.members_providers(db, org_id)]
+
     async def _offer(self, org_id: uuid.UUID, access: ProviderAccess) -> Offer:
         models = None
         if self._catalog is not None:

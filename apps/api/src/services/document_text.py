@@ -1,8 +1,9 @@
 """The text of a file a bot reads (`files.read`): text files as they are, PDFs through pypdf (BSD).
 
-PDFs come from people and the web, and a tiny one can unpack to gigabytes. So reading one is bounded: at most
-`MAX_PDF_PAGES` pages and `MAX_PDF_TEXT` characters, each page within pypdf's limits below, in a worker thread
-that stops by itself after `PDF_SECONDS`. A PDF with no text layer (a scan) says so instead of returning nothing.
+PDFs come from people and the web, and a tiny one can unpack to gigabytes or draw the same text thousands of
+times. So reading one is bounded: at most `MAX_PDF_PAGES` pages and `MAX_PDF_TEXT` characters, each page within
+`MAX_PAGE_TEXT` and pypdf's limits below, in a worker thread that stops by itself after `PDF_SECONDS`, also
+in the middle of a page. A PDF with no text layer (a scan) says so instead of returning nothing.
 """
 
 import asyncio
@@ -11,13 +12,14 @@ import logging
 import time
 from dataclasses import dataclass
 
-from pypdf import PdfReader, apply_configuration
+from pypdf import PageObject, PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PyPdfError
 
 logger = logging.getLogger(__name__)
 
 MAX_PDF_PAGES = 200
 MAX_PDF_TEXT = 2_000_000  # characters: a very long book
+MAX_PAGE_TEXT = 500_000  # characters: no page a person reads has as many
 PDF_SECONDS = 20.0
 # For each packed part of a PDF. A page's drawing steps take about 150 bytes of memory each.
 MAX_UNPACKED = 20_000_000
@@ -73,6 +75,37 @@ def _pdf_text(data: bytes) -> DocumentText:
         return _read_pages(data)
 
 
+class _Enough(Exception):
+    """This page goes on for too long."""
+
+
+class _Watch:
+    """Looks up from a page at each of its drawing steps. pypdf goes on after an error inside a part that a page
+    draws again, but asks here before the next step too, so it stops all the same."""
+
+    def __init__(self, ends: float) -> None:
+        self.ends, self.size = ends, 0
+
+    def step(self, *_: object) -> None:
+        if self.over:
+            raise _Enough
+
+    def words(self, text: str, *_: object) -> None:
+        self.size += len(text)
+
+    @property
+    def over(self) -> bool:
+        return self.size > MAX_PAGE_TEXT or time.monotonic() > self.ends
+
+
+def _words_on(page: PageObject, ends: float) -> str:
+    watch = _Watch(ends)
+    words = page.extract_text(visitor_operand_before=watch.step, visitor_text=watch.words) or ""
+    if watch.over:
+        raise _Enough
+    return words.strip()
+
+
 def _read_pages(data: bytes) -> DocumentText:
     ends = time.monotonic() + PDF_SECONDS  # nobody waits for it after that, and a thread can't be stopped
     read = too_big = size = 0
@@ -87,8 +120,8 @@ def _read_pages(data: bytes) -> DocumentText:
                 break
             read = number
             try:
-                words = (page.extract_text() or "").strip()
-            except LimitReachedError:
+                words = _words_on(page, ends)
+            except (LimitReachedError, _Enough):
                 too_big += 1
                 continue
             if words:

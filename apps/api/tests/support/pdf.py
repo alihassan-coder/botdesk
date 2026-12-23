@@ -23,7 +23,31 @@ def _pdf(pages: list[tuple[bytes, bytes]]) -> bytes:
             b"/Resources << /Font << /F1 %d 0 R >> >> >>" % (4 + 2 * n, font)
         )
         objects.append(b"<< %s/Length %d >>\nstream\n%s\nendstream" % (packed, len(stream), stream))
-    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    objects.append(_FONT)
+    return _file(objects)
+
+
+def redrawn_pdf(stream: bytes, times: int) -> bytes:
+    """A PDF whose one page draws the same part this many times."""
+    page = b"/Again Do\n" * times
+    return _file(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+            b"/Resources << /XObject << /Again 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(page), page),
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> "
+            b"/Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+            _FONT,
+        ]
+    )
+
+
+_FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+
+
+def _file(objects: list[bytes]) -> bytes:
     out, offsets = b"%PDF-1.4\n", []
     for number, body in enumerate(objects, start=1):
         offsets.append(len(out))

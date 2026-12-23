@@ -70,3 +70,12 @@ test("a bot that asks to read the link is asking for the riskiest kind of thing"
   expect(touchesToolSettings("cat ~/.config/botdesk/*")).toBe(true);
   expect(touchesToolSettings("/home/ali/BotDesk/coder/notes.md")).toBe(false); // where the bots work
 });
+
+test("so is one that asks to change the program that does the asking, or what starts it", () => {
+  for (const env of [{}, { XDG_CONFIG_HOME: "/data/settings", XDG_DATA_HOME: "/data/share" }]) {
+    const { program, launcher, systemdUnit, launchAgent } = placesFor("linux", env, "/home/ali");
+    for (const place of [`${program}/dist/command/main.js`, launcher, systemdUnit, `${systemdUnit}.d/override.conf`, launchAgent]) expect(touchesToolSettings(place), place).toBe(true);
+  }
+  expect(touchesToolSettings("rm -r ~/.local/share/botdesk")).toBe(true);
+  expect(touchesToolSettings("/home/ali/code/botdesk/programs.md")).toBe(false);
+});

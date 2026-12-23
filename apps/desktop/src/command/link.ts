@@ -26,6 +26,7 @@ const LONGEST_NAME = 60;
 
 export async function link(world: World, options: LinkOptions): Promise<number> {
   const { say, places } = world;
+  if (world.env.SUDO_USER) throw new Problem(`Run this without sudo. BotDesk works for the person who runs it, with their files and their tools' sign-ins: here that's ${world.env.SUDO_USER}, not ${world.userName}.`);
   const address = parseServerAddress(options.server ?? PUBLIC_SERVER);
   if (!address.ok) throw new Problem(`--server: ${address.error}`, EXIT.usage);
   const server = address.origin;
@@ -35,6 +36,7 @@ export async function link(world: World, options: LinkOptions): Promise<number> 
   await checkNotLinked(world, links);
   if (!links.prepare()) throw new Problem(`BotDesk can't write in ${places.config}, where it keeps this computer's link.`);
 
+  if (world.uid === 0) say("You're signed in as root, so your bots' commands run here as root too. An account of your own is safer.");
   const name = (options.name ?? computerName(world.computerName)).trim().slice(0, LONGEST_NAME) || "My computer";
   const made = await useCode(world, server, options.code, name);
   if (!(await links.save(made)).persisted) {
@@ -88,7 +90,7 @@ async function useCode(world: World, server: string, code: string, name: string)
     if (!parsed.ok) throw notBotDesk;
     return parsed.link;
   } catch (error) {
-    if (error instanceof NetworkError) throw new Problem(`Couldn't reach ${server}. The code isn't used up: check the network and run this again.`);
+    if (error instanceof NetworkError) throw new Problem(`Couldn't reach ${server}. Check the network and run this again. If the code doesn't work any more, make a new one.`);
     if (error instanceof DesktopApiError) throw error.status === 404 || error.status === 405 ? notBotDesk : new Problem(error.message);
     throw error;
   }

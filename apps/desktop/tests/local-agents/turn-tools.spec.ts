@@ -42,7 +42,7 @@ interface FakeCall {
 
 function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapters: Map<AgentId, AgentAdapter> = createAgentAdapters({ timeouts: QUICK })) {
   runner = new Runner({
-    api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }),
+    api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }), token: TOKEN,
     adapters,
     env: fakeEnv(
       {

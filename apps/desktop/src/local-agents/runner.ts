@@ -61,6 +61,8 @@ export const RUNNER_TIMING: RunnerTiming = {
 
 export interface RunnerOptions {
   api: DesktopApi;
+  /** This computer's: no agent's words may hold it. */
+  token: string;
   adapters: Map<AgentId, AgentAdapter>;
   env: AgentEnv;
   appVersion: string;
@@ -304,6 +306,7 @@ export class Runner {
         onGone: () => this.stopTurn(running, "gone"),
         onUnauthorized: () => this.unauthorized(),
       },
+      this.options.token,
     );
     running.batch = batch;
     const cancelLimit = awakeTimeout(Math.max(1, turn.maxSeconds) * 1000, () => this.stopTurn(running, "time"), { paused: () => running.waits.only });

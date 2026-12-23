@@ -3,17 +3,18 @@
  * writes there could let itself, or its next turn, skip BotDesk's questions (an allow rule, a hook, an
  * auto-run workflow). So a permission question that touches one is asked as "other", the riskiest kind,
  * whatever the agent called it. Reading counts too: these places also hold the tools' sign-ins, and
- * BotDesk's own (the command keeps its link in a file).
+ * BotDesk's own (the command keeps its link in a file). So do the command's program and what starts it: it's
+ * the one that asks.
  */
 import { cut } from "./agents/adapter";
 import type { PermissionAsk } from "./types";
 
 /** Folders, by name, anywhere in a path. */
-const FOLDERS = [".claude", ".codex", ".opencode", ".gemini", ".copilot", ".vscode", ".git", ".agent", ".agents"];
+const FOLDERS = [".claude", ".codex", ".opencode", ".gemini", ".copilot", ".vscode", ".git", ".agent", ".agents", "botdesk/program", ".local/share/botdesk", ".local/bin/botdesk"];
 /** Files, by name. */
 const FILES = [".mcp.json", ".claude.json", "opencode.json", "opencode.jsonc", "botdesk-link.json"];
 /** Paths that start like these. */
-const PREFIXES = [".github/copilot-", ".github/copilot/", ".config/opencode/", ".config/opencode", ".config/botdesk/", ".config/botdesk"];
+const PREFIXES = [".github/copilot-", ".github/copilot/", ".config/opencode/", ".config/opencode", ".config/botdesk/", ".config/botdesk", "systemd/user/botdesk", "LaunchAgents/dev.botdesk"];
 
 /** Input fields that name files, folders or commands; written content isn't read. */
 const PATH_KEYS = new Set(["file_path", "filePath", "notebook_path", "path", "paths", "files", "locations", "command", "cmd", "cwd", "grantRoot", "target", "destination", "source", "old_path", "new_path", "uri"]);

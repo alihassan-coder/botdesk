@@ -207,6 +207,7 @@ export class LocalAgents {
       if (this.link !== link || this.runner) return;
       this.runner = new Runner({
         api: createDesktopApi({ link, fetch: this.options.fetch }),
+        token: link.token,
         adapters: this.options.adapters,
         env: this.options.env,
         appVersion: this.options.appVersion,

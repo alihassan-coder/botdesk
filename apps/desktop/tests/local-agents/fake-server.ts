@@ -47,6 +47,10 @@ export class FakeDesktopServer {
   /** Turns that answer 409 (no longer working). */
   readonly gone = new Set<string>();
   unauthorized = false;
+  /** Something in front of it answers everything with its own sign-in page. */
+  signInPage = false;
+  /** Everything it was sent with the token, as it came. */
+  readonly bodies: string[] = [];
   /** The next n calls to `next` fail with 503. */
   failNext = 0;
   /** The next n batches of events fail with 503. */
@@ -103,8 +107,10 @@ export class FakeDesktopServer {
       this.unauthorized = false;
       return json(201, { desktop: { id: "desk-1", name: computer.name }, token: TOKEN });
     }
+    if (this.signInPage) return void response.writeHead(401, { "content-type": "text/html" }).end("<h1>Sign in to go on</h1>");
     if (this.unauthorized || request.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { detail: "This desktop isn't linked." });
     const body = await readJson(request);
+    this.bodies.push(JSON.stringify(body));
     const wait = Number(url.searchParams.get("wait") ?? "0");
 
     if (request.method === "GET" && path === "/desktop") return json(200, { id: "desk-1", name: "Ali's PC" });

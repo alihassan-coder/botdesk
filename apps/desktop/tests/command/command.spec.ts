@@ -20,12 +20,15 @@ let home: ReturnType<typeof tempFolder>;
 let running: ChildProcess[];
 /** Everything any command printed, to look for the token in. */
 let printed: string;
+/** Set besides what every command gets. */
+let env: Record<string, string>;
 
 test.beforeEach(async () => {
   server = await new FakeDesktopServer().start();
   home = tempFolder("botdesk-home-");
   running = [];
   printed = "";
+  env = {};
   const bin = join(home.dir, "bin");
   mkdirSync(bin);
   const fake = join(FIXTURES, "fake-claude.js");
@@ -47,7 +50,7 @@ function botdesk(...args: string[]) {
   const { SystemRoot, PATHEXT, TEMP } = process.env;
   const system = windows ? [join(String(SystemRoot), "System32")] : ["/usr/bin", "/bin"];
   const child = spawn(process.execPath, [MAIN, ...args], {
-    env: { HOME: home.dir, USERPROFILE: home.dir, PATH: [join(home.dir, "bin"), ...system].join(delimiter), ...(windows ? { SystemRoot, PATHEXT, TEMP } : {}) },
+    env: { HOME: home.dir, USERPROFILE: home.dir, PATH: [join(home.dir, "bin"), ...system].join(delimiter), ...(windows ? { SystemRoot, PATHEXT, TEMP } : {}), ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   running.push(child);
@@ -130,13 +133,22 @@ test("a code isn't used up on a computer that's linked, or by a server that's ou
   expect(await botdesk("link", CODE, "--server", server.url).result()).toMatchObject({ code: 0 });
 
   await botdesk("unlink").result();
-  expect(await botdesk("link", CODE, "--server", "http://127.0.0.1:9").result()).toMatchObject({ code: 1, text: expect.stringContaining("The code isn't used up") });
+  expect(await botdesk("link", CODE, "--server", "http://127.0.0.1:9").result()).toMatchObject({ code: 1, text: expect.stringContaining("run this again. If the code doesn't work any more, make a new one.") });
   const shop = createServer((_request, response) => void response.writeHead(404, { "content-type": "text/html" }).end("<h1>Nothing here</h1>"));
   await new Promise<void>((resolve) => shop.listen(0, "127.0.0.1", resolve));
   const other = await botdesk("link", CODE, "--server", `http://127.0.0.1:${(shop.address() as AddressInfo).port}/some/page`).result();
   shop.close();
   expect(other).toMatchObject({ code: 1, text: expect.stringContaining("doesn't answer like a BotDesk server") });
   expect(await botdesk("link", CODE, "--server", "http://bots.example.com").result()).toMatchObject({ code: 2, text: expect.stringContaining("Use an https:// address.") });
+});
+
+test("with sudo it stops before the code is used up", async () => {
+  server.linkCodes.add(CODE);
+  env = { SUDO_USER: "ali" };
+  const { code, text } = await botdesk("link", CODE, "--server", server.url).result();
+  expect({ code, text }).toEqual({ code: 1, text: expect.stringContaining("Run this without sudo.") });
+  expect(server.linkCodes.has(CODE)).toBe(true);
+  expect(existsSync(linkFile())).toBe(false);
 });
 
 test("unlink ends the link here and in BotDesk, and says when BotDesk couldn't be told", async () => {

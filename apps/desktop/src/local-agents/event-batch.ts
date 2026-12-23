@@ -1,10 +1,12 @@
 /*
  * One turn's events on their way to the server: cut to the API's limits, adjacent text merged,
  * sent in batches every 250 ms, and an empty batch every 20 s while nothing happens, so the server
- * knows the desktop is still working. The server's answer can stop the turn.
+ * knows the desktop is still working. The server's answer can stop the turn. This computer's token never
+ * goes along (hidden-token.ts).
  */
 import { cut } from "./agents/adapter";
 import { isSessionId } from "./checks";
+import { HeldWords } from "./hidden-token";
 import { DesktopApiError } from "./server-api";
 import { STEP_KINDS, type StepKind, type TurnEvent } from "./types";
 
@@ -79,17 +81,31 @@ export class EventBatch {
   /** close() has begun: no new timers. */
   private closing = false;
   private closed = false;
+  private readonly words: HeldWords;
 
   constructor(
     private readonly send: (events: TurnEvent[]) => Promise<{ stop: boolean }>,
     private readonly timing: BatchTiming,
     private readonly callbacks: BatchCallbacks,
+    token: string | null = null,
   ) {
+    this.words = new HeldWords(token);
     this.armHeartbeat();
   }
 
   push(event: TurnEvent): void {
-    if (this.closed) return;
+    if (event.type === "text") return this.add({ type: "text", text: this.words.next(event.text) });
+    this.letGo();
+    this.add(event);
+  }
+
+  /** Nothing comes right after the last words: what was kept back of them goes too. */
+  private letGo(): void {
+    this.add({ type: "text", text: this.words.rest() });
+  }
+
+  private add(event: TurnEvent): void {
+    if (this.closed || (event.type === "text" && !event.text)) return;
     for (const piece of sanitizeEvent(event).flatMap((clean) => withoutRefused(clean, this.refused))) {
       // Each plan is the whole plan: one that hasn't gone out yet is out of date.
       if (piece.type === "plan") this.pending = this.pending.filter((waiting) => waiting.type !== "plan");
@@ -106,6 +122,7 @@ export class EventBatch {
 
   /** Sends everything queued now (up to 200 a batch), after any send on its way. False when the server didn't get all of it. */
   flush(): Promise<boolean> {
+    this.letGo();
     this.clearBatchTimer();
     return this.exclusive(() => this.sendPending(false));
   }
@@ -119,6 +136,7 @@ export class EventBatch {
   /** Stops the timers and sends what's left. */
   async close(): Promise<void> {
     this.closing = true;
+    this.letGo();
     this.clearTimers();
     if (this.pending.length > 0) await this.flush();
     else await this.tail;
@@ -179,7 +197,7 @@ export class EventBatch {
   private armBatchTimer(ms: number): void {
     this.timer ??= setTimeout(() => {
       this.timer = null;
-      void this.flush();
+      void this.exclusive(() => this.sendPending(false));
     }, ms);
   }
 

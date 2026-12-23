@@ -1,4 +1,4 @@
-"""Undo for files is off until it's safe (`Settings.undo_files`): bots save, change and delete files as before."""
+"""Undo for files can be switched off (`Settings.undo_files`): bots save, change and delete files as ever."""
 
 from src.plugins.files import changed
 from tests.conftest import TEST_SETTINGS

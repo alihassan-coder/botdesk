@@ -5,9 +5,11 @@ Read this first if you are picking up the work. Delete it when its list is done 
 ## In one minute
 
 - **Release 1 is live since 2026-12-23** (`main` cbd9589, <https://botdesk-team.vercel.app>): the "next generation" work of 2026-12-22 (section 4), reviewed and green.
-- **Release 2 is live since 2026-12-23** (`main` afd51da, section 2). The desktop app that goes with it is 0.3.0.
-- **Release 3** is joined on `next/green` (section 5). When it's green and its review findings are fixed, it goes to `main` as one squash merge.
-- **Release 4** is being built on `next/always-on`: bots that work while your laptop is closed, on a computer of your own that's always on (ADR 0052, on that branch).
+- **Release 2 is live since 2026-12-23** (`main` afd51da, section 2).
+- **Release 3 is live since 2026-12-23, 14:55** (`main` 74e2caa, section 5), and so is the **desktop app 0.3.0** (tag `desktop-v0.3.0`), which goes with releases 2 and 3.
+- **Next: Undo for files** (`next/undo`). Built, but off on the live site (`undo_files`): a review showed three ways it could lose a person's words. The fixes are being checked.
+- **Then release 4** (`next/always-on`): bots that work while your laptop is closed, on a computer of your own that's always on (ADR 0052, on that branch). It needs a desktop release right after the merge, because the command people run is attached to it.
+- **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
 - New work is built on `next/*` branches, each cut from `next/green`. CI and the ["Pictures"](../apps/web/pictures/README.md) workflow (every screen, computer and phone, light and dark) run on each push there, without a pull request.
 
@@ -34,7 +36,7 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 | home | A new public home page; the terms and the privacy policy are back on the public site | [plan](design/landing/plan.md) |
 
 - **Migrations** run in this order: waiting `c91f4e2ab7d0`, helpers `4f8c1a6e93b7`, phone `7d1e5c9a3b60`, capability `a52e7c4d18f6`. The new code needs all four.
-- **Installed desktop apps can't wait and resume until a new desktop release:** push the tag `desktop-v<version>` after the server is live ([how](desktop/signing-and-releases.md)).
+- **Installed desktop apps wait and resume from 0.3.0 on.** A desktop release: push the tag `desktop-v<version>` after the server is live ([how](desktop/signing-and-releases.md)).
 - **Don't roll back while runs are going:** the old code ends a run that is in the middle of its helpers without a reply.
 - **Never tried for real:** a phone, a plan that really runs out, Claude's prompt cache, helpers with a real model.
 
@@ -63,7 +65,7 @@ Decisions made on the way that aren't obvious from the code: only the computer's
 
 Known limit: built-in storage stops taking files at 600 MB for the whole server, and the table doesn't shrink by itself (`VACUUM FULL file_blobs`, ADR 0039).
 
-## 5. Release 3, joined on `next/green`
+## 5. Release 3, live
 
 - **Second opinion:** before you approve, another AI says when an action doesn't fit what you asked, in two exact quotes. An owner or admin says which company's AI may read bots' work (ADR 0041).
 - **Undo:** one click takes back a label, an archive or a draft a bot made, from its receipt or "While you were away" ([ADR 0051](adr/0051-a-person-can-undo-what-a-bot-did.md)); for files it is built but off (`undo_files`) while its review is being fixed on `next/undo`. After an undo, Continue and Try again don't take that run up again, because its saved work still says the undone thing is done: the person tells the bot what to do now. What bots did before this release can't be undone. Its migration is `e3b7a90d5c24`.
@@ -72,6 +74,7 @@ Known limit: built-in storage stops taking files at 600 MB for the whole server,
 - **Photos:** one that's too big is sent as a smaller copy instead of being refused (ADR 0039).
 - **What was read on a member's computer reaches no other AI company through a check:** one rule for both kinds of check, `runtime/checking/who_may_check.py`, for the whole chat back to `/new`. The part of it that mattered on the live site went out first, as pull request 17.
 - **Claude Code and Codex, as they really are:** what they do differently from our stand-ins, found by whole jobs in CI, is in the [contract](architecture/local-agents-contract.md). It reaches people with the desktop app 0.3.0.
+- **Every tool call gets an id of its own** (`runtime/call_ids.py`): with AI services that say "call_0" each time, a second action used to be skipped and called done.
 - **A Codex before 0.142** still gives up on a tool that waits for an approval. Updating Codex cures it.
 - **After work with Codex, quitting the desktop app sometimes takes 14 seconds** in the journeys (Linux, CI), sometimes 0.6. Not known yet: whether the app's own process stays that long, or only something that holds its output. The journey now prints when the process is gone ("gone … seconds after it was asked to quit"): look there in a slow run.
 - Never tried for real: undoing with a real Gmail account, a second opinion from a real model.

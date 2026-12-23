@@ -39,6 +39,7 @@ describe("JobScene", () => {
 
     expect(screen.getByText("Denied by you. Nothing was sent.")).toBeInTheDocument();
     expect(screen.getByText("Okay, I didn't send it. Tell me what to change.")).toBeInTheDocument();
-    expect(screen.queryByText("Email to vicky@globex.example")).not.toBeInTheDocument();
+    // Its place on the desk stays, but nobody can reach it.
+    expect(screen.getByText("Email to vicky@globex.example").closest("[inert]")).not.toBeNull();
   });
 });

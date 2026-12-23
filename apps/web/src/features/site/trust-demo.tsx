@@ -31,8 +31,8 @@ export function TrustDemo() {
   return (
     <Desk
       bots={[{ bot: TEAM.inbox, mood: trustMood(stage), handle: bot }]}
-      botsClassName="[--desk-bot:9rem] sm:[--desk-bot:14rem]"
-      panelClassName="desk-soft px-4 pt-10 pb-4 sm:px-8 sm:pt-12 sm:pb-8"
+      botsClassName="[--desk-bot:11rem] sm:[--desk-bot:17rem] lg:[--desk-bot:20rem]"
+      panelClassName="desk-soft px-4 pt-9 pb-4 sm:px-8 sm:pt-12 sm:pb-8"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <h3 className="text-base font-semibold">Drafting an email</h3>
@@ -73,7 +73,7 @@ export function TrustDemo() {
       <div className="mt-3 flex items-start gap-3 border-t pt-4 text-sm">
         <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <p className="text-pretty text-muted-foreground">
-          <span className="font-medium text-foreground">Asks however good its record is:</span> sending email, spending money, deleting
+          <span className="font-medium text-foreground">Always asks, whatever its record:</span> sending email, spending money, deleting
           for good, sign-ins, and clicking on websites.
         </p>
       </div>

@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { RotateCcw } from "lucide-react";
 import type { CharacterHandle } from "@botdesk/characters";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { At, ChatRow, Said, YouSaid } from "./chat-row";
 import { CheckIn } from "./check-in";
 import { Desk } from "./desk";
@@ -14,7 +15,7 @@ import { Thinking } from "./thinking";
 import { useJobStory } from "./use-job-story";
 import { useReducedMotion } from "./use-reduced-motion";
 
-const BOT = "[--desk-bot:7.25rem] sm:[--desk-bot:11rem] lg:[--desk-bot:13.5rem]";
+const BOT = "[--desk-bot:8.75rem] sm:[--desk-bot:12rem] lg:[--desk-bot:13rem] xl:[--desk-bot:16.5rem]";
 
 /**
  * One job from question to receipt, on the desk of the two bots doing it. The page opens on the
@@ -48,7 +49,7 @@ export function JobScene({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div ref={top} className="scroll-mt-24">
+    <div ref={top} className="relative scroll-mt-24">
       <Desk
         beside={children}
         bots={[
@@ -56,13 +57,13 @@ export function JobScene({ children }: { children: ReactNode }) {
           { bot: TEAM.inbox, mood: moods.inbox, handle: inbox, className: BOT },
         ]}
         className="desk-hero"
-        panelClassName="px-4 pt-8 sm:px-8 sm:pt-10"
+        panelClassName="px-4 pt-8 sm:px-8 sm:pt-9"
       >
         <p className="sr-only" aria-live="polite">
           {plays > 0 && HEARD[step]}
         </p>
         <div className="grid gap-x-10 gap-y-6 lg:grid-cols-2">
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-5 lg:pb-32">
             <YouSaid>Does the Globex invoice match what we agreed? If not, tell Vicky.</YouSaid>
             <Part shown={step >= STEP.reading}>
               <ChatRow from={TEAM.expenses}>
@@ -83,20 +84,28 @@ export function JobScene({ children }: { children: ReactNode }) {
               </Part>
               <Part shown={step >= STEP.answered}>
                 <Said>{denied ? "Okay, I didn't send it. Tell me what to change." : "Sent. Once the new invoice is here, you'll have 30 days to pay."}</Said>
-                {!denied && <CheckIn key={`${plays}-${step >= STEP.answered}`} receipt={INBOX_RECEIPT} arriving={step >= STEP.answered} />}
+                {/* The paper hangs off the desk. With nothing sent there's no receipt, but its place stays. */}
+                <div inert={denied} className={cn("mt-1 -mb-12 max-sm:-ml-8 lg:-mb-20", denied && "invisible")}>
+                  <CheckIn key={`${plays}-${step >= STEP.answered}`} receipt={INBOX_RECEIPT} arriving={step >= STEP.answered} paper />
+                </div>
               </Part>
             </ChatRow>
           </Part>
         </div>
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t py-3">
-          <p className="max-w-[60ch] text-xs text-pretty text-muted-foreground">
-            A sample job with made-up names. The messages, the approval and the receipt are how the app shows them.
-          </p>
-          <Button variant="outline" className="site-press tap-target" onClick={start}>
-            <RotateCcw /> {plays === 0 || isOver(step, decision) ? "Play it from the start" : "Start again"}
-          </Button>
-        </div>
       </Desk>
+      {/* On the field below the paper, and on a wide screen on the desk, next to it. */}
+      <div className="flex flex-col items-start gap-4 pt-18 text-(--site-field-muted) max-sm:px-2 lg:absolute lg:bottom-8 lg:left-8 lg:z-2 lg:w-[calc(50%-3.25rem)] lg:pt-0 lg:text-(--site-muted)">
+        <Button
+          variant="outline"
+          onClick={start}
+          className="site-press h-11 rounded-full border-white/45 bg-transparent px-5 text-[15px] font-semibold text-white hover:bg-white/10 hover:text-white lg:border-(--site-line) lg:text-(--site-ink) lg:hover:bg-(--site-sunken) lg:hover:text-(--site-ink) dark:bg-transparent"
+        >
+          <RotateCcw /> {plays === 0 || isOver(step, decision) ? "Play it from the start" : "Start again"}
+        </Button>
+        <p className="max-w-[46ch] text-[15px] text-pretty">
+          A sample job with made-up names. The messages, the approval and the receipt are how the app shows them.
+        </p>
+      </div>
     </div>
   );
 }

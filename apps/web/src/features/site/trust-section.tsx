@@ -3,7 +3,7 @@ import { TrustDemo } from "./trust-demo";
 /** Asks first, earns freedom, loses it: the words beside a bot the visitor can judge. */
 export function TrustSection() {
   return (
-    <section aria-labelledby="trust-title" className="py-24 sm:py-32">
+    <section aria-labelledby="trust-title" className="pt-20 pb-24 sm:pt-24 sm:pb-32">
       <div className="mx-auto grid max-w-[1200px] items-end gap-x-14 gap-y-10 px-4 sm:px-8 lg:grid-cols-12">
         <div className="max-sm:px-2 lg:col-span-5 lg:self-center">
           <h2 id="trust-title" className="site-heading">

@@ -4,7 +4,7 @@ import { Check, Send, TriangleAlert } from "lucide-react";
 import { Desk } from "./desk";
 import { TEAM, type SiteBot } from "./team";
 
-const SIZE = "[--desk-bot:6.25rem] sm:[--desk-bot:9rem]";
+const SIZE = "[--desk-bot:6.25rem] sm:[--desk-bot:10rem]";
 
 /**
  * The report on Home the next morning (features/home/away-card.tsx), with a night's sample work. Each
@@ -19,7 +19,6 @@ export function AwayDesk() {
         { bot: TEAM.inbox, mood: "approval", className: SIZE },
       ]}
       botsClassName="justify-between sm:justify-start"
-      panelClassName="desk-night"
     >
       <div className="px-4 pt-8 pb-4 sm:px-7 sm:pt-10">
         <h3 className="text-lg leading-snug font-semibold tracking-tight">While you were away: 2 done, 1 didn&apos;t work, 1 needs you</h3>

@@ -61,6 +61,7 @@ export const HEARD: Record<Step, string> = {
 
 export const EMAIL = {
   title: "Send an email to Vicky (Globex)",
+  summary: "Asks her to correct the invoice to 10 seats.",
   body: "Hi Vicky, invoice 1042 bills us for 12 seats. We agreed on 10. Could you send a corrected one?",
 };
 

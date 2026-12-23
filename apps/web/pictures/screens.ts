@@ -15,7 +15,18 @@ export type Screen = {
 const settings = ["you", "team", "models", "local-agents", "memory", "computers", "security", "usage", "notifications"];
 
 export const SCREENS: Screen[] = [
-  { name: "site", path: "/", signedOut: true, whole: true },
+  {
+    name: "site",
+    path: "/",
+    signedOut: true,
+    whole: true,
+    // The hero's receipt comes in once it's seen, and the first screen may end above it.
+    first: async (page) => {
+      await page.getByText("Email to vicky@globex.example").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(3000);
+      await page.evaluate(() => window.scrollTo(0, 0));
+    },
+  },
   { name: "downloads", path: "/downloads", signedOut: true, whole: true },
   { name: "sign-up", path: "/sign-up", signedOut: true },
   { name: "sign-in", path: "/sign-in", signedOut: true },

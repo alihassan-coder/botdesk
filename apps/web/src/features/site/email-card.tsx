@@ -22,23 +22,24 @@ export function EmailCard({ decision, onDecide, decisionRef }: EmailCardProps) {
         <Icon className="size-3.5" aria-hidden /> {label}
       </p>
       <p className="font-medium">{EMAIL.title}</p>
-      <p className="mt-1 text-pretty text-muted-foreground">{EMAIL.body}</p>
-      {/* Both take the same room, so deciding never moves what's below. */}
-      <div className="mt-3 grid items-center">
-        {decision && (
-          <p ref={decisionRef} tabIndex={-1} className="flex items-center gap-1.5 [grid-area:1/1] outline-none">
+      {/* While it waits, the exact words; afterwards one line, as in the app. */}
+      <p className="mt-0.5 text-pretty text-muted-foreground">{decision ? EMAIL.summary : EMAIL.body}</p>
+      <div className="mt-2.5">
+        {decision ? (
+          <p ref={decisionRef} tabIndex={-1} className="flex items-center gap-1.5 outline-none">
             {decision === "approved" ? <Check className="size-4 text-success" aria-hidden /> : <X className="size-4 text-muted-foreground" aria-hidden />}
             {decision === "approved" ? "Approved by you" : "Denied by you. Nothing was sent."}
           </p>
+        ) : (
+          <div className="flex gap-2 pt-0.5">
+            <Button className="site-press tap-target" onClick={() => onDecide("approved")}>
+              <Check /> Approve
+            </Button>
+            <Button variant="ghost" className="site-press tap-target" onClick={() => onDecide("denied")}>
+              Deny
+            </Button>
+          </div>
         )}
-        <div className={cn("flex gap-2 [grid-area:1/1]", decision && "invisible")} inert={decision !== null}>
-          <Button className="site-press tap-target" onClick={() => onDecide("approved")}>
-            <Check /> Approve
-          </Button>
-          <Button variant="ghost" className="site-press tap-target" onClick={() => onDecide("denied")}>
-            Deny
-          </Button>
-        </div>
       </div>
     </PartCard>
   );

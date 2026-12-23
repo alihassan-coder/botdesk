@@ -64,6 +64,10 @@
 
 /* The fields (hero and closing): white type, white focus, white selection. */
 .site-field {
+  --bot-light-ready: #2fcb7a;
+  --bot-light-working: #f5a524;
+  /* The brand's blue can't be seen on itself. */
+  --bot-light-approval: #cfccff;
   background: var(--site-field);
   color: var(--site-field-ink);
   --site-focus: #ffffff;
@@ -295,6 +299,13 @@
   --desk-surface: var(--site-sunken);
 }
 
+/* The page's own words on a desk, not the app's: Outfit, like the rest of the page. */
+.desk-panel.site-voice {
+  color: var(--site-ink);
+  font-family: var(--font-outfit), var(--font-geist-sans), system-ui, sans-serif;
+  letter-spacing: normal;
+}
+
 /* A part of the sample job, before and after it happens. */
 .job-part {
   transition-property: opacity, translate;
@@ -307,7 +318,30 @@
   transition-duration: 0ms;
 }
 
-/* The receipt coming in: "Checking the work…", then its summary, then line after line. */
+/* ---------- the receipt on paper ---------- */
+
+/* Paper is paper: the same colours in light and dark. Its foot is torn off in teeth. */
+.site .desk .receipt-paper {
+  --receipt-ink: #0e0e14;
+  --foreground: var(--receipt-ink);
+  --muted-foreground: #4b4a62;
+  --success: #0f7a45;
+  --working: #9a5b00;
+  --site-focus: #3b30ff;
+  --text-xs: 1rem;
+  --text-xs--line-height: calc(1.375 / 1);
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: calc(1.5 / 1.0625);
+  z-index: 2;
+  border-radius: 6px 6px 0 0;
+  background: #e6e4ff;
+  color: var(--receipt-ink);
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - 7px) no-repeat,
+    conic-gradient(from -45deg at bottom, transparent, #000 1deg 89deg, transparent 90deg) bottom left / 14px 8px repeat-x;
+}
+
+/* The receipt coming in: "Checking the work…", then its summary, and the paper prints out under it. */
 @keyframes check-wait {
   0%,
   88% {
@@ -317,21 +351,43 @@
 @keyframes check-line {
   from {
     opacity: 0;
-    translate: 0 6px;
+  }
+}
+@keyframes check-print {
+  0%,
+  42% {
+    clip-path: inset(0 0 calc(100% - 3.75rem) 0);
+  }
+  66%,
+  74% {
+    clip-path: inset(0 0 calc(100% - 8.5rem) 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
   }
 }
 .check-in-wait {
-  animation: check-wait 1300ms linear both;
+  animation: check-wait 1100ms linear both;
 }
-.check-in [data-slot="collapsible-trigger"],
-.check-in li {
-  animation: check-line 360ms cubic-bezier(0.23, 1, 0.32, 1) 1300ms both;
+.check-in [data-slot="collapsible-trigger"] {
+  animation: check-line 250ms ease 1100ms both;
 }
-.check-in li:first-child {
-  animation-delay: 1450ms;
+.check-in.receipt-paper {
+  animation: check-print 2600ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
-.check-in li:nth-child(2) {
-  animation-delay: 1750ms;
+/* Below the screen: it waits there, and starts when it's seen (check-in.tsx). */
+.check-in[data-waiting],
+.check-in[data-waiting] * {
+  animation: none;
+}
+.check-in[data-waiting].receipt-paper {
+  clip-path: inset(0 0 calc(100% - 3.75rem) 0);
+}
+.check-in[data-waiting] [data-slot="collapsible-trigger"] {
+  opacity: 0;
+}
+.check-in[data-waiting] .check-in-wait {
+  opacity: 1;
 }
 
 /* Words that change in place: a quick cross-fade so the change is seen, never a jump. */
@@ -485,11 +541,21 @@
     transition: none;
     translate: none;
   }
+  .check-in,
+  .check-in.receipt-paper,
   .check-in-wait,
   .check-in [data-slot="collapsible-trigger"],
-  .check-in li,
   .site-swap {
     animation: none;
+  }
+  .check-in[data-waiting].receipt-paper {
+    clip-path: none;
+  }
+  .check-in[data-waiting] [data-slot="collapsible-trigger"] {
+    opacity: 1;
+  }
+  .check-in[data-waiting] .check-in-wait {
+    opacity: 0;
   }
   .site-underline {
     transition-property: color;

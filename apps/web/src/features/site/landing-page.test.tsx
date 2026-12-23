@@ -84,7 +84,7 @@ describe("TeamDesk", () => {
     expect(screen.getByText("Pizza Orderer")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Another name" }));
-    expect(screen.getByText("Invoice Chaser")).toBeInTheDocument();
+    expect(screen.getByText("Trip Planner")).toBeInTheDocument();
   });
 });
 

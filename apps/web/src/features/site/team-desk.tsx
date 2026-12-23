@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { PALETTE, shapeForName, type CharacterHandle, type Mood } from "@botdesk/characters";
+import { useEffect, useId, useRef } from "react";
+import type { CharacterHandle, Mood } from "@botdesk/characters";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { At, ChatRow, Said, YouSaid } from "./chat-row";
 import { Desk } from "./desk";
 import { TEAM, type SiteBot } from "./team";
+import { NAMES, nameYourBot, useYourBot } from "./your-bot";
 
 /* Five bots don't fit on a phone's desk: there it's Chief, one teammate and yours. */
 const TASKS: { bot: SiteBot; mood: Mood; task: string; status: TaskStatus; hidden?: string }[] = [
@@ -19,17 +20,12 @@ const TASKS: { bot: SiteBot; mood: Mood; task: string; status: TaskStatus; hidde
   { bot: TEAM.sales, mood: "ready", task: "Write to the 12 people who asked first", status: "queued", hidden: "max-lg:hidden" },
 ];
 
-/** Names to try, each a job someone might give a bot. */
-const NAMES = ["Invoice Chaser", "Meeting Notes", "Lead Finder", "Trip Planner", "Support Desk", "Shift Planner"];
-
 const SIZE = "[--desk-bot:5.75rem] sm:[--desk-bot:6.25rem] lg:[--desk-bot:9.5rem]";
 const CHIEF = "[--desk-bot:6.5rem] sm:[--desk-bot:8rem] lg:[--desk-bot:12rem]";
 
 /** Chief, three teammates and the bot the visitor names, whose name picks its shape as in the app. */
 export function TeamDesk() {
-  const [name, setName] = useState(NAMES[0]);
-  const shown = name.trim() || "Your bot";
-  const shape = shapeForName(shown);
+  const { typed, bot: yours } = useYourBot();
   const newest = useRef<CharacterHandle>(null);
   const first = useRef(true);
   const id = useId();
@@ -38,7 +34,7 @@ export function TeamDesk() {
   useEffect(() => {
     if (first.current) first.current = false;
     else newest.current?.react("happy");
-  }, [shape]);
+  }, [yours.shape]);
 
   return (
     <Desk
@@ -46,7 +42,7 @@ export function TeamDesk() {
       bots={[
         { bot: TEAM.chief, mood: "ready", className: CHIEF },
         ...TASKS.map(({ bot, mood, hidden }) => ({ bot, mood, className: cn(SIZE, hidden) })),
-        { bot: { name: shown, role: "", shape, color: PALETTE.lilac.hex }, mood: "ready", handle: newest, className: SIZE, id: "newest" },
+        { id: "yours", bot: yours, mood: "ready", handle: newest, className: SIZE },
       ]}
       panelClassName="grid gap-x-12 gap-y-8 px-4 pt-10 pb-5 sm:px-8 sm:pt-12 sm:pb-8 lg:grid-cols-12"
     >
@@ -74,29 +70,29 @@ export function TeamDesk() {
       </div>
 
       <div className="border-t pt-6 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
-        <Label htmlFor={id} className="text-base font-semibold">
+        <Label htmlFor={id} className="text-2xl leading-tight font-semibold tracking-tight">
           Name one of your own
         </Label>
-        <p className="mt-1 text-sm text-pretty text-muted-foreground">Its name decides its shape. Look at the desk.</p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <p className="mt-2 text-base text-pretty text-muted-foreground">Its name decides its shape. Look at the desk while you type.</p>
+        <div className="mt-5 flex flex-wrap gap-2.5">
           <Input
             id={id}
-            value={name}
+            value={typed}
             maxLength={18}
             autoComplete="off"
             spellCheck={false}
-            onChange={(event) => setName(event.target.value)}
-            className="h-11 min-w-0 flex-1 basis-44 rounded-xl px-3.5 text-base md:text-base"
+            onChange={(event) => nameYourBot(event.target.value)}
+            className="h-13 min-w-0 flex-1 basis-48 rounded-xl px-4 text-lg md:text-lg"
           />
           <Button
             variant="outline"
-            className="site-press h-11 rounded-xl px-4"
-            onClick={() => setName((now) => NAMES[(NAMES.indexOf(now) + 1) % NAMES.length])}
+            className="site-press h-13 rounded-xl px-4 text-base"
+            onClick={() => nameYourBot(NAMES[(NAMES.indexOf(typed) + 1) % NAMES.length])}
           >
             Another name
           </Button>
         </div>
-        <p className="mt-5 text-sm text-pretty text-muted-foreground">
+        <p className="mt-6 text-base text-pretty text-muted-foreground">
           In the app you then say what it should do, in a few sentences. Or hire one that&apos;s ready: Chief hands out work,
           Researcher reads up, Inbox Zero sorts your email and Coder writes code.
         </p>

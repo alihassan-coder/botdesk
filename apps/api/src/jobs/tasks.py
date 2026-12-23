@@ -278,6 +278,8 @@ async def expire_local_turns(env: JobEnv, timestamp: int) -> None:
                     await env.runs.settle_local_turn(db, turn_id)
                 wake = await local_turn_core.who_waits(db, turn_id)
                 await db.commit()
+            if moved.left is not None:
+                await env.runs.stop_as_left(moved.left)
         except Exception:
             log.exception("Couldn't move local turn %s on; the next minute tries again.", turn_id)
             continue

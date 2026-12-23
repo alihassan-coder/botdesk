@@ -5,12 +5,15 @@ same row locks."""
 
 import asyncio
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.core.database import utcnow
 from src.jobs.queue import JobEnv
 from src.jobs.tasks import expire_local_turns
-from src.services import run_service
+from src.models import Run
+from src.services import local_turn_core, local_turn_service, local_turn_waits, run_service
 from tests.conftest import Postgres, sign_up
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 from tests.runs.test_runs_postgres import _send, _wait_for_status
@@ -156,3 +159,56 @@ async def test_a_turn_goes_to_one_of_the_calls_that_wait_for_it(pg: Postgres) ->
     assert (again["id"], again["continues"]) == (taken["id"], False)
     assert (await _desktop(pg, token, "/turns/next", running=again["id"])).status_code == 204
     await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
+
+
+async def test_a_turn_given_to_another_computer_meanwhile_isnt_taken_by_the_first(pg: Postgres) -> None:
+    """The first computer's look found it, and waits for its lock while its requester chooses the other one."""
+    org, thread, token = await _setup(pg)
+    first = (await _desktop(pg, token, "")).json()
+    run_id = await _send(pg.client, thread, "Fix the failing test")
+    await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
+    laptop, _ = await ready_desktop(pg.client, "Ali's laptop")
+
+    async def look() -> local_turn_waits.Taken | None:
+        async with pg.runs.sessionmaker() as db:
+            return await local_turn_waits.take_next(db, uuid.UUID(first["id"]), running=[], asked_at=utcnow())
+
+    async with pg.runs.sessionmaker() as db:
+        turn = await local_turn_service.turn_of_run(db, uuid.UUID(run_id))
+        assert turn is not None and str(turn.desktop_id) == first["id"]
+        found = await local_turn_core.locked(db, turn.id)
+        assert found is not None
+        looking = asyncio.create_task(look())
+        await asyncio.sleep(0.5)
+        assert not looking.done()
+        found[0].desktop_id = uuid.UUID(laptop["id"])
+        await db.commit()
+
+    assert await asyncio.wait_for(looking, 10) is None
+
+
+async def test_a_message_stopped_as_the_turn_ends_leaves_the_earlier_one_its_answer(pg: Postgres) -> None:
+    """Both were to be answered together by the newest: stopped at that very moment, it reads nothing."""
+    org, thread, token = await _setup(pg)
+    first = await _send(pg.client, thread, "Fix the failing test")
+    await _wait_for_status(pg.client, org, first, "waiting_desktop")
+    await _desktop(pg, token, "/turns/next", wait=10, running="")
+    second, third = [await _send(pg.client, thread, text) for text in ("And run the linter", "Quickly")]
+
+    async def ends() -> list[uuid.UUID]:
+        async with pg.runs.sessionmaker() as db:
+            run = await db.get(Run, uuid.UUID(first))
+            assert run is not None
+            read = await run_service.read_together(db, await run_service.queued_behind(db, run))
+            await db.commit()
+            return [ended.id for ended, _, _ in read]
+
+    async with pg.runs.sessionmaker() as db:
+        newest = await db.get(Run, uuid.UUID(third))
+        assert newest is not None and await run_service.request_stop(db, newest) == "ended"
+        ending = asyncio.create_task(ends())
+        await asyncio.sleep(0.5)
+        await db.commit()
+
+    assert await asyncio.wait_for(ending, 10) == []
+    await _wait_for_status(pg.client, org, second, "queued")

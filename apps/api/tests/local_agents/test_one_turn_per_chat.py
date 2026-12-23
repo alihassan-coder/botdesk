@@ -46,6 +46,22 @@ async def test_stopping_the_turn_starts_what_waited_behind_it(desk: Desk) -> Non
     assert (await desk.take_turn())["runId"] == str(second)
 
 
+async def test_what_a_stopped_message_would_have_read_is_answered_itself(desk: Desk) -> None:
+    """The newest message is stopped just as the turn ends: it can't answer the earlier one any more."""
+    thread = await desk.dm()
+    first = await desk.send(thread, "Fix the failing test")
+    await desk.take_turn()
+    second, third = await desk.send(thread, "And run the linter"), await desk.send(thread, "Quickly")
+    async with desk.db() as db:
+        behind = await run_service.queued_behind(db, await desk.run(first))
+        assert [run.id for run in behind] == [second, third]
+    await desk.client.post(f"{desk.org}/runs/{third}/cancel")
+
+    async with desk.db() as db:
+        assert await run_service.read_together(db, behind) == []
+    assert (await desk.run(second)).status == "queued"
+
+
 async def test_a_failed_turn_starts_what_waited_behind_it(desk: Desk) -> None:
     thread = await desk.dm()
     first = await desk.send(thread, "Fix the failing test")

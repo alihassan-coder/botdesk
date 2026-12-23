@@ -1,8 +1,8 @@
-import { Hourglass, Laptop, MessageCircleQuestionMark, UsersRound, type LucideIcon } from "lucide-react";
+import { CircleCheck, Hourglass, Laptop, MessageCircleQuestionMark, UsersRound, type LucideIcon } from "lucide-react";
 import type { LocalWaitReason } from "@/data/types";
 
 const ICONS: Record<LocalWaitReason, LucideIcon> = {
-  limit: Hourglass, ask: Hourglass, offline: Laptop, lost: Laptop, approval: MessageCircleQuestionMark, teammate: UsersRound,
+  limit: Hourglass, ask: Hourglass, offline: Laptop, lost: Laptop, approval: MessageCircleQuestionMark, teammate: UsersRound, call: CircleCheck,
 };
 
 /** What a local turn waits for, as an icon next to the words that say it. */

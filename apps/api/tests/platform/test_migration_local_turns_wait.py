@@ -18,9 +18,10 @@ def test_turns_can_wait_and_the_old_version_still_writes_them(tmp_path: Path) ->
     bot = _insert(db, "bots", org_id=org, created_by=user, handle="coder")
     thread = _insert(db, "threads", org_id=org, kind="dm", bot_id=bot, created_by=user)
 
-    def turn(state: str) -> tuple[str, str]:
+    def turn(state: str, **more: object) -> tuple[str, str]:
         run = _insert(db, "runs", org_id=org, bot_id=bot, thread_id=thread, status="waiting_desktop")
-        return run, _insert(db, "local_turns", org_id=org, thread_id=thread, bot_id=bot, run_id=run, state=state)
+        ids = {"org_id": org, "thread_id": thread, "bot_id": bot, "run_id": run}
+        return run, _insert(db, "local_turns", **ids, state=state, **more)
 
     _, at_work = turn("working")
     db.commit()
@@ -28,11 +29,13 @@ def test_turns_can_wait_and_the_old_version_still_writes_them(tmp_path: Path) ->
 
     _alembic(database, "upgrade", AFTER)
     db = sqlite3.connect(database)
-    turn("queued")  # as the old version writes one: it leaves the columns it doesn't know to their defaults
+    # As the old version writes one: it leaves the columns it doesn't know to their defaults.
+    not_begun_run, not_begun = turn("queued")
     new = "can_resume, attempts, cut_offs, limits_used, worked_seconds, waiting_reason, taken_at"
     rows = db.execute(f"SELECT {new} FROM local_turns").fetchall()  # noqa: S608  (our names)
     assert rows == [(0, 0, 0, 0, 0, None, None)] * 2
     waiting_run, waiting = turn("waiting_limit")
+    begun_run, begun = turn("queued", attempts=1)  # its limit has reset: it goes on where it left off
     db.commit()
     db.close()
 
@@ -40,6 +43,9 @@ def test_turns_can_wait_and_the_old_version_still_writes_them(tmp_path: Path) ->
     db = sqlite3.connect(database)
     states = dict(db.execute("SELECT id, state FROM local_turns"))
     assert (states[at_work], states[waiting]) == ("working", "cancelled")
-    assert db.execute("SELECT status FROM runs WHERE id = ?", (waiting_run,)).fetchone() == ("cancelled",)
+    # The old version would start it from the beginning; one nobody has begun, it may.
+    assert (states[begun], states[not_begun]) == ("cancelled", "queued")
+    runs = dict(db.execute("SELECT id, status FROM runs"))
+    assert (runs[waiting_run], runs[begun_run], runs[not_begun_run]) == ("cancelled", "cancelled", "waiting_desktop")
     assert "waiting_reason" not in [column[1] for column in db.execute("PRAGMA table_info(local_turns)")]
     db.close()

@@ -161,8 +161,20 @@ async def test_nothing_is_done_in_the_name_of_someone_who_left(desk: Desk) -> No
     ended = await desk.run(run_id)
     assert (ended.status, ended.error) == (
         "failed",
-        "Whoever asked for this isn't in the organization any more, so it stopped.",
+        "Whoever asked for this isn't in this chat any more, so it stopped.",
     )
+
+
+async def test_while_its_approved_call_is_made_it_waits_for_that_and_not_for_a_teammate(desk: Desk) -> None:
+    thread, _, run_id = await parks(desk, "tool-calls", SEND)
+
+    await answer(desk)
+
+    assert len(outbox(desk)) == 1
+    events = await desk.events(run_id, "local_turn_updated")
+    waits = [event["turn"]["waitingReason"] for _, event in events if event["turn"]["state"] == "parked"]
+    assert waits == ["approval", "call"]
+    assert (await view(desk, thread))["state"] == "queued"
 
 
 async def test_an_answer_that_came_while_the_agent_was_ending_isnt_lost(desk: Desk) -> None:

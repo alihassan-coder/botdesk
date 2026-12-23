@@ -1,7 +1,7 @@
 // A stand-in for Claude Code (`claude`): `--version`, `auth status`, and `-p` with stream-json
 // output that asks BotDesk's permission MCP tool before running a tool. Driven by environment
 // variables: FAKE_CLAUDE_AUTH (plan | api_key | out | garbage | hang), FAKE_SCENARIO (text | tool |
-// tools | todos | limit | credits | overage | fail | crash | hang), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
+// tools | todos | limit | credits | overage | fail | crash | hang | lingers | works-on), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
 "use strict";
 const fs = require("node:fs");
 const { connectMcp, useBotTools } = require("./mcp-client.js");
@@ -127,6 +127,23 @@ async function turn() {
   if (scenario === "hang") {
     delta("Working");
     return hang();
+  }
+  if (scenario === "lingers") {
+    // It has answered, and something it started keeps it from ending.
+    record({ pid: process.pid });
+    delta("Fixed.");
+    result({ result: "Fixed." });
+    return hang();
+  }
+  if (scenario === "works-on") {
+    // Its first answer comes while a sub-agent still works; the whole one follows.
+    result({ result: "The sub-agent is on it." });
+    for (let i = 0; i < 10; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      delta(".");
+    }
+    result({ result: "All of it is done." });
+    return process.exit(0);
   }
 }
 

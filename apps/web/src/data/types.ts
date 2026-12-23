@@ -1396,7 +1396,7 @@ export type LocalTurnState = "queued" | "working" | "waiting_limit" | "interrupt
  * takes more of the plan), its computer is away, that computer went quiet mid-work, or it's parked
  * until a person answers its approval or a teammate has finished.
  */
-export type LocalWaitReason = "limit" | "ask" | "offline" | "lost" | "approval" | "teammate";
+export type LocalWaitReason = "limit" | "ask" | "offline" | "lost" | "approval" | "teammate" | "call";
 
 /** A run's turn on a member's desktop, as the chat shows it: "Working in Claude Code on Ali's PC · 1:12". */
 export interface LocalTurn {

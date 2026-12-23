@@ -287,6 +287,27 @@ async def test_a_call_left_started_needs_a_person_unless_the_tool_is_idempotent(
     assert world.calls.count == 1  # only the idempotent one ran again
 
 
+async def test_a_call_whose_worker_keeps_dying_is_made_twice_at_most(world: World) -> None:
+    """It may be what the worker dies of: without a limit, the run would come back and do it again for ever."""
+    recorded = await world.record("count.lookup", {}, level="autonomous")
+    for _ in range(2):
+        async with world.runs.sessionmaker() as db:  # claimed, and then its worker dies
+            row = await db.get(ToolExecution, recorded.execution.id)
+            assert row is not None
+            assert await tool_pipeline.start(db, world.execute_deps().reporter, row) is not None
+            await db.commit()
+
+    outcome = await tool_pipeline.execute(world.execute_deps(), recorded.execution.id)
+
+    assert world.calls.count == 0 and outcome.failed
+    assert outcome.text.startswith("The tool failed: BotDesk stopped working twice while this was running")
+    assert "[BotDesk] Don't make the same call again" in outcome.text
+    row = await _row(world, recorded.execution.id)
+    assert (row.status, row.attempts) == ("failed", 2)
+    (event,) = await _tool_events(world, recorded.execution.id)
+    assert (event["status"], event["error"]) == ("failed", tool_pipeline.KEPT_STOPPING)
+
+
 async def test_a_call_waiting_for_approval_never_runs(world: World) -> None:
     recorded = await world.record("count.send", {})
     assert recorded.execution.status == "waiting_approval"

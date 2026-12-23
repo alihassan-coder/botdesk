@@ -17,7 +17,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from src.runtime.prompt import SUMMARY_CLOSE, SUMMARY_INTRO, SUMMARY_OPEN, TaskBrief, now_text, task_line
+from src.runtime.prompt import (
+    MEMORIES_INTRO,
+    SUMMARY_CLOSE,
+    SUMMARY_INTRO,
+    SUMMARY_OPEN,
+    TaskBrief,
+    memory_line,
+    now_text,
+    task_line,
+)
 
 PROMPT_CHARS = 100_000
 INSTRUCTIONS_CHARS = 60_000  # with the date; the bot's own instructions (at most 20,000) are never cut
@@ -115,11 +124,11 @@ def _already_done(done: Sequence[str]) -> str:
 
 def _memories(memories: Sequence[str], room: int) -> str:
     """The memories, best first, as many as fit."""
-    text = "Things you remember:"
-    for memory in memories:
-        if len(text) + len(memory) + 3 + len(SEPARATOR) > room:
+    text = MEMORIES_INTRO
+    for line in map(memory_line, memories):
+        if len(text) + len(line) + 1 + len(SEPARATOR) > room:
             break
-        text += f"\n- {memory}"
+        text += f"\n{line}"
     return text if "\n" in text else ""
 
 

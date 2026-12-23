@@ -87,7 +87,7 @@ describe("ModelPicker when the models don't load", () => {
     expect(screen.queryByText(/no AI model to use yet/)).not.toBeInTheDocument();
 
     api.routes["GET /api/v1/orgs/o1/models?refresh=true"] = { status: 200, body: { models: [], errors: [], default: null } };
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await user.click(screen.getByRole("button", { name: "Try again to load the models" }));
     expect(await screen.findByText(/no AI model to use yet/)).toBeInTheDocument();
   });
 });

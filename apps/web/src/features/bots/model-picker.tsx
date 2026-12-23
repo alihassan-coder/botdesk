@@ -56,7 +56,7 @@ export function ModelPicker({
     return (
       <div id={id} role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-3 py-2 text-sm text-muted-foreground">
         {loading ? "Loading the models…" : "The models didn't load."}
-        {!loading && <Button type="button" size="sm" variant="outline" onClick={() => void actions.loadModels({ refresh: true })}>Try again</Button>}
+        {!loading && <Button type="button" size="sm" variant="outline" aria-label="Try again to load the models" onClick={() => void actions.loadModels({ refresh: true })}>Try again</Button>}
       </div>
     );
   }

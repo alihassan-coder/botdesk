@@ -45,3 +45,4 @@ Local agents aren't offered the tool: they have helpers of their own.
 - Big questions are quicker, and the bot's context holds four short reports instead of twenty pages.
 - They cost more than one reader: every helper reads its own instructions and pages. The scored jobs hold one question that must use helpers and one that must not.
 - A helper that a restart cut off starts from nothing, and may open its share of addresses again.
+- Each model call is held to what is left of the budget, but calls going at the same moment don't see each other: near its end, a budget can be passed by up to four small calls.

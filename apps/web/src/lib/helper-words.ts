@@ -11,7 +11,7 @@ export const pagesRead = (helpers: Helper[]) => new Set(helpers.flatMap((h) => h
 /** "Reading with 4 helpers", then "Read 9 pages with 4 helpers". */
 export function helpersSummary(helpers: Helper[]): string {
   if (helpers.some((h) => h.status === "working")) return `Reading with ${helperCount(helpers.length)}`;
-  if (helpers.every((h) => h.status === "failed")) return `${helpers.length === 1 ? "1 helper" : `All ${helpers.length} helpers`} came back with nothing`;
+  if (helpers.every((h) => h.status === "failed")) return `${helpers.length === 1 ? "1 helper" : `All ${helpers.length} helpers`} found nothing`;
   const pages = pagesRead(helpers);
   return pages === 0 ? `Looked into it with ${helperCount(helpers.length)}` : `Read ${pages} ${pages === 1 ? "page" : "pages"} with ${helperCount(helpers.length)}`;
 }
@@ -21,7 +21,7 @@ export function helpersAside(helpers: Helper[]): string {
   const working = helpers.filter((h) => h.status === "working").length;
   if (working > 0) return working < helpers.length ? `${helpers.length - working} of ${helpers.length} done` : "";
   const failed = helpers.filter((h) => h.status === "failed").length;
-  return failed > 0 && failed < helpers.length ? `${failed} came back with nothing` : "";
+  return failed > 0 && failed < helpers.length ? `${failed} found nothing` : "";
 }
 
 /** What a working helper is doing: "Reading xero.com". Before its first look, it's making a start. */

@@ -32,7 +32,7 @@ export const SCREENS: Screen[] = [
     name: "helpers-live",
     path: "/chat/t_expense",
     first: async (page) => {
-      await page.getByRole("textbox", { name: /^Message/ }).fill("Compare the four tools again, for ten of us");
+      await page.getByRole("textbox", { name: /^Message/ }).fill("Compare the four tools again");
       await page.keyboard.press("Enter");
       await page.getByText("Reading tallybook.example").first().waitFor();
     },

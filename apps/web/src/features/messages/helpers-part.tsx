@@ -62,7 +62,7 @@ function PagesRead({ pages }: { pages: Helper["pages"] }) {
       {pages.map(({ title, url }) => (
         <li key={url} className="flex min-w-0 gap-1.5">
           <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="truncate underline decoration-border underline-offset-2 hover:text-foreground hover:decoration-current">{title}</a>
-          <span className="shrink-0 opacity-70">{siteOf(url)}</span>
+          <span className="shrink-0">{siteOf(url)}</span>
         </li>
       ))}
     </ul>

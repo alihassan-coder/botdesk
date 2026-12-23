@@ -21,7 +21,7 @@ describe("HelpersPart", () => {
     const { rerender } = render(<HelpersPart part={part(xero, sage)} />);
     rerender(<HelpersPart part={part(xero, { ...sage, status: "failed", now: undefined, error: "It ran out of time." })} />);
     const line = screen.getByRole("button", { expanded: false });
-    expect(line).toHaveTextContent("Read 1 page with 2 helpers · 1 came back with nothing");
+    expect(line).toHaveTextContent("Read 1 page with 2 helpers · 1 found nothing");
     expect(screen.queryByText("Sage: price for two")).not.toBeInTheDocument();
 
     await userEvent.click(line);

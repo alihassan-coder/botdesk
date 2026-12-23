@@ -13,9 +13,9 @@ describe("what the helpers did, in a line", () => {
     ["one is back", [helper(0), working(1), working(2)], "Reading with 3 helpers", "1 of 3 done"],
     ["all are back", [helper(0), helper(1)], "Read 2 pages with 2 helpers", ""],
     ["a page two of them read counts once", [helper(0), helper(1, { pages: [page("tool0.example")] })], "Read 1 page with 2 helpers", ""],
-    ["one found nothing", [helper(0), helper(1), failed(2)], "Read 2 pages with 3 helpers", "1 came back with nothing"],
+    ["one found nothing", [helper(0), helper(1), failed(2)], "Read 2 pages with 3 helpers", "1 found nothing"],
     ["they looked in files, not at pages", [helper(0, { pages: [] }), helper(1, { pages: [] })], "Looked into it with 2 helpers", ""],
-    ["none found anything", [failed(0), failed(1)], "All 2 helpers came back with nothing", ""],
+    ["none found anything", [failed(0), failed(1)], "All 2 helpers found nothing", ""],
   ])("%s", (_, helpers, summary, aside) => {
     expect([helpersSummary(helpers), helpersAside(helpers)]).toEqual([summary, aside]);
   });

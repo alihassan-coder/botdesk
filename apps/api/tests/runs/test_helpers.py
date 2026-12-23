@@ -299,8 +299,8 @@ async def test_helpers_read_with_the_smaller_model_of_the_bots_provider_and_all_
     assert (await desk.go()).status == "succeeded"
     assert asked_for == [SONNET, HAIKU]
     used = [(row.model_id, row.input_tokens, row.output_tokens) for row in await desk.rows(UsageRecord)]
-    assert used.count(("claude-haiku-5-5", 1000, 100)) == 6  # three answers of each helper
-    assert used.count(("claude-sonnet-5-6", 1000, 100)) == 2
+    assert used.count((HAIKU, 1000, 100)) == 6  # three answers of each helper
+    assert used.count((SONNET, 1000, 100)) == 2
 
 
 async def test_when_the_smaller_model_cant_answer_they_use_the_bots_own(desk: Desk) -> None:

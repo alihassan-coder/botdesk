@@ -1,7 +1,7 @@
 // A stand-in for Claude Code (`claude`): `--version`, `auth status`, and `-p` with stream-json
 // output that asks BotDesk's permission MCP tool before running a tool. Driven by environment
 // variables: FAKE_CLAUDE_AUTH (plan | api_key | out | garbage | hang), FAKE_SCENARIO (text | tool |
-// tools | todos | limit | credits | overage | fail | crash | hang | lingers | works-on), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
+// tools | tool-search | todos | limit | credits | overage | fail | crash | hang | lingers | works-on), FAKE_TOOL_CALLS (see mcp-client.js), FAKE_RESUME (missing), FAKE_RECORD (a file to append what it received to).
 "use strict";
 const fs = require("node:fs");
 const { connectMcp, useBotTools } = require("./mcp-client.js");
@@ -53,7 +53,7 @@ async function turn() {
   const session = flag("--resume") || "sess-1";
   out({ type: "system", subtype: "init", session_id: session, model: flag("--model") || "default", permissionMode: flag("--permission-mode") });
   const delta = (text) => out({ type: "stream_event", session_id: session, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
-  const result = (fields) => out({ type: "result", subtype: "success", is_error: false, session_id: session, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.01, ...fields });
+  const result = (fields) => out({ type: "result", subtype: "success", is_error: false, session_id: session, usage: { input_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 7, output_tokens: 5 }, total_cost_usd: 0.01, ...fields });
 
   const scenario = env.FAKE_SCENARIO || "text";
   if (scenario === "text") {
@@ -89,6 +89,17 @@ async function turn() {
     });
     delta(text);
     result({ result: text });
+    return process.exit(0);
+  }
+  if (scenario === "tool-search") {
+    // Its rarer tools (the web, the to-do list) are only names until it looks them up.
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_search", name: "ToolSearch", input: { query: "select:WebFetch", max_results: 5 } }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_search", content: [{ type: "tool_reference", tool_name: "WebFetch" }] }] } });
+    const input = { url: "https://example.com/hours", prompt: "When is it open?" };
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_fetch", name: "WebFetch", input }] } });
+    await askPermission(mcpConfig.mcpServers.botdesk.url, "WebFetch", input, "toolu_fetch");
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_fetch", content: "From seven." }] } });
+    result({ result: "From seven." });
     return process.exit(0);
   }
   if (scenario === "todos") {

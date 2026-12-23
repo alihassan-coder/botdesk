@@ -412,7 +412,8 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   - `stream_event` `content_block_delta`/`text_delta` becomes `text`.
   - An `assistant` `tool_use` block becomes a `step` `running`. Its title comes from the tool name and input: the command, the file path or the query.
   - A `user` `tool_result` becomes a `step` `succeeded` or `failed` (`is_error`).
-  - `result` gives `reply` (its `result` text, or the collected text), `sessionId` (`session_id`), `usage` (`input_tokens` and `output_tokens`), and failure when `is_error`.
+  - `result` gives `reply` (its `result` text, or the collected text), `sessionId` (`session_id`), `usage`, and failure when `is_error`. *Built (2026-12-23):* the input is `input_tokens` with both cache counts, and a turn with several results (a background command that finishes later) adds them up.
+- *Built (2026-12-23), seen with the real 2.1.357:* `ToolSearch`, which looks up Claude Code's own tools, is no step: as a step it counted as having read the computer (ADR 0042). `AskUserQuestion`, `ScheduleWakeup` and `CronCreate` are off (`--disallowedTools`): they need its own window, or go off after its process has ended.
 
 **Codex** (`codex app-server`):
 
@@ -425,6 +426,11 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   - `item/fileChange/requestApproval` is kind `edit`.
   - Answer `{decision: "accept" | "decline"}`.
 - Cancel with `turn/interrupt`.
+- *Built (2026-12-23), seen with the real 0.180.0:*
+  - **Its helpers** (sub-agents) work on threads of their own, reported on the same connection. Their steps, questions and tokens belong to the turn; their words, plans and errors don't reach the chat.
+  - **A message sent while it goes on working** (`delivery: "async"`, such as a question) is part of the reply, before its last words.
+  - **`thread/resume` repeats the last turn's token usage**, so tokens are counted by turn id.
+  - **Off, with the thread's `config`:** `features.goals` (a goal has Codex begin turns by itself), and `features.unified_exec_tty` (a program open for typing is asked about once, and then runs all that's typed into it; known from 0.154 on, ignored before).
 - **Check every method and field name against the installed version first.** `codex app-server generate-ts --out <dir>` writes the exact types; read them, and don't trust this list over them.
 
 **ACP agents:**

@@ -69,6 +69,14 @@ export const SCREENS: Screen[] = [
     },
   },
   {
+    name: "undo-remove",
+    path: "/home",
+    first: async (page) => {
+      await page.getByRole("button", { name: /^Undo: Saved/ }).click();
+      await page.getByRole("alertdialog").waitFor();
+    },
+  },
+  {
     name: "receipt",
     path: "/chat/t_inbox",
     first: async (page) => {

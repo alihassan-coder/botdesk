@@ -388,6 +388,8 @@ export interface Message {
   checking?: "checking" | "fixing";
   /** API only: the run that ended here without an answer, or at its limit. Continue and Try again pick it up. */
   stoppedRunId?: ID;
+  /** API only: why Continue is off: something that run did was undone since (ADR 0051), and its saved work says it's done. */
+  cantContinue?: string;
   /** API only: the person that run works for. It acts with their rights, so only they may continue it or try it again. */
   requesterId?: ID;
   reactions?: { emoji: string; count: number }[];
@@ -914,6 +916,8 @@ export interface ModelProvider {
   baseUrl?: string;
   /** Where to make a key, without "https://"; left out for a custom server. */
   keysPage?: string;
+  /** Bots can search the web with this provider's key alone (ADR 0038). */
+  searchesWeb?: boolean;
 }
 
 /** A connected provider whose model list couldn't be fetched just now. */

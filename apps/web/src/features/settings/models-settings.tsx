@@ -12,6 +12,7 @@ import { MyKeys } from "./my-keys";
 import { ProviderCard } from "./provider-card";
 import { TracingCard } from "./tracing-card";
 import { SettingsSection } from "./settings-shell";
+import { WebSearchNote } from "./web-search-note";
 
 /**
  * Settings → Models & keys. Owners and admins choose the default model and connect providers with the org's API keys;
@@ -26,7 +27,9 @@ export function ModelsSettings() {
 
   // Model lists change; ask again when the page opens (the API answers from its cache if it can).
   useEffect(() => {
-    if (authStatus === "signed-in") void actions.loadModels();
+    if (authStatus !== "signed-in") return;
+    void actions.loadModels();
+    void actions.loadConnections(); // whether Brave Search is there, for the note about searching
   }, [authStatus]);
 
   return (
@@ -42,6 +45,7 @@ export function ModelsSettings() {
           : "Owners and admins add the organization's API keys. Here's what's connected. You can add your own under My keys."}
         action={canManage && <AddKeyDialog trigger={<Button size="sm" variant="outline"><Plus /> Custom server</Button>} />}
       >
+        <WebSearchNote canManage={canManage} />
         <ul className="grid gap-3 @xl:grid-cols-2">
           {providers.map((p) => <ProviderCard key={p.id} provider={p} canManage={canManage} />)}
         </ul>

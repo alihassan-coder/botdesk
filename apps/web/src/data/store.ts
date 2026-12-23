@@ -2488,6 +2488,7 @@ function saveMockKey(providerId: string, { apiKey, baseUrl, label, noKey }: Prov
     name: label?.trim() || existing?.name || "Custom",
     hint: existing?.hint ?? CUSTOM_HINT,
     connected: true, source: "org", status: "ok", lastVerifiedAt: now(),
+    keysPage: existing?.keysPage, searchesWeb: existing?.searchesWeb,
     ...(hint ? { keyHint: hint } : {}),
     ...(kind === "custom" ? { baseUrl: newUrl } : {}),
   };
@@ -2644,7 +2645,7 @@ function demoDefault({ id, name }: Model, source: DefaultModel["source"]): Defau
 
 /** Providers as they look without a key: no hint, no source, no check. (Hoisted: the demo's seed uses it.) */
 function notConnected(providers: ModelProvider[]): ModelProvider[] {
-  return providers.map(({ id, kind, name, hint, keysPage }) => ({ id, kind, name, hint, keysPage, connected: false }));
+  return providers.map(({ id, kind, name, hint, keysPage, searchesWeb }) => ({ id, kind, name, hint, keysPage, searchesWeb, connected: false }));
 }
 
 /* ---------- Local agents on your desktops (ADR 0033) ----------

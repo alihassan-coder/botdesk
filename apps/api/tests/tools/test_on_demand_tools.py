@@ -158,6 +158,25 @@ async def test_a_few_big_tools_go_with_every_call_only_when_the_model_has_the_ro
             assert first == [name for name in world.model.offered[1] if name in first]  # only added to
 
 
+async def test_a_custom_servers_own_list_says_how_much_its_model_reads(providers: FakeProviders) -> None:
+    async with _a_world(providers, _erp()) as world:
+        org_id = uuid.UUID(world.org.rpartition("/")[2])
+        providers.answer("localhost", {"data": [{"id": "tiny", "max_model_len": 32_000}, {"id": "silent"}]})
+        body = {"label": "vLLM", "baseUrl": "http://localhost:8001/v1"}
+        server = (await world.client.put(f"{world.org}/providers/custom", json=body)).json()["id"]
+        price_for, catalog = world.app.state.runs.price_for, world.app.state.models
+
+        catalog.forget(org_id, server)  # as after a restart: the first run asks once, the others don't
+        asked = providers.calls_to("localhost")
+        assert (await price_for(org_id, f"{server}:tiny", None)).context_window == 32_000
+        assert (await price_for(org_id, f"{server}:silent", None)).context_window is None
+        assert providers.calls_to("localhost") == asked + 1
+
+        catalog.forget(org_id, server)
+        providers.answers.pop("localhost")  # it's down: nobody knows, and nothing breaks
+        assert (await price_for(org_id, f"{server}:tiny", None)).context_window is None
+
+
 async def test_the_tools_tab_knows_a_model_that_was_listed(providers: FakeProviders) -> None:
     async with _a_world(providers, _erp()) as world:
         org_id = uuid.UUID(world.org.rpartition("/")[2])

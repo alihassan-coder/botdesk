@@ -348,6 +348,22 @@ test("time asleep doesn't count for a turn's limit", async () => {
   cancel();
 });
 
+test("a paused clock with little time left looks now and then, not all the time, and goes on afterwards", async () => {
+  let looks = 0;
+  let paused = false;
+  let done = 0;
+  const cancel = awakeTimeout(110, () => done++, { tickMs: 100, paused: () => (looks++, paused) });
+  await expect.poll(() => looks).toBeGreaterThanOrEqual(2); // about 10 ms are left now
+  paused = true;
+  looks = 0;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(done).toBe(0);
+  expect(looks).toBeLessThan(20);
+  paused = false;
+  await expect.poll(() => done).toBe(1);
+  cancel();
+});
+
 test("quitting the app stops a running turn and finishes it as failed", async () => {
   let started = false;
   const r = startRunner(

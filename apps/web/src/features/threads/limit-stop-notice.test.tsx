@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { getStoreSnapshot as state } from "@/data/store";
 import type { Message } from "@/data/types";
@@ -63,7 +63,7 @@ describe("Continue on the API", () => {
   it("is only for the person who asked", async () => {
     await signInOnApi();
     renderUI(<LimitStopNotice message={{ ...stopped("t1", "b1", "limit"), stoppedRunId: "r9", requesterId: "u2" }} />);
-    expect(screen.getByRole("status")).toHaveTextContent("asked for this, so only they can continue it.");
+    expect(screen.getByRole("status")).toHaveTextContent("Someone else asked for this, so only they can continue it.");
     expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   });
 
@@ -90,5 +90,20 @@ describe("Continue on the API", () => {
     };
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(api.sent.at(-1)).toMatchObject({ key: "POST /api/v1/orgs/o1/threads/t1/messages", body: expect.objectContaining({ text: CONTINUE }) });
+  });
+
+  it("pressed twice on a slow connection, asks once", async () => {
+    await signInOnApi();
+    let answer = () => {};
+    api.routes["POST /api/v1/orgs/o1/runs/r11/continue"] = {
+      status: 409, body: { detail: "The chat has moved on.", code: "send_instead" }, wait: new Promise<void>((done) => (answer = done)),
+    };
+    const { user } = renderUI(<LimitStopNotice message={{ ...stopped("t1", "b1", "limit"), stoppedRunId: "r11" }} />);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByRole("button", { name: /Continue/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /Continue/ }));
+    answer();
+    await waitFor(() => expect(api.sent.some((s) => s.key === "POST /api/v1/orgs/o1/threads/t1/messages")).toBe(true));
+    expect(api.sent.filter((s) => s.key === "POST /api/v1/orgs/o1/runs/r11/continue")).toHaveLength(1);
   });
 });

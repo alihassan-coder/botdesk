@@ -306,7 +306,7 @@ async def test_a_continued_run_that_sent_an_email_and_broke_off_is_not_carried_o
     run_id = await _stopped_run(world)
     async with world.app.state.sessionmaker() as db:
         run = await db.get_one(Run, uuid.UUID(run_id))
-        sent = {"tool_name": "demo__send_email", "risk": "external-send", "status": "succeeded"}
+        sent = {"tool_name": "demo.send_email", "risk": "external-send", "status": "succeeded"}
         db.add(ToolExecution(org_id=run.org_id, run_id=run.id, tool_call_id="call_sent", args={}, args_hash="", **sent))
         await db.commit()
         done = await world.client.post(f"{world.org}/runs/{run_id}/continue")

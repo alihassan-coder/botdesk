@@ -320,7 +320,10 @@ async def test_a_failing_tool_says_why_and_the_turn_goes_on(desk: Desk) -> None:
 
     assert (first["status"], first["isError"]) == ("done", True)
     assert first["text"].startswith("The tool failed: ")
-    assert again == first
+    assert "[BotDesk] Only other arguments can help" in first["text"].splitlines()[-1]
+    # Asked for again (its answer got lost, say): the same failure as saved, without the advice.
+    assert (again["status"], again["isError"]) == ("done", True)
+    assert again["text"] == "\n".join(first["text"].splitlines()[:-1])
     assert (await desk.run(run_id)).status == "waiting_desktop"
 
 

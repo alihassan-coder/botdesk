@@ -17,7 +17,6 @@ from langchain_core.messages import SystemMessage, ToolMessage
 from sqlalchemy import select
 
 from src.core.database import utcnow
-from src.model_providers import ModelInfo
 from src.models import ToolExecution
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.registry import ToolRegistry
@@ -27,7 +26,6 @@ from src.runtime.prompt import PluginTools, build_prompt
 from src.runtime.tool_search import MAX_TOOLS_PER_CALL
 from src.runtime.toolset import Toolset
 from src.services import tool_execution_service
-from src.services.provider_service import ProviderAccess
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.support.models import PlannedModel
 
@@ -179,11 +177,11 @@ async def test_a_custom_servers_own_list_says_how_much_its_model_reads(providers
 
 async def test_the_tools_tab_knows_a_model_that_was_listed(providers: FakeProviders) -> None:
     async with _a_world(providers, _erp()) as world:
-        org_id = uuid.UUID(world.org.rpartition("/")[2])
-        small, large = ModelInfo("small", "Small", 32_000), ModelInfo("large", "Large", 200_000)
-        for provider in ("anthropic", "groq"):
-            access = ProviderAccess(provider, provider, "test-key-not-real-1234", None, "org", provider)
-            world.app.state.models.remember(org_id, access, [small, large])
+        listed = [{"id": "small", "context_window": 32_000}, {"id": "large", "context_window": 200_000}]
+        providers.answer("api.groq.com", {"data": listed})
+        key = {"apiKey": "test-groq-key-not-real-1234"}
+        assert (await world.client.put(f"{world.org}/providers/groq", json=key)).status_code == 200
+        assert (await world.client.get(f"{world.org}/models")).status_code == 200  # someone picks a model
 
         async def tab(model_id: str) -> bool:
             changed = await world.client.patch(f"{world.org}/bots/{world.bot_id}", json={"modelId": model_id})

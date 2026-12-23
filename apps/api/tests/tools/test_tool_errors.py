@@ -39,7 +39,8 @@ def _note(error: Exception | None, *, risk: RiskClass = "read", idempotent: bool
     spec = ToolSpec(
         name="act", title="Act", description="act", args_model=Args, risk=risk, handler=_run, idempotent=idempotent
     )
-    registry = ToolRegistry([PluginManifest(id="t", name="T", version="1", description="test", tools=(spec,))])
+    registry = ToolRegistry()
+    registry.register(PluginManifest(id="t", name="T", version="1", description="test", tools=(spec,)))
     tool = registry.get("t.act")
     assert tool is not None
     note = retry_note(error, tool)

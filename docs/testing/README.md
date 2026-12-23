@@ -8,7 +8,7 @@ Allow about 2 hours for everything, plus about 30 minutes for the Google setup (
 - [MCP servers](mcp.md): add a server, review its tools, sign in
 - [Cloud computers](computers.md): a bot's own Orgo computer, commands with approval, the live screen, previews, idle stop
 
-Before a release, also run [the 20 real jobs](real-jobs.md) with a real model: they test what the bot does, not what the screens look like.
+Before a release, also run [the 21 real jobs](real-jobs.md) with a real model: they test what the bot does, not what the screens look like.
 
 ## Before you start
 

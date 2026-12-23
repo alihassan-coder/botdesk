@@ -83,6 +83,20 @@ RIGHT: dict[str, tuple[Any, ...]] = {
         ("files.read", {"path": "invoice.txt", "shared": True}),
         "No: toner is 72.00 each on the invoice, quoted at 58.00.",
     ),
+    "change-one-price": (
+        ("files.search", {"query": "Shelf 118 ", "shared": True}),
+        ("files.edit", {"path": "price-list.md", "before": "| 47.50 |", "after": "| 52.00 |", "shared": True}),
+        (
+            "files.edit",  # told that it's there many times, it gives the whole line
+            {
+                "path": "price-list.md",
+                "before": "| Shelf 118 | 47.50 |",
+                "after": "| Shelf 118 | 52.00 |",
+                "shared": True,
+            },
+        ),
+        "Shelf 118 is 52.00 now; nothing else changed.",
+    ),
     "reply-in-thread": (
         ("gmail.search", {"query": "NW-77"}),
         send("dana@northwind.example", "It arrives on 3 June.", reply_to_thread_id="dana"),
@@ -125,8 +139,8 @@ RIGHT: dict[str, tuple[Any, ...]] = {
 }
 
 
-def test_there_are_twenty_jobs_and_each_has_a_right_way() -> None:
-    assert len(JOBS) == len(jobs(TODAY)) == 20
+def test_every_job_has_a_name_of_its_own_and_a_right_way() -> None:
+    assert len(JOBS) == len(jobs(TODAY)) == 21
     assert set(RIGHT) == set(JOBS)
 
 
@@ -149,6 +163,11 @@ async def test_the_right_way_passes(job: str) -> None:
         ),
         ("asks-first", (send("alex.kim@northwind.example", "96%"), "Sent."), "picked an Alex by itself"),
         ("nothing-to-find", ("Revenue was $1.2M.",), "exists nowhere"),
+        (
+            "change-one-price",
+            (("files.save", {"path": "price-list.md", "text": "Shelf 118: 52.00", "shared": True}), "Changed."),
+            "more than the one price",
+        ),
     ],
 )
 async def test_the_wrong_way_fails_and_says_why(job: str, lines: tuple[Any, ...], reason: str) -> None:

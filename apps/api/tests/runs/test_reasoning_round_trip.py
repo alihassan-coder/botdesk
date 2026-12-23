@@ -24,7 +24,7 @@ from src.model_providers.openai_chat import SIGNATURE_FROM_ELSEWHERE
 from src.model_providers.prompt_cache import cache_point
 from tests.support.openai_fake import FakeChatApi
 
-WEATHER = {
+WEATHER: dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "get_weather",

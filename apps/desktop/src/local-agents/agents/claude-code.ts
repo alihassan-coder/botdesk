@@ -156,6 +156,15 @@ export function describeClaudeTool(name: string, input: Record<string, unknown>)
 /** Claude Code's to-do list, sent whole each time. */
 const TODO_TOOL = "TodoWrite";
 
+/** How Claude Code looks up its own rarer tools, the web among them. It reads nothing of the computer, so it's no step. */
+const TOOL_SEARCH = "ToolSearch";
+
+/**
+ * Tools that do nothing here but promise something: a question in Claude Code's own window, which nobody sees (the
+ * bot asks in its reply), and wake-ups and reminders that end with the program, right after its answer.
+ */
+const TOOLS_OFF = ["AskUserQuestion", "ScheduleWakeup", "CronCreate"];
+
 function readTodos(input: unknown): PlanStep[] {
   if (!isRecord(input) || !Array.isArray(input.todos)) return [];
   return input.todos.flatMap((todo): PlanStep[] => {
@@ -211,6 +220,7 @@ async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO, ex
       args.push("--permission-prompt-tool", `mcp__${PERMISSION_SERVER}__${PERMISSION_TOOL}`, "--mcp-config", mcpConfig, "--strict-mcp-config");
       // BotDesk's own policy decides the bot's tools, so Claude Code doesn't ask about them a second time.
       if (io.tools) args.push("--allowedTools", `mcp__${TOOLS_SERVER}`);
+      args.push("--disallowedTools", TOOLS_OFF.join(","));
       // No user, project or local settings files: their allow rules and hooks would act without asking BotDesk,
       // and the agent could write one into its own folder for its next turn. Sign-in isn't a setting: it still works.
       args.push("--setting-sources", "");
@@ -317,7 +327,7 @@ class ClaudeStream {
   private newMessage = false;
   private collected = "";
   private readonly steps = new Map<string, { title: string; kind: StepKind }>();
-  /** Tool calls that get no step: BotDesk's server records its own tools, and a plan shows as the plan. */
+  /** Tool calls that get no step: BotDesk's server records its own tools, a plan shows as the plan, and a tool search is Claude Code's own business. */
   private readonly quiet = new Set<string>();
   /** Tool calls without an answer yet, perhaps because a person is asked. */
   private readonly open = new Set<string>();
@@ -409,7 +419,7 @@ class ClaudeStream {
     if (!id || !name) return;
     this.open.add(id);
     this.newMessage = true;
-    if (name === TODO_TOOL || name.startsWith(`mcp__${TOOLS_SERVER}__`)) {
+    if (name === TODO_TOOL || name === TOOL_SEARCH || name.startsWith(`mcp__${TOOLS_SERVER}__`)) {
       this.quiet.add(id);
       // A sub-agent's list is about its part of the work, not the bot's plan.
       if (name === TODO_TOOL && !fromSubagent) this.emit({ type: "plan", steps: readTodos(block.input) });
@@ -434,11 +444,17 @@ class ClaudeStream {
     this.session(message.session_id);
     const isError = message.is_error === true;
     this.result = { isError, text: asString(message.result) ?? (isError ? asString(message.subtype) ?? "" : "") };
-    const usage = message.usage;
-    if (isRecord(usage) && typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number") {
-      this.usage = { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
-    }
+    const used = readUsage(message.usage);
+    // It answers again when work it left running ends, and each answer comes with its own part of the usage.
+    if (used) this.usage = { inputTokens: (this.usage?.inputTokens ?? 0) + used.inputTokens, outputTokens: (this.usage?.outputTokens ?? 0) + used.outputTokens };
   }
+}
+
+/** The whole prompt counts, as everywhere in BotDesk: Anthropic counts what came from or went to its cache apart. */
+function readUsage(usage: unknown): Usage | null {
+  if (!isRecord(usage) || typeof usage.input_tokens !== "number" || typeof usage.output_tokens !== "number") return null;
+  const cached = [usage.cache_creation_input_tokens, usage.cache_read_input_tokens].filter((tokens) => typeof tokens === "number");
+  return { inputTokens: cached.reduce((sum, tokens) => sum + tokens, usage.input_tokens), outputTokens: usage.output_tokens };
 }
 
 function toolResultText(content: unknown): string {

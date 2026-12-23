@@ -191,7 +191,8 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Local agents: bots work through a member's own Claude Code, Codex, OpenCode, Antigravity or Copilot CLI on their desktop, on their own plan; the tools' permission questions become Approvals ([ADR 0033](adr/0033-local-agents-on-the-desktop.md), [contract](architecture/local-agents-contract.md))
 - [x] Local agents use the bot's own BotDesk tools (team, files, connections) over MCP ([ADR 0036](adr/0036-local-agents-use-botdesks-tools.md))
 - [ ] Nothing gets lost: a local turn that meets a plan's limit, a sleeping computer or an open question waits and carries on ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)). Built in the server, the desktop app and the web; left: one try each with a real agent, and a desktop app release
-- [ ] Local agents, later: a folder per bot chosen in the app; the runner on a bot's cloud computer
+- [ ] Bots work while your laptop is closed: the same local agents on a computer of your own that's always on, linked with one command (ADR 0052, being built on `next/always-on`)
+- [ ] Local agents, later: a folder per bot chosen in the app
 - [ ] Desktop: the first tagged release (the first run of the macOS and Linux builds), code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
 - [x] "While you were away": Home opens with what your bots really did (from their tools' records), what needs you and what didn't work; a finished job becomes a routine in one click; the same as a daily email, off by default
 - [x] BotDesk on your phone, without an app store: add it to the home screen, and it buzzes when a bot needs your yes, a long job is done or a bot is stuck ([ADR 0048](adr/0048-notifications-on-your-phone.md)). Not tried on a real phone yet

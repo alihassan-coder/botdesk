@@ -4,7 +4,15 @@ from fastapi import APIRouter, status
 
 from src.api.deps import AppSettings, Catalog, CurrentUser, Db, Limiter, OrgAccess, Runs
 from src.controllers import organization_controller
-from src.schemas.organization import MemberOut, MemberRoleUpdate, OrgCreate, OrgOut, OrgUpdate
+from src.schemas.organization import (
+    CheckerAnswer,
+    CheckersOut,
+    MemberOut,
+    MemberRoleUpdate,
+    OrgCreate,
+    OrgOut,
+    OrgUpdate,
+)
 
 router = APIRouter(prefix="/orgs", tags=["organizations"])
 
@@ -31,6 +39,19 @@ async def get_org(access: OrgAccess) -> OrgOut:
 async def update_org(body: OrgUpdate, access: OrgAccess, db: Db, settings: AppSettings) -> OrgOut:
     """Rename the organization or change its address and settings. Owners and admins only."""
     return await organization_controller.update(db, access, body, settings)
+
+
+@router.get("/{org_id}/checkers")
+async def list_checkers(access: OrgAccess, runs: Runs) -> CheckersOut:
+    """The other AI companies that could check bots' work with a connected key, and which may (ADR 0041).
+    A checker reads the request, the answer and what was done, so each needs a yes."""
+    return await organization_controller.checkers(access, runs)
+
+
+@router.post("/{org_id}/checkers")
+async def answer_checker(body: CheckerAnswer, access: OrgAccess, db: Db, runs: Runs) -> CheckersOut:
+    """Say yes or no to one company. Owners and admins only. Any answer stops the question on receipts."""
+    return await organization_controller.answer_checker(db, access, body, runs)
 
 
 @router.get("/{org_id}/members")

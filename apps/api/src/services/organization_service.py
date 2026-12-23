@@ -74,6 +74,7 @@ def org_out(org: Organization, role: str) -> OrgOut:
             "history_summaries": org.history_summaries,
             "history_retention_days": org.history_retention_days,
             "default_model_id": org.default_model_id,
+            "checkers_answered": org.checker_companies is not None,
         }
     )
 

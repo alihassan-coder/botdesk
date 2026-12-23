@@ -154,6 +154,12 @@ def reader_name(reader: str) -> str:
     return f"{_READER_NAMES[company]} through OpenRouter" if through else _READER_NAMES[company]
 
 
+def is_reader(reader: str) -> bool:
+    """Someone `reader_of` can name, so an answer about them means something."""
+    through, slash, company = reader.rpartition("/")
+    return company in COMPANIES if through == "openrouter" else not slash and company in _RUN_THEIR_OWN.values()
+
+
 def _reads_already(worker_model_id: str) -> str | None:
     """Who has read this work already, by doing it. None: we can't tell, so everyone needs a yes."""
     if local := parse_local_agent_model(worker_model_id):

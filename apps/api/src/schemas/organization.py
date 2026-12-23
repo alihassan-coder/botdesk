@@ -33,6 +33,29 @@ class OrgOut(ApiModel):
     # The model its bots use when they have none of their own. None = BotDesk picks one from what's
     # connected; `GET /models` says which it is today (`default`).
     default_model_id: str | None = None
+    # Whether an owner or admin has said which other companies' AIs may check bots' work (ADR 0041).
+    # Until then a receipt can ask. `GET /orgs/{id}/checkers` has the answers.
+    checkers_answered: bool = False
+
+
+class CheckerOut(ApiModel):
+    """An AI company whose model could check bots' work, reached with a key that's connected."""
+
+    reader: str  # "openai", or "openrouter/openai": who gets to read the work
+    name: str | None  # what people call it: "GPT". None: it was allowed, and its key is gone
+    model: str | None  # the model that would look: "GPT-6.2 Sol"
+    company: str  # the reader in words: "OpenAI", "OpenAI through OpenRouter"
+    allowed: bool
+
+
+class CheckersOut(ApiModel):
+    answered: bool
+    checkers: list[CheckerOut]
+
+
+class CheckerAnswer(ApiModel):
+    reader: str = Field(min_length=1, max_length=60)
+    allowed: bool
 
 
 class OrgCreate(ApiModel):

@@ -1,18 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import Link from "next/link";
 import { CheckCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { TimeAgo } from "@/components/time-ago";
-import { actions, APPROVALS_PAGE_SIZE, useApprovalHistory, useApprovals, useAuthStatus, useBot, useBots, useOrg, useThread } from "@/data/store";
-import type { Approval, ApprovalHistory } from "@/data/types";
-import { BotAvatar } from "@/features/bots/bot-avatar";
+import { actions, APPROVALS_PAGE_SIZE, useApprovalHistory, useApprovals, useAuthStatus, useBots, useOrg } from "@/data/store";
+import type { ApprovalHistory } from "@/data/types";
 import { PageHeader } from "@/features/shell/page-header";
-import { ApprovalCard } from "./approval-card";
+import { ApprovalEntry } from "./approval-entry";
 
 const ALL_BOTS = "all";
 
@@ -195,30 +192,5 @@ function AllCaughtUp() {
       <p className="font-medium">You&apos;re all caught up</p>
       <p className="text-sm text-muted-foreground">New requests from your bots will show up here.</p>
     </div>
-  );
-}
-
-/** One request: which bot asked, in which chat, when; then the card itself. */
-function ApprovalEntry({ approval }: { approval: Approval }) {
-  const bot = useBot(approval.botId);
-  const thread = useThread(approval.threadId);
-
-  return (
-    <article className="flex flex-col gap-2" aria-label={approval.title}>
-      <div className="flex items-center gap-2 text-sm">
-        {bot && <BotAvatar name={bot.name} color={bot.avatarColor} size="sm" />}
-        <span className="font-medium">{bot?.name ?? "A removed bot"}</span>
-        {thread && (
-          <>
-            <span className="text-muted-foreground">in</span>
-            <Link href={`/chat/${approval.threadId}`} className="-my-2 truncate py-2 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-              {thread.kind === "dm" ? "your chat" : thread.title}
-            </Link>
-          </>
-        )}
-        <TimeAgo iso={approval.requestedAt} className="ml-auto shrink-0 text-xs text-muted-foreground" />
-      </div>
-      <ApprovalCard approvalId={approval.id} />
-    </article>
   );
 }

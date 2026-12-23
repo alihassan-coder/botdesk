@@ -35,8 +35,9 @@ import { accountFor, rememberOAuthReturn } from "@/lib/connections";
 import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
+import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, parseLocalModel } from "@/lib/local-agents";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
 import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUsage, toUser, toWebhook } from "./api/map";
@@ -50,6 +51,7 @@ import * as mockTrust from "./mock/trust";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
   DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  PushKinds, PushSettings,
   FoundSkill, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, Webhook, WebhookList,
 } from "./types";
 
@@ -146,6 +148,8 @@ interface State {
   away: AwayLoad;
   /** The same report as a daily email. Null until loaded. */
   dailyEmail: DailyEmail | null;
+  /** Notifications on your phones and browsers (ADR 0048). Null until loaded. */
+  push: PushSettings | null;
   /** Each bot's record: what it does by itself and what it asks for (ADR 0041), by bot id, once asked for. */
   botTrust: Record<string, BotTrustLoad>;
   connectors: typeof mock.connectors;
@@ -242,6 +246,7 @@ function seed(): State {
     away: { status: "ready", report: mock.awayReport },
     // MOCK: nothing sends email without a server.
     dailyEmail: { available: false, minute: null, confirmed: false },
+    push: mock.push,
     botTrust: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
@@ -307,6 +312,7 @@ function apiSeed(): State {
     approvalHistory: {},
     away: { status: "loading" },
     dailyEmail: null,
+    push: null,
     botTrust: {},
     routines: [],
     routinesLoading: true,
@@ -499,7 +505,7 @@ function startApiSession(me: ApiMe) {
   const org = linked ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   if (linked && linked.id !== rememberedOrgId()) void messageCache.clear(); // another one's chats, as in `switchToOrg`
   const user = toUser(me.user, org?.role ?? "member");
-  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] } }));
+  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] }, push: null }));
   if (org) enterOrg(org);
   keepTimeZone(me);
 }
@@ -782,6 +788,7 @@ const authActions = {
     if (state.guest) leaveGuestMode();
     if (isDemoMode()) return mockAuth.signIn(email, password);
     try {
+      signedInHere = true;
       startApiSession(await authApi.signIn(email.trim(), password));
       return { ok: true };
     } catch (error) {
@@ -794,6 +801,7 @@ const authActions = {
     if (state.guest) leaveGuestMode();
     if (isDemoMode()) return mockAuth.signUp(input); // MOCK: no invites, so the token is ignored.
     try {
+      signedInHere = true;
       startApiSession(await authApi.signUp({ ...input, name: input.name.trim(), email: input.email.trim() }));
       return { ok: true };
     } catch (error) {
@@ -814,6 +822,7 @@ const authActions = {
     signingOut = true; // no chat is saved to this device from now on (see cacheMessages)
     void messageCache.clear();
     forgetLoad();
+    void forgetPushHere(); // the server forgets this device with its session
     try {
       // In the desktop app, this computer stops working for you before the session ends (ADR 0033).
       await unlinkThisComputerOnSignOut();
@@ -1801,6 +1810,24 @@ const approvalActions = {
     }
   },
 
+  /** One approval by itself: what a notification opens. `status`: as it is now, decided or not. */
+  async loadApproval(approvalId: string): Promise<{ ok: true; status: ApprovalStatus } | { ok: false; error: string; notFound: boolean }> {
+    if (isDemoMode()) {
+      const found = state.approvals.find((a) => a.id === approvalId);
+      return found ? { ok: true, status: found.status } : { ok: false, error: "There's no such request.", notFound: true };
+    }
+    const orgId = state.org.id;
+    try {
+      const approval = toApproval(await approvalApi.get(orgId, approvalId));
+      putApprovals(orgId, [approval]);
+      return { ok: true, status: approval.status };
+    } catch (error) {
+      // 422: the address has something that isn't an approval's id.
+      const notFound = error instanceof ApiError && (error.status === 404 || error.status === 422);
+      return { ...failure(error), notFound };
+    }
+  },
+
   /**
    * For the Approvals page: every approval waiting in your chats, and the newest page of all of
    * them (the Decided tab pages back from there with `loadMoreApprovals`). API only.
@@ -1976,6 +2003,143 @@ const awayActions = {
 
   /** The link that shows your address is yours, signed in or not: your daily email may go there. */
   confirmDailyEmail: (token: string): Promise<ActionResult> => openEmailLink(() => awayApi.confirmEmail(token)),
+};
+
+/* ---------- Notifications on your phone ----------
+ * The server keeps which devices have them on; `lib/push.ts` does the browser's side. A device is
+ * tied to its sign-in, so signing out here switches it off. This browser remembers that it was on, to
+ * put it right quietly after a new sign-in or when the browser's push address changed.
+ */
+const PUSH_KEY = "botdesk.push";
+/** Signed in on this page, not only found signed in: only then may a device that's no longer listed come back. */
+let signedInHere = false;
+
+interface PushHere {
+  userId: string;
+  endpoint: string;
+  publicKey: string;
+}
+
+function rememberPushHere(here: PushHere | null) {
+  try {
+    if (here) localStorage.setItem(PUSH_KEY, JSON.stringify(here));
+    else localStorage.removeItem(PUSH_KEY);
+  } catch {}
+}
+
+function pushHere(): PushHere | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PUSH_KEY) ?? "null") as PushHere | null;
+    return saved && saved.userId === state.currentUserId ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+async function forgetPushHere() {
+  rememberPushHere(null);
+  await unsubscribeHere().catch(() => {});
+}
+
+async function subscribeThisDevice(publicKey: string): Promise<PushSettings> {
+  const address = await subscribeHere(publicKey);
+  const push = await pushApi.switchOn(address, deviceName());
+  rememberPushHere({ userId: state.currentUserId, endpoint: address.endpoint, publicKey: push.publicKey });
+  return push;
+}
+
+const DEMO_PUSH = "The demo doesn't send notifications. Sign up to get yours.";
+const NO_ADDRESS = "Your browser couldn't set up notifications. Check your connection and try again. In a private window they don't work.";
+
+const pushActions = {
+  async loadPush(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: true };
+    try {
+      const push = await pushApi.read();
+      set((st) => ({ ...st, push }));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** On for this device. Call it straight from a click: the browser asks its own question first. */
+  async switchOnPush(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: DEMO_PUSH };
+    try {
+      if (!(await askToNotify())) return { ok: false, error: "Your browser didn't allow notifications, so they stay off." };
+      const { publicKey } = await pushApi.read();
+      const push = await subscribeThisDevice(publicKey);
+      set((st) => ({ ...st, push }));
+      return { ok: true };
+    } catch (error) {
+      return error instanceof ApiError ? failure(error) : { ok: false, error: NO_ADDRESS };
+    }
+  },
+
+  /** Off for one of your devices, this one or another. */
+  async switchOffPush(deviceId: string): Promise<ActionResult> {
+    if (isDemoMode()) {
+      set((st) => (st.push ? { ...st, push: { ...st.push, devices: st.push.devices.filter((d) => d.id !== deviceId) } } : st));
+      return { ok: true };
+    }
+    if (state.push?.devices.some((d) => d.id === deviceId && d.thisDevice)) await forgetPushHere();
+    try {
+      await pushApi.switchOff(deviceId);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) return failure(error); // 404: gone already
+    }
+    return pushActions.loadPush();
+  },
+
+  async savePushKinds(kinds: Partial<PushKinds>): Promise<ActionResult> {
+    try {
+      const saved = isDemoMode() ? null : await pushApi.setKinds(kinds);
+      set((st) => ({ ...st, push: saved ?? (st.push && { ...st.push, kinds: { ...st.push.kinds, ...kinds } }) }));
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Send a hello to this device. When its push service says it's gone, it isn't on any more. */
+  async tryPush(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: DEMO_PUSH };
+    try {
+      await pushApi.test();
+      return { ok: true };
+    } catch (error) {
+      void pushActions.loadPush();
+      return failure(error);
+    }
+  },
+
+  /**
+   * When BotDesk opens: read your notifications, and if they were on here, put right what changed since
+   * (a new sign-in, another push address, a new server key). Switched off from another device: off here too.
+   */
+  async keepPush(): Promise<void> {
+    if (isDemoMode() || !(await pushActions.loadPush()).ok) return;
+    const [here, push, isNewSignIn] = [pushHere(), state.push, signedInHere];
+    signedInHere = false;
+    if (!here || !push || !mayNotify()) return;
+    const listed = push.devices.some((device) => device.thisDevice);
+    const sameKey = here.publicKey === push.publicKey;
+    if (!listed && sameKey && !isNewSignIn) return forgetPushHere();
+    try {
+      if (listed && sameKey && (await addressHere()) === here.endpoint) return;
+      const saved = await subscribeThisDevice(push.publicKey);
+      set((st) => ({ ...st, push: saved }));
+    } catch {
+      // The next time BotDesk opens tries again.
+    }
+  },
+
+  /** You're using BotDesk now, so your phone needn't tell you; or you just looked away. */
+  async saveLooking(looking: boolean): Promise<void> {
+    if (isDemoMode() || state.authStatus !== "signed-in") return;
+    await pushApi.looking(looking).catch(() => {});
+  },
 };
 
 async function openEmailLink(open: () => Promise<void>): Promise<ActionResult> {
@@ -3797,6 +3961,7 @@ export const actions = {
   ...chatActions,
   ...approvalActions,
   ...awayActions,
+  ...pushActions,
   ...modelActions,
   ...usageActions,
   ...fileActions,
@@ -4925,6 +5090,8 @@ export const useWaitedOnBots = (run: ActiveRun) => {
 /** "While you were away" on Home (`actions.loadAway`). */
 export const useAway = () => useStore(useCallback((s: State) => s.away, []));
 /** Your daily email; null until the report or `actions.loadDailyEmail` brought it. */
+/** Your notifications; null until `loadPush` has read them. */
+export const usePush = () => useStore(useCallback((s: State) => s.push, []));
 export const useDailyEmail = () => useStore(useCallback((s: State) => s.dailyEmail, []));
 
 export const usePendingApprovalCount = () => useStore(useCallback((s: State) => selectPendingApprovals(s).length, []));

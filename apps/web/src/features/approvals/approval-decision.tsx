@@ -12,22 +12,26 @@ export const DECISION_ICON: Record<Decided, React.ReactNode> = {
   expired: <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />,
 };
 
-const LINE: Record<Decided, { text: (who: string) => string; already: (who: string) => string }> = {
+const LINE: Record<Decided, { text: (who: string) => string; already: (who: string) => string; settled: (who: string) => string }> = {
   approved: {
     text: (who) => `Approved by ${who}`,
     already: (who) => `${who} already approved this, so your changes weren't used.`,
+    settled: (who) => `${who} already approved this, and the bot carried on.`,
   },
   edited: {
     text: (who) => `Edited and approved by ${who}`,
     already: (who) => `${who} already edited and approved this, so your changes weren't used.`,
+    settled: (who) => `${who} already changed some details and approved this, and the bot carried on.`,
   },
   denied: {
     text: (who) => `Denied by ${who}`,
     already: (who) => `${who} already denied this, so your changes weren't used.`,
+    settled: (who) => `${who} already denied this, so the bot didn't do it.`,
   },
   expired: {
     text: () => "Expired, so the bot didn't do it",
     already: () => "This expired before your changes were sent.",
+    settled: () => "Nobody answered in time, so the bot didn't do it. Ask it again in the chat if you still want it.",
   },
 };
 
@@ -49,6 +53,12 @@ export function useAlreadyDecidedText(approval: Approval): string {
   const { who, isMe } = useDecider(approval);
   if (approval.status === "pending" || isMe) return "";
   return capitalize(LINE[approval.status].already(who));
+}
+
+/** For a page opened after it was settled (a notification tapped late): who did what, whoever it was. */
+export function useSettledText(approval: Approval): string {
+  const { who } = useDecider(approval);
+  return approval.status === "pending" ? "" : capitalize(LINE[approval.status].settled(who));
 }
 
 /**

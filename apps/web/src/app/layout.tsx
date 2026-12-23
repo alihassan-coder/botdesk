@@ -9,10 +9,15 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 export const metadata: Metadata = {
   title: { default: "botdesk", template: "%s · botdesk" },
   applicationName: "botdesk",
+  appleWebApp: { title: "BotDesk", statusBarStyle: "default" }, // on an iPhone's home screen (ADR 0048)
   description: "Your mind, multiplied. Open-source AI agents that learn your style, work in your apps 24/7, and ask before anything risky.",
 };
 
 export const viewport: Viewport = {
+  // The page reaches under a phone's notch and home bar; `py-safe` and the body's sides keep things clear of them.
+  viewportFit: "cover",
+  // Android: the keyboard makes the page shorter, so what's at its bottom stays above the keys (iOS scrolls instead).
+  interactiveWidget: "resizes-content",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
     { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },

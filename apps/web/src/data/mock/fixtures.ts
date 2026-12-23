@@ -21,6 +21,7 @@ import type {
   ModelProvider,
   Org,
   Promotion,
+  PushSettings,
   Routine,
   SkillDetail,
   Template,
@@ -573,6 +574,13 @@ export const desktops: Desktop[] = [
     ],
   },
 ];
+
+/** Notifications: on, on Ali's phone. The demo sends none. */
+export const push: PushSettings = {
+  publicKey: "",
+  kinds: { approvals: true, finished: true, stuck: true },
+  devices: [{ id: "pd_iphone", name: "iPhone", addedAt: ago(60 * 24 * 9), thisDevice: false }],
+};
 
 /** What the bots did overnight, for the "While you were away" report on Home. */
 export const awayReport: AwayReport = {

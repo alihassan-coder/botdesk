@@ -33,6 +33,8 @@ interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** Sent as JSON; a FormData (file uploads) goes as multipart, with the boundary the browser sets. */
   body?: unknown;
+  /** Still sent when the page closes meanwhile. */
+  keepalive?: boolean;
 }
 
 function requestBody(body: unknown): RequestInit {
@@ -41,10 +43,10 @@ function requestBody(body: unknown): RequestInit {
   return { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
-export async function apiFetch<T>(path: string, { method = "GET", body }: RequestOptions = {}): Promise<T> {
+export async function apiFetch<T>(path: string, { method = "GET", body, keepalive }: RequestOptions = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl()}${path}`, { method, credentials: "include", ...requestBody(body) });
+    response = await fetch(`${apiBaseUrl()}${path}`, { method, credentials: "include", ...(keepalive ? { keepalive } : {}), ...requestBody(body) });
   } catch {
     throw new ApiError(0, UNREACHABLE);
   }

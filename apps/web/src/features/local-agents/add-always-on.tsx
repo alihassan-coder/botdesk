@@ -60,7 +60,7 @@ function Command({ link, onNewCode }: { link: Extract<NewLinkCode, { ok: true }>
   return (
     <>
       <CodeBlock size="sm">
-        <CodeBlockContent wrap translate="no" aria-label="Command to run on the other computer">{link.command}</CodeBlockContent>
+        <CodeBlockContent wrap translate="no" role="group" aria-label="Command to run on the other computer">{link.command}</CodeBlockContent>
       </CodeBlock>
       {link.sample ? (
         <p className="text-pretty text-muted-foreground">

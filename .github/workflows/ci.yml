@@ -358,6 +358,7 @@ jobs:
           "$OWN_TOOLS/claude-code/node_modules/.bin/claude" --version
           "$OWN_TOOLS/codex/node_modules/.bin/codex" --version
           "$OWN_TOOLS/opencode/node_modules/.bin/opencode" --version
+          pnpm --filter @botdesk/desktop run pack:command # for the computer that's always on
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # lets Electron's sandbox start
         env:
           OWN_TOOLS: ${{ runner.temp }}/own-tools

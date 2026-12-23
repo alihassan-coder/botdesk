@@ -15,9 +15,11 @@ import { API_URL, STAND_IN_AI_URL, WEB_URL } from "./journeys/addresses";
  * The desktop app's journeys also need that app built (`pnpm --filter @botdesk/desktop build`) and the real
  * tools, each in a folder of its own (`npm install --prefix <folder>/codex @openai/codex`, and so on for
  * Claude Code and OpenCode; the folders' names are in journeys/steps/own-tools.ts), in JOURNEYS_OWN_TOOLS.
- * Without it, they aren't walked.
+ * Without it, they aren't walked. The always-on computer's journeys (Linux and macOS) need those tools too, and
+ * the `botdesk` command packed (`pnpm --filter @botdesk/desktop pack:command`).
  */
 const DESKTOP_APP = /desktop-app\.spec\.ts/;
+const ALWAYS_ON = /always-on\.spec\.ts/;
 const port = (url: string) => new URL(url).port;
 const RESULTS = "test-results-journeys";
 const LOGS = `${RESULTS}/logs`;
@@ -69,9 +71,14 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [
-    { name: "computer", testIgnore: DESKTOP_APP, use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
+    { name: "computer", testIgnore: [DESKTOP_APP, ALWAYS_ON], use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
     { name: "phone", testMatch: /first-answer\.spec\.ts/, use: { ...devices["Pixel 7"], channel: "chrome" } },
-    ...(process.env.JOURNEYS_OWN_TOOLS ? [{ name: "desktop app", testMatch: DESKTOP_APP }] : []),
+    ...(process.env.JOURNEYS_OWN_TOOLS
+      ? [
+          { name: "desktop app", testMatch: DESKTOP_APP },
+          { name: "always-on computer", testMatch: ALWAYS_ON, use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1440, height: 900 } } },
+        ]
+      : []),
   ],
   // Started in this order, each once the one before it answers.
   webServer: [

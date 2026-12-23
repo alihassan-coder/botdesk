@@ -159,6 +159,18 @@ async def test_a_file_the_bot_made_goes_but_is_kept_for_a_while(desk: Desk) -> N
     assert await desk.kept() == await desk.bytes_kept() == 1
 
 
+async def test_a_person_who_deletes_what_the_bot_wrote_still_gets_their_own_back(desk: Desk) -> None:
+    theirs = await desk.upload("plan.md", b"Ali's plan")
+    result = await desk.save("plan.md", "Nonsense")
+    gone = await desk.work.client.delete(f"{desk.work.org}/files/{theirs['id']}")
+    assert (gone.status_code, await desk.text("plan.md")) == (204, None)
+    assert await desk.kept() == await desk.bytes_kept() == 1  # for its thirty days, as before
+    assert await desk.undo("save", result, path="plan.md") == UndoResult(True, "The file is back the way it was.")
+    listed = (await desk.work.client.get(f"{desk.work.org}/files", params={"botId": desk.work.bot["id"]})).json()
+    assert [file["id"] for file in listed] == [theirs["id"]]
+    assert await desk.text("plan.md") == "Ali's plan"
+
+
 # What stays
 
 
@@ -174,12 +186,9 @@ async def test_what_a_person_saved_since_is_never_overwritten(desk: Desk) -> Non
         assert await desk.text(path) == "Sara's words"
 
 
-async def test_a_file_someone_deleted_or_made_again_stays_that_way(diskless: Desk) -> None:
+async def test_a_new_file_with_that_name_stays(diskless: Desk) -> None:
     await diskless.upload("plan.md", b"Ali's plan")
-    saved = await diskless.save("plan.md", "The bot's plan")
     deleted = await diskless.work.call("files.delete", path="plan.md")
-    assert (await diskless.undo("save", saved, path="plan.md")).detail.startswith("This file was deleted since")
-    assert await diskless.text("plan.md") is None
     await diskless.upload("plan.md", b"Sara's plan")
     assert (await diskless.undo("delete", deleted, path="plan.md")).detail.startswith("There's a new file")
     assert await diskless.text("plan.md") == "Sara's plan"
@@ -230,7 +239,15 @@ async def test_thirty_versions_of_a_file_and_not_more(desk: Desk) -> None:
     assert await desk.kept() == await desk.bytes_kept() == 30
     async with desk.work.app.state.sessionmaker() as db:
         kept = list(await db.scalars(select(FileVersion).order_by(FileVersion.created_at)))
-    assert [version.spare for version in kept] == [False] * 30
+    assert [version.spare for version in kept] == [True] * 29 + [False]
+
+
+async def test_saving_and_deleting_over_and_over_keeps_no_more(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_history, "KEPT_PER_FILE", 3)
+    for day in range(5):
+        await desk.save("log.md", f"day {day}")
+        await desk.work.call("files.delete", path="log.md")
+    assert await desk.kept() == await desk.bytes_kept() == 3
 
 
 async def test_after_thirty_days_they_go(desk: Desk) -> None:
@@ -280,6 +297,19 @@ async def test_when_space_is_short_an_undos_own_copy_goes_first(where: str) -> N
             assert await desk.text("big.md") == before
 
 
+@pytest.mark.parametrize("where", ["local", "database"])
+async def test_an_undo_makes_no_room_with_what_the_next_one_needs(where: str) -> None:
+    """1 MB for everything, and what the first undo puts back is bigger than what it replaces."""
+    limits: dict[str, Any] = {"local_files_quota_mb": 1, "database_files_quota_mb": 1, "local_files": where == "local"}
+    async with a_bot_at_work("Scout", TEST_SETTINGS.model_copy(update=limits)) as work:
+        desk = Desk(work)
+        await desk.upload("big.md", b"A" * 400 * KB)
+        results = [await desk.save("big.md", "b" * 450 * KB), await desk.save("big.md", "c" * KB)]
+        for result in reversed(results):
+            assert (await desk.undo("save", result, path="big.md")).undone is True
+        assert await desk.text("big.md") == "A" * 400 * KB
+
+
 async def test_a_full_server_takes_the_oldest_of_anyones(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = DISKLESS.model_copy(update={"database_files_total_mb": 1})
     async with a_bot_at_work("Scout", settings) as work:
@@ -319,17 +349,6 @@ async def test_a_save_that_fails_leaves_no_copy_behind(desk: Desk) -> None:
 
 
 # Nothing is left behind
-
-
-async def test_when_a_person_deletes_the_file_its_old_versions_go(desk: Desk) -> None:
-    await desk.save("plan.md", "one")
-    await desk.save("plan.md", "two")
-    await desk.save("other.md", "one")
-    await desk.save("other.md", "two")
-    listed = (await desk.work.client.get(f"{desk.work.org}/files", params={"botId": desk.work.bot["id"]})).json()
-    (file,) = [f for f in listed if f["path"] == "plan.md"]
-    assert (await desk.work.client.delete(f"{desk.work.org}/files/{file['id']}")).status_code == 204
-    assert await desk.kept() == await desk.bytes_kept() == 1  # the other file's
 
 
 async def test_when_the_bot_is_removed_its_old_versions_go(desk: Desk) -> None:

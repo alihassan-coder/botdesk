@@ -152,7 +152,7 @@ class FileTools:
                     instead_of=instead_of,
                 )
             )
-            await db.commit()
+            await file_history.commit(db)
             return saved
 
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult:
@@ -164,7 +164,7 @@ class FileTools:
             file = await self._find(db, ctx.org_id, bot, path, shared)
             storage = None if file.storage == DATABASE else await self._storage(db, ctx.org_id)
             before = await _call(file_undo.delete(db, storage, file, self._settings, aside))
-            await db.commit()
+            await file_history.commit(db)
         return {"deleted": file.path, **({"before": before, **noted} if before is not None else {})}
 
     async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
@@ -187,7 +187,7 @@ class FileTools:
                 undone, detail = await _call(work)
             except StorageError as error:
                 raise ToolFailed(str(error)) from None
-            await db.commit()
+            await file_history.commit(db)
         return UndoResult(undone, detail)
 
     @asynccontextmanager
@@ -206,11 +206,11 @@ class FileTools:
     async def _settle(self, aside: Aside) -> None:
         try:
             async with asyncio.timeout(SETTLE_SECONDS), self._sessionmaker() as db:
-                await file_history.settle(db, aside)
-                await db.commit()
+                await file_history.settle(db, aside, self._settings)
+                await file_history.commit(db)
         except Exception:
             key = aside.copy["storage_key"] if aside.copy else None
-            logger.exception("The copy %s is still in the storage, and not in the list", key)
+            logger.exception("The copy %s may still be in the storage without being needed", key)
 
     async def drop_old_versions(self, now: datetime) -> int:
         """Once a day: what bots replaced over 30 days ago goes, each organization's on its own. How many."""
@@ -230,7 +230,7 @@ class FileTools:
             async with self._sessionmaker() as db:
                 storage = await self._storage(db, org_id)
                 some = await file_history.drop_old(db, storage, org_id, now, self._settings)
-                await db.commit()
+                await file_history.commit(db)
             dropped += some
             if not some:
                 return dropped

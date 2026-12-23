@@ -32,6 +32,10 @@ from src.services.undo_marks import CANT_GO_ON
 UNANSWERED_LIMIT = 20
 ALREADY_ANSWERED = "This one was answered, so there's nothing to try again."
 MESSAGE_GONE = "The message this answered is gone. Send it again."
+MAYBE_UNDONE = (
+    "BotDesk couldn't finish undoing something this bot did, and it may be undone all the same, so the bot can't "
+    "just go on. Tell it what to do now."
+)
 SAY_WHATS_LEFT = "Say in the chat what's left to do."
 # A call that was done, and one nobody can tell: it was sent, and no answer was recorded.
 DONE, MAYBE_DONE = ("succeeded",), ("started", "unknown")
@@ -89,14 +93,14 @@ async def try_again(
         raise Conflict(ALREADY_ANSWERED)
     if await db.scalar(select(exists().where(Task.child_run_id == run.id))):
         raise Conflict(run_service.TASK_ENDED)
-    moved_on, undone = await _chat_moved_on(db, run), await _something_undone(db, run)
+    moved_on, undone = await _chat_moved_on(db, run), await _undone_since(db, run)
     goes_on = saved_step and not moved_on and not undone and await _has_steps_to_keep(db, run)
     if not goes_on:  # sending the message again would repeat what it did just the same
         await refuse_to_repeat(db, run, registry)
     if moved_on:
         raise Conflict(run_service.CHAT_MOVED_ON, code="send_instead")
     if undone:
-        raise Conflict(CANT_GO_ON, code="send_instead")
+        raise Conflict(undone, code="send_instead")
     if goes_on:
         return Again(run, start=await run_service.queue_again(db, run, settings=settings))
     if run.trigger_message_id is None:
@@ -116,8 +120,8 @@ async def carry_on(
     ended = run.status
     try:
         start = await run_service.continue_run(db, run, user_id=user_id, settings=settings)
-        if start and await _something_undone(db, run):  # asked while it holds the run, as an undo does
-            raise Conflict(CANT_GO_ON, code="send_instead")
+        if start and (undone := await _undone_since(db, run)):  # asked while it holds the run, as an undo does
+            raise Conflict(undone, code="send_instead")
     except Conflict as refused:
         if refused.code == "send_instead" and ended != "succeeded":
             await refuse_to_repeat(db, run, registry)
@@ -162,13 +166,14 @@ async def refuse_to_repeat(db: AsyncSession, run: Run, registry: ToolRegistry) -
         raise Conflict(" ".join([*said, SAY_WHATS_LEFT]))
 
 
-async def _something_undone(db: AsyncSession, run: Run) -> bool:
-    """Whether a person undid something this run (or a teammate it asked) did, or is doing so now."""
+async def _undone_since(db: AsyncSession, run: Run) -> str | None:
+    """Why this run can't go on, when a person undid something it (or a teammate it asked) did, or is doing so now.
+    An undo that failed counts too: the app may have done it, and only its answer got lost."""
     tree = _with_descendants([run.id])
-    undone = exists().where(
-        ToolExecution.run_id.in_(select(tree.c.id)), ToolExecution.undo_state.in_(("started", "undone"))
-    )
-    return bool(await db.scalar(select(undone)))
+    asked = ToolExecution.undo_state.in_(("started", "undone", "failed"))
+    states = select(ToolExecution.undo_state).where(ToolExecution.run_id.in_(select(tree.c.id)), asked).distinct()
+    found = set(await db.scalars(states))
+    return MAYBE_UNDONE if found == {"failed"} else CANT_GO_ON if found else None
 
 
 def _reaches_outside(used: ToolCount, registry: ToolRegistry) -> bool:

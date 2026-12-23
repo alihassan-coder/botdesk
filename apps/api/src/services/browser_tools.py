@@ -17,7 +17,7 @@ from src.browser.page import Element
 from src.core.config import Settings
 from src.core.errors import AppError
 from src.models import Bot
-from src.services import browser_service, file_service, storage_service
+from src.services import browser_service, file_history, file_service, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.picture_service import PICTURE
 from src.services.tool_failures import not_done
@@ -140,7 +140,7 @@ class BrowserTools:
                 )
             except AppError as error:
                 raise not_done(error) from None
-            await db.commit()
+            await file_history.commit(db)
             shown = {PICTURE: str(file.id)} if show else {}
             entry = {"path": file.path, "type": file.content_type, "size": file.size_bytes}
             return {"saved": file.storage_key, **entry, **shown}

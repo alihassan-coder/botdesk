@@ -444,7 +444,7 @@ def test_the_output_cap_is_what_the_rest_of_the_budget_pays_for() -> None:
     # $0.03 left; 4,000 prompt characters ≈ 1,000 input tokens = $0.002, so $0.028 buys 2,800 tokens.
     assert output_cap(0.03, price, 4_000) == 2_800
     assert output_cap(0.0001, price, 4_000) == MIN_OUTPUT_CAP  # never less than a short answer
-    assert output_cap(500.0, price, 4_000) is None  # plenty left: the model's own limit applies
+    assert output_cap(500.0, price, 4_000) == 49_999_800  # plenty left: see `cap_output`
     assert output_cap(None, price, 4_000) is None  # no budget
     assert output_cap(0.03, None, 4_000) is None  # unknown price
 
@@ -464,6 +464,16 @@ def test_the_cap_is_passed_as_max_tokens_unless_the_model_is_held_lower_already(
     held = HeldModel()
     assert cap_output(held, held, 2_000) is held  # 1,024 is lower already
     assert cast(RunnableBinding[Any, Any], cap_output(held, held, 500)).kwargs == {"max_tokens": 500}
+
+
+def test_the_budget_holds_a_model_that_may_write_much_more() -> None:
+    """Claude may write 128,000 tokens at once: $3.20 with Opus. With $1 left it writes at most $1's worth."""
+    claude = HeldModel(max_tokens=128_000)
+    assert cast(RunnableBinding[Any, Any], cap_output(claude, claude, 40_000)).kwargs == {"max_tokens": 40_000}
+    assert cap_output(claude, claude, 200_000) is claude
+
+    silent = StandInModel()  # it doesn't say how much it may write, and refuses a number that's too big
+    assert cap_output(silent, silent, 40_000) is silent
 
 
 # What a call records, finished or not

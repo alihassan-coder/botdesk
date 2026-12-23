@@ -60,8 +60,8 @@ from src.services import (
     approval_service,
     local_turn_record,
     local_turn_waits,
-    organization_service,
     run_service,
+    thread_service,
     tool_execution_service,
     usage_service,
 )
@@ -75,6 +75,7 @@ from src.services.local_turn_core import (
     expire_questions,
     lock_run,
     notify_desktop,
+    requester_is_there,
     turn_view,
 )
 from src.services.local_turn_record import MAX_STEPS
@@ -86,7 +87,7 @@ REPLY_CHARS = 200_000
 LEAST_SECONDS = 60  # what a turn that goes on gets at least, however long it had worked
 NOT_FOUND = "This turn isn't for this computer."
 NOT_WORKING = "This turn isn't being worked on any more."
-NOT_A_MEMBER = "You aren't in this bot's organization any more, so it can't use its tools for you."
+NOT_THERE = "You aren't in this chat any more, so its bot can't work for you here."
 STEP_TRACE = "A local agent's own step: anything risky it asked about first."
 
 # A permission question's kind → (risk class, egress) for the policy.
@@ -165,6 +166,8 @@ async def hand_over(
             f"@{bot.handle} works through {local.agent_name} on the computer of whoever asks, and {who} no BotDesk "
             f"desktop app with {local.agent_name} ready. Set a backup model in the bot's settings to cover this."
         )
+    if not await thread_service.can_follow(db, run.thread_id, requester.id):  # they left while it was queued
+        return NoDesktop(f"{requester.name} isn't in this chat any more, so @{bot.handle} can't use their computer.")
     session_id, after, has_read = await _session_to_continue(db, run, desktop.id, local.agent, history)
     several = await run_service.reads_several(db, run.id)
     turn = LocalTurn(
@@ -398,27 +401,19 @@ def _share_what_was_read(turn: LocalTurn, run: Run) -> None:
 async def working_turn(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> tuple[LocalTurn, Run]:
     """This desktop's turn while it may use BotDesk's tools, and its run, both locked until the caller
     commits: nothing ends the turn meanwhile. Not once it ended or its run was stopped, nor for someone
-    who left the organization: their computer keeps its token, not the bot's accounts."""
+    who left the chat or the organization: their computer keeps its token, not the bot's accounts."""
     turn, run = await _desktops_turn(db, desktop_id, turn_id)
     await _take_up_again(db, turn)
     if turn.state != "working" or _is_stopped(run):
         raise Conflict(NOT_WORKING)
-    if not await requester_is_a_member(db, turn):
-        raise Conflict(NOT_A_MEMBER)
+    if not await requester_is_there(db, turn):
+        raise Conflict(NOT_THERE)
     return turn, run
 
 
 def _is_stopped(run: Run) -> bool:
     """Nobody waits for the run's turn any more, or won't in a moment."""
     return run.stop_requested or run.status not in ("running", "waiting_desktop")
-
-
-async def requester_is_a_member(db: AsyncSession, turn: LocalTurn) -> bool:
-    """Whether whoever the turn is for is still in its organization: else nothing is done in their name."""
-    if turn.requester_id is None:
-        return False
-    found = await organization_service.get_membership(db, org_id=turn.org_id, user_id=turn.requester_id)
-    return found is not None
 
 
 async def _take_up_again(db: AsyncSession, turn: LocalTurn) -> None:
@@ -590,6 +585,8 @@ async def ask_permission(
     await _take_up_again(db, turn)
     if turn.state != "working":
         raise Conflict(NOT_WORKING)
+    if not await requester_is_there(db, turn):  # only they may answer, and they can't see it any more
+        raise Conflict(NOT_THERE)
     tool_call_id = _call_id(QUESTION, ask.request_id)
     recorded = await local_turn_record.told_before(db, turn, tool_call_id)
     recorded = recorded or await tool_execution_service.find(db, run.id, tool_call_id)
@@ -725,7 +722,8 @@ async def finish(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, bo
         )
     agent = LOCAL_AGENTS.get(turn.agent, turn.agent)
     error = (body.error or f"{agent} stopped without saying why.") if body.status == "failed" else None
-    if body.status == "failed" and body.limit is not None and not _is_stopped(run):
+    # An app that can't go on with a turn it had would get this one never again, or start it from the beginning.
+    if body.status == "failed" and body.limit is not None and turn.can_resume and not _is_stopped(run):
         turn.agent_session_id = body.session_id or turn.agent_session_id
         now = await run_service.bot_now(db, run.id)
         if now is not None and not now.backup_model_id:

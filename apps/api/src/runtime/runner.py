@@ -73,6 +73,7 @@ from src.runtime.tool_pipeline import NeedsAttention
 from src.services import (
     approval_service,
     history_service,
+    local_turn_core,
     local_turn_service,
     local_turn_waits,
     push_notices,
@@ -284,11 +285,29 @@ class RunManager:
         ended_ids = {ended.id for ended, _, _ in read}
         await self.start(db, [run for run in queued if run.id not in ended_ids])
 
-    async def stop(self, run_id: uuid.UUID) -> None:
+    async def requester_left(
+        self, *, org_id: uuid.UUID, user_id: uuid.UUID, thread_id: uuid.UUID | None = None
+    ) -> None:
+        """Someone isn't in this chat any more (None: in the organization), and that's saved: what works there on
+        their computer, on their plan, stops, and what waits for an approval only they could have given. The rest
+        goes on: it's the chat's, and the people in it can stop it."""
+        async with self.sessionmaker() as db:
+            theirs = {"org_id": org_id, "user_id": user_id, "thread_id": thread_id}
+            going = await local_turn_core.open_turns_of(db, **theirs)
+            going += await approval_service.runs_nobody_can_decide(db, **theirs)
+        for run_id in dict.fromkeys(going):
+            await self.stop_as_left(run_id)
+
+    async def stop_as_left(self, run_id: uuid.UUID) -> None:
+        """Whoever asked for this run isn't in its chat any more: it stops, and the chat says why."""
+        await self.stop(run_id, why=local_turn_core.REQUESTER_LEFT)
+
+    async def stop(self, run_id: uuid.UUID, *, why: str | None = None) -> None:
         """Stop button (and the cascade, and the task timeout). A queued or paused run is cancelled
         on the spot: its pending approvals expire, and its open tasks are cancelled (their children
         stop too). A running one gets the Stop flag and is aborted now. If it was a task's child,
-        its task fails as stopped and the parent may resume. Stopping an ended run does nothing."""
+        its task fails as stopped and the parent may resume. Stopping an ended run does nothing.
+        `why`: nobody pressed Stop, so a run that ends here fails with this reason, for the chat to show."""
         aftermath = task_service.Aftermath()
         async with self.sessionmaker() as db:
             run = await db.get(Run, run_id)
@@ -296,9 +315,9 @@ class RunManager:
                 return
             ticket = RunTicket.of(run)
             waited_for_desktop = run.status == "waiting_desktop"
-            stop = await run_service.request_stop(db, run)
-            cancelled_here = stop == "cancelled"
-            if cancelled_here:  # it wasn't running
+            stop = await run_service.request_stop(db, run, why=why)
+            ended_here = stop == "ended"
+            if ended_here:  # it wasn't running
                 for approval_id in await approval_service.expire_for_run(db, run.id):
                     view = await approval_service.view_by_id(db, approval_id)
                     run_event_service.add_event(
@@ -309,15 +328,16 @@ class RunManager:
                         kind="approval_decided",
                         data={"approval": approval_service.approval_json(view, self.registry)},
                     )
+                status = "failed" if why else "cancelled"
                 run_event_service.add_event(
                     db,
                     org_id=run.org_id,
                     thread_id=run.thread_id,
                     run_id=run.id,
-                    kind="run_finished",
-                    data={"status": "cancelled"},
+                    kind="run_failed" if why else "run_finished",
+                    data={"status": status, "error": why} if why else {"status": status},
                 )
-                aftermath = await task_service.run_ended(db, run.id, status="cancelled", error=None, code=None)
+                aftermath = await task_service.run_ended(db, run.id, status=status, error=why, code=None)
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
@@ -329,7 +349,7 @@ class RunManager:
         self.bus.announce(thread_id)
         if stop != "nothing":  # a second press would cut off the saving of the answer it already had
             await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
-        if cancelled_here:  # its answer may be written already, and its check cut off by a restart
+        if ended_here:  # its answer may be written already, and its check cut off by a restart
             await self._keep_answer(ticket, self._deps(ticket, self._reporter(ticket)), Outcome("cancelled"))
         for child_id in aftermath.stop:
             await self.stop(child_id)

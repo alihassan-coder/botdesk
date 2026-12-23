@@ -15,7 +15,8 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 
 - **Self-hosters** who rely on AI keys in the server's environment must set `LEND_SERVER_KEYS=true`, or bots without another key stop answering. Put it at the top of the release notes. The public server has no such keys.
 - **Offline development** needs `STAND_IN_MODEL=true` for the stand-in model.
-- **Nobody has checked:** a real AI provider's key, a real local agent (Claude Code, Codex, OpenCode) in the real desktop app, or `apps/api/evals` with a real model.
+- **Checked with the real thing (2026-12-23):** the desktop app's code with OpenCode 2.0 on a free model: it asks before a command, a config file can't switch that off, and a bot's own tool waits for its answer (`BOTDESK_REAL_OPENCODE=1`, `apps/desktop/tests/local-agents/real-opencode.spec.ts`).
+- **Nobody has checked:** a real AI provider's key, Claude Code or Codex for real, a whole job from the chat through the installed desktop app, or `apps/api/evals` with a real model.
 - For some seconds of a deploy, an old worker can take a new Continue and start it from nothing (reasoned in review, not seen).
 - A bot made between the migrations and the deploy has no web search until someone switches it on.
 
@@ -29,7 +30,7 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 | capability | Cheaper runs, editing and searching files, errors that say what to do next, tools on demand by their size | ADR [0049](adr/0049-on-demand-tools-by-size.md), [0050](adr/0050-a-run-only-adds-to-its-prompt.md) |
 | home | A new public home page; the terms and the privacy policy are back on the public site | [plan](design/landing/plan.md) |
 
-- **Migrations** run in this order: waiting `c91f4e2ab7d0`, helpers `4f8c1a6e93b7`, phone `7d1e5c9a3b60`. The new code needs all three.
+- **Migrations** run in this order: waiting `c91f4e2ab7d0`, helpers `4f8c1a6e93b7`, phone `7d1e5c9a3b60`, capability `a52e7c4d18f6`. The new code needs all four.
 - **Installed desktop apps can't wait and resume until a new desktop release:** push the tag `desktop-v<version>` after the server is live ([how](desktop/signing-and-releases.md)).
 - **Don't roll back while runs are going:** the old code ends a run that is in the middle of its helpers without a reply.
 - **Never tried for real:** a phone, a plan that really runs out, Claude's prompt cache, helpers with a real model.
@@ -59,9 +60,13 @@ Decisions made on the way that aren't obvious from the code: only the computer's
 
 Known limit: built-in storage stops taking files at 600 MB for the whole server, and the table doesn't shrink by itself (`VACUUM FULL file_blobs`, ADR 0039).
 
-## 5. Saved, not in this release
+## 5. Release 3, not in this one
 
-`ng/proof-next`: a second opinion on an approval that doesn't fit the request. The other `ng/*` branches are the history behind the one commit on `main` (`ng/join` holds all of it). After what is being built: smaller photos before upload, `searchesWeb` in Models & keys.
+- `next/opinion`: before you approve, another AI says when an action doesn't fit what you asked, and an owner says which company's AI may read bots' work (ADR 0041). Built and green; in review.
+- `next/undo` (server) and `next/undo-web` (screens): one click takes back a label, draft or file change a bot made (ADR 0051, on those branches). Being built; both start from `next/opinion`.
+- After that: smaller photos before upload, `searchesWeb` in Models & keys, a second opinion on what a local agent asks.
+
+The `ng/*` branches are the history behind release 1 (`ng/join` holds all of it).
 
 Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backend](backend/README.md#local-turns-wait-and-carry-on-adr-0040)): not tried yet with a real Claude Code or Codex: a limit reached for real, a computer that sleeps in the middle, an agent ended while it waits for an answer.
 

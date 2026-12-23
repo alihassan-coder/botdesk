@@ -59,15 +59,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """A turn that waits can't be told apart from an ended one by the old version: those are cancelled, with
-    the runs that wait for them."""
+    """A turn that waits can't be told apart from an ended one by the old version, and one back in the queue it
+    would start from the beginning, though its agent had begun: those are cancelled, with the runs that wait for
+    them."""
     op.execute(
         "UPDATE runs SET status = 'cancelled', finished_at = CURRENT_TIMESTAMP WHERE status = 'waiting_desktop' AND id "
-        "IN (SELECT run_id FROM local_turns WHERE state IN ('waiting_limit', 'interrupted', 'parked'))"
+        "IN (SELECT run_id FROM local_turns WHERE state IN ('waiting_limit', 'interrupted', 'parked') "
+        "OR (state = 'queued' AND attempts > 0))"
     )
     op.execute(
         "UPDATE local_turns SET state = 'cancelled', finished_at = CURRENT_TIMESTAMP "
-        "WHERE state IN ('waiting_limit', 'interrupted', 'parked')"
+        "WHERE state IN ('waiting_limit', 'interrupted', 'parked') OR (state = 'queued' AND attempts > 0)"
     )
     for name in reversed(NEW):
         op.drop_column("local_turns", name)

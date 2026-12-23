@@ -223,6 +223,41 @@ test.describe("a Claude Code turn", () => {
     expect(result).toMatchObject({ status: "failed", resumeFailed: true });
   });
 
+  test.describe("that doesn't end by itself", () => {
+    const hurried = createClaudeCodeAdapter({ timeouts: QUICK, exitGraceMs: 2_000 });
+    const isRunning = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+
+    test("its answer is the turn's, and its processes are ended", async () => {
+      const env = fakeEnv(claude, { FAKE_SCENARIO: "lingers", FAKE_RECORD: record.file });
+      const result = await hurried.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
+      expect(result).toMatchObject({ status: "succeeded", reply: "Fixed.", sessionId: "sess-1", usage: { inputTokens: 12, outputTokens: 5 } });
+      const pid = record.lines().find((l) => l.pid)?.pid as number;
+      await expect.poll(() => isRunning(pid)).toBe(false);
+    });
+
+    test("one that goes on working after a first answer isn't cut off", async () => {
+      const env = fakeEnv(claude, { FAKE_SCENARIO: "works-on" });
+      const result = await hurried.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env }, fakeIO().io);
+      expect(result).toMatchObject({ status: "succeeded", reply: "All of it is done." });
+    });
+
+    test("stopped, and its end never heard of: the turn is over all the same", async () => {
+      const real = fakeEnv(claude, { FAKE_SCENARIO: "hang" });
+      const env = { ...real, spawn: (request: Parameters<typeof real.spawn>[0]) => ({ ...real.spawn(request), exited: new Promise<never>(() => undefined) }) };
+      const io = fakeIO();
+      const running = hurried.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env }, io.io);
+      await expect.poll(() => io.text()).toBe("Working");
+      io.abort();
+      expect(await running).toMatchObject({ status: "cancelled", sessionId: "sess-1" });
+    });
+  });
+
   test("stopping the turn ends Claude Code at once", async () => {
     const io = fakeIO();
     const running = adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.347", env: fakeEnv(claude, { FAKE_SCENARIO: "hang" }) }, io.io);

@@ -100,7 +100,8 @@ async def remove_member(
 ) -> None:
     """Their own model keys go with them (and their cached model lists). They leave the
     organization's groups too: the people still in a group hear it live (`thread_updated`), and
-    a group with nobody left is deleted once its runs are stopped."""
+    a group with nobody left is deleted once its runs are stopped. What worked on their computer stops
+    everywhere (`RunManager.requester_left`)."""
     removed = await organization_service.remove_member(
         db, org_id=access.org.id, actor_id=access.user.id, actor_role=access.role, user_id=user_id
     )
@@ -125,3 +126,4 @@ async def remove_member(
             await runs.stop(run_id)
         await thread_service.delete_groups(db, left.emptied)
         await db.commit()
+    await runs.requester_left(org_id=access.org.id, user_id=user_id)

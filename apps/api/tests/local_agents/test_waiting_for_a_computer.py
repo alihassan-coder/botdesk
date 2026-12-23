@@ -167,6 +167,44 @@ async def test_the_backup_takes_over_from_a_quiet_desktop_unless_something_was_c
     assert (await desk.send_events(turn["id"])).json() == {"stop": False}
 
 
+async def test_a_backup_that_takes_over_from_a_quiet_desktop_knows_what_may_have_been_read(desk: Desk) -> None:
+    await desk.bot(backup_model_id=BACKUP)
+    _, _, run_id = await working(desk, SESSION)
+    await cron(desk, later=GOES_QUIET)
+
+    await cron(desk, later=8 * MINUTE)
+
+    run = await desk.run(run_id)
+    assert (run.status, run.has_read) == ("succeeded", True)
+
+
+async def test_what_is_approved_while_the_computer_is_quiet_is_done_then_and_once(desk: Desk) -> None:
+    thread, turn, _ = await working(desk, SESSION)
+    await desk.post(turn["id"], "tool-calls", SEND)
+    await cron(desk, later=GOES_QUIET)
+
+    await answer(desk)
+
+    assert len(outbox(desk)) == 1
+    shown = await view(desk, thread)
+    assert (shown["state"], shown["waitingReason"]) == ("interrupted", "lost")
+    told = (await desk.post(turn["id"], "tool-calls", SEND)).json()  # the same agent is back, and asks again
+    assert (told["status"], told["isError"], len(outbox(desk))) == ("done", False, 1)
+
+
+async def test_what_was_approved_just_before_the_computer_went_quiet_is_done_too(desk: Desk) -> None:
+    _, turn, run_id = await working(desk, SESSION)
+    await desk.post(turn["id"], "tool-calls", SEND)
+    await answer(desk)  # its agent would make it at its next ask, but there is no next ask
+    await app_closed(desk, run_id, ago=20 * MINUTE)
+
+    await cron(desk)
+    await cron(desk)
+
+    assert ((await desk.turn(run_id)).state, len(outbox(desk))) == ("interrupted", 1)
+    assert ": done" in (await desk.take_turn(running=[]))["prompt"]
+
+
 # Its agent is gone, at every moment
 
 

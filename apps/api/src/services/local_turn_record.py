@@ -44,8 +44,8 @@ _UNHEARD_ANSWER = and_(
 async def already_done(db: AsyncSession, run_id: uuid.UUID) -> list[str]:
     """For whoever takes over from the turn's agent: what it did that mustn't be done twice, oldest first, one
     line each. Its steps on the computer, and its calls to BotDesk's tools with what came of them (a failed one
-    may still have been done). Reads are left out."""
-    called = and_(_ITS_CALLS, ToolExecution.started_at.is_not(None))
+    may still have been done), those BotDesk is still to make included. Reads are left out."""
+    called = and_(_ITS_CALLS, or_(ToolExecution.started_at.is_not(None), ToolExecution.status == "ready"))
     stepped = ToolExecution.tool_call_id.like(f"{OWN_STEP}:%")
     return [_done_line(row) for row in await _calls(db, run_id, ToolExecution.risk != "read", or_(called, stepped))]
 
@@ -121,8 +121,10 @@ def _came_of(row: _Row) -> str:
             return f"{_no(row)}, so it wasn't done"
         case "failed":
             return call.error or "it failed"
-        case "waiting_approval" | "ready":
+        case "waiting_approval":
             return "not done yet"
+        case "ready":
+            return "approved; BotDesk makes it, so don't make it yourself"
         case _:
             return call.error or "unknown: it started, and nobody can tell whether it was done"
 

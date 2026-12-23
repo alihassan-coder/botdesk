@@ -3,11 +3,12 @@ import { whenWords } from "./days";
 
 /*
  * A local turn that waits and then carries on (ADR 0040), in words: its plan's limit is reached, its
- * computer is away or went quiet, or it waits for a person or a teammate. Pure: callers pass `now` in.
+ * computer is away or went quiet, or it waits for a person, a teammate or an approved action. Pure: callers
+ * pass `now` in.
  */
 
 const OPEN_STATES: readonly LocalTurnState[] = ["queued", "working", "waiting_limit", "interrupted", "parked"];
-const REASONS: readonly unknown[] = ["limit", "ask", "offline", "lost", "approval", "teammate"] satisfies LocalWaitReason[];
+const REASONS: readonly unknown[] = ["limit", "ask", "offline", "lost", "approval", "teammate", "call"] satisfies LocalWaitReason[];
 
 /** Still going, or waiting to go on: its run hasn't ended. */
 export const isTurnOpen = (state: LocalTurnState): boolean => OPEN_STATES.includes(state);
@@ -25,20 +26,20 @@ export function waitOf(turn: LocalTurn | undefined): LocalWaitReason | undefined
     case "interrupted":
       return "lost";
     case "parked":
-      return turn.waitingReason === "teammate" ? "teammate" : "approval";
+      return turn.waitingReason === "teammate" || turn.waitingReason === "call" ? turn.waitingReason : "approval";
     case "queued":
       return turn.waitingReason === "offline" ? "offline" : undefined;
   }
 }
 
 /**
- * A wait the finished reply mentions. Not one for your answer or a teammate: their cards in the chat
- * already say when that was.
+ * A wait the finished reply mentions. Not one for your answer, a teammate or an approved action: their
+ * cards in the chat already say when that was.
  */
 export function notedWait(turn: LocalTurn | undefined): ReplyWait["waits"][number]["reason"] | undefined {
   const reason = waitOf(turn);
   if (reason === "ask") return "limit";
-  return reason === "approval" || reason === "teammate" ? undefined : reason;
+  return reason === "approval" || reason === "teammate" || reason === "call" ? undefined : reason;
 }
 
 /** Who asked for the work, as far as this page knows: a local turn runs on their computer and their plan. */
@@ -112,6 +113,8 @@ function reasonWords(turn: LocalTurn, reason: LocalWaitReason, reader: Reader): 
       return { title: `Waiting for ${possessive(who, "an")} answer.`, next: `${bot} carries on after that.` };
     case "teammate":
       return { title: `Waiting for ${listOf(teammates.map((t) => `@${t}`)) || "its teammates"}.`, next: `${bot} carries on when they've finished.` };
+    case "call":
+      return { title: "Doing what was approved.", next: `${bot} carries on after that.` };
   }
 }
 

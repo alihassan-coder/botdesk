@@ -28,11 +28,11 @@ A finding is labelled like a page and taints the run. Helpers start with only th
 
 ### 4. Limits
 
-4 at once, 8 a reply. Each: 6 model calls, 3 minutes (never past the run's own time), 3 lookups at once, and a report of 2,500 characters. Its last call has no tools: it can only report what it has. One that fails or runs out costs its own part, and the bot is told why. Helpers don't use the bot's steps; their tokens count in usage and the budget like any others.
+4 at once, 8 a reply. Each: 6 model calls, 3 minutes (never past the run's own time), 3 lookups at once, and a report of 2,500 characters. Its last call has no tools: it can only report what it has. The last quarter of its time is kept for that report: a lookup still going on by then is ended, and the helper is told. One that fails or runs out costs its own part, and the bot is told why. Helpers don't use the bot's steps; their tokens count in usage and the budget like any others.
 
 ### 5. The smaller model of the same provider, where the step down is plain
 
-Claude Sonnet, Opus, Fable and Mythos → Haiku; GPT-6 Sol, Terra and Astra → Luna; the same through OpenRouter (`model_providers/smaller.py`). They cost a tenth and already do BotDesk's web searches. Anything else, and any account that can't use the small one, reads with the bot's own model.
+Claude Sonnet, Opus, Fable and Mythos → Haiku; GPT-6 Sol, Terra and Astra → Luna; the same through OpenRouter (`model_providers/smaller.py`). They cost a tenth and already do BotDesk's web searches. Anything else, and any account that can't use the small one, reads with the bot's own model. A brief trouble (a rate limit, the provider's own error, a dropped connection) is no reason to pay ten times as much: the small one is asked once more first.
 
 ### 6. People see it happen
 

@@ -280,6 +280,35 @@ async def may_decide(db: AsyncSession, approval: Approval, user_id: uuid.UUID) -
     return all(member == user_id for member, _ in await _only_theirs(db, approval))
 
 
+async def runs_nobody_can_decide(
+    db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, thread_id: uuid.UUID | None
+) -> list[uuid.UUID]:
+    """The runs this person asked for, in one chat or (None) in all of the organization's, that wait for an
+    approval nobody who is still in the chat may give: what they leave behind when they leave it."""
+    query = (
+        select(Approval)
+        .join(Run, Run.id == Approval.run_id)
+        .where(Approval.org_id == org_id, Approval.status == "pending", Run.requester_id == user_id)
+        .order_by(Approval.created_at, Approval.id)
+    )
+    if thread_id is not None:
+        query = query.where(Approval.thread_id == thread_id)
+    left: list[uuid.UUID] = []
+    for approval in (await db.scalars(query)).all():
+        people = await db.scalars(
+            select(ThreadParticipant.participant_id)
+            .join(Membership, Membership.user_id == ThreadParticipant.participant_id)
+            .where(
+                Membership.org_id == org_id,
+                ThreadParticipant.thread_id == approval.thread_id,
+                ThreadParticipant.participant_type == "user",
+            )
+        )
+        if not any([await may_decide(db, approval, person) for person in people.all()]):
+            left.append(approval.run_id)
+    return left
+
+
 def _is_agents_own(approval: Approval) -> bool:
     """A local agent's question about its own tool, on its member's computer, and not a call to one of
     BotDesk's tools from a local turn (ADR 0036)."""

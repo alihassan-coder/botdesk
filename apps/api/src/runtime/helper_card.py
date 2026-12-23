@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
+from src.runtime.addresses import shortened
+
 HELPERS_UPDATED = "helpers_updated"  # the event that carries the helpers that changed
 _TITLE_CHARS = 100
 
@@ -32,7 +34,8 @@ class LiveHelper:
         """It has read this page. False: it had already."""
         if any(page["url"] == url for page in self.pages):
             return False
-        self.pages.append(PageRead(title=(" ".join(title.split()) or url)[:_TITLE_CHARS], url=url))
+        name = " ".join(title.split()) or url.split("://", 1)[-1]
+        self.pages.append(PageRead(title=shortened(name, _TITLE_CHARS), url=url))
         return True
 
     def shown(self) -> dict[str, Any]:
@@ -46,9 +49,11 @@ def _shown(n: int, looking_for: str, status: str, pages: Sequence[Any], why: str
 
 
 def helpers_part(execution_id: uuid.UUID, result: Mapping[str, Any]) -> dict[str, Any]:
-    """The saved reply's card, from the record of the `web.helpers` call (`helpers.result_of`)."""
+    """The saved reply's card, from the record of the `web.helpers` call (`helpers.result_of`). `pagesRead`: how
+    many pages they read together; the record may not have had room to list them all."""
     helpers = [
         _shown(n, str(h.get("looking_for", "")), str(h.get("status", "done")), h.get("pages") or [], h.get("why", ""))
         for n, h in enumerate(result.get("helpers") or [])
     ]
-    return {"type": "helpers", "id": str(execution_id), "helpers": helpers}
+    counted = {"pagesRead": result["pages_read"]} if "pages_read" in result else {}
+    return {"type": "helpers", "id": str(execution_id), "helpers": helpers, **counted}

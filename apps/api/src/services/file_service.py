@@ -27,6 +27,7 @@ from src.services import storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.storage_service import DATABASE, LOCAL, ROOT, OrgStorage
 from src.storage import FileStorage, StorageError
+from src.storage.database import take_turns
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,8 @@ async def save(
     path = clean_path(path)
     _check_size(len(data), settings)
     bot_id = bot.id if bot else None
+    if storage.name == DATABASE:
+        await take_turns(db)  # before the file's row is locked, as when its bot is removed
     file = await find_by_path(db, org_id, bot_id, path, to_write=not keep_both)
     if instead_of is not None and (file is None or file.sha256 != instead_of):
         raise Conflict(CHANGED_MEANWHILE)

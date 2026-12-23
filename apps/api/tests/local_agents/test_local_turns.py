@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.runtime.memory import MemoryScope, NoMemory
+from src.runtime.prompt import MEMORIES_INTRO
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import agent, report
 
@@ -285,7 +286,7 @@ async def test_the_agent_knows_what_the_bot_remembers_and_what_day_it_is(desk: D
     told = (await desk.take_turn())["instructions"]
 
     assert told.startswith("You are Coder (@coder), a bot on a team in BotDesk, working for Ali.")
-    assert "Things you remember:\n- Ali likes short answers (asked: Fix the failing test)" in told
+    assert f"{MEMORIES_INTRO}\n- Ali likes short answers (asked: Fix the failing test)" in told
     assert f"{datetime.now(UTC).year}" in told.splitlines()[-1]
 
 

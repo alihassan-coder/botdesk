@@ -20,6 +20,7 @@ describe("what a local turn waits for", () => {
     expect(waitOf(turn({ state: "queued", waitingReason: "offline" }))).toBe("offline");
     expect(waitOf(turn({ state: "parked", waitingReason: "approval" }))).toBe("approval");
     expect(waitOf(turn({ state: "parked", waitingReason: "teammate" }))).toBe("teammate");
+    expect(waitOf(turn({ state: "parked", waitingReason: "call" }))).toBe("call");
     expect(waitOf(turn({ state: "queued", waitingReason: undefined }))).toBeUndefined();
     // Back in the queue after its limit reset, with the old reason still on it: it's about to start.
     expect(waitOf(turn({ state: "queued", waitingReason: "limit" }))).toBeUndefined();
@@ -87,6 +88,12 @@ describe("the waiting line's words", () => {
     expect(words(handed, NOON, { teammates: ["researcher"] }).title).toBe("Waiting for @researcher.");
     expect(words(handed, NOON, { teammates: ["researcher", "sales"] }).title).toBe("Waiting for @researcher and @sales.");
     expect(words(handed, NOON).title).toBe("Waiting for its teammates.");
+  });
+
+  it("an approved action being done: nobody is asked for anything", () => {
+    const doing = turn({ state: "parked", waitingReason: "call" });
+    expect(words(doing, NOON)).toMatchObject({ title: "Doing what was approved.", next: "@writer carries on after that." });
+    expect(addWait(undefined, doing, 60_000)).toBeUndefined();
   });
 
   it("with a plan it says how far it got; whose limit it is follows who's reading", () => {

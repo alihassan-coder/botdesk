@@ -1266,6 +1266,7 @@ function runStatus(all: ActiveRun[], st: State): Pick<Bot, "status" | "statusTex
   if (runs.some((r) => r.status === "needs_attention")) return { status: "error", statusText: NEEDS_ATTENTION };
   if (runs.some((r) => r.status === "waiting_approval" || waitsFor(r) === "approval")) return { status: "waiting-approval", statusText: "Waiting for approval" };
   if (runs.some((r) => waitsFor(r) === "ask")) return { status: "waiting-approval", statusText: "Asks if it may carry on" };
+  if (runs.some((r) => waitsFor(r) === "call")) return { status: "working", statusText: "Doing what was approved" };
   const running = runs.find((r) => r.status !== "waiting_handoff" && !waitsFor(r));
   if (running?.status === "waiting_desktop") return { status: "working", statusText: localTurnStatus(running.localTurn) };
   if (running) return { status: "working", statusText: running.messageId ? "Replying…" : "Thinking…" };

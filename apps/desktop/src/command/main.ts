@@ -16,12 +16,12 @@ if (Number.parseInt(process.versions.node, 10) < OLDEST_NODE) {
 
 async function begin(): Promise<void> {
   const { cli } = require("./cli") as typeof import("./cli");
-  const { realWorld } = require("./world") as typeof import("./world");
+  const { realWorld, withoutToken } = require("./world") as typeof import("./world");
   // Printed to a program that has gone (`botdesk status | head -1`): nothing to say about it.
   process.stdout.on("error", () => undefined);
   // A mistake of ours: a sentence, and an exit code the system's service manager starts it again for.
   process.on("uncaughtException", (error) => {
-    process.stderr.write(`BotDesk stopped: ${error.message}\n`, () => process.exit(1));
+    process.stderr.write(`BotDesk stopped: ${withoutToken(error.message)}\n`, () => process.exit(1));
   });
   const code = await cli(process.argv.slice(2), realWorld());
   // Not when everything has run out: a check of a tool may still hold on to something.

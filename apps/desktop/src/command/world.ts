@@ -46,6 +46,8 @@ const LEADS_TO_MS = 10_000;
 /** What a token looks like. It's never printed on purpose; this keeps a mistake from doing it. */
 const TOKEN = /bdd_[A-Za-z0-9_-]+/g;
 
+export const withoutToken = (text: string) => text.replace(TOKEN, "bdd_…");
+
 export function realWorld(): World {
   const { username, uid } = userInfo();
   const home = homedir();
@@ -61,8 +63,8 @@ export function realWorld(): World {
     tmpDir: tmpdir(),
     program: programAt(join(__dirname, "..", "..")),
     places: placesFor(process.platform, env, home),
-    say: (text) => void process.stdout.write(`${text.replace(TOKEN, "bdd_…")}\n`),
-    complain: (text) => void process.stderr.write(`${text.replace(TOKEN, "bdd_…")}\n`),
+    say: (text) => void process.stdout.write(`${withoutToken(text)}\n`),
+    complain: (text) => void process.stderr.write(`${withoutToken(text)}\n`),
     fetch: (input, init) => fetch(input, init),
     async leadsTo(url) {
       try {

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.errors import AppError, Conflict
 from src.models import Bot, File, FileVersion, Run, ToolExecution
+from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.plugins.files import LOST, NOTHING, THE_SAME, changed
 from src.services import file_history, file_service, storage_service
 from src.services.file_history import Aside, NotKept, sha256_of
@@ -277,7 +278,9 @@ async def undo(
         await take_turns(db)
     there = await file_service.find_by_path(db, bot.org_id, owner.id if owner else None, path, to_write=True)
     now = there.sha256 if there else None
-    if await _changed_again(db, bot, result, run_id, tool_call_id):
+    if await _changed_again(db, bot, result, run_id, tool_call_id) or (
+        now != left and await _being_changed(db, bot, path, shared=shared)
+    ):
         raise Conflict(UNDO_LATER_FIRST)
     if before == NOTHING:
         if there is None:
@@ -349,6 +352,25 @@ async def _changed_again(
     if kind != "shared":
         later = later.where(Run.bot_id == bot.id)
     return any(changed(other or {}) == place for other in await db.scalars(later))
+
+
+async def _being_changed(db: AsyncSession, bot: Bot, path: str, *, shared: bool) -> bool:
+    """Whether a run is changing this file right now. What it saves is there a moment before its record says so, or
+    for longer while the server is down: that's no reason to give up on the undo for good."""
+    calls = (
+        select(ToolExecution.args)
+        .join(Run, Run.id == ToolExecution.run_id)
+        .where(
+            ToolExecution.org_id == bot.org_id,
+            ToolExecution.tool_name.in_(CHANGES),
+            ToolExecution.status == "started",
+            Run.status.in_((*ACTIVE_STATUSES, *PAUSED_STATUSES)),
+        )
+    )
+    if not shared:
+        calls = calls.where(Run.bot_id == bot.id)
+    here = (path, shared)
+    return any((str(args.get("path")).strip(), bool(args.get("shared"))) == here for args in await db.scalars(calls))
 
 
 async def _version(db: AsyncSession, noted: str, org_id: uuid.UUID, owner: Bot | None, path: str) -> FileVersion | None:

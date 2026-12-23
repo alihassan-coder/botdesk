@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 
 from src.core.database import utcnow
+from src.models import Run, ToolExecution
 from src.services.undo_marks import UNDO_LATER_FIRST
+from src.services.undo_service import STILL_WORKING
 from tests.checking.test_check_step import Office
 from tests.undo.conftest import Desk, off, states
 
@@ -144,6 +146,24 @@ async def test_another_runs_change_goes_first_too(files: Files) -> None:
     assert await files.text() == WORDS
 
 
+async def test_a_change_that_isnt_written_down_yet_goes_first_too(files: Files) -> None:
+    """Another run has just saved the file, and its record doesn't say so yet: no reason to give up for good."""
+    (first,) = await files.did(save("Monday's plan"))
+    (second,) = await files.did(save("Tuesday's plan"))
+    async with files.office.app.state.sessionmaker() as db:
+        call = await db.get(ToolExecution, uuid.UUID(second["actionIds"][0]))
+        run = await db.get(Run, call.run_id) if call else None
+        assert call is not None and run is not None
+        result, call.status, call.result, run.status = call.result, "started", None, "running"
+        await db.commit()
+        assert await files.press(*first["actionIds"]) == [AGAIN]
+        call.status, call.result, run.status = "succeeded", result, "succeeded"
+        await db.commit()
+    for row in (second, first):
+        assert (await files.press(*row["actionIds"]))[0][0] == "undone"
+    assert await files.text() == WORDS
+
+
 async def test_the_bots_own_file_and_the_shared_one_are_two(files: Files) -> None:
     (own,) = await files.did(save("The bot's plan"))
     await files.did(save("Everyone's plan", shared=True))
@@ -217,3 +237,13 @@ async def test_the_one_that_ended_last_is_the_later_one(desk: Desk) -> None:
     assert states(await desk.undone(second)) == ["failed"]
     assert states(await desk.undone(first)) == ["undone"]
     assert uuid.UUID(second) and states(await desk.undone(second)) == ["undone"]
+
+
+@pytest.mark.parametrize("status", ["waiting_handoff", "running", "waiting_approval"])
+async def test_what_a_teammate_did_waits_for_the_bot_that_asked(desk: Desk, status: str) -> None:
+    """It goes on with what came of it."""
+    top = await desk.team.run(status=status, steps_used=2)
+    middle = await desk.team.run(parent_run_id=top)
+    (book,) = await desk.did("a book", account=await desk.connect(), parent_run_id=middle)
+    (result,) = (await desk.undone(book))["results"]
+    assert (result["state"], result["detail"]) == ("failed", STILL_WORKING) and desk.shelf.asked == []

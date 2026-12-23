@@ -13,10 +13,7 @@ The direction: the AI plan people already pay for becomes a team that finishes r
 
 ## 1. Review findings still open
 
-- **Blocker: a bot can act again after a check sends its answer back.** `after_check` in `runtime/graph/routing.py` returns to `call_model` with every tool still there, so "fix your words" can send a second email. While `check.state` is `sent_back`, no tool call and no handoff may run. Not started.
-- **Sources:** BotDesk should judge only pages the bot opened and read whole. Half done in the `wip:` commit on `ng/proof` (`runtime/checking/record.py`, `sources.py`), never run.
-- **Receipts:** check that failed and denied actions show, that evidence is escaped, and that ADR 0041 says what isn't built. Asked of the same builder; not confirmed done.
-- **The check step:** its other reader believed they had found three holes in `check_step.py` and was stopped before writing them down. Read that file with fresh eyes.
+- **Done on `next/proof` (2026-12-23):** a bot whose answer was sent back can only correct its words; sources are judged only on pages read whole; failed, denied and unknown actions show in receipts; the check step was read again and its holes closed; [ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md#what-is-built-and-what-isnt-2026-12-23) says what isn't built.
 - **Web:** Try again and Continue are fixed. Not confirmed: the marketplace dialog's scroll, and what a member (not an owner) sees when a hired bot needs an organization's account.
 - The other findings (server, desktop, search, senses, storage, trust, models, away) have fixes on `main`. Nobody has reviewed those fixes a second time.
 
@@ -30,7 +27,7 @@ The last full run was on `cdcf16f`, before the review fixes: 2,391 of 2,435 SQLi
 | `tests/local_agents/*` (14, and the Postgres one) | The tests' teammate had no model, so it got the member's own local agent (ADR 0046); a pretend plugin was also called `web` | Fixed in `b4886b3`, not run since |
 | `tests/away/test_away_email.py` | The email no longer shows that error sentence | To do: read what it says now, then update the test |
 | `tests/files/test_built_in_storage.py` | The storage view gained `serverFull` | To do: add it to the expected answer |
-| `tests/checking/test_check_step.py::test_an_invented_link…` | The number check answers before the link check | To do, maybe fixed by later proof commits |
+| `tests/checking/test_check_step.py::test_an_invented_link…` | The number check answered before the link check | Done: an invented link is one row, and nothing is said about a number on it |
 | `tests/tools/test_file_tools.py::test_saving_and_deleting…` | Tool names need their plugin: `files.save`, not `save` | To do |
 | `apps/web/e2e`, `apps/web/journeys` | Two unclear selectors | Fixed in `380d7b9`, not run since |
 

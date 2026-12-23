@@ -123,6 +123,8 @@ async def _with_its_turn(db: AsyncSession, runs: RunManager, run: Run, turn: Loc
     wake = [run.thread_id, *([turn.desktop_id] if turn.desktop_id else [])]
     views = await local_turn_service.views_for_runs(db, [run])
     out = run_service.run_out(run, local_turn=views.get(run.id))
+    if turn.state == "parked":  # perhaps only for an approved call, which is made now
+        await runs.settle_local_turn(db, turn.id)
     await db.commit()
     for key in wake:
         runs.bus.announce(key)

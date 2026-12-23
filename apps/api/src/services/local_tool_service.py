@@ -147,12 +147,12 @@ async def call(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: 
 
 async def settle(deps: ToolDeps, turn_id: uuid.UUID) -> None:
     """Something was decided, or done, that a turn without an agent waits for (ADR 0040): its approved calls are
-    made now, once, and then it goes on if nothing keeps it. Safe to run again at any point: a call is claimed
-    before it's made, and one whose maker died is never made again."""
+    made now, once, and then it goes on if nothing keeps it. Safe to run again at any point, and as its agent
+    comes back: a call is claimed before it's made, and one whose maker died is never made again."""
     while True:
         async with deps.sessionmaker() as db:
             found = await core.locked(db, turn_id)
-            if found is None or found[0].state not in ("parked", "waiting_limit"):
+            if found is None or found[0].state not in local_turn_waits.WITHOUT_AN_AGENT:
                 return
             turn, run = found
             if not await core.requester_is_there(db, turn):
@@ -163,6 +163,8 @@ async def settle(deps: ToolDeps, turn_id: uuid.UUID) -> None:
             step = await asked.make_an_approved_call()
             if step is None:
                 await local_turn_waits.settled(db, turn, utcnow())
+            else:
+                await local_turn_waits.waits_for_its_call(db, turn, utcnow())
             await db.commit()
             wake = [turn.thread_id, *([turn.desktop_id] if turn.desktop_id else [])]
         for key in wake:

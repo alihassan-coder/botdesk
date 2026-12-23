@@ -118,12 +118,13 @@ async def open_turns_of(
     return list(await db.scalars(query.order_by(LocalTurn.created_at, LocalTurn.id)))
 
 
-# Locks: the run's row first, then the turn's
+# Locks: the run's row first, then the turn's. `key_share`: whoever saves an event of the run meanwhile (a decision)
+# holds the chat's lock already, and only needs the run to exist. Waiting for that would be a deadlock.
 
 
 async def lock_run(db: AsyncSession, run_id: uuid.UUID) -> Run | None:
     return await db.scalar(
-        select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
+        select(Run).where(Run.id == run_id).with_for_update(key_share=True).execution_options(populate_existing=True)
     )
 
 

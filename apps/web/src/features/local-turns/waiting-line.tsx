@@ -19,11 +19,11 @@ import { WaitIcon } from "./wait-icon";
 export function WaitingLine({ run, hasWork }: { run: ActiveRun; hasWork: boolean }) {
   const { title, next, kept, reason, turn, bot, isYours } = useWait(run, hasWork);
 
-  // Another model would wait for the same answer or teammate, so it's only offered where it helps.
+  // Another model would wait for the same answer, teammate or action, so it's only offered where it helps.
   let wayOn: ReactNode = null;
   if (reason === "approval") wayOn = <SeeWhatItAsks runId={run.id} />;
   else if (reason === "ask") wayOn = isYours && <CarryOn runId={run.id} />;
-  else if (reason !== "teammate") wayOn = isYours && <UseAnotherModel run={run} hasWork={hasWork} />;
+  else if (reason !== "teammate" && reason !== "call") wayOn = isYours && <UseAnotherModel run={run} hasWork={hasWork} />;
 
   return (
     <div className="@container w-full max-w-[560px] transition-opacity duration-200 ease-out starting:opacity-0">

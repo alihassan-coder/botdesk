@@ -5,11 +5,14 @@ while the agent waits for its answer."""
 import asyncio
 import json
 import time
+from datetime import timedelta
 from typing import Any
 
+import pytest
 from sqlalchemy import select, update
 
-from src.models import Bot, Run, RunEvent, Task, ToolExecution
+from src.core.database import utcnow
+from src.models import Bot, LocalTurn, Run, RunEvent, Task, ToolExecution
 from tests.conftest import Postgres, sign_up
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 from tests.runs.test_runs_postgres import _send, _wait_for_status, use_model
@@ -58,7 +61,8 @@ async def _turn(pg: Postgres, *, level: str) -> Turn:
     _, token = await ready_desktop(pg.client)
     run_id = await _send(pg.client, f"{org}/threads/{thread['id']}", "Tell people about the launch")
     await _wait_for_status(pg.client, org, run_id, "waiting_desktop")
-    taken = await pg.client.get(f"{DESKTOP}/turns/next", params={"wait": 10}, headers=bearer(token))
+    params = {"wait": 10, "running": ""}
+    taken = await pg.client.get(f"{DESKTOP}/turns/next", params=params, headers=bearer(token))
     assert taken.status_code == 200, taken.text
     return Turn(pg, org, token, taken.json()["id"], run_id)
 
@@ -134,3 +138,38 @@ async def test_a_call_racing_the_end_of_its_turn_never_starts_after_it(pg: Postg
     async with pg.runs.sessionmaker() as db:
         calls = list(await db.scalars(select(ToolExecution)))
     assert [call.status for call in calls] == ([] if asked.status_code == 409 else ["succeeded"])
+
+
+@pytest.mark.parametrize("comes_back", ["the same agent", "an app that was closed"])
+async def test_approved_as_the_computer_comes_back_the_call_is_made_once(pg: Postgres, comes_back: str) -> None:
+    """The yes comes while the computer is quiet (ADR 0040), so a job makes the call. At that very moment the app
+    is back: with the agent that asks for its answer, or without it, to go on with the turn."""
+    turn = await _turn(pg, level="ask-before-acting")
+    assert (await turn.post("events", {"events": [{"type": "session", "id": "session-1"}]})).status_code == 200
+    assert (await turn.call("demo__send_email", EMAIL))["status"] == "pending"
+    approval_id = await turn.pending_approval()
+    async with pg.runs.sessionmaker() as db:
+        heard = utcnow() - timedelta(minutes=10)
+        quiet = {"state": "interrupted", "waiting_reason": "lost", "waiting_since": heard, "last_event_at": heard}
+        await db.execute(update(LocalTurn).values(**quiet, taken_at=heard - timedelta(minutes=1)))
+        await db.commit()
+
+    async def back() -> None:
+        if comes_back == "the same agent":
+            await turn.call("demo__send_email", EMAIL, wait=20)
+        else:
+            url, params = f"{DESKTOP}/turns/next", {"wait": 20, "running": ""}
+            taken = await pg.client.get(url, params=params, headers=bearer(turn.token))
+            assert taken.status_code == 200, taken.text
+            assert "demo.send_email" in taken.json()["prompt"] and ": done" in taken.json()["prompt"]
+
+    decide = pg.client.post(f"{turn.org}/approvals/{approval_id}/decide", json={"decision": "approve"})
+    decided, *_ = await asyncio.wait_for(
+        asyncio.gather(decide, *(back() for _ in range(3 if "same" in comes_back else 1))), 40
+    )
+    await pg.runs.wait_until_idle()
+
+    assert decided.status_code == 200, decided.text
+    async with pg.runs.sessionmaker() as db:
+        assert [call.status for call in await db.scalars(select(ToolExecution))] == ["succeeded"]
+        assert len(list(await db.scalars(select(RunEvent).where(RunEvent.kind == "tool_started")))) == 1

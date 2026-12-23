@@ -46,8 +46,9 @@ LocalTurnState = Literal[
 ]
 OPEN_TURN_STATES = ("queued", "working", "waiting_limit", "interrupted", "parked")
 # Why an open turn waits (ADR 0040): the member's plan reached its limit (`ask`: too often to go on by itself),
-# their desktop is away, or went quiet in the middle; a person has to decide, or a teammate works.
-WaitingReason = Literal["limit", "ask", "offline", "lost", "approval", "teammate"]
+# their desktop is away, or went quiet in the middle; a person has to decide, a teammate works, or BotDesk makes
+# a call a person approved.
+WaitingReason = Literal["limit", "ask", "offline", "lost", "approval", "teammate", "call"]
 
 
 @dataclass(frozen=True)

@@ -3,11 +3,25 @@ another agent or an API model hears what was done, and only whoever asked may ch
 
 from datetime import UTC, datetime
 
+import pytest
+
 from tests.conftest import FakeProviders
 from tests.local_agents.conftest import BACKUP, Desk
 from tests.local_agents.desktops import agent, report
 from tests.local_agents.test_local_tools import outbox
-from tests.local_agents.waiting import EDIT, HOUR, SEND, SESSION, cron, out_of_plan, view, working
+from tests.local_agents.waiting import (
+    EDIT,
+    HOUR,
+    MINUTE,
+    SEND,
+    SESSION,
+    answer,
+    app_closed,
+    cron,
+    out_of_plan,
+    view,
+    working,
+)
 
 CODEX = agent("codex", name="Codex", models=[("default", "Default")])
 
@@ -77,6 +91,45 @@ async def test_another_agent_starts_anew_with_the_chat_and_what_was_done(desk: D
     # It makes the call its predecessor made: from the record.
     told = (await desk.post(turn["id"], "tool-calls", {**SEND, "callId": "c9"})).json()
     assert "it wasn't made again" in told["text"] and len(outbox(desk)) == 1
+
+
+async def test_another_agent_hears_of_a_call_botdesk_still_makes(desk: Desk) -> None:
+    """Approved while nobody was there to make it, and then given to another agent: it's made, once, and the new
+    agent knows."""
+    await report(desk.client, desk.token, agent(), CODEX)
+    _, turn, run_id = await working(desk, SESSION)
+    await desk.post(turn["id"], "tool-calls", SEND)
+    await out_of_plan(desk, turn["id"], datetime.now(UTC) + HOUR)
+    runs = desk.app.state.runs
+    runs.enabled = False  # the job that makes it doesn't come through
+    await answer(desk)
+    runs.enabled = True
+    assert outbox(desk) == []
+
+    assert await _switch(desk, run_id, "desktop:codex/default") == 200
+
+    again = await desk.take_turn(running=[])
+    [line] = [line for line in again["prompt"].splitlines() if "demo.send_email" in line]
+    assert line.endswith(": approved; BotDesk makes it, so don't make it yourself")
+    told = (await desk.post(turn["id"], "tool-calls", {**SEND, "callId": "c9"})).json()
+    assert "it wasn't made again" in told["text"] and len(outbox(desk)) == 1
+
+
+@pytest.mark.parametrize("model_id", ["desktop:claude-code/default", "desktop:codex/default"])
+async def test_what_a_cut_off_agent_may_have_read_isnt_forgotten(desk: Desk, model_id: str) -> None:
+    """Its last steps may never have reached us (ADR 0042): what could carry them out asks first."""
+    await desk.bot(security_level="autonomous")
+    await report(desk.client, desk.token, agent(), CODEX)
+    _, turn, run_id = await working(desk, SESSION)
+    await app_closed(desk, run_id, ago=20 * MINUTE)
+    await cron(desk)
+
+    assert await _switch(desk, run_id, model_id) == 200
+
+    await desk.take_turn(running=[])
+    sent = (await desk.post(turn["id"], "tool-calls", SEND)).json()
+    assert (sent["status"], sent["waitingFor"], outbox(desk)) == ("pending", "approval", [])
+    assert (await desk.run(run_id)).has_read
 
 
 async def test_a_turn_at_work_cant_be_given_away(desk: Desk) -> None:

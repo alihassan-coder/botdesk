@@ -7,7 +7,7 @@ const QUESTIONS = [
   },
   {
     q: "Who does the checking?",
-    a: "BotDesk looks up what it can by itself, without an AI. If you add an API key, a second AI also reads the work and says what it finds wrong. That can be another company's AI, once an owner or admin of your team says yes to it.",
+    a: "BotDesk looks up what it can by itself, without an AI. If you add an API key, a second AI also reads the bigger work, like something sent, a file made or many sources used, and says what it finds wrong. That can be another company's AI once an owner or admin of your team says yes to it.",
   },
   {
     q: "Can a bot act without asking me?",

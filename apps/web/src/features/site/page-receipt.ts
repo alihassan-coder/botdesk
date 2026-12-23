@@ -39,7 +39,7 @@ export const PAGE_RECEIPT: PageClaim[] = [
   {
     state: "confirmed",
     title: "A new bot asks first",
-    detail: "Every bot starts at “Ask before acting” unless you pick something else.",
+    detail: "Every bot starts at “Ask before acting” unless someone on your team picks something else.",
     proof: { file: "apps/api/src/models/bot.py", says: [/security_level.*default="ask-before-acting"/] },
   },
   {

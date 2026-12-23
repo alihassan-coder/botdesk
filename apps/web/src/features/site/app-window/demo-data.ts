@@ -115,7 +115,7 @@ export interface DemoRoutine {
   name: string;
   about: string;
   when: string;
-  made: "chat" | "recording";
+  made: "chat" | "hand";
   steps: string[];
   last?: { ok: boolean; text: string };
 }
@@ -128,12 +128,12 @@ export const ROUTINES: DemoRoutine[] = [
   },
   {
     id: "r_triage", botId: "inbox", name: "Morning triage", about: "Archive noise, label, draft replies, park what needs you.",
-    when: "Weekdays at 7 AM", made: "recording", steps: ["Open Gmail", "Archive newsletters", "Label customer threads", "Draft replies", "Post a summary"],
+    when: "Weekdays at 7 AM", made: "hand", steps: ["Open Gmail", "Archive newsletters", "Label customer threads", "Draft replies", "Post a summary"],
     last: { ok: false, text: "Last run is waiting for approval" },
   },
   {
     id: "r_expenses", botId: "expense", name: "Weekly expenses", about: "Find receipts and file the report.",
-    when: "Fridays at 5 PM", made: "recording", steps: ["Search Gmail for receipts", "Extract amounts", "File the report", "Flag anything over $500"],
+    when: "Fridays at 5 PM", made: "hand", steps: ["Search Gmail for receipts", "Extract amounts", "File the report", "Flag anything over $500"],
     last: { ok: true, text: "Last run worked" },
   },
 ];

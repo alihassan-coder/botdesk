@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from "react";
-import { CalendarClock, ChevronRight, LoaderCircle, MessageSquare, Pencil, Play, Plus, ScanEye, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronRight, LoaderCircle, MessageSquare, Pencil, PenLine, Play, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BY_ID, ROUTINES, type DemoRoutine } from "./demo-data";
 import { Avatar, Btn, PageTitle, Toggle, TopBar } from "./parts";
@@ -25,7 +25,7 @@ export function RoutinesView({ state, act }: { state: DemoState; act: Dispatch }
       </TopBar>
       <div className="tour-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[640px] px-5 py-6 text-[13px]">
-          <PageTitle title="Routines" line={`${on} of ${left.length} running. A bot learns a routine by watching you once, or when you ask in chat.`} />
+          <PageTitle title="Routines" line={`${on} of ${left.length} running. Ask a bot in chat to make one, or write it yourself.`} />
           <div className="mt-5 space-y-3">
             {left.map((routine, i) => (
               <Card key={routine.id} routine={routine} order={i + 1} state={state} act={act} />
@@ -62,8 +62,8 @@ function Card({ routine, order, state, act }: { routine: DemoRoutine; order: num
           <CalendarClock className="size-3.5" /> {routine.when}
         </span>
         <span className="inline-flex items-center gap-1">
-          {routine.made === "chat" ? <MessageSquare className="size-3.5" /> : <ScanEye className="size-3.5" />}
-          {routine.made === "chat" ? "Made from a chat" : "Recorded by watching you"}
+          {routine.made === "chat" ? <MessageSquare className="size-3.5" /> : <PenLine className="size-3.5" />}
+          {routine.made === "chat" ? "Made from a chat" : "Written by hand"}
         </span>
         <span>Run by {BY_ID[routine.botId].name}</span>
         {running ? (

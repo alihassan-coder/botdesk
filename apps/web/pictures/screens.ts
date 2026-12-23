@@ -20,10 +20,13 @@ export const SCREENS: Screen[] = [
     path: "/",
     signedOut: true,
     whole: true,
-    // The hero's receipt comes in once it's seen, and the first screen may end above it.
+    // The hero's receipt prints once it's scrolled to: go there, wait until all of it is out, go back up.
     first: async (page) => {
       await page.getByText("Email to vicky@globex.example").scrollIntoViewIfNeeded();
-      await page.waitForTimeout(3000);
+      await page.waitForFunction(() => {
+        const paper = document.querySelector(".check-in .receipt-paper");
+        return paper && !paper.closest("[data-waiting]") && paper.getAnimations().every((each) => each.playState === "finished");
+      });
       await page.evaluate(() => window.scrollTo(0, 0));
     },
   },

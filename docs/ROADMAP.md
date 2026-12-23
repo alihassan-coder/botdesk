@@ -25,7 +25,7 @@ When you finish something, tick it here in the same pull request.
 - [x] Pages: create bot, marketplace, approvals inbox, routines, create routine, connect apps, settings (profile, organization, appearance, models and keys, security, members, usage and budgets, memory)
 - [x] ⌘K command palette and keyboard shortcuts
 - [x] Guest mode: "Explore the demo" without an account
-- [x] Landing page at `/` (the app's home is `/home`; someone signed in on this device goes there, and `/about` redirects to `/`): the team handing off a task, a working approval card, light and dark ([plan](design/landing/plan.md))
+- [x] Landing page at `/` (the app's home is `/home`; someone signed in on this device goes there, and `/about` redirects to `/`): one job from the question to its receipt, trust you can try, a bot you name, the AI you bring, and a receipt for the page's own claims, light and dark ([plan](design/landing/plan.md))
 - [x] Unit tests (vitest) and browser tests (Playwright, desktop and phone)
 - [x] README screenshots
 

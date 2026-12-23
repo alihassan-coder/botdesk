@@ -51,3 +51,5 @@ The server sends the finished page, so nothing waits for a script.
 From 2026-12-08: the page lives in `apps/web` at `/`, and someone signed in on this device goes on to `/home`; it follows light and dark; the characters may be large; the hero and the closing field stay bright in dark mode; no star count; the footer ends on the wordmark as wide as the page, with one bot in the d's hole and two peeking over the e and the s.
 
 **Taken off the page on 2026-12-23:** the ring of other companies' app icons, the four security levels, the bot maker with colours and statuses (its best part, a name that picks a shape, is in the team section), the Docker lines, and the desktop app's window (still on `/downloads`).
+
+**The share picture** (`app/(site)/opengraph-image.png`, its words in `opengraph-image.alt.txt`) is the headline, a bot and its receipt, cut from pictures of the page itself. When the headline or the receipt changes, make it again.

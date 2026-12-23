@@ -1,0 +1,42 @@
+{
+ "agent": "codex",
+ "folder": "/tmp/own-tools/codex/node_modules/.bin",
+ "env": {},
+ "config": "openai_base_url = \"http://127.0.0.1:8199/v1\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n",
+ "turns": [
+  {
+   "prompt": "[Maya] hello there",
+   "script": [
+    {
+     "hears": "hello there",
+     "then": {
+      "say": "Hi Maya."
+     }
+    }
+   ]
+  },
+  {
+   "resume": true,
+   "answer": "deny",
+   "instructions": "You are Nova. INSTRUCTIONS OF TODAY.",
+   "prompt": "[Maya] write it down",
+   "script": [
+    {
+     "hears": "write it down",
+     "then": {
+      "use": "exec",
+      "with": {
+       "input": "text((await tools.exec_command({ cmd: \"echo x > denied.txt; ls\" })).output)"
+      }
+     }
+    },
+    {
+     "hears": "",
+     "then": {
+      "say": "Fine, I won't."
+     }
+    }
+   ]
+  }
+ ]
+}

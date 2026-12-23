@@ -68,5 +68,5 @@ async function main() {
   }
   await env.stopAll();
 }
-const limit = setTimeout(() => { log("TOO LONG"); standIn.kill(); process.exit(2); }, 400_000);
+const limit = setTimeout(() => { log("TOO LONG"); standIn.kill(); process.exit(2); }, 100_000);
 main().catch((e) => log("FAILED", String(e?.stack ?? e))).finally(() => { clearTimeout(limit); standIn.kill(); watcher.closeAllConnections(); watcher.close(); setTimeout(() => process.exit(0), 200); });

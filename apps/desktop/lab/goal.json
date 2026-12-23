@@ -1,0 +1,46 @@
+{
+ "agent": "codex",
+ "folder": "/tmp/own-tools/codex/node_modules/.bin",
+ "env": {},
+ "config": "openai_base_url = \"http://127.0.0.1:8199/v1\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n",
+ "turns": [
+  {
+   "prompt": "[Maya] set a goal",
+   "script": [
+    {
+     "hears": "set a goal",
+     "then": {
+      "use": "exec",
+      "with": {
+       "input": "text(JSON.stringify(await tools.goals__create_goal({ objective: 'Water the plants' })))"
+      }
+     }
+    },
+    {
+     "hears": "Water the plants",
+     "then": {
+      "say": "The goal is set."
+     }
+    }
+   ]
+  },
+  {
+   "resume": true,
+   "prompt": "[Maya] how is it going",
+   "script": [
+    {
+     "hears": "how is it going",
+     "then": {
+      "say": "Fine, thanks."
+     }
+    },
+    {
+     "hears": "Water the plants",
+     "then": {
+      "say": "GOING ON BY ITSELF."
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -16,16 +16,16 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: |
-          npm install --prefix /tmp/own-tools/codex --no-audit --no-fund @openai/codex@0.180.0 & npm install --prefix /tmp/bundler --no-audit --no-fund esbuild; wait
+          npm install --prefix /tmp/own-tools/codex --no-audit --no-fund @openai/codex@0.180.0 & npm install --prefix /tmp/own-tools/claude-code --no-audit --no-fund @anthropic-ai/claude-code@2.1.357 & npm install --prefix /tmp/bundler --no-audit --no-fund esbuild; wait
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           /tmp/own-tools/codex/node_modules/.bin/codex --version
           /tmp/bundler/node_modules/.bin/esbuild lab/run.ts --bundle --platform=node --format=esm --outfile=/tmp/run.mjs --log-level=error
         working-directory: apps/desktop
       - run: |
-          for name in codex-main codex-direct; do
+          for name in resume helper stdin slow-command slow-email goal claude; do
             mkdir -p /tmp/home-$name/codex
             echo "::group::$name"
-            HOME=/tmp/home-$name CODEX_HOME=/tmp/home-$name/codex node /tmp/run.mjs lab/$name.json /tmp/out/$name 2>&1 | tee /tmp/out-$name.txt | cut -c1-1500 || true
+            HOME=/tmp/home-$name CLAUDE_CONFIG_DIR=/tmp/home-$name/claude CODEX_HOME=/tmp/home-$name/codex node /tmp/run.mjs lab/$name.json /tmp/out/$name 2>&1 | tee /tmp/out-$name.txt | cut -c1-1500 || true
             mv /tmp/out-$name.txt /tmp/out/$name/log.txt
             node lab/show.mjs /tmp/out/$name/requests.jsonl > /tmp/out/$name/requests.txt || true
             echo "::endgroup::"

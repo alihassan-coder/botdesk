@@ -15,9 +15,9 @@ const textOf = (content: string | Part[] | undefined) => (typeof content === "st
 
 /** What came after the model's own last words or calls: a person's message, or the results of its calls. */
 function lastHeard(input: Item[]): string {
-  const toldToIt = (item: Item) => item.role === "user" || item.role === "developer" || item.output !== undefined;
-  const last = input.slice(input.findLastIndex((item) => !toldToIt(item)) + 1);
-  return last.filter((item) => item.role !== "developer").map((item) => textOf(item.output ?? item.content)).join("\n");
+  const itsOwn = (item: Item) => item.role === "assistant" || Boolean(item.type?.endsWith("_call"));
+  const last = input.slice(input.findLastIndex(itsOwn) + 1).filter((item) => item.role !== "developer");
+  return last.map((item) => textOf(item.output ?? item.content)).filter((words) => !words.startsWith("<environment_context>")).join("\n");
 }
 
 /** Every tool on offer, out of its namespace. Codex's newer models get theirs in the input, not in `tools`. */

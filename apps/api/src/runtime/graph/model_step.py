@@ -31,6 +31,7 @@ from src.runtime.graph.context import (
     _toolset,
     _trigger_text,
 )
+from src.runtime.graph.correcting import is_correcting
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LimitReached, ModelCallFailed, RunError, RunStopped
 from src.runtime.graph.limit_stop import STILL_CALLING_NOTE, WRAP_UP_NOTE
@@ -82,7 +83,12 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     # The row's limit has grown by the free steps given since this stretch of the run started; the
     # message still names the limit it started with.
     given = step.max_steps - deps.limits.max_steps
-    at_limit = limit_reached(deps.limits, steps_used=step.steps_used - given, elapsed_seconds=elapsed)
+    # Its answer is written, and a check sent it back: this one call may change its words, nothing else. It
+    # has no limit to stop at: out of time or out of budget, the first answer is saved (`answer_to_keep`).
+    correcting = is_correcting(state)
+    at_limit = (
+        None if correcting else limit_reached(deps.limits, steps_used=step.steps_used - given, elapsed_seconds=elapsed)
+    )
 
     # The bot as it is now: an edit made while it works (name, instructions, models) applies from this step.
     async with deps.sessionmaker() as db:
@@ -95,7 +101,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         first_offer = _offered(state, tools_of_run, [])
         found = _matching_names(first_offer, tools_of_run, _trigger_text(state), limit=tool_search.PRESELECTED)
     offered = _offered(state, tools_of_run, found)
-    today, told_time_at, later = _clock(state, utcnow())
+    today, told_time_at, later = _clock(state, utcnow(), tell=not correcting)
     prompt = build_prompt(
         bot_name=now.name,
         instructions=now.instructions,
@@ -124,9 +130,9 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     message_id = state.get("reply_message_id") or str(uuid.uuid4())
     earlier = state.get("reply", "")
     # Messages sent with "send now" join only now, after the checks that could end the run. A run at its
-    # limit leaves them: their own runs answer them, with tools.
+    # limit, or one that only corrects its words, leaves them: their own runs answer them, with tools.
     taken_before = state.get("taken_message_ids", [])
-    news = await _take_new_messages(deps, already=taken_before) if not at_limit else {}
+    news = await _take_new_messages(deps, already=taken_before) if not (at_limit or correcting) else {}
     turns = [*turns, *(message_to_dict(_from_person(text)) for text in news.values())]
     if at_limit:
         turns = [*turns, message_to_dict(HumanMessage(content=WRAP_UP_NOTE.format(reason=at_limit)))]
@@ -145,6 +151,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         separator=STEP_SEPARATOR if earlier else "",
         remaining_usd=remaining_usd,
         prompt_chars=sum(len(str(message.content)) for message in messages) + PICTURE_CHARS * len(pictures),
+        only_words=correcting,
     )
     try:
         if at_limit:
@@ -155,6 +162,10 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         # The model never read them: their own runs answer them (not on Stop, which cancels instead).
         await _give_back(deps, list(news))
         raise
+    if correcting and answer.tool_calls:
+        # It wants to act again. The call is never made, and words around it aren't an answer: the first stands.
+        logger.info("Run %s: a tool call in a corrected answer was dropped", deps.run_id)
+        answer = AIMessage(content="")
     text = answer.text
     calls = [{"id": call["id"], "name": call["name"], "args": call["args"]} for call in answer.tool_calls]
     free_steps = state.get("free_steps", 0)
@@ -162,7 +173,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     # Some models stop without a word (often right after a tool's answer): remind them once, in the
     # run's turns only (never saved to the chat), rather than post an empty reply. The empty answer
     # itself isn't kept: some providers refuse an empty assistant message.
-    answer_again = not calls and not text.strip() and not state.get("reminded", False)
+    answer_again = not calls and not text.strip() and not state.get("reminded", False) and not correcting
     if answer_again:
         turns = [*turns, message_to_dict(HumanMessage(content=ANSWER_REMINDER))]
     if only_planning or answer_again:  # the quiet step is free too, so a bot quiet on its last step still answers
@@ -193,13 +204,13 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     }
 
 
-def _clock(state: RunState, now: datetime) -> tuple[str, datetime, list[str]]:
+def _clock(state: RunState, now: datetime, *, tell: bool) -> tuple[str, datetime, list[str]]:
     """What the prompt says the time is (as it said at the run's first step), when the run was last told the
-    time, and the note that tells it again, when that was a while ago."""
+    time, and the note that tells it again, when that was a while ago (and it may `tell`)."""
     zone, today, told_at = state.get("timezone"), state.get("today"), state.get("told_time_at")
     if today is None or told_at is None:
         return now_text(now, zone), now, []
-    if now - datetime.fromisoformat(told_at) < CLOCK_STEP:
+    if not tell or now - datetime.fromisoformat(told_at) < CLOCK_STEP:
         return today, datetime.fromisoformat(told_at), []
     return today, now, [later_text(now, zone)]
 

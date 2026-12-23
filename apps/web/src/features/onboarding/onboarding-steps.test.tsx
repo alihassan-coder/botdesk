@@ -140,7 +140,7 @@ describe("When the models don't load", () => {
     unmount();
 
     renderUI(<KeyStep onNext={vi.fn()} />);
-    api.routes["GET /api/v1/orgs/o1/models"] = modelList({ id: "openai:gpt-6.2-sol", name: "GPT-6.2 Sol", source: "picked" });
+    api.routes["GET /api/v1/orgs/o1/models?refresh=true"] = modelList({ id: "openai:gpt-6.2-sol", name: "GPT-6.2 Sol", source: "picked" });
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Ready. Your bots answer with GPT-6.2 Sol.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();

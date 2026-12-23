@@ -33,6 +33,16 @@ def cache_point[M: BaseMessage](message: M) -> M:
     return message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, CACHE_POINT: True}})
 
 
+def without_cache_points(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
+    """The same prompt, for a call nobody will build on."""
+    return [
+        message.model_copy(
+            update={"additional_kwargs": {k: v for k, v in message.additional_kwargs.items() if k != CACHE_POINT}}
+        )
+        for message in messages
+    ]
+
+
 def has_cache_points(messages: Sequence[BaseMessage]) -> bool:
     return any(CACHE_POINT in message.additional_kwargs for message in messages)
 

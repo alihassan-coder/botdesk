@@ -268,8 +268,9 @@ export type MessagePart =
   | SlashCommandPart
   | ReceiptPart;
 
-/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up. */
-export type ReceiptState = "not_confirmed" | "fixed" | "confirmed" | "unchecked";
+/** How BotDesk knows about one thing the bot did or said (ADR 0041). "confirmed" is only ever BotDesk's own look-up;
+ * "not_done" is an action that failed or wasn't allowed. */
+export type ReceiptState = "not_done" | "not_confirmed" | "fixed" | "confirmed" | "unchecked";
 
 export interface ReceiptRow {
   state: ReceiptState;

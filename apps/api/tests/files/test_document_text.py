@@ -6,7 +6,7 @@ import pytest
 
 from src.services import document_text
 from src.services.document_text import text_of
-from tests.support.pdf import a_pdf, packed_pdf
+from tests.support.pdf import a_pdf, packed_pdf, redrawn_pdf
 
 PDF = "application/pdf"
 
@@ -35,6 +35,24 @@ async def test_a_pdf_with_too_much_text_is_read_up_to_a_point(monkeypatch: pytes
     assert read is not None
     assert read.text == "--- Page 1 ---\nThirty days notice"
     assert read.note == "Only the first 1 of its 3 pages were read."
+
+
+async def test_a_page_that_draws_the_same_words_over_and_over_is_stopped_halfway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    part = b"BT /F1 12 Tf 20 100 Td (Thirty days notice) Tj ET"
+    twice = await text_of(redrawn_pdf(part, times=2), PDF)
+    monkeypatch.setattr(document_text, "MAX_PAGE_TEXT", 1_000)
+    drawn: list[str] = []
+    count = document_text._Watch.words
+    monkeypatch.setattr(document_text._Watch, "words", lambda self, text, *_: drawn.append(text) or count(self, text))
+
+    read = await text_of(redrawn_pdf(part, times=3_000), PDF)
+
+    assert twice is not None and twice.text.count("Thirty days notice") == 2
+    assert read is not None
+    assert (read.text, read.note) == ("", "1 of its pages was too big to read, and left out.")
+    assert len("".join(drawn)) < 1_100  # not all 54,000 characters
 
 
 async def test_an_ordinary_pdf_is_read_whole() -> None:

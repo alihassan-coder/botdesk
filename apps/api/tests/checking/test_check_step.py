@@ -19,6 +19,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 
 from src.models import Bot, Organization, Run, RunEvent, ToolExecution, UsageRecord
+from src.runtime import runner
 from src.runtime.chat_model import StandInModel
 from src.runtime.checking.checker import Work, check_prompt
 from src.runtime.checking.choose import Offer
@@ -502,6 +503,32 @@ async def test_stopping_during_the_first_look_keeps_what_botdesk_confirmed(offic
     assert text == "It ships on Thursday."
     assert receipt["note"] == check_step.NOT_CHECKED
     assert len(rows(receipt, "confirmed")) == 1
+
+
+async def test_pressing_stop_twice_still_keeps_the_answer(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second press comes while the answer is being saved, and must not cut that off."""
+    office.worker.script = [SAVE, "It ships on Thursday."]
+    office.checker.answers = [HANG]
+    saving, go_on, keep = asyncio.Event(), asyncio.Event(), runner.answer_to_keep
+
+    async def slowly(*args: Any) -> Any:
+        saving.set()
+        await go_on.wait()
+        return await keep(*args)
+
+    monkeypatch.setattr(runner, "answer_to_keep", slowly)
+    run_id = await office.send()
+    await asyncio.wait_for(office.checker.hanging.wait(), 20)
+    stop = f"{office.org}/runs/{run_id}/cancel"
+
+    assert (await office.client.post(stop)).status_code == 200
+    await asyncio.wait_for(saving.wait(), 20)
+    assert (await office.client.post(stop)).status_code == 200
+    go_on.set()
+    await office.app.state.runs.wait_until_idle()
+
+    assert (await office.ended(run_id)).status == "cancelled"
+    assert [text for text, _ in await office.replies()] == ["It ships on Thursday."]
 
 
 async def test_a_check_that_breaks_costs_neither_the_reply_nor_the_receipt(

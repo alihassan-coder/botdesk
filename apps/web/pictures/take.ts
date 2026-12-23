@@ -15,7 +15,7 @@ for (const screen of SCREENS.filter(({ name }) => !wanted.length || wanted.some(
     );
     await page.goto(screen.path);
     await page.waitForLoadState("networkidle");
-    await screen.first?.(page);
+    await screen.first?.(page, info.project.name);
     await page.waitForTimeout(700); // things that slide or fade in have settled
     await page.screenshot({
       path: `pictures/output/${screen.name}--${info.project.name}.png`,

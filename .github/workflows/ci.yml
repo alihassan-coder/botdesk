@@ -78,9 +78,13 @@ jobs:
           alembic check
 
   api-sqlite:
-    name: API tests (SQLite)
+    name: API tests (SQLite, ${{ matrix.part }} of 3)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@v4
@@ -94,10 +98,13 @@ jobs:
           uv sync --frozen --all-packages
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
-      # Every test but the Postgres ones, on 4 workers (one per CPU). Each worker has its own
-      # in-memory databases and temp folders. Bots' browser tests use the runner's Chrome.
+      # Every test but the Postgres ones, a third of the files on each machine (`tests/conftest.py`), on 4
+      # workers (one per CPU). Each worker has its own in-memory databases and temp folders. Bots' browser
+      # tests use the runner's Chrome.
       - name: Test
         working-directory: apps/api
+        env:
+          TEST_PART: ${{ matrix.part }}/3
         run: pytest -q -n 4 -m "not postgres" --durations=15
 
   api-postgres:

@@ -306,6 +306,19 @@ async def test_a_chat_that_moved_on_sends_the_message_again_instead(world: World
     assert [r["id"] for r in await world.unanswered()] == [run_id]  # still said, where it happened
 
 
+async def test_a_chat_that_moved_on_after_it_sent_an_email_says_so_and_sends_nothing_again(world: World) -> None:
+    """Sending the message again starts a run that doesn't know about the email."""
+    world.model.plan = [SEND]
+    world.model.breaks_at = [1]
+    run_id = await world.send("Send Sara the plan")
+    await world.send("Hello?")
+
+    refused = await world.retry(run_id)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "It already sent a pretend email. Say in the chat what's left to do."
+    assert refused.json().get("code") != "send_instead"
+
+
 async def test_another_bot_answering_the_same_message_does_not_get_in_the_way(world: World) -> None:
     kit = (await world.client.post(f"{world.org}/bots", json={"name": "Kit"})).json()
     group = await world.client.post(

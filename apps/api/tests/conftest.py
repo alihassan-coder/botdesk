@@ -19,6 +19,7 @@ import ctypes
 import os
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -76,10 +77,22 @@ def pytest_asyncio_loop_factories(config: pytest.Config, item: pytest.Item) -> M
 
 @pytest.hookimpl(tryfirst=True)  # before `-m` picks tests by their marks
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Mark `postgres` every test that uses the `pg` fixture or lives in a `*_postgres.py` file."""
+    """Mark `postgres` every test that uses the `pg` fixture or lives in a `*_postgres.py` file.
+    With TEST_PART="2/3", keep the second third of the other tests' files: CI spreads them over machines."""
     for item in items:
         if "pg" in getattr(item, "fixturenames", ()) or item.path.name.endswith("_postgres.py"):
             item.add_marker(pytest.mark.postgres)
+    if part := os.environ.get("TEST_PART"):
+        number, parts = (int(n) for n in part.split("/"))
+        sizes = [0] * parts
+        chosen: set[Path] = set()
+        files = Counter(item.path for item in items if not item.get_closest_marker("postgres"))
+        for path, tests in sorted(files.items(), key=lambda file: (-file[1], file[0])):
+            smallest = sizes.index(min(sizes))
+            sizes[smallest] += tests
+            if smallest == number - 1:
+                chosen.add(path)
+        items[:] = [item for item in items if item.path in chosen]
 
 
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:

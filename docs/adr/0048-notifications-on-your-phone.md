@@ -16,7 +16,7 @@ Bots stop and wait for a yes, and the person who can say it is often not at a co
 - **Quiet while you're here.** A browser with BotDesk open and in use says so every 30 seconds (`sessions.looked_at`); within 75 seconds of that nothing buzzes, on any device. An approval is looked at again a minute and a half later, until you left or someone decided; a finished or failed job once (you may just have closed the laptop). Whether it's still true is checked again right before sending.
 - **A lock screen is public.** It shows the bot's name, the kind of action in our own words (a built-in tool's title, "Use one of your connected apps", "Do something on your computer"), the group and, for people in several, the organization. Never a message, an argument, an error, or a name an outside server or a local agent chose.
 - **You say yes in BotDesk, not on the lock screen.** The notification has no buttons. It opens `/approvals/<id>`, which shows exactly what the bot wants to do, or says who already decided.
-- **The push address is hostile input.** It comes from a browser: https on port 443 only, public addresses only through the URL guard (even where a self-hoster allows private model servers), no redirects, 10 seconds, the answer's body never read, and what it answered never shown.
+- **The push address is hostile input.** It comes from a browser: https on port 443 only, public addresses only through the URL guard (even where a self-hoster allows private model servers), no redirects, 20 seconds at most, the answer's body never read, and what it answered never shown.
 
 ## Why our own encryption
 

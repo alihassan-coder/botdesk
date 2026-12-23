@@ -47,7 +47,6 @@ logger = logging.getLogger(__name__)
 CHECK_NODE = "check_answer"
 SAVE_NODE = "save_reply"
 CHECK_SECONDS = 45.0  # for one look, whoever ends up looking
-MOST_CHECKS = 5  # calls per run: a look and one after a fix, each with a second checker, and one after a restart
 CHECKERS_ASKED = 2  # the second only when the first's provider turned the call away: one check per answer
 FIX_NEEDS_SECONDS = 60.0  # less left than this and the answer isn't sent back
 SAVING_NEEDS_SECONDS = 15.0  # always left over for saving the reply
@@ -227,7 +226,7 @@ async def _ask(deps: RunDeps, choice: CheckerChoice, work: Work, *, until: float
     if seconds < 1:
         raise CheckFailed("there was no time left")
     chars = sum(len(str(message.content)) for message in check_prompt(work))  # what's sent, not all that was read
-    ready = await ready_to_ask(deps, choice, kind=CHECK_USAGE, most=MOST_CHECKS, chars=chars)
+    ready = await ready_to_ask(deps, choice, kind=CHECK_USAGE, chars=chars)
     return await check_work(ready.model, work, seconds=seconds, spent=ready.spent)
 
 

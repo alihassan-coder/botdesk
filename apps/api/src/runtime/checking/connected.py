@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from langchain_core.language_models import BaseChatModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import Settings
@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 LIST_SECONDS = 4.0  # a provider's model list is cached; a slow one isn't worth holding a reply for
 CHECK_USAGE = "check"  # `usage_records.kind`
 OPINION_USAGE = "second_opinion"
+# Calls per run, both kinds together. Second opinions come first and take 3 at most, so the answer keeps its check
+# and the look after a correction.
+MOST_CALLS = 5
+MOST_OPINIONS = 3
 
 # (organization, the model that did the work, the run's requester) → who may check it.
 CheckersFor = Callable[[uuid.UUID, str, uuid.UUID | None], Awaitable[Chosen]]
@@ -78,13 +82,14 @@ class Ready(NamedTuple):
     spent: Spent  # to be told what the call used
 
 
-async def ready_to_ask(deps: "RunDeps", choice: CheckerChoice, *, kind: str, most: int, chars: int) -> Ready:
-    """The checker's model, when the run may still ask: `most` calls of this `kind` per run, within the
-    bot's and the organization's budgets (the check is on their bill). Raises `CheckFailed`."""
+async def ready_to_ask(deps: "RunDeps", choice: CheckerChoice, *, kind: str, chars: int) -> Ready:
+    """The checker's model, when the run may still ask: `MOST_CALLS` per run, within the bot's and the
+    organization's budgets (the check is on their bill). Raises `CheckFailed`."""
     async with deps.sessionmaker() as db:
-        calls = select(func.count()).where(UsageRecord.run_id == deps.run_id, UsageRecord.kind == kind)
-        if (await db.scalar(calls) or 0) >= most:
-            raise CheckFailed("this task had its share of checks")
+        calls = select(UsageRecord.kind).where(UsageRecord.run_id == deps.run_id)
+        asked = list(await db.scalars(calls.where(UsageRecord.kind.in_((CHECK_USAGE, OPINION_USAGE)))))
+    if len(asked) >= MOST_CALLS or (kind == OPINION_USAGE and asked.count(kind) >= MOST_OPINIONS):
+        raise CheckFailed("this task had its share of checks")
     try:
         model = await deps.model_for(choice.model_id)
     except ModelUnavailable as error:

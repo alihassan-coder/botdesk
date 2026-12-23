@@ -184,7 +184,7 @@ export const approvals: Approval[] = [
     id: "a_2", botId: "b_inbox", threadId: "t_inbox", riskClass: "external-send", status: "pending",
     title: "Decline vendor demo (Initech)", summary: "Politely declines and asks them to check back in Q2.",
     reason: "level=Ask before acting · risk=external-send · tainted=no → ask", tainted: false,
-    secondOpinion: { checker: "GPT", sentence: "you asked for a clear no, but the email offers to talk again in Q2" },
+    secondOpinion: { checker: "GPT", sentence: "the request says “a clear no”, but this says “Happy to reconnect in Q2”" },
     args: {
       to: "sales@initech.com",
       subject: "Re: Quick demo?",

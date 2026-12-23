@@ -38,6 +38,7 @@ from src.runtime.checking.sources import SourceCheck, check_sources
 from src.runtime.graph.context import _toolset
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
+from src.runtime.prompt import OWN_NOTE
 from src.runtime.skills import READ_SKILL
 from src.services import pricing, run_service, trust_service, usage_service
 
@@ -53,7 +54,6 @@ EARLIER_LINES = 6  # of the chat, for the checker to understand the request
 SENT_BACK = "sent_back"
 DONE = "done"
 
-OWN_NOTE = "[BotDesk]"  # how every message BotDesk itself writes into a run starts
 FIX_REQUEST = """\
 [BotDesk] The person hasn't got your answer yet: {who} checked it first, against what was asked and what you \
 did. This is what it found:

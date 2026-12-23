@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime
 
 from src.model_providers import Pricing
 
-PRICES_CHECKED = "2026-12-22"
+PRICES_CHECKED = "2026-12-23"
 
 # A model's price over time: `(effective_from, price)` steps, oldest first. None = no price from then.
 PriceSteps = list[tuple[date, Pricing | None]]
@@ -33,7 +33,7 @@ JANUARY_2027 = date(2027, 1, 1)
 def _claude(input_per_mtok: float, output_per_mtok: float, cache_read_per_mtok: float | None = None) -> Pricing:
     """A Claude model's price. Its prompt cache (https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
     a read costs 0.1x the input price unless the model has its own price, a 5-minute write 1.25x
-    (BotDesk asks for the 5-minute cache, `model_providers/anthropic.py`)."""
+    (BotDesk asks for the 5-minute cache, `model_providers/prompt_cache.py`)."""
     read = cache_read_per_mtok if cache_read_per_mtok is not None else round(input_per_mtok * 0.1, 6)
     return Pricing(input_per_mtok, output_per_mtok, read, round(input_per_mtok * 1.25, 6))
 
@@ -64,19 +64,19 @@ PRICE_TABLE: dict[str, dict[str, Pricing | PriceSteps]] = {
         "claude-haiku-4-5": _claude(1.0, 5.0),
     },
     # https://developers.openai.com/api/docs/pricing. Prompts up to 272K tokens (longer ones cost more).
-    # Cached input has its own price; from GPT-6.2 on (and 6.1 Terra, 6 Luna), so does writing it.
+    # Cached input has its own price; from GPT-5.6 on, so does writing it (1.25x the input, kept 30 minutes).
     "openai": {
         "gpt-6.3-astra": Pricing(8.0, 40.0, 0.40, 10.0),
-        "gpt-6.2-astra": Pricing(8.0, 40.0, 0.40),
+        "gpt-6.2-astra": Pricing(8.0, 40.0, 0.40, 10.0),
         "gpt-6.2-sol": Pricing(2.0, 10.0, 0.10, 2.50),
-        "gpt-6.1-sol": Pricing(2.0, 10.0, 0.10),
+        "gpt-6.1-sol": Pricing(2.0, 10.0, 0.10, 2.50),
         "gpt-6.1-terra": Pricing(1.0, 5.0, 0.05, 1.25),
-        "gpt-6-astra": Pricing(10.0, 50.0, 1.0),
-        "gpt-6-sol": Pricing(2.0, 10.0, 0.20),
+        "gpt-6-astra": Pricing(10.0, 50.0, 1.0, 12.50),
+        "gpt-6-sol": Pricing(2.0, 10.0, 0.20, 2.50),
         "gpt-6-luna": Pricing(0.10, 0.50, 0.01, 0.125),
-        "gpt-5.6-sol": Pricing(5.0, 30.0, 0.50),
-        "gpt-5.6-terra": Pricing(2.0, 12.0, 0.20),
-        "gpt-5.6-luna": Pricing(0.20, 1.20, 0.02),
+        "gpt-5.6-sol": Pricing(5.0, 30.0, 0.50, 6.25),
+        "gpt-5.6-terra": Pricing(2.0, 12.0, 0.20, 2.50),
+        "gpt-5.6-luna": Pricing(0.20, 1.20, 0.02, 0.25),
         "gpt-5.5": Pricing(5.0, 30.0, 0.50),
         "gpt-5.5-pro": Pricing(30.0, 180.0),
         "gpt-5.4": Pricing(2.50, 15.0, 0.25),

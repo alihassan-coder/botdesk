@@ -5,6 +5,7 @@ import logging
 import time
 import uuid
 from dataclasses import replace
+from datetime import datetime
 
 from langchain_core.messages import (
     AIMessage,
@@ -40,11 +41,12 @@ from src.runtime.graph.tool_offer import _matching_names, _more_tools, _offered
 from src.runtime.limits import limit_reached
 from src.runtime.plans import UPDATE_PLAN
 from src.runtime.prompt import (
+    CLOCK_STEP,
     COMPUTER_RUN_TOOL,
     build_prompt,
+    later_text,
     new_message_text,
     now_text,
-    prompt_clock,
 )
 from src.runtime.skills import READ_SKILL
 from src.services import (
@@ -93,6 +95,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         first_offer = _offered(state, tools_of_run, [])
         found = _matching_names(first_offer, tools_of_run, _trigger_text(state), limit=tool_search.PRESELECTED)
     offered = _offered(state, tools_of_run, found)
+    today, told_time_at, later = _clock(state, utcnow())
     prompt = build_prompt(
         bot_name=now.name,
         instructions=now.instructions,
@@ -109,9 +112,10 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         summary=state.get("summary"),
         more_tools=_more_tools(tools_of_run) if offered.on_demand else None,
         skills=_skill_cards(state),
-        today=now_text(prompt_clock(utcnow()), state.get("timezone")),
+        today=today,
     )
-    turns = state.get("turns", [])
+    # From here on the run only adds to what it sent before (`runtime/prompt.py`).
+    turns = [*state.get("turns", []), *(message_to_dict(HumanMessage(content=text)) for text in later)]
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
     model_id, backup = await _or_default(deps, *_models_now(state, now), local_agents="none")
     price = await deps.price_for(model_id)
@@ -177,6 +181,8 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "pending_calls": calls,
         "taken_message_ids": [*taken_before, *(str(message_id) for message_id in news)],
         "found_tools": found,
+        "today": today,
+        "told_time_at": told_time_at.isoformat(),
         "model_id": model_id,
         "backup_model_id": backup,
         "configured_models": [now.model_id, now.backup_model_id],
@@ -185,6 +191,17 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "security_level": now.security_level,
         "own_security_level": now.own_security_level,
     }
+
+
+def _clock(state: RunState, now: datetime) -> tuple[str, datetime, list[str]]:
+    """What the prompt says the time is (as it said at the run's first step), when the run was last told the
+    time, and the note that tells it again, when that was a while ago."""
+    zone, today, told_at = state.get("timezone"), state.get("today"), state.get("told_time_at")
+    if today is None or told_at is None:
+        return now_text(now, zone), now, []
+    if now - datetime.fromisoformat(told_at) < CLOCK_STEP:
+        return today, datetime.fromisoformat(told_at), []
+    return today, now, [later_text(now, zone)]
 
 
 async def _ask(

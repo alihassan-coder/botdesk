@@ -448,12 +448,13 @@ async def test_the_prompt_lists_teammates_and_a_child_is_told_its_task(org: Org)
     chief = org.prompt_text("Chief", 0)
     assert "You can hand tasks to teammates with team__handoff." in chief
     assert "Teammates:\n- Research (@research)\n- Sales (@sales): Sales" in chief
-    sales_system = org.model.prompts["Sales"][0][0].text
+    sales_prompt = org.model.prompts["Sales"][0]
     assert (
         "Chief (@chief) handed you a task for Ali Hassan. Do it with your own tools, then reply with the result: "
         "your reply goes back to Chief automatically, so don't @mention it. If you can't do it, say why."
-    ) in sales_system
-    assert "guest" not in sales_system and "Another bot @mentioned you" not in sales_system
+    ) in sales_prompt[-2].text  # BotDesk's note, right before the task
+    told = "\n".join(message.text for message in sales_prompt)
+    assert "guest" not in told and "Another bot @mentioned you" not in told
     trigger = org.model.prompts["Sales"][0][-1]
     assert isinstance(trigger, HumanMessage)
     assert trigger.text == "Task from Chief (@chief): Draft openers\n\nContext: Top 5 accounts"

@@ -1,4 +1,4 @@
-"""Chat models for providers that speak OpenAI's API but send more than OpenAI does.
+"""Chat models for OpenAI, and for providers that speak its API but send more than OpenAI does.
 
 A model that thinks before calling a tool sends its thinking along, sealed, and wants it back
 unchanged with the tool's result. LangChain's `ChatOpenAI` reads only OpenAI's own fields, so it
@@ -19,10 +19,25 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
 
+from src.model_providers.prompt_cache import CACHE_CONTROL, cache_key, has_cache_points, with_cache_control
+
 # Google's signature for a call Gemini didn't make itself, such as one from the model this run
 # started with: https://ai.google.dev/gemini-api/docs/thought-signatures (FAQ 1).
 SIGNATURE_FROM_ELSEWHERE = "skip_thought_signature_validator"
 _NO_SIGNATURE_NEEDED = re.compile(r"gemini-(?:1|2)(?:[.-]|$)")
+
+
+class OpenAIChat(ChatOpenAI):
+    """OpenAI itself. A bot's calls carry one key, so they reach the machine that still holds its prompt."""
+
+    def _get_request_payload(
+        self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        messages = self._convert_input(input_).to_messages()
+        if has_cache_points(messages):
+            kwargs = {"prompt_cache_key": cache_key(messages), **kwargs}
+        payload: dict[str, Any] = super()._get_request_payload(messages, stop=stop, **kwargs)
+        return payload
 
 
 class _KeepsReasoning(ChatOpenAI):
@@ -111,6 +126,20 @@ class OpenRouterChat(_KeepsReasoning):
         # Only to the model that thought it: another one can't open it.
         if details := _joined(entry["detail"] for entry in kept if entry["model"] == self.model_name):
             sent["reasoning_details"] = details
+
+    def _get_request_payload(
+        self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        """Claude keeps a prompt only when asked, here too (on instructions and people's messages); the other
+        models do it by themselves."""
+        messages = self._convert_input(input_).to_messages()
+        keep = self.model_name.startswith("anthropic/") and has_cache_points(messages)
+        if keep:
+            messages = with_cache_control(messages, on_replies=False)
+        payload = super()._get_request_payload(messages, stop=stop, **kwargs)
+        if keep:  # not a field of OpenAI's, so its client takes it apart from the others
+            payload["extra_body"] = {"cache_control": dict(CACHE_CONTROL), **(payload.get("extra_body") or {})}
+        return payload
 
 
 def _joined(pieces: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

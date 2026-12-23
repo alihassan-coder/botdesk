@@ -41,6 +41,10 @@ class RunState(TypedDict, total=False):
     # Where "today" is for this run, an IANA zone (missing in old checkpoints, or None: UTC).
     timezone: str | None
     memories: list[str]
+    # The time the run was told in its prompt, which stays as it was, and when it was last told a later one
+    # (ISO; both missing in older checkpoints: told at the next step).
+    today: str
+    told_time_at: str
     reply_message_id: str
     reply: str  # the text of every model step so far, joined
     turns: list[dict[str, Any]]  # this run's tool round trips, as LangChain message dicts

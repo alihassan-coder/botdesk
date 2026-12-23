@@ -55,7 +55,7 @@ from src.model_providers.problems import (
     too_long,
     too_many_tools,
 )
-from src.runtime.prompt import from_another_bot
+from src.runtime.prompt import from_another_bot, tells_the_time
 from src.services import default_model, pricing, provider_service
 from src.services.default_model import LocalAgents
 from src.services.model_catalog import ModelCatalog
@@ -146,7 +146,7 @@ class StandInModel(BaseChatModel):
 
     def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
         """The reply text, and the tool call to make (if any)."""
-        last = messages[-1] if messages else None
+        last = next((message for message in reversed(messages) if not tells_the_time(message)), None)
         if isinstance(last, ToolMessage):
             return f"Finished {last.name or 'the tool'}: {last.text}", None
         # Only a person's message can start a tool, never another bot's (it may quote outside text).

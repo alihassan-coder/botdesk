@@ -85,7 +85,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Read-only lookups in one step run at the same time (`run_reads`)
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count
 - [ ] Files: edit part of a file and search across files
-- [ ] Prompt order for caching (stable parts first) and caching on providers that support it
+- [x] Prompt order for caching (stable parts first) and caching on providers that support it: a run only adds to its prompt ([ADR 0048](adr/0048-a-run-only-adds-to-its-prompt.md))
 - [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
 
 ### Real AI

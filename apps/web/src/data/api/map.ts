@@ -436,7 +436,7 @@ function toTurnPlan(plan: ApiLocalTurn["plan"]): LocalTurn["plan"] {
 
 const toUndoable = ({ undo, undone }: ApiUndoable): Undoable => ({ ...(undo ? { undo } : {}), ...(undone ? { undone: { ...undone, at: asUtc(undone.at) } } : {}) });
 
-export const toUndoAnswer = ({ results, by, at }: ApiUndoAnswer): UndoAnswer => ({ results, by, at: asUtc(at) });
+export const toUndoAnswer = ({ results, by, at }: ApiUndoAnswer): UndoAnswer => ({ results, by, at: at && asUtc(at) });
 
 /* ---------- While you were away ---------- */
 

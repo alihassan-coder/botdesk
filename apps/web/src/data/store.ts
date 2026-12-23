@@ -43,7 +43,7 @@ import { afterUndo } from "@/lib/undo";
 import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
@@ -1181,6 +1181,7 @@ async function checkLeftChats() {
 const FILE_CHANGING_TOOLS = new Set(["files.save", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
+  if (event.kind === "message_saved" && isBeforeLoaded(event.threadId, event.data.message)) return;
   const unread = event.kind === "message_saved" && isNewFromSomeoneElse(event.threadId, event.data.message);
   set((st) => (st.org.id === orgId ? withRunStatus({ ...st, ...applyRunEvent(st, event) }) : st));
   if (unread) countUnread(event.threadId);
@@ -1212,6 +1213,13 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
 let viewedThreadId: string | null = null;
 
 const isLookingAt = (threadId: string) => viewedThreadId === threadId && isInUse();
+
+/** An old reply that went out again (what its bot did was undone, ADR 0051), from before the messages this chat
+ *  has loaded: scrolling up brings it, as it is now. */
+function isBeforeLoaded(threadId: string, message: ApiMessage) {
+  const oldest = state.threadLoads[threadId]?.hasOlder ? state.messages.find((m) => m.threadId === threadId) : undefined;
+  return oldest !== undefined && Date.parse(asUtc(message.createdAt)) < Date.parse(oldest.createdAt);
+}
 
 /** A saved message we haven't counted yet (a replay or your own doesn't count). A streamed reply is
  *  already in the store while it's written, so only a saved copy means it was seen before. While a

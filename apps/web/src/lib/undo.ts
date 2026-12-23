@@ -4,7 +4,7 @@ import type { Undoable, UndoAnswer } from "@/data/types";
 export function afterUndo<T extends Undoable>(thing: T, { results, by, at }: UndoAnswer): T {
   const offered = thing.undo?.actionIds ?? [];
   const mine = results.filter((result) => offered.includes(result.actionId) && result.state !== "failed");
-  if (mine.length === 0) return thing;
+  if (mine.length === 0 || !by || !at) return thing;
   const kept = mine.filter((result) => result.state === "kept");
   const before = thing.undone?.count ?? 0;
   const all = offered.length + before;

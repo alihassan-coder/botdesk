@@ -902,14 +902,15 @@ export interface ApiLocalTurn {
 /** What can still be undone of a receipt's row or an away action, and what was (ADR 0051). Left out by an API from before. */
 export interface ApiUndoable {
   undo?: { actionIds: string[] } | null;
-  undone?: { count: number; by: { id: string; name: string }; at: string; detail: string | null } | null;
+  undone?: { count: number; by: { id: string | null; name: string }; at: string; detail: string | null } | null;
 }
 
 /** `POST /orgs/{id}/actions/undo`. */
 export interface ApiUndoAnswer {
   results: { actionId: string; state: "undone" | "kept" | "failed"; detail: string | null }[];
-  by: { id: string; name: string };
-  at: string;
+  /** Null, like `at`, when every one failed. */
+  by: { id: string | null; name: string } | null;
+  at: string | null;
 }
 
 export interface ApiAwayItem {

@@ -23,7 +23,7 @@ describe("afterUndo", () => {
   it("keeps offering what couldn't be reached", () => {
     expect(afterUndo(row("a", "b"), answer({ a: "undone", b: "failed" }))).toEqual({ undo: { actionIds: ["b"] }, undone: { count: 1, by: ALI, at: AT, detail: null } });
     const untouched = row("a");
-    expect(afterUndo(untouched, answer({ a: "failed" }))).toBe(untouched);
+    expect(afterUndo(untouched, { ...answer({ a: "failed" }), by: null, at: null })).toBe(untouched);
   });
 
   it("adds to what was undone before", () => {

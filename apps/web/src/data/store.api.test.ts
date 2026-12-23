@@ -1132,6 +1132,19 @@ describe("chats on the API", () => {
     expect(state().threadLoads.t1).toEqual({ status: "ready", hasOlder: false });
   });
 
+  it("a reply that goes out again is shown as it is now, or waits for its page when that isn't loaded", async () => {
+    const newest = Array.from({ length: 50 }, (_, i) => message(`n${i}`, `New ${i}`, scoutSays, `2026-11-12T10:${String(i).padStart(2, "0")}:00Z`));
+    routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = { status: 200, body: newest };
+    actions.openThread("t1");
+    await vi.waitFor(() => expect(state().threadLoads.t1).toEqual({ status: "ready", hasOlder: true }));
+    const stream = FakeEventSource.last!;
+
+    stream.emit("message_saved", { data: { message: { ...newest[3], parts: [{ type: "text", text: "New 3, undone" }] } } });
+    stream.emit("message_saved", { data: { message: message("o1", "From long ago", scoutSays) } });
+    expect(texts()).toHaveLength(50);
+    expect(texts()[3]).toBe("New 3, undone");
+  });
+
   it("loadOlderMessages pages by the oldest message's time and id, so messages written together aren't skipped", async () => {
     const oldest = "0b8c2a52-0d6a-4c3e-9a51-6c9f3e8f1a01";
     const newest = Array.from({ length: 50 }, (_, i) =>

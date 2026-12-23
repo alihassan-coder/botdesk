@@ -11,6 +11,7 @@ import { WAIT_MS } from "../checks";
 import { startMcpServer, type McpEndpoint } from "../mcp-server";
 import { PERMISSION_SERVER, PERMISSION_TOOL, permissionEndpoint, type PermissionResult } from "../permission-mcp";
 import { readLines } from "../process/lines";
+import type { Exit, RunningProcess } from "../process/spawn";
 import type { AgentModel, PlanLimit, PlanStep, StepKind, TurnEvent, Usage } from "../types";
 import {
   agentResult,
@@ -45,12 +46,18 @@ export const CLAUDE_MODELS: AgentModel[] = [
   { id: "fable", name: "Fable" },
 ];
 
-export function createClaudeCodeAdapter({ timeouts = DETECT_TIMEOUTS }: { timeouts?: DetectTimeouts } = {}): AgentAdapter {
+/**
+ * Quiet for this long after its answer, or after it was stopped, Claude Code won't end by itself: something it
+ * started may never end.
+ */
+const EXIT_GRACE_MS = 30_000;
+
+export function createClaudeCodeAdapter({ timeouts = DETECT_TIMEOUTS, exitGraceMs = EXIT_GRACE_MS }: { timeouts?: DetectTimeouts; exitGraceMs?: number } = {}): AgentAdapter {
   return {
     id: BASE.id,
     name: BASE.name,
     detect: (env) => detect(env, timeouts).catch((error) => agentResult(BASE, { status: "error", detail: `The check failed: ${errorMessage(error)}` })),
-    runTurn,
+    runTurn: (input, io) => runTurn(input, io, exitGraceMs),
   };
 }
 
@@ -166,7 +173,7 @@ const PROMPT_SNAPSHOT_SINCE = [2, 1, 257];
 /** From here on, Claude Code can be told not to open the files a prompt names with @ by itself. */
 const FILE_MENTIONS_SINCE = [2, 1, 299];
 
-async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): Promise<TurnResult> {
+async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO, exitGraceMs: number): Promise<TurnResult> {
   const exe = await env.findExecutable(PROGRAMS);
   if (!exe) return { status: "failed", reply: "", error: "Claude Code isn't installed on this computer any more." };
   if (!isAtLeast(version, FILE_MENTIONS_SINCE) && turn.prompt.includes("@")) {
@@ -216,14 +223,14 @@ async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO): P
         if (isAtLeast(version, PROMPT_SNAPSHOT_SINCE)) args.push("--system-prompt-snapshot", "off");
       }
       if (turn.resumeSessionId) args.push("--resume", turn.resumeSessionId);
-      return await runClaude(env, exe, args, folder, turn, io);
+      return await runClaude(env, exe, args, folder, turn, io, exitGraceMs);
     } finally {
       await mcp.close();
     }
   });
 }
 
-async function runClaude(env: AgentEnv, exe: string, args: string[], folder: string, turn: TurnInput["turn"], io: TurnIO): Promise<TurnResult> {
+async function runClaude(env: AgentEnv, exe: string, args: string[], folder: string, turn: TurnInput["turn"], io: TurnIO, exitGraceMs: number): Promise<TurnResult> {
   const child = env.spawn({
     command: exe,
     args,
@@ -250,12 +257,19 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     stderr = (stderr + chunk).slice(-4_000);
   });
-  readLines(child.stdout, (line) => stream.line(line));
+  const end = endOf(child, { graceMs: exitGraceMs, isBusy: () => !io.signal.aborted && stream.isBusy });
+  readLines(child.stdout, (line) => {
+    stream.line(line);
+    if (stream.result) end.isDue(); // each word after its answer gives it the whole time again
+  });
   child.stdin.end(turn.prompt);
-  const stop = () => void child.stop();
+  const stop = () => {
+    void child.stop();
+    end.isDue();
+  };
   if (io.signal.aborted) stop();
   io.signal.addEventListener("abort", stop, { once: true });
-  const exit = await child.exited;
+  const exit = await end.reached;
   io.signal.removeEventListener("abort", stop);
 
   if (io.signal.aborted) return { status: "cancelled", reply: stream.reply(), sessionId: stream.sessionId };
@@ -264,8 +278,23 @@ async function runClaude(env: AgentEnv, exe: string, args: string[], folder: str
   if (turn.resumeSessionId && !stream.started && /no conversation found|session.*not found/i.test(stderr)) {
     return { status: "failed", reply: "", error: "The Claude Code session to continue is gone.", resumeFailed: true };
   }
-  const why = result?.text || lastLine(stderr) || (exit.error ? `It couldn't start: ${exit.error}` : `It stopped with exit code ${exit.code}.`);
+  const why = result?.text || lastLine(stderr) || (exit?.error ? `It couldn't start: ${exit.error}` : exit ? `It stopped with exit code ${exit.code}.` : "It didn't end.");
   return { status: "failed", reply: stream.reply(), error: cut(`Claude Code: ${why}`, 2000), sessionId: stream.sessionId, ...(stream.limit ? { limit: stream.limit } : {}) };
+}
+
+/**
+ * The program's end, however long it works. Once its end `isDue` it gets `graceMs` more, unless it `isBusy`; then
+ * its process tree is ended, and nobody waits for it any longer: null when even that didn't end it.
+ */
+function endOf(child: RunningProcess, { graceMs, isBusy }: { graceMs: number; isBusy: () => boolean }): { reached: Promise<Exit | null>; isDue: () => void } {
+  let timer: NodeJS.Timeout | undefined;
+  let giveUp: () => void = () => undefined;
+  const givenUp = new Promise<null>((resolve) => (giveUp = () => resolve(null)));
+  const isDue = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => (isBusy() ? isDue() : void child.stop().then(giveUp)), graceMs);
+  };
+  return { reached: Promise.race([child.exited, givenUp]).finally(() => clearTimeout(timer)), isDue };
 }
 
 /** The plan's limit in a `rate_limit_event`; null when it isn't reached, when paid usage goes on past it, or when waiting wouldn't help (it asks to buy credits). */
@@ -290,8 +319,14 @@ class ClaudeStream {
   private readonly steps = new Map<string, { title: string; kind: StepKind }>();
   /** Tool calls that get no step: BotDesk's server records its own tools, and a plan shows as the plan. */
   private readonly quiet = new Set<string>();
+  /** Tool calls without an answer yet, perhaps because a person is asked. */
+  private readonly open = new Set<string>();
 
   constructor(private readonly io: TurnIO) {}
+
+  get isBusy(): boolean {
+    return this.open.size > 0;
+  }
 
   reply(): string {
     return this.result && !this.result.isError && this.result.text ? this.result.text : this.collected;
@@ -372,6 +407,7 @@ class ClaudeStream {
     const id = asString(block.id);
     const name = asString(block.name);
     if (!id || !name) return;
+    this.open.add(id);
     this.newMessage = true;
     if (name === TODO_TOOL || name.startsWith(`mcp__${TOOLS_SERVER}__`)) {
       this.quiet.add(id);
@@ -387,6 +423,7 @@ class ClaudeStream {
   private toolResult(block: Record<string, unknown>): void {
     if (block.type !== "tool_result") return;
     const id = asString(block.tool_use_id);
+    if (id) this.open.delete(id);
     if (!id || this.quiet.has(id)) return;
     const step = this.steps.get(id) ?? { title: "Tool", kind: "other" as StepKind };
     const detail = toolResultText(block.content);

@@ -13,12 +13,12 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 from sqlalchemy import select, update
 
-from src.models import Bot, Organization, Run, UsageRecord
+from src.models import Bot, Organization, Run, ToolExecution, UsageRecord
 from src.runtime.chat_model import StandInModel
 from src.runtime.checking.checker import Work, check_prompt
 from src.runtime.checking.choose import Offer
@@ -43,22 +43,43 @@ WRONG_DAY: dict[str, Any] = {
 HANG = "hang"
 
 
-class Worker(StandInModel):
-    """Does the next thing in its script at each model step: a tool call, or words."""
+class Down(Exception):
+    """A provider that can't serve us now, as its library says it."""
 
-    script: list[str | tuple[str, dict[str, Any]]] = Field(default_factory=list)
+    status_code = 503
+
+
+class Worker(StandInModel):
+    """Does the next thing in its script at each model step: a tool call (perhaps with words before it), or
+    words, or it breaks or hangs. `offered`: the tools each step could call."""
+
+    script: list[Any] = Field(default_factory=list)
     prompts: list[list[BaseMessage]] = Field(default_factory=list)
+    offered: list[list[str]] = Field(default_factory=list)
+    bound: list[str] = Field(default_factory=list)
+    hanging: Any = Field(default_factory=asyncio.Event)
 
     def bind_tools(self, tools: Sequence[Any], *, tool_choice: str | None = None, **kwargs: Any) -> Any:
-        return self
+        return self.model_copy(update={"bound": [tool["function"]["name"] for tool in tools]})
 
     def _respond(self, messages: list[BaseMessage]) -> tuple[str, dict[str, Any] | None]:
         self.prompts.append(messages)
+        self.offered.append(self.bound)
         step = self.script.pop(0) if self.script else "Done."
+        if isinstance(step, BaseException):
+            raise step
         if isinstance(step, str):
             return step, None
-        name, args = step
-        return "", {"name": name, "args": args, "id": f"call_{uuid.uuid4().hex[:12]}"}
+        *said, name, args = step
+        return " ".join(said), {"name": name, "args": args, "id": f"call_{uuid.uuid4().hex[:12]}"}
+
+    async def _astream(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+        if self.script and self.script[0] == HANG:
+            self._respond(messages)
+            self.hanging.set()
+            await asyncio.sleep(60)
+        async for chunk in super()._astream(messages, *args, **kwargs):
+            yield chunk
 
 
 class CheckerModel(StandInModel):
@@ -68,6 +89,8 @@ class CheckerModel(StandInModel):
     prompts: list[str] = Field(default_factory=list)
     form: str = ""
     hanging: Any = Field(default_factory=asyncio.Event)
+    go_on: Any = Field(default_factory=asyncio.Event)
+    after_hanging: Any = None
 
     def bind_tools(self, tools: Sequence[Any], *, tool_choice: str | None = None, **kwargs: Any) -> Any:
         self.form = tools[0].__name__
@@ -84,7 +107,8 @@ class CheckerModel(StandInModel):
         answer = self.answers.pop(0) if self.answers else FINE
         if answer == HANG:
             self.hanging.set()
-            await asyncio.sleep(60)
+            await asyncio.wait_for(self.go_on.wait(), 60)
+            answer = self.after_hanging
         if isinstance(answer, Exception):
             raise answer
         call = {"name": self.form, "args": answer, "id": "call_1", "type": "tool_call"}
@@ -103,6 +127,7 @@ class Office:
     worker: Worker = field(default_factory=Worker)
     checker: CheckerModel = field(default_factory=CheckerModel)
     asked: list[str] = field(default_factory=list)  # the models that got to read something
+    others: dict[str, BaseChatModel] = field(default_factory=dict)  # more models, by id
 
     async def send(self, text: str = "When does it ship?") -> uuid.UUID:
         sent = await self.client.post(f"{self.chat}/messages", json={"text": text})
@@ -122,6 +147,13 @@ class Office:
 
     async def stop(self, run_id: uuid.UUID) -> Run:
         assert (await self.client.post(f"{self.org}/runs/{run_id}/cancel")).status_code in (200, 202, 204)
+        await self.app.state.runs.wait_until_idle()
+        return await self.ended(run_id)
+
+    async def restart(self, run_id: uuid.UUID) -> Run:
+        """The server goes down while this run's model writes."""
+        await asyncio.wait_for(self.worker.hanging.wait(), 20)
+        self.app.state.runs._runs[run_id].cancel()
         await self.app.state.runs.wait_until_idle()
         return await self.ended(run_id)
 
@@ -164,7 +196,7 @@ async def office() -> AsyncIterator[Office]:
 
         async def model_for(_org: uuid.UUID, model: str, _requester: uuid.UUID | None = None) -> BaseChatModel:
             office.asked.append(model)
-            return office.worker if model == WORKER else office.checker
+            return office.worker if model == WORKER else office.others.get(model, office.checker)
 
         async def offers(_org: uuid.UUID, _member: uuid.UUID | None) -> list[Offer]:
             return OFFERS
@@ -261,26 +293,111 @@ async def test_stopping_during_the_check_keeps_the_answer(office: Office, answer
     assert [text for text, _ in await office.replies()] == ["It ships on Friday."]
 
 
-async def test_stopping_while_a_fix_waits_for_approval_keeps_the_answer(office: Office) -> None:
-    office.worker.script = [SAVE, "It ships on Friday.", SEND]
+ACTS_AGAIN = [
+    SEND,
+    SAVE,
+    ("files__read", {"path": "plan.md"}),
+    ("team__handoff", {"bot": "@sam", "task": "Send it again"}),
+    ("update_plan", {"steps": [{"step": "Send it again", "status": "in_progress"}]}),
+    ("find_tools", {"query": "send an email"}),
+    ("read_skill", {"name": "email"}),
+    ("Let me send it again.", *SEND),
+]
+
+
+async def _did(office: Office, run_id: uuid.UUID) -> list[str]:
+    async with office.app.state.sessionmaker() as db:
+        calls = select(ToolExecution.tool_name).where(ToolExecution.run_id == run_id)
+        return list(await db.scalars(calls.order_by(ToolExecution.created_at)))
+
+
+async def _only_the_first_answer(office: Office, run: Run, did: list[str]) -> None:
+    text, receipt = await office.last()
+    assert (run.status, text) == ("succeeded", "It ships on Friday.")
+    assert rows(receipt, "not_confirmed") == ["Day: Claude found that the day is wrong."]
+    assert rows(receipt, "fixed") == []
+    assert await _did(office, run.id) == did
+
+
+@pytest.mark.parametrize("again", ACTS_AGAIN, ids=lambda step: str(step[-2]))
+async def test_a_bot_that_would_act_again_after_the_check_cant(office: Office, again: Any) -> None:
+    """It may only correct its words: a call it makes all the same never runs, and its first answer stands."""
+    office.worker.script = [SAVE, "It ships on Friday.", again, "Sent again."]
     office.checker.answers = [WRONG_DAY]
     run = await office.run()
-    assert run.status == "waiting_approval"
-    run = await office.stop(run.id)
-    text, receipt = await office.last()
-    assert (run.status, text) == ("cancelled", "It ships on Friday.")
-    assert rows(receipt, "not_confirmed") == ["Day: Claude found that the day is wrong."]
+    await _only_the_first_answer(office, run, ["files.save"])
+    assert office.worker.offered[1] != [] and office.worker.offered[2:] == [[]]  # no tool to call, asked once
+    assert (await office.client.get(f"{office.org}/approvals")).json() == []
+
+
+async def test_the_correcting_call_reads_what_was_done_as_words(office: Office) -> None:
+    """A provider refuses tool answers in a request without tools, so none are in it."""
+    office.worker.script = [SAVE, "It ships on Friday.", "It ships on Thursday."]
+    office.checker.answers = [WRONG_DAY, SOLVED]
+    await office.run()
+    sent = office.worker.prompts[-1]
+    assert not [message for message in sent if isinstance(message, ToolMessage) or getattr(message, "tool_calls", None)]
+    assert any("files.save" in str(message.content) and "plan.md" in str(message.content) for message in sent)
+
+
+async def test_the_backup_model_cant_act_again_either(office: Office) -> None:
+    await office.set_bot(backup_model_id="openai:gpt-6.1-sol")
+    backup = Worker(script=[SEND, "Sent again."])
+    office.others["openai:gpt-6.1-sol"] = backup
+    office.worker.script = [SAVE, "It ships on Friday.", Down()]
+    office.checker.answers = [WRONG_DAY]
+    run = await office.run()
+    await _only_the_first_answer(office, run, ["files.save"])
+    assert backup.offered == [[]]
+
+
+async def test_a_restart_while_the_answer_is_corrected_doesnt_give_the_tools_back(office: Office) -> None:
+    office.worker.script = [SAVE, "It ships on Friday.", HANG, SEND, "Sent again."]
+    office.checker.answers = [WRONG_DAY]
+    run_id = await office.send()
+    assert (await office.restart(run_id)).status == "running"
+    await office.app.state.runs.take_turn(run_id)
+    await _only_the_first_answer(office, await office.ended(run_id), ["files.save"])
+    assert office.worker.offered[2:] == [[], []]
+
+
+async def test_calls_saved_in_a_checkpoint_dont_run_once_the_answer_was_sent_back(office: Office) -> None:
+    office.worker.script = [SAVE, "It ships on Friday.", HANG]
+    office.checker.answers = [WRONG_DAY]
+    run_id = await office.send()
+    assert (await office.restart(run_id)).status == "running"
+    runs = office.app.state.runs
+    config = {"configurable": {"thread_id": str(run_id)}}
+    waiting = [{"id": f"call_{n}", "name": name, "args": args} for n, (name, args) in enumerate([SAVE, SEND])]
+    await runs._graph.aupdate_state(config, {"pending_calls": waiting}, as_node="call_model")
+    await runs.take_turn(run_id)
+    await _only_the_first_answer(office, await office.ended(run_id), ["files.save"])
+
+
+async def test_messages_sent_while_it_corrects_wait_for_their_own_run(office: Office) -> None:
+    """The correcting call has no tools, so it leaves them to a run that has."""
+    office.worker.script = [SAVE, "It ships on Friday.", "It ships on Thursday.", "Told Bob."]
+    office.checker.answers = [HANG]
+    office.checker.after_hanging = WRONG_DAY
+    run_id = await office.send()
+    await asyncio.wait_for(office.checker.hanging.wait(), 20)
+    waiting = await office.send("Also tell Bob")
+    assert (await office.client.post(f"{office.org}/runs/{waiting}/send-now")).status_code == 200
+    office.checker.go_on.set()
+    await office.app.state.runs.wait_until_idle()
+    assert (await office.ended(run_id)).status == "succeeded"
+    assert [text for text, _ in await office.replies()] == ["It ships on Thursday.", "Told Bob."]
+    assert "Also tell Bob" not in "".join(str(message.content) for message in office.worker.prompts[2])
 
 
 async def test_a_run_that_paused_for_an_approval_is_checked_when_it_carries_on(office: Office) -> None:
     office.worker.script = [SEND, "I told Sara it ships on Friday.", "I told Sara it ships on Thursday."]
     office.checker.answers = [
-        {"looks_wrong": False, "sentence": ""},  # the second opinion on the approval
         {"problems": [{**WRONG_DAY["problems"][0], "evidence": "ships on Friday", "action": 1}], "solved": []},
         SOLVED,
     ]
     assert (await office.run("Tell Sara the plan")).status == "waiting_approval"
-    assert len(office.checker.prompts) == 1  # the answer isn't written yet, so it isn't checked
+    assert office.checker.prompts == []  # the answer isn't written yet, so it isn't checked
     await office.approve()
     text, receipt = await office.last()
     assert text == "I told Sara it ships on Thursday."

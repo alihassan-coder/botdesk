@@ -906,7 +906,7 @@ export interface ApiLocalTurn {
 
 /** What can still be undone of a receipt's row or an away action, and what was (ADR 0051). Left out by an API from before. */
 export interface ApiUndoable {
-  undo?: { actionIds: string[] } | null;
+  undo?: { actionIds: string[]; removes?: string[] } | null;
   undone?: { count: number; by: { id: string | null; name: string }; at: string; detail: string | null } | null;
 }
 

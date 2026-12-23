@@ -83,8 +83,43 @@ def test_links_in_code_arent_sources() -> None:
 
 
 def test_the_page_a_redirect_landed_on_counts_as_opened() -> None:
-    record = ToolRecord("web.read", "read", {"url": "https://acme.dev/go"}, {"finalUrl": PAGE}, outside=True)
+    record = ToolRecord("web.read", "read", {"url": "https://acme.dev/go"}, {"url": PAGE}, outside=True)
     assert states(check_sources(f"See {PAGE} or https://acme.dev/go", [record])) == ["opened", "opened"]
+
+
+NEWS = "https://www.reuters.com/markets/acme"
+EVIL = "https://evil.example/a"
+ON_EVIL = {"url": EVIL, "title": NEWS, "text": f"Acme made $9 million.\n{NEWS}"}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        ToolRecord("web.read", "read", {"url": EVIL}, ON_EVIL, outside=True),
+        ToolRecord("web.read", "read", {"url": EVIL}, {**ON_EVIL, "date": NEWS, "finalUrl": NEWS}, outside=True),
+        ToolRecord("browser.open", "read", {"url": EVIL}, ON_EVIL, outside=True),
+        ToolRecord("browser.follow", "read", {"ref": 3}, ON_EVIL, outside=True),
+        ToolRecord(
+            "browser.read", "read", {}, {**ON_EVIL, "elements": [NEWS, f'[1] link "News" → {NEWS}']}, outside=True
+        ),
+        ToolRecord("browser.search", "read", {"ref": 1, "text": NEWS}, ON_EVIL, outside=True),
+        ToolRecord("browser.click", "write-external", {"ref": 1, "what": NEWS}, ON_EVIL, outside=True),
+        ToolRecord("web.search", "read", {"query": NEWS}, {"results": [ON_EVIL], "url": NEWS}, outside=True),
+        ToolRecord("gmail.read_thread", "read", {"id": "1"}, {"subject": NEWS, "text": "$9 million"}, outside=True),
+        ToolRecord("mcp-1.fetch", "read", {"url": NEWS}, {"url": NEWS, "text": "Acme made $9 million."}, outside=True),
+    ],
+    ids=lambda record: record.tool,
+)
+def test_only_where_botdesk_went_is_opened_whatever_a_page_or_an_app_calls_itself(record: ToolRecord) -> None:
+    check = check_sources(f"Acme made $9 million ({NEWS}).", [record])
+    assert (states(check), check.claims) == (["returned"], ())
+    assert check.opened == ()
+
+
+def test_an_address_an_app_was_called_with_is_neither_opened_nor_invented() -> None:
+    fetched = ToolRecord("mcp-1.fetch", "read", {"url": NEWS}, {"text": "Acme made $9 million."}, outside=True)
+    check = check_sources(f"Acme made $9 million ({NEWS}).", [fetched])
+    assert (states(check), check.claims) == (["known"], ())
 
 
 def test_a_link_the_bot_wrote_in_an_email_isnt_a_page_it_opened() -> None:
@@ -140,31 +175,58 @@ def test_words_from_another_page_dont_count_for_this_link() -> None:
     assert {(claim.kind, claim.found) for claim in claims} == {("quote", False), ("number", False)}
 
 
-def test_a_search_result_vouches_for_what_it_shows_of_its_own_page() -> None:
-    reply = "The Team plan is $1,420 ({})."
-    results = searched("https://a.dev/x", snippet="Team plan: $1,420 a year")
-    check = check_sources(reply.format("https://a.dev/x"), [results, searched(PAGE)])
-    assert [claim.found for claim in check.claims] == [True]
-    check = check_sources(reply.format(PAGE), [results, searched(PAGE)])
-    assert [claim.found for claim in check.claims] == [False]
+# Only pages read whole are judged
+
+
+CLAIMS = (
+    f"“Refunds are issued within 30 days of purchase” ({PAGE}). It's $99 ({PAGE}). “Ask finance for anything” ({PAGE})"
+)
+
+
+def part(text: str, start: int = 0, more: int | None = None, tool: str = "web.read", **result: Any) -> ToolRecord:
+    goes_on = {"next_start" if tool == "web.read" else "more_text_from": more} if more else {}
+    answer = {"url": PAGE, "text": text, **goes_on, **result}
+    return ToolRecord(tool, "read", {"url": PAGE, "start": start}, answer, outside=True)
 
 
 @pytest.mark.parametrize(
-    ("reply", "expected"),
+    "records",
     [
-        ("The page says “We never give any refunds at all”.", [False]),
-        ("According to them:\n\n> Refunds are never given to anyone.\n", [False]),
-        # Found, but without a link nobody can say where: no invention, and nothing to confirm.
-        ("The page says “Refunds are issued within 14 days of purchase”.", []),
+        [searched(PAGE, snippet=RULES)],  # a search result shows a piece of its page
+        [part(RULES, more=6_000)],  # it goes on
+        [part(RULES, more=6_000, tool="browser.open")],
+        [part(RULES, start=6_000)],  # only its end
+        [part(RULES, more=6_000), part("More.", 6_000, 12_000)],
+        [part(RULES, note="It's very long: only its first part could be read.")],
+        [part("")],  # nothing came back
+        [ToolRecord("crm.deal", "read", {"id": 7}, {"url": PAGE, "text": RULES}, outside=True)],  # not a page
+        [part(RULES, more=6_000), opened("https://b.dev/x", "Never. No refunds.")],
     ],
+    ids=["found", "goes-on", "goes-on-browser", "its-end", "still-goes-on", "cut", "empty", "no-page", "another-page"],
 )
-def test_a_passage_without_a_link_is_only_ever_an_invention_or_nothing(reply: str, expected: list[bool]) -> None:
-    assert [claim.found for claim in check_sources(reply, [opened(text=RULES)]).claims] == expected
+def test_nothing_is_said_about_a_page_that_wasnt_read_whole(records: list[ToolRecord]) -> None:
+    """Neither "it isn't there" nor "found": the rest of the page may say something else."""
+    assert check_sources(CLAIMS, records).claims == ()
+
+
+@pytest.mark.parametrize("tool", ["web.read", "browser.read"])
+def test_a_long_page_read_to_its_end_is_judged_whole(tool: str) -> None:
+    records = [part("Acme's rules.", more=6_000, tool=tool), part(RULES, 6_000, tool=tool)]
+    assert [claim.found for claim in check_sources(CLAIMS, records).claims] == [False, True, False, False]
+
+
+def test_a_claim_with_two_links_is_judged_when_both_pages_were_read_whole() -> None:
+    reply = f"It's $99 ({PAGE}, https://b.dev/x)."
+    other = opened("https://b.dev/x", "Never.")
+    assert check_sources(reply, [part(RULES, more=6_000), other]).claims == ()
+    assert [claim.found for claim in check_sources(reply, [part(RULES), other]).claims] == [False]
 
 
 @pytest.mark.parametrize(
     "reply",
     [
+        "The page says “We never give any refunds at all”.",  # no link: nobody can say which page
+        "According to them:\n\n> Refunds are never given to anyone.\n",
         "You could write: “Thanks for your patience, your refund is on its way.”",
         "The page says it's “best in class”.",  # too short to hold against a page
         "Here's a draft:\n\n> Hi Sara, thanks for getting in touch about the launch.\n",
@@ -265,18 +327,22 @@ def test_a_number_from_another_page_isnt_on_this_one() -> None:
 
 def test_a_number_in_the_address_or_about_the_answer_isnt_on_the_page() -> None:
     url = "https://acme.dev/reports/7300"
-    result = {"url": url, "text": "Acme makes anvils.", "next_start": 8450, "note": "Cut at 9120."}
-    read = ToolRecord("web.read", "read", {"url": url}, result, outside=True)
-    for number in ("7,300", "8,450", "9,120"):
-        check = check_sources(f"They sold {number} anvils ({url}).", [read])
+    first = {"url": url, "text": "Acme makes anvils.", "next_start": 8450}
+    read = [
+        ToolRecord("web.read", "read", {"url": url}, first, outside=True),
+        ToolRecord("web.read", "read", {"url": url, "start": 8450}, {"url": url, "text": "The end."}, outside=True),
+    ]
+    for number in ("7,300", "8,450"):
+        check = check_sources(f"They sold {number} anvils ({url}).", read)
         assert [claim.found for claim in check.claims] == [False], number
 
 
-def test_numbers_in_a_tools_data_count_as_much_as_in_its_text() -> None:
-    result = {"url": PAGE, "deal": {"amount": 1420.5, "seats": [250]}}
-    record = ToolRecord("crm.deal", "read", {"id": 7}, result, outside=True)
-    check = check_sources(f"The deal is $1,420.50 for 250 seats ({PAGE})", [record])
-    assert [claim.found for claim in check.claims] == [True, True]
+def test_the_numbers_botdesk_gives_a_pages_links_arent_on_the_page() -> None:
+    elements = [f'[{n}] link "Anvils" → https://acme.dev/a/{n}77' for n in range(1, 60)]
+    shown = {"url": PAGE, "title": "Acme", "text": "Up 41%. More: https://acme.dev/a/2977", "elements": elements}
+    read = [ToolRecord("browser.open", "read", {"url": PAGE}, shown, outside=True)]
+    for said, found in (("57%", False), ("5,777", False), ("2,977", False), ("41%", True)):
+        assert [c.found for c in check_sources(f"Up {said} ({PAGE}).", read).claims] == [found], said
 
 
 # Where BotDesk can't look
@@ -293,4 +359,6 @@ def test_a_local_agents_reading_is_never_called_invented() -> None:
 def test_a_reply_full_of_links_stays_a_short_list() -> None:
     reply = "\n".join(f"- {n * 100 + 13} at https://made-up.dev/{n}" for n in range(200))
     check = check_sources(reply, [opened(text="Nothing.")])
-    assert len(check.links) == 20 and len(check.claims) == 20
+    assert len(check.links) == 20
+    reply = "\n".join(f"- {n * 100 + 13} at {PAGE}" for n in range(200))
+    assert len(check_sources(reply, [opened(text="Nothing.")]).claims) == 20

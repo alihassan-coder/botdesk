@@ -275,13 +275,14 @@ def _is_agents_own(approval: Approval) -> bool:
 
 
 def _asks_for_what_was_read(approval: Approval) -> bool:
-    """A local agent's call to one of BotDesk's tools that asks only because the agent has read its member's
-    computer (ADR 0042): what may go out is that member's, so only they say yes."""
-    return approval.local_turn_id is not None and READ_TRACE in approval.reason
+    """A call that could send out what a local agent read on its member's computer (ADR 0042): that agent's own,
+    or a teammate's it handed the work to or mentioned. What may go out is that member's, so only they say yes."""
+    return READ_TRACE in approval.reason
 
 
 async def _require_computers_owner(db: AsyncSession, approval: Approval, user_id: uuid.UUID) -> None:
-    owner = await db.scalar(select(LocalTurn.requester_id).where(LocalTurn.id == approval.local_turn_id))
+    """The person the run works for: a local agent works on their computer, and its teammates' runs keep them."""
+    owner = await db.scalar(select(Run.requester_id).where(Run.id == approval.run_id))
     if owner != user_id:
         raise Forbidden(NOT_YOUR_COMPUTER)
 

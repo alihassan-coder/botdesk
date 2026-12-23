@@ -42,7 +42,7 @@
       "inputSchema": {
         "properties": {
           "label_ids": {
-            "description": "Label ids from gmail.list_labels: the user's own (Label_12) or system ones such as STARRED, IMPORTANT, UNREAD (remove it to mark as read) or INBOX. Not TRASH or SPAM: use gmail.trash.",
+            "description": "Label ids from gmail.list_labels: the user's own (Label_12), STARRED, IMPORTANT or UNREAD. Not INBOX, TRASH, SPAM or a CATEGORY_ tab: adding a label never moves mail.",
             "items": {
               "type": "string"
             },
@@ -62,7 +62,7 @@
           "thread_id",
           "label_ids"
         ],
-        "title": "LabelArgs",
+        "title": "AddLabelArgs",
         "type": "object"
       },
       "name": "add_labels",

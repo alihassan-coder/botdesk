@@ -2,7 +2,6 @@
 same policy, approvals and record as any bot's. A call runs at most once however often the app asks, never
 after the turn ended, and never for another computer's turn."""
 
-import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -14,6 +13,8 @@ from sqlalchemy import delete, select, update
 
 from src.core.database import utcnow
 from src.models import Approval, Bot, BotSkill, BotTool, Membership, Organization, Run, Skill, Task, ToolExecution
+from src.runtime.checking.receipt import MAYBE
+from src.services.approval_service import NOT_YOUR_COMPUTER
 from tests.local_agents.conftest import BACKUP, CODER_MODEL, Desk
 from tests.local_agents.desktops import DESKTOP, bearer, ready_desktop
 
@@ -226,19 +227,7 @@ async def test_a_risky_call_waits_for_a_person_then_runs_once(desk: Desk) -> Non
     assert [part["type"] for part in reply["parts"]] == ["approval", "tool-call", "text", "receipt"]
 
 
-async def test_a_waiting_call_wakes_when_someone_decides(desk: Desk) -> None:
-    _, turn, _ = await working(desk)
-    waiting = asyncio.create_task(call(desk, turn, "demo__send_email", EMAIL, wait=20))
-    for _ in range(200):
-        if (await desk.client.get(f"{desk.org}/approvals")).json():
-            break
-        await asyncio.sleep(0.05)
-
-    await decide(desk, (await the_approval(desk))["id"])
-    answer = await asyncio.wait_for(waiting, 10)
-
-    assert answer["status"] == "done"
-    assert len(outbox(desk)) == 1
+# A call that waits and is woken by the decision: test_local_tools_postgres.py, where each has its own connection.
 
 
 async def test_a_denied_call_tells_the_agent_a_person_said_no(desk: Desk) -> None:
@@ -831,6 +820,13 @@ async def test_a_bot_the_reply_mentions_asks_before_it_sends_what_was_read(desk:
         [mentioned] = await db.scalars(select(Run).where(Run.bot_id == sales.id))
     assert (mentioned.has_read, mentioned.status) == (True, "waiting_approval")
 
+    # What may go out was read on Ali's computer: nobody else in the chat can let it.
+    approval = await the_approval(desk)
+    await desk.as_member("sara@acme.dev")
+    refused = await decide(desk, approval["id"])
+    assert (refused.status_code, refused.json()["detail"]) == (403, NOT_YOUR_COMPUTER)
+    await desk.as_member("ali@acme.dev")
+
     desk.backup.plan = [("site__post", {})]
     assert (await desk.client.post(f"{desk.org}/runs/{mentioned.id}/cancel")).status_code == 200
     await desk.idle()
@@ -871,9 +867,9 @@ async def test_the_backup_model_that_takes_over_asks_before_it_sends_what_was_re
     assert (await the_approval(desk))["reason"].endswith("it has read this computer")
 
 
-@pytest.mark.parametrize(("level", "hers"), [("autonomous", 403), ("ask-before-acting", 200)])
-async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, level: str, hers: int) -> None:
-    """Asked only because of what it read: Ali's alone. Asked at any rate: anyone in the chat decides, as usual."""
+@pytest.mark.parametrize("level", ["autonomous", "ask-before-acting"])
+async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, level: str) -> None:
+    """Also where the bot would have asked at any rate: a teammate can't know what of Ali's is in there."""
     turn, _ = await _having_read(desk, level, thread=await _group(desk))
     await call(desk, turn, "site__post")
     approval = await the_approval(desk)
@@ -881,11 +877,10 @@ async def test_only_its_owner_lets_out_what_was_read_on_a_computer(desk: Desk, l
     await desk.as_member("sara@acme.dev")
     by_sara = await decide(desk, approval["id"])
 
-    assert by_sara.status_code == hers, by_sara.text
-    if hers == 403:
-        assert by_sara.json()["detail"] == "Only the member whose computer this runs on can decide it."
-        await desk.as_member("ali@acme.dev")
-        assert (await decide(desk, approval["id"])).status_code == 200
+    assert by_sara.status_code == 403, by_sara.text
+    assert by_sara.json()["detail"] == "Only the member whose computer this runs on can decide it."
+    await desk.as_member("ali@acme.dev")
+    assert (await decide(desk, approval["id"])).status_code == 200
 
 
 async def test_a_call_nobody_knows_the_end_of_stays_unknown_after_the_turn(desk: Desk) -> None:
@@ -902,8 +897,35 @@ async def test_a_call_nobody_knows_the_end_of_stays_unknown_after_the_turn(desk:
     assert (await desk.run(run_id)).status == "succeeded"  # no person has to answer for it
     [saved] = await calls(desk, run_id)
     assert saved.status == "unknown"
-    [line, _] = (await desk.messages(thread))[-1]["parts"]
+    [line, _, receipt] = (await desk.messages(thread))[-1]["parts"]
     assert (line["type"], line["status"]) == ("tool-call", "unknown")
+    assert [(row["state"], row["detail"]) for row in receipt["rows"]] == [("not_confirmed", MAYBE)]
+
+
+async def test_an_email_that_may_have_gone_out_is_in_the_receipt_also_when_a_second_one_did(desk: Desk) -> None:
+    thread, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__send_email", EMAIL)
+    await decide(desk, (await the_approval(desk))["id"])
+    await call(desk, turn, "demo__send_email", EMAIL)
+    async with desk.db() as db:  # the answer was lost on the way
+        lost = {"status": "started", "result": None, "finished_at": None, "confirmation": None}
+        await db.execute(update(ToolExecution).values(**lost, started_at=utcnow() - timedelta(minutes=2)))
+        await db.commit()
+    assert (await call(desk, turn, "demo__send_email", EMAIL))["isError"] is True
+    await call(desk, turn, "demo__send_email", EMAIL, call_id="c2")
+    again = [a for a in (await desk.client.get(f"{desk.org}/approvals")).json() if a["status"] == "pending"]
+    await decide(desk, again[0]["id"])
+    await call(desk, turn, "demo__send_email", EMAIL, call_id="c2")
+
+    await desk.finish(turn, reply="I sent it.")
+
+    assert sorted(c.status for c in await calls(desk, run_id)) == ["succeeded", "unknown"]
+    receipt = (await desk.messages(thread))[-1]["parts"][-1]
+    assert [row["state"] for row in receipt["rows"]] == ["not_confirmed", "confirmed"]
+    assert (receipt["rows"][0]["title"], receipt["rows"][0]["detail"]) == (
+        "Send an email to ali@example.com: Launch",
+        MAYBE,
+    )
 
 
 async def test_a_turn_isnt_handed_to_someone_who_left_the_organization(desk: Desk) -> None:

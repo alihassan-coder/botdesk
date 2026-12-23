@@ -2,11 +2,14 @@
 
 `check_sources` takes the reply and the run's tool records and says:
 
-- for each **link** in the reply, whether a tool opened it in this run, an outside answer held it, or the
+- for each **link** in the reply, whether BotDesk opened it in this run, an outside answer held it, or the
   bot had it from the chat or its own files; else nobody saw it: it came out of the model's head;
-- for each **number and quoted passage next to a link**, whether it is on the page behind that very link;
-- for a **passage said to come from somewhere** without a link ("the page says …"), whether it is anywhere
-  in what the run read. Wording the bot suggests ("you could write: …") isn't a quote from anywhere.
+- for each **number and quoted passage next to a link**, whether it is on the page behind that very link.
+  Only for a page the run opened and read to its end: about any other (a search result, a long page read in
+  part, one that needed a sign-in) it says nothing, for or against.
+
+Opened is only where BotDesk's own page tools went. A page writes its own title, text and links, and an app
+its whole answer: an address in there was read, not opened, however it's laid out.
 
 Only what came from outside BotDesk is proof. What the bot wrote, saved or was told is not: a number it
 made up, saved in a file and read back is still made up.
@@ -25,7 +28,8 @@ from decimal import Decimal
 from typing import Any, Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-# opened: a tool went there; returned: an outside answer held it; known: from the chat, or a file it was given.
+# opened: BotDesk went there; returned: an outside answer held it, so it's no invention, and no proof;
+# known: from the chat, a file it was given, or what it called an app with.
 LinkState = Literal["opened", "returned", "known", "not_seen"]
 ClaimKind = Literal["quote", "number"]
 
@@ -57,7 +61,7 @@ class ClaimCheck:
     kind: ClaimKind
     text: str  # as the reply has it
     found: bool
-    url: str | None = None  # the link it stands next to
+    url: str  # the link it stands next to
 
 
 @dataclass(frozen=True)
@@ -66,8 +70,8 @@ class SourceCheck:
     claims: tuple[ClaimCheck, ...] = ()
 
     @property
-    def seen(self) -> tuple[LinkCheck, ...]:
-        return tuple(link for link in self.links if link.state in ("opened", "returned"))
+    def opened(self) -> tuple[LinkCheck, ...]:
+        return tuple(link for link in self.links if link.state == "opened")
 
     @property
     def not_seen(self) -> tuple[LinkCheck, ...]:
@@ -93,12 +97,7 @@ def check_sources(
         return SourceCheck()
     prose = _CODE.sub(" ", reply)
     read = _Read.of(records, given)
-    links = _link_checks(prose, read)
-    if not records:  # nothing was read, so there's nothing to hold a passage against
-        return SourceCheck(links=links)
-    # Links it was given, or used in a command: BotDesk never saw what's behind them, so it can't say.
-    unseen = {_address(link.url) for link in links if link.state == "known"}
-    return SourceCheck(links=links, claims=tuple(_claims(prose, read, unseen, this_year))[:MAX_CLAIMS])
+    return SourceCheck(_link_checks(prose, read), tuple(_claims(prose, read, this_year))[:MAX_CLAIMS])
 
 
 # Links
@@ -153,34 +152,39 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(inner)
 
 
-def _dicts(value: Any) -> Iterator[dict[str, Any]]:
-    if isinstance(value, dict):
-        yield value
-        for inner in value.values():
-            yield from _dicts(inner)
-    elif isinstance(value, list):
-        for inner in value:
-            yield from _dicts(inner)
-
-
-def _own_addresses(values: dict[str, Any]) -> set[str]:
-    """The addresses these fields are about: a field that holds one web address and nothing else."""
-    return {_address(text) for text in values.values() if isinstance(text, str) and _ONE_LINK.fullmatch(text.strip())}
+def _addresses_in(*values: Any) -> set[str]:
+    """The ones among these that are a web address and nothing else."""
+    return {_address(text) for text in values if isinstance(text, str) and _ONE_LINK.fullmatch(text.strip())}
 
 
 # What a tool says about its own answer, not what the page says.
 _ABOUT_THE_ANSWER = frozenset({"next_start", "more_text_from", "start", "status", "note", "query"})
 
 
+_NUMBERED = re.compile(r"^\[\d+\] ")  # "[57] link "Prices" → https://…": the 57 is BotDesk's, not the page's
+
+
 def _on_the_page(answer: dict[str, Any]) -> list[str]:
     """What the page itself says. Its address isn't: a year in a link confirms nothing."""
     said = {key: value for key, value in answer.items() if key not in _ABOUT_THE_ANSWER}
-    return [text for text in _strings(said) if not _ONE_LINK.fullmatch(text.strip())]
+    return [_NUMBERED.sub("", text) for text in _strings(said) if not _ONE_LINK.fullmatch(text.strip())]
 
 
-# Tools that change something and answer with the page they landed on. (Not typing into one: the page then
-# shows the bot's own words.)
-_SHOWS_A_PAGE = frozenset({"browser.click"})
+# A click changes something and answers with the page it landed on. (Typing into one isn't here: the page
+# then shows the bot's own words.)
+_CLICK = "browser.click"
+# Tools whose answer is a page's own text, from `start` on, and says where it goes on if that wasn't all.
+_SHOWS_PAGES = frozenset({"web.read", "browser.open", "browser.read", "browser.follow", "browser.back", _CLICK})
+_GOES_ON_AT = ("next_start", "more_text_from")
+# Tools that go to a page: these, and a site's search, whose page shows the bot's own words again.
+_GOES_TO_PAGES = _SHOWS_PAGES | {"browser.search"}
+
+
+def _went_to(record: ToolRecord) -> set[str]:
+    """The page BotDesk's own tool went to: the address it was given, and the one it ended up at."""
+    if record.tool not in _GOES_TO_PAGES:
+        return set()
+    return _addresses_in(record.args.get("url"), record.result.get("url"))
 
 
 @dataclass
@@ -190,35 +194,51 @@ class _Read:
     opened: set[str] = field(default_factory=set)
     returned: set[str] = field(default_factory=set)
     known: set[str] = field(default_factory=set)  # from the chat, or a file the bot didn't write now
-    pages: dict[str, list[str]] = field(default_factory=dict)  # address → the text that came with it
-    everything: list[str] = field(default_factory=list)  # all of it, the bot's own writing too
+    pages: dict[str, list[str]] = field(default_factory=dict)  # address of a page → its text, as far as read
+    read_from: dict[str, set[int]] = field(default_factory=dict)  # address → where its text was read from
+    goes_on: dict[str, set[int]] = field(default_factory=dict)  # address → where there was more to read
 
     @classmethod
     def of(cls, records: Sequence[ToolRecord], given: str) -> "_Read":
-        read = cls(known={_address(url) for url in _urls(given)}, everything=[given])
+        read = cls(known={_address(url) for url in _urls(given)})
         wrote: set[str] = set()  # by the bot so far: seeing its own words again is no source
         for record in records:
             answer = list(_strings(record.result))
-            read.everything += [*answer, *(_strings(record.args) if record.risk != "read" else ())]
             addresses = {_address(url) for text in answer for url in _urls(text)} - wrote
             if record.risk != "read":
                 in_a_command = {_address(url) for text in _strings(record.args) for url in _urls(text)}
-                read.known |= in_a_command if record.tool.startswith("computer.") else _own_addresses(record.args)
+                given_to_it = _addresses_in(*record.args.values())
+                read.known |= in_a_command if record.tool.startswith("computer.") else given_to_it
                 wrote |= {_address(url) for text in _strings(record.args) for url in _urls(text)}
-            if record.risk != "read" and record.tool not in _SHOWS_A_PAGE:
+            if record.risk != "read" and record.tool != _CLICK:
                 continue
             if not record.outside:  # its files, its team: someone may have put it there, or the bot itself
                 read.known |= addresses
                 continue
             read.returned |= addresses
-            went_to = _own_addresses(record.args) | _own_addresses(record.result)
+            went_to = _went_to(record)
             read.opened |= went_to
+            read.known |= _addresses_in(*record.args.values())  # what an app did with it, only the app knows
+            if record.tool not in _SHOWS_PAGES or not str(record.result.get("text") or "").strip():
+                continue
             for address in went_to:
                 read.pages.setdefault(address, []).extend(_on_the_page(record.result))
-            for item in _dicts([value for value in record.result.values() if isinstance(value, dict | list)]):
-                for address in _own_addresses(item):  # a search result: what it says about that page
-                    read.pages.setdefault(address, []).extend(_on_the_page(item))
+                if not record.result.get("note"):  # it says why this may not be all: a sign-in, a script
+                    read.read_from.setdefault(address, set()).add(int(record.args.get("start") or 0))
+                more = {int(record.result[key]) for key in _GOES_ON_AT if record.result.get(key)}
+                read.goes_on.setdefault(address, set()).update(more)
         return read
+
+    def whole_pages(self, urls: Iterable[str]) -> list[list[str]] | None:
+        """The texts of the pages behind these links, when each was read from its first character to its
+        last. None: one wasn't, so what the reply says about them can't be judged."""
+        texts = []
+        for address in map(_address, urls):
+            starts = self.read_from.get(address, set())
+            if 0 not in starts or not self.goes_on.get(address, set()) <= starts:
+                return None
+            texts.append(self.pages[address])
+        return texts
 
 
 def _link_checks(prose: str, read: _Read) -> tuple[LinkCheck, ...]:
@@ -248,37 +268,27 @@ _INSERTED = re.compile(r"\[[^\]]{1,40}\]")  # "the [new] price": the writer's ow
 _SENTENCE_END = re.compile(r"(?<=[.!?])[\"”)]*\s+(?=[\"“(\[A-Z0-9])")
 _WORD = re.compile(r"\w+")
 _APOSTROPHES = re.compile("['\u2019]")
-_SAID = re.compile(
-    r"\b(says?|said|states?|stated|writes|wrote|written|reads|quotes?|quoted|quoting|according to|notes|noted|"
-    r"reports?|reported|describes?|described|calls|called|puts it)\b",
-    re.IGNORECASE,
-)
 
 
-def _claims(prose: str, read: _Read, unseen: set[str], this_year: int | None) -> Iterator[ClaimCheck]:
-    seen: set[tuple[str, str, str | None]] = set()
-    pages = {address: plain_words(" ".join(texts)) for address, texts in read.pages.items()}
-    everything = plain_words(" ".join(read.everything))
+def _claims(prose: str, read: _Read, this_year: int | None) -> Iterator[ClaimCheck]:
+    """What stands on the page behind its link and what doesn't, for pages that were read whole."""
+    seen: set[tuple[str, str, str]] = set()
     for passage in _quotes(prose):
-        url = passage.urls[0] if passage.urls else None
-        if ("quote", passage.text, url) in seen:
+        key = ("quote", passage.text, passage.urls[0])
+        pages = read.whole_pages(passage.urls)
+        if pages is None or key in seen:
             continue
-        seen.add(("quote", passage.text, url))
-        if any(_address(link) not in unseen for link in passage.urls):
-            on_page = any(has_passage(pages.get(_address(link), ""), passage.text) for link in passage.urls)
-            yield ClaimCheck("quote", passage.text, on_page, url)
-        elif not has_passage(everything, passage.text):
-            # Found somewhere proves nothing without a link: only an invention is worth saying.
-            yield ClaimCheck("quote", passage.text, False)
-    facts = {address: _Numbers.of(texts) for address, texts in read.pages.items()}
+        seen.add(key)
+        found = any(has_passage(plain_words(" ".join(texts)), passage.text) for texts in pages)
+        yield ClaimCheck("quote", passage.text, found, passage.urls[0])
     for number, urls in _numbers_by_links(prose):
-        if ("number", number.text, urls[0]) in seen or this_year in number.values:
+        key = ("number", number.text, urls[0])
+        pages = read.whole_pages(urls)
+        if pages is None or key in seen or this_year in number.values:
             continue
-        if all(_address(url) in unseen for url in urls):
-            continue
-        seen.add(("number", number.text, urls[0]))
-        there = [facts[address] for url in urls if (address := _address(url)) in facts]
-        yield ClaimCheck("number", number.text, any(page.hold(number) for page in there), urls[0])
+        seen.add(key)
+        found = any(_Numbers.of(texts).hold(number) for texts in pages)
+        yield ClaimCheck("number", number.text, found, urls[0])
 
 
 def plain_words(text: str) -> str:
@@ -295,7 +305,7 @@ class _Passage:
 
 
 def _quotes(prose: str) -> Iterator[_Passage]:
-    """The passages the reply says come from somewhere."""
+    """The passages next to a link. Without one, nobody can say where a passage is from."""
     passages: list[tuple[int, str, str]] = []  # (where, passage, what stands around it)
     for block in _BLOCK_QUOTE.finditer(prose):
         before, after = prose[: block.start()].rstrip(), prose[block.end() :].lstrip()
@@ -313,7 +323,7 @@ def _quotes(prose: str) -> Iterator[_Passage]:
     for _, passage, around in sorted(passages):
         shown = " ".join(passage.split()).strip(' "“”')
         urls = tuple(_urls(around))
-        if (urls or _SAID.search(around)) and len(plain_words(shown).split()) >= MIN_QUOTE_WORDS:
+        if urls and len(plain_words(shown).split()) >= MIN_QUOTE_WORDS:
             yield _Passage(shown, urls)
 
 
@@ -404,7 +414,7 @@ class _Numbers:
     def of(cls, texts: Iterable[str]) -> "_Numbers":
         values: set[Decimal] = set()
         for text in texts:
-            for match in _NUMBER.finditer(unicodedata.normalize("NFKC", text)):
+            for match in _NUMBER.finditer(unicodedata.normalize("NFKC", _words_of(text))):
                 values |= _read_number(match).values
                 # "12 300" in a table may be two cells.
                 values |= {Decimal(part) for part in re.split(_BETWEEN_THOUSANDS, match["digits"]) if part.isdecimal()}

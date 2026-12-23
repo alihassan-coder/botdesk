@@ -33,6 +33,6 @@ export type Cue = {
 /** An account at the company: one API key. Every journey opens its own, so they never hear each other's lines. */
 export type Account = {
   /** Why the company turns this key away now, if it does (keys expire, credit runs out). */
-  refused?: Exclude<Failure, "overloaded">;
+  refused?: Failure;
   script: Cue[];
 };

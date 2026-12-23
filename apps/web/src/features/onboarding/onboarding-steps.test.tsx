@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getStoreSnapshot } from "@/data/store";
+import { actions, getStoreSnapshot } from "@/data/store";
 import { readOAuthReturn } from "@/lib/connections";
 import { browser } from "@/lib/navigate";
 import { renderUI } from "@/test/render";
@@ -140,7 +140,7 @@ describe("When the models don't load", () => {
     unmount();
 
     renderUI(<KeyStep onNext={vi.fn()} />);
-    api.routes["GET /api/v1/orgs/o1/models"] = modelList({ id: "openai:gpt-6.2-sol", name: "GPT-6.2 Sol", source: "picked" });
+    api.routes["GET /api/v1/orgs/o1/models?refresh=true"] = modelList({ id: "openai:gpt-6.2-sol", name: "GPT-6.2 Sol", source: "picked" });
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Ready. Your bots answer with GPT-6.2 Sol.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
@@ -228,6 +228,16 @@ describe("Step 3: hire your first bot", () => {
     await user.click(screen.getByRole("button", { name: "Hire Chief" }));
     expect(await screen.findByText("That bot isn't in the marketplace any more.")).toBeInTheDocument();
     expect(onHired).not.toHaveBeenCalled();
+  });
+
+  it("says what isn't set up when the bot joined without it", async () => {
+    await signInOnApi();
+    vi.spyOn(actions, "createBotFromTemplate").mockResolvedValueOnce({ ok: true, threadId: "t2", problem: "That account is gone. Connect it again." });
+    const onHired = vi.fn();
+    const { user } = renderUI(<BotStep onNext={vi.fn()} onHired={onHired} onLeave={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Hire Chief" }));
+    expect(await screen.findByText("Chief joined your team, but not everything is set up. That account is gone. Connect it again.")).toBeInTheDocument();
+    expect(onHired).toHaveBeenCalledWith("t2");
   });
 
   it("can be skipped, or left to build a bot from scratch", async () => {

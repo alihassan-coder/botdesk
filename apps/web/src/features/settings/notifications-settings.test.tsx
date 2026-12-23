@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { toUtcMinute } from "@/lib/away";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
@@ -12,6 +12,17 @@ it("the demo says email needs an account", () => {
   renderUI(<NotificationsSettings />);
   expect(screen.getByText(/The demo doesn't send email/)).toBeInTheDocument();
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+});
+
+describe("Settings → Notifications, reloaded", () => {
+  const api = withFakeApi();
+
+  it("loads once the session is back: the page is there before it", async () => {
+    api.routes[`GET ${EMAIL}`] = { status: 200, body: { available: true, minute: null, confirmed: true } };
+    renderUI(<NotificationsSettings />);
+    await act(signInOnApi);
+    expect(await screen.findByRole("switch", { name: "Email me every day" })).toBeInTheDocument();
+  });
 });
 
 describe("Settings → Notifications (API)", () => {

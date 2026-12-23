@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
@@ -1110,13 +1110,19 @@ async def resolve_attention(db: AsyncSession, run: Run, *, user_id: uuid.UUID, d
     return settled
 
 
-async def request_stop(db: AsyncSession, run: Run) -> bool:
-    """Stop button. A queued or paused run is cancelled on the spot (returns True); a running
-    one gets a "stop requested" flag that it checks between steps (returns False). The caller commits."""
+async def request_stop(db: AsyncSession, run: Run) -> Literal["cancelled", "stopping", "nothing"]:
+    """Stop button. A queued or paused run is cancelled on the spot ("cancelled"); a running one gets a "stop
+    requested" flag that it checks between steps ("stopping"). Pressed again, or on a run that ended: "nothing"
+    (it's stopping already). The caller commits."""
     if await cancel_if_not_running(db, run.id):
-        return True
-    await db.execute(update(Run).where(Run.id == run.id, Run.status == "running").values(stop_requested=True))
-    return False
+        return "cancelled"
+    first = await db.execute(
+        update(Run)
+        .where(Run.id == run.id, Run.status == "running", Run.stop_requested.is_(False))
+        .values(stop_requested=True)
+        .returning(Run.id)
+    )
+    return "stopping" if first.first() is not None else "nothing"
 
 
 async def cancel_if_not_running(db: AsyncSession, run_id: uuid.UUID) -> bool:

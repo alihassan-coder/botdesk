@@ -27,8 +27,10 @@ SEARCH = did("web.search", "read", outside_text=True, query="acme")
         ([SEARCH, read("https://a.dev")], False),
         ([read("https://a.dev"), read("https://a.dev")], False),  # the same page twice
         ([did("platform.edit_bot", "write-internal")], False),  # inside BotDesk, and a person asked
-        ([did("gmail.send", "external-send", "failed")], False),  # nothing happened
-        ([did("gmail.send", "external-send", "denied")], False),
+        ([did("gmail.send", "external-send", "denied")], False),  # a person or a rule said no: the receipt says so
+        ([did("gmail.send", "external-send", "failed")], True),  # the answer may say it was sent
+        ([did("gmail.send", "external-send", "started")], True),  # nobody knows
+        ([did("web.read", "read", "failed", outside_text=True)], False),
         ([did("gmail.send", "external-send")], True),
         ([did("gmail.trash", "destructive")], True),
         ([did("crm.update", "write-external")], True),

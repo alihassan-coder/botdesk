@@ -13,12 +13,14 @@ import pytest
 from fastapi import FastAPI
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
+from pydantic import Field
 from sqlalchemy import select, update
 
-from src.models import Message, Run
+from src.models import Message, Run, ToolExecution
 from src.runtime.graph.limit_stop import TOOLS_OFF
 from src.services import run_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
+from tests.support.jobs import jobs_held, until_it_pauses
 from tests.support.models import PlannedModel
 
 STEPS = 2  # each stretch of a run: two model calls
@@ -202,14 +204,15 @@ class Slow(PlannedModel):
 
 
 async def test_a_run_cut_off_by_its_time_can_continue_too(world: World) -> None:
-    world.app.state.runs.settings = world.app.state.runs.settings.model_copy(update={"run_max_seconds": 1})
+    limits = {"run_max_seconds": 4}  # time enough to reach the wait, also on a busy machine
+    world.app.state.runs.settings = world.app.state.runs.settings.model_copy(update=limits)
     world.use(Slow(plan=[("demo__current_time", {})]))
     await world.send("Check the team")
     run = await world.newest_run()
     assert (run.status, run.error_code, run.error) == (
         "failed",
         "limit",
-        "This run reached its time limit of 1 seconds.",
+        "This run reached its time limit of 4 seconds.",
     )
 
     world.use(PlannedModel(plan=[("demo__current_time", {})]))
@@ -222,9 +225,11 @@ class HandsOff(PlannedModel):
     """Plays Sam, who follows the plan and then puts the results together, and Mia, who does the task."""
 
     mia_waits: bool = False
+    mia_is_at_it: Any = Field(default_factory=asyncio.Event)
 
     async def _astream(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         if self.mia_waits and str(messages[0].content).startswith("You are Mia"):
+            self.mia_is_at_it.set()
             await asyncio.sleep(30)
         async for chunk in super()._astream(messages, *args, **kwargs):
             yield chunk
@@ -277,10 +282,9 @@ async def test_a_continued_run_stopped_while_its_task_is_out_has_no_reply_yet(wo
     assert isinstance(world.model, HandsOff)
     world.model.mia_waits = True
     assert (await world.client.post(f"{world.org}/runs/{run_id}/continue")).status_code == 200
-    for _ in range(500):
-        if (await world.client.get(f"{world.org}/runs/{run_id}")).json()["status"] == "waiting_handoff":
-            break
-        await asyncio.sleep(0.02)
+    await until_it_pauses(world.app.state.runs, run_id)
+    await asyncio.wait_for(world.model.mia_is_at_it.wait(), 20)
+    assert (await world.client.get(f"{world.org}/runs/{run_id}")).json()["status"] == "waiting_handoff"
     stopped = await world.client.post(f"{world.org}/runs/{run_id}/cancel")
     assert stopped.status_code == 200, stopped.text
     await world.app.state.runs.wait_until_idle()
@@ -301,12 +305,34 @@ async def test_when_the_continued_run_breaks_off_a_message_carries_on_instead(wo
             assert (refused.status_code, refused.json().get("code")) == (409, "send_instead"), (status, code)
 
 
+async def test_a_continued_run_that_sent_an_email_and_broke_off_is_not_carried_on_from_nothing(world: World) -> None:
+    """Its reply was written before the email, so the run a new message starts wouldn't know about it."""
+    run_id = await _stopped_run(world)
+    async with world.app.state.sessionmaker() as db:
+        run = await db.get_one(Run, uuid.UUID(run_id))
+        sent = {"tool_name": "demo.send_email", "risk": "external-send", "status": "succeeded"}
+        db.add(ToolExecution(org_id=run.org_id, run_id=run.id, tool_call_id="call_sent", args={}, args_hash="", **sent))
+        await db.commit()
+        done = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+        assert done.status_code == 200  # its saved step knows
+        await world.app.state.runs.wait_until_idle()
+        await db.refresh(run)
+        run.status, run.error_code = "failed", None
+        await db.commit()
+
+    refused = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+    assert refused.status_code == 409
+    assert refused.json()["detail"].startswith("It already sent a pretend email.")
+    assert refused.json().get("code") != "send_instead"
+
+
 async def test_only_a_run_stopped_at_its_limit_continues_and_only_once(world: World) -> None:
     run_id = await _stopped_run(world)
-    first = world.client.post(f"{world.org}/runs/{run_id}/continue")
-    assert (await first).status_code == 200
-    twice = await world.client.post(f"{world.org}/runs/{run_id}/continue")  # another tab, a moment later
-    assert twice.status_code == 200  # it is going again already: nothing changes
+    async with jobs_held(world.app.state.runs):
+        first = await world.client.post(f"{world.org}/runs/{run_id}/continue")
+        assert first.status_code == 200
+        twice = await world.client.post(f"{world.org}/runs/{run_id}/continue")  # another tab, a moment later
+        assert twice.status_code == 200  # it is going again already: nothing changes
     await world.app.state.runs.wait_until_idle()
     assert (await world.client.get(f"{world.org}/runs/{run_id}")).json()["status"] == "succeeded"
 

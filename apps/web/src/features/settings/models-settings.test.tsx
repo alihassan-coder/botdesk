@@ -22,7 +22,7 @@ describe("ModelsSettings", () => {
     const { user } = renderUI(<ModelsSettings />);
     const setting = within(screen.getByRole("region", { name: "Default model" }));
     expect(setting.getByRole("combobox")).toHaveTextContent("Let BotDesk pick");
-    expect(setting.getByRole("status")).toHaveTextContent(/^Today that's Claude .+, the best of what's connected\.$/);
+    expect(setting.getByRole("status")).toHaveTextContent(/^Today that's Claude .+, picked from what's connected\.$/);
 
     await user.click(setting.getByRole("combobox"));
     await user.click(within(screen.getByRole("dialog")).getByPlaceholderText("Search models"));

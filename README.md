@@ -20,54 +20,50 @@ They do jobs in your apps, ask before anything risky, and show what was checked.
 ---
 
 <p align="center">
-  <img src="docs/screenshots/chat.png" alt="A chat with Chief, the bot that coordinates the team: it hands work to other bots and reports back" width="900">
+  <img src="docs/screenshots/front-page.png" alt="Two bots at a desk. One found that an invoice bills 12 seats instead of 10; the other asked before emailing the supplier. Under the answer is a receipt: the email was found in the Sent folder, and one sentence is marked as not confirmed." width="900">
 </p>
-
-## Try it
-
-- **In your browser:** open **[botdesk-team.vercel.app](https://botdesk-team.vercel.app)** and click **Try the demo** to look around with sample data, no account needed. Or create an account and bring your own AI key.
-- **On your computer:** the BotDesk desktop app for Windows, macOS and Linux opens the same place, and adds approval notifications and a tray icon. **[Download it](https://github.com/alihassan-coder/botdesk/releases/latest)**.
-- **On your own server:** see [Self-host it](#self-host-it) below.
 
 ## What is BotDesk?
 
-BotDesk gives your team a set of AI **bots**, each with a job: one manages your inbox, one fixes bugs, one coordinates the others. You talk to them in chat threads, the way you'd talk to a colleague. They can work while you're away, and whenever they want to do something risky, like sending an email, spending money or deleting something, they **stop and ask you first**. You approve, edit or say no.
+You give a bot a job in a chat, the way you'd ask a colleague. It splits the work, uses your apps, and **stops to ask you before anything risky**, like sending an email. Under its answer is a **receipt**: what BotDesk looked up and confirmed, and what it couldn't.
 
-- **Any AI model.** Bring your own key for Anthropic, OpenAI or others.
-- **Built for teams.** Organizations, roles, invites, and shared bots.
-- **Safe by default.** Every bot has a security level, and risky actions wait for your approval.
-- **Open source and self-hostable.** MIT licensed. Run it on your own server with your own database.
+- **Shows its work.** After a bot sends an email, BotDesk looks in your Sent folder itself. With a second AI key, another company's model checks the answer against what was really read.
+- **Earns trust.** A new bot asks about everything. After enough yeses to the same small job it may ask to do it alone, and one change takes that back. Sending, spending and deleting for good always ask.
+- **On the AI you already pay for.** Your own Claude Code, Codex or OpenCode on your computer, or a key from Anthropic, OpenAI, Google, OpenRouter, Groq or your own server.
+- **Nothing gets lost.** When your plan runs out, your computer sleeps or a question waits for you, the work waits and carries on where it was.
+- **Finds you.** Put it on your phone's home screen, and it buzzes when a bot needs your yes.
+- **Free and open source.** MIT licensed, no paid version. Use our server or run your own.
 
-## Screenshots
+## Try it
 
-All screenshots are from the demo on [botdesk-team.vercel.app](https://botdesk-team.vercel.app) (**Try the demo**). Every name and number is sample data.
+- **In your browser:** open **[botdesk-team.vercel.app](https://botdesk-team.vercel.app)** and click **Try the demo**: sample data, no account needed. Or create an account and bring your own AI.
+- **On your computer:** the desktop app for Windows, macOS and Linux lets bots work through the Claude Code, Codex or OpenCode you already have. **[Download it](https://github.com/alihassan-coder/botdesk/releases/latest)**.
+- **On your own server:** see [Self-host it](#self-host-it) below.
+
+## See it
+
+Everything here is the demo. Every name and number is sample data.
 
 | | |
 |---|---|
-| **The website.** What BotDesk does, with a team of bots handing off a job. | **Home.** What's waiting for you, and every bot at a glance. |
-| ![The BotDesk website](docs/screenshots/landing.png) | ![Home](docs/screenshots/home.png) |
-| **Approvals.** Risky actions wait here until someone approves, edits or denies them. | **Marketplace.** Hire a ready-made bot with sensible defaults. |
-| ![Approvals](docs/screenshots/approvals.png) | ![Marketplace](docs/screenshots/marketplace.png) |
-| **Routines.** Bots repeat work on a schedule. | **New bot.** Give it a job, instructions, a model, a security level and a budget. |
-| ![Routines](docs/screenshots/routines.png) | ![New bot](docs/screenshots/new-bot.png) |
-| **Connect apps.** Integrations your bots can use, each action with a risk level. | **Usage and budgets.** What each bot spends; a bot pauses at its budget. |
-| ![Connect apps](docs/screenshots/apps.png) | ![Usage and budgets](docs/screenshots/usage.png) |
-| **Sign in.** Or explore the demo without an account. | **Dark mode.** Pick light, dark or system in settings. |
-| ![Sign in](docs/screenshots/sign-in.png) | ![Dark mode](docs/screenshots/chat-dark.png) |
-
-**On a phone:** the chat list, a chat, and approvals.
+| **While you were away.** What's done, what didn't work and what needs you, from what the bots' tools recorded. | **The receipt.** What was confirmed and fixed, and a bot asking for a small job of its own. |
+| ![Home](docs/screenshots/home.png) | ![A receipt under a reply](docs/screenshots/receipt.png) |
+| **Helpers.** A big question is read by up to four at once, then answered once. | **Waiting for a plan.** The work is kept and carries on when the limit resets. |
+| ![Four helpers reading](docs/screenshots/helpers.png) | ![Work that waits for a plan's limit](docs/screenshots/waiting.png) |
+| **Hire a teammate.** A few bots that each do one job well. | **Dark mode.** Chief hands work to the others and reports back. |
+| ![Marketplace](docs/screenshots/marketplace.png) | ![Dark mode](docs/screenshots/dark.png) |
 
 <p>
-  <img src="docs/screenshots/phone-home.png" alt="Chat list on a phone" width="260">
+  <img src="docs/screenshots/phone-home.png" alt="Home on a phone" width="260">
   &nbsp;
-  <img src="docs/screenshots/phone-chat.png" alt="A chat on a phone" width="260">
+  <img src="docs/screenshots/phone-approval.png" alt="An approval on a phone: the whole email, with Approve, Edit and Deny" width="260">
   &nbsp;
-  <img src="docs/screenshots/phone-approvals.png" alt="Approvals on a phone" width="260">
+  <img src="docs/screenshots/phone-notifications.png" alt="How to get notifications on an iPhone" width="260">
 </p>
 
 ## Status
 
-BotDesk is **early, and it works**: the web app runs on the real API, bots do real work with your own model key, and every part below is covered by automated tests (about 2,500 of them). It hasn't run for a long time with many teams yet, so expect rough edges.
+BotDesk is **early, and it works**: the web app runs on the real API, bots do real work with your own AI, and every part below is covered by automated tests (more than 4,000 of them). It hasn't run for a long time with many teams yet, so expect rough edges.
 
 | Area | State |
 |---|---|
@@ -76,12 +72,15 @@ BotDesk is **early, and it works**: the web app runs on the real API, bots do re
 | Chats: DMs and groups, replies streamed live, bots handing work to each other | ✅ Works |
 | Tools and approvals: risky actions wait for Approve / Edit / Deny, "always allow" with fixed limits | ✅ Works |
 | Agent loop: plans, self-check, many tools found on demand, skills, guard rails against loops | ✅ Works |
-| Apps: Gmail, any MCP server, web search, files, a browser of its own | ✅ Works (Gmail and MCP tested against fakes) |
+| Apps: Gmail, any MCP server, web search, files, pictures, a browser of its own | ✅ Works (Gmail and MCP tested against fakes) |
+| Receipts, a second check by another model, earned trust | ✅ Works |
+| Your own Claude Code, Codex, OpenCode and more, through the desktop app | ✅ Works (waiting for a plan's limit tested against stand-ins) |
+| Notifications on your phone | 🧪 New: not tried on many phones yet |
 | Work on its own: routines on a schedule, new email, webhooks from any app | ✅ Works |
 | Memory (mem0), backup model, Continue after a limit | ✅ Works |
 | Any model: Anthropic, OpenAI, Gemini, OpenRouter, Groq, your own OpenAI-compatible server | ✅ Works |
 | Desktop app for Windows, macOS and Linux | ✅ Works ([download](https://github.com/alihassan-coder/botdesk/releases/latest)) |
-| Bots that see images, mobile app | 📋 Planned |
+| A mobile app in the app stores | 📋 Planned |
 
 What each part can do and how it's tested: [docs/product/agent-capabilities.md](docs/product/agent-capabilities.md). What's done and what's next: [docs/ROADMAP.md](docs/ROADMAP.md).
 

@@ -122,8 +122,8 @@ class DatabaseStorage:
 
 async def take_turns(db: AsyncSession) -> None:
     """One writer at a time until commit, on every server, so two can't both fill the last free
-    space. SQLite already writes one at a time. Removing a bot takes it too, before it locks any
-    row: a file of that bot being replaced then finishes first instead of deadlocking."""
+    space. SQLite already writes one at a time. Saving a file and removing a bot both take it before
+    they lock any row: a file of that bot being replaced then finishes first instead of deadlocking."""
     if db.get_bind().dialect.name == "postgresql":
         await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("botdesk:file_blobs"))))
 

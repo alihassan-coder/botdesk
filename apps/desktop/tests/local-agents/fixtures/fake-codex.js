@@ -1,7 +1,7 @@
 // A stand-in for Codex (`codex`): `--version`, `login status`, and `app-server` speaking JSONL
 // with no "jsonrpc" field, with the method and field names of codex-cli 0.159.2 (from
 // `codex app-server generate-ts`). Driven by FAKE_CODEX_LOGIN (in | out), FAKE_CODEX_ACCOUNT
-// (chatgpt | apiKey), FAKE_SCENARIO (text | approve | withdraw | tools | plan | limit | fail | hang |
+// (chatgpt | apiKey), FAKE_SCENARIO (text | question | approve | withdraw | tools | plan | limit | fail | hang |
 // ignore-interrupt), FAKE_TOOL_CALLS (see mcp-client.js) and FAKE_RECORD.
 "use strict";
 const fs = require("node:fs");
@@ -79,6 +79,13 @@ async function runTurn() {
   if (scenario === "text") {
     message("msg-1", "Hello from Codex");
     notify("thread/tokenUsage/updated", { threadId, turnId: TURN, tokenUsage: { total: {}, last: { totalTokens: 30, inputTokens: 20, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } });
+    return done("completed");
+  }
+  if (scenario === "question") {
+    // Its newer models can ask the person something and go on: a whole message, with no deltas.
+    const question = { id: "call-1", text: "Which day is lunch?\n- Friday\n- Monday", phase: "final_answer", delivery: "async", questions: [{ title: "Which day is lunch?", options: ["Friday", "Monday"] }] };
+    for (const phase of ["started", "completed"]) notify(`item/${phase}`, { threadId, turnId: TURN, startedAtMs: Date.now(), item: item("agentMessage", question) });
+    message("msg-1", "I'll go on when I know.");
     return done("completed");
   }
   if (scenario === "approve") {

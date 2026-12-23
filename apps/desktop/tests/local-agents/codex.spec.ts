@@ -97,6 +97,13 @@ test.describe("a Codex turn", () => {
     }
   });
 
+  test("a question it asks while it goes on working stays in its answer", async () => {
+    const io = fakeIO();
+    const result = await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.180.0", env: fakeEnv(codex, { FAKE_SCENARIO: "question" }) }, io.io);
+    expect(result.reply).toBe("Which day is lunch?\n- Friday\n- Monday\n\nI'll go on when I know.");
+    expect(io.text()).toBe(result.reply);
+  });
+
   test("its plan is the bot's plan", async () => {
     const io = fakeIO();
     await adapter.runTurn({ turn: turn(), folder: folder.dir, version: "0.159.2", env: fakeEnv(codex, { FAKE_SCENARIO: "plan" }) }, io.io);

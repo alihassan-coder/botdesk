@@ -244,6 +244,8 @@ class CodexTurn {
   limitReached = false;
   private collected = "";
   private lastMessage = "";
+  /** What it told or asked the person while it went on working: part of its answer, whatever it says last. */
+  private readonly toldOnTheWay: string[] = [];
   private lastItemId: string | undefined;
   private readonly deltas = new Set<string>();
   private readonly files = new Map<string, string[]>();
@@ -260,7 +262,7 @@ class CodexTurn {
   }
 
   reply(): string {
-    return this.lastMessage || this.collected;
+    return [...this.toldOnTheWay, this.lastMessage].filter(Boolean).join("\n\n") || this.collected;
   }
 
   usage(): Usage | undefined {
@@ -334,7 +336,8 @@ class CodexTurn {
       if (phase !== "completed") return;
       const text = asString(item.text) ?? "";
       if (!this.deltas.has(id)) this.text(id, text);
-      if (text) this.lastMessage = text;
+      if (item.delivery === "async") this.toldOnTheWay.push(text);
+      else if (text) this.lastMessage = text;
       return;
     }
     // BotDesk's server records its own tools.

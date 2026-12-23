@@ -21,7 +21,7 @@ describe("afterUndo", () => {
   });
 
   it("keeps offering what couldn't be reached", () => {
-    expect(afterUndo(row("a", "b"), answer({ a: "undone", b: "failed" }))).toEqual({ undo: { actionIds: ["b"] }, undone: { count: 1, by: ALI, at: AT, detail: null } });
+    expect(afterUndo({ undo: { actionIds: ["a", "b"], removes: ["b.md"] } }, answer({ a: "undone", b: "failed" }))).toEqual({ undo: { actionIds: ["b"], removes: ["b.md"] }, undone: { count: 1, by: ALI, at: AT, detail: null } });
     const untouched = row("a");
     expect(afterUndo(untouched, { ...answer({ a: "failed" }), by: null, at: null })).toBe(untouched);
   });
@@ -56,9 +56,14 @@ describe("undoToast", () => {
     [{ a: "undone", b: "undone" }, { ok: true, text: "Undid 2" }],
     [{ a: "undone", b: "kept", c: "kept" }, { ok: true, text: "Undid 1. 2 stay: they changed since." }],
     [{ a: "kept", b: "kept" }, { ok: false, text: "Nothing undone: they changed since." }],
-    [{ a: "undone", b: "failed" }, { ok: false, text: "Undid 1. 1 couldn't be reached. Try again." }],
+    [{ a: "undone", b: "failed" }, { ok: false, text: "Undid 1. 1 couldn't be undone. Try again." }],
   ] as const)("%o", (states, said) => {
     expect(undoToast(answer(states))).toEqual(said);
+  });
+
+  it("says the reason when all that failed had the same", () => {
+    const later = "The bot changed this again after that. Undo that first.";
+    expect(undoToast(answer({ a: "failed", b: "failed" }, later))).toEqual({ ok: false, text: `Nothing undone. ${later}` });
   });
 
   it("says why when it's only one", () => {

@@ -323,13 +323,13 @@ export type ReceiptState = "not_done" | "not_confirmed" | "fixed" | "confirmed" 
 export type Undoer = { id: ID | null; name: string };
 
 export interface Undoable {
-  /** What can still be undone; missing when it can't be (any more). */
-  undo?: { actionIds: ID[] } | null;
+  /** What can still be undone; missing when it can't be (any more). `removes`: the files that would go away, because the bot made them. */
+  undo?: { actionIds: ID[]; removes?: string[] } | null;
   /** Taken back by whom, and how many. `detail`: why some of it stays, or all of it (`count` 0). */
   undone?: { count: number; by: Undoer; at: ISODate; detail: string | null } | null;
 }
 
-/** What came of an undo. "kept": it changed since, so nothing was touched. "failed": the app couldn't be reached. */
+/** What came of an undo. "kept": it changed since, so nothing was touched. "failed": not now (the app couldn't be reached, a later change goes first). */
 export interface UndoAnswer {
   results: { actionId: ID; state: "undone" | "kept" | "failed"; detail: string | null }[];
   /** Null, like `at`, when none of it could be reached: nothing was saved. */

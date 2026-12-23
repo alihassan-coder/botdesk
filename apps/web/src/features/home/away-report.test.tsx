@@ -49,6 +49,15 @@ describe("While you were away (demo)", () => {
     expect(region.getByRole("button", { name: "Undo: Saved inbox-this-week.md" })).toBeInTheDocument();
   });
 
+  it("asks before a file the bot made goes away", async () => {
+    const { user } = renderUI(<AwayReport />);
+    const region = within(await card());
+    await user.click(region.getByRole("button", { name: "Undo: Saved inbox-this-week.md" }));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Remove inbox-this-week.md?" })).getByRole("button", { name: "Remove" }));
+    expect(await region.findByText(/^Undone by you/)).toHaveFocus();
+    expect(region.queryByRole("button", { name: "Undo: Saved inbox-this-week.md" })).not.toBeInTheDocument();
+  });
+
   it("Got it leaves what still needs you, and nothing else", async () => {
     const { user } = renderUI(<AwayReport />);
     await user.click(within(await card()).getByRole("button", { name: "Got it" }));
@@ -65,6 +74,25 @@ describe("While you were away, on a reload", () => {
     renderUI(<AwayReport compact />);
     await act(signInOnApi);
     expect(await card()).toHaveAccessibleName("While you were away: 1 done");
+  });
+});
+
+describe("While you were away, a long line", () => {
+  const api = withFakeApi();
+
+  it("offers the rest once the first hundred are undone", async () => {
+    const ids = Array.from({ length: 100 }, (_, n) => `x${n}`);
+    const labels = (change: object) => job("1", { actions: [{ text: "Labelled 150 emails", count: 150, looked: false, savedFiles: false, ...change }] });
+    const by = { id: "u1", name: "Ali" }, at = minutesAgo(0);
+    api.routes["GET /api/v1/orgs/o1/away"] = { status: 200, body: emptyAwayReport({ done: [labels({ undo: { actionIds: ids } })] }) };
+    api.routes["POST /api/v1/orgs/o1/actions/undo"] = { status: 200, body: { by, at, results: ids.map((actionId) => ({ actionId, state: "undone", detail: null })) } };
+    await signInOnApi();
+    const { user } = renderUI(<AwayReport />);
+    const first = await screen.findByRole("button", { name: "Undo all 100: Labelled 150 emails" });
+    const rest = Array.from({ length: 50 }, (_, n) => `y${n}`);
+    api.routes["GET /api/v1/orgs/o1/away"] = { status: 200, body: emptyAwayReport({ done: [labels({ undo: { actionIds: rest }, undone: { count: 100, by, at, detail: null } })] }) };
+    await user.click(first);
+    expect(await screen.findByRole("button", { name: "Undo all 50: Labelled 150 emails" })).toBeInTheDocument();
   });
 });
 

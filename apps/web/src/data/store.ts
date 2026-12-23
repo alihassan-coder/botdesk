@@ -3783,7 +3783,12 @@ const undoActions = {
         return failure(error);
       }
     }
+    const { report } = state.away;
+    // A line can stand for more than one undo takes (100): what's left of it comes with a new report.
+    const more = [...(report?.done ?? []), ...(report?.failed ?? [])].some((item) => item.actions.some((action) =>
+      action.undo?.actionIds.some((actionId) => actionIds.includes(actionId)) && action.count > action.undo.actionIds.length + (action.undone?.count ?? 0)));
     set((st) => (st.org.id === orgId ? withUndone(st, answer) : st));
+    if (more) void awayActions.loadAway({ force: true });
     return { ok: true, answer };
   },
 };

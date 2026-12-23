@@ -44,6 +44,28 @@ describe("Undo on a receipt", () => {
     await waitFor(() => expect(said).toHaveBeenLastCalledWith("This draft was edited since, so it stays."));
   });
 
+  it("asks first when a file the bot made would go away, and can be told no", async () => {
+    const undo = vi.spyOn(actions, "undo").mockResolvedValue({ ok: true, answer: { by: ALI, at: "2026-12-23T11:40:00Z", results: [{ actionId: "a", state: "undone", detail: null }] } });
+    const { user } = await show([row({ title: "File saved: report.md", undo: { actionIds: ["a"], removes: ["reports/report.md"] } })]);
+    const button = screen.getByRole("button", { name: "Undo: File saved: report.md" });
+    await user.click(button);
+    expect(screen.getByRole("alertdialog", { name: "Remove report.md?" })).toHaveTextContent("Nobody can open it after that.");
+    await user.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(undo).not.toHaveBeenCalled();
+    await user.click(button);
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(undo).toHaveBeenCalledExactlyOnceWith(["a"]);
+  });
+
+  it("gives the keyboard's place to the sentence that takes the button's", async () => {
+    vi.spyOn(actions, "undo").mockResolvedValue({ ok: true, answer: { by: ALI, at: "2026-12-23T11:40:00Z", results: [{ actionId: "a", state: "undone", detail: null }] } });
+    // As after the store changed the receipt: the button is gone, its sentence is there.
+    const { user } = await show([row({ undone: { count: 0, by: ALI, at: "2026-12-23T11:40:00Z", detail: "Undone just now." } })]);
+    expect(screen.getByText("Undone just now.")).not.toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Undo: Draft saved for Sara" }));
+    await waitFor(() => expect(screen.getByText("Undone just now.")).toHaveFocus());
+  });
+
   it("names how many a row stands for, and has no button when nothing can be undone", async () => {
     await show([row({ count: 5, undo: { actionIds: ["a", "b", "c"] } }), row({ title: "Email sent to Sara", undo: null })]);
     expect(screen.getByRole("button", { name: "Undo all 3: Draft saved for Sara" })).toBeInTheDocument();

@@ -159,7 +159,7 @@ def worth_checking(actions: Sequence[Action], *, unattended: bool) -> bool:
     return (
         unattended
         or any(action.tried_outside for action in actions)
-        or any(action.worked and action.tool == "files.save" for action in actions)
+        or any(action.worked and action.tool in ("files.save", "files.edit") for action in actions)
         or len({(action.tool, str(sorted(action.args.items()))) for action in actions if action.is_a_source})
         >= SEVERAL_SOURCES
     )

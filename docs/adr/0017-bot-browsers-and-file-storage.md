@@ -75,7 +75,8 @@ Two core plugins (always loaded, like Team), `files` and `browser`. A bot gets t
 | `browser.click` on a button or a form that posts; `browser.type` into any other field; `browser.select` | `write-external` |
 | `browser.upload` (a file to a page) | `external-send` |
 | Typing into a password field | refused: the bot asks for **take over** (§5) |
-| `files.list`, `files.read` | `read` |
+| `files.list`, `files.read`, `files.search` | `read` |
+| `files.edit` (one part of a text file) | `write-internal` |
 | `files.save` (also where downloads and screenshots go) | `write-internal` |
 | `files.share_link` (a link anyone with it can open) | `credential` |
 | `files.delete` | `destructive` |

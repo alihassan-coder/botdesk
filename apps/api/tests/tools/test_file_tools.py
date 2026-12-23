@@ -7,9 +7,12 @@ from typing import Any
 
 import pytest
 
-from src.services import file_service, file_tools, text_files
+from src.services import file_service, file_tools, storage_service, text_files
 from src.services.file_tools import ToolFailed
+from src.services.storage_service import OrgStorage
 from src.services.text_files import Search
+from tests.conftest import TEST_SETTINGS
+from tests.files.test_storage_s3 import FakeS3, _storage
 from tests.support.bot_at_work import BotAtWork, a_bot_at_work
 from tests.support.pdf import a_pdf
 
@@ -193,6 +196,30 @@ async def test_a_change_never_overwrites_what_someone_saved_meanwhile(
     assert (await inbox_manager.call("files.read", path="march.md"))["text"] == theirs
 
 
+@pytest.mark.parametrize("kept_in", ["the database", "the organization's own bucket"])
+async def test_changing_and_searching_work_wherever_files_are_kept(
+    kept_in: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bucket = FakeS3()
+    if kept_in != "the database":
+
+        async def own_bucket(*_args: Any, **_kwargs: Any) -> OrgStorage:
+            return OrgStorage(_storage(bucket), "s3:r2.example.com/files/team")
+
+        monkeypatch.setattr(storage_service, "open_storage", own_bucket)
+    async with a_bot_at_work("Scout", TEST_SETTINGS.model_copy(update={"local_files": False})) as work:
+        for month in ("march", "april"):
+            await work.call("files.save", path=f"{month}.md", text=REPORT)
+        await work.call("files.edit", path="march.md", before="Total: 42", after="Total: 43")
+        found = await work.call("files.search", query="Total")
+        assert {(m["path"], m["text"]) for m in found["matches"]} == {
+            ("march.md", "Total: 43"),
+            ("april.md", "Total: 42"),
+        }
+    if kept_in != "the database":
+        assert bucket.objects["team/botdesk/scout/march.md"] == REPORT.replace("42", "43").encode()
+
+
 async def test_what_a_bot_writes_is_text_whatever_the_name_says(inbox_manager: BotAtWork) -> None:
     await inbox_manager.call("files.save", path="app/Dockerfile", text="FROM python:3.13\n")
     await inbox_manager.call("files.edit", path="app/Dockerfile", before="3.13", after="3.14")
@@ -241,7 +268,7 @@ async def test_a_search_says_what_it_left_out(inbox_manager: BotAtWork, monkeypa
 def test_a_pattern_that_never_finishes_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(text_files, "SEARCH_SECONDS", 0.3)
     started = time.monotonic()
-    search = Search(r"^(\w+\s?)*$", pattern=True).through({"a.txt": "fine", "b.txt": "word " * 40 + "!"})
+    search = Search(r"^(a|aa)+$", pattern=True).through({"a.txt": "aaa", "b.txt": "a" * 60 + "b"})
     assert search.out_of_time and time.monotonic() - started < 3
     assert (search.searched, [m.path for m in search.matches]) == (1, ["a.txt"])
 

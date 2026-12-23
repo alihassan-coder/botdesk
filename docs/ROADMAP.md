@@ -84,7 +84,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Later runs see a digest of the tool work earlier runs did in the chat; bots know today's date and time where the person is; memory learns from the person's words after outside text too ([ADR 0045](adr/0045-learning-after-outside-text.md)); a bot opens the web addresses it was given ([ADR 0037](adr/0037-opening-addresses-a-bot-was-given.md))
 - [x] Read-only lookups in one step run at the same time (`run_reads`)
 - [ ] On-demand tools switch on by the tools' size in tokens, not only their count
-- [ ] Files: edit part of a file and search across files
+- [x] Files: edit part of a file and search across files (`files.edit`, `files.search`)
 - [x] Prompt order for caching (stable parts first) and caching on providers that support it: a run only adds to its prompt ([ADR 0048](adr/0048-a-run-only-adds-to-its-prompt.md))
 - [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
 

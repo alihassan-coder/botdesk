@@ -140,6 +140,8 @@ apps/api/
         tool_offer.py        which tools the model is offered (on-demand tools)
         tool_calls.py        prepare → approval_gate (interrupt) → recheck → execute → finish; run_reads
         core_tools.py        find_tools, read_skill, update_plan (answered in the graph)
+        check_step.py        another AI looks at the answer, and its receipt (ADR 0041)
+        correcting.py        an answer sent back: the bot corrects its words, and can't act
         handoffs.py          hand_off, save_progress, wait_for_tasks (ADR 0014)
         reply.py, routing.py save_reply and remember; where the run goes after each node
       tool_pipeline.py       one door for every tool call: validate → risk → policy → record → execute at most once

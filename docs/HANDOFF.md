@@ -27,7 +27,7 @@ The last full run was on `cdcf16f`, before the review fixes: 2,391 of 2,435 SQLi
 | `tests/local_agents/*` (14, and the Postgres one) | The tests' teammate had no model, so it got the member's own local agent (ADR 0046); a pretend plugin was also called `web` | Fixed in `b4886b3`, not run since |
 | `tests/away/test_away_email.py` | The email no longer shows that error sentence | To do: read what it says now, then update the test |
 | `tests/files/test_built_in_storage.py` | The storage view gained `serverFull` | To do: add it to the expected answer |
-| `tests/checking/test_check_step.py::test_an_invented_link…` | The number check answers before the link check | To do, maybe fixed by later proof commits |
+| `tests/checking/test_check_step.py::test_an_invented_link…` | The number check answered before the link check | Done: an invented link is one row, and nothing is said about a number on it |
 | `tests/tools/test_file_tools.py::test_saving_and_deleting…` | Tool names need their plugin: `files.save`, not `save` | To do |
 | `apps/web/e2e`, `apps/web/journeys` | Two unclear selectors | Fixed in `380d7b9`, not run since |
 

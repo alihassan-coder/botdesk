@@ -187,9 +187,10 @@ jobs:
       - name: Pack it
         run: pnpm --filter @botdesk/desktop run pack:command "$RUNNER_TEMP"
 
+      # --package: npx takes a bare path for a program to run as it is, not for an archive.
       - name: It starts, and is this version
         run: |
-          said=$(cd "$(mktemp -d)" && npx -y "$RUNNER_TEMP/botdesk-command.tgz" --version)
+          said=$(cd "$(mktemp -d)" && npm exec --yes --package="$RUNNER_TEMP/botdesk-command.tgz" -- botdesk --version)
           test "$said" = "$(node -p "require('./apps/desktop/package.json').version")"
 
       # Without a version in its name: the website sends people to the newest release's.

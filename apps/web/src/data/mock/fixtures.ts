@@ -592,7 +592,7 @@ export const desktops: Desktop[] = [
     ],
   },
   {
-    id: "dk_mini_pc", name: "Mini PC", platform: "linux", appVersion: "0.4.0", alwaysOn: true, online: true, lastSeenAt: ago(0), createdAt: ago(60 * 24 * 5),
+    id: "dk_mini_pc", name: "Mini PC", platform: "linux", appVersion: "0.3.0", alwaysOn: true, online: true, lastSeenAt: ago(0), createdAt: ago(60 * 24 * 5),
     tokenHint: "m2Kd",
     agents: [
       {

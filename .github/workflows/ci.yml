@@ -450,6 +450,12 @@ jobs:
       - name: Pack the command
         run: pnpm --filter @botdesk/desktop run pack:command "$RUNNER_TEMP"
 
+      # As the release does before it uploads the archive (desktop.yml).
+      - name: It starts, and is this version
+        run: |
+          said=$(cd "$(mktemp -d)" && npm exec --yes --package="$RUNNER_TEMP/botdesk-command.tgz" -- botdesk --version)
+          test "$said" = "$(node -p "require('./apps/desktop/package.json').version")"
+
       # GitHub's jobs don't sign in like a person does; this gives the job's user a systemd of its own.
       - name: Give this user its services
         if: runner.os == 'Linux'

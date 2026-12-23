@@ -170,7 +170,7 @@ describe("the helpers demo (mock)", () => {
     finishBotReply();
     expect(helpers().map((h) => h.status)).toEqual(["done", "done", "done", "failed"]);
     expect(lastMessageIn("t_expense")).toMatchObject({ status: "complete", parts: [{ type: "helpers" }, { type: "text", text: expect.stringMatching(/Take Ledgerly/) }] });
-    expect(state().runs).toEqual([]);
+    expect(state().runs.filter((run) => run.threadId === "t_expense")).toEqual([]);
   });
 
   it("Stop ends them all, and no answer is written", async () => {

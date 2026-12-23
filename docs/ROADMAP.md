@@ -86,7 +86,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] On-demand tools switch on by the tools' size in tokens, not only their count ([ADR 0049](adr/0049-on-demand-tools-by-size.md))
 - [x] Files: edit part of a file and search across files (`files.edit`, `files.search`)
 - [x] Prompt order for caching (stable parts first) and caching on providers that support it: a run only adds to its prompt ([ADR 0050](adr/0050-a-run-only-adds-to-its-prompt.md))
-- [ ] A helper for the bot's own research in a clean context (like Claude Code's subagents)
+- [x] Helpers for the bot's own research, each in a clean context ([ADR 0047](adr/0047-helpers-that-read-at-the-same-time.md))
 
 ### Real AI
 - [ ] Set `SECRET_KEY` in `apps/api/.env`, then add a real key in Settings → Models & keys (owner, no code)
@@ -148,7 +148,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 ### Slash commands (from 2026-12-04)
 - [x] Typing `/` in a chat lists the slash commands from the API (`GET /orgs/{id}/slash-commands`), like the @ list: `/help`, `/summarize`, `/research`, `/remember`, `/forget`, `/routine`, `/approvals`, `/new`, `/stop`
 - [x] Sidebar sections (Pinned, Bots, Groups, Workspace) fold with one click, like VS Code, remembered per browser; one thin scrollbar across the app
-- [ ] `/research` with helpers: sub-agents of the same bot researching in parallel (next-level plan item 8; needs an ADR)
+- [ ] `/research` always sends out helpers (today the bot decides by the question)
 - [ ] An organization's own slash commands (a saved prompt as `/weekly-report`)
 
 ### Later

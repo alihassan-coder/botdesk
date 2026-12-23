@@ -179,7 +179,7 @@ async def test_what_was_done_to_the_whole_goes_before_what_was_done_to_a_part(de
     (result,) = (await desk.undone(label))["results"]
     assert (result["state"], result["detail"]) == AGAIN and desk.shelf.asked == []
     (row,) = await desk.rows()
-    assert row["undo"] == {"actionIds": [moved, other, label]} and row["undone"] is None
+    assert row["undo"] == {"actionIds": [moved, other, label], "removes": []} and row["undone"] is None
     assert states(await desk.undone(moved)) == ["undone"]
     assert states(await desk.undone(label)) == ["undone"]  # the other part has nothing to do with it
     assert off(desk.shelf) == ["mail", "mail/red"]

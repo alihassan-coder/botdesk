@@ -1,7 +1,8 @@
 """What a receipt's row, and a line of "While you were away", say about Undo (ADR 0051): what a person can
 still undo, and what somebody undid. Pure: from what is recorded about each tool call.
 
-    "undo":   {"actionIds": [newest first, at most 100]} | null                       null: no button
+    "undo":   {"actionIds": [newest first, at most 100],
+               "removes": [the files that would go away, because the bot made them]} | null    null: no button
     "undone": {"count", "by": {"id", "name"}, "at", "detail"} | null                  null: nobody tried
 
 Both can be there: a line for a dozen actions can be undone in part. `count` 0 with a `detail`: nothing was
@@ -16,14 +17,18 @@ from typing import Any
 from botdesk_plugin_sdk import show_hidden
 
 from src.core.database import as_utc
+from src.plugins import files
 from src.plugins.registry import RegisteredTool
 
 logger = logging.getLogger(__name__)
 
 TOGETHER = 100  # one click undoes at most this many
+PATH_CHARS = 300
 SOMEONE = "Someone"  # their account is gone
 SETTLED = ("undone", "kept")  # for good; "failed" may be tried again
 UNDO_LATER_FIRST = "The bot changed this again after that. Undo that first."
+# What Continue and Try again say then: the run's saved step still holds what was undone.
+CANT_GO_ON = "Something this bot did was undone, so it can't just go on. Tell it what to do now."
 
 Place = tuple[str, ...]  # something in an app, from the whole to the part (`ToolSpec.changed`)
 
@@ -33,7 +38,8 @@ class Mark:
     """One tool call, as far as undoing it goes."""
 
     action_id: str
-    can_undo: bool = False  # its tool knows how, it worked, and it isn't settled yet
+    can_undo: bool = False  # its tool knows how, it worked, its record has what that takes, and it isn't settled
+    removes: str | None = None  # the file undoing it takes away
     state: str | None = None  # `ToolExecution.undo_state`
     detail: str | None = None
     by_id: str | None = None
@@ -44,10 +50,12 @@ class Mark:
 def mark(row: Any, tool: RegisteredTool | None, *, worked: bool, by_name: str | None) -> Mark:
     """`row`: the tool call (or the same columns of it). `by_name`: the name of who undid it, None when
     their account is gone."""
-    settled = row.undo_state in SETTLED
+    can_undo = worked and row.undo_state not in SETTLED and _can_be_undone(row, tool)
+    path = files.made(row.result or {}) if can_undo and tool and tool.plugin_id == files.FILES_PLUGIN_ID else None
     return Mark(
         action_id=str(row.id),
-        can_undo=worked and not settled and has_undo(tool),
+        can_undo=can_undo,
+        removes=plain_line(path, PATH_CHARS) if path else None,
         state=row.undo_state,
         detail=row.undo_detail,
         by_id=str(row.undo_by) if by_name is not None else None,
@@ -58,6 +66,15 @@ def mark(row: Any, tool: RegisteredTool | None, *, worked: bool, by_name: str | 
 
 def has_undo(tool: RegisteredTool | None) -> bool:
     return tool is not None and tool.spec.undo is not None
+
+
+def _can_be_undone(row: Any, tool: RegisteredTool | None) -> bool:
+    """Whether the record has something to go by. Not when the call changed nothing, when what it changed was
+    never noted (it's from before this) or couldn't be kept, or when the account it used is gone (a tool with
+    `scopes` can't have worked without one)."""
+    if tool is None or tool.spec.undo is None or (tool.spec.scopes and row.connection_id is None):
+        return False
+    return tool.spec.changed is None or bool(places(tool, row.result))
 
 
 def places(tool: RegisteredTool | None, result: Mapping[str, Any] | None) -> Sequence[Place]:
@@ -78,8 +95,12 @@ def touch(these: Sequence[Place], those: Sequence[Place]) -> bool:
 
 def shown(marks: Sequence[Mark]) -> dict[str, Any]:
     """The `undo` and `undone` of a line about these calls, given oldest first."""
-    open_ = [mark.action_id for mark in reversed(marks) if mark.can_undo][:TOGETHER]
-    return {"undo": {"actionIds": open_} if open_ else None, "undone": _undone(marks)}
+    open_ = [mark for mark in reversed(marks) if mark.can_undo][:TOGETHER]
+    offer = {
+        "actionIds": [mark.action_id for mark in open_],
+        "removes": list(dict.fromkeys(mark.removes for mark in open_ if mark.removes)),
+    }
+    return {"undo": offer if open_ else None, "undone": _undone(marks)}
 
 
 def _undone(marks: Sequence[Mark]) -> dict[str, Any] | None:

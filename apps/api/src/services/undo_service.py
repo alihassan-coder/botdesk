@@ -32,8 +32,9 @@ from src.runtime.checking.receipt import RECEIPT_PART
 from src.runtime.checking.record import action_of
 from src.services import approval_service, trust_service, undo_marks
 from src.services.run_event_service import add_event, lock_chat
+from src.services.run_service import LIMIT_STOP_PART
 from src.services.thread_service import message_out, text_part
-from src.services.undo_marks import SETTLED, SOMEONE, UNDO_LATER_FIRST, Mark, plain_line
+from src.services.undo_marks import CANT_GO_ON, SETTLED, SOMEONE, UNDO_LATER_FIRST, Mark, plain_line
 
 CLAIMED_FOR = timedelta(seconds=60)  # longer than one undo may take (`runtime.undoing.SECONDS`)
 LINE_CHARS = 300
@@ -43,6 +44,8 @@ ONE_CHAT = "Undo what was done in one chat at a time."
 STILL_WORKING = "The bot is still working on this. Undo it when it's done."
 NO_UNDO = "This can't be undone."
 BEING_UNDONE = "Someone is undoing this right now."
+
+GOING = (*ACTIVE_STATUSES, *PAUSED_STATUSES)
 
 # When a call did what it did: of two asked for together, the first can wait for a person.
 _ENDED = func.coalesce(ToolExecution.finished_at, ToolExecution.created_at)
@@ -119,7 +122,12 @@ async def _later_at_the_same_place(
 
 
 async def not_yet(db: AsyncSession, one: Asked) -> tuple[str, str] | None:
-    """Why this one can't be undone right now, asked when its turn comes: those asked for with it went before."""
+    """Why this one can't be undone right now, asked when its turn comes: those asked for with it went before.
+    It holds the run, as Continue and Try again do, so of an undo and one of those the second hears of the first.
+    The caller claims it in the same transaction, and commits either way."""
+    status = await db.scalar(select(Run.status).where(Run.id == one.run.id).with_for_update())
+    if status in GOING:
+        return "failed", STILL_WORKING
     if one.first and await db.scalar(select(exists().where(ToolExecution.id.in_(one.first), _UNSETTLED))):
         return "failed", UNDO_LATER_FIRST
     return None
@@ -128,7 +136,7 @@ async def not_yet(db: AsyncSession, one: Asked) -> tuple[str, str] | None:
 def _without_trying(call: ToolExecution, run: Run, registry: ToolRegistry) -> tuple[str, str] | None:
     if not (undo_marks.has_undo(registry.get(call.tool_name)) and really_succeeded(call.status, call.result)):
         return "kept", NO_UNDO
-    if run.status in (*ACTIVE_STATUSES, *PAUSED_STATUSES):
+    if run.status in GOING:
         return "failed", STILL_WORKING
     return None
 
@@ -251,18 +259,26 @@ async def _take_trust_back(
 
 
 async def _refresh_receipt(db: AsyncSession, run: Run, registry: ToolRegistry) -> None:
-    """The receipt under the run's reply, as it is now. Sent out again only when it changed."""
+    """The receipt under the run's reply, as it is now, and whether the run can still be continued. Sent out
+    again only when it changed."""
     message = await db.get(Message, run.reply_message_id, populate_existing=True) if run.reply_message_id else None
-    if run.receipt is None:
-        return
     marks = await _marks(db, run.id, registry)
-    run.receipt = undo_marks.refreshed(run.receipt, marks)
+    if run.receipt is not None:
+        run.receipt = undo_marks.refreshed(run.receipt, marks)
     if message is None:  # deleted since (the organization keeps messages for a while only)
         return
-    parts = [undo_marks.refreshed(p, marks) if p.get("type") == RECEIPT_PART else p for p in message.parts]
+    parts = [_as_it_is_now(part, marks) for part in message.parts]
     if parts != message.parts:
         message.parts = parts
         _message_saved(db, message, run_id=run.id)
+
+
+def _as_it_is_now(part: dict[str, Any], marks: dict[str, Mark]) -> dict[str, Any]:
+    if part.get("type") == RECEIPT_PART:
+        return undo_marks.refreshed(part, marks)
+    if part.get("type") == LIMIT_STOP_PART and any(mark.state == "undone" for mark in marks.values()):
+        return {**part, "cantContinue": CANT_GO_ON}
+    return part
 
 
 async def _marks(db: AsyncSession, run_id: uuid.UUID, registry: ToolRegistry) -> dict[str, Mark]:

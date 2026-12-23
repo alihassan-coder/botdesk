@@ -16,7 +16,14 @@ def done(state: str, *, at: int = 0, by: str = "Ali", detail: str | None = None)
 
 def test_the_newest_hundred_are_offered_first() -> None:
     marks = [Mark(str(n), can_undo=True) for n in range(120)]
-    assert shown(marks) == {"undo": {"actionIds": [str(n) for n in range(119, 19, -1)]}, "undone": None}
+    offer = {"actionIds": [str(n) for n in range(119, 19, -1)], "removes": []}
+    assert shown(marks) == {"undo": offer, "undone": None}
+
+
+def test_the_files_that_would_go_are_named_once_and_only_while_offered() -> None:
+    a, b = Mark("1", can_undo=True, removes="a.md"), Mark("2", can_undo=True, removes="b.md")
+    settled = Mark("3", state="undone", by_id="1", at=NOON)
+    assert shown([a, a, settled, b])["undo"]["removes"] == ["b.md", "a.md"]
 
 
 def test_one_that_failed_is_still_offered_and_isnt_undone() -> None:
@@ -25,7 +32,7 @@ def test_one_that_failed_is_still_offered_and_isnt_undone() -> None:
 
 def test_the_last_one_to_undo_some_is_named() -> None:
     both = shown([done("undone", at=5, by="Sara"), done("undone", at=1), Mark("3", can_undo=True)])
-    assert both["undo"] == {"actionIds": ["3"]}
+    assert both["undo"] == {"actionIds": ["3"], "removes": []}
     assert both["undone"] == {
         "count": 2,
         "by": {"id": "1", "name": "Sara"},

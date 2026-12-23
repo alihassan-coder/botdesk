@@ -105,6 +105,11 @@ def changed(result: ToolResult) -> list[tuple[str, ...]]:
     return [("shared" if result.get("shared") else "own", str(path))]
 
 
+def made(result: ToolResult) -> str | None:
+    """The path of a file that wasn't there before the call: undoing it takes the file away."""
+    return str(result["path"]) if result.get("before") == NOTHING and result.get("path") else None
+
+
 class _Unavailable:
     """Where the app gave no `FileAccess` (a registry built only to read manifests)."""
 

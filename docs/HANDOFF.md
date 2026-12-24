@@ -92,7 +92,8 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 - Never run the API or migrations with the `DATABASE_URL` in `apps/api/.env`: it is a live database. Use `TEST_DATABASE_URL`; Postgres tests empty it, so run one at a time.
 - The owner's computer is small (4 cores, 8 GB) and its network slow: run targeted tests there and full runs on GitHub.
 - A full run for a branch: push it as `next/<name>`.
-- Sibling folders `botdesk-wt-*` are git worktrees, one per branch. Remove them after checking that nothing in them is unsaved.
+- Several builders at once: one git worktree per branch, as sibling folders `botdesk-wt-*`. Those of 2026-12-23 are removed; their branches are on GitHub. Cut a new one from `main`, and remove it with `git worktree remove` once its work is in `main`.
+- **A red "Desktop app" run whose Mac job has no steps** means that GitHub had no Mac free within 15 minutes, not that something is broken. The release stays a draft; "Re-run failed jobs" finishes it.
 - Waiting on the owner: Claude logo and Anthropic's Commercial Terms; hosting that stays up, needed before about 18 January 2027; an AI key for the scored jobs.
 
 ## 7. What could come next

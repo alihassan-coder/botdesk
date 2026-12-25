@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { actions, getStoreSnapshot } from "@/data/store";
 import { renderUI } from "@/test/render";
@@ -111,6 +111,20 @@ describe("Always allow on an approval card", () => {
     await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
 
     expect(sentDecision()).toEqual({ decision: "approve", remember: {} });
+  });
+
+  it("a final step in its browser shows all that was filled in, whole, and can't be always allowed", async () => {
+    const message = `Dear Omar,\n\n${"We can't take the order. ".repeat(80)}\nAli`;
+    await showCard({
+      ...onAlisPc, tool: "local.claude-code.browser.final", title: "Click the \"Send\" button", summary: "On mail.example.com", args: { site: "mail.example.com" },
+      preview: [{ label: "Address", value: "https://mail.example.com/new" }], alwaysAllow: null,
+      filled: [{ label: "To", value: "omar@example.com" }, { label: "Message", value: message }, { label: "Message", value: "A second one with the same name" }],
+    });
+
+    const filled = screen.getByRole("group", { name: "What Scout filled in" });
+    expect(within(filled).getAllByRole("term").map((term) => term.textContent)).toEqual(["To", "Message", "Message"]);
+    expect(within(filled).getAllByRole("definition").map((value) => value.textContent)).toEqual(["omar@example.com", message, "A second one with the same name"]);
+    expect(screen.queryByRole("checkbox", { name: /Always allow/ })).not.toBeInTheDocument();
   });
 
   it("isn't offered when no rule may cover the action", async () => {

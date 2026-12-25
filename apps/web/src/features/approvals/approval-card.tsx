@@ -8,6 +8,7 @@ import { actions, useApproval, useBot } from "@/data/store";
 import type { Approval, RememberRule } from "@/data/types";
 import { useNow } from "@/hooks/use-now";
 import { explainReason, expiryLabel } from "@/lib/approval-text";
+import { cn } from "@/lib/utils";
 import { PartCard } from "@/features/messages/part-card";
 import { AlwaysAllow } from "./always-allow";
 import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
@@ -139,6 +140,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
+          <FilledIn fields={approval.filled} botName={botName} />
           <ApprovalRecord approval={approval} />
           {alwaysAllow && !isDenying && (
             <AlwaysAllow
@@ -211,14 +213,27 @@ function PreviewFields({ approval }: { approval: Approval }) {
   );
 }
 
-function PreviewRows({ preview }: { preview: Approval["preview"] }) {
+/** What goes along with a final step in the bot's browser (ADR 0058), as it filled it in: whole, so "Send" shows the message. */
+function FilledIn({ fields, botName }: { fields: Approval["filled"]; botName: string }) {
+  const captionId = useId();
+  if (!fields) return null;
+  return (
+    <div role="group" aria-labelledby={captionId} className="mt-3">
+      <p id={captionId} className="text-xs text-muted-foreground">What {botName} filled in</p>
+      <PreviewRows preview={fields} className="mt-1" />
+    </div>
+  );
+}
+
+function PreviewRows({ preview, className }: { preview: Approval["preview"]; className?: string }) {
   if (preview.length === 0) return null;
   return (
-    <dl className="mt-3 flex flex-col gap-2 rounded-xl bg-muted/60 p-3 text-[13px]">
-      {preview.map((field) => (
-        <div key={field.label} className="grid gap-0.5 sm:grid-cols-[72px_1fr] sm:gap-3">
-          <dt className="text-muted-foreground">{field.label}</dt>
-          <dd className="break-words whitespace-pre-wrap">{field.value}</dd>
+    <dl className={cn("mt-3 flex flex-col gap-2 rounded-xl bg-muted/60 p-3 text-[13px]", className)}>
+      {preview.map((field, index) => (
+        // Two fields of a page can have the same name.
+        <div key={index} className="grid gap-0.5 sm:grid-cols-[72px_1fr] sm:gap-3">
+          <dt className="min-w-0 break-words text-muted-foreground">{field.label}</dt>
+          <dd className="min-w-0 break-words whitespace-pre-wrap">{field.value}</dd>
         </div>
       ))}
     </dl>

@@ -115,7 +115,7 @@ export class Browsers {
       view: () => there().view(),
       look: (script) => there().look(script),
       click: (x, y, yes) => there().click(x, y, yes),
-      type: (ref, text, enter) => there().type(ref, text, enter),
+      type: (ref, text, enter, yes) => there().type(ref, text, enter, yes),
       pick: (ref, option) => there().pick(ref, option),
       back: () => there().back(),
       settled: () => there().settled(),

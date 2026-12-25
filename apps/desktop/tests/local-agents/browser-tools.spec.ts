@@ -1,17 +1,20 @@
 import { expect, test } from "@playwright/test";
 import type { PageElement, PageView } from "../../src/local-agents/browser/page";
-import { browse, BrowserProblem, soundsFinal, type BrowseAsk, type BrowserDriver } from "../../src/local-agents/browser/tools";
+import { browse, BrowserProblem, type BrowseAsk, type BrowserDriver } from "../../src/local-agents/browser/tools";
+import { soundsFinal } from "../../src/local-agents/browser/words";
 
 /* What the bots' browser does and asks (ADR 0058), with a pretend window. */
 
 const SHOP = "https://shop.example.com/cart";
-const el = (ref: number, tag: string, name: string, more: Partial<PageElement> = {}): PageElement => ({ ref, tag, name, type: "", role: "", href: "", formMethod: "", autocomplete: "", editable: false, ...more });
+/** A form as the page describes it: how it's sent ("": the page doesn't say), where to, and by which button. */
+const form = (method: string, more: Partial<NonNullable<PageElement["form"]>> = {}): PageElement["form"] => ({ method, to: SHOP, button: "", ...more });
+const el = (ref: number, tag: string, name: string, more: Partial<PageElement> = {}): PageElement => ({ ref, tag, name, words: name, type: "", role: "", href: "", form: null, submits: false, searches: false, autocomplete: "", editable: false, ...more });
 
 class PretendWindow implements BrowserDriver {
   url: string | null = SHOP;
   elements: PageElement[] = [
     el(1, "a", "Shoes", { href: "https://shop.example.com/shoes" }),
-    el(2, "input", "Search the shop", { type: "search", formMethod: "get" }),
+    el(2, "input", "Search the shop", { type: "search", searches: true, form: form("") }),
     el(3, "button", "Add to cart", { type: "button" }),
     el(4, "button", "Place order", { type: "button" }),
     el(5, "input", "Delivery note", { type: "text" }),
@@ -19,7 +22,7 @@ class PretendWindow implements BrowserDriver {
     el(7, "input", "Number", { type: "text", autocomplete: "cc-number" }),
     el(8, "select", "Size"),
     el(9, "button", ""),
-    el(10, "button", "Go on", { type: "submit", formMethod: "post" }),
+    el(10, "button", "Go on", { type: "submit", submits: true, form: form("post") }),
     el(11, "textarea", "Write a message"),
   ];
   covered = false;
@@ -38,11 +41,11 @@ class PretendWindow implements BrowserDriver {
     const element = this.elements.find((each) => script.includes(`ref="${each.ref}"`));
     return element ? { element, x: element.ref * 10, y: 5, covered: this.covered, paying: this.paying } : null;
   }
-  async click(x: number) {
-    this.did.push(`click ${x / 10}`);
+  async click(x: number, _y: number, yes: boolean) {
+    this.did.push(`click ${x / 10}${yes ? " (yes)" : ""}`);
   }
-  async type(ref: number, text: string, enter: boolean) {
-    this.did.push(`type ${ref} ${text}${enter ? " ⏎" : ""}`);
+  async type(ref: number, text: string, enter: boolean, yes: boolean) {
+    this.did.push(`type ${ref} ${text}${enter ? " ⏎" : ""}${yes ? " (yes)" : ""}`);
   }
   async pick(ref: number, option: string) {
     if (option !== "42") return ["41", "42"];
@@ -92,7 +95,31 @@ test("what it does is asked as what it is", async () => {
   await call("type", { ref: 11, field: "Write a message", text: "Hi", enter: true }); // Enter sends
   expect(asked.map((ask) => ask.kind)).toEqual(["read", "search", "use", "use", "use", "final", "final", "final", "final"]);
   expect(asked[4]).toMatchObject({ title: 'Type into "Delivery note"', text: "Ring twice" }); // a person sees the words
-  expect(window.did).toEqual(["open https://shop.example.com/shoes", "type 2 boots ⏎", "click 3", "pick 8 42", "type 5 Ring twice", "click 4", "click 10", "click 3", "type 11 Hi ⏎"]);
+  expect(window.did).toEqual(["open https://shop.example.com/shoes", "type 2 boots ⏎", "click 3", "pick 8 42", "type 5 Ring twice", "click 4 (yes)", "click 10 (yes)", "click 3 (yes)", "type 11 Hi ⏎ (yes)"]);
+});
+
+test("only what the page says is a search is one; any other form that's sent is final, also one that doesn't say how", async () => {
+  const kinds: [PageElement, "search" | "use" | "final"][] = [
+    [el(1, "input", "Search", { type: "search", searches: true }), "search"], // outside a form
+    [el(1, "input", "Search", { type: "text", searches: true, form: form("") }), "search"], // in role=search
+    [el(1, "input", "Find", { type: "text", form: form("get") }), "search"], // sent as an address, and it says so
+    [el(1, "input", "Amount", { type: "text", form: form("") }), "final"], // as in most React apps
+    [el(1, "input", "Search", { type: "search", searches: true, form: form("post") }), "final"],
+    [el(1, "input", "Amount", { type: "text", form: form("get", { button: "Pay" }) }), "final"],
+    [el(1, "button", "Continue", { submits: true, form: form("") }), "final"],
+    [el(1, "button", "Go", { submits: true, form: form("get") }), "use"],
+    [el(1, "button", "Go", { submits: true, searches: true, form: form("") }), "use"],
+    [el(1, "button", "More options", { type: "button", form: form("") }), "use"], // doesn't send it
+    [el(1, "button", "Close", { words: "Close Delete account" }), "final"], // called something else than it reads
+  ];
+  for (const [element, kind] of kinds) {
+    const { window, asked, call } = setUp();
+    window.elements = [element];
+    const box = element.tag === "input";
+    const { isError } = await call(box ? "type" : "click", { ref: 1, [box ? "field" : "what"]: element.name, ...(box ? { text: "40", enter: true } : {}) });
+    expect([asked.map((ask) => ask.kind), isError], JSON.stringify(element)).toEqual([[kind], false]);
+    expect(window.did[0].endsWith("(yes)"), JSON.stringify(element)).toBe(kind === "final"); // what the page asks after it
+  }
 });
 
 test("passwords, cards and codes are the person's to type, whoever would allow it", async () => {
@@ -151,7 +178,7 @@ test("the same button on a page that was drawn anew is still found", async () =>
     return true;
   });
   expect((await world.call("click", { ref: 4, what: "Place order" })).isError).toBe(false);
-  expect(world.window.did).toEqual(["click 2"]);
+  expect(world.window.did).toEqual(["click 2 (yes)"]);
 });
 
 test("a card can't say something else than the button does", async () => {

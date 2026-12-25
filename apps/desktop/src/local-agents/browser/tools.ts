@@ -7,7 +7,9 @@
  * sending, deleting…). It never types passwords, cards or codes, and what a person said yes to is looked at once more
  * right before it's done, because the page can change while they decide.
  */
-import { inspect, isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, pageText, sendsForm, type PageElement, type PageView } from "./page";
+import { isDeepStrictEqual } from "node:util";
+import { inspect, isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, type PageElement, type PageView } from "./page";
+import { soundsFinal } from "./words";
 import type { BotTool, BotToolResult } from "../types";
 
 /** What the window can do. What goes wrong is a BrowserProblem, in words for the agent. */
@@ -20,8 +22,8 @@ export interface BrowserDriver {
   look(script: string): Promise<unknown>;
   /** `yes`: a person agreed to something final, so a "Are you sure?" of the page is answered with yes; else with no. */
   click(x: number, y: number, yes: boolean): Promise<void>;
-  /** Types into the field with this number, in place of what's there. */
-  type(ref: number, text: string, enter: boolean): Promise<void>;
+  /** Types into the field with this number, in place of what's there. `yes`: as for a click, for what Enter brings up. */
+  type(ref: number, text: string, enter: boolean, yes: boolean): Promise<void>;
   /** Null when it was picked; else the options there are. */
   pick(ref: number, option: string): Promise<string[] | null>;
   back(): Promise<void>;
@@ -105,14 +107,6 @@ export const BROWSER_INSTRUCTIONS = [
 
 const NO_PAGE = "No page is open. Open one with browser__open.";
 const PRIVATE = "That's for the person to fill in (a password, a card or a code). Ask them with browser__ask_person.";
-
-/** Words on buttons that can't be taken back or reach others, in the languages people use most. */
-const FINAL_WORDS =
-  /(?<!\p{L})(?:pay|buy|order|purchase|check ?out|subscribe|book|reserve|send|submit|post|publish|share|tweet|reply|comment|delete|remove|erase|cancel|close account|deactivate|transfer|withdraw|deposit|confirm|sign|accept|agree|approve|authori[sz]e|allow|apply|donate|bid|place|invite|install|merge|deploy|save changes|kaufen|bestellen|bezahlen|senden|absenden|löschen|buchen|bestätigen|veröffentlichen|comprar|pagar|enviar|eliminar|borrar|reservar|confirmar|publicar|excluir|apagar|acheter|payer|commander|envoyer|supprimer|réserver|confirmer|publier|valider|acquista|paga|ordina|invia|elimina|prenota|conferma|pubblica|satın al|öde|gönder|sil|onayla|yayınla|kopen|betalen|verzenden|verwijderen)(?!\p{L})/iu;
-const FINAL_PARTS =
-  /购买|支付|付款|下单|发送|删除|提交|发布|确认|購入|支払|注文|送信|削除|投稿|予約|確認|구매|결제|주문|보내기|삭제|게시|확인|купить|оплатить|заказать|отправить|удалить|опубликовать|подтвердить|شراء|دفع|ادفع|إرسال|ارسال|حذف|تأكيد|نشر|بھیجیں|خریدیں|ادائیگی|تصدیق|भेजें|खरीदें|भुगतान|हटाएं|पुष्टि|কিনুন|পাঠান|মুছুন/iu;
-
-export const soundsFinal = (label: string): boolean => FINAL_WORDS.test(label) || FINAL_PARTS.test(label);
 
 export function isBrowserTool(name: string): boolean {
   return BROWSER_TOOLS.some((each) => each.name === name);
@@ -198,12 +192,12 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       return follow();
     case "search":
       if (!isSearchBox(el) || isPrivate(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a search box. Use browser__type for it.`);
-      return typed(await agreed("search", `Search ${site} for "${text("text").slice(0, 200)}"`, { text: text("text") }), text("text"), true);
+      return typed(await agreed("search", `Search ${site} for "${text("text").slice(0, 200)}"`, { text: text("text") }), text("text"), true, false);
     case "click": {
       if (isLink(el)) return follow();
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
-      const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(el.name) || (sendsForm(el) && el.formMethod !== "get");
+      const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(`${el.name} · ${el.words}`) || (el.submits && !onlySearches(el));
       return click(await agreed(final ? "final" : "use", `Click the "${el.name}" ${kindOf(el)}`), final);
     }
     case "type": {
@@ -213,7 +207,8 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       const words = typeof args.text === "string" ? args.text : "";
       const enter = args.enter === true;
       // Enter sends a message, a comment, a form: only in a search it's harmless.
-      return typed(await agreed(enter && !isSearchBox(el) ? "final" : "use", `Type into "${el.name}"${enter ? " and press Enter" : ""}`, { text: words }), words, enter);
+      const kind = !enter ? "use" : isSearchBox(el) ? "search" : "final";
+      return typed(await agreed(kind, `Type into "${el.name}"${enter ? " and press Enter" : ""}`, { text: words }), words, enter, kind === "final");
     }
     case "choose": {
       if (!isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a dropdown.`);
@@ -227,8 +222,8 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       throw new BrowserProblem("There's no such browser tool.");
   }
 
-  async function typed(at: Found, words: string, enter: boolean): Promise<string> {
-    await driver.type(at.element.ref, words, enter);
+  async function typed(at: Found, words: string, enter: boolean, yes: boolean): Promise<string> {
+    await driver.type(at.element.ref, words, enter, yes);
     return pageText(await driver.settled());
   }
 }
@@ -250,7 +245,7 @@ async function find(driver: BrowserDriver, ref: number): Promise<Found> {
 
 /** The same element, after a person took their time: under its number, or, on a page that was drawn anew, the only one that reads and works the same. */
 async function refind(driver: BrowserDriver, el: PageElement, ref: number): Promise<Found | null> {
-  const same = (other: PageElement) => other.name === el.name && other.tag === el.tag && other.type === el.type && other.role === el.role && other.href === el.href && other.formMethod === el.formMethod;
+  const same = (other: PageElement) => other.name === el.name && other.tag === el.tag && other.type === el.type && other.role === el.role && other.href === el.href && isDeepStrictEqual(other.form, el.form);
   const found = (await driver.look(inspect(ref))) as Found | null;
   if (found && same(found.element)) return found;
   const others = (await driver.view()).elements.filter(same);

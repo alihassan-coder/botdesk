@@ -39,7 +39,7 @@ export class Tab implements BrowserDriver {
   private url = "about:blank";
   private loading = false;
   private notes: string[] = [];
-  /** A person said yes to something final: a question of the page itself gets a yes too. */
+  /** What was just done was asked as final, and allowed: a question of the page about it gets a yes too. */
   private yes = false;
   private readonly before: { target: string; session: string }[] = [];
   private readonly off: () => void;
@@ -125,8 +125,8 @@ export class Tab implements BrowserDriver {
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
   }
 
-  async type(ref: number, text: string, enter: boolean): Promise<void> {
-    this.yes = enter;
+  async type(ref: number, text: string, enter: boolean, yes: boolean): Promise<void> {
+    this.yes = yes;
     const field = await this.look(focusField(ref, text));
     if (!field) throw new BrowserProblem(`Nothing can be typed into [${ref}].`);
     if (field === "ready") {
@@ -267,7 +267,7 @@ export class Tab implements BrowserDriver {
     void this.send("Page.handleJavaScriptDialog", { accept }).catch(() => undefined);
     const said = message.replace(/\s+/g, " ").trim().slice(0, 300);
     if (type === "alert") this.notes.push(`The page said: "${said}"`);
-    else if (type !== "beforeunload") this.notes.push(`The page asked: "${said}" It got ${accept ? "a yes" : "a no. If it should be a yes, do the same again with final true, so that a person can agree"}.`);
+    else if (type !== "beforeunload") this.notes.push(`The page asked: "${said}" It got ${accept ? "a yes" : "a no: nobody was asked about that. If it should be a yes, do the same again with final true, so that a person can agree"}.`);
   }
 }
 

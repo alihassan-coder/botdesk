@@ -6,6 +6,8 @@
  *
  * Pure, apart from the scripts, which run in the page in a world of their own.
  */
+import { soundsFinal } from "./words";
+
 export const MAX_ELEMENTS = 150;
 export const TEXT_CHARS = 8_000;
 
@@ -13,15 +15,30 @@ export interface PageElement {
   ref: number;
   tag: string;
   name: string;
+  /** All that's written on it: its label, its text, its title. A label for screen readers can say less than the button does. */
+  words: string;
   type: string;
   role: string;
   href: string;
-  /** Of the form it's in, as Enter would send it; "" outside a form. */
-  formMethod: string;
+  /** The form it's in, as it would be sent from here: by this button, or by Enter. Null outside a form. */
+  form: PageForm | null;
+  /** Pressing it sends its form. */
+  submits: boolean;
+  /** The page says it's for searching: a search box, or in a search form. */
+  searches: boolean;
   /** What the browser would fill in here: "cc-number", "one-time-code", "new-password"… */
   autocomplete: string;
   /** Text on the page itself that can be written in, like the box of a chat. */
   editable: boolean;
+}
+
+export interface PageForm {
+  /** "get" or "post"; "" when the page doesn't say, like most apps whose scripts do the sending. */
+  method: string;
+  /** The address it goes to. */
+  to: string;
+  /** What's written on the button that sends it. */
+  button: string;
 }
 
 export interface PageView {
@@ -46,25 +63,48 @@ const INTERACTIVE = [
 ].join(", ");
 
 const DESCRIBE = `
+  // A form's own methods can be hidden by a field called "closest", so they aren't asked for on the form itself.
+  const attr = (el, name) => Element.prototype.getAttribute.call(el, name) || '';
+  const around = (el, selector) => Element.prototype.closest.call(el, selector);
+  const tidy = (text) => (text || '').replace(/\\s+/g, ' ').trim();
   // A link to this very page (href="#") goes nowhere: what it does is up to the page's scripts, like a button.
   const page = (url) => url.split('#')[0];
   const elsewhere = (el) => el.tagName === 'A' && page(el.href) !== page(location.href);
+  const sends = (el) => (el.tagName === 'BUTTON' || el.tagName === 'INPUT') && (el.type === 'submit' || el.type === 'image') && Boolean(el.form);
+  /** The button that sends a form when this is pressed: itself, or the one it stands in or is the label of. */
+  const pressed = (el) => [el.tagName === 'LABEL' ? el.control : around(el, 'button, input')].find((button) => button && sends(button)) || null;
+  const formOf = (el) => (el.tagName !== 'FORM' && el.form) || around(el, 'form');
+  const written = (el) => [attr(el, 'aria-label'), el.innerText, el.tagName === 'INPUT' && ['submit', 'button', 'reset', 'image'].includes(el.type) ? el.value : '', attr(el, 'title'), attr(el, 'alt')].map(tidy).filter(Boolean);
+  const isSearchBox = (el) => (el.tagName === 'INPUT' && el.type === 'search') || attr(el, 'role') === 'searchbox';
+  const isFilledIn = (el) => !(el.tagName === 'INPUT' && ['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio'].includes(el.type));
+  const forSearching = (el, form) => {
+    if (isSearchBox(el) || around(el, '[role=search], search') || (form && around(form, '[role=search], search'))) return true;
+    if (!form || !pressed(el)) return false;
+    const fields = [...document.querySelectorAll('input, textarea, select, [contenteditable]')].filter((field) => formOf(field) === form && isFilledIn(field));
+    return fields.length === 1 && isSearchBox(fields[0]);
+  };
   const describe = (el, ref) => {
-    const tag = el.tagName.toLowerCase();
-    const form = el.form || el.closest('form');
-    // How Enter would send the form: its default button's own method wins over the form's.
-    const submitter = form && form.querySelector('button:not([type]), button[type=submit], input[type=submit], input[type=image]');
-    const button = tag === 'input' && ['submit', 'button', 'reset', 'image'].includes((el.getAttribute('type') || '').toLowerCase());
-    const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder')
-      || el.innerText || (button ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || '')
-      .replace(/\\s+/g, ' ').trim().slice(0, 80);
+    const own = pressed(el);
+    const form = own ? own.form : formOf(el);
+    // Enter presses the form's first button that sends it, and that button's own method and address win over the form's.
+    const button = own || (form && [...document.querySelectorAll('button, input')].find((each) => sends(each) && each.form === form)) || null;
+    const words = written(el);
+    const labels = el.labels ? [...el.labels].map((label) => label.innerText) : [];
+    const name = tidy([attr(el, 'aria-label'), labels[0], attr(el, 'placeholder'), el.innerText, words[0], attr(el, 'name')].find((each) => tidy(each))).slice(0, 80);
+    const to = (button && attr(button, 'formaction')) || (form && attr(form, 'action')) || location.href;
     return {
-      ref, tag, name,
-      type: (el.getAttribute('type') || '').toLowerCase(),
-      role: (el.getAttribute('role') || '').toLowerCase(),
+      ref, tag: el.tagName.toLowerCase(), name, words: words.join(' · ').slice(0, 2000),
+      type: attr(el, 'type').toLowerCase(),
+      role: attr(el, 'role').toLowerCase(),
       href: elsewhere(el) ? el.href : '',
-      formMethod: form ? ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase() : '',
-      autocomplete: (el.getAttribute('autocomplete') || '').toLowerCase(),
+      form: form ? {
+        method: ((button && attr(button, 'formmethod')) || attr(form, 'method')).toLowerCase(),
+        to: URL.canParse(to, document.baseURI) ? new URL(to, document.baseURI).href : '',
+        button: button ? written(button).join(' · ').slice(0, 200) : '',
+      } : null,
+      submits: Boolean(own),
+      searches: Boolean(forSearching(el, form)),
+      autocomplete: attr(el, 'autocomplete').toLowerCase(),
       editable: el.isContentEditable,
     };
   };`;
@@ -176,10 +216,13 @@ export const isPrivate = (el: PageElement): boolean => (el.tag === "input" && el
 export const isLink = (el: PageElement): boolean => el.tag === "a" && isWebAddress(el.href);
 export const isDropdown = (el: PageElement): boolean => el.tag === "select";
 export const isField = (el: PageElement): boolean => el.editable || el.tag === "textarea" || el.role === "textbox" || el.role === "searchbox" || el.role === "combobox" || (el.tag === "input" && TEXT_INPUTS.has(el.type));
-/** A box whose Enter only searches: in a form that's sent as an address. */
-export const isSearchBox = (el: PageElement): boolean => (el.role === "searchbox" || (el.tag === "input" && ["", "text", "search"].includes(el.type))) && el.formMethod === "get";
-/** Sends its form, with everything typed into it. */
-export const sendsForm = (el: PageElement): boolean => el.formMethod !== "" && ((el.tag === "button" && (el.type === "" || el.type === "submit")) || (el.tag === "input" && (el.type === "submit" || el.type === "image")));
+/**
+ * Pressing it, or Enter in it, only searches: the page says so, or its form says that it's sent as an address. A form
+ * that says nothing can do anything, and most do: that's how apps are written.
+ */
+export const onlySearches = (el: PageElement): boolean => (el.searches ? el.form?.method !== "post" : el.form?.method === "get" && (el.submits || !soundsFinal(el.form.button)));
+/** A box whose Enter only searches. */
+export const isSearchBox = (el: PageElement): boolean => (el.role === "searchbox" || (el.tag === "input" && ["", "text", "search"].includes(el.type))) && onlySearches(el);
 
 /** What people would call it. */
 export function kindOf(el: PageElement): string {

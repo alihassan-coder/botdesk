@@ -23,6 +23,13 @@ const PAGES: Record<string, string> = {
   "/shoes": `<!doctype html><title>All shoes</title><p>Red, blue</p><a href="/">Home</a>`,
   "/new": `<!doctype html><title>New tab</title><p>Opened by the page</p>`,
   "/covered": `<!doctype html><title>Covered</title><button type="button">Next</button><div style="position:fixed;inset:0;background:white">We use cookies</div>`,
+  // As React apps write them: nothing says how it's sent, and scripts do it.
+  "/app": `<!doctype html><title>Transfer</title>
+    <form onsubmit="event.preventDefault(); document.title='Sent '+new FormData(this).get('amount')"><input name="amount" aria-label="Amount"><button>Continue</button></form>
+    <form role="search" onsubmit="event.preventDefault(); document.title='Found '+this.q.value"><input name="q" aria-label="Find a payee"><button>Go</button></form>
+    <form onsubmit="event.preventDefault()"><input type="search" aria-label="Quick find"><button>Look</button></form>
+    <form method="post" action="/shoes"><input type="search" aria-label="Old search"></form>
+    <button type="button" onclick="document.querySelector('p').textContent=confirm('Delete everything?')?'Gone':'Kept'">Go on</button><p></p>`,
   "/signed": `<!doctype html><title>Signed in</title><p>Hello</p><script>document.body.append(document.cookie||'nobody')</script>`,
 };
 
@@ -53,11 +60,12 @@ test.afterAll(async () => {
 
 async function start(path = "/", allow: (ask: BrowseAsk) => boolean = () => true) {
   const tab = await Tab.open(chrome, { folder, hasScreen: false });
-  const call = (name: string, args: Record<string, unknown> = {}) => browse(tab, async (ask) => ({ allowed: allow(ask) }), `browser__${name}`, args);
+  const asked: BrowseAsk[] = [];
+  const call = (name: string, args: Record<string, unknown> = {}) => browse(tab, async (ask) => (asked.push(ask), { allowed: allow(ask) }), `browser__${name}`, args);
   const first = await call("open", { url: site + path });
   /** The number an element has on the page now. */
   const ref = async (words: string) => Number((await call("read")).text.match(new RegExp(`\\[(\\d+)\\] [^\\n]*"${words}"`))?.[1]);
-  return { tab, call, first, ref };
+  return { tab, call, first, ref, asked };
 }
 
 test("it reads a page, follows its links and goes back", async () => {
@@ -83,15 +91,46 @@ test("it types, chooses and clicks, and waits for what comes of it", async () =>
   await tab.close();
 });
 
+test("a form that doesn't say how it's sent is final, by its button and by Enter; what's for searching isn't", async () => {
+  const { tab, call, ref, asked } = await start("/app");
+  const kindOf = async (name: string, words: string, args: Record<string, unknown>) => {
+    const { isError, text } = await call(name, { ref: await ref(words), ...args });
+    expect(isError, text).toBe(false);
+    return [asked.at(-1)!.kind, text.match(/Title: (.*)/)?.[1]];
+  };
+  expect(await kindOf("type", "Amount", { field: "Amount", text: "40", enter: true })).toEqual(["final", "Sent 40"]);
+  expect(await kindOf("click", "Continue", { what: "Continue" })).toEqual(["final", "Sent 40"]);
+  expect(await kindOf("search", "Find a payee", { text: "Sara" })).toEqual(["search", "Found Sara"]);
+  expect((await kindOf("click", "Go", { what: "Go" }))[0]).toBe("use");
+  expect((await kindOf("click", "Look", { what: "Look" }))[0]).toBe("use"); // its only field is for searching
+  expect((await kindOf("type", "Old search", { field: "Old search", text: "x", enter: true }))[0]).toBe("final"); // it posts
+  await tab.close();
+});
+
 test("a page's own question gets a yes only when a person agreed to something final", async () => {
-  const { tab, call, ref } = await start("/", (ask) => ask.kind !== "final" || agreed);
   let agreed = false;
+  const { tab, call, ref } = await start("/", (ask) => ask.kind !== "final" || agreed);
   expect((await call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true })).isError).toBe(true);
   expect((await call("read")).text).toContain("Empty");
   agreed = true;
   const paid = await call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true });
   expect(paid.text).toContain("Paid");
   expect(paid.text).toContain('The page asked: "Really pay 40?" It got a yes');
+  await tab.close();
+});
+
+test("a page's own question after something nobody took for final gets a no, and the bot hears what it said", async () => {
+  const { tab, call, ref, asked } = await start("/app");
+  const kept = await call("click", { ref: await ref("Go on"), what: "Go on" });
+  expect(asked.at(-1)!.kind).toBe("use");
+  expect(kept.text).toContain("Kept");
+  expect(kept.text).toContain('The page asked: "Delete everything?" It got a no');
+  // Enter in a search isn't a yes to anything either.
+  await tab.look("document.querySelector('[role=search]').addEventListener('submit', () => { document.querySelector('p').textContent = confirm('Delete everything?') ? 'Gone' : 'Kept so far' })");
+  expect((await call("search", { ref: await ref("Find a payee"), text: "Sara" })).text).toContain("Kept so far");
+  const gone = await call("click", { ref: await ref("Go on"), what: "Go on", final: true });
+  expect(asked.at(-1)!.kind).toBe("final");
+  expect(gone.text).toContain("Gone");
   await tab.close();
 });
 

@@ -100,8 +100,11 @@ function pretend(does: (ask: Parameters<Browsers["call"]>[1], args: Record<strin
 const CLICK: BrowseAsk = { kind: "final", site: "shop.example.com", title: 'Click the "Place order" button', address: SITE };
 
 test("a call that's sent again is done once: the second one gets the first one's answer, also after it ended", async () => {
+  server.permission = () => ({ decision: "allow", approvalId: "appr-1", message: null });
+  let agreed = false;
   const { browsers, did } = pretend(async (ask) => {
     const { allowed } = await ask(CLICK);
+    agreed = true;
     await new Promise((resolve) => setTimeout(resolve, 200));
     return { text: allowed ? "Ordered" : "Not ordered", isError: false };
   });
@@ -110,7 +113,7 @@ test("a call that's sent again is done once: the second one gets the first one's
     const call = { callId: "call-1", name: "browser__click", arguments: { ref: 1 } };
     const watch = { withdrawn: dropped.signal, waiting: () => undefined };
     const first = io.tools!.call(call, watch);
-    await expect.poll(() => did.length).toBe(1);
+    await expect.poll(() => agreed).toBe(true);
     dropped.abort(); // the connection broke, while it was being done
     const again = [io.tools!.call(call, { ...watch, withdrawn: new AbortController().signal }), first];
     const answers = (await Promise.all(again)).map(({ text }) => text);
@@ -118,8 +121,7 @@ test("a call that's sent again is done once: the second one gets the first one's
     return answers.join(", ");
   });
   server.addTurn(localTurn({ id: "t-1" }));
-  await finished("t-1").toMatchObject({ status: "succeeded" });
-  expect(new Set(server.finished.get("t-1")!.reply.split(", ")).size).toBe(1);
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "Ordered, Ordered, Ordered" });
   expect(did).toEqual(["browser__click"]);
   expect(server.asks.get("t-1")).toHaveLength(1);
 });

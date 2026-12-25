@@ -6,9 +6,7 @@ Create Date: 2026-12-25 12:40:00
 
 """
 
-import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
 
 import sqlalchemy as sa
 from alembic import op
@@ -26,43 +24,15 @@ def upgrade() -> None:
     """Data only: every bot gets the plugin switched on (new bots get it from `bot_service.create_bot`). Its Tools
     tab can switch it off. An older version of BotDesk, still running meanwhile, knows no such plugin and leaves
     the binding out."""
-    connection = op.get_bind()
-    bots = sa.table(
-        "bots", sa.column("id", sa.Uuid()), sa.column("org_id", sa.Uuid()), sa.column("created_by", sa.Uuid())
-    )
-    bot_tools = sa.table(
-        "bot_tools",
-        sa.column("id", sa.Uuid()),
-        sa.column("org_id", sa.Uuid()),
-        sa.column("bot_id", sa.Uuid()),
-        sa.column("plugin_id", sa.String()),
-        sa.column("connection_id", sa.Uuid()),
-        sa.column("enabled", sa.Boolean()),
-        sa.column("created_by", sa.Uuid()),
-        sa.column("created_at", sa.DateTime(timezone=True)),
-        sa.column("updated_at", sa.DateTime(timezone=True)),
-    )
-    has_it = sa.exists().where(bot_tools.c.bot_id == bots.c.id, bot_tools.c.plugin_id == WORKSHOP)
-    missing = connection.execute(sa.select(bots.c.id, bots.c.org_id, bots.c.created_by).where(~has_it)).all()
-    if not missing:
-        return
-    now = datetime.now(UTC)
-    op.bulk_insert(
-        bot_tools,
-        [
-            {
-                "id": uuid.uuid4(),
-                "org_id": bot.org_id,
-                "bot_id": bot.id,
-                "plugin_id": WORKSHOP,
-                "connection_id": None,
-                "enabled": True,
-                "created_by": bot.created_by,
-                "created_at": now,
-                "updated_at": now,
-            }
-            for bot in missing
-        ],
+    new_id = {"sqlite": "lower(hex(randomblob(16)))"}.get(op.get_bind().dialect.name, "gen_random_uuid()")
+    op.execute(
+        sa.text(
+            # One statement: a bot added meanwhile by the running version isn't missed or met twice.
+            "INSERT INTO bot_tools (id, org_id, bot_id, plugin_id, enabled, created_by, created_at, updated_at) "  # noqa: S608
+            f"SELECT {new_id}, bots.org_id, bots.id, :plugin, :on, bots.created_by, CURRENT_TIMESTAMP, "
+            "CURRENT_TIMESTAMP FROM bots WHERE NOT EXISTS "
+            "(SELECT 1 FROM bot_tools AS has WHERE has.bot_id = bots.id AND has.plugin_id = :plugin)"
+        ).bindparams(sa.bindparam("plugin", WORKSHOP, sa.String()), sa.bindparam("on", True, sa.Boolean()))
     )
 
 

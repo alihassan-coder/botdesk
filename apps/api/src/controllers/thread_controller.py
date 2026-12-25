@@ -173,7 +173,8 @@ async def list_messages(
 ) -> list[MessageOut]:
     thread = await thread_service.get_thread(db, org_id=access.org.id, user_id=access.user.id, thread_id=thread_id)
     messages = await thread_service.list_messages(db, thread, limit=limit, before=before, before_id=before_id)
-    return [thread_service.message_out(message) for message in messages]
+    gone = await thread_service.gone_files(db, messages)
+    return [thread_service.message_out(message, gone=gone) for message in messages]
 
 
 async def list_runs(db: AsyncSession, access: Access, thread_id: uuid.UUID, *, active: bool) -> ThreadRunsOut:

@@ -6,7 +6,7 @@
  * works in (where a link leads counts, not where it stands), never one that looks like it holds keys or passwords,
  * and never one with this computer's own token in it. What comes in never replaces anything.
  */
-import { mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { touchesToolSettings } from "./tool-settings";
 
@@ -18,8 +18,20 @@ export const FETCHED = "from-botdesk";
 const MB = 1024 * 1024;
 const NAME_MAX = 120;
 const MAX_COPIES = 99;
-/** Files people keep keys and passwords in, by name. A sample (`.env.example`) is meant to be shared. */
-const SECRET = /^(?:\.env(?!\.(?:example|sample|template)$)(?:\..*)?|\.npmrc|\.netrc|_netrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|\.dockercfg|credentials(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk))$/i;
+/** Files people keep keys and passwords in, by name: also their copies (`id_rsa.bak`). It errs on not sending. */
+const SECRET = [
+  /^\.env/i,
+  /\.env$/i,
+  /^env\.(?:local|dev|development|test|staging|prod|production)$/i,
+  /^[._](?:npmrc|yarnrc|netrc|pypirc|pgpass|my\.cnf|htpasswd|dockercfg|boto|s3cfg)(?![a-z])/i,
+  /^id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub$)/i,
+  /\.(?:pem|key|p12|pfx|jks|keystore|kdbx?|ppk|ovpn|tfstate|tfvars)(?![a-z0-9])/i,
+  /(?:^|[^a-z])(?:credentials?|secrets?|passwords?|passwd|service[-_]?account|adminsdk)(?![a-z])/i,
+];
+/** Meant to be shared: `.env.example`. */
+const SAMPLE = /\.(?:example|sample|template|dist)$/i;
+/** What every private key starts with, whatever its file is called. */
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const SECRET_FOLDER = /^\.(?:ssh|aws|azure|gnupg|kube|docker)$/i;
 /** Names Windows keeps for devices, whatever comes after the dot. */
 const RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
@@ -39,7 +51,9 @@ export async function readForSending(folder: string, args: Record<string, unknow
     return { problem: `There's no file at ${path} in the folder you work in.` };
   }
   if (!isInside(inside)) return { problem: "Only a file inside the folder you work in can be sent." };
-  if (looksSecret(inside) || touchesToolSettings(inside)) return { problem: `${basename(real)} looks like a file with keys, passwords or an AI tool's settings, so BotDesk doesn't send it. Tell the person where it is instead.` };
+  // By the name it was asked for as well: a link called `.env` may lead to a file with an ordinary name.
+  const asked = relative(resolve(folder), resolve(folder, path));
+  if (looksSecret(inside) || looksSecret(asked) || touchesToolSettings(inside)) return { problem: `${basename(real)} looks like a file with keys, passwords or an AI tool's settings, so BotDesk doesn't send it. Tell the person where it is instead.` };
   let data: Buffer;
   try {
     const file = await open(real, "r");
@@ -55,6 +69,7 @@ export async function readForSending(folder: string, args: Record<string, unknow
     return { problem: `${basename(real)} couldn't be read.` };
   }
   if (data.length > maxBytes) return { problem: `It got bigger than ${sizeOf(maxBytes)} while it was read.` };
+  if (PRIVATE_KEY.test(data.toString("latin1"))) return { problem: "It holds a private key, so BotDesk doesn't send it. Tell the person where it is instead." };
   if (token && data.includes(token)) return { problem: "It holds this computer's own BotDesk key, so it isn't sent." };
   return { name: nameFor(typeof args.name === "string" ? args.name : "", basename(real)), data };
 }
@@ -63,13 +78,15 @@ export async function readForSending(folder: string, args: Record<string, unknow
 export async function keepFetched(folder: string, path: string, data: Uint8Array): Promise<string> {
   const to = join(folder, FETCHED);
   await mkdir(to, { recursive: true });
-  // An agent could have put a link there: the copy would land wherever it leads, and nobody was asked about that.
-  if (!isInside(relative(await realpath(folder), await realpath(to)))) throw new Error(`${FETCHED} leads out of the working folder.`);
+  // A link there (an agent's, or one in a project someone cloned) would put the copy wherever it leads: out of the
+  // working folder, or among an AI tool's settings. Nobody was asked about that.
+  if (relative(await realpath(folder), await realpath(to)).toLowerCase() !== FETCHED) throw new Error(`${FETCHED} is a link to another folder.`);
   const name = safeName(path.split("/").at(-1) ?? "");
   const ending = extname(name);
   const start = name.slice(0, name.length - ending.length);
   for (let copy = 1; copy <= MAX_COPIES; copy++) {
     const as = copy === 1 ? name : `${start} (${copy})${ending}`;
+    if (await isLink(join(to, as))) continue; // even one that leads nowhere yet: writing would make that file
     try {
       await writeFile(join(to, as), data, { flag: "wx" });
       return `${FETCHED}/${as}`;
@@ -87,18 +104,23 @@ export function sizeOf(bytes: number): string {
   return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`;
 }
 
+async function isLink(path: string): Promise<boolean> {
+  return lstat(path).then((about) => about.isSymbolicLink(), () => false);
+}
+
 function isInside(fromFolder: string): boolean {
   return fromFolder !== "" && !isAbsolute(fromFolder) && fromFolder.split(sep)[0] !== "..";
 }
 
 function looksSecret(inside: string): boolean {
   const parts = inside.split(sep);
-  return SECRET.test(parts.at(-1) ?? "") || parts.slice(0, -1).some((part) => SECRET_FOLDER.test(part));
+  const name = parts.at(-1) ?? "";
+  return (!SAMPLE.test(name) && SECRET.some((pattern) => pattern.test(name))) || parts.slice(0, -1).some((part) => SECRET_FOLDER.test(part));
 }
 
 /** What the agent wants it called, with the file's own ending: people open it by that. */
 function nameFor(wanted: string, own: string): string {
-  const name = wanted.trim() ? safeName(wanted.trim().split(/[\\/]/).at(-1) ?? "") : own;
+  const name = wanted.trim() ? safeName(wanted.trim().split(/[\\/]/).at(-1) ?? "") : safeName(own);
   const ending = extname(own);
   return ending && extname(name).toLowerCase() !== ending.toLowerCase() ? `${name}${ending}` : name;
 }

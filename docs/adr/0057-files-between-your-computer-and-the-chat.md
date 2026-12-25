@@ -18,10 +18,10 @@ A bot that works in someone's own Claude Code or Codex can make almost anything:
 1. **On the server each is an ordinary tool call**: recorded, decided by the policy (`write-internal` and `read`, so they don't ask), read back, and `files.send` can be undone. The bytes travel next to the call (`plugins.files.carrying`), as what a tool is given and answers is recorded and read by models.
 2. **What leaves the computer is decided there, in the app's own code**, before anything is sent:
    - only a file inside the bot's working folder, judged by where a link leads;
-   - never one whose name says it holds keys or passwords (`.env`, `*.pem`, `id_ed25519`, anything in `.ssh`), or an AI tool's settings;
-   - never one with this computer's own BotDesk key in it;
+   - never one whose name says it holds keys or passwords (`.env`, `*.pem`, `id_ed25519`, `client_secret.json`, anything in `.ssh`, and their copies), or an AI tool's settings. The name it was asked for counts, and the one a link leads to;
+   - never one with a private key or this computer's own BotDesk key in it;
    - one file at a time, as big as the organization's storage takes.
-3. **What comes in never replaces a file**, and never lands outside the working folder. A fetched file counts as outside text, like any file a bot reads: after it, risky actions ask.
+3. **What comes in never replaces a file**, and never lands outside `from-botdesk/`, not through a link either. A fetched file counts as outside text, like any file a bot reads: after it, risky actions ask. So does a later turn whose steps name that folder.
 4. **Only a bot on a computer has them** (`toolset.load(on_a_computer=True)`). They come apart from the other tools (`fileTools`), so an older app never offers what it can't do.
 
 ## Why it doesn't ask
@@ -30,6 +30,7 @@ The agent's reply already goes to the same people, and it can hold anything the 
 
 ## Known limits
 
+- A later turn that opens a copy without naming its folder (`cat */plan.txt`), or one the agent moved elsewhere, isn't known to read outside text.
 - The name check catches files that are secrets by name. An agent that sets out to pass one on can still copy its text into a file of another name, or into its reply. Copying is a command or an edit, which asks at every level below Autonomous.
 - On Vercel a request may have 4.5 MB, whatever the organization's own storage takes. The agent is told the file is too big.
 - Folders have to be zipped first.

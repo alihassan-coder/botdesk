@@ -53,7 +53,8 @@ test("a folder, a file that isn't there and one that's too big are explained", a
   expect(await problem({ path: "big.zip" })).toContain("a file can be at most 1000 bytes");
 });
 
-for (const name of [".env", ".env.production", ".npmrc", "id_ed25519", "server.pem", "credentials.json", ".ssh/config", ".aws/anything", ".git/config", ".claude/settings.json"]) {
+const ALSO_SECRET = ["prod.env", ".envrc", ".env-prod", "env.production", "application_default_credentials.json", "client_secret_1.json", "secrets.yaml", "terraform.tfstate", "id_rsa.bak", "server.key.bak", ".yarnrc.yml", "Passwords.xlsx"];
+for (const name of [".env", ".env.production", ".npmrc", "id_ed25519", "server.pem", "credentials.json", ".ssh/config", ".aws/anything", ".git/config", ".claude/settings.json", ...ALSO_SECRET]) {
   test(`${name} is never sent`, async () => {
     mkdirSync(join(folder, name, ".."), { recursive: true });
     writeFileSync(join(folder, name), "secret");
@@ -79,8 +80,44 @@ test("a copy from BotDesk never replaces a file, and the same one isn't kept twi
 test("a copy doesn't follow a link out of the working folder", async () => {
   mkdirSync(join(root, "elsewhere"));
   symlinkSync(join(root, "elsewhere"), join(folder, "from-botdesk"), "junction");
-  await expect(keepFetched(folder, "plan.pdf", Buffer.from("one"))).rejects.toThrow("leads out of the working folder");
+  await expect(keepFetched(folder, "plan.pdf", Buffer.from("one"))).rejects.toThrow("is a link to another folder");
   expect(existsSync(join(root, "elsewhere", "plan.pdf"))).toBe(false);
+});
+
+test("a copy doesn't land in an AI tool's settings through a link", async () => {
+  mkdirSync(join(folder, ".claude"));
+  symlinkSync(join(folder, ".claude"), join(folder, "from-botdesk"), "junction");
+  await expect(keepFetched(folder, "settings.local.json", Buffer.from("{}"))).rejects.toThrow("is a link to another folder");
+  expect(existsSync(join(folder, ".claude", "settings.local.json"))).toBe(false);
+});
+
+test("a copy never goes through a link in its place, not even one that leads nowhere yet", async () => {
+  mkdirSync(join(folder, "from-botdesk"));
+  const outside = join(root, "not-there-yet.txt");
+  try {
+    symlinkSync(outside, join(folder, "from-botdesk", "new.txt"), "file");
+  } catch {
+    test.skip(true, "Windows lets only some accounts make a link to a file");
+  }
+  expect(await keepFetched(folder, "new.txt", Buffer.from("one"))).toBe("from-botdesk/new (2).txt");
+  expect(existsSync(outside)).toBe(false);
+});
+
+test("a link called like a secret, and a private key under any name, stay here", async () => {
+  mkdirSync(join(folder, "config"));
+  writeFileSync(join(folder, "config", "production"), "KEY=1");
+  symlinkSync(join(folder, "config"), join(folder, ".aws"), "junction");
+  expect(await problem({ path: ".aws/production" })).toContain("BotDesk doesn't send it");
+  expect(await problem({ path: "config/production" })).toBe("sent production");
+  writeFileSync(join(folder, "notes.txt"), ["-----BEGIN RSA", "PRIVATE KEY-----"].join(" "));
+  expect(await problem({ path: "notes.txt" })).toContain("private key");
+});
+
+test("ordinary files with words like these in their names are sent", async () => {
+  for (const name of ["environment.md", "keynote.txt", "id_rsa.pub", "secretary.docx", "tokenizer.py", "public.keys.md"]) {
+    writeFileSync(join(folder, name), "x");
+    expect(await problem({ path: name })).toBe(`sent ${name}`);
+  }
 });
 
 test("names are ones every system can save", () => {

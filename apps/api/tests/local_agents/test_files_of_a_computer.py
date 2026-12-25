@@ -5,6 +5,7 @@ import hashlib
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from src.models import File, Run
@@ -81,6 +82,37 @@ async def test_the_app_may_ask_again_and_the_file_is_sent_once(desk: Desk) -> No
 
     assert first == again
     assert len(await calls(desk, run_id)) == 1
+
+
+async def test_a_file_changed_before_it_is_sent_again_is_sent_as_it_is_now(desk: Desk) -> None:
+    """The app gives a call it makes again the same id, and reads the file anew."""
+    _, turn, run_id = await working(desk)
+    await send(desk, turn, b"old")
+
+    await send(desk, turn, b"new")
+
+    (file,) = await files(desk)
+    assert file.sha256 == hashlib.sha256(b"new").hexdigest()
+    assert len(await calls(desk, run_id)) == 2
+
+
+@pytest.mark.parametrize(
+    ("title", "detail", "outside"),
+    [
+        ("Read from-botdesk/plan.pdf", None, True),
+        ("Read a file", "C:\\work\\from-botdesk\\plan.pdf", True),
+        ("Read notes.md", None, False),
+    ],
+)
+async def test_a_copy_from_an_earlier_turn_is_still_outside_text(
+    desk: Desk, title: str, detail: str | None, outside: bool
+) -> None:
+    _, turn, run_id = await working(desk)
+
+    step = {"type": "step", "id": "s1", "title": title, "kind": "read", "status": "succeeded", "detail": detail}
+    assert (await desk.post(turn, "events", {"events": [step]})).status_code == 200
+
+    assert (await desk.run(run_id)).tainted is outside
 
 
 async def test_the_same_name_replaces_the_file_and_undo_puts_the_old_one_back(desk: Desk) -> None:

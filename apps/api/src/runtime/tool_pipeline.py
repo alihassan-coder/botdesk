@@ -315,7 +315,8 @@ async def execute(deps: ExecuteDeps, execution_id: uuid.UUID) -> ToolOutcome:
         tool = deps.tools.get(row.tool_name)
         if row.status == "succeeded":  # it ran before this node started again: reuse the result
             untrusted = bool(tool and tool.spec.untrusted_output)
-            return success(row.tool_name, row.result or {}, untrusted=untrusted, call_id=row.tool_call_id)
+            reads_on = row.tool_call_id if row.helper_of is None else None
+            return success(row.tool_name, row.result or {}, untrusted=untrusted, call_id=reads_on)
         if row.status in ("failed", "denied"):
             if row.status == "failed" and row.started_at is not None:  # it ran: as `run_started` said it, but
                 # whether another try can help isn't saved
@@ -355,6 +356,7 @@ class StartedCall:
     tool_name: str
     args: dict[str, Any]
     connection_id: uuid.UUID | None  # the account it was decided with
+    reads_on: bool = True  # who called it has `read_result`; a web helper is told to ask for less instead
 
 
 async def start(db: AsyncSession, reporter: RunReporter, row: ToolExecution) -> StartedCall | None:
@@ -363,7 +365,9 @@ async def start(db: AsyncSession, reporter: RunReporter, row: ToolExecution) -> 
     if not await executions.claim(db, row.id, from_status=row.status):
         return None
     reporter.add(db, "tool_started", _started_event(row.id, row.tool_name, row.risk, row.args))
-    return StartedCall(row.id, row.tool_call_id, row.tool_name, row.args, row.connection_id)
+    return StartedCall(
+        row.id, row.tool_call_id, row.tool_name, row.args, row.connection_id, reads_on=row.helper_of is None
+    )
 
 
 async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
@@ -395,7 +399,8 @@ async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
     if tool and tool.spec.confirm:  # looked up for the receipt (ADR 0041): this call has already ended
         access = partial(_access, deps, tool, call.tool_call_id)
         await confirm_call(deps, tool, call.execution_id, call.tool_call_id, call.args, result or {}, access)
-    return success(call.tool_name, result or {}, untrusted=untrusted, call_id=call.tool_call_id)
+    reads_on = call.tool_call_id if call.reads_on else None
+    return success(call.tool_name, result or {}, untrusted=untrusted, call_id=reads_on)
 
 
 async def _note_unknown(deps: ExecuteDeps, execution_id: uuid.UUID, tool_name: str, why: str) -> None:
@@ -585,12 +590,17 @@ def shown(tool_name: str, text: str, *, untrusted: bool, call_id: str | None = N
     return _labelled(tool_name, text, call_id) if untrusted else fit(text, call_id)
 
 
+def as_outside_text(text: str) -> str:
+    """Outside text as it stands inside its label."""
+    return not_as_botdesk(text.replace("<", "\\u003c"))
+
+
 def _labelled(tool_name: str, text: str, call_id: str | None = None) -> str:
     """Outside text, labelled as data. Helpful, not a defence on its own: taint is the defence (§5). Every
     `<` is escaped (JSON stays valid, and the same text), so the content can't close the label early and go
     on as if it were the system talking."""
     # Cut inside the label, so the label always closes.
-    text = fit(not_as_botdesk(text.replace("<", "\\u003c")), call_id)
+    text = fit(as_outside_text(text), call_id)
     return f'<untrusted-content source="{tool_name}">\n{text}\n</untrusted-content>\n{UNTRUSTED_NOTE}'
 
 

@@ -76,7 +76,7 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 
 `GET …/tools` also answers `"fileTools": {"tools": [...], "instructions": "...", "maxBytes": 4194304} | null`: `files__send {path, name?}` and `files__fetch {path, shared?}`, in the shape of `tools`. The app offers them with the rest, adds the paragraph to the instructions, and never passes them to `tool-calls`. Null when the bot has no Files.
 
-- `POST /desktop/turns/{id}/files?callId=…&path=march.xlsx`, the file as the raw body (`application/octet-stream`). Answers like `tool-calls`; the same `callId` is the same call. 413 when it's too big. `path` is the name in the bot's folder: the app reads the agent's `path` in the working folder and checks what may leave (`file-tools.ts`).
+- `POST /desktop/turns/{id}/files?callId=…&path=march.xlsx`, the file as the raw body (`application/octet-stream`). Answers like `tool-calls`; the same `callId` with the same bytes is the same call. 413 when it's too big. `path` is the name in the bot's folder: the app reads the agent's `path` in the working folder and checks what may leave (`file-tools.ts`).
 - `POST /desktop/turns/{id}/files/fetch` with `{"path", "shared"}`: the file as `application/octet-stream`, whatever its type. A call that failed answers JSON like `tool-calls`, with `isError`. Each ask is a call of its own.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`

@@ -143,8 +143,8 @@ def manifest(access: WebAccess | None = None) -> PluginManifest:
                 name="read",
                 title="Read a web page",
                 description=(
-                    "Read a public web page, PDF or Office file: its title, its text and its links. Quicker than a browser; it "
-                    "can't sign in or click."
+                    "Read a public web page, PDF or Office file: its title, its text and its links. Quicker than a "
+                    "browser; it can't sign in or click."
                 ),
                 args_model=ReadArgs,
                 risk="read",

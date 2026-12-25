@@ -119,7 +119,7 @@ async def test_a_bot_with_many_tools_gets_core_tools_and_the_ones_its_message_ne
 
 
 def _erp() -> PluginManifest:
-    """9 tools with long manuals, about 1,000 tokens each: too few to count as many."""
+    """7 tools with long manuals, about 1,000 tokens each: too few to count as many."""
     tools = tuple(
         ToolSpec(
             name=name,
@@ -129,7 +129,7 @@ def _erp() -> PluginManifest:
             risk="read",
             handler=_run_tool,
         )
-        for name in ("close_the_books", "print_payslips", *(f"report_{i:02}" for i in range(7)))
+        for name in ("close_the_books", "print_payslips", *(f"report_{i:02}" for i in range(5)))
     )
     return PluginManifest(id="erp", name="ERP", version="1", description="Books and wages.", tools=tools)
 
@@ -150,7 +150,7 @@ async def test_a_few_big_tools_go_with_every_call_only_when_the_model_has_the_ro
         first = world.model.offered[0]
         assert ("find_tools" in first) is on_demand
         assert "erp__close_the_books" in first  # its message asked for it
-        assert sum(name.startswith("erp__") for name in first) == (1 if on_demand else 9)
+        assert sum(name.startswith("erp__") for name in first) == (1 if on_demand else 7)
         if on_demand:
             assert "erp__print_payslips" in world.model.offered[1]
             assert first == [name for name in world.model.offered[1] if name in first]  # only added to

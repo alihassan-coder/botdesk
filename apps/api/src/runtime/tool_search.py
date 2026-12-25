@@ -16,8 +16,8 @@ from typing import Any
 
 from src.plugins.registry import RegisteredTool
 
-# Up to this many tools, a bot gets all of them with every call, as before on-demand tools.
-SMALL_TOOLSET = 40
+# Up to this many tools, a bot gets all of them with every call (ADR 0059).
+SMALL_TOOLSET = 50
 # Above it: the tools a bot used most lately (over MOST_USED_WINDOW) are always offered, the ones
 # best matching the message that started the run are offered from the first call, a search finds
 # this many more, and no call ever gets more than this many, `find_tools` included (well under

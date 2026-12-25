@@ -79,11 +79,30 @@ async def _office_text(data: bytes, content_type: str) -> DocumentText:
     return DocumentText(found.text, note=" ".join(found.notes) or None)
 
 
+def opens_here(content_type: str) -> bool:
+    """Whether BotDesk can look inside such a file, to say that it opens."""
+    return content_type == PDF or is_office(content_type)
+
+
 async def contents_of(data: bytes, content_type: str) -> str | None:
-    """What an Office file holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made. None:
-    it doesn't open."""
-    found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
-    return found.contents if found.holds else None
+    """What an Office file or a PDF holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made.
+    None: it doesn't open."""
+    try:
+        if content_type == PDF:
+            pages = await asyncio.wait_for(asyncio.to_thread(_pages_of, data), READ_SECONDS + 5)
+            return f"{pages} page{'s' if pages != 1 else ''}" if pages else None
+        found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
+        return found.contents if found.holds else None
+    except Exception as error:  # a broken file breaks its reader in ways no list has, or keeps it busy
+        logger.info("A file of type %s doesn't open: %s", content_type, type(error).__name__)
+        return None
+
+
+def _pages_of(data: bytes) -> int:
+    try:
+        return len(PdfReader(io.BytesIO(data)).pages)
+    except (PyPdfError, ValueError, KeyError, RecursionError):
+        return 0
 
 
 def _pdf_text(data: bytes) -> DocumentText:
@@ -146,6 +165,7 @@ def _read_pages(data: bytes) -> DocumentText:
                 too_big += 1
                 continue
             if words:
+                words = words.replace("\x7f", "•")  # how a PDF in one of the standard fonts may write it
                 parts.append(f"--- Page {number} ---\n{words}")
                 size += len(words)
     except (PyPdfError, ValueError, KeyError, TypeError, RecursionError) as error:

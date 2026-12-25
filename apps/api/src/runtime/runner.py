@@ -87,6 +87,7 @@ from src.services import (
     tool_execution_service,
 )
 from src.services.browser_tools import BrowserTools
+from src.services.code_work import CodeWork
 from src.services.computer_service import Computers
 from src.services.computer_tools import ComputerTools
 from src.services.credential_vault import CredentialVault
@@ -188,6 +189,8 @@ class RunManager:
         # Bots on the web (ADR 0038). main.py points its `transport` at the app's outbound network (tests).
         self.pictures = Pictures(sessionmaker, settings, vault)
         self.web = WebTools(sessionmaker, settings, vault, secrets, lambda: self.tool_access)
+        # Tasks worked out with code at an AI company (ADR 0053). main.py points its `transport` like the others'.
+        self.code = CodeWork(sessionmaker, settings, secrets, self.files)
         # Notifications on people's phones (ADR 0048). main.py points its `transport` at the app's outbound
         # network (tests); without it, through the guard against private addresses.
         self.push = PushSender(settings)
@@ -208,7 +211,7 @@ class RunManager:
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
             web_access=self.web,
             follow_up_access=self.follow_ups,
-            workshop_access=WorkshopTools(self.files),
+            workshop_access=WorkshopTools(self.files, self.code),
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.

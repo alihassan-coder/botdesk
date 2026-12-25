@@ -75,7 +75,7 @@ def turn_tools(
     teammates: Sequence[Teammate] = (),
     more_teammates: int = 0,
 ) -> TurnToolsOut:
-    """What the agent is offered, and told about it. Up to 40 tools go as they are; of more, the core ones
+    """What the agent is offered, and told about it. Up to 50 tools go as they are; of more, the core ones
     and the bot's `most_used`, with the way to find the rest. `teammates`: whom it may hand tasks to."""
     offered = tool_search.tools_for_call(tools.tools(), core_plugins=CORE_PLUGIN_IDS, most_used=most_used, found=[])
     listed = [tool_out(tool) for tool in offered.tools]

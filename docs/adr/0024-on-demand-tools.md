@@ -2,7 +2,7 @@
 
 - Status: accepted (owner asked for it on 2026-12-01, "we can't give all tools at the start"; the design is mine)
 - Date: 2026-12-01
-- Changed by: [ADR 0049](0049-on-demand-tools-by-size.md) (the tools' size counts too, for when it switches on and for what goes along)
+- Changed by: [ADR 0049](0049-on-demand-tools-by-size.md) (the tools' size counts too, for when it switches on and for what goes along) and [ADR 0059](0059-fifty-tools-before-they-come-on-demand.md) (50 instead of 40)
 - Based on: [ADR 0004](0004-agent-runtime-and-safety.md) (runs are LangGraph graphs; every tool call goes through the policy), [ADR 0012](0012-mcp-servers.md) (MCP servers bring many tools), [ADR 0008](0008-free-and-open-source.md) (no paid services)
 
 ## Context

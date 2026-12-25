@@ -75,10 +75,12 @@ class McpToolChoiceIn(ApiModel):
 
 
 class McpToolsReviewIn(ApiModel):
-    """The review screen's save. `toolsHash` is the server's `toolsHash` the admin looked at."""
+    """The review screen's save. `toolsHash` is the server's `toolsHash` the admin looked at. `ownAppOnly`: the
+    admin's word that this server works in its own app and opens no other address (ADR 0055); left out, it stays."""
 
     tools_hash: str = Field(max_length=64)
     tools: list[McpToolChoiceIn] = Field(max_length=200)
+    own_app_only: bool | None = None
 
 
 class McpToolBeforeOut(ApiModel):
@@ -119,6 +121,7 @@ class McpServerOut(ApiModel):
     status_reason: str | None
     tools: list[McpToolOut]
     tools_hash: str  # send it back with the review, so a change in between isn't approved unseen
+    own_app_only: bool  # an admin's word: its tools that read run without asking, also after outside text (ADR 0055)
     tools_changed: int  # changed, new or removed tools waiting for the review ("Tools changed" badge)
     last_checked_at: datetime | None
     created_at: datetime

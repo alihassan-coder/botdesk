@@ -4651,12 +4651,12 @@ export const actions = {
     }
   },
 
-  /** Owners and admins: approve tools as they are now, on or off for bots, at these risks (Review tools). */
-  async reviewMcpTools(serverId: string, toolsHash: string, tools: McpToolChoice[]): Promise<ActionResult> {
+  /** Owners and admins: approve tools as they are now, on or off for bots, at these risks, and whether the server only works in its own app (Review tools). */
+  async reviewMcpTools(serverId: string, toolsHash: string, tools: McpToolChoice[], ownAppOnly: boolean): Promise<ActionResult> {
     if (isDemoMode()) return { ok: false, error: "MCP servers work once botdesk is connected to its API." };
     const orgId = state.org.id;
     try {
-      const saved = toMcpServer(await mcpApi.reviewTools(orgId, serverId, { toolsHash, tools }));
+      const saved = toMcpServer(await mcpApi.reviewTools(orgId, serverId, { toolsHash, tools, ownAppOnly }));
       set((st) =>
         st.org.id !== orgId ? st
         : { ...st, mcpServers: { ...st.mcpServers, items: st.mcpServers.items.map((s) => (s.id === serverId ? saved : s)) }, botTools: {} },

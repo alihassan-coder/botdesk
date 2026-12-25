@@ -34,7 +34,8 @@ class ActionKindOut(ApiModel):
     tool: str
     title: str
     command_prefix: str | None
-    account_label: str | None
+    exact: bool = False  # that command to the letter, not all that start with it (ADR 0056)
+    account_label: str | None  # or the computer, for a local agent's command
     since: datetime | None = None
     rule_id: uuid.UUID | None = None
     saved_by: Decider | None = None

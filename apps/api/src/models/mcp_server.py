@@ -39,6 +39,9 @@ class McpServer(IdMixin, CreatedAtMixin, Base):
     status_reason: Mapped[str | None] = mapped_column(Text)
     tools: Mapped[list[dict[str, Any]]] = mapped_column(default=list)  # the tool snapshot
     tools_hash: Mapped[str] = mapped_column(String(64))
+    # An admin's word that this server only works in its own app and opens no other address (ADR 0055): its tools
+    # that read then run without asking, also after outside text.
+    own_app_only: Mapped[bool] = mapped_column(default=False)
     # The server's own icon from its handshake, as a small data: URI (`mcp/icons.py`); None = none.
     icon: Mapped[str | None] = mapped_column(Text, default=None)
     last_checked_at: Mapped[datetime | None]

@@ -67,7 +67,7 @@ class Approval(IdMixin, CreatedAtMixin, Base):
     # connection (bindings, roadmap slice 5.2); until then it stays empty.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
     # A local agent's permission question (ADR 0033): the turn that asked. Deciding it doesn't resume the
-    # run (it waits for its desktop, which picks the decision up), and it can only be approved or denied.
+    # run (it waits for its desktop, which picks the decision up), and what it asks can't be edited.
     local_turn_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("local_turns.id", ondelete="CASCADE"), index=True
     )

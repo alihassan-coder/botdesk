@@ -348,7 +348,7 @@ export interface ApiApproval {
   decidedAt: string | null;
   decidedBy: { id: string; name: string } | null;
   /** What "Always allow" would save (ADR 0026); null when no rule may cover this call. Older APIs leave it out. */
-  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
+  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean; exact?: boolean } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
   /** What the person who denied it said was wrong. */
@@ -397,6 +397,7 @@ export interface ApiActionKind {
   tool: string;
   title: string;
   commandPrefix: string | null;
+  exact?: boolean;
   accountLabel: string | null;
   since: string | null;
   ruleId: string | null;
@@ -689,6 +690,8 @@ export interface ApiMcpServer {
     previous: { title: string | null; description: string | null; inputSchema: Record<string, unknown> | null; outputSchema?: Record<string, unknown> | null } | null;
   }[];
   toolsHash: string;
+  /** Older APIs don't send it. */
+  ownAppOnly?: boolean;
   toolsChanged: number;
   lastCheckedAt: string | null;
   createdAt: string;

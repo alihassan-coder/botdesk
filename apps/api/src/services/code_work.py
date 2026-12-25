@@ -22,7 +22,7 @@ from src.core.database import utcnow
 from src.core.errors import AppError
 from src.core.secrets import SecretBox
 from src.model_providers import ProviderError
-from src.model_providers.sandboxes import SANDBOXES, Call, Given, Task, Work, refuses_the_model
+from src.model_providers.sandboxes import SANDBOXES, Call, Given, Task, Work, may_pass, refuses_the_model
 from src.models import Bot, ProviderCredential, Run
 from src.plugins.workshop import RunArgs
 from src.services import document_text, file_service, pricing, provider_service, usage_service
@@ -87,18 +87,22 @@ class CodeWork:
         wanted = _by_name(args.make)
         task = Task(args.task, await self._given(ctx, args), list(wanted), self._settings.file_max_mb * MB)
         problems: list[str] = []
+        later = False
         for access, models in await self._keys(ctx, problems):
             try:
                 work = await self._work(ctx, access, models, task)
             except ProviderError as error:
                 logger.info("Code with %s failed for bot %s: %s", access.kind, ctx.bot_id, error)
                 problems.append(f"{access.name}: {str(error).rstrip('.')}.")
+                later = later or may_pass(error)
                 if error.status is None:
                     break  # it may well have worked on it: twice would cost twice, and take too long
                 continue
             return await self._result(ctx, args, access, work, wanted)
         if problems:
-            raise NotDone(f"The code couldn't be run. {' '.join(problems)}", retry=Retry.later())
+            raise NotDone(
+                f"The code couldn't be run. {' '.join(problems)}", retry=Retry.later() if later else Retry.never()
+            )
         raise NotDone(_NO_KEY, retry=Retry.never())
 
     async def _given(self, ctx: ToolContext, args: RunArgs) -> list[Given]:

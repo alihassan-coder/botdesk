@@ -135,7 +135,13 @@ class Call:
 
 def refuses_the_model(error: ProviderError) -> bool:
     """Whether another model of the same company may do what this one can't."""
-    return error.status in (400, 404) and error.code not in BAD_KEY and "container" not in str(error).lower()
+    return error.status in (400, 404) and error.code not in BAD_KEY
+
+
+def may_pass(error: ProviderError) -> bool:
+    """Whether trying again later can help: not when the key, the credit or the request itself is the matter."""
+    busy = error.status in (408, 409, 429) and error.code not in BAD_KEY
+    return error.status is None or error.status >= 500 or busy
 
 
 def _instructions(task: Task, hand_back: str) -> str:

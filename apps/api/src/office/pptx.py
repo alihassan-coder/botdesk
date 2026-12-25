@@ -221,7 +221,8 @@ def _cover_style(shape: Any, size: str, color: str) -> None:
 
 
 def _color(value: str) -> RGBColor:
-    return RGBColor(*bytes.fromhex(value))
+    red, green, blue = bytes.fromhex(value)
+    return RGBColor(red, green, blue)  # type: ignore[no-untyped-call]
 
 
 # One slide

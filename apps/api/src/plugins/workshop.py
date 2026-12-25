@@ -170,7 +170,9 @@ class SlideArgs(BaseModel):
             return {"title": title, "bullets": below}
         if not isinstance(value, dict):
             return value
-        points = next((value[name] for name in ("bullets", "points", "content", "text", "body") if value.get(name)), [])
+        points: Any = next(
+            (value[name] for name in ("bullets", "points", "content", "text", "body") if value.get(name)), []
+        )
         table = value.get("rows") or value.get("table") or []
         if isinstance(table, dict):
             table = [table.get("headers") or table.get("headings") or [], *(table.get("rows") or [])]

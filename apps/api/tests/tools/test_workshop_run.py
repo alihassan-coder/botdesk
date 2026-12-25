@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
-from botdesk_plugin_sdk import NotDone
+from botdesk_plugin_sdk import NotDone, Retry
 from pydantic import SecretStr
 from sqlalchemy import select
 
@@ -154,8 +154,9 @@ async def test_no_credit_at_one_company_goes_on_with_the_backups() -> None:
         work.providers.answer(
             OPENAI, handler=lambda _request: refusal(429, "insufficient_quota", "Too much.", "credit_balance_exhausted")
         )
-        with pytest.raises(NotDone, match=r"Anthropic: 400: Your credit balance is too low.*OpenAI: 429"):
+        with pytest.raises(NotDone, match=r"Anthropic: 400: Your credit balance is too low.*OpenAI: 429") as told:
             await work.call("workshop.run", task="Add it up.")
+        assert told.value.retry == Retry.never()  # waiting buys no credit
 
 
 async def test_a_key_that_may_only_chat_isnt_called_wrong() -> None:

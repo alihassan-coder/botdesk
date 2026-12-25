@@ -29,7 +29,7 @@ Screens never know where data comes from. The backend is Python (FastAPI): see [
 | `src/features/auth/` | Sign in, sign up, forgot password: the auth layout, password field, and the redirect for people already signed in. |
 | `src/features/shell/` | The frame of the app: auth gate, sidebar (collapses to an icon rail), workspace header (logo tile, org switcher, "+"), user menu (sign out), logo. |
 | `src/features/threads/` | A conversation: header, message list, composer, details pane. |
-| `src/features/messages/` | The cards inside a message (text, reasoning, work log, computer task, question, routine created, file, handoff, a bot's steps). |
+| `src/features/messages/` | The cards inside a message (text, reasoning, work log, computer task, question, routine created, file, handoff, a bot's steps). A file a bot made (`made-file-part.tsx`, ADR 0053) stands with its reply: Download, and Open in Files (`/files?folder=<bot id>`). |
 | `src/features/approvals/` | The approval card (risk, reason, taint warning, preview, expiry, decision line), the Edit form built from the tool's argument schema, the approvals inbox, risk labels. |
 | `src/features/bots/` | Bot avatar and status, security levels and the policy table (3 levels × 7 risk classes, ADR 0004), the create-bot screen. |
 | `src/features/marketplace/` | The few bots you can hire, each with what it needs first (`template-readiness.tsx`, decided in `lib/template-needs.ts`). |

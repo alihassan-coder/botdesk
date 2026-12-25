@@ -109,6 +109,7 @@ def test_the_demo_plugin_is_found_through_its_entry_point() -> None:
         "computer",
         "platform",
         "web",
+        "follow-ups",
         "demo",
     ]
 
@@ -117,7 +118,7 @@ def test_the_demo_plugin_is_found_through_its_entry_point() -> None:
 def test_only_allowlisted_plugins_are_imported() -> None:
     # `missing-module` is installed but not allowlisted: never imported, so no error.
     registry = build_registry(["good", "static", "good"])
-    core = ["team", "files", "browser", "computer", "platform", "web"]
+    core = ["team", "files", "browser", "computer", "platform", "web", "follow-ups"]
     assert [plugin.id for plugin in registry.plugins()] == [*core, "good", "static"]
     assert registry.get("good__ping") is not None
     assert registry.get("good.ping") is registry.get("good__ping")  # a full name is looked up as it is
@@ -126,14 +127,22 @@ def test_only_allowlisted_plugins_are_imported() -> None:
 @pytest.mark.usefixtures("fake_plugins")
 def test_an_empty_allowlist_loads_only_the_core_plugins() -> None:
     registry = build_registry([])
-    assert [plugin.id for plugin in registry.plugins()] == ["team", "files", "browser", "computer", "platform", "web"]
+    assert [plugin.id for plugin in registry.plugins()] == [
+        "team",
+        "files",
+        "browser",
+        "computer",
+        "platform",
+        "web",
+        "follow-ups",
+    ]
     handoff = registry.get("team__handoff")
     assert handoff is not None and handoff.name == "team.handoff"
     assert (handoff.spec.title, handoff.spec.risk, handoff.spec.idempotent) == ("Hand off", "write-internal", True)
     assert handoff.spec.untrusted_output is False
 
 
-@pytest.mark.parametrize("core", ["team", "files", "browser", "computer", "platform", "web"])
+@pytest.mark.parametrize("core", ["team", "files", "browser", "computer", "platform", "web", "follow-ups"])
 def test_naming_a_core_plugin_in_plugins_stops_startup(core: str) -> None:
     with pytest.raises(ValueError, match=f"The plugin id '{core}' is reserved"):
         build_registry(["demo", core])
@@ -162,6 +171,7 @@ def test_broken_plugins_are_skipped_with_a_clear_log_line(caplog: pytest.LogCapt
         "computer",
         "platform",
         "web",
+        "follow-ups",
         "good",
     ]
     log = caplog.text

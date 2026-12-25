@@ -174,6 +174,7 @@ async def test_any_member_switches_plugins_and_only_the_plugins_sent_change(team
         ("browser", True),
         ("platform", False),
         ("web", True),
+        ("follow-ups", True),
         ("demo", False),
     ]
     assert (await _tools(team))["demo"]["enabled"] is False

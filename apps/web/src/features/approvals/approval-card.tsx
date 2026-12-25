@@ -172,7 +172,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
           )}
         </>
       ) : null}
-      {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">Said: {approval.note}</p>}
+      {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">{approval.status === "expired" ? approval.note : `Said: ${approval.note}`}</p>}
       {!isPending && approval.promotion && <PromotionNote promotion={approval.promotion} className="mt-3 border-t pt-3" />}
     </PartCard>
   );

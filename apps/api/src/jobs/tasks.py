@@ -107,24 +107,28 @@ async def expire_approvals(env: JobEnv, timestamp: int) -> None:
     async with env.sessionmaker() as db:
         overdue = await approval_service.overdue(db)
     for approval_id in overdue:
-        async with env.sessionmaker() as db:
-            if not await approval_service.expire(db, approval_id):
-                continue  # someone decided it meanwhile
-            view = await approval_service.view_by_id(db, approval_id)
-            approval = view.approval
-            run_event_service.add_event(
-                db,
-                org_id=approval.org_id,
-                thread_id=approval.thread_id,
-                run_id=approval.run_id,
-                kind="approval_decided",
-                data={"approval": approval_service.approval_json(view, env.runs.registry)},
-            )
-            run = await db.get(Run, approval.run_id)
-            if run is not None and run.status == "waiting_approval":
-                await env.runs.resume(db, run)
-            await db.commit()
-        env.runs.bus.announce(approval.thread_id)
+        await _expire(env, approval_id)
+
+
+async def _expire(env: JobEnv, approval_id: uuid.UUID, *, why: str | None = None) -> None:
+    async with env.sessionmaker() as db:
+        if not await approval_service.expire(db, approval_id, why=why):
+            return  # someone decided it meanwhile
+        view = await approval_service.view_by_id(db, approval_id)
+        approval = view.approval
+        run_event_service.add_event(
+            db,
+            org_id=approval.org_id,
+            thread_id=approval.thread_id,
+            run_id=approval.run_id,
+            kind="approval_decided",
+            data={"approval": approval_service.approval_json(view, env.runs.registry)},
+        )
+        run = await db.get(Run, approval.run_id)
+        if run is not None and run.status == "waiting_approval":
+            await env.runs.resume(db, run)
+        await db.commit()
+    env.runs.bus.announce(approval.thread_id)
 
 
 @JOBS.task("remind_approvals", cron="*/5 * * * *")
@@ -332,6 +336,8 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
                 if fired.run is not None:
                     await env.runs.start(db, [fired.run])
                 await db.commit()
+            for approval_id in fired.gives_way:  # so that its unanswered questions don't pile up
+                await _expire(env, approval_id, why=routine_service.RAN_AGAIN)
         except Exception:
             log.exception("Routine %s failed to fire; the other due routines carry on.", routine_id)
             continue

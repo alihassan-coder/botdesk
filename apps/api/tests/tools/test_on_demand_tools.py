@@ -119,12 +119,12 @@ async def test_a_bot_with_many_tools_gets_core_tools_and_the_ones_its_message_ne
 
 
 def _erp() -> PluginManifest:
-    """12 tools with long manuals, about 1,000 tokens each: too few to count as many."""
+    """12 tools with long manuals, about 900 tokens each: too few to count as many."""
     tools = tuple(
         ToolSpec(
             name=name,
             title=name.replace("_", " "),
-            description=f"{name.replace('_', ' ')}. {'The manual goes on. ' * 190}",
+            description=f"{name.replace('_', ' ')}. {'The manual goes on. ' * 170}",
             args_model=NoArgs,
             risk="read",
             handler=_run_tool,

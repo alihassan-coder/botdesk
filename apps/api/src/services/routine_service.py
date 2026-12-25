@@ -20,7 +20,7 @@ past), then the schedule carries on from now: never a backlog.
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 
@@ -28,8 +28,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
+from src.core.database import as_utc
 from src.core.errors import Conflict, Forbidden, NotFound
-from src.models import Bot, Membership, Message, Run, Thread
+from src.models import Approval, Bot, Membership, Message, Run, Thread
 from src.models.bot import SecurityLevel
 from src.models.routine import Routine, RoutineRun
 from src.runtime.policy import strictest_level
@@ -43,6 +44,15 @@ NOT_ALLOWED = "Only the routine's creator, owners and admins can change it."
 CREATOR_ONLY = "Only the routine's creator can edit it or run it now: its runs act for them."
 RUNS_HIDDEN = "Only the routine's creator, owners and admins can see its runs."
 STILL_GOING = "This routine's last run is still going."
+NEEDS_A_CHECK = "Its last run stopped in the middle of something. Someone has to check on it in the chat first."
+WAITS_FOR_AN_ANSWER = "Its last run is waiting for an answer on a computer."
+RAN_AGAIN = "The routine ran again meanwhile, so this older question was closed."
+# A run that only waits for somebody's yes doesn't hold up the next slot (ADR 0054). This many may wait beside the
+# new one; the oldest question gives way.
+WAITING_KEPT = 2
+# A local agent does one thing at a time in a chat, so there an unanswered question does hold up the next run: it gives
+# way at the next slot once it's this old.
+LOCAL_QUESTION_KEPT = timedelta(hours=12)
 BOT_REMOVED = bot_service.BOT_REMOVED
 CREATOR_LEFT = "Its creator left the organization."
 RECENT_RUNS = 20
@@ -189,8 +199,8 @@ async def update_routine(
     if "bot_id" in fields:
         await bot_service.get_bot(db, routine.org_id, fields["bot_id"])
     check_schedule(fields.get("cron", routine.cron), fields.get("timezone", routine.timezone))
-    for field, value in fields.items():
-        setattr(routine, field, value)
+    for name, value in fields.items():
+        setattr(routine, name, value)
     if fields.get("enabled"):
         if routine.bot_id is None:
             raise Conflict("Pick a bot for this routine first: its bot was removed.")
@@ -263,6 +273,7 @@ class Fired:
     thread_id: uuid.UUID | None = None
     problem: str | None = None  # why it was switched off
     skipped: str | None = None  # why this slot didn't run
+    gives_way: list[uuid.UUID] = field(default_factory=list)  # older questions to close: approvals (`RAN_AGAIN`)
 
 
 async def _gone(db: AsyncSession, routine: Routine) -> str | None:
@@ -275,25 +286,54 @@ async def _gone(db: AsyncSession, routine: Routine) -> str | None:
     return None if member else CREATOR_LEFT
 
 
-async def _wait(db: AsyncSession, routine: Routine, now: datetime) -> str | None:
-    """Why it can't run right now (over budget, or its last run is still going), or None."""
+async def _over_budget(db: AsyncSession, routine: Routine, now: datetime) -> str | None:
     assert routine.bot_id  # checked by _gone
-    if stop := await usage_service.budget_stop(
-        db, org_id=routine.org_id, bot_id=routine.bot_id, estimate_usd=0.0, now=now
-    ):
-        return stop
-    return STILL_GOING if await _still_going(db, routine) else None
+    return await usage_service.budget_stop(db, org_id=routine.org_id, bot_id=routine.bot_id, estimate_usd=0.0, now=now)
 
 
-async def _still_going(db: AsyncSession, routine: Routine) -> bool:
-    last = await db.scalar(
-        select(Run.status)
+async def _before_it(db: AsyncSession, routine: Routine, now: datetime) -> tuple[str | None, list[uuid.UUID]]:
+    """What its earlier runs mean for the next one: why it can't start yet, or None and the old questions that give
+    way so that they don't pile up."""
+    earlier = await db.scalars(
+        select(Run)
         .join(RoutineRun, RoutineRun.run_id == Run.id)
-        .where(RoutineRun.routine_id == routine.id)
-        .order_by(RoutineRun.started_at.desc())
-        .limit(1)
+        .where(RoutineRun.routine_id == routine.id, Run.status.in_(run_service.LIVE_STATUSES))
+        .order_by(RoutineRun.started_at)
     )
-    return last in run_service.LIVE_STATUSES
+    asking: list[list[uuid.UUID]] = []  # each waiting run's questions, the oldest run first
+    on_a_computer: list[uuid.UUID] = []
+    for run in earlier:
+        if run.status == "needs_attention":
+            return NEEDS_A_CHECK, []
+        questions = await _only_asks(db, run)
+        if not questions:
+            return STILL_GOING, []
+        if run.status == "waiting_desktop":
+            if any(as_utc(question.created_at) > now - LOCAL_QUESTION_KEPT for question in questions):
+                return WAITS_FOR_AN_ANSWER, []
+            on_a_computer += [question.id for question in questions]
+        else:
+            asking.append([question.id for question in questions])
+    too_many = asking[: max(0, len(asking) - WAITING_KEPT)]
+    return None, on_a_computer + [question for questions in too_many for question in questions]
+
+
+async def _only_asks(db: AsyncSession, run: Run) -> list[Approval]:
+    """The approvals this run, or the teammates it handed work to, wait for, when nothing else is going on in it;
+    else none."""
+    going, found = [run], [run]
+    while going:
+        parents = [each.id for each in going]
+        children = select(Run).where(Run.parent_run_id.in_(parents), Run.status.in_(run_service.LIVE_STATUSES))
+        going = list(await db.scalars(children))
+        found += going
+    pending = await db.scalars(
+        select(Approval).where(Approval.run_id.in_([each.id for each in found]), Approval.status == "pending")
+    )
+    questions = list(pending)
+    asks = {question.run_id for question in questions}
+    works = [each for each in found if each.id not in asks and each.status != "waiting_handoff"]
+    return [] if works else questions
 
 
 async def _start(db: AsyncSession, routine: Routine, *, now: datetime, settings: Settings) -> Run:
@@ -341,17 +381,21 @@ async def fire_on_schedule(db: AsyncSession, routine_id: uuid.UUID, *, now: date
         routine.enabled, routine.next_run_at, routine.disabled_reason = False, None, problem
         return Fired(run=None, problem=problem)
     _reschedule(routine, now)
-    if reason := await _wait(db, routine, now):
+    held_up, gives_way = await _before_it(db, routine, now)
+    if reason := await _over_budget(db, routine, now) or held_up:
         db.add(RoutineRun(routine_id=routine.id, run_id=None, started_at=now, status="skipped", reason=reason))
         return Fired(run=None, skipped=reason)
     run = await _start(db, routine, now=now, settings=settings)
-    return Fired(run=run, thread_id=run.thread_id)
+    return Fired(run=run, thread_id=run.thread_id, gives_way=gives_way)
 
 
 async def run_now(db: AsyncSession, routine: Routine, *, viewer: Viewer, now: datetime, settings: Settings) -> Run:
     """Run now (its creator only): the same run as on schedule, without moving the schedule.
     The caller commits."""
     require_creator(routine, viewer)
-    if problem := await _gone(db, routine) or await _wait(db, routine, now):
+    if problem := await _gone(db, routine) or await _over_budget(db, routine, now):
         raise Conflict(problem)
+    held_up, _ = await _before_it(db, routine, now)
+    if held_up:
+        raise Conflict(held_up)
     return await _start(db, routine, now=now, settings=settings)

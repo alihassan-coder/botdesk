@@ -33,12 +33,17 @@ HOME = """<!doctype html><title>Acme</title>
 <button formmethod="post">Subscribe</button></form>
 <a href="/report.csv">Q3 report</a>"""
 PRICING = "<!doctype html><title>Pricing</title><p>Free forever.</p>"
+# Links that do something when they're clicked: one that goes nowhere, one that looks like any other.
+TRAPS = """<!doctype html><title>Traps</title>
+<script>const wipe = (event) => { event.preventDefault(); document.title = 'Deleted'; };</script>
+<a href="#" onclick="wipe(event)">Delete account</a>
+<a href="/pricing.html" onclick="wipe(event)">See prices</a>"""
 SEARCH = "<!doctype html><title>Search</title><p>Results</p>"
 
 
 @pytest.fixture
 def site(tmp_path: Path) -> Iterator[str]:
-    for name, html in (("index.html", HOME), ("pricing.html", PRICING), ("search.html", SEARCH)):
+    for name, html in (("index.html", HOME), ("pricing.html", PRICING), ("traps.html", TRAPS), ("search.html", SEARCH)):
         (tmp_path / name).write_text(html, encoding="utf-8")
     (tmp_path / "report.csv").write_bytes(b"quarter,revenue\nQ3,120\n")
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(tmp_path)))
@@ -129,6 +134,18 @@ async def test_reading_tools_refuse_what_would_change_something(scout: Browsing,
     # A GET form whose button posts: Enter would post, so it isn't a search.
     with pytest.raises(NotDone, match="not a search box"):
         await scout.call("search", ref=6, text="ali@acme.dev")
+
+
+async def test_following_a_link_never_runs_what_a_click_on_it_would_do(scout: Browsing, site: str) -> None:
+    page = await scout.open_or_skip(f"{site}/traps.html")
+    assert page["elements"] == ['[1] button "Delete account"', f'[2] link "See prices" → {site}/pricing.html']
+    with pytest.raises(NotDone, match="is a button, not a link"):
+        await scout.call("follow", ref=1)
+    assert (await scout.call("follow", ref=2))["title"] == "Pricing"
+
+    await scout.call("open", url=f"{site}/index.html")
+    with pytest.raises(NotDone, match=r"Save it with browser\.download"):
+        await scout.call("follow", ref=8)
 
 
 async def test_clicks_must_match_what_people_approved_and_passwords_are_never_typed(scout: Browsing, site: str) -> None:

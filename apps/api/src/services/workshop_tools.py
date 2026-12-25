@@ -13,6 +13,7 @@ from botdesk_plugin_sdk import Confirmation, ToolContext, ToolResult, UndoResult
 
 from src.core.errors import AppError
 from src.office import KINDS, PDF, PPTX, XLSX, CantMake, docx, markdown, pdf, pictures, pptx, xlsx
+from src.office.figures import figures_of
 from src.office.markdown import Heading, Picture, Table, Words, plain
 from src.office.pictures import Ready
 from src.plugins.files import written
@@ -57,11 +58,13 @@ class WorkshopTools:
         for sheet in args.sheets:  # a table is a table
             if sheet.name:
                 blocks.append(Heading(2, (Words(sheet.name),)))
-            blocks.append(Table(tuple(tuple(_words(cell) for cell in row) for row in sheet.rows), ()))
+            blocks.append(_as_seen(sheet))
         if not blocks:
             raise CantMake("There's nothing to put in the document. Give all of it as Markdown in `text`.", "text")
         sources = [block.source for block in blocks if isinstance(block, Picture)]
         ready, notes = await self._pictures(ctx, sources, "text", shared=args.shared)
+        if any(sheet.chart != "none" for sheet in args.sheets):
+            notes.append("The chart isn't in it: charts are drawn in .xlsx and .pptx files.")
         title = next((plain(block.words) for block in blocks if isinstance(block, Heading)), title)
         if kind == PDF:
             data, more = await asyncio.to_thread(pdf.make, blocks, ready, title=title)
@@ -177,8 +180,12 @@ def _what_to_make(args: WriteArgs) -> tuple[str, str]:
     return path, kind
 
 
-def _words(cell: str | int | float | bool | None) -> tuple[Words, ...]:
-    return (Words(str(cell)),) if cell not in (None, "") else ()
+def _as_seen(sheet: SheetArgs) -> Table:
+    """The rows as a workbook would show them: a document can't work a formula out."""
+    where = f"“{sheet.name}”" if sheet.name else "the table"
+    figures = figures_of(sheet.rows, where, max_rows=2_000, max_columns=20, argument="sheets")
+    body = ([figures.seen(line, at).text for at in range(figures.width)] for line in range(len(figures.body)))
+    return Table(tuple(tuple((Words(text),) if text else () for text in row) for row in (figures.titles, *body)), ())
 
 
 def _slide(given: SlideArgs) -> pptx.Slide:

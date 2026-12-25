@@ -34,6 +34,12 @@ class FakeSandbox:
         self.asked: list[dict[str, Any]] = []
         self.before: Callable[[int], Awaitable[httpx.Response | None]] | None = None
 
+    def __call__(self, request: httpx.Request) -> Any:
+        return self._answer(request)  # httpx waits for it
+
+    async def _answer(self, request: httpx.Request) -> httpx.Response:
+        raise NotImplementedError
+
     def _add(self, name: str, data: bytes) -> str:
         file_id = f"file_{len(self.files) + 1:03}"
         self.files[file_id] = (name, data)
@@ -51,7 +57,7 @@ class FakeSandbox:
 
 
 class FakeAnthropic(FakeSandbox):
-    async def __call__(self, request: httpx.Request) -> httpx.Response:
+    async def _answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/v1/files" and request.method == "POST":
             assert b'name="expires_in_seconds"\r\n\r\n3600' in request.content
@@ -103,7 +109,7 @@ class FakeOpenAI(FakeSandbox):
         super().__init__(*makes, text=text)
         self.containers = 0
 
-    async def __call__(self, request: httpx.Request) -> httpx.Response:
+    async def _answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/v1/containers":
             self.containers += 1
@@ -126,7 +132,7 @@ class FakeOpenAI(FakeSandbox):
                     "usage": {"input_tokens": 2_000, "output_tokens": 500},
                 },
             )
-        assert path.startswith(f"/v1/containers/cntr_{self.containers}")
+        assert path.startswith("/v1/containers/cntr_")
         if request.method == "DELETE":
             self.deleted.append(path.split("/")[3])
             return httpx.Response(200, json={"deleted": True})

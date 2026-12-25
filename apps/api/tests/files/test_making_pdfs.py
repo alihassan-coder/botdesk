@@ -34,7 +34,7 @@ def test_a_report_keeps_its_words_headings_links_and_tables() -> None:
         "•",
         "$1,200",
         "Well done.",
-        "a\xa0\xa0=\xa01",
+        "a  = 1",
     ):
         assert words in text, words
     outline: Any = pdf.outline

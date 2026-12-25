@@ -17,7 +17,7 @@ from src.model_providers.sandboxes import SANDBOXES
 from src.models import Bot, Run, ToolExecution, UsageRecord
 from src.office import xlsx
 from src.runtime import toolset
-from src.services import made_files
+from src.services import made_files, usage_service
 from tests.conftest import TEST_SETTINGS
 from tests.support.bot_at_work import BotAtWork, a_bot_at_work
 from tests.support.sandbox_fake import ANTHROPIC, OPENAI, FakeAnthropic, FakeOpenAI, FakeSandbox, refusal
@@ -160,7 +160,7 @@ async def test_no_credit_at_one_company_goes_on_with_the_backups() -> None:
 
 
 async def test_a_key_that_may_only_chat_isnt_called_wrong() -> None:
-    async with _a_bot("openai:gpt-6-luna") as work:
+    async with _a_bot("gemini:gemini-3.5-flash", keys=("gemini",)) as work:
         work.providers.answer(OPENAI, {"data": [{"id": "gpt-6-luna"}]})
         saved = await work.client.put(f"{work.org}/providers/openai", json={"apiKey": "test-openai-key-not-real-1234"})
         assert saved.status_code == 200, saved.text
@@ -215,7 +215,7 @@ async def test_its_offered_only_with_a_key_that_can_do_it() -> None:
     async def offered(work: BotAtWork) -> bool:
         runs = work.app.state.runs
         async with runs.sessionmaker() as db:
-            tools = await toolset.load(db, runs.registry, work.ctx.run_id, settings=runs._settings)
+            tools = await toolset.load(db, runs.registry, work.ctx.run_id, settings=runs.settings)
         assert tools.get("workshop.write") is not None  # always
         return tools.get("workshop.run") is not None
 
@@ -238,8 +238,21 @@ async def test_its_offered_only_with_a_key_that_can_do_it() -> None:
 
 async def test_a_bot_out_of_budget_doesnt_start() -> None:
     async with _a_bot("openai:gpt-6-luna", keys=("openai",)) as work:
-        body = {"monthlyBudgetUsd": 0.01}
+        body = {"monthlyBudgetUsd": 1}
         assert (await work.client.patch(f"{work.org}/bots/{work.bot['id']}", json=body)).status_code == 200
+        async with work.app.state.sessionmaker() as db:
+            usage_service.record(
+                db,
+                org_id=work.ctx.org_id,
+                bot_id=work.ctx.bot_id,
+                run_id=None,
+                provider="openai",
+                model_id="openai:x",
+                input_tokens=1,
+                output_tokens=1,
+                cost_usd=0.9,  # what's left is less than such a task may cost
+            )
+            await db.commit()
         work.providers.answer(OPENAI, handler=FakeOpenAI())
         with pytest.raises(NotDone, match="budget"):
             await work.call("workshop.run", task="Add it up.")
@@ -277,7 +290,6 @@ async def test_its_files_stand_with_the_reply() -> None:
                     args={},
                     result=done,
                     status="succeeded",
-                    idempotency_key=f"{run.id}:call-9",
                 )
             )
             await db.commit()

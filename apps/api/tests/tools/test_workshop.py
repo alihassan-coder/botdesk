@@ -101,6 +101,7 @@ async def test_a_markdown_table_can_become_a_workbook_and_rows_a_document(writer
     await writer.call("workshop.write", path="costs.docx", sheets=[{"name": "Costs", "rows": ROWS}])
     doc = Document(io.BytesIO(await _file(writer, "costs.docx")))
     assert doc.tables[0].cell(1, 0).text == "Jan"
+    assert doc.tables[0].cell(3, 1).text == "2,550"  # a document can't work a formula out
 
 
 @pytest.mark.parametrize(

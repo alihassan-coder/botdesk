@@ -69,7 +69,10 @@ class Work:
 
 
 class Sandbox(Protocol):
-    models: tuple[str, ...]  # ours to choose, best first, when the bot's own isn't one of theirs
+    @property
+    def models(self) -> tuple[str, ...]:
+        """Ours to choose from, best first, when the bot's own isn't one of theirs."""
+        ...
 
     def headers(self, api_key: str) -> dict[str, str]: ...
 
@@ -337,13 +340,13 @@ class _OpenAI:
                     work.text = str(part.get("text") or "")
                 work.refused = work.refused or part.get("type") == "refusal"
         listed = await call.get(f"{container}/files?limit=100")
-        ours = [file for file in _dicts(listed.get("data")) if file.get("source") == "assistant"]
-        for file in ours[:MOST_FILES]:
-            name = _name(file.get("path")) or str(file.get("id"))
-            if _int(file.get("bytes")) > task.most_bytes:
+        ours = [each for each in _dicts(listed.get("data")) if each.get("source") == "assistant"]
+        for made_file in ours[:MOST_FILES]:
+            name = _name(made_file.get("path")) or str(made_file.get("id"))
+            if _int(made_file.get("bytes")) > task.most_bytes:
                 work.keep(name, None)
             else:
-                at = f"{container}/files/{quote(str(file.get('id')), safe='')}/content"
+                at = f"{container}/files/{quote(str(made_file.get('id')), safe='')}/content"
                 work.keep(name, await call.download(at, task.most_bytes))
 
 

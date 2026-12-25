@@ -53,7 +53,6 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Failures that mean the request never left: no connection was made.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
-_GZIP_STARTS = b"\x1f\x8b"
 
 
 class Authorises(Protocol):
@@ -291,22 +290,13 @@ async def unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
         async for chunk in response.aiter_bytes():
             yield chunk
         return
-    start, rest = b"", response.aiter_raw()
-    async for chunk in rest:
-        start += chunk
-        if len(start) >= len(_GZIP_STARTS):
-            break
-    if start and packed != GZIP:
-        raise CantUnpack(f"is packed ({packed[:60]}) in a way BotDesk doesn't open")
-
-    async def whole() -> AsyncIterator[bytes]:
-        yield start
-        async for chunk in rest:
-            yield chunk
-
-    pieces = unzipped(whole()) if start.startswith(_GZIP_STARTS) else whole()  # some only say so
+    if packed != GZIP:
+        async for chunk in response.aiter_raw():
+            if chunk:
+                raise CantUnpack(f"is packed ({packed[:60]}) in a way BotDesk doesn't open")
+        return
     try:
-        async for piece in pieces:
+        async for piece in unzipped(response.aiter_raw()):
             yield piece
     except Damaged as error:
         raise CantUnpack("is broken: it can't be unpacked") from error

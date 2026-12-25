@@ -1,6 +1,7 @@
 """Make files (ADR 0053): whatever a bot gives for a file is in it, or the call is refused with where to put it."""
 
 import io
+import time
 from typing import Any
 
 import pytest
@@ -9,7 +10,7 @@ from openpyxl import load_workbook
 from pptx import Presentation
 from pydantic import ValidationError
 
-from src.office import CantMake
+from src.office import CantMake, markdown
 from src.plugins.workshop import WriteArgs
 from src.services.workshop_tools import WorkshopTools
 from tests.support.kept_files import KeptFiles
@@ -59,6 +60,8 @@ def test_what_has_no_place_is_refused_with_the_names_that_do(given: dict[str, An
 def test_sheets_too_go_by_other_names() -> None:
     args = WriteArgs.model_validate({"path": "a.xlsx", "sheets": [{"title": "May", "data": [["A"], [1]]}]})
     assert (args.sheets[0].name, args.sheets[0].rows) == ("May", [["A"], [1]])
+    args = WriteArgs.model_validate({"path": "a.xlsx", "sheets": {"May": [["A"], [1]], "June": [["B"], [2]]}})
+    assert [(sheet.name, sheet.rows) for sheet in args.sheets] == [("May", [["A"], [1]]), ("June", [["B"], [2]])]
 
 
 async def _made(**args: Any) -> tuple[bytes, str]:
@@ -128,3 +131,10 @@ async def test_what_only_looks_like_a_tag_stays() -> None:
     data, _ = await _made(path="a.docx", text=text)
     words = [para.text.strip() for para in Document(io.BytesIO(data)).paragraphs]
     assert words == ["Dear <name>,", "<Company>", "Well done"]
+
+
+def test_tags_that_never_end_dont_hold_the_server_up() -> None:
+    began = time.monotonic()
+    for text in ("<div>" + "<!--" * 50_000, "<div><" + "a" * 200_000, "<div>" + "<a" * 100_000):
+        assert markdown.blocks_of(text)
+    assert time.monotonic() - began < 5

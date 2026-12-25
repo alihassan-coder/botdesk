@@ -15,7 +15,7 @@ from src.office.cells import cell_of
 
 _READER = MarkdownIt("commonmark").enable(["table", "strikethrough"])
 _BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
-_TAG = re.compile(r"<!--.*?-->|</?([A-Za-z][A-Za-z0-9]*)[^<>]*>|<![A-Za-z][^<>]*>", re.DOTALL)
+_TAG = re.compile(r"</?([A-Za-z][A-Za-z0-9]*+)[^<>]*+>|<![A-Za-z][^<>]*+>")  # each letter is read once
 _HTML = frozenset(
     """
     a abbr article aside b big blockquote body button center cite code col colgroup dd del details div dl dt em
@@ -187,6 +187,8 @@ class _Reading:
 
 
 def _without_tags(html: str) -> str:
+    begins, *others = html.split("<!--")
+    html = begins + "".join(each.partition("-->")[2] if "-->" in each else f"<!--{each}" for each in others)
     return _TAG.sub(lambda tag: tag[0] if tag[1] and tag[1].lower() not in _HTML else "", html)
 
 

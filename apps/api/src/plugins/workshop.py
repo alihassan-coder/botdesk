@@ -287,7 +287,11 @@ class SlideArgs(BaseModel):
 
 
 def _sheets(value: Any) -> Any:
-    """One sheet instead of a list, or just its rows."""
+    """One sheet instead of a list, sheets by their names, or just the rows of one."""
+    value = _from_text(value)
+    by_name = isinstance(value, dict) and value and not {"rows", "data"} & set(value)
+    if by_name and all(isinstance(each, list) for each in value.values()):
+        return [{"name": name, "rows": rows} for name, rows in value.items()]
     value = _list(value)
     is_rows = isinstance(value, list) and value and all(isinstance(each, list) for each in value)
     return [{"rows": value}] if is_rows and not isinstance(value[0][0] if value[0] else None, list) else value

@@ -20,6 +20,7 @@ _WORDS = frozenset((PLAIN, DAY, PERCENT, SHARE, FIXED, COUNT, UNKNOWN))
 _COUNTERS = frozenset(("COUNT", "COUNTA", "COUNTIF"))
 _KEEPS = frozenset(("SUM", "AVERAGE", "MEDIAN", "MIN", "MAX", "ROUND", "ABS", "INT"))  # what they're given
 _DEEPEST = 60
+_MOST_READ = 300_000  # cells, for all formulas together; the rest are plain numbers
 
 
 def is_money(unit: str) -> bool:
@@ -31,6 +32,7 @@ class Units:
         self._book = book
         self._known: dict[Place, str] = {}
         self._deep = 0
+        self._read = 0
 
     def of(self, place: Place) -> str:
         """The unit of the formula in this cell."""
@@ -63,6 +65,9 @@ class Units:
     def _units_in(self, area: Area) -> set[str]:
         found = set()
         for place, cell in self._book.cells_of(area):
+            self._read += 1
+            if self._read > _MOST_READ:
+                return {UNKNOWN}
             if cell.kind == "number":
                 found.add(PERCENT if cell.percent else cell.sign)
             elif cell.kind == "date":

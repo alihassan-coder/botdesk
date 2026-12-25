@@ -3,7 +3,8 @@ to gigabytes, claim a million parts, or name an entity that grows by itself.
 
 So every part is read in small pieces against one budget of bytes and seconds for the whole file, the zip's list is
 measured before it's opened, and XML that declares a document type (no Office program writes one) is refused.
-Nothing is ever fetched, and no part is kept whole."""
+Nothing is ever fetched, and no part is kept whole. Whoever reads the events keeps no more of them than it needs
+either: a reader that holds "everything until the end of this element" holds whatever a stranger put there."""
 
 import io
 import posixpath
@@ -15,10 +16,14 @@ from collections.abc import Iterator
 from typing import Literal
 from xml.parsers import expat
 
-MAX_UNPACKED = 200_000_000  # bytes, all parts read together: a workbook of a million cells
+MAX_UNPACKED = 60_000_000  # bytes, all parts read together: far more than the longest text we give back
+MAX_PART = 40_000_000  # of one of them
 READ_SECONDS = 20.0
 _MAX_LIST = 2_000_000  # bytes of the zip's own list: about 20,000 parts
-_PIECE = 64 * 1024
+_PIECE = 32 * 1024
+_DEEPEST = 1_000  # elements inside each other; the parser keeps every one that's open
+_LONGEST_TAG = 1_000_000  # bytes: it keeps an element's own part, with all its attributes, until it ends
+_MOST_RELATED = 10_000  # parts that one part points at
 _END, _END_64 = b"PK\x05\x06", b"PK\x06\x07"
 _PACKED_AS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # the others can't be unpacked piece by piece
 
@@ -58,13 +63,19 @@ class Unpacked:
             raise Damaged("a part is packed in a way no Office program uses")
         found: list[Event] = []
         parser = _parser(found)
+        read = 0
         try:
             with self._zip.open(info) as stream:
                 while piece := stream.read(_PIECE):
                     self._spend(len(piece))
+                    read += len(piece)
                     parser.Parse(piece, False)
                     yield from found
                     found.clear()
+                    if read - parser.CurrentByteIndex > _LONGEST_TAG:
+                        raise Damaged("an element is far too long")
+                    if read > MAX_PART:
+                        raise TooBig
                 parser.Parse(b"", True)
                 yield from found
         except (
@@ -93,6 +104,8 @@ class Unpacked:
         folder, name = posixpath.split(part)
         found = {}
         for event, tag, about in self.events(f"{folder}/_rels/{name}.rels"):
+            if len(found) >= _MOST_RELATED:
+                break
             if event == "start" and tag == "Relationship" and about.get("TargetMode") != "External":
                 target = about.get("Target", "")
                 path = (
@@ -119,9 +132,13 @@ def _parser(found: list[Event]) -> expat.XMLParserType:
     parser = expat.ParserCreate(namespace_separator=" ")
     parser.buffer_text = True
     skipped = 0  # inside what stands there for older programs, a second time
+    deep = 0
 
     def start(name: str, attributes: dict[str, str]) -> None:
-        nonlocal skipped
+        nonlocal skipped, deep
+        deep += 1
+        if deep > _DEEPEST:
+            raise Damaged("its elements stand far too deep inside each other")
         tag = name.rpartition(" ")[2]
         if skipped or tag == "Fallback":
             skipped += 1
@@ -129,7 +146,8 @@ def _parser(found: list[Event]) -> expat.XMLParserType:
         found.append(("start", tag, {key.rpartition(" ")[2]: value for key, value in attributes.items()}))
 
     def end(name: str) -> None:
-        nonlocal skipped
+        nonlocal skipped, deep
+        deep -= 1
         if skipped:
             skipped -= 1
             return

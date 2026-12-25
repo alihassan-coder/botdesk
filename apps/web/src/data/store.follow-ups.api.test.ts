@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
-import { actions, getStoreSnapshot as state } from "./store";
+import { actions, getStoreSnapshot as state, useIsFollowUpGone } from "./store";
 
 /* Follow-ups on the API (ADR 0054): a chat brings its own as it opens, the lists ask for every waiting one. */
 
@@ -62,5 +63,16 @@ describe("follow-ups, on the API", () => {
     api.routes[WAITING] = { status: 404, body: { detail: "Not Found" } };
     await actions.loadFollowUps();
     expect(state().followUps.map((f) => f.id)).toEqual(["f1"]);
+  });
+
+  it("a card isn't taken for gone when its chat's follow-ups couldn't be loaded", async () => {
+    await signInOnApi();
+    const gone = renderHook(() => useIsFollowUpGone("f1", "t1"));
+    api.routes[IN_CHAT] = { status: 503, body: { detail: "Try again." } };
+    await act(() => actions.loadFollowUps("t1"));
+    expect(gone.result.current).toBe(false);
+    api.routes[IN_CHAT] = { status: 200, body: [] };
+    await act(() => actions.loadFollowUps("t1"));
+    expect(gone.result.current).toBe(true);
   });
 });

@@ -1,9 +1,13 @@
 """`workshop.run` (ADR 0053): a task worked out with code in an AI company's own sandbox, and what came of it kept
 in the bot's folder.
 
-It goes to a company the organization already chose, like a web search (`web_tools`): the bot's own provider, its
-backup model's, then another one whose key the organization (or the person asking) added. Never the server's own
-key when nobody chose that provider, and never another company for a bot on a custom server."""
+It goes to the company the bot already works with: its model's, or its backup model's. When that one has no sandbox,
+another company whose key the organization (or the person asking) added can do it, through a tool of its own
+(`workshop.run_at_openai`) that counts as sending something out, so a person is asked first (`offered`). Never the
+server's own key when nobody chose that provider, and never another company for a bot on a custom server.
+
+Every turn of it is paid. The budget is looked at before each one, with what the turns before it cost; one that was
+never answered is counted by a guess on the high side, and the bot is told not to send it again."""
 
 import asyncio
 import logging
@@ -22,9 +26,9 @@ from src.core.database import utcnow
 from src.core.errors import AppError
 from src.core.secrets import SecretBox
 from src.model_providers import ProviderError
-from src.model_providers.sandboxes import SANDBOXES, Call, Given, Task, Work, may_pass, refuses_the_model
+from src.model_providers.sandboxes import SANDBOXES, Call, Given, NoMoney, Task, Work, may_pass, refuses_the_model
 from src.models import Bot, ProviderCredential, Run
-from src.plugins.workshop import RunArgs
+from src.plugins.workshop import COMPANIES, WORKSHOP_RUN, RunArgs, run_at
 from src.services import document_text, file_service, pricing, provider_service, usage_service
 from src.services.file_tools import FileTools, ToolFailed
 from src.services.provider_service import ProviderAccess
@@ -37,16 +41,22 @@ MB = 1024 * 1024
 MOST_GIVEN_MB = 60  # all the files of one call together: they're in memory
 ESTIMATE_USD = 0.25  # checked against the budget before it starts: a report from a workbook, on a middle model
 CLEAN_UP_SECONDS = 15.0
+LONGEST_SECONDS = 560.0  # all of it; the tool's own limit is later, and could say nothing about what it cost
+_MOST_NAMED = 10
 _NO_KEY = (
     "This bot can't run code: that takes an Anthropic or OpenAI key, which an owner or admin can add in Models & keys. "
     "Files can be made without one, with workshop.write."
 )
+_MAY_BE_PAID = (
+    "The work may have been done there and paid for, but its answer never came. Don't send the same task again: tell "
+    "the person, or give a smaller part of it."
+)
 
 
-async def companies(
+async def _models_of(
     db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID, run_id: uuid.UUID, settings: Settings
-) -> tuple[list[str], tuple[str, str], uuid.UUID | None]:
-    """The providers to ask for this bot, in order; its own model and its backup; and who asked."""
+) -> tuple[tuple[str, str], uuid.UUID | None]:
+    """The bot's own model and its backup (`openai:gpt-6-luna`), and who asked."""
     model_id, backup_id, requester_id = (
         await db.execute(
             select(Bot.model_id, Bot.backup_model_id, Run.requester_id)
@@ -54,23 +64,31 @@ async def companies(
             .where(Run.id == run_id, Bot.id == bot_id, Bot.org_id == org_id)
         )
     ).one()
-    chosen = (model_id or settings.default_model_id or "", backup_id or "")
-    kinds = [each.partition(":")[0] for each in chosen]
-    others = [] if kinds[0].startswith("custom") else list(SANDBOXES)
-    return [kind for kind in dict.fromkeys([*kinds, *others]) if kind in SANDBOXES], chosen, requester_id
+    return (model_id or settings.default_model_id or "", backup_id or ""), requester_id
 
 
-async def is_there_one(db: AsyncSession, run: Run, settings: Settings) -> bool:
-    """Whether a key here can do it: `workshop.run` is only offered then."""
-    kinds, chosen, requester_id = await companies(db, run.org_id, run.bot_id, run.id, settings)
-    own = {each.partition(":")[0] for each in chosen}
-    if any(kind in own and provider_service.env_connection(settings, kind) is not None for kind in kinds):
-        return True
+def _kind(model_id: str) -> str:
+    return model_id.partition(":")[0]
+
+
+async def offered(db: AsyncSession, run: Run, settings: Settings) -> frozenset[str]:
+    """Which of the tools that run code this run gets: `workshop.run` when a key of the bot's own company can do it,
+    else one for each other company that can. None at all without a key."""
+    chosen, requester_id = await _models_of(db, run.org_id, run.bot_id, run.id, settings)
     whose = or_(ProviderCredential.user_id.is_(None), ProviderCredential.user_id == requester_id)
-    saved = select(ProviderCredential.id).where(
-        ProviderCredential.org_id == run.org_id, ProviderCredential.provider.in_(kinds), whose
+    saved = set(
+        await db.scalars(
+            select(ProviderCredential.provider).where(
+                ProviderCredential.org_id == run.org_id, ProviderCredential.provider.in_(SANDBOXES), whose
+            )
+        )
     )
-    return await db.scalar(saved.limit(1)) is not None
+    for kind in {_kind(each) for each in chosen} & set(SANDBOXES):
+        if kind in saved or provider_service.env_connection(settings, kind) is not None:
+            return frozenset({WORKSHOP_RUN})
+    if _kind(chosen[0]).startswith("custom"):
+        return frozenset()
+    return frozenset(run_at(kind) for kind in saved)
 
 
 class CodeWork:
@@ -83,27 +101,28 @@ class CodeWork:
         self._files = files
         self.transport: httpx.AsyncBaseTransport | None = None  # main.py's outbound network (tests)
 
-    async def run(self, ctx: ToolContext, args: RunArgs) -> ToolResult:
+    async def run(self, ctx: ToolContext, args: RunArgs, company: str = "") -> ToolResult:
+        """`company`: another than the bot's own, that a person said yes to. Empty: its own, and only those."""
         wanted = _by_name(args.make)
         task = Task(args.task, await self._given(ctx, args), list(wanted), self._settings.file_max_mb * MB)
         problems: list[str] = []
         later = False
-        for access, models in await self._keys(ctx, problems):
+        ends = asyncio.get_running_loop().time() + LONGEST_SECONDS
+        for access, models in await self._keys(ctx, problems, company):
             try:
-                work = await self._work(ctx, access, models, task)
-            except ProviderError as error:
+                work = await self._work(ctx, access, models, task, ends)
+            except ProviderError as error:  # nothing was paid for yet, so the next one may do it
                 logger.info("Code with %s failed for bot %s: %s", access.kind, ctx.bot_id, error)
                 problems.append(f"{access.name}: {str(error).rstrip('.')}.")
                 later = later or may_pass(error)
-                if error.status is None:
-                    break  # it may well have worked on it: twice would cost twice, and take too long
                 continue
             return await self._result(ctx, args, access, work, wanted)
         if problems:
             raise NotDone(
                 f"The code couldn't be run. {' '.join(problems)}", retry=Retry.later() if later else Retry.never()
             )
-        raise NotDone(_NO_KEY, retry=Retry.never())
+        name = COMPANIES.get(company)
+        raise NotDone(f"There's no {name} key here for this bot." if name else _NO_KEY, retry=Retry.never())
 
     async def _given(self, ctx: ToolContext, args: RunArgs) -> list[Given]:
         """The files to work on, from the bot's folder or the shared one."""
@@ -133,13 +152,23 @@ class CodeWork:
             )
         return given
 
-    async def _keys(self, ctx: ToolContext, problems: list[str]) -> list[tuple[ProviderAccess, list[str]]]:
+    async def _keys(
+        self, ctx: ToolContext, problems: list[str], company: str
+    ) -> list[tuple[ProviderAccess, list[str]]]:
         """The keys to use, in order, each with the models to ask: the bot's own when it's that company's."""
         found = []
         async with self._sessionmaker() as db:
-            kinds, chosen, requester_id = await companies(db, ctx.org_id, ctx.bot_id, ctx.run_id, self._settings)
+            chosen, requester_id = await _models_of(db, ctx.org_id, ctx.bot_id, ctx.run_id, self._settings)
+            if company and _kind(chosen[0]).startswith("custom"):
+                raise NotDone(
+                    "This bot works on your organization's own server, so nothing of it goes to another company.",
+                    retry=Retry.never(),
+                )
+            kinds = [company] if company else list(dict.fromkeys(_kind(each) for each in chosen))
             for kind in kinds:
-                own = [each.partition(":")[2] for each in chosen if each.partition(":")[0] == kind]
+                if kind not in SANDBOXES:
+                    continue
+                own = [each.partition(":")[2] for each in chosen if _kind(each) == kind]
                 try:
                     access = await provider_service.connection_for(
                         db, ctx.org_id, kind, self._settings, self._secrets, requester_id=requester_id
@@ -151,24 +180,50 @@ class CodeWork:
                     found.append((access, list(dict.fromkeys([*own, *SANDBOXES[kind].models]))))
         return found
 
-    async def _work(self, ctx: ToolContext, access: ProviderAccess, models: Sequence[str], task: Task) -> Work:
-        async with self._sessionmaker() as db:
-            budget = await usage_service.check_budget(
-                db, org_id=ctx.org_id, bot_id=ctx.bot_id, estimate_usd=ESTIMATE_USD, now=utcnow()
-            )
-        if budget.stop:
-            raise NotDone(budget.stop, retry=Retry.never())
+    async def _work(
+        self, ctx: ToolContext, access: ProviderAccess, models: Sequence[str], task: Task, ends: float
+    ) -> Work:
+        """Raises `ProviderError` when it went wrong before anything was paid for, so another company may do it."""
+        sandbox = SANDBOXES[access.kind]
         for model in models:
             work, began = Work(), time.monotonic()
             ended = False
+
+            async def may_go_on(work: Work = work, model: str = model, began: float = began) -> None:
+                so_far = self._cost(access, model, work, time.monotonic() - began) if work.started else 0.0
+                async with self._sessionmaker() as db:
+                    budget = await usage_service.check_budget(
+                        db, org_id=ctx.org_id, bot_id=ctx.bot_id, estimate_usd=so_far + ESTIMATE_USD, now=utcnow()
+                    )
+                if budget.stop:
+                    raise NoMoney(budget.stop)
+
             try:
-                async with httpx.AsyncClient(transport=self.transport, follow_redirects=False) as http:
-                    call = Call(http, access.api_key, SANDBOXES[access.kind].headers(access.api_key))
-                    await SANDBOXES[access.kind].work(call, model, task, work)
+                await may_go_on()  # before the files go there
+                async with (
+                    asyncio.timeout_at(ends),
+                    httpx.AsyncClient(transport=self.transport, follow_redirects=False) as http,
+                ):
+                    call = Call(http, access.api_key, sandbox.headers(access.api_key), may_go_on)
+                    await sandbox.work(call, model, task, work)
                 ended = True
                 return work
-            except ProviderError as error:
-                if model == models[-1] or work.input_tokens or not refuses_the_model(error):
+            except NoMoney as error:
+                raise NotDone(str(error), retry=Retry.never()) from None
+            except (ProviderError, TimeoutError) as error:
+                said = str(error).rstrip(".") if isinstance(error, ProviderError) else "it took too long"
+                if work.waiting:
+                    raise NotDone(f"{access.name}: {said}. {_MAY_BE_PAID}", retry=Retry.never()) from error
+                if isinstance(error, TimeoutError) and not work.input_tokens:
+                    raise NotDone(f"{access.name}: it took too long to begin.", retry=Retry.later()) from error
+                if work.input_tokens:
+                    raise NotDone(
+                        f"The code couldn't be run to its end. {access.name}: {said}. What it did until then is paid "
+                        "for, so tell the person before you try again.",
+                        retry=Retry.never(),
+                    ) from error
+                assert isinstance(error, ProviderError)
+                if model == models[-1] or not refuses_the_model(error):
                     raise
                 logger.info("%s can't run code (%s), so another model does", model, error)
             finally:
@@ -177,9 +232,16 @@ class CodeWork:
                 await asyncio.shield(self._settle(ctx, access, model, work, seconds, estimated=not ended))
         raise AssertionError("a company has at least one model")
 
+    @staticmethod
+    def _cost(access: ProviderAccess, model: str, work: Work, seconds: float) -> float:
+        price = pricing.table_price(access.kind, model, at=utcnow())
+        tokens = pricing.cost_usd(price, work.input_tokens, work.output_tokens) or 0.0
+        return tokens + SANDBOXES[access.kind].price(seconds)
+
     async def _settle(
         self, ctx: ToolContext, access: ProviderAccess, model: str, work: Work, seconds: float, *, estimated: bool
     ) -> None:
+        work.guess_the_rest()
         if work.started or work.input_tokens:
             await self._record(ctx, access, model, work, seconds, estimated=estimated)
         if not work.leftovers:
@@ -197,8 +259,7 @@ class CodeWork:
     async def _record(
         self, ctx: ToolContext, access: ProviderAccess, model: str, work: Work, seconds: float, *, estimated: bool
     ) -> None:
-        price = pricing.table_price(access.kind, model, at=utcnow())
-        cost = pricing.cost_usd(price, work.input_tokens, work.output_tokens) or 0.0
+        priced = pricing.table_price(access.kind, model, at=utcnow()) is not None
         try:
             async with self._sessionmaker() as db:
                 usage_service.record(
@@ -210,8 +271,8 @@ class CodeWork:
                     model_id=f"{access.kind}:{model}",
                     input_tokens=work.input_tokens,
                     output_tokens=work.output_tokens,
-                    cost_usd=cost + SANDBOXES[access.kind].price(seconds),
-                    estimated=estimated or price is None,
+                    cost_usd=self._cost(access, model, work, seconds),
+                    estimated=estimated or not priced,
                 )
                 await db.commit()
         except Exception:  # what was made matters more than its bookkeeping
@@ -224,18 +285,26 @@ class CodeWork:
         answer, more = part_of(work.text.strip(), 0)
         if wanted and not saved:
             why = " ".join(left) or f"It didn't make {', '.join(wanted.values())}."
+            if work.stopped:
+                raise NotDone(f"{work.stopped} The task isn't finished. {why}", retry=Retry.never())
             if work.refused:
                 raise NotDone("The AI that runs the code won't do this task.", retry=Retry.never())
             said = f" It said: {answer[:1_500]}" if answer else ""
             raise NotDone(f"{why}{said}", retry=Retry.other_arguments("task"))
         if not saved and not answer:
+            if work.stopped:
+                raise NotDone(f"{work.stopped} The task isn't finished.", retry=Retry.never())
             raise NotDone(
                 "It ended without an answer. Say the task in smaller steps.", retry=Retry.other_arguments("task")
             )
-        notes = [*left]
+        notes = [f"{work.stopped} So the task isn't finished.", *left] if work.stopped else [*left]
         missing = [path for path in wanted.values() if path not in {each["path"] for each in saved}]
         if missing and not left:
             notes.append(f"It didn't make {', '.join(missing)}.")
+        if work.others:
+            more_of_them = len(work.others) - _MOST_NAMED
+            named = ", ".join(work.others[:_MOST_NAMED]) + (f" and {more_of_them} more" if more_of_them > 0 else "")
+            notes.append(f"It also made {named}: not fetched, and gone now. Name in `make` what you want back.")
         if work.cut_short:
             notes.append("It was cut short, so check whether this is all of it.")
         if more:
@@ -250,11 +319,10 @@ class CodeWork:
     async def _keep(
         self, ctx: ToolContext, args: RunArgs, work: Work, wanted: Mapping[str, str]
     ) -> tuple[list[ToolResult], list[str]]:
-        """The files it made, in the bot's folder: those asked for, or all of them when none were named. With why
-        each of the others isn't there."""
+        """What was fetched, in the bot's folder. With why each of the others isn't there."""
         saved: list[ToolResult] = []
-        left = [f"{name} is too big to keep here." for name in work.too_big if not wanted or name.lower() in wanted]
-        for name, data in _asked_for(work.files, wanted):
+        left = [*work.left]
+        for name, data in work.files.items():
             path = wanted.get(name.lower(), name)
             kind = file_service.content_type_of(path)
             if not await _opens(data, kind):
@@ -287,18 +355,6 @@ def _by_name(paths: Sequence[str]) -> dict[str, str]:
             raise ToolFailed(f"Two files to make are both called {name}.", retry=Retry.other_arguments("make"))
         wanted[name.lower()] = clean
     return wanted
-
-
-def _asked_for(files: Mapping[str, bytes], wanted: Mapping[str, str]) -> list[tuple[str, bytes]]:
-    if not wanted:
-        return list(files.items())
-    found = {name.lower(): data for name, data in files.items() if name.lower() in wanted}
-    for missing in [name for name in wanted if name not in found]:  # another name, when it's clear which it is
-        ending = PurePosixPath(missing).suffix
-        same = [each for each in files if each.lower() not in wanted and PurePosixPath(each).suffix.lower() == ending]
-        if len(same) == 1 and sum(PurePosixPath(name).suffix == ending for name in wanted) == 1:
-            found[missing] = files[same[0]]
-    return [(name, found[name]) for name in wanted if name in found]
 
 
 async def _opens(data: bytes, kind: str) -> bool:

@@ -6,15 +6,19 @@ import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import islice
 
 from src.office import DOCX, PPTX, XLSX
 from src.office.unpack import Damaged, Event, TooBig, Unpacked
 
 MAX_TEXT = 2_000_000  # characters: a very long book
 MAX_COLUMNS = 200
-_MAX_STRINGS, _MAX_STRING_CHARS = 300_000, 30_000_000  # the words of a workbook's cells, which it keeps together
+_MAX_STRINGS, _MAX_STRING_CHARS = 300_000, 10_000_000  # the words of a workbook's cells, which it keeps together
 _MAX_CELL = 32_767
 _MAX_FORMULAS = 300  # shown next to their results
+_LONGEST_FORMAT = 255  # characters of a number format, as in Excel
+_MOST_FORMATS, _MOST_STYLES, _MOST_SHEETS, _MOST_SLIDES = 5_000, 5_000, 1_000, 5_000
+_EACH_PIECE = 20  # characters that a piece of text counts for besides its own, for the room it takes to keep it
 
 # With macros or as templates they hold the same parts; nothing in them is ever run.
 _MS, _OPEN = "application/vnd.ms-", "application/vnd.openxmlformats-officedocument."
@@ -90,17 +94,37 @@ class _Out:
         self.parts.append(line)
 
 
+class _Words:
+    """The pieces of one text, and no more of them than are shown."""
+
+    def __init__(self, most: int) -> None:
+        self._pieces: list[str] = []
+        self._left = most
+
+    def add(self, piece: str) -> None:
+        if self._left > 0:
+            self._pieces.append(piece[: self._left])
+            self._left -= len(piece)
+
+    def __str__(self) -> str:
+        return "".join(self._pieces)
+
+    def __bool__(self) -> bool:
+        return bool(self._pieces)
+
+
 # Workbooks
 
 
 def _workbook(book: Unpacked, out: _Out, found: OfficeText) -> None:
     main = _main_part(book, "xl/workbook.xml")
     related = book.related(main)
-    sheets, since_1904 = [], False
+    sheets: list[tuple[str, str, str]] = []
+    since_1904 = False
     for event, tag, about in book.events(main):
         if event == "start" and tag == "workbookPr":
             since_1904 = about.get("date1904") in ("1", "true")
-        elif event == "start" and tag == "sheet":
+        elif event == "start" and tag == "sheet" and len(sheets) < _MOST_SHEETS:
             sheets.append((about.get("name", ""), about.get("state", "visible"), about.get("id", "")))
     if not sheets:
         raise Damaged("it has no sheets")
@@ -122,49 +146,70 @@ def _workbook(book: Unpacked, out: _Out, found: OfficeText) -> None:
         out.add("")
     if reader.cut:
         found.notes.append(f"Only the first {MAX_COLUMNS} columns were read.")
+    if reader.unknown:
+        found.notes.append("Some of its words are missing (…): there are too many of them.")
 
 
 def _strings(book: Unpacked, path: str) -> list[str]:
+    """As many as there's room for: a cell with one further on still shows that there's something."""
     strings: list[str] = []
-    words: list[str] = []
+    words = _Words(_MAX_CELL)
     left, inside, sound = _MAX_STRING_CHARS, False, False
-    for event, tag, _ in book.events(path):
-        if event == "text":
-            if inside and not sound:
-                words.append(tag)
-        elif tag == "t":
-            inside = event == "start"
-        elif tag == "rPh":  # how to say it, in Japanese
-            sound = event == "start"
-        elif tag == "si" and event == "end":
-            strings.append("".join(words)[:_MAX_CELL])
-            left -= len(strings[-1])
-            words.clear()
-            if left < 0 or len(strings) > _MAX_STRINGS:
-                raise TooBig
+    try:
+        for event, tag, _ in book.events(path):
+            if event == "text":
+                if inside and not sound:
+                    words.add(tag)
+            elif tag == "t":
+                inside = event == "start"
+            elif tag == "rPh":  # how to say it, in Japanese
+                sound = event == "start"
+            elif tag == "si" and event == "end":
+                strings.append(str(words))
+                left -= len(strings[-1])
+                words = _Words(_MAX_CELL)
+                if left < 0 or len(strings) >= _MAX_STRINGS:
+                    break
+    except TooBig:
+        book.check_time()  # when the time is up there's no use in going on
     return strings
 
 
-_DATES = {*range(14, 23), *range(27, 37), *range(45, 48), *range(50, 59)}
-_NOT_LETTERS = re.compile(r'"[^"]*"|\[[^\]]*\]|\\.|_.|\*.')
+_LAST_DAY = 2_958_466  # the year 9999
+_DATES = {*range(14, 23), *range(27, 37), *range(50, 59)}
+_DURATIONS = range(45, 48)
+# Formats come from strangers. A pattern that looks for a sign's other half, for each one it meets, takes the square
+# of their number and holds the whole server up while it does: so they only ever see the first `_LONGEST_FORMAT`.
+_QUOTED = re.compile(r'"[^"]*"|\\.|_.|\*.')
+_BRACKETS = re.compile(r"\[[^\]]*\]")
+_COUNTED = re.compile(r"\[(?:h+|m+|s+)\]")  # hours that go on after 24
+
+
+def _look_of(code: str) -> str:
+    """What a number with this format is: "date", "duration", "percent" or ""."""
+    code = _QUOTED.sub("", code[:_LONGEST_FORMAT]).lower()
+    letters = set(_BRACKETS.sub("", code))
+    if "%" in letters:
+        return "percent"
+    if _COUNTED.search(code) or ("s" in letters and not letters & set("ydh")):
+        return "duration"
+    return "date" if letters & set("ymdhs") else ""
 
 
 def _looks(book: Unpacked, path: str) -> list[str]:
-    """Of each style of the cells: "date", "percent" or ""."""
+    """`_look_of` each style of the cells."""
     own: dict[int, str] = {}
     looks: list[str] = []
     inside = False
     for event, tag, about in book.events(path):
-        if event == "start" and tag == "numFmt":
-            code = _NOT_LETTERS.sub("", about.get("formatCode", "")).lower()
-            own[_int(about.get("numFmtId"))] = (
-                "percent" if "%" in code else "date" if re.search("[ymdhs]", code) else ""
-            )
+        if event == "start" and tag == "numFmt" and len(own) < _MOST_FORMATS:
+            own[_int(about.get("numFmtId"))] = _look_of(about.get("formatCode", ""))
         elif tag == "cellXfs":
             inside = event == "start"
         elif event == "start" and tag == "xf" and inside and len(looks) < 100_000:
             number = _int(about.get("numFmtId"))
-            looks.append(own.get(number, "date" if number in _DATES else "percent" if number in (9, 10) else ""))
+            known = "date" if number in _DATES else "duration" if number in _DURATIONS else ""
+            looks.append(own.get(number, "percent" if number in (9, 10) else known))
     return looks
 
 
@@ -173,24 +218,24 @@ class _Sheets:
         self._strings, self._looks, self._epoch = strings, looks, epoch
         self._formulas = _MAX_FORMULAS
         self.cut = False
+        self.unknown = False  # a cell's words weren't among those read
 
     def rows(self, events: Iterator[Event]) -> Iterator[str]:
         """`3: Jan | 1200 | 4800 (=B3*4)`: a row with something in it, by its number in the sheet."""
         row: dict[int, str] = {}
         number = column = 0
         about: dict[str, str] = {}
-        value: list[str] = []
-        formula: list[str] = []
-        into: list[str] | None = None
+        value, formula = _Words(_MAX_CELL), _Words(1_000)
+        into: _Words | None = None
         for event, tag, attributes in events:
             if event == "text":
                 if into is not None:
-                    into.append(tag)
+                    into.add(tag)
             elif event == "start":
                 if tag == "row":
                     number, column, row = _int(attributes.get("r"), number + 1), -1, {}
                 elif tag == "c":
-                    about, value, formula = attributes, [], []
+                    about, value, formula = attributes, _Words(_MAX_CELL), _Words(1_000)
                     column = _column(attributes.get("r", ""), column + 1)
                 elif tag in ("v", "t"):
                     into = value
@@ -201,7 +246,7 @@ class _Sheets:
             elif tag == "c":
                 if column >= MAX_COLUMNS:
                     self.cut = self.cut or bool(value)
-                elif seen := self._cell("".join(value)[:_MAX_CELL], "".join(formula)[:1_000], about):
+                elif seen := self._cell(str(value), str(formula), about):
                     row[column] = seen
             elif tag == "row" and row:
                 yield f"{number}: " + " | ".join(row.get(at, "") for at in range(max(row) + 1))
@@ -210,7 +255,8 @@ class _Sheets:
         kind = about.get("t", "n")
         if kind == "s":
             at = _int(value, -1)
-            shown = self._strings[at] if 0 <= at < len(self._strings) else ""
+            shown = self._strings[at] if 0 <= at < len(self._strings) else "…" if value else ""
+            self.unknown = self.unknown or shown == "…"
         elif kind == "b":
             shown = "TRUE" if value.strip() == "1" else "FALSE" if value else ""
         elif kind == "n":
@@ -225,14 +271,21 @@ class _Sheets:
 
     def _number(self, value: str, style: int) -> str:
         look = self._looks[style] if 0 <= style < len(self._looks) else ""
+        if len(value) > 64:  # no program writes more than 24
+            return value
         try:
             number = float(value)
-            if look == "date" and 0 <= number < 2_958_466:  # the year 9999
+            if look == "date" and 0 <= number < _LAST_DAY:
                 moment = self._epoch + timedelta(days=number)
                 moment = (moment + timedelta(milliseconds=500)).replace(microsecond=0)
+                clock = f"{moment:%H:%M:%S}" if moment.second else f"{moment:%H:%M}"
                 if number < 1:
-                    return f"{moment:%H:%M}"
-                return f"{moment:%Y-%m-%d}" if number.is_integer() else f"{moment:%Y-%m-%d %H:%M}"
+                    return clock
+                return f"{moment:%Y-%m-%d}" if number.is_integer() else f"{moment:%Y-%m-%d} {clock}"
+            if look == "duration" and abs(number) < _LAST_DAY:
+                minutes, seconds = divmod(round(abs(number) * 86_400), 60)
+                clock = f"{'-' if number < 0 else ''}{minutes // 60}:{minutes % 60:02}"
+                return f"{clock}:{seconds:02}" if seconds else clock
             if look == "percent":
                 return f"{number * 100:.10g}%"
             return f"{number:.15g}" if "e" in value.lower() or "." in value else value
@@ -275,6 +328,8 @@ def _heading_styles(doc: Unpacked, path: str) -> dict[str, int]:
     levels: dict[str, int] = {}
     style = ""
     for event, tag, about in doc.events(path):
+        if len(levels) >= _MOST_STYLES:
+            break
         if event == "start" and tag == "style":
             style = about.get("styleId", "")
         elif event == "start" and tag == "name" and style:
@@ -295,6 +350,13 @@ def _written(
     starts: list[str] = []  # what goes before each: "## ", "- "
     cells: list[list[str]] = []  # of the row being read
     tables, reading = 0, False
+    held = 0  # characters, of what isn't handed on yet
+
+    def hold(size: int) -> None:
+        nonlocal held
+        held += size + _EACH_PIECE
+        if held > MAX_TEXT:
+            raise TooBig
 
     def finish(line: str) -> None:
         if tables:
@@ -306,8 +368,11 @@ def _written(
     for event, tag, about in events:
         if event == "text":
             if reading and paragraphs:
+                hold(len(tag))
                 paragraphs[-1].append(tag)
         elif event == "start":
+            if tag in ("p", "tc", "tab", "br", "cr"):
+                hold(0)
             if tag == "p":
                 paragraphs.append([])
                 starts.append("")
@@ -335,8 +400,11 @@ def _written(
             words, start = "".join(paragraphs.pop()), starts.pop()
             found.count("word", len(words.split()))
             finish(start + words if words.strip() else "")
+            held = held if tables or paragraphs else 0
         elif tag == "tr" and tables == 1:
             add(" | ".join(_one_line(" ".join(cell)) for cell in cells))
+            cells.clear()
+            held = 0
         elif tag == "tbl":
             tables -= 1
     return left_out
@@ -348,7 +416,8 @@ def _written(
 def _slides(deck: Unpacked, out: _Out, found: OfficeText) -> None:
     main = _main_part(deck, "ppt/presentation.xml")
     related = deck.related(main)
-    order = [about.get("id", "") for event, tag, about in deck.events(main) if event == "start" and tag == "sldId"]
+    slides = (about.get("id", "") for event, tag, about in deck.events(main) if event == "start" and tag == "sldId")
+    order = list(islice(slides, _MOST_SLIDES))
     paths = [related[each][1] for each in order if each in related]
     if not paths and not deck.has(main):
         raise Damaged("it has no slides")
@@ -378,24 +447,31 @@ def _notes_only(events: Iterator[Event]) -> Iterator[Event]:
     return _without(events, {"sldNum", "dt", "ftr", "hdr", "sldImg"})
 
 
+_MOST_BEFORE = 200  # events of a shape before its text: its name, its place and what it stands for
+
+
 def _without(events: Iterator[Event], kinds: set[str]) -> Iterator[Event]:
-    """The shapes of a slide, less those that stand in a place of one of these kinds."""
-    shape: list[Event] | None = None
+    """The shapes of a slide, less those that stand in a place of one of these kinds. A shape says so before its
+    text: only that much of it is held."""
+    held: list[Event] | None = None
     leave = False
     for event in events:
         name, tag, about = event
         if name == "start" and tag == "sp":
-            shape, leave = [], False
-        if shape is None:
+            yield from held or ()
+            held, leave = [], False
+        if held is not None:
+            held.append(event)
+            if name == "start" and tag == "ph" and about.get("type") in kinds:
+                held, leave = None, True
+            elif (tag in ("txBody", "sp") and len(held) > 1) or len(held) >= _MOST_BEFORE:
+                yield from held
+                held = None
+        elif not leave:
             yield event
-            continue
-        shape.append(event)
-        if name == "start" and tag == "ph" and about.get("type") in kinds:
-            leave = True
         elif name == "end" and tag == "sp":
-            if not leave:
-                yield from shape
-            shape = None
+            leave = False
+    yield from held or ()
 
 
 # Together
@@ -421,6 +497,6 @@ def _one_line(text: str) -> str:
 
 def _int(text: str | None, otherwise: int = 0) -> int:
     try:
-        return int(text or "")
+        return int((text or "")[:18])
     except ValueError:
         return otherwise

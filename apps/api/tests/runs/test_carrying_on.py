@@ -110,6 +110,15 @@ async def test_after_four_rounds_it_stops_and_offers_continue(world: World) -> N
     assert stopped_for_continue(again) and again.round == ROUNDS
 
 
+async def test_continue_is_one_more_round_wherever_it_stopped(world: World) -> None:
+    run = await work(world, plan(False, False), LOOK, LOOK, *notes(20))
+    assert stopped_for_continue(run) and run.round == 1  # it only read
+    await world.press_continue(str(run.id))
+    again = await world.newest_run()
+    # One more round: its calls, and the answer. Not the three it had left.
+    assert stopped_for_continue(again) and again.steps_used == run.steps_used + STEPS + 1
+
+
 async def test_ticking_off_its_plan_is_getting_somewhere_too(world: World) -> None:
     run = await work(world, plan(False, False, False), LOOK, plan(True, False, False), LOOK, LOOK, LOOK, LOOK)
     assert stopped_for_continue(run) and run.round == 2  # nothing got done in the second round

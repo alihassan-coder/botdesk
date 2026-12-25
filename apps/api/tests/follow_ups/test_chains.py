@@ -1,13 +1,15 @@
 """Coming back more than once (ADR 0054): a chain of follow-ups ends, the last one says so, and a check that found
 nothing new leaves no message behind."""
 
+import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
+from langchain_core.language_models import BaseChatModel
 from sqlalchemy import select, update
 
 from src.models import FollowUp, RunEvent, Thread
-from src.services.follow_up_service import MAX_TIMES, MAX_TIMES_UNTIL
+from src.services.follow_up_service import MAX_TIMES, MAX_TIMES_AFTER_READING, MAX_TIMES_UNTIL
 from tests.follow_ups.world import START, World, follow_up
 
 EMAIL: tuple[str, dict[str, Any]] = (
@@ -93,6 +95,31 @@ async def test_even_with_an_end_there_is_a_most(world: World) -> None:
     assert "This was the last time you could come back" in world.answers(model)
 
 
+async def test_an_end_that_may_come_from_an_email_allows_fewer(world: World) -> None:
+    world.plan(("demo__read_inbox", {}), follow_up(in_days=1, until="2027-05-20"))
+    await world.ask("Summarise my inbox")
+    world.plan(follow_up(in_days=1))
+    await world.later(days=1)
+    assert [one.most_times for one in await world.follow_ups()] == [MAX_TIMES_AFTER_READING] * 2
+
+    async with world.runs.sessionmaker() as db:
+        await db.execute(update(FollowUp).where(FollowUp.status == "waiting").values(times=MAX_TIMES_AFTER_READING - 2))
+        await db.commit()
+    model = world.plan(follow_up(in_days=1))
+    await world.later(days=1)
+    assert "This is the last time you come back for this by yourself" in str(model.prompts[0][-1].content)
+
+
+async def test_what_it_reads_later_doesnt_shorten_what_a_person_asked_for(world: World) -> None:
+    await _quiet(world)
+    world.plan(("demo__read_inbox", {}), follow_up(in_days=1))
+    await world.later(days=1)
+    assert [(one.tainted, one.most_times) for one in await world.follow_ups()] == [
+        (False, MAX_TIMES_UNTIL),
+        (True, MAX_TIMES_UNTIL),
+    ]
+
+
 # Nothing new
 
 
@@ -144,6 +171,27 @@ async def test_it_cant_be_quiet_when_somebody_asked_or_when_it_did_something(wor
     assert "You did something here that people should know about" in world.answers(model)
     assert (await world.messages())[-1].text == "Done."
     assert [one.status for one in await world.follow_ups()] == ["came_back", "waiting"]
+
+
+async def test_somebody_who_writes_while_it_looks_gets_an_answer(world: World) -> None:
+    await _quiet(world)
+    model = world.plan(("demo__current_time", {}), follow_up(in_days=1, nothing_new=True))
+    asked = False
+
+    async def model_for(_org: uuid.UUID, _model: str, _requester: uuid.UUID | None = None) -> BaseChatModel:
+        nonlocal asked
+        if not asked:
+            asked = True
+            urgent = {"text": "URGENT: what is the price right now?", "deliverNow": True}
+            sent = await world.client.post(f"{world.thread}/messages", json=urgent)
+            assert sent.status_code == 201, sent.text
+        return model
+
+    world.runs.model_for = model_for
+    await world.later(days=1)
+    assert "URGENT" in str(model.prompts[-1])
+    assert "nothing_new is only for a check you came back for by yourself" in world.answers(model)
+    assert (await world.messages())[-1].text == "Done."
 
 
 async def test_the_last_check_always_says_something(world: World) -> None:

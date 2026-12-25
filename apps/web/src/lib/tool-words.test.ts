@@ -12,6 +12,7 @@ describe("what a bot did, in a person's words", () => {
     expect(stepWords(step("files.send", { path: "march.xlsx" }))).toBe("Sent march.xlsx");
     expect(stepWords(step("files.fetch"))).toBe("Got a file onto the computer");
     expect(stepWords(step("workshop.write", { path: "reports/march.xlsx" }))).toBe("Made march.xlsx");
+    expect(stepWords(step("workshop.run_at_openai", { task: "Add it up." }))).toBe("Worked it out with code at OpenAI");
   });
 
   it("still reads well when it isn't known what the call was about (a reply saved before this)", () => {

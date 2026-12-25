@@ -158,5 +158,10 @@ def test_upgrade_switches_make_files_on_for_every_bot_that_has_no_such_binding(t
 
     _alembic(database, "upgrade", "9e4b7f2c6d13")
     assert bindings() == {(scout, "workshop", 1), (off, "workshop", 0)}
+    db = sqlite3.connect(database)
+    rows = db.execute("SELECT id, org_id, created_by, created_at, updated_at FROM bot_tools WHERE enabled = 1")
+    [(row_id, *owners, created, updated)] = rows.fetchall()
+    assert uuid.UUID(row_id) and owners == [org, user] and created == updated and created.startswith("20")
+    db.close()
     _alembic(database, "downgrade", "8c2f6b0d9e34")
     assert bindings() == set()

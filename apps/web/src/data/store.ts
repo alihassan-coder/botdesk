@@ -1192,7 +1192,7 @@ async function checkLeftChats() {
 
 /** Tools that add or remove a bot's files: when one finishes, the Files lists on screen catch up. */
 const FILE_CHANGING_TOOLS = new Set([
-  "files.save", "files.send", "files.edit", "files.delete", "workshop.write", "workshop.run", "browser.download", "browser.screenshot",
+  "files.save", "files.send", "files.edit", "files.delete", "workshop.write", "workshop.run", "workshop.run_at_anthropic", "workshop.run_at_openai", "browser.download", "browser.screenshot",
 ]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
@@ -3657,7 +3657,7 @@ async function loadFollowUps(orgId: string, threadId?: string) {
   set((st) => (st.org.id !== orgId ? st : {
     ...st,
     followUps: [...st.followUps.filter((f) => !isListedAgain(f)), ...(listed ?? []).map(toFollowUp)],
-    followUpsLoaded: threadId ? new Set([...st.followUpsLoaded, threadId]) : st.followUpsLoaded,
+    followUpsLoaded: threadId && listed ? new Set([...st.followUpsLoaded, threadId]) : st.followUpsLoaded,
   }));
 }
 

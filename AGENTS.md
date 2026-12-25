@@ -4,7 +4,7 @@ Open-source (MIT) Grok Bot: a team of always-on AI bots that work in your apps, 
 
 ## Read before working
 
-- **Picking up unfinished work (2026-12-23)** → [docs/HANDOFF.md](docs/HANDOFF.md): what is being built where, how a release happens, known gaps. Read it first
+- **Picking up unfinished work (2026-12-25)** → [docs/HANDOFF.md](docs/HANDOFF.md): what is being built where, how a release happens, known gaps. Read it first
 - **Product scope, screens, build order** → [docs/product/spec.md](docs/product/spec.md); **what is done and what is next** → [docs/ROADMAP.md](docs/ROADMAP.md) (tick items when you finish them)
 - **Domain terms** (Bot, Run, Approval, Routine, Plugin, Security level…) → [GLOSSARY.md](GLOSSARY.md). Use these words exactly in code and UI.
 - **Architecture** (API, agent runtime, tools and approvals, plugins, scaling) → [docs/architecture/README.md](docs/architecture/README.md) (reading guide); what the API does today → [docs/backend/README.md](docs/backend/README.md)

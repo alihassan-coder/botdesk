@@ -59,7 +59,8 @@ class Run(IdMixin, CreatedAtMixin, Base):
     hop: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     # The follow-up it came back for (ADR 0054). `use_alter`: the two tables point at each other.
     follow_up_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("follow_ups.id", ondelete="SET NULL", use_alter=True, name="fk_runs_follow_up_id_follow_ups")
+        ForeignKey("follow_ups.id", ondelete="SET NULL", use_alter=True, name="fk_runs_follow_up_id_follow_ups"),
+        index=True,
     )
     # It came back and found nothing new: it wrote no message, only its follow-up moved on.
     quiet: Mapped[bool] = mapped_column(default=False, server_default=false())

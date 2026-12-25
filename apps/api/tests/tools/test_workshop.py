@@ -174,6 +174,11 @@ async def test_what_a_bot_made_stands_with_its_reply_until_its_undone(office: Of
     assert (await office.client.post(f"{office.org}/actions/undo", json=row["undo"])).status_code == 200
     assert _cards(await _reply(office)) == [("notes.md", "text/markdown")]
 
+    listed = (await office.client.get(f"{office.org}/files", params={"botId": office.bot_id})).json()
+    (notes,) = [file for file in listed if file["path"] == "notes.md"]
+    assert (await office.client.delete(f"{office.org}/files/{notes['id']}")).status_code == 204
+    assert _cards(await _reply(office)) == []  # deleted in Files: its card would open nothing
+
     # The bot isn't shown its own card as text: it would write such a line itself next time.
     await office.run("Thanks")
     assert "attached file" not in "\n".join(str(message.content) for message in office.worker.prompts[-1])

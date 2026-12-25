@@ -29,7 +29,7 @@ from src.runtime.runner import RunManager
 from src.runtime.tool_pipeline import ExecuteDeps, NeedsAttention, ToolCallRequest
 from src.services import away_actions, org_plugins, own_api_service
 from src.services.tool_execution_service import RunRef
-from tests.apps.test_authorised_http import Wire
+from tests.apps.test_authorised_http import Wire, packed
 from tests.apps.test_oauth import Team, acme
 from tests.own_apis.test_descriptions import SHOP
 
@@ -300,9 +300,7 @@ async def test_an_admin_tries_it_first(
 async def test_trying_it_says_when_its_answers_cant_be_read(world: tuple[Team, Shop]) -> None:
     team, shop = world
     for status, outcome, says in ((200, "error", "packed (br)"), (401, "key_refused", "didn't accept the key (401)")):
-        shop.answers["GET /v1/orders"] = lambda _asked, status=status: httpx.Response(
-            status, headers={"content-encoding": "br"}, stream=Wire(b"x")
-        )
+        shop.answers["GET /v1/orders"] = packed("br", b"x", status=status)
         tried = (await team.client.post(f"{team.org}/own-apis/test", json=shop_api(path="/orders"))).json()
         assert (tried["outcome"], tried["status"]) == (outcome, status) and says in tried["message"]
 
@@ -503,11 +501,10 @@ async def test_where_a_page_was_in_the_end_says_where_its_links_lead_and_whether
 
 async def test_a_packed_description_is_opened_up_to_its_limit(world: tuple[Team, Shop]) -> None:
     team, shop = world
-    there = {"docsUrl": "https://docs.acme.dev/openapi.json"}
+    there: dict[str, Any] = {"docsUrl": "https://docs.acme.dev/openapi.json"}
 
     def answers(encoding: str, content: bytes) -> None:
-        packed = {"content-encoding": encoding}
-        shop.answers["GET /openapi.json"] = lambda _asked: httpx.Response(200, headers=packed, stream=Wire(content))
+        shop.answers["GET /openapi.json"] = packed(encoding, content)
 
     answers("gzip", gzip.compress(json.dumps(SHOP).encode()))
     assert (await connect(team, name="One", **there))["operationCount"] == 4

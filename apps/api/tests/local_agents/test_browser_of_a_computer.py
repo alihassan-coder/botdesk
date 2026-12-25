@@ -31,7 +31,8 @@ async def ask(desk: Desk, turn: dict[str, Any], kind: str, request_id: str, **ab
     }
     answer = await desk.post(turn["id"], "permissions", question)
     assert answer.status_code == 200, answer.text
-    return answer.json()
+    asked: dict[str, Any] = answer.json()
+    return asked
 
 
 async def decide(desk: Desk, asked: dict[str, Any], decision: str = "approve", **more: Any) -> Any:
@@ -41,7 +42,8 @@ async def decide(desk: Desk, asked: dict[str, Any], decision: str = "approve", *
 
 
 async def card(desk: Desk, asked: dict[str, Any]) -> dict[str, Any]:
-    return (await desk.client.get(f"{desk.org}/approvals/{asked['approvalId']}")).json()
+    shown: dict[str, Any] = (await desk.client.get(f"{desk.org}/approvals/{asked['approvalId']}")).json()
+    return shown
 
 
 async def test_the_app_is_told_that_its_browser_is_understood_here(desk: Desk) -> None:

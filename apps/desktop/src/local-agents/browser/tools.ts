@@ -55,8 +55,16 @@ export interface BrowseAsk {
   text?: string;
 }
 
-/** The server's answer; `why` when it's a no. */
-export type AskToBrowse = (ask: BrowseAsk) => Promise<{ allowed: boolean; why?: string }>;
+export interface BrowseAnswer {
+  allowed: boolean;
+  /** When it's a no. */
+  why?: string;
+  /** Nobody answered yet, and the turn ends until somebody does: the same call comes again then. */
+  later?: boolean;
+}
+
+/** Asks the server, and through it the person. Always answers. */
+export type AskToBrowse = (ask: BrowseAsk) => Promise<BrowseAnswer>;
 
 const PREFIX = "browser__";
 export const ASK_PERSON = `${PREFIX}ask_person`;

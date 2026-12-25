@@ -13,7 +13,8 @@ import { FROM_THE_WEB, Tab } from "./window";
 import type { BotToolResult } from "../types";
 
 const IDLE_MS = 10 * 60_000;
-const SHOWN_IDLE_MS = 60 * 60_000;
+/** While a person was asked something: to do it in the window, or to say yes to what the bot wants to do on the page. */
+const WAITING_IDLE_MS = 60 * 60_000;
 const MAX_DOWNLOAD = 100 * 1024 * 1024;
 
 export interface BrowsersOptions {
@@ -40,7 +41,8 @@ interface Open {
   idle: NodeJS.Timeout | undefined;
   /** Calls being made now. */
   busy: number;
-  shown: boolean;
+  /** A person was asked something, and the bot goes on once they did it or answered. */
+  waits: boolean;
 }
 
 export class Browsers {
@@ -58,16 +60,25 @@ export class Browsers {
     return this.program() !== null;
   }
 
-  /** Makes one call of a browser tool, after the calls before it in this tab. Never rejects. */
+  /**
+   * Makes one call of a browser tool, after the calls before it in this tab. Never rejects. The next one waits for it,
+   * so `ask` has to answer: "later" when the turn ends before a person did.
+   */
   call(place: Place, ask: AskToBrowse, name: string, args: Record<string, unknown>): Promise<BotToolResult> {
     const key = `${place.botId}\n${place.threadId}`;
     const before = this.turns.get(key) ?? Promise.resolve();
     const mine = before.then(async () => {
       const driver = await this.driver(place);
+      let later = false;
+      const asking: AskToBrowse = async (question) => {
+        const answer = await ask(question);
+        later ||= answer.later === true;
+        return answer;
+      };
       try {
-        return await browse(driver, ask, name, args);
+        return await browse(driver, asking, name, args);
       } finally {
-        await driver.done();
+        driver.done(later);
       }
     });
     this.turns.set(key, mine.catch(() => undefined));
@@ -93,7 +104,7 @@ export class Browsers {
   }
 
   /** The tab of this chat, as what `browse` drives: opened with its first page. */
-  private async driver(place: Place): Promise<BrowserDriver & { done(): Promise<void> }> {
+  private async driver(place: Place): Promise<BrowserDriver & { done(later: boolean): void }> {
     let open = await this.running(place.botId);
     if (open) this.touch(open, 1);
     const tab = () => open?.tabs.get(place.threadId)?.tab;
@@ -123,10 +134,12 @@ export class Browsers {
       show: async () => {
         if (!tab()) throw new BrowserProblem("Open the page first with browser__open, then ask.");
         await there().show();
-        open!.shown = true;
+        open!.waits = true;
       },
-      done: async () => {
-        if (open) this.touch(open, -1);
+      done: (later) => {
+        if (!open) return;
+        if (later) open.waits = true;
+        this.touch(open, -1);
       },
     };
   }
@@ -152,7 +165,7 @@ export class Browsers {
     const downloads = join(home, "BotDesk downloads");
     await rm(downloads, { recursive: true, force: true });
     const chrome = await Chrome.start(program, home, { headless: this.options.headless ?? !this.screen });
-    const open: Open = { chrome, tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, shown: false };
+    const open: Open = { chrome, tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
     chrome.on(({ method, params }) => {
       if (method === "Browser.downloadWillBegin") open.downloads.set(String(params.guid), { frame: String(params.frameId), name: String(params.suggestedFilename) });
       else if (method === "Browser.downloadProgress" && params.state !== "inProgress") void this.downloaded(open, downloads, String(params.guid), params.state === "completed");
@@ -186,9 +199,9 @@ export class Browsers {
   private touch(open: Open, by: 1 | -1): void {
     clearTimeout(open.idle);
     open.busy += by;
-    if (by === 1) open.shown = false; // the bot goes on: whoever was asked has answered
+    if (by === 1) open.waits = false; // the bot goes on: whoever was asked has answered
     if (open.busy > 0 || open.chrome.closed) return;
-    open.idle = setTimeout(() => void this.shut(open), open.shown ? Math.max(SHOWN_IDLE_MS, this.options.idleMs ?? 0) : (this.options.idleMs ?? IDLE_MS));
+    open.idle = setTimeout(() => void this.shut(open), open.waits ? WAITING_IDLE_MS : (this.options.idleMs ?? IDLE_MS));
     open.idle.unref?.();
   }
 

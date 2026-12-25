@@ -82,6 +82,10 @@ test("it closes some time after the last use, and not while it's used", async ()
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect((await call("nova", "one", "read")).isError).toBe(false);
   }
+  // A turn that was put aside until a person answers finds the page as it was.
+  await browsers.call({ botId: "nova", threadId: "one", folder: root }, async () => ({ allowed: false, later: true }), "browser__read", {});
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect((await call("nova", "one", "read")).isError).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 1500));
   expect(await call("nova", "one", "read")).toMatchObject({ isError: true, text: expect.stringContaining("Open") });
 });

@@ -10,7 +10,7 @@
 import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import type { TurnTools } from "./bot-tools";
 import type { Browsers, Place } from "./browser/browsers";
-import { ASK_PERSON, BROWSER_INSTRUCTIONS, BROWSER_TOOLS, isBrowserTool, type BrowseAsk, type BrowseKind } from "./browser/tools";
+import { ASK_PERSON, BROWSER_INSTRUCTIONS, BROWSER_TOOLS, isBrowserTool, type BrowseAnswer, type BrowseAsk, type BrowseKind } from "./browser/tools";
 import { checkTurnModel, isSessionId } from "./checks";
 import { EventBatch } from "./event-batch";
 import { keepFetched, readForSending, SEND_FILE, sizeOf } from "./file-tools";
@@ -507,22 +507,31 @@ export class Runner {
     batch: EventBatch,
   ): Promise<BotToolResult> {
     const id = `browser:${call.callId}`;
+    const { signal } = running.controller;
     let step: { title: string; kind: BrowseStep } | null = null;
-    const ask = async ({ kind, site, title, address, text }: BrowseAsk) => {
+    let cutOff = false;
+    const ask = async ({ kind, site, title, address, text }: BrowseAsk): Promise<BrowseAnswer> => {
       const question: PermissionAsk = { requestId: id, tool: "browser", kind: STEP_OF[kind], title, summary: text ?? address, input: { site, action: title, address, ...(text === undefined ? {} : { text }) } };
-      const { decision, message } = await this.relayPermission(turnId, question, running, batch, withdrawn, () => {
+      const relayed = this.relayPermission(turnId, question, running, batch, withdrawn, () => {
         waiting("approval");
         running.waits.call(call.callId, "approval");
       });
+      // A turn that's parked gets no answer at all, but the browser does: the chat's next calls wait for this one.
+      const answer = await Promise.race([relayed, aborted(signal)]);
       waiting("running");
       running.waits.call(call.callId, null);
-      if (decision !== "allow") return { allowed: false, ...(message ? { why: message } : {}) };
+      if (answer === null || signal.aborted) {
+        cutOff = true;
+        return { allowed: false, why: TURN_STOPPED, later: goesOnLater(running) };
+      }
+      if (answer.decision !== "allow" || withdrawn.aborted) return { allowed: false, ...(answer.message ? { why: answer.message } : {}) };
       step = { title: cut(title, 200), kind: question.kind as BrowseStep };
       batch.push({ type: "step", id, ...step, status: "running" });
       return { allowed: true };
     };
     if (call.name === ASK_PERSON && typeof call.arguments.why === "string") batch.push({ type: "status", text: cut(`Needs you in its browser: ${call.arguments.why}`, 200) });
     const result = await browsers.call(place, ask, call.name, call.arguments);
+    if (cutOff && goesOnLater(running)) return noAnswer();
     if (step) batch.push({ type: "step", id, ...(step as { title: string; kind: BrowseStep }), status: result.isError ? "failed" : "succeeded", ...(result.isError ? { detail: cut(result.text, 300) } : {}) });
     return result;
   }
@@ -657,6 +666,8 @@ export class Runner {
 
 /** For a question or a call of an agent that's being ended and goes on later: an answer now would stand in its session as the real one. */
 const noAnswer = () => new Promise<never>(() => undefined);
+
+const aborted = (signal: AbortSignal): Promise<null> => new Promise((resolve) => (signal.aborted ? resolve(null) : signal.addEventListener("abort", () => resolve(null), { once: true })));
 
 /** The turn's agent ends now, but its session may go on. */
 function goesOnLater({ reason }: Running): boolean {

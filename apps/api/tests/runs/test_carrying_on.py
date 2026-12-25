@@ -220,7 +220,8 @@ async def test_out_of_time_in_the_middle_of_a_step_it_does_that_step_again(provi
 
 async def test_a_restart_between_two_rounds_loses_none(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     runs: RunManager = world.app.state.runs
-    begin, crashed = RunManager._begin_round, []
+    begin = RunManager._begin_round
+    crashed: list[bool] = []
 
     async def crash_once(self: RunManager, *args: Any) -> Any:
         begun = await begin(self, *args)  # it's in the database, but the graph never heard of it

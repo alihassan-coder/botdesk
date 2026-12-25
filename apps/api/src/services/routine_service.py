@@ -332,8 +332,11 @@ async def _only_asks(db: AsyncSession, run: Run) -> list[Approval]:
     )
     questions = list(pending)
     asks = {question.run_id for question in questions}
-    works = [each for each in found if each.id not in asks and each.status != "waiting_handoff"]
-    return [] if works else questions
+    for each in found:
+        paused = each.status in ("waiting_approval", "waiting_desktop") and each.id in asks
+        if not paused and each.status != "waiting_handoff":
+            return []
+    return questions
 
 
 async def _start(db: AsyncSession, routine: Routine, *, now: datetime, settings: Settings) -> Run:

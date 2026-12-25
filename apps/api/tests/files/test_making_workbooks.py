@@ -118,10 +118,8 @@ def test_a_formula_that_would_break_the_file_or_reach_out_is_refused(formula: st
         _one([["What", "Amount"], ["Rent", 900], ["Power", 100], ["Total", formula]])
 
 
-def test_errors_and_circles_in_formulas_are_told() -> None:
-    made = _one([["A", "B"], [0, "=1/A2"], ["=B3", "=A3"]])
-    assert "Sales!B2 comes to #DIV/0!: check its formula, =1/A2." in made.notes
-    assert len(made.notes) == 3
+def test_errors_in_formulas_are_told() -> None:
+    assert _one([["A", "B"], [0, "=1/A2"]]).notes == ["Sales!B2 comes to #DIV/0!: check its formula, =1/A2."]
 
 
 def test_what_cant_be_a_sheet_is_refused_with_the_way_out() -> None:

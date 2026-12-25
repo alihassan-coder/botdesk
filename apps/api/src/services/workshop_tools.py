@@ -40,7 +40,7 @@ class WorkshopTools:
         path, kind = _what_to_make(args)
         _refuse_what_has_no_place(args, kind)
         if kind == XLSX:
-            made = await asyncio.to_thread(xlsx.make, _sheets(args))
+            made = await asyncio.to_thread(lambda: xlsx.make(_sheets(args)))
             data, notes = made.data, made.notes
             more: ToolResult = {"results": made.answers} if made.answers else {}
         elif kind == PPTX:
@@ -55,11 +55,7 @@ class WorkshopTools:
         return {**saved, **more, **({"note": " ".join(notes)} if notes else {})}
 
     async def _document(self, ctx: ToolContext, args: WriteArgs, kind: str, *, title: str) -> tuple[bytes, list[str]]:
-        blocks = markdown.blocks_of(args.text)
-        for sheet in args.sheets:  # a table is a table
-            if sheet.name:
-                blocks.append(Heading(2, (Words(sheet.name),)))
-            blocks.append(_as_seen(sheet))
+        blocks = await asyncio.to_thread(_blocks, args)
         if not blocks:
             raise CantMake("There's nothing to put in the document. Give all of it as Markdown in `text`.", "text")
         sources = [block.source for block in blocks if isinstance(block, Picture)]
@@ -73,10 +69,7 @@ class WorkshopTools:
         return await asyncio.to_thread(docx.make, blocks, ready, title=title), notes
 
     async def _slides(self, ctx: ToolContext, args: WriteArgs, *, title: str) -> tuple[bytes, list[str]]:
-        slides = [_slide(each) for each in args.slides] or pptx.slides_of(markdown.blocks_of(args.text))
-        slides += [
-            pptx.Slide(((Words(each.name)),), (), each.rows, each.chart, each.chart_columns) for each in args.sheets
-        ]
+        slides = await asyncio.to_thread(_all_slides, args)
         ready, notes = await self._pictures(
             ctx, [each.picture for each in slides if each.picture], "slides", shared=args.shared
         )
@@ -194,6 +187,21 @@ def _refuse_what_has_no_place(args: WriteArgs, kind: str) -> None:
         )
     if args.text.strip() and args.slides:
         raise CantMake("Give the slides in `slides` or in `text`, not both.", "text", "slides")
+
+
+def _blocks(args: WriteArgs) -> list[Block]:
+    blocks = markdown.blocks_of(args.text)
+    for sheet in args.sheets:  # a table is a table
+        if sheet.name:
+            blocks.append(Heading(2, (Words(sheet.name),)))
+        blocks.append(_as_seen(sheet))
+    return blocks
+
+
+def _all_slides(args: WriteArgs) -> list[pptx.Slide]:
+    slides = [_slide(each) for each in args.slides] or pptx.slides_of(markdown.blocks_of(args.text))
+    tables = [pptx.Slide((Words(each.name),), (), each.rows, each.chart, each.chart_columns) for each in args.sheets]
+    return [*slides, *tables]
 
 
 def _as_seen(sheet: SheetArgs) -> Table:

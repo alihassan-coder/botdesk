@@ -79,6 +79,9 @@ class Figures:
         ]
         pairs = zip(self.titles, self.columns, strict=True)
         self.formats = [number_format(title, cells) for title, cells in pairs]
+        self._numbers = [[cell for cell in cells if cell.kind == "number"] for cells in self.columns]  # typed ones
+        self._signs = [{cell.sign for cell in cells} for cells in self._numbers]
+        self._shares = [bool(cells) and all(cell.percent for cell in cells) for cells in self._numbers]
         self.ends_with_total = is_total(self.body[-1]) if self.body else False
 
     def holds_amounts(self, at: int) -> bool:
@@ -138,18 +141,19 @@ class Figures:
                 unit = PLAIN
             else:
                 return DAY_FORMAT if float(answer).is_integer() else MOMENT_FORMAT
-        like = [cell for cell in self.columns[place.column] if cell.kind == "number"]
-        shares = bool(like) and all(cell.percent for cell in like)
+        like, shares = self._numbers[place.column], self._shares[place.column]
         called_so = shares or is_ratio(self._label(place)) or (not like and is_ratio(title))
         if unit == PERCENT or (unit == SHARE and called_so) or (unit == FIXED and shares):
             return "0.0%"
-        named = self._book.cells_in(place)
-        decimals = "." in column or not float(answer).is_integer()
-        decimals = decimals or (not like and any(cell.decimals and not cell.percent for cell in named))
+        decimals = (
+            "." in column
+            or not float(answer).is_integer()
+            or (not like and any(cell.decimals and not cell.percent for cell in self._book.cells_in(place)))
+        )
         large = column == "0" and abs(answer) > 9_999 and not names_something(title)
         plain = "#,##0.00" if decimals else "#,##0" if large else column
-        signs = {cell.sign for cell in like}
-        own = signs.pop() if len(signs) == 1 else ""
+        signs = self._signs[place.column]
+        own = next(iter(signs)) if len(signs) == 1 else ""
         sign = unit if is_money(unit) else own if unit in (PLAIN, FIXED, UNKNOWN) else ""
         return f'"{sign}"{plain}' if sign and not names_another_currency(title, sign) else plain
 

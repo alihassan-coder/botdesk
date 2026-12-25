@@ -30,7 +30,7 @@ REACHES_OUT = frozenset(
     )
 )
 MAX_FORMULA = 8_000  # characters, Excel's own limit is 8,192
-_MOST_READ = 3_000_000  # cells, for all of a workbook's formulas together
+_MOST_READ = 2_000_000  # cells, for all of a workbook's formulas together
 _DEEPEST = 60  # formulas that need each other
 _EPOCH = datetime(1899, 12, 30)
 
@@ -147,13 +147,14 @@ class _Parser:
         if not name:
             raise BadFormula(f"there's no sheet called “{given}”")
         (left, top), (right, bottom) = _corner(found["from"]), _corner(found["to"] or found["from"])
-        width = max((len(row) for row in grid), default=0)
+        if right is None:  # whole rows
+            right = max((len(row) for row in grid), default=0) - 1
         return Area(
             sheet=name,
             top=0 if top is None else top,
             left=0 if left is None else left,
             bottom=len(grid) - 1 if bottom is None else bottom,
-            right=width - 1 if right is None else right,
+            right=right,
         )
 
     def _next(self) -> tuple[str, Any]:
@@ -367,18 +368,19 @@ class Workbook:
 
     def cells_of(self, area: Area) -> Iterator[tuple[Place, Cell]]:
         """Every cell of it down to the sheet's last row, row by row, also those nothing was written in: two areas
-        of the same shape stay side by side. Raises `NotWorkedOut` when there are too many."""
+        of the same shape stay side by side. It may be long: whoever reads it counts."""
         grid = self.sheets[area.sheet]
         for at in range(area.top, min(area.bottom + 1, len(grid))):
             row = grid[at]
             for column in range(area.left, area.right + 1):
-                self._read += 1
-                if self._read > _MOST_READ:
-                    raise NotWorkedOut
                 yield Place(area.sheet, at, column), row[column] if column < len(row) else EMPTY
 
     def _values(self, area: Area) -> list[Answer]:
         """What stands in these cells, row by row."""
+        deep = min(area.bottom + 1, len(self.sheets[area.sheet])) - area.top
+        self._read += max(deep, 0) * area.shape[1]  # before the first one is read
+        if self._read > _MOST_READ:
+            raise NotWorkedOut
         return [self._cell(place, cell) for place, cell in self.cells_of(area)]
 
     def _cell(self, place: Place, cell: Cell) -> Answer:

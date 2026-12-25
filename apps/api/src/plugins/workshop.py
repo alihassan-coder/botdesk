@@ -4,7 +4,10 @@
 BotDesk's own server: no code, no other company, the same on every model. The file goes into the bot's folder as
 `files.save` would put it there: versions kept, read back, with Undo; and it's shown in the chat with the bot's reply.
 
-What it takes is forgiving on purpose (rows as CSV, as objects or as JSON text; a table in `text`): a small model
+`workshop.run` works something out with code, in the sandbox of the AI company whose key the organization added
+(`services/code_work.py`): for what takes more than laying out words. It's only offered when there's such a key.
+
+What they take is forgiving on purpose (rows as CSV, as objects or as JSON text; a table in `text`): a small model
 gets one of those wrong often, and what it meant is clear. What isn't clear is refused with how to put it right.
 
 A core plugin like Files; the handlers call `WorkshopAccess`, provided by the app (`services/workshop_tools.py`).
@@ -23,13 +26,16 @@ from src.plugins.files import MAX_SAVE_CHARS, changed
 
 WORKSHOP_PLUGIN_ID = "workshop"
 WORKSHOP_WRITE = "workshop.write"
+WORKSHOP_RUN = "workshop.run"
 WRITE_TIMEOUT_SECONDS = 90.0  # a big workbook, on a busy server
+RUN_TIMEOUT_SECONDS = 600.0  # another model works, runs code and looks at what came of it: minutes, not seconds
 
 Value = str | int | float | bool | None
 
 
 class WorkshopAccess(Protocol):
     async def write(self, ctx: ToolContext, args: "WriteArgs") -> ToolResult: ...
+    async def run(self, ctx: ToolContext, args: "RunArgs") -> ToolResult: ...
     async def confirm(self, ctx: ToolContext, result: ToolResult) -> Confirmation:
         """Whether what `result` says was made is in storage, and opens."""
         ...
@@ -218,11 +224,31 @@ class WriteArgs(BaseModel):
     )
 
 
+class RunArgs(BaseModel):
+    task: str = Field(
+        min_length=1,
+        max_length=12_000,
+        description=(
+            "What to do, complete in itself: whoever does it sees only this and the files, not the chat. Say what's "
+            "in the files, what you want to know or have made, and how it should look."
+        ),
+    )
+    files: Annotated[list[str], BeforeValidator(_list)] = Field(
+        default_factory=list, max_length=10, description="Files from your Files to work on: sales/march.xlsx."
+    )
+    make: Annotated[list[str], BeforeValidator(_list)] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Names of the files you want back, with their endings: march.xlsx, chart.png. Empty: an answer.",
+    )
+    shared: bool = Field(default=False, description="True: keep what it makes in the shared folder.")
+
+
 class _Unavailable:
     async def _refuse(self, *_: Any, **__: Any) -> Any:
         raise RuntimeError("Files can't be made here.")
 
-    write = confirm = undo = _refuse
+    write = run = confirm = undo = _refuse
 
 
 def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
@@ -230,6 +256,9 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
 
     async def write(args: WriteArgs, ctx: ToolContext) -> ToolResult:
         return await workshop.write(ctx, args)
+
+    async def run(args: RunArgs, ctx: ToolContext) -> ToolResult:
+        return await workshop.run(ctx, args)
 
     async def confirm(_args: BaseModel, result: ToolResult, ctx: ToolContext) -> Confirmation:
         return await workshop.confirm(ctx, result)
@@ -264,6 +293,26 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
                 undo=undo,
                 changed=changed,
                 done=lambda args: f"{args.path} made",
+            ),
+            ToolSpec(
+                name="run",
+                title="Work it out with code",
+                description=(
+                    "Have something worked out by running code, in a sandbox at the AI company of this bot: sums and "
+                    "statistics over big files, charts as pictures, changing, combining or converting files, or a "
+                    "file that needs more than workshop.write can. It takes a few minutes and costs more, so make "
+                    "plain documents, tables and slides with workshop.write. It has no internet, and the files you "
+                    "give go to that company. Files it makes are kept in your folder and stand with your reply."
+                ),
+                args_model=RunArgs,
+                risk="write-internal",
+                handler=run,
+                untrusted_output=True,
+                summarize=lambda args: f"Work out with code: {args.task[:120]}",
+                confirm=confirm,
+                undo=undo,
+                changed=changed,
+                done=lambda args: f"{', '.join(args.make)} made with code" if args.make else "Worked out with code",
             ),
         ),
         auth=None,

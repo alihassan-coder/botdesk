@@ -165,7 +165,7 @@ async def get_json(
 ) -> Any:
     """GET a provider's JSON. Any failure becomes a `ProviderError` whose message is safe to show."""
     request = http.build_request("GET", url, headers=headers, params=params, timeout=LIST_TIMEOUT)
-    return await _answer_to(http, request, api_key)
+    return await answer_to(http, request, api_key)
 
 
 async def post_json(
@@ -179,10 +179,10 @@ async def post_json(
 ) -> Any:
     """POST JSON to a provider and read its JSON answer, failing the same way as `get_json`."""
     request = http.build_request("POST", url, headers=headers, json=body, timeout=timeout)
-    return await _answer_to(http, request, api_key)
+    return await answer_to(http, request, api_key)
 
 
-async def _answer_to(http: httpx.AsyncClient, request: httpx.Request, api_key: str) -> Any:
+async def answer_to(http: httpx.AsyncClient, request: httpx.Request, api_key: str) -> Any:
     try:
         response = await http.send(request)
     except httpx.TimeoutException as error:

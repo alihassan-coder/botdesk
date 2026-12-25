@@ -5,6 +5,7 @@ saves. What was made is read back and opened before people are told it's there."
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
@@ -14,8 +15,10 @@ from src.core.errors import AppError
 from src.office import KINDS, PDF, PPTX, XLSX, CantMake, docx, markdown, pdf, pictures, pptx, xlsx
 from src.office.markdown import Heading, Picture, Table, Words, plain
 from src.office.pictures import Ready
-from src.plugins.workshop import SheetArgs, SlideArgs, WriteArgs
+from src.plugins.files import written
+from src.plugins.workshop import RunArgs, SheetArgs, SlideArgs, WriteArgs
 from src.services import document_text, file_service
+from src.services.code_work import CodeWork
 from src.services.file_history import sha256_of
 from src.services.file_tools import FileTools, ToolFailed
 
@@ -25,8 +28,12 @@ _OLD_ENDINGS = {".doc": ".docx", ".xls": ".xlsx", ".ppt": ".pptx"}
 
 
 class WorkshopTools:
-    def __init__(self, files: FileTools) -> None:
+    def __init__(self, files: FileTools, code: CodeWork) -> None:
         self._files = files
+        self._code = code
+
+    async def run(self, ctx: ToolContext, args: RunArgs) -> ToolResult:
+        return await self._code.run(ctx, args)
 
     async def write(self, ctx: ToolContext, args: WriteArgs) -> ToolResult:
         path, kind = _what_to_make(args)
@@ -105,19 +112,47 @@ class WorkshopTools:
         )
 
     async def confirm(self, ctx: ToolContext, result: ToolResult) -> Confirmation:
-        path, shared = str(result["path"]), bool(result.get("shared"))
-        stored = await self._files.stored(ctx, path=path, shared=shared)
+        files = written(result)
+        holds = []
+        for each in files:
+            found = await self._found(ctx, each)
+            if not found.confirmed:
+                name = f"{each['path']}: " if len(files) > 1 else ""
+                return replace(found, detail=f"{name}{found.detail}")
+            holds.append(found.detail)
+        if len(files) > 1:
+            return Confirmation(True, f"BotDesk read all {len(files)} files back, and they open.")
+        return Confirmation(True, holds[0] if holds else "It gave its answer; there were no files to keep.")
+
+    async def _found(self, ctx: ToolContext, file: ToolResult) -> Confirmation:
+        stored = await self._files.stored(ctx, path=str(file["path"]), shared=bool(file.get("shared")))
         if stored is None:
             return Confirmation(False, "There's no such file.")
-        if sha256_of(stored) != result["sha256"]:
+        if sha256_of(stored) != file["sha256"]:
             return Confirmation(False, "The file is there, but it doesn't hold what was made.")
-        holds = await document_text.contents_of(stored, str(result["type"]))
+        if not document_text.opens_here(str(file["type"])):
+            return Confirmation(True, "BotDesk read it back, and it's what was made.")
+        holds = await document_text.contents_of(stored, str(file["type"]))
         if holds is None:
             return Confirmation(False, "The file is there, but it doesn't open.")
         return Confirmation(True, f"BotDesk read it back and it opens: {holds}.")
 
     async def undo(self, ctx: ToolContext, result: ToolResult) -> UndoResult:
-        return await self._files.undo(ctx, path=str(result["path"]), shared=bool(result.get("shared")), result=result)
+        """Of every file the call wrote. One that can't go back doesn't keep the others from it."""
+        files = written(result)
+        several = isinstance(result.get("files"), list)
+        done = []
+        for each in files:
+            path, shared = str(each["path"]), bool(each.get("shared"))
+            part = path if several else ""  # as `save_made` was told
+            back = await self._files.undo(ctx, path=path, shared=shared, result=each, part=part)
+            done.append((path, back))
+        if len(done) == 1:
+            return done[0][1]
+        stays = [f"{path}: {back.detail}" for path, back in done if not back.undone]
+        if stays:
+            return UndoResult(False, " ".join(stays))
+        return UndoResult(True, f"All {len(done)} files are back the way they were." if done else "It made no files.")
 
 
 def _what_to_make(args: WriteArgs) -> tuple[str, str]:

@@ -2,7 +2,7 @@
 
 - `web.search` uses the organization's Brave Search key when there is one, else the search built into
   the AI provider whose key the bot already uses. One tool, the same on every provider.
-- `web.read` fetches a public page or PDF as text. No browser, so it's quick; for pages that need one
+- `web.read` fetches a public page, PDF or Office file as text. No browser, so it's quick; for pages that need one
   (JavaScript, a sign-in) it says so.
 - `web.helpers` sends out helpers that read at the same time, each on its own part of a big question
   (ADR 0047). The run's graph does it (`runtime/graph/helpers.py`), never its handler.
@@ -143,7 +143,7 @@ def manifest(access: WebAccess | None = None) -> PluginManifest:
                 name="read",
                 title="Read a web page",
                 description=(
-                    "Read a public web page or PDF: its title, its text and its links. Quicker than a browser; it "
+                    "Read a public web page, PDF or Office file: its title, its text and its links. Quicker than a browser; it "
                     "can't sign in or click."
                 ),
                 args_model=ReadArgs,

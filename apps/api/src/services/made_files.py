@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import File, Run, ToolExecution
 from src.plugins.files import written
-from src.plugins.workshop import WORKSHOP_WRITE
+from src.plugins.workshop import WORKSHOP_RUN, WORKSHOP_WRITE
 from src.services.thread_service import file_part
 
 MOST_CARDS = 8
@@ -25,7 +25,7 @@ async def cards(db: AsyncSession, run: Run) -> list[dict[str, Any]]:
         select(ToolExecution.tool_name, ToolExecution.result)
         .where(
             ToolExecution.run_id == run.id,
-            ToolExecution.tool_name.in_((WORKSHOP_WRITE, _SAVED)),
+            ToolExecution.tool_name.in_((WORKSHOP_WRITE, WORKSHOP_RUN, _SAVED)),
             ToolExecution.status == "succeeded",
             or_(ToolExecution.undo_state.is_(None), ToolExecution.undo_state != "undone"),
         )

@@ -152,7 +152,7 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
               onChange={(n) => update("maxMinutes", n)} />
           </div>
           <FieldDescription id="edit-bot-limits-hint">
-            How far one task may go before it stops and offers Continue. Empty: the server&apos;s limits.
+            A task that reaches a limit you set here stops and offers Continue. Empty: the server&apos;s limits.
             {!canChangeBudget && " Only owners and admins can change them."}
           </FieldDescription>
         </FieldSet>

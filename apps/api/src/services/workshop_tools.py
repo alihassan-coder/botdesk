@@ -10,11 +10,12 @@ from urllib.parse import unquote
 
 from botdesk_plugin_sdk import Confirmation, ToolContext, ToolResult, UndoResult
 
+from src.core.errors import AppError
 from src.office import DOCX, KINDS, XLSX, CantMake, docx, markdown, pictures, xlsx
 from src.office.markdown import Block, Heading, Picture, Table, Words, plain
 from src.office.pictures import Ready
 from src.plugins.workshop import SheetArgs, WriteArgs
-from src.services import document_text
+from src.services import document_text, file_service
 from src.services.file_history import sha256_of
 from src.services.file_tools import FileTools, ToolFailed
 
@@ -110,6 +111,10 @@ def _what_to_make(args: WriteArgs) -> tuple[str, str]:
     elif not ending:
         ending = ".xlsx" if args.sheets and not args.text else ".docx"
         path += ending
+    try:
+        path = file_service.clean_path(path)
+    except AppError as error:
+        raise CantMake(error.message, "path") from None
     if (kind := KINDS.get(ending)) not in (DOCX, XLSX):
         raise CantMake(
             f"A {ending} file can't be made here: the path has to end in .docx or .xlsx. Plain text files (.md, .csv, "

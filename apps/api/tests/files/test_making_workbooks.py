@@ -80,7 +80,7 @@ def test_a_chart_draws_the_amounts_without_the_total(kind: Any) -> None:
 def test_a_chart_draws_the_columns_asked_for() -> None:
     (chart,) = _open(_one(SALES, chart="column", chart_columns=["revenue", "Cost"]))["Sales"]._charts
     assert [series.val.numRef.f for series in chart.series] == ["Sales!$C$2:$C$4", "Sales!$D$2:$D$4"]
-    with pytest.raises(CantMake, match="no column “Income”.*Month, Units, Revenue"):
+    with pytest.raises(CantMake, match=r"no column “Income”.*Month, Units, Revenue"):
         _one(SALES, chart="column", chart_columns=["Income"])
     with pytest.raises(CantMake, match="nothing to draw"):
         _one([["Name", "City"], ["Ali", "Lahore"]], chart="pie")

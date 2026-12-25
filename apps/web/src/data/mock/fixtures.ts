@@ -39,6 +39,7 @@ import * as waitingDemo from "./waiting-demo";
  * and Next.js refuses to prerender pages that read the current time.
  * Keep this moment in the past: as days go by the mock simply looks older.
  */
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const MOCK_NOW = Date.parse("2026-11-12T05:00:00Z");
 export const ago = (minutes: number) => new Date(MOCK_NOW - minutes * 60_000).toISOString();
 
@@ -284,6 +285,12 @@ export const messages: Message[] = [
   { id: "m23", threadId: "t_launch", author: { type: "bot", id: "b_sales" }, createdAt: ago(48), parts: [{ type: "text", text: "Paused. 120 launch emails held in drafts." }] },
 
   // Sales
+  { id: "m28", threadId: "t_sales", author: { type: "user", id: "u_me" }, createdAt: ago(60 * 27), parts: [{ type: "text", text: "How did the pilot do, month by month? Put it in a sheet I can send to the board." }] },
+  { id: "m29", threadId: "t_sales", author: { type: "bot", id: "b_sales" }, createdAt: ago(60 * 27 - 2), parts: [
+    { type: "tool-call", toolExecutionId: "te_pilot_sheet", tool: "workshop.write", args: { path: "reports/pilot-by-month.xlsx" }, status: "succeeded" },
+    { type: "text", text: "Here's the workbook. Replies went from 9% in July to 15% in October, and October alone brought in $18,400 of the $41,350. The totals are formulas, so they follow if you correct a month." },
+    { type: "file", fileId: "file_5", botId: "b_sales", path: "reports/pilot-by-month.xlsx", contentType: XLSX, sizeBytes: 8_597 },
+  ] },
   { id: "m30", threadId: "t_sales", author: { type: "bot", id: "b_sales" }, createdAt: ago(120), parts: [
     { type: "computer-task", title: "Research 40 founders", app: "Chromium", status: "done", stepCount: 128 },
     { type: "text", text: "36 drafts queued, 0 sent. Skipped 4 people we contacted in the last 30 days." },
@@ -408,6 +415,8 @@ export const files: BotFile[] = [
   { id: "file_1", botId: "b_inbox", path: "drafts/reply-to-sara.txt", folder: "botdesk/inbox", contentType: "text/plain", sizeBytes: textSize("file_1"), available: true, createdAt: ago(60 * 26), updatedAt: ago(60 * 26), url: "" },
   { id: "file_2", botId: "b_inbox", path: "exports/october-senders.csv", folder: "botdesk/inbox", contentType: "text/csv", sizeBytes: 18_204, available: false, createdAt: ago(60 * 24 * 20), updatedAt: ago(60 * 24 * 20), url: "" },
   { id: "file_3", botId: "b_inbox", path: "reports/inbox-this-week.md", folder: "botdesk/inbox", contentType: "text/markdown", sizeBytes: textSize("file_3"), available: true, createdAt: ago(60 * 24 * 3), updatedAt: ago(25), url: "" },
+  // A real workbook, made the way a bot makes one (`public/demo`), so it opens in the demo.
+  { id: "file_5", botId: "b_sales", path: "reports/pilot-by-month.xlsx", folder: "botdesk/sales", contentType: XLSX, sizeBytes: 8_597, available: true, createdAt: ago(60 * 27 - 2), updatedAt: ago(60 * 27 - 2), url: "/demo/pilot-by-month.xlsx" },
   { id: "file_4", botId: "b_talent", path: "notes/candidates-week-45.csv", folder: "botdesk/talent", contentType: "text/csv", sizeBytes: textSize("file_4"), available: true, createdAt: ago(300), updatedAt: ago(300), url: "" },
 ];
 

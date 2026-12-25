@@ -1,7 +1,7 @@
 """Bots that make files (ADR 0053): the "Make files" plugin switched on for every bot.
 
 Revision ID: 9e4b7f2c6d13
-Revises: b7c2e5f81a94
+Revises: 8c2f6b0d9e34
 Create Date: 2026-12-25 12:40:00
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "9e4b7f2c6d13"
-down_revision: str | Sequence[str] | None = "b7c2e5f81a94"
+down_revision: str | Sequence[str] | None = "8c2f6b0d9e34"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

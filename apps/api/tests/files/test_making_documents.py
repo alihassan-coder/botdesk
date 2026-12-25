@@ -90,7 +90,7 @@ def test_a_picture_goes_in_with_its_words() -> None:
 
 
 def test_urdu_reads_from_the_right() -> None:
-    urdu = _make("یہ ایک جملہ ہے۔\n\nAnd English.").paragraphs
+    urdu = _make("یہ ایک جملہ ہے\n\nAnd English.").paragraphs
     assert urdu[0]._p.find(f".//{qn('w:bidi')}") is not None
     assert urdu[1]._p.find(f".//{qn('w:bidi')}") is None
 

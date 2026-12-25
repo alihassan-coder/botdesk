@@ -1,4 +1,4 @@
-import type { Bot, BotFile } from "@/data/types";
+import type { Bot, BotFile, FilePart } from "@/data/types";
 import { formatBytes } from "./format";
 
 /** Where a list of Files lives: one bot's folder, or the shared one every bot can read. */
@@ -49,4 +49,28 @@ export function folderSummary(items: Pick<BotFile, "sizeBytes">[]): string {
  */
 export function folderPathOf(folder: FileFolder, items: Pick<BotFile, "folder">[]): string {
   return items[0]?.folder ? `${items[0].folder}/` : folder.path;
+}
+
+/** The Files page with this folder open: a bot's, or the shared one. */
+export const filesPageFor = (botId?: string) => (botId ? `/files?folder=${botId}` : "/files");
+
+const KINDS: [RegExp, string][] = [
+  [/spreadsheetml|ms-excel/, "Excel workbook"],
+  [/wordprocessingml|msword/, "Word document"],
+  [/presentationml|ms-powerpoint/, "PowerPoint slides"],
+  [/^application\/pdf/, "PDF"],
+  [/^image\//, "Picture"],
+  [/^video\//, "Video"],
+  [/^audio\//, "Sound"],
+  [/^text\/csv/, "CSV table"],
+  [/^text\//, "Text"],
+  [/zip|compressed|tar/, "Archive"],
+];
+
+/** What a file is, in words people use: "Excel workbook". By its ending when its type says nothing: "DWG file". */
+export function fileKind({ contentType, path }: Pick<FilePart, "contentType" | "path">): string {
+  const known = KINDS.find(([type]) => type.test(contentType.toLowerCase()));
+  if (known) return known[1];
+  const ending = /\.(\w{1,5})$/.exec(path)?.[1];
+  return ending ? `${ending.toUpperCase()} file` : "File";
 }

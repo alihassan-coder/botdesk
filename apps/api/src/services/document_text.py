@@ -87,11 +87,15 @@ def opens_here(content_type: str) -> bool:
 async def contents_of(data: bytes, content_type: str) -> str | None:
     """What an Office file or a PDF holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made.
     None: it doesn't open."""
-    if content_type == PDF:
-        pages = await asyncio.wait_for(asyncio.to_thread(_pages_of, data), READ_SECONDS + 5)
-        return f"{pages} page{'s' if pages != 1 else ''}" if pages else None
-    found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
-    return found.contents if found.holds else None
+    try:
+        if content_type == PDF:
+            pages = await asyncio.wait_for(asyncio.to_thread(_pages_of, data), READ_SECONDS + 5)
+            return f"{pages} page{'s' if pages != 1 else ''}" if pages else None
+        found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
+        return found.contents if found.holds else None
+    except Exception as error:  # a broken file breaks its reader in ways no list has, or keeps it busy
+        logger.info("A file of type %s doesn't open: %s", content_type, type(error).__name__)
+        return None
 
 
 def _pages_of(data: bytes) -> int:

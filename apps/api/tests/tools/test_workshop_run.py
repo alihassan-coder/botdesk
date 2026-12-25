@@ -17,7 +17,7 @@ from src.model_providers.sandboxes import SANDBOXES
 from src.models import Bot, Run, ToolExecution, UsageRecord
 from src.office import xlsx
 from src.runtime import toolset
-from src.services import made_files, usage_service
+from src.services import document_text, made_files, usage_service
 from tests.conftest import TEST_SETTINGS
 from tests.support.bot_at_work import BotAtWork, a_bot_at_work
 from tests.support.sandbox_fake import ANTHROPIC, OPENAI, FakeAnthropic, FakeOpenAI, FakeSandbox, refusal
@@ -132,6 +132,21 @@ async def test_openai_works_in_a_container_that_is_deleted_after() -> None:
         assert [each["path"] for each in done["files"]] == ["report.xlsx"] and done["answer"] == "The total is 2,550."
         [used] = await _usage(work)
         assert used.cost_usd is not None and float(used.cost_usd) == pytest.approx(0.0075 + 0.016 + 0.02)
+
+
+@pytest.mark.parametrize("breaks", [AttributeError("no such part"), TimeoutError()])
+async def test_a_file_that_breaks_its_reader_doesnt_take_the_others_along(
+    monkeypatch: pytest.MonkeyPatch, breaks: Exception
+) -> None:
+    def reader(_data: bytes) -> int:
+        raise breaks
+
+    monkeypatch.setattr(document_text, "_pages_of", reader)
+    async with _a_bot("openai:gpt-6-luna", keys=("openai",)) as work:
+        work.providers.answer(OPENAI, handler=FakeOpenAI({"odd.pdf": b"%PDF-1.7", "good.csv": b"a,b"}))
+        done = await work.call("workshop.run", task="Make two.")
+        assert [each["path"] for each in done["files"]] == ["good.csv"]
+        assert "odd.pdf was made, but it doesn't open" in done["note"]
 
 
 async def test_a_file_too_big_or_damaged_isnt_kept_and_the_bot_is_told() -> None:

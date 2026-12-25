@@ -5,7 +5,7 @@
   lists it as something to read;
 - `change` (external-send): POST, PUT or PATCH. Nobody can say beforehand what one does, so it asks like sending
   something out does, and nothing is always allowed. One whose words say it deletes something or moves money counts
-  as `destructive` or `spend` (`risk_of`);
+  as `destructive` or `spend` (`wording.risk_of`);
 - `delete` (destructive): always asks (but at Full access).
 
 A wrong path or header is turned down while the arguments are checked, before anybody is asked about it. What the
@@ -303,8 +303,7 @@ def _risk_at(place: Place) -> Callable[[ChangeArgs], RiskClass]:
     base = httpx.URL(place.base).path
 
     def risk_of(asked: ChangeArgs) -> RiskClass:
-        said = [*pairs(asked.query), *pairs(asked.form), *wording.names_and_values(asked.body)]
-        return wording.risk_of(asked.path, said, base=base)
+        return wording.risk_of(asked.path, [*pairs(asked.query), *pairs(asked.form)], asked.body, base=base)
 
     return risk_of
 

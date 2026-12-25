@@ -122,7 +122,7 @@ function OwnApiFormFields({ saved, onAdded, onClose }: { saved: OwnApi | null; o
       <Alert>
         <TriangleAlert />
         <AlertDescription>
-          A bot with this app can read everything this key can, for anyone who talks to that bot. Whether it asks before it changes something depends on its security level. On Autonomous it asks before anything whose words say it deletes or moves money, and does other changes by itself. On Full access it never asks. For bots that only look things up, use a key that can only read.
+          A bot with this app can read everything this key can, for anyone who talks to that bot. Whether it asks before it changes something depends on its security level. On Autonomous it asks when the request says in English that it deletes something or moves money, like “delete” or “refund”, and before any change once it has read something from outside. Other changes it makes by itself, like a cancellation or a message to a customer. On Full access it never asks. For bots that only look things up, use a key that can only read.
         </AlertDescription>
       </Alert>
 

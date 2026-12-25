@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from src.own_apis.wording import acting, acting_value, listed_to_read, names_and_values, risk_of
+from src.own_apis.wording import acting, acting_value, listed_to_read, risk_of
 
 READS = [
     *("/orders", "/orders/7", "/order/7", "/posts/3", "/post/3", "/archive", "/addresses", "/settings", "/newsletter"),
@@ -17,11 +17,10 @@ READS = [
         "/captures/7",
         "/orders/canceled",
         "/orders/deleted",
-        "/trash",
     ),
     *("/a;b=1/c", "/orders/updated_since", "/payments/7/cancellations"),
     # Names of things and people that begin with a verb.
-    *("/products/drop-shoulder-tee", "/products/new-balance-574", "/PayRuns", "/plans/p1/add_ons", "/users/mark"),
+    *("/PayRuns", "/plans/p1/add_ons", "/users/mark"),
     *("/projects/7/merge_requests", "/order-items", "/orderItems", "/release-notes", "/blog/how-to-delete-a-user"),
     # Ids nobody wrote, where letters only look like a word.
     *("/orders/3add4b5c-0000-4add-9000-aaaaaaaaaaaa", "/files/dQw4w9WgXcQ", "/customers/cus_Nf3add9", "/items/3add9"),
@@ -34,6 +33,11 @@ ACTS = [
     *("/orders/7;delete", "/orders/7/void", "/orders/7/capture", "/forwardMessage", "/banChatMember", "/addUser"),
     *("/deleteorder/7", "/orderdelete/7", "/orders/7/refund", "/orders/7/return", "/orders/7/pay", "/payInvoice"),
     *("/sendSMSv2", "/batch_delete_v2", "/deleteV2order", "/cart/add", "/notifications/mark-all-read", "/trash/empty"),
+    # Whatever counts as a deletion in a change.
+    *("/drop-user-7", "/drop-table-users", "/new-user-delete", "/rm/7", "/del_user/7", "/trash", "/messages/discard"),
+    *("/users/7/deletion", "/disks/7/wipe", "/apps/uninstall-7"),
+    # Only the app's own description says that this is a product.
+    *("/products/drop-shoulder-tee", "/repos/btford/write-good"),
 ]
 
 
@@ -53,6 +57,9 @@ def test_reading_opens_nothing_that_says_it_acts(path: str) -> None:
         ("action", "delete_order", True),
         ("action", "deleteorder", True),
         ("mode", "delete", True),
+        ("action", "del", True),
+        ("op", "rm", True),
+        ("actions[]", "remove", True),
         ("method", "flickr.photos.delete", True),
         ("Method", "POST", True),
         ("cmd", "archive", True),
@@ -82,6 +89,12 @@ DESCRIBED = [
     listed("GET", "/labels/{id}/call", "Starts a call"),
     listed("GET", "/labels/{id}/order", "Lists what is in it"),
     listed("GET", "/apply/{form}", "deleteEverything"),
+    listed("GET", "/items/{id}", "One item"),
+    listed("GET", "/items/{id}/{action}", "One thing about an item"),
+    listed("GET", "/repos/{owner}/{repo}", "Get a repository"),
+    listed("GET", "/trash", "What was thrown away"),
+    listed("GET", "/messages/{id}/trash", "Trash a message"),
+    listed("GET", "/{slug}", "A page"),
 ]
 
 
@@ -92,6 +105,22 @@ DESCRIBED = [
         ("/labels/7/order", True),
         ("/products/clear-phone-case", True),
         ("/products/save-the-date-card", True),
+        ("/products/drop-shoulder-tee", True),
+        ("/products/new-balance-574", True),
+        ("/repos/btford/write-good", True),
+        ("/trash", True),
+        ("/messages/7/trash", False),
+        ("/items/7/charge", False),  # `{action}` says what to do
+        ("/items/7/start", False),
+        ("/items/7/delete", False),
+        ("/items/send-email", False),  # hardly an id
+        ("/products/drop-user-7", False),
+        ("/products/drop-table-users", False),
+        ("/products/new-user-delete", False),
+        ("/products/rm-7", False),
+        ("/repos/btford/deleteRepo", False),
+        ("/repos/btford/sendEmailNow", False),
+        ("/drop-table-users", False),  # nothing before it says that it's a page
         ("/products/%63lear-phone-case", True),
         ("/orders/7/return", False),  # it says itself that it acts
         ("/orders/7/close", False),
@@ -113,7 +142,7 @@ def test_what_the_apps_own_description_lists_as_reading_is_opened(path: str, rea
 
 
 def risk(path: str, body: Any = None, base: str = "/v1", **query: str) -> str:
-    return risk_of(path, [*query.items(), *names_and_values(body)], base=base)
+    return risk_of(path, list(query.items()), body, base=base)
 
 
 @pytest.mark.parametrize(
@@ -131,6 +160,11 @@ def test_a_change_that_deletes_counts_as_a_deletion(path: str) -> None:
         *({"httpMethod": "delete"}, {"mode": "purge"}, {"method": "users.delete"}, {"command": "DROP TABLE orders"}),
         *([{"op": "remove", "path": "/name"}], {"requests": [{"id": 1}, {"method": ["DELETE"], "url": "/orders/7"}]}),
         {"action": "delete", "then": "refund"},
+        *({"operationName": "deleteOrder"}, {"actions": ["delete"]}, {"action": {"type": "delete"}}),
+        *({"operations": [{"kind": "remove", "id": 7}]}, {"requests": [{"url": "/orders/7/delete"}]}),
+        *({"batch": [{"method": "POST", "relative_url": "orders/7/delete"}]}, {"paths": ["/orders/7/%64elete"]}),
+        *([{"path": "/api?action=delete"}], {"request": {"method": "POST", "uri": "https://api.acme.dev/users/rm"}}),
+        [{"op": "copy", "path": "/orders/7/delete"}],  # no JSON Patch: it says neither what nor from where
     ],
 )
 def test_a_change_can_say_in_a_value_that_it_deletes(body: Any) -> None:
@@ -165,6 +199,10 @@ def test_money_in_a_value_or_in_the_apps_own_address() -> None:
     assert risk("/api", {"action": "refund"}) == risk("/api", method="createCharge") == "spend"
     assert risk("/", base="/v2/payments") == risk("/7/execute", base="/v2/payments") == "spend"
     assert risk("/refunds", {"action": "delete"}) == "destructive"  # the stricter of the two
+    for url in ("/refunds", "https://api.acme.dev/v1/refunds", "/orders/7/refund"):
+        assert risk("/batch", {"requests": [{"method": "GET", "url": "/orders"}, {"method": "POST", "url": url}]})
+        assert risk("/batch", {"requests": [{"method": "POST", "url": url}]}) == "spend"
+    assert risk_of("/batch", [("requests[0][method]", "POST"), ("requests[0][url]", "/refunds")]) == "spend"
 
 
 @pytest.mark.parametrize(
@@ -178,6 +216,11 @@ def test_money_in_a_value_or_in_the_apps_own_address() -> None:
         ("/discharge", None),
         ("/customers/cus_Nf3del9", None),
         ("/orders", [1, None, True, {"count": 3}]),
+        ("/batch", {"requests": [{"method": "GET", "url": "/refunds"}]}),
+        ("/orders/7", [{"op": "replace", "path": "/payment/note", "value": "x"}]),  # a place in the order
+        ("/products", {"images": [{"url": "https://cdn.acme.dev/clear-case.jpg?v=2"}]}),
+        ("/webhooks", {"url": "https://acme.dev/hooks/refund", "topic": "orders"}),
+        ("/todos", {"tasks": [{"title": "Delete"}], "action": {"note": "then delete the old one"}}),
     ],
 )
 def test_any_other_change_is_what_it_was(path: str, body: Any) -> None:

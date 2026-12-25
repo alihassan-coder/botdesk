@@ -21,6 +21,8 @@ describe("Any other app in the demo", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
     const dialog = screen.getByRole("dialog", { name: "Connect any API" });
     expect(within(dialog).getByRole("button", { name: "Connect" })).toBeDisabled();
+    // What Autonomous asks before, and what it doesn't.
+    expect(within(dialog).getByText(/asks when the request says in English that it deletes something or moves money/)).toHaveTextContent(/any change once it has read something from outside\. Other changes it makes by itself, like a cancellation/);
     await user.type(within(dialog).getByLabelText("Name"), "Bookings");
     await user.type(within(dialog).getByLabelText("Address of its API"), "https://api.bookings.example");
     await user.type(within(dialog).getByLabelText("Key"), KEY);

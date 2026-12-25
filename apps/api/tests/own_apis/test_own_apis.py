@@ -619,6 +619,10 @@ async def test_a_change_asks_and_shows_what_it_sends(world: tuple[Team, Shop]) -
         ({"method": "POST", "path": "/api", "query": {"method": "DELETE"}}, "destructive"),
         ({"method": "POST", "path": "/refunds", "body": {"charge": "ch_1"}}, "spend"),
         ({"method": "POST", "path": "/invoices/7/pay"}, "spend"),
+        ({"method": "POST", "path": "/graphql", "body": {"query": "mutation {a: orderDelete(id: 7)}"}}, "destructive"),
+        ({"method": "POST", "path": "/graphql", "body": [{"query": "mutation {refundCreate(id: 7)}"}]}, "spend"),
+        ({"method": "POST", "path": "/graphql", "body": {"query": "mutation {issueUpdate(id: 7)}"}}, "external-send"),
+        ({"method": "POST", "path": "/batch", "body": {"requests": [{"url": "/orders/7/delete"}]}}, "destructive"),
         ({"method": "POST", "path": "/orders"}, "external-send"),
     ],
 )

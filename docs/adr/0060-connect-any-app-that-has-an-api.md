@@ -19,9 +19,14 @@ A bot can only work in an app BotDesk has a plugin for, or one that has an MCP s
 | `change` | POST, PUT, PATCH, and GET for an address that acts | external-send; destructive or spend when its words say so |
 | `delete` | DELETE | destructive |
 
-- `read` runs by itself, also after outside text: it can only reach the one place the organization chose (egress `fixed`, as in ADR 0055). It refuses an address that says it does something (`/orders/7/cancel`, `/orders/batch-delete`, `chat.postMessage`, `?action=delete_order`): some APIs change things on a GET. It goes by the first or last word of a step, so `/products/drop-shoulder-tee` opens. Where words mislead, the app's own description decides: a path it lists as a GET opens, unless that entry is worded as an action itself or the path ends in one (`/products/delete`). A word too many costs one question, because the bot then uses `change`.
+- `read` runs by itself, also after outside text: it can only reach the one place the organization chose (egress `fixed`, as in ADR 0055). It refuses an address that says it does something (`/orders/7/cancel`, `/orders/batch-delete`, `chat.postMessage`, `?action=delete_order`): some APIs change things on a GET. It goes by the first and last word of each step, and knows every word that makes a change a deletion (`/drop-user-7`, `/rm/7`). Where words mislead, the app's own description decides: `/products/drop-shoulder-tee` opens when it lists `GET /products/{handle}`. It doesn't open when that entry is worded as an action itself, or when what fills the `{…}` is one: `/products/delete`, `/items/7/charge` for `GET /items/{id}/{action}`. A word too many costs one question, because the bot then uses `change`.
 - `change` asks before it runs, at Ask before acting. On Autonomous it runs by itself until the run has read outside text, on Full access always.
-- A change that says it deletes something counts as `destructive`: a word in its path, or in what a parameter named like `action`, `method` or `op` holds (`{"action": "delete_order"}`, `{"method": "DELETE"}`). One that says it moves money counts as `spend`: `/refunds`, `/invoices/7/pay`, `/payment_intents/pi_1/confirm`. That risk decides the policy, stands on the card and in the audit log, and Autonomous asks for both. A call can only be riskier than its tool, never less (`risk_of` in the plugin SDK). Editing one on its card into a deletion records a deletion.
+- A change that says it deletes something counts as `destructive`, and one that says it moves money as `spend` (`/refunds`, `/invoices/7/pay`, `/payment_intents/pi_1/confirm`). BotDesk looks for the words in four places:
+  - the path;
+  - a value whose name says what to do, like `action`, `method`, `op` or `operationName`, also inside it (`{"action": {"type": "delete"}}`) and in a list (`{"actions": ["delete"]}`);
+  - the addresses in a batch (`{"requests": [{"method": "POST", "url": "/orders/7/refund"}]}`);
+  - the fields a GraphQL mutation asks for (`orderDelete`, `refundCreate`), whatever its aliases, comments and fragments say. A mutation that can't be read, or is longer than 100,000 characters, counts as `destructive`.
+- That risk decides the policy, stands on the card and in the audit log, and Autonomous asks for both. A call can only be riskier than its tool, never less (`risk_of` in the plugin SDK). Editing one on its card into a deletion records a deletion.
 - The card shows the app's host, the path and everything that is sent.
 - No request says it's really another one. Many servers read `_method=DELETE` or `X-HTTP-Method-Override` as the method, so a name like that is refused in the query, the form, the body and the headers of all three, whatever its value and however it's written (`.method`, `_method[]`).
 
@@ -45,7 +50,13 @@ The key is the organization's. A bot answers everyone who can talk to it, so the
 
 An address is no secret: every member sees it, and so do the bots and the audit log. An app that wants its key inside its address (Telegram's `/bot<token>`) shows it to all of them. The dialog says that too.
 
-BotDesk goes by a change's method and by words it knows, in English. A deletion or a payment that uses none of them runs by itself on Autonomous: `POST /orders/7/close`, a payment inside a GraphQL query, an app with one address that says what to do in a text of its own. So does any other change with consequences, like a cancellation or a mail to every customer. For an app where that matters, keep the bot at Ask before acting. The dialog says what Autonomous asks about.
+BotDesk goes by a change's method and by words it knows, in English, in the four places above. On Autonomous a bot therefore asks before the `delete` tool, before a change with such a word there, and before any change once it has read something from outside. It doesn't ask before:
+
+- a deletion or a payment in other words or another language (`POST /orders/7/close`);
+- one that is said anywhere else: a name in the body (`{"deleteSheet": {…}}`), SQL or another text of the app's own, a field inside a mutation's field (`mutation { orders { delete } }`), a saved GraphQL query sent by its number;
+- any other change with consequences, like a cancellation or a mail to every customer.
+
+For an app where that matters, keep the bot at Ask before acting. The dialog says so in short.
 
 A GET that changes something and doesn't say so in its address runs without a person. Nothing in the request gives it away. A key that may only read is the safe choice for a bot that only looks things up, and the dialog says that too.
 

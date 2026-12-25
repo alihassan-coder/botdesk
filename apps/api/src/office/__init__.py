@@ -26,6 +26,16 @@ KINDS = {".xlsx": XLSX, ".docx": DOCX, ".pptx": PPTX, ".pdf": PDF}
 _MOMENT = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
+# No Office file may hold these, and a PDF draws them as boxes. They come along with text copied out of a PDF.
+_CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+_BREAKS = str.maketrans({"\x0b": " ", "\x0c": " ", "\x85": " "})  # a new line would tear a table's row in two
+
+
+def writable(text: str) -> str:
+    """The text without the characters no file can hold."""
+    return _CONTROLS.sub("", text.translate(_BREAKS))
+
+
 class CantMake(NotDone):
     """A message for the bot: no file was made, and what to change in the call."""
 

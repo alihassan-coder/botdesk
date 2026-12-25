@@ -42,7 +42,7 @@ from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.files import ON_A_COMPUTER
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.web import BRAVE_SEARCH, WEB_SEARCH
-from src.plugins.workshop import WORKSHOP_RUN
+from src.plugins.workshop import WORKSHOP_RUN, WORKSHOP_RUNS
 from src.runtime.approval_rules import RuleRow
 from src.services import approval_rule_service, binding_service, browser_service, code_work, org_plugins
 from src.services.mcp_server_service import McpRuntime
@@ -222,8 +222,9 @@ async def load(
     offered = settings is not None and any(tool.plugin_id == BROWSER_PLUGIN_ID for tool in resolved.tools())
     if settings is not None and offered and not await browser_service.is_there_one(db, run.org_id, settings):
         resolved = resolved.without({BROWSER_PLUGIN_ID})
-    if settings is not None and resolved.get(WORKSHOP_RUN) and not await code_work.is_there_one(db, run, settings):
-        resolved = resolved.only(lambda tool: tool.name != WORKSHOP_RUN)
+    if settings is not None and resolved.get(WORKSHOP_RUN):
+        fits = await code_work.offered(db, run, settings)
+        resolved = resolved.only(lambda tool: tool.name not in WORKSHOP_RUNS or tool.name in fits)
     return replace(resolved, approval_rules=await approval_rule_service.for_bot(db, run.bot_id))
 
 

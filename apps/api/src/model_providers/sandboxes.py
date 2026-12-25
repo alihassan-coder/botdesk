@@ -4,15 +4,20 @@ The same key bots use for its models: we hand over the files, ask a model to do 
 code, and fetch the files it made. Both companies' sandboxes have no internet. The shapes differ, what comes out
 doesn't (`Work`). Direct HTTP, one call of its own, as `web_search.py`: it works with every bot's model.
 
+A task can take several turns, each a paid request of minutes (`Call.turn`): before each one the caller says whether
+there's money for it, and one that's never answered is remembered, since the company may well charge for it.
+
 Not here (checked 2026-12-25 in their docs; nothing here was tried with a live key):
 - OpenRouter: its shell is a beta, and what's installed in it isn't documented.
 - Google Gemini: its code execution gives back only pictures; its managed agent has open internet by default.
 - Groq and xAI: nothing says how made files come back.
 """
 
-from collections.abc import Sequence
+import re
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from time import monotonic
 from typing import Any, Protocol
 from urllib.parse import quote
 
@@ -26,6 +31,8 @@ FILE_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
 WORK_TIMEOUT = httpx.Timeout(590.0, connect=10.0)  # the tool's own limit ends it first
 UPLOADS_LIVE_SECONDS = 3_600  # the shortest both take, for when the server stops before it can delete them
 MOST_FILES = 20
+MOST_FETCHED = 40 * 1024 * 1024  # all it made together: they're in memory until they're kept
+_MOST_LOOKED_AT = 50  # files it made, for their names
 _MOST_PAUSES = 12
 _OUTPUT_TOKENS = 32_000
 
@@ -45,27 +52,48 @@ class Task:
     most_bytes: int  # of one file
 
 
+class NoMoney(Exception):
+    """There's no room in the budget for another turn. The message says whose."""
+
+
 @dataclass
 class Work:
     """What a task came to so far. It's filled in on the way, so one that's stopped in the middle can still be
     counted, and cleaned up after."""
 
     text: str = ""
-    files: dict[str, bytes] = field(default_factory=dict)
-    too_big: list[str] = field(default_factory=list)
+    files: dict[str, bytes] = field(default_factory=dict)  # by the name asked for, or its own
+    left: list[str] = field(default_factory=list)  # why each of the others that were wanted isn't in `files`
+    others: list[str] = field(default_factory=list)  # names of what else it made: never fetched
     cut_short: bool = False
     refused: bool = False
+    stopped: str = ""  # why it was left unfinished: the budget
     input_tokens: int = 0
     output_tokens: int = 0
     started: bool = False  # there's a sandbox to pay for
+    waiting: tuple[float, int] | None = None  # a turn not answered yet: since when, and how many letters it has
     leftovers: list[str] = field(default_factory=list)  # what's to delete there, by its address
 
-    def keep(self, name: str, data: bytes | None) -> None:
-        """A later one with the same name is the one that counts."""
-        if data is None:
-            self.too_big.append(name)
-        else:
-            self.files[name] = data
+    def guess_the_rest(self) -> None:
+        """Counts a turn that was sent and never answered, on the high side: the model wrote all the time, ran code
+        every half a minute, and read everything again each time."""
+        if self.waiting is None:
+            return
+        since, letters = self.waiting
+        seconds = max(0.0, monotonic() - since)
+        written = min(_OUTPUT_TOKENS, int(seconds * 60))
+        self.output_tokens += written
+        self.input_tokens += (1 + int(seconds // 30)) * (letters // 4 + written // 2)
+        self.waiting = None
+
+
+@dataclass(frozen=True)
+class Made:
+    """A file in the sandbox."""
+
+    name: str
+    size: int
+    url: str
 
 
 class Sandbox(Protocol):
@@ -86,17 +114,44 @@ class Sandbox(Protocol):
 
 
 class Call:
-    """Requests to one company with one key. A failure is a `ProviderError`."""
+    """Requests to one company with one key. A failure is a `ProviderError`. `may_go_on` is asked before every paid
+    turn, and raises `NoMoney`."""
 
-    def __init__(self, http: httpx.AsyncClient, api_key: str, headers: dict[str, str]) -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        api_key: str,
+        headers: dict[str, str],
+        may_go_on: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         self._http, self._key, self._headers = http, api_key, headers
+        self._may_go_on = may_go_on
 
     async def get(self, url: str) -> dict[str, Any]:
         return await self._json(self._http.build_request("GET", url, headers=self._headers, timeout=FILE_TIMEOUT))
 
-    async def post(self, url: str, body: dict[str, Any], *, works: bool = False) -> dict[str, Any]:
-        limit = WORK_TIMEOUT if works else FILE_TIMEOUT
-        return await self._json(self._http.build_request("POST", url, headers=self._headers, json=body, timeout=limit))
+    async def post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._json(self._posted(url, body, FILE_TIMEOUT))
+
+    async def turn(self, url: str, body: dict[str, Any], work: Work) -> dict[str, Any]:
+        """One paid turn of work. When it isn't answered (Stop, a time limit, a lost connection), `work.waiting`
+        stays: nobody can tell what it came to."""
+        if self._may_go_on:
+            await self._may_go_on()
+        request = self._posted(url, body, WORK_TIMEOUT)
+        work.waiting = (monotonic(), len(request.content))
+        try:
+            answer = await self._json(request)
+        except ProviderError as error:
+            never_there = isinstance(error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            if error.status is not None or never_there:
+                work.waiting = None
+            raise
+        work.waiting = None
+        return answer
+
+    def _posted(self, url: str, body: dict[str, Any], limit: httpx.Timeout) -> httpx.Request:
+        return self._http.build_request("POST", url, headers=self._headers, json=body, timeout=limit)
 
     async def upload(self, url: str, file: Given, **fields: str) -> dict[str, Any]:
         parts = {"file": (file.name, file.data, file.kind)}
@@ -147,8 +202,52 @@ def may_pass(error: ProviderError) -> bool:
     return error.status is None or error.status >= 500 or busy
 
 
+async def _fetch(call: Call, task: Task, work: Work, made: Sequence[Made]) -> None:
+    """The files that were asked for, or else those the answer names: each is up to `most_bytes` in memory, so what
+    nobody asked for stays there, and is named instead."""
+    latest = {each.name: each for each in made}  # of two with one name the later counts
+    chosen = asked_for(latest, task.wanted) if task.wanted else named_in(work.text, latest)
+    room = MOST_FETCHED
+    for name, each in list(chosen.items())[:MOST_FILES]:
+        if each.size > task.most_bytes:
+            work.left.append(f"{name} is too big to keep here.")
+            continue
+        data = await call.download(each.url, min(room, task.most_bytes)) if each.size <= room else None
+        if data is None:
+            work.left.append(f"{name} wasn't fetched: with the others it's too much at once.")
+            continue
+        work.files[name] = data
+        room -= len(data)
+    work.others = [name for name, each in latest.items() if each not in chosen.values()]
+
+
+def asked_for[T](files: Mapping[str, T], wanted: Sequence[str]) -> dict[str, T]:
+    """The files with these names (small letters), and one with another name when it's clear which it is."""
+    by_name = {name.lower(): file for name, file in files.items()}
+    found = {name: by_name[name] for name in wanted if name in by_name}
+    for missing in [name for name in wanted if name not in found]:
+        ending = PurePosixPath(missing).suffix
+        same = [name for name in files if name.lower() not in wanted and PurePosixPath(name).suffix.lower() == ending]
+        if len(same) == 1 and sum(PurePosixPath(name).suffix == ending for name in wanted) == 1:
+            found[missing] = files[same[0]]
+    return {name: found[name] for name in wanted if name in found}
+
+
+def named_in[T](text: str, files: Mapping[str, T]) -> dict[str, T]:
+    return {
+        name: file
+        for name, file in files.items()
+        if re.search(rf"(?<![\w.\-]){re.escape(name)}(?![\w\-])", text, re.IGNORECASE)
+    }
+
+
 def _instructions(task: Task, hand_back: str) -> str:
-    wanted = f"Files to hand back, with exactly these names: {', '.join(task.wanted)}. " if task.wanted else ""
+    wanted = (
+        f"Files to hand back, with exactly these names: {', '.join(task.wanted)}. "
+        if task.wanted
+        else "Only an answer was asked for. When a file belongs to it, give its exact name in your answer: a file you "
+        "don't name there is thrown away. "
+    )
     return (
         "You work a task out for an assistant by writing and running code in a sandbox. It has no internet and "
         "nothing can be installed. The files you were given are in it already: list them first, and look at what's "
@@ -205,13 +304,12 @@ class _Anthropic:
             if not (work.input_tokens and _is_gone(error)):
                 raise
             made = await self._talk(call, model, task, asked, work)  # from the start, in a new one
-        for file_id in made[-MOST_FILES:]:
+        files = []
+        for file_id in made[-_MOST_LOOKED_AT:]:
             about = await call.get(self._file(file_id))
             name = _name(about.get("filename")) or file_id
-            if _int(about.get("size_bytes")) > task.most_bytes:
-                work.keep(name, None)
-            else:
-                work.keep(name, await call.download(f"{self._file(file_id)}/content", task.most_bytes))
+            files.append(Made(name, _int(about.get("size_bytes")), f"{self._file(file_id)}/content"))
+        await _fetch(call, task, work, files)
 
     async def _talk(self, call: Call, model: str, task: Task, asked: list[dict[str, Any]], work: Work) -> list[str]:
         """The ids of the files it made. A long answer comes in parts (`pause_turn`): it goes on when it's sent
@@ -237,12 +335,16 @@ class _Anthropic:
                 "tools": [{"type": "code_execution_20250825", "name": "code_execution"}],
                 **({"container": container} if container else {}),
             }
-            work.started = True  # before its answer: when it's stopped meanwhile, it was used
             try:
-                answer = await call.post(f"{self._BASE}/messages", body, works=True)
-            except ProviderError as error:
-                work.started = bool(work.input_tokens) or error.status is None
-                raise
+                answer = await call.turn(f"{self._BASE}/messages", body, work)
+            except NoMoney as error:
+                if not work.input_tokens:
+                    raise
+                work.stopped = str(error)
+                break
+            finally:  # when it's stopped meanwhile, it was used
+                work.started = work.started or work.waiting is not None
+            work.started = True
             usage = answer.get("usage") or {}
             prompt = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
             work.input_tokens += sum(_int(usage.get(name)) for name in prompt)
@@ -327,7 +429,7 @@ class _OpenAI:
             "max_output_tokens": _OUTPUT_TOKENS,
             "store": False,  # OpenAI keeps no copy to look up later
         }
-        answer = await call.post(f"{self._BASE}/responses", body, works=True)
+        answer = await call.turn(f"{self._BASE}/responses", body, work)
         usage = answer.get("usage") or {}
         work.input_tokens += _int(usage.get("input_tokens"))
         work.output_tokens += _int(usage.get("output_tokens"))
@@ -340,14 +442,16 @@ class _OpenAI:
                     work.text = str(part.get("text") or "")
                 work.refused = work.refused or part.get("type") == "refusal"
         listed = await call.get(f"{container}/files?limit=100")
-        ours = [each for each in _dicts(listed.get("data")) if each.get("source") == "assistant"]
-        for made_file in ours[:MOST_FILES]:
-            name = _name(made_file.get("path")) or str(made_file.get("id"))
-            if _int(made_file.get("bytes")) > task.most_bytes:
-                work.keep(name, None)
-            else:
-                at = f"{container}/files/{quote(str(made_file.get('id')), safe='')}/content"
-                work.keep(name, await call.download(at, task.most_bytes))
+        files = [
+            Made(
+                _name(each.get("path")) or str(each.get("id")),
+                _int(each.get("bytes")),
+                f"{container}/files/{quote(str(each.get('id')), safe='')}/content",
+            )
+            for each in _dicts(listed.get("data"))
+            if each.get("source") == "assistant"
+        ]
+        await _fetch(call, task, work, files)
 
 
 # By provider kind. Prices checked 2026-12-25.

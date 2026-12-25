@@ -22,7 +22,7 @@ from src.core.errors import AppError, Conflict
 from src.models import Bot, File, FileVersion, Run, ToolExecution
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.plugins.files import FILES_SEND, LOST, NOTHING, THE_SAME, changed
-from src.plugins.workshop import WORKSHOP_RUN, WORKSHOP_WRITE
+from src.plugins.workshop import WORKSHOP_RUNS, WORKSHOP_WRITE
 from src.services import file_history, file_service, storage_service
 from src.services.file_history import Aside, NotKept, sha256_of
 from src.services.storage_service import DATABASE, OrgStorage
@@ -48,7 +48,7 @@ CHANGES = (
     "files.delete",
     FILES_SEND,
     WORKSHOP_WRITE,
-    WORKSHOP_RUN,
+    *WORKSHOP_RUNS,
 )  # the tools whose undo this is
 
 
@@ -359,7 +359,7 @@ async def _changed_again(
             or_(
                 noted["path"].as_string() == path,
                 noted["deleted"].as_string() == path,
-                ToolExecution.tool_name == WORKSHOP_RUN,  # it lists several: `changed` below says which
+                ToolExecution.tool_name.in_(WORKSHOP_RUNS),  # it lists several: `changed` below says which
             ),
         )
     )

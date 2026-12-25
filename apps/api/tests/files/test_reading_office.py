@@ -3,6 +3,7 @@
 import io
 import struct
 import time
+import tracemalloc
 import zipfile
 from datetime import datetime
 from typing import Any
@@ -176,9 +177,111 @@ def test_a_slow_file_stops_by_the_clock(monkeypatch: pytest.MonkeyPatch) -> None
     assert _quickly(_book(b"<worksheet/>")).notes == ["It's very long: only its first part was read."]
 
 
-def test_paragraphs_inside_each_other_a_thousand_deep() -> None:
-    deep = b"<document>" + b"<p>" * 20_000 + b"<r><t>core</t></r>" + b"</p>" * 20_000 + b"</document>"
-    assert _quickly(_zip({"word/document.xml": deep}), DOCX).text == "core"
+def test_paragraphs_inside_each_other() -> None:
+    def deep(times: int) -> bytes:
+        inside = b"<p>" * times + b"<r><t>core</t></r>" + b"</p>" * times
+        return _zip({"word/document.xml": b"<document>" + inside + b"</document>"})
+
+    assert _quickly(deep(500), DOCX).text == "core"
+    assert _quickly(deep(20_000), DOCX).notes == [reading.DAMAGED]  # no program nests them so deep
+
+
+def _with_format(code: str, value: str = "1") -> bytes:
+    styles = f'<styleSheet><numFmts><numFmt numFmtId="200" formatCode="{code}"/></numFmts><cellXfs><xf numFmtId="200"/>'
+    sheet = f'<worksheet><row r="1"><c s="0"><v>{value}</v></c></row></worksheet>'
+    return _book(sheet.encode(), parts={"xl/styles.xml": f"{styles}</cellXfs></styleSheet>".encode()})
+
+
+def test_a_format_of_brackets_doesnt_hold_the_server_up() -> None:
+    """Looking for the end of each one, to the end of them all, takes the square of their number: no clock stops it."""
+    data = _with_format("[" * 60_000)
+    assert len(data) < 2_000
+    assert "1: 1" in _quickly(data, within=1.0).text
+
+
+def _peak(data: bytes, kind: str) -> int:
+    tracemalloc.start()
+    try:
+        office_text(data, kind)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+_FORMATS = b"<styleSheet><numFmts>%s</numFmts></styleSheet>"
+
+
+@pytest.mark.parametrize(
+    ("kind", "part", "around", "again"),
+    [
+        (PPTX, "ppt/slides/slide1.xml", b"<sld><sp>%s</sp></sld>", b"<a/>"),
+        (PPTX, "ppt/slides/slide1.xml", b"<sld><p>%s</p></sld>", b"<t>a</t>"),
+        (DOCX, "word/document.xml", b"<document><tbl><tr>%s</tr></tbl></document>", b"<tc/>"),
+        (DOCX, "word/document.xml", b"<document><tbl><tr><tc>%s</tc></tr></tbl></document>", b"<p/>"),
+        (DOCX, "word/styles.xml", b"<styles>%s</styles>", b'<style styleId="%d"><name val="title"/></style>'),
+        (XLSX, "xl/styles.xml", _FORMATS, b'<numFmt numFmtId="%d"/>'),
+        (XLSX, "xl/sharedStrings.xml", b"<sst>%s</sst>", b"<si><t>ab</t></si>"),
+        (XLSX, "xl/sharedStrings.xml", b"<sst><si>%s</si></sst>", b"<t>a</t>"),
+        (XLSX, "xl/worksheets/sheet1.xml", b"<worksheet><row><c><v>%s</v></c></row></worksheet>", b"a<x/>"),
+        (XLSX, "xl/worksheets/sheet1.xml", b'<worksheet><row r="%s"/></worksheet>', b"1"),
+        (XLSX, "xl/_rels/workbook.xml.rels", b"<R>%s</R>", b'<Relationship Id="%d" Target="a"/>'),
+        (XLSX, "xl/workbook.xml", b"<workbook><sheets>%s</sheets></workbook>", b'<sheet name="S" id="%d"/>'),
+    ],
+)
+def test_a_small_file_takes_little_memory(kind: str, part: str, around: bytes, again: bytes) -> None:
+    """What's held grows no faster than what's unpacked: so the most that's unpacked is the most a server needs."""
+    main = {
+        XLSX: {"xl/workbook.xml": _MAIN, "xl/_rels/workbook.xml.rels": _RELS, "xl/worksheets/sheet1.xml": b"<w/>"},
+        DOCX: {"word/document.xml": b"<document/>"},
+        PPTX: {
+            "ppt/presentation.xml": b'<presentation><sldId id="r1"/></presentation>',
+            "ppt/_rels/presentation.xml.rels": (
+                b'<R><Relationship Id="r1" Type="x/slide" Target="slides/slide1.xml"/></R>'
+            ),
+        },
+    }[kind]
+
+    def peak(size: int) -> int:
+        many = b"".join(again % at if b"%d" in again else again for at in range(size // len(again)))
+        return _peak(_zip({**main, part: around % many}), kind)
+
+    assert peak(1_600_000) - peak(600_000) < 4 * 1_000_000
+
+
+def test_too_many_words_in_a_workbook_still_leave_its_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reading, "_MAX_STRINGS", 1)
+    sheet = b'<worksheet><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c><v>7</v></c></row></worksheet>'
+    strings = b"<sst><si><t>one</t></si><si><t>two</t></si></sst>"
+    found = _quickly(_book(sheet, parts={"xl/sharedStrings.xml": strings}))
+    assert "1: one | … | 7" in found.text
+    assert found.notes == ["Some of its words are missing (…): there are too many of them."]
+
+
+@pytest.mark.parametrize(
+    ("code", "value", "reads"),
+    [
+        ("[h]:mm", "1.6666666666666667", "40:00"),
+        ("[hh]:mm:ss", "1.6670138888888888", "40:00:30"),
+        ("[$-409][h]:mm;@", "-0.0625", "-1:30"),
+        ("mm:ss", "0.0023726851851851851", "0:03:25"),
+        ("h:mm:ss", "0.5003472222222222", "12:00:30"),
+        ("yyyy-mm-dd", "46381", "2026-12-25"),
+        ("[Red]0", "7", "7"),
+    ],
+)
+def test_hours_are_counted_not_read_as_a_day(code: str, value: str, reads: str) -> None:
+    assert _quickly(_with_format(code, value)).text.splitlines()[1] == f"1: {reads}"
+
+
+def test_excels_own_format_for_hours_counts_them_too() -> None:
+    styles = b'<styleSheet><cellXfs><xf numFmtId="46"/></cellXfs></styleSheet>'
+    sheet = b'<worksheet><row r="1"><c s="0"><v>1.6666666666666667</v></c></row></worksheet>'
+    assert "1: 40:00" in _quickly(_book(sheet, parts={"xl/styles.xml": styles})).text
+
+
+def test_a_row_number_of_thousands_of_digits_doesnt_break_the_reader() -> None:
+    rows = b'<worksheet><row r="' + b"9" * 4_300 + b'"/><row><c><v>1</v></c></row></worksheet>'
+    assert ": 1" in _quickly(_book(rows)).text
 
 
 def test_what_is_there_twice_for_older_programs_is_read_once() -> None:

@@ -18,6 +18,7 @@ from pptx.opc.constants import RELATIONSHIP_TYPE
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Emu, Inches, Pt
+from xlsxwriter import Workbook
 
 from src.office import CantMake, made_today, settled
 from src.office.cells import Row
@@ -69,6 +70,7 @@ class Slide:
     chart_columns: Sequence[str] = ()
     picture: str = ""
     notes: str = ""
+    shows: str = ""  # what the picture shows, for who can't see it
 
     @property
     def empty(self) -> bool:
@@ -83,16 +85,21 @@ def point_of(text: str) -> tuple[Line, int]:
     return line_of(found[2]), min(len(steps) // 2, 2)
 
 
+def _goes_on(slide: Slide) -> Slide:
+    return Slide(title=(*slide.title, Words(" (continued)")) if slide.title else ())
+
+
 def slides_of(blocks: Sequence[Block]) -> list[Slide]:
-    """A deck written as Markdown: each heading, or a line of its own (`---`), begins a slide."""
-    slides = [Slide()]
+    """A deck written as Markdown: each heading, or a line of its own (`---`), begins a slide. A second table or
+    picture under one heading gets a slide of its own too."""
+    slides = [first := Slide()]
     for block in blocks:
         slide = slides[-1]
         match block:
             case Heading(_, words):
-                slides.append(Slide(title=words))
+                slides.append(first := Slide(title=words))
             case Rule():
-                slides.append(Slide())
+                slides.append(first := Slide())
             case Item(words, depth):
                 slides[-1] = replace(slide, bullets=[*slide.bullets, (words, min(depth, 2))])
             case Paragraph(words, _) | Quote(words):
@@ -100,14 +107,18 @@ def slides_of(blocks: Sequence[Block]) -> list[Slide]:
             case Code(text):
                 slides[-1] = replace(slide, bullets=[*slide.bullets, ((Words(text, code=True),), 0)])
             case Table(rows):
-                slides[-1] = replace(slide, rows=[[plain(cell) for cell in row] for row in rows])
-            case Picture(source, _):
-                slides[-1] = replace(slide, picture=source)
+                if slide.rows:
+                    slides.append(_goes_on(first))
+                slides[-1] = replace(slides[-1], rows=[[plain(cell) for cell in row] for row in rows])
+            case Picture(source, caption):
+                if slide.picture:
+                    slides.append(_goes_on(first))
+                slides[-1] = replace(slides[-1], picture=source, shows=caption)
     return [slide for slide in slides if not slide.empty]
 
 
-def make(slides: Sequence[Slide], pictures: Mapping[str, Ready], *, title: str) -> bytes:
-    """Raises `CantMake` when the call has to change first."""
+def make(slides: Sequence[Slide], pictures: Mapping[str, Ready], *, title: str) -> tuple[bytes, list[str]]:
+    """The slides, and what the bot should know about them. Raises `CantMake` when the call has to change first."""
     slides = [slide for slide in slides if not slide.empty]
     if not slides:
         raise CantMake(
@@ -117,8 +128,9 @@ def make(slides: Sequence[Slide], pictures: Mapping[str, Ready], *, title: str) 
         raise CantMake(f"That's {len(slides)} slides, and one file takes {MAX_SLIDES}.", "slides")
     deck = Presentation()
     _look(deck, title)
+    notes: list[str] = []
     for at, slide in enumerate(slides):
-        page = _Page(deck, pictures, f"slide {at + 1}")
+        page = _Page(deck, pictures, f"slide {at + 1}", notes)
         only_words = not (slide.rows or slide.picture)
         if at == 0 and only_words and len(slides) > 1 and len(slide.bullets) <= 2:
             page.cover(slide)
@@ -126,7 +138,7 @@ def make(slides: Sequence[Slide], pictures: Mapping[str, Ready], *, title: str) 
             page.draw(slide)
     out = io.BytesIO()
     deck.save(out)
-    return settled(out.getvalue())
+    return settled(out.getvalue()), notes
 
 
 # The deck's own look: its size, its theme, and where each layout puts things
@@ -233,6 +245,7 @@ class _Page:
     deck: Any
     pictures: Mapping[str, Ready]
     where: str
+    left_out: list[str]
 
     def cover(self, slide: Slide) -> None:
         page = self._new(_COVER, slide, numbered=False)
@@ -290,8 +303,11 @@ class _Page:
             figures = figures_of(slide.rows, f"the table on {self.where}", **limits, argument="slides")
             if slide.chart == "none":
                 _table(page, figures, box)
-            else:
-                _chart(page, figures, slide, box)
+            elif missing := _chart(page, figures, slide, box):
+                self.left_out.append(
+                    f"The chart on {self.where} leaves out {', '.join(missing)}: name what to draw in "
+                    "`chart_columns`, or show the rows as a table on a slide of their own."
+                )
 
     def _picture(self, page: Any, slide: Slide, box: tuple[int, int, int, int]) -> None:
         if (picture := self.pictures.get(slide.picture)) is None:
@@ -301,7 +317,7 @@ class _Page:
         wide, high = int(picture.width * fits), int(picture.height * fits)
         place = (Emu(left + (width - wide) // 2), Emu(top + (tall - high) // 2), Emu(wide), Emu(high))
         shape = page.shapes.add_picture(io.BytesIO(picture.data), *place)
-        shape._element.nvPicPr.cNvPr.set("descr", plain(slide.title) or "Picture")
+        shape._element.nvPicPr.cNvPr.set("descr", slide.shows or plain(slide.title) or "Picture")
 
 
 def _shares(bullets: Sequence[tuple[Line, int]], width: int) -> list[tuple[int, list[tuple[Line, int]]]]:
@@ -397,7 +413,8 @@ def _line_under(cell: Any, fill: str) -> None:
         looks.append(parse_xml(f'<a:solidFill {nsdecls("a")}><a:srgbClr val="{fill}"/></a:solidFill>'))
 
 
-def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, int]) -> None:
+def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, int]) -> list[str]:
+    """Draws it. The headings of the columns that aren't in it, unless the bot chose."""
     drawn = columns_of(figures.titles, figures.body, slide.chart_columns, "this slide's table")
     values = drawn.values[:1] if slide.chart == "pie" else drawn.values
     data = _data(figures, drawn, values)
@@ -405,6 +422,9 @@ def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, 
     shape = page.shapes.add_chart(_CHARTS[slide.chart], Emu(left), Emu(top), Emu(width), Emu(tall), data)
     shape._element.nvGraphicFramePr.cNvPr.set("descr", f"Chart: {', '.join(figures.titles[at] for at in values)}")
     chart = shape.chart
+    chart.part.chart_workbook.update_from_xlsx_blob(_numbers_behind(figures, drawn, values))
+    shown = {drawn.labels, *values}
+    left_out = [] if slide.chart_columns else [name for at, name in enumerate(figures.titles) if at not in shown]
     chart.font.size, chart.font.name = Pt(12), FONT
     chart.font.color.rgb = _color(SOFT)
     chart.has_title = len(values) == 1
@@ -418,7 +438,7 @@ def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, 
     plot = chart.plots[0]
     if slide.chart == "pie":
         _slices(plot, drawn.rows)
-        return
+        return left_out
     for number, series in enumerate(plot.series):
         color = _color(SERIES[number])
         if slide.chart == "line":
@@ -441,6 +461,7 @@ def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, 
     names.has_major_gridlines = False
     if slide.chart == "bar":
         names.reverse_order = True  # the first name on top, as in the table
+    return left_out
 
 
 def _data(figures: Figures, drawn: Drawn, values: Sequence[int]) -> Any:
@@ -451,6 +472,25 @@ def _data(figures: Figures, drawn: Drawn, values: Sequence[int]) -> Any:
         numbers = [each.value if isinstance(each.value, (int, float)) else None for each in cells]
         data.add_series(figures.titles[at], numbers, number_format=cells[0].look or "General")
     return data
+
+
+def _numbers_behind(figures: Figures, drawn: Drawn, values: Sequence[int]) -> bytes:
+    """The workbook that opens with "Edit data", laid out as python-pptx names its cells in the chart. Its own would
+    make a formula of a name that starts with =."""
+    out = io.BytesIO()
+    book = Workbook(out, {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False})
+    sheet = book.add_worksheet("Sheet1")
+    for line in range(drawn.rows):
+        sheet.write_string(line + 1, 0, figures.seen(line, drawn.labels).text)
+    for column, at in enumerate(values, start=1):
+        sheet.write_string(0, column, figures.titles[at])
+        look = book.add_format({"num_format": figures.seen(0, at).look or "General"})
+        for line in range(drawn.rows):
+            value = figures.seen(line, at).value
+            if isinstance(value, (int, float)):
+                sheet.write_number(line + 1, column, value, look)
+    book.close()
+    return out.getvalue()
 
 
 def _slices(plot: Any, count: int) -> None:

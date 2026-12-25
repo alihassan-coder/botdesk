@@ -1,14 +1,16 @@
 """Which columns of a table a chart draws: the same choice in a workbook and on a slide."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from src.office import CantMake
-from src.office.cells import Cell, is_ratio, is_total
+from src.office.cells import Cell, is_total
 
 ChartKind = Literal["none", "column", "bar", "line", "pie"]
 MOST_SERIES = 6  # more can't be told apart
+_SMALL = re.compile(r"%|\b(share|margin|growth|rate|change|percent)", re.IGNORECASE)  # next to amounts, not to be seen
 
 
 @dataclass(frozen=True)
@@ -33,7 +35,9 @@ def columns_of(headings: Sequence[str], body: Sequence[Sequence[Cell]], wanted: 
                 f"There's no column “{missing[0]}” in {where} for the chart. Its columns: {', '.join(headings)}.",
                 "chart_columns",
             )
-        amounts = [at for at in chosen if at in amounts]
+        if words := [headings[at] for at in chosen if at not in amounts]:
+            raise CantMake(f"“{words[0]}” holds no numbers, so the chart in {where} can't draw it.", "chart_columns")
+        amounts = chosen
     else:
         amounts = _alike(headings, lines, [at for at in amounts if at > 0] or amounts)
     if not lines or not amounts:
@@ -57,6 +61,6 @@ def _alike(headings: Sequence[str], lines: Sequence[Sequence[Cell]], columns: Se
     def scale(at: int) -> tuple[str, bool]:
         cells = [row[at] for row in lines if at < len(row)]
         sign = next((cell.sign for cell in cells if cell.sign), "")
-        return sign, any(cell.percent for cell in cells) or is_ratio(headings[at])
+        return sign, any(cell.percent for cell in cells) or _SMALL.search(headings[at]) is not None
 
     return [at for at in columns if scale(at) == scale(columns[0])]

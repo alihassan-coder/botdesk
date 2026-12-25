@@ -8,6 +8,7 @@ from src.office import CantMake
 from src.office.cells import (
     DAY_FORMAT,
     EMPTY,
+    MOMENT_FORMAT,
     Cell,
     Row,
     Value,
@@ -15,10 +16,13 @@ from src.office.cells import (
     format_of,
     is_ratio,
     is_total,
+    names_another_currency,
+    names_something,
     number_format,
     shown,
 )
-from src.office.formulas import Answer, BadFormula, NotWorkedOut, Place, SheetError, Workbook, day_of, name_of
+from src.office.formulas import Answer, BadFormula, NotWorkedOut, Place, SheetError, Workbook, moment_of, name_of
+from src.office.units import DAY, FIXED, PERCENT, PLAIN, SHARE, UNKNOWN, Units, is_money
 
 MAX_CELL = 32_000  # characters, Excel's own limit is 32,767
 
@@ -60,8 +64,12 @@ def checked(grids: Mapping[str, list[list[Cell]]], argument: str) -> Workbook:
 
 
 class Figures:
-    def __init__(self, name: str, book: Workbook) -> None:
-        self.name, self._book = name, book
+    """`argument`: given for a table that isn't a sheet. Nothing works its formulas out later, so one without a
+    result here raises `CantMake` about it."""
+
+    def __init__(self, name: str, book: Workbook, *, argument: str = "") -> None:
+        self.name, self._book, self._argument = name, book, argument
+        self._units = Units(book)
         grid = book.sheets[name]
         self.body = grid[1:]
         self.width = max(map(len, grid))
@@ -71,6 +79,9 @@ class Figures:
         ]
         pairs = zip(self.titles, self.columns, strict=True)
         self.formats = [number_format(title, cells) for title, cells in pairs]
+        self._numbers = [[cell for cell in cells if cell.kind == "number"] for cells in self.columns]  # typed ones
+        self._signs = [{cell.sign for cell in cells} for cells in self._numbers]
+        self._shares = [bool(cells) and all(cell.percent for cell in cells) for cells in self._numbers]
         self.ends_with_total = is_total(self.body[-1]) if self.body else False
 
     def holds_amounts(self, at: int) -> bool:
@@ -105,34 +116,54 @@ class Figures:
             note = f"{where} comes to {error}: check its formula, {cell.value}."
         except NotWorkedOut:
             note = f"{where} shows its result once the file is opened in Excel or another program."
+        if note and self._argument:
+            why = f"comes to {answer}" if answer else "can't be worked out here"
+            raise CantMake(
+                f"{name_of(place.row, place.column)} in {self.name}, {str(cell.value)[:80]}, {why}. Give the number "
+                "itself, or make a workbook (.xlsx).",
+                self._argument,
+            )
         value = 0 if answer is None else answer
-        look = self._look_of(place, str(cell.value), value)
-        seen: Value = day_of(value) if look == DAY_FORMAT and isinstance(value, (int, float)) else value
+        look = self._look_of(place, value)
+        seen: Value = value
+        if look in (DAY_FORMAT, MOMENT_FORMAT) and isinstance(value, (int, float)):
+            seen = moment_of(value).date() if look == DAY_FORMAT else moment_of(value)
         return Seen(cell, value, look, shown(seen, look), note)
 
-    def _look_of(self, place: Place, formula: str, answer: str | int | float | bool) -> str:
-        """As its column's own numbers; when there are none, as the cells it's worked out from."""
-        column = self.formats[place.column]
+    def _look_of(self, place: Place, answer: str | int | float | bool) -> str:
+        """By what the formula counts (`units`), and else as its column's own numbers."""
+        column, title = self.formats[place.column], self.titles[place.column]
         if isinstance(answer, (str, bool)):
             return column
-        if is_ratio(self.titles[place.column]) and "/" in formula and abs(answer) <= 20:
+        unit = self._units.of(place)
+        if unit == DAY:
+            if not 61 <= answer < 2_958_466:  # there's no such day in a sheet
+                unit = PLAIN
+            else:
+                return DAY_FORMAT if float(answer).is_integer() else MOMENT_FORMAT
+        like, shares = self._numbers[place.column], self._shares[place.column]
+        called_so = shares or is_ratio(self._label(place)) or (not like and is_ratio(title))
+        if unit == PERCENT or (unit == SHARE and called_so) or (unit == FIXED and shares):
             return "0.0%"
-        named = self._book.cells_in(place)
-        like = [cell for cell in self.columns[place.column] if cell.kind in ("number", "date")]
-        if not like and any(cell.kind == "date" for cell in named) and 20_000 < answer < 80_000:
-            return DAY_FORMAT
-        if like and all(cell.percent for cell in like):
-            return "0.0%"
-        decimals = "." in column or not float(answer).is_integer()
-        decimals = decimals or (not like and any(cell.decimals and not cell.percent for cell in named))
-        plain = "#,##0.00" if decimals else "#,##0" if column == "0" and abs(answer) > 9_999 else column
-        signs = {cell.sign for cell in like or named if cell.kind == "number"}
-        signs = signs if like else signs - {""}  # hours times a price is money
-        sign = next(iter(signs)) if len(signs) == 1 and (like or "/" not in formula) else ""
-        return f'"{sign}"{plain}' if sign else plain
+        decimals = (
+            "." in column
+            or not float(answer).is_integer()
+            or (not like and any(cell.decimals and not cell.percent for cell in self._book.cells_in(place)))
+        )
+        large = column == "0" and abs(answer) > 9_999 and not names_something(title)
+        plain = "#,##0.00" if decimals else "#,##0" if large else column
+        signs = self._signs[place.column]
+        own = next(iter(signs)) if len(signs) == 1 else ""
+        sign = unit if is_money(unit) else own if unit in (PLAIN, FIXED, UNKNOWN) else ""
+        return f'"{sign}"{plain}' if sign and not names_another_currency(title, sign) else plain
+
+    def _label(self, place: Place) -> str:
+        """What stands before it in its row: "Margin"."""
+        row = self._book.sheets[place.sheet][place.row][: place.column]
+        return next((str(cell.value) for cell in row if cell.kind == "text"), "")
 
 
 def figures_of(rows: Sequence[Row], where: str, *, max_rows: int, max_columns: int, argument: str) -> Figures:
     """One table that isn't in a workbook."""
     grid = grid_of(rows, where, max_rows=max_rows, max_columns=max_columns, argument=argument)
-    return Figures(where, checked({where: grid}, argument))
+    return Figures(where, checked({where: grid}, argument), argument=argument)

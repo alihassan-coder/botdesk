@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import File, Run, ToolExecution
 from src.plugins.files import FILES_SEND, written
-from src.plugins.workshop import WORKSHOP_RUN, WORKSHOP_WRITE
+from src.plugins.workshop import WORKSHOP_RUNS, WORKSHOP_WRITE
 from src.services.thread_service import file_part
 
 MOST_CARDS = 8
-_ALWAYS = (WORKSHOP_WRITE, WORKSHOP_RUN, FILES_SEND, "computer.download")
+_ALWAYS = (WORKSHOP_WRITE, *WORKSHOP_RUNS, FILES_SEND, "computer.download")
 _WHEN_NEW = ("files.save", "browser.download")
 
 

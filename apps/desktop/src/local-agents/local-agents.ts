@@ -8,6 +8,7 @@ import type { AgentAdapter, AgentEnv } from "./agents/adapter";
 import { parseLinkInput } from "./checks";
 import { detectAgents, settleChecks } from "./detection";
 import type { LinkKeeper } from "./link-store";
+import type { Browsers } from "./browser/browsers";
 import { Runner, type RunnerTiming } from "./runner";
 import { createDesktopApi, DesktopApiError, NetworkError, type Fetch } from "./server-api";
 import type { FolderSettings } from "./settings-store";
@@ -21,6 +22,8 @@ export interface LocalAgentsOptions {
   adapters: Map<AgentId, AgentAdapter>;
   links: LinkKeeper;
   folders: FolderSettings;
+  /** The bots' own browsers (ADR 0058); absent where they have none. */
+  browsers?: Pick<Browsers, "available" | "call" | "closeAll">;
   fetch: Fetch;
   /** The native folder picker; null when cancelled. */
   pickFolder(current: string): Promise<string | null>;
@@ -213,6 +216,7 @@ export class LocalAgents {
         appVersion: this.options.appVersion,
         agents: () => this.agents,
         folderFor: (handle) => this.options.folders.botFolder(handle),
+        browsers: this.options.browsers,
         onChange: () => this.changed(),
         onUnauthorized: () => void this.forget(true),
         timing: this.options.runnerTiming,
@@ -235,6 +239,7 @@ export class LocalAgents {
     const runner = this.runner;
     this.runner = null;
     await runner?.stop(reason);
+    await this.options.browsers?.closeAll();
     this.changed();
   }
 

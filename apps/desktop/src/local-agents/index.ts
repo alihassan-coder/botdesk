@@ -7,6 +7,7 @@ import { dialog, net, powerMonitor, powerSaveBlocker, safeStorage, shell, type B
 import { homedir, hostname, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createAgentAdapters } from "./agents/registry";
+import { Browsers } from "./browser/browsers";
 import { LinkStore, type SecretBox } from "./link-store";
 import { LocalAgents } from "./local-agents";
 import { createAgentEnv } from "./process/agent-env";
@@ -68,6 +69,7 @@ export function createLocalAgents({ userData, appVersion, window, agentsPath }: 
     adapters: createAgentAdapters(),
     links: new LinkStore(join(userData, "local-agents-link.json"), secretBox),
     folders: new FolderSettings(join(userData, "local-agents.json"), homedir()),
+    browsers: new Browsers({ folder: join(userData, "bots-browsers") }),
     fetch: chromiumFetch,
     keepAwake: sleepBlocker(),
     async pickFolder(current) {

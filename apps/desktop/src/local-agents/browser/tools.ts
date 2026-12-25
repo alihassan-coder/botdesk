@@ -7,7 +7,7 @@
  * sending, deleting…). It never types passwords, cards or codes, and what a person said yes to is looked at once more
  * right before it's done, because the page can change while they decide.
  */
-import { inspect, isCalled, isDropdown, isField, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, pageText, sendsForm, type PageElement, type PageView } from "./page";
+import { inspect, isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, pageText, sendsForm, type PageElement, type PageView } from "./page";
 import type { BotTool, BotToolResult } from "../types";
 
 /** What the window can do. What goes wrong is a BrowserProblem, in words for the agent. */
@@ -29,8 +29,8 @@ export interface BrowserDriver {
   settled(): Promise<PageView>;
   /** A picture of the page, saved in the working folder: its path there. */
   picture(): Promise<string>;
-  /** Shows the window to the person, with a line about what to do in it. */
-  show(why: string): Promise<void>;
+  /** Brings the window to the front, for the person. */
+  show(): Promise<void>;
 }
 
 export class BrowserProblem extends Error {}
@@ -47,14 +47,17 @@ export interface BrowseAsk {
   site: string;
   /** For people: 'Click the "Place order" button'. */
   title: string;
-  /** The rest a person needs to decide: the address, or what's typed. */
-  detail: string;
+  /** The page it happens on, or the one that's opened. */
+  address: string;
+  /** What's typed, when something is. */
+  text?: string;
 }
 
 /** The server's answer; `why` when it's a no. */
 export type AskToBrowse = (ask: BrowseAsk) => Promise<{ allowed: boolean; why?: string }>;
 
 const PREFIX = "browser__";
+export const ASK_PERSON = `${PREFIX}ask_person`;
 const REF = { type: "integer", minimum: 1, description: "The element's number in the page's list, like 3 for [3]." };
 const WHAT = "as it reads on the page, like the \"Add to cart\" button. A person who approves it sees this.";
 
@@ -135,20 +138,20 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   if (action === "open") {
     const url = text("url");
     if (!isWebAddress(url)) throw new BrowserProblem("That isn't a web address. It starts with https:// or http://.");
-    await allowed({ kind: "open", site: siteOf(url), title: `Open ${siteOf(url)}`, detail: url });
+    await allowed({ kind: "open", site: siteOf(url), title: `Open ${siteOf(url)}`, address: url });
     return pageText(await driver.open(url));
   }
   if (action === "ask_person") {
     const why = text("why").slice(0, 300);
     if (!why) throw new BrowserProblem("Say in why what the person should do.");
-    await driver.show(why);
+    await driver.show();
     return "The browser window is in front of the person now, if they're at this computer. Don't wait for it: finish your reply with what they should do there, and that you go on when they write back.";
   }
 
   const address = driver.address();
   if (!address) throw new BrowserProblem(NO_PAGE);
   const site = siteOf(address);
-  const readsOn = () => allowed({ kind: "read", site, title: `Read ${site}`, detail: address });
+  const readsOn = () => allowed({ kind: "read", site, title: `Read ${site}`, address });
   switch (action) {
     case "read":
       await readsOn();
@@ -167,15 +170,17 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   const seen = await find(driver, ref);
   const el = seen.element;
   /** Asks, and makes sure it's still the same thing on the same site when the answer comes. */
-  const agreed = async (kind: BrowseKind, title: string, detail = address) => {
-    await allowed({ kind, site, title, detail });
+  const agreed = async (kind: BrowseKind, title: string, more: { address?: string; text?: string } = {}) => {
+    await allowed({ kind, site, title, address, ...more });
     const again = siteOf(driver.address() ?? "") === site ? await refind(driver, el, ref) : null;
     if (!again) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
     return again;
   };
   /** Opens the link's address and never clicks it: a page can make a click on a link do anything. */
   const follow = async () => {
-    const { element } = await agreed("read", `Follow the link "${el.name}"`, el.href);
+    // A page out there has no business in the person's own network, so a link into it is asked about like an address.
+    const inwards = isInside(el.href) && siteOf(el.href) !== site;
+    const { element } = await agreed(inwards ? "open" : "read", `Follow the link "${el.name}"${inwards ? ` to ${siteOf(el.href)}` : ""}`, { address: el.href });
     return pageText(await driver.open(element.href));
   };
   const click = async (at: Found, yes: boolean) => {
@@ -193,12 +198,12 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       return follow();
     case "search":
       if (!isSearchBox(el) || isPrivate(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a search box. Use browser__type for it.`);
-      return typed(await agreed("search", `Search ${site} for "${text("text").slice(0, 200)}"`), text("text"), true);
+      return typed(await agreed("search", `Search ${site} for "${text("text").slice(0, 200)}"`, { text: text("text") }), text("text"), true);
     case "click": {
       if (isLink(el)) return follow();
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
-      const final = args.final === true || soundsFinal(el.name) || (sendsForm(el) && el.formMethod !== "get");
+      const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(el.name) || (sendsForm(el) && el.formMethod !== "get");
       return click(await agreed(final ? "final" : "use", `Click the "${el.name}" ${kindOf(el)}`), final);
     }
     case "type": {
@@ -208,7 +213,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       const words = typeof args.text === "string" ? args.text : "";
       const enter = args.enter === true;
       // Enter sends a message, a comment, a form: only in a search it's harmless.
-      return typed(await agreed(enter && !isSearchBox(el) ? "final" : "use", `Type into "${el.name}"${enter ? " and press Enter" : ""}`, words), words, enter);
+      return typed(await agreed(enter && !isSearchBox(el) ? "final" : "use", `Type into "${el.name}"${enter ? " and press Enter" : ""}`, { text: words }), words, enter);
     }
     case "choose": {
       if (!isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a dropdown.`);
@@ -233,6 +238,8 @@ interface Found {
   x: number;
   y: number;
   covered: boolean;
+  /** It stands on a page about paying: any button there may be the one that pays. */
+  paying: boolean;
 }
 
 async function find(driver: BrowserDriver, ref: number): Promise<Found> {

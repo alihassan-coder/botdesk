@@ -23,6 +23,7 @@ class PretendWindow implements BrowserDriver {
     el(11, "textarea", "Write a message"),
   ];
   covered = false;
+  paying = false;
   did: string[] = [];
   address = () => this.url;
   async view(): Promise<PageView> {
@@ -35,7 +36,7 @@ class PretendWindow implements BrowserDriver {
   }
   async look(script: string) {
     const element = this.elements.find((each) => script.includes(`ref="${each.ref}"`));
-    return element ? { element, x: element.ref * 10, y: 5, covered: this.covered } : null;
+    return element ? { element, x: element.ref * 10, y: 5, covered: this.covered, paying: this.paying } : null;
   }
   async click(x: number) {
     this.did.push(`click ${x / 10}`);
@@ -53,8 +54,8 @@ class PretendWindow implements BrowserDriver {
   }
   settled = () => this.view();
   picture = async () => "browser/page.png";
-  async show(why: string) {
-    this.did.push(`show ${why}`);
+  async show() {
+    this.did.push("show");
   }
 }
 
@@ -74,7 +75,7 @@ test("it reads a page as text and numbers, and says what each number is", async 
   expect(text).toContain('[1] link "Shoes" → https://shop.example.com/shoes');
   expect(text).toContain('[2] search box "Search the shop"');
   expect(text).toContain('[6] private field "Password"');
-  expect(asked).toEqual([{ kind: "open", site: "shop.example.com", title: "Open shop.example.com", detail: SHOP }]);
+  expect(asked).toEqual([{ kind: "open", site: "shop.example.com", title: "Open shop.example.com", address: SHOP }]);
 });
 
 test("what it does is asked as what it is", async () => {
@@ -90,7 +91,7 @@ test("what it does is asked as what it is", async () => {
   await call("click", { ref: 3, what: "Add to cart", final: true }); // the agent says so itself
   await call("type", { ref: 11, field: "Write a message", text: "Hi", enter: true }); // Enter sends
   expect(asked.map((ask) => ask.kind)).toEqual(["read", "search", "use", "use", "use", "final", "final", "final", "final"]);
-  expect(asked[4]).toMatchObject({ title: 'Type into "Delivery note"', detail: "Ring twice" }); // a person sees the words
+  expect(asked[4]).toMatchObject({ title: 'Type into "Delivery note"', text: "Ring twice" }); // a person sees the words
   expect(window.did).toEqual(["open https://shop.example.com/shoes", "type 2 boots ⏎", "click 3", "pick 8 42", "type 5 Ring twice", "click 4", "click 10", "click 3", "type 11 Hi ⏎"]);
 });
 
@@ -102,6 +103,22 @@ test("passwords, cards and codes are the person's to type, whoever would allow i
   window.elements = [el(1, "input", "Enter the 6-digit verification code", { type: "text" })];
   expect((await call("type", { ref: 1, field: "Enter the 6-digit verification code", text: "123456" })).isError).toBe(true);
   expect([...asked, ...window.did]).toEqual([]);
+});
+
+test("on a page about paying, any button may be the one that pays", async () => {
+  const { window, asked, call } = setUp();
+  window.elements = [el(1, "button", "Fortsett", { type: "button" }), el(2, "input", "Gift", { type: "checkbox" })];
+  window.paying = true;
+  await call("click", { ref: 1, what: "Fortsett" });
+  await call("click", { ref: 2, what: "Gift" });
+  expect(asked.map((ask) => ask.kind)).toEqual(["final", "use"]);
+});
+
+test("the person is asked in the window, and the agent told to stop there", async () => {
+  const { window, asked, call } = setUp();
+  expect((await call("ask_person", { why: "Sign in to the shop" })).text).toContain("finish your reply");
+  expect((await call("ask_person")).isError).toBe(true);
+  expect([window.did, asked]).toEqual([["show"], []]);
 });
 
 test("a link is opened by its address, never clicked: a click on it could do anything", async () => {

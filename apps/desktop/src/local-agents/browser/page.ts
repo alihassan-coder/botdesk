@@ -99,7 +99,8 @@ export const inspect = (ref: number): string => `(() => {
   const box = el.getBoundingClientRect();
   const x = box.left + box.width / 2, y = box.top + box.height / 2;
   const top = document.elementFromPoint(x, y);
-  return { element: describe(el, ${Math.trunc(ref)}), x, y, covered: !(top && (el.contains(top) || top.contains(el) || (el.labels && [...el.labels].some((label) => label.contains(top))))) };
+  const paying = /check-?out|payment|\\bpay\\b|billing|kasse|paiement|\\bpago\\b/i.test(location.pathname) || document.querySelector('[autocomplete*="cc-"], input[name*="card" i]') !== null;
+  return { element: describe(el, ${Math.trunc(ref)}), x, y, paying, covered: !(top && (el.contains(top) || top.contains(el) || (el.labels && [...el.labels].some((label) => label.contains(top))))) };
 })()`;
 
 /**
@@ -146,6 +147,17 @@ export const pickOption = (ref: number, option: string): string => `(() => {
 })()`;
 
 export const isWebAddress = (url: string): boolean => /^https?:$/.test(protocolOf(url));
+
+/** An address of this computer or the network it's in: the person's router, printer, or a program running here. */
+export function isInside(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    if (host.includes(":")) return /^(::1?$|::ffff:|f[cd]|fe[89ab])/i.test(host);
+    return !host.includes(".") || /\.(localhost|local|lan|internal|home|home\.arpa|test)$/i.test(host) || /^(0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
+  } catch {
+    return true;
+  }
+}
 
 function protocolOf(url: string): string {
   try {

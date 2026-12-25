@@ -210,7 +210,23 @@ class EventsOut(ApiModel):
     stop: bool  # the run was stopped or the turn cancelled: cancel the agent, then finish as cancelled
 
 
-PermissionKind = Literal["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"]
+# The last four only the app itself asks, for the bot's browser on this computer (ADR 0058): an address the agent
+# wrote or a search, what's there by itself, using a site, and what can't be taken back.
+PermissionKind = Literal[
+    "read",
+    "edit",
+    "delete",
+    "move",
+    "search",
+    "execute",
+    "think",
+    "fetch",
+    "other",
+    "browse",
+    "browse-read",
+    "browse-use",
+    "browse-final",
+]
 
 
 class PermissionAsk(ApiModel):
@@ -263,6 +279,8 @@ class TurnToolsOut(ApiModel):
     instructions: str  # what the agent is told about them; "" with no tools
     # Apart from `tools`, as an app from before them can't do them. Null: the bot has no Files.
     file_tools: TurnFileToolsOut | None = None
+    # This server knows what the app asks about its bots' browser (ADR 0058): an app that has one may offer it.
+    browser: bool = False
 
 
 class FileFetchIn(ApiModel):

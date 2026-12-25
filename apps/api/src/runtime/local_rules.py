@@ -1,4 +1,5 @@
-"""Always allow for a member's own AI tool (ADR 0056): which commands on their computer a rule may cover.
+"""Always allow for a member's own AI tool (ADR 0056): which commands on their computer a rule may cover, and which
+site in the bot's browser there (ADR 0058).
 
 A local agent asks before every command below Full access: anything can be typed there, on a real computer. A
 person may say yes in advance to **the command they saw**, for one bot on that computer. Pure, no database.
@@ -12,6 +13,9 @@ A rule is one of two things:
 It never covers a command that runs whatever it's given, deletes, sends or publishes something, holds a secret,
 or can mean something else next time (`$NAME`, a file it writes). Those are found by their words, anywhere in
 the command. The list errs on asking: `npm run clean` isn't offered either.
+
+For the browser a rule is a site, exactly: opening its addresses, searching, clicking and typing there. What can't
+be taken back (`browser.final`) has no rule.
 """
 
 import re
@@ -32,6 +36,9 @@ COMMAND_TOOLS = frozenset(
         *(f"local.{agent}.execute" for agent in ("opencode", "antigravity", "copilot")),
     }
 )
+# What the app asks about the bot's browser: only `local_turn_service` gives a question these names, from its kind.
+USES_A_SITE, FINAL_ON_A_SITE = "browser.use", "browser.final"
+_SITE = re.compile(r"(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::\d{1,5})?")  # a host, and its port
 # Words that keep a command asking, wherever they stand in it.
 _RUNS_ANYTHING = RUNS_ANYTHING | {
     *("powershell", "pwsh", "cmd", "wsl", "start", "cscript", "wscript", "mshta", "rundll32", "regsvr32", "iex"),
@@ -82,6 +89,23 @@ _WRAPPED = re.compile(
 _PLAIN_WORD = re.compile(r"[A-Za-z0-9_./:][A-Za-z0-9_./:-]*")
 
 
+def rule_for(tool_name: str, args: Mapping[str, Any]) -> str | None:
+    """What a rule on a member's computer could cover of this call: its command, or its site. None: it always asks."""
+    return site_of(tool_name, args) or command_of(tool_name, args)
+
+
+def site_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
+    site = args.get("site")
+    if not is_for_a_site(tool_name) or not isinstance(site, str) or len(site) > PREFIX_MAX_CHARS:
+        return None
+    return site if _SITE.fullmatch(site) else None
+
+
+def is_for_a_site(tool_name: str) -> bool:
+    """Whether it's the bot using a site in its browser, or a rule for that."""
+    return tool_name.startswith("local.") and tool_name.endswith(f".{USES_A_SITE}")
+
+
 def command_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
     """The command of a call, as people mean it (without the shell it's wrapped in), when a rule may cover it.
     None: it always asks."""
@@ -112,7 +136,8 @@ def _meant(word: str) -> str:
 
 
 def offered(command: str) -> str:
-    """What "Always allow" on this command's card saves: the project's script it runs, or the command itself."""
+    """What "Always allow" on this command's card saves: the project's script it runs, or the command itself (or
+    the site: `rule_for`)."""
     return _script(command) or command
 
 

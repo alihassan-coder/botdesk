@@ -4,8 +4,7 @@
  * `tools.ts` looks again right before anything is done.
  */
 import { randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome } from "./chrome";
 import { focusField, pickOption, QUIET, SNAPSHOT, type PageView } from "./page";
 import { BrowserProblem, siteOf, type BrowserDriver } from "./tools";
@@ -164,10 +163,8 @@ export class Tab implements BrowserDriver {
 
   async picture(): Promise<string> {
     const { data } = await this.send("Page.captureScreenshot", { format: "png" });
-    await mkdir(join(this.options.folder, FROM_THE_WEB), { recursive: true });
     const name = `${siteOf(this.url).replace(/[^\w.-]/g, "_").slice(0, 60)}-${randomBytes(3).toString("hex")}.png`;
-    await writeFile(join(this.options.folder, FROM_THE_WEB, name), Buffer.from(String(data), "base64"), { flag: "wx" });
-    return `${FROM_THE_WEB}/${name}`;
+    return keepCopy(this.options.folder, FROM_THE_WEB, name, Buffer.from(String(data), "base64"));
   }
 
   async show(): Promise<void> {

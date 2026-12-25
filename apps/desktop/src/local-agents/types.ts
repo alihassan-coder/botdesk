@@ -58,6 +58,9 @@ export interface LocalTurn {
 
 /** What a tool call does; the server turns it into a risk class. */
 export type StepKind = "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "other";
+/** What the bots' browser is about to do (ADR 0058): open an address or search, read, use a site, something final. */
+export type BrowseStep = "browse" | "browse-read" | "browse-use" | "browse-final";
+export const BROWSE_STEPS: readonly BrowseStep[] = ["browse", "browse-read", "browse-use", "browse-final"];
 export const STEP_KINDS: readonly StepKind[] = ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"];
 
 export type StepStatus = "running" | "succeeded" | "failed";
@@ -70,7 +73,7 @@ export interface PlanStep {
 
 export type TurnEvent =
   | { type: "text"; text: string }
-  | { type: "step"; id: string; title: string; kind: StepKind; status: StepStatus; detail?: string }
+  | { type: "step"; id: string; title: string; kind: StepKind | BrowseStep; status: StepStatus; detail?: string }
   | { type: "status"; text: string }
   /** The whole plan each time; no steps clears it. */
   | { type: "plan"; steps: PlanStep[] }
@@ -85,7 +88,7 @@ export interface PermissionAsk {
   requestId: string;
   /** The agent's own tool name. */
   tool: string;
-  kind: StepKind;
+  kind: StepKind | BrowseStep;
   title: string;
   summary: string;
   input: Record<string, unknown>;
@@ -120,6 +123,8 @@ export interface BotTools {
   instructions: string;
   /** The ones this app does its half of (ADR 0057); null from a server before them, or when the bot has no Files. */
   files: BotFileTools | null;
+  /** This server knows what to do with a browser on this computer (ADR 0058), and the bot may use one. */
+  browser: boolean;
 }
 
 /** The tools that move a file between this computer and BotDesk. */

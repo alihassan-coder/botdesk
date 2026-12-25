@@ -29,10 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound, Unprocessable
-from src.models import Approval, Bot, Desktop, LocalTurn, Run, ToolExecution, User
+from src.models import Approval, Bot, Desktop, LocalTurn, Message, Run, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.runtime import local_rules, policy
+from src.runtime.addresses import GivenAddresses, Source
 from src.runtime.local_prompt import (
+    HISTORY_MESSAGES,
     TurnContext,
     TurnLine,
     carry_on_prompt,
@@ -103,7 +105,13 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "delete": ("destructive", "fixed"),
     "execute": ("destructive", "fixed"),
     "other": ("destructive", "fixed"),
+    # In the bot's browser on this computer (ADR 0058)
+    "browse": ("read", "open"),
+    "browse-read": ("read", "fixed"),
+    "browse-use": ("write-external", "fixed"),
+    "browse-final": ("destructive", "fixed"),
 }
+BROWSES = frozenset({"browse", "browse-read", "browse-use", "browse-final"})
 # What puts something of this computer into the agent's hands: a file, a command's output, another tool's
 # answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
 READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
@@ -526,6 +534,14 @@ def _tool_name(agent: str, tool: str) -> str:
     return f"{LOCAL_TOOL_PREFIX}{agent}.{tool.strip() or 'other'}"
 
 
+def _asked_name(agent: str, ask: PermissionAsk) -> str:
+    """The tool a question is about. The browser's names go by the kind, which only the app gives: rules hang on
+    them, and an agent's own tool could be called anything."""
+    if ask.kind in BROWSES:
+        return _tool_name(agent, local_rules.FINAL_ON_A_SITE if ask.kind == "browse-final" else local_rules.USES_A_SITE)
+    return _tool_name(agent, ask.tool.strip().replace("browser.", "browser_"))
+
+
 async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     """One step of the agent: a tool execution (the first `MAX_STEPS` of the turn), `started` until it
     succeeds or fails, announced as `tool_started` and `tool_finished`."""
@@ -602,16 +618,18 @@ async def ask_permission(
         now = await run_service.bot_now(db, run.id)
         level = now.security_level if now else "read-only"
         risk, egress = KIND_RISK[ask.kind]
-        # Local reads only make addresses ask, never the agent's edits: those stay on the computer.
-        tainted = run.tainted or (egress == "open" and turn.has_read)
-        decided = policy.decide(level, risk, tainted=tainted, egress=egress)
+        # Local reads only make ask what leaves the computer (an address, a website), never the agent's edits.
+        tainted = run.tainted or (turn.has_read and (egress == "open" or ask.kind in BROWSES))
+        address = await _given_by_a_person(db, run, ask) if tainted and ask.kind == "browse" else None
+        decided = policy.decide(level, risk, tainted=tainted, egress=egress, address=address)
         trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {policy.READ_TRACE}"
         decision = decided.decision
-        if decision == "ask" and not run.tainted and (rule := await _always_allowed(db, turn, run, ask)):
+        tool = _asked_name(turn.agent, ask)
+        if decision == "ask" and (rule := await _always_allowed(db, turn, run, ask, tool)):
             decision, trace = "auto", f"{trace.rsplit(' → ', 1)[0]} → auto · rule={rule}"
         call = tool_execution_service.NewCall(
             tool_call_id=tool_call_id,
-            tool_name=_tool_name(turn.agent, ask.tool),
+            tool_name=tool,
             args=ask.input,
             risk=decided.risk,
             decision=decision,
@@ -642,7 +660,7 @@ async def ask_permission(
             )
             await tell(db, "approval", recorded.approval.id, run.org_id)
     answer = await _answer(db, turn, recorded, settings)
-    opens_outside = ask.kind == "fetch" or FROM_OUTSIDE in json.dumps(ask.input)
+    opens_outside = ask.kind == "fetch" or ask.kind in BROWSES or FROM_OUTSIDE in json.dumps(ask.input)
     if answer.decision == "allow" and opens_outside and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on
     if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
@@ -650,13 +668,35 @@ async def ask_permission(
     return answer
 
 
-async def _always_allowed(db: AsyncSession, turn: LocalTurn, run: Run, ask: PermissionAsk) -> uuid.UUID | None:
-    """The rule its member saved for this very command on this computer (ADR 0056), if there is one."""
-    tool = _tool_name(turn.agent, ask.tool)
-    command = local_rules.command_of(tool, ask.input) if ask.kind == "execute" else None
-    if command is None or turn.desktop_id is None:
+async def _always_allowed(
+    db: AsyncSession, turn: LocalTurn, run: Run, ask: PermissionAsk, tool: str
+) -> uuid.UUID | None:
+    """The rule its member saved on this computer, if there is one: for this very command (ADR 0056), which asks
+    again after outside text, or for this site (ADR 0058), where all it ever reads is outside text."""
+    if ask.kind == "execute" and not run.tainted:
+        covered = local_rules.command_of(tool, ask.input)
+    else:
+        covered = local_rules.site_of(tool, ask.input)
+    if covered is None or turn.desktop_id is None:
         return None
-    return await approval_rule_service.for_command(db, run.bot_id, turn.desktop_id, tool, command)
+    return await approval_rule_service.on_computer(db, run.bot_id, turn.desktop_id, tool, covered)
+
+
+async def _given_by_a_person(db: AsyncSession, run: Run, ask: PermissionAsk) -> Source | None:
+    """Whether a person wrote this very address in the chat (ADR 0037), and nothing goes out with it."""
+    address = ask.input.get("address")
+    if not isinstance(address, str) or "text" in ask.input:
+        return None
+    rows = await db.scalars(
+        select(Message.parts)
+        .where(Message.thread_id == run.thread_id, Message.author_type == "user")
+        .order_by(Message.created_at.desc())
+        .limit(HISTORY_MESSAGES)
+    )
+    given = GivenAddresses()
+    for parts in rows:
+        given.by_a_person(thread_service.text_of(parts))
+    return "written by a person" if address in given else None
 
 
 async def withdraw_permission(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, request_id: str) -> None:

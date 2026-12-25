@@ -225,7 +225,7 @@ async def decide(
         final_args, summary = _checked_args(registry, approval.tool_name, edited_args)
     command_prefix: str | None = None
     if remember is not None and agents_own:
-        local_command = approval_rule_service.local_command(approval)
+        covered = approval_rule_service.coverable(approval)
     elif remember is not None:
         tool = registry.get(approval.tool_name)
         if tool is None:
@@ -249,7 +249,7 @@ async def decide(
         await approval_rule_service.denied_on_computer(db, approval)
     if remember is not None and agents_own:
         await approval_rule_service.save_for_computer(
-            db, approval, user_id=user.id, command=local_command, wanted=remember.command_prefix
+            db, approval, user_id=user.id, covered=covered, wanted=remember.command_prefix
         )
     elif remember is not None:
         await approval_rule_service.save(
@@ -609,7 +609,10 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
 
 
 def _on_their_computer(approval: Approval) -> AlwaysAllowOffer | None:
-    """The same for a command a local agent asks about (ADR 0056). Those always ask in a tainted run."""
+    """The same for what a local agent asks about: a command (ADR 0056), which always asks in a tainted run, or a
+    site (ADR 0058)."""
+    if site := local_rules.site_of(approval.tool_name, approval.args):
+        return AlwaysAllowOffer(command_prefix=None, still_asks_when_tainted=False, site=site)
     command = local_rules.command_of(approval.tool_name, approval.args)
     if command is None:
         return None

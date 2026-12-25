@@ -287,7 +287,7 @@ async def test_files_copy_to_and_from_the_computer(coder: Coder) -> None:
     async with coder.runs.sessionmaker() as db:  # and people get it with the reply
         run = await db.get(Run, coder.run.run_id)
         assert run is not None
-        assert [card["path"] for card in await made_files.cards(db, run)] == ["downloads/report.txt"]
+        assert [card["path"] for card in await made_files.cards(db, run)] == ["notes/todo.txt", "downloads/report.txt"]
 
 
 async def test_a_file_too_big_to_copy_is_refused(coder: Coder) -> None:

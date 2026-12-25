@@ -12,6 +12,8 @@ What exists (searched 2026-12-22): one AI reviewing another's *code* is common a
 
 BotDesk is in a rare place to do this. It holds the record of every action and every approval, and it runs AIs from rival companies in one team. A vendor won't ask a competitor's model to mark its own model's work.
 
+**Corrected 2026-12-25:** a vendor does. In Microsoft's Researcher one company's model drafts and another's reviews, for research reports ([Microsoft, March 2026](https://techcommunity.microsoft.com/blog/microsoft365copilotblog/introducing-multi-model-intelligence-in-researcher/4506011)). And being free, open source and working with your own AI isn't rare either: OpenClaw and Hermes are both. So we don't say "only BotDesk" about either. What we still found nowhere together: a receipt that says what was really confirmed, for every kind of action, and freedom that is earned per kind of action.
+
 ## Decision
 
 **A bot is hired like a person: it proves its work, a colleague from another company checks it, and it earns its freedom one kind of action at a time.**

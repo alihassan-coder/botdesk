@@ -394,7 +394,7 @@ export interface ApiPromotion {
   canAnswer: boolean;
 }
 
-export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
+export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "own-api" | "outside" | "not-earned" | "never";
 
 export interface ApiActionKind {
   key: string;
@@ -724,6 +724,32 @@ export interface ApiMcpToolChoice {
   enabled: boolean;
   risk: ApiMcpServer["tools"][number]["risk"];
 }
+
+/** An app connected by its API (GET /orgs/{id}/own-apis). Never carries its key. */
+export interface ApiOwnApi {
+  id: string;
+  pluginId: string;
+  name: string;
+  address: string;
+  about: string;
+  keyKind: "none" | "bearer" | "header" | "query" | "basic";
+  keyName: string | null;
+  docsUrl: string | null;
+  docsKind: "none" | "description" | "page";
+  docsProblem: string | null;
+  docsReadAt: string | null;
+  operationCount: number;
+  operationsLeftOut: number;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface ApiOwnApiInput {
+  name: string; address: string; about: string; keyKind: ApiOwnApi["keyKind"]; keyName?: string; key?: string; docsUrl?: string;
+}
+
+/** POST /orgs/{id}/own-apis/test */
+export interface ApiOwnApiTest { outcome: "answered" | "key_refused" | "error" | "no_answer"; status: number | null; message: string }
 
 export interface ApiConnector {
   id: string;

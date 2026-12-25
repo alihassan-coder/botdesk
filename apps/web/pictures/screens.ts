@@ -136,6 +136,33 @@ export const SCREENS: Screen[] = [
   },
   { name: "new-routine", path: "/routines/new" },
   { name: "apps", path: "/apps" },
+  {
+    name: "apps-any-api",
+    path: "/apps",
+    first: async (page) => {
+      await page.getByRole("region", { name: "Any other app" }).evaluate((section) => section.scrollIntoView({ block: "start" }));
+    },
+  },
+  {
+    name: "connect-any-api",
+    path: "/apps",
+    first: async (page) => {
+      await page.getByRole("region", { name: "Any other app" }).getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByRole("dialog", { name: "Connect any API" }).waitFor();
+    },
+  },
+  {
+    name: "connect-any-api-bots",
+    path: "/apps",
+    first: async (page) => {
+      await page.getByRole("region", { name: "Any other app" }).getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByLabel("Name", { exact: true }).fill("Bookings");
+      await page.getByLabel("Address of its API").fill("https://api.bookings.example");
+      await page.getByLabel("Key", { exact: true }).fill("test-bookings-key-not-real-1234");
+      await page.getByRole("dialog").getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByRole("dialog", { name: "Bookings is connected" }).waitFor();
+    },
+  },
   { name: "skills", path: "/skills" },
   { name: "files", path: "/files" },
   {

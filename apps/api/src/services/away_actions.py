@@ -17,6 +17,7 @@ from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
 from src.plugins.workshop import WORKSHOP_WRITE
 from src.services.mcp_server_service import is_mcp_plugin
+from src.services.own_api_tools import is_own_api
 from src.services.undo_marks import Mark
 
 SAVED_FILES = frozenset({"files.save", FILES_SEND, WORKSHOP_WRITE})
@@ -79,6 +80,14 @@ _DOWNLOADED: Phrase = ("Downloaded a file", "Downloaded {n} files")
 _SCREENSHOTS: Phrase = ("Saved a screenshot", "Saved {n} screenshots")
 _READ_FILES: Phrase = ("Read a file", "Read files")
 _BOT_CHANGED: Phrase = ("Changed a bot's settings", "Made {n} changes to bots")
+
+# An organization's own API (ADR 0060), by its tool.
+_OWN_API: dict[str, Phrase] = {
+    "look_up": ("Looked up how {app} works", "Looked up how {app} works"),
+    "read": ("Read from {app}", "Read from {app}"),
+    "change": ("Changed something in {app}", "Made {n} changes in {app}"),
+    "delete": ("Deleted something in {app}", "Deleted {n} things in {app}"),
+}
 
 # The tools BotDesk ships. Tools that mean the same to a person share a phrase and are counted together.
 _PHRASES: dict[str, Phrase] = {
@@ -272,6 +281,9 @@ def _phrase(used: ToolCount, registry: ToolRegistry) -> Phrase:
         return known
     if used.tool.startswith("local."):
         return _LOCAL.get(used.risk, _LOCAL_STEPS)
+    if is_own_api(used.tool) and (tool := registry.get(used.tool)) and (plugin := registry.plugin(tool.plugin_id)):
+        once, more = _OWN_API[tool.spec.name]
+        return once.format(app=_plain(plugin.name)), more.format(app=_plain(plugin.name), n="{n}")
     return _by_title(used.tool, registry)
 
 
@@ -285,7 +297,7 @@ def _named(name: str, registry: ToolRegistry) -> str:
     """“Create issue” in Linear."""
     tool = registry.get(name)
     title = tool.spec.title if tool else name.rsplit(".", 1)[-1].replace("_", " ").capitalize()
-    plugin = registry.plugin(tool.plugin_id) if tool else None
+    plugin = registry.plugin(tool.plugin_id) if tool and not is_own_api(name) else None  # its titles say which app
     return f"“{_plain(title)}”" + (f" in {_plain(plugin.name)}" if plugin else "")
 
 

@@ -155,3 +155,11 @@ export function botsForAccount(account: AccountConnection, bots: Bot[], tools: R
     return { bot, has, hasOther, suggested: !has && !hasOther && (waiting || allowed.length === 1) };
   });
 }
+
+/** The same for an app without accounts (one connected by its API): any bot, with whether it uses it now. */
+export function botsForPlugin(pluginId: string, bots: Bot[], tools: Record<string, BotTools | undefined>): BotAccess[] {
+  return bots.map((bot) => {
+    const has = tools[bot.id]?.plugins.some((p) => p.pluginId === pluginId && p.enabled) ?? false;
+    return { bot, has, hasOther: false, suggested: !has && bots.length === 1 };
+  });
+}

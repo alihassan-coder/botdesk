@@ -44,8 +44,8 @@ from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.web import BRAVE_SEARCH, WEB_SEARCH
 from src.plugins.workshop import WORKSHOP_RUN
 from src.runtime.approval_rules import RuleRow
-from src.services import approval_rule_service, binding_service, browser_service, code_work, mcp_server_service
-from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
+from src.services import approval_rule_service, binding_service, browser_service, code_work, org_plugins
+from src.services.mcp_server_service import McpRuntime
 
 
 @dataclass(frozen=True)
@@ -190,14 +190,14 @@ async def load(
     on_a_computer: bool = False,
 ) -> Toolset:
     """The run's toolset and its bot's approval rules, read from the database now (three queries;
-    a fourth when the bot has an MCP server bound, to add the organization's servers as plugins).
+    two more when the bot has one of the organization's own plugins, to add those).
     `settings` say whether this server runs browsers itself; without them it's taken to. A run that's gone has none."""
     rows = await binding_service.run_bindings(db, run_id)
     if rows is None:
         return Toolset(_registry=registry)
     run, thread, bindings, computer = rows
-    if any(is_mcp_plugin(binding.plugin_id) for binding, _ in bindings):
-        registry = await mcp_server_service.org_registry(db, registry, run.org_id, mcp)
+    if any(org_plugins.belongs_to_an_org(binding.plugin_id) for binding, _ in bindings):
+        registry = await org_plugins.org_registry(db, registry, run.org_id, mcp)
     scope = RunScope(
         bot_id=run.bot_id,
         requester_id=run.requester_id,

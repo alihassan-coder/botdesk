@@ -30,6 +30,7 @@ describe("Connect apps on the API", () => {
   beforeEach(() => {
     leave = vi.spyOn(browser, "leaveFor").mockImplementation(() => {});
     api.routes["GET /api/v1/orgs/o1/mcp-servers"] = { status: 200, body: [] };
+    api.routes["GET /api/v1/orgs/o1/own-apis"] = { status: 200, body: [] };
   });
   afterEach(() => {
     leave.mockRestore();
@@ -225,6 +226,7 @@ describe("MCP servers on Connect apps", () => {
   beforeEach(() => {
     api.routes["GET /api/v1/orgs/o1/connectors"] = { status: 200, body: [] };
     api.routes["GET /api/v1/orgs/o1/connections"] = { status: 200, body: [] };
+    api.routes["GET /api/v1/orgs/o1/own-apis"] = { status: 200, body: [] };
   });
 
   it("an owner adds a server with a header key; nothing is offered until its tools are reviewed, and the key isn't kept", async () => {

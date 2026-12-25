@@ -21,6 +21,7 @@ import type {
   Model,
   ModelProvider,
   Org,
+  OwnApi,
   Promotion,
   PushSettings,
   Routine,
@@ -387,6 +388,28 @@ export const botToolPlugins: BotToolPlugin[] = [
     ],
   },
 ];
+
+/** An app the team connected by the address of its API. */
+export const ownApis: OwnApi[] = [
+  {
+    id: "api_shop", pluginId: "api-5a0b1c2d", name: "Acme shop", address: "https://api.shop.acme.example/v1",
+    about: "Our web shop. Prices are in cents. Order numbers start with A-.", keyKind: "bearer", keyName: null,
+    docsUrl: "https://api.shop.acme.example/openapi.json", docsKind: "description", docsProblem: null, operationCount: 42, operationsLeftOut: 0,
+  },
+];
+
+/** What such an app is in a bot's Tools: always the same four tools. */
+export function ownApiPlugin({ pluginId, name, about }: OwnApi): BotToolPlugin {
+  return {
+    pluginId, name, description: about, authType: null, enabled: false, connectionId: null,
+    tools: [
+      { name: `${pluginId}.look_up`, title: `Look up how ${name} works`, description: "Finds the way in its documentation.", risk: "read" },
+      { name: `${pluginId}.read`, title: `Read from ${name}`, description: "Reads anything its key can read.", risk: "read" },
+      { name: `${pluginId}.change`, title: `Change something in ${name}`, description: "Makes or changes something.", risk: "external-send" },
+      { name: `${pluginId}.delete`, title: `Delete from ${name}`, description: "Deletes something.", risk: "destructive" },
+    ],
+  };
+}
 
 /** Built when a screen asks: when they're due counts from now. */
 export const demoFollowUps = followUpsDemo.followUps;

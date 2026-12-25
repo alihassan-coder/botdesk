@@ -4,7 +4,7 @@
     await refresh(db, runtime, actor, server_id)               # lists again; changes wait for review
     await review(db, actor, server_id, McpToolsReviewIn(...))  # an admin approves, turns off, sets risk
     url = await start_sign_in(db, runtime, actor, server_id)   # OAuth: (re)connect the org's sign-in
-    registry = await org_registry(db, registry, org_id, runtime)  # the registry + this org's servers
+    await plugins(db, org_id, runtime)                         # this org's servers, for the registry
 
 Each server is the plugin `mcp-<short id>`, built from its tool snapshot (never from what the
 server says now), offering only the tools an admin approved as they are and left on. Their risk is
@@ -79,7 +79,6 @@ from src.mcp.client import (
 from src.mcp.oauth import McpSignInError
 from src.mcp.snapshot import approve, normalized, offered, review_diff, snapshot, snapshot_hash, tool_hash
 from src.models import AuditEntry, BotTool, Connection, McpServer, User
-from src.plugins.registry import ToolRegistry
 from src.schemas.mcp_server import McpServerIn, McpToolsReviewIn
 from src.services import connection_service, organization_service
 from src.services.connection_service import Actor, Owner
@@ -137,14 +136,13 @@ class McpRuntime:
     sessionmaker: async_sessionmaker[AsyncSession] | None = None
     oauth_transport: httpx.AsyncBaseTransport | None = None
 
-    def http(self) -> httpx.AsyncClient:
-        """For discovery, registration and token requests: through the SSRF guard, no redirects."""
+    def http(self, timeout: httpx.Timeout = OAUTH_HTTP_TIMEOUT) -> httpx.AsyncClient:
+        """For discovery, registration and token requests, and for the organization's own APIs (ADR 0060):
+        through the SSRF guard, no redirects."""
         transport = self.oauth_transport or GuardedTransport(
             allow_private=self.network.allow_private, resolve=self.network.resolve
         )
-        return httpx.AsyncClient(
-            transport=transport, follow_redirects=False, trust_env=False, timeout=OAUTH_HTTP_TIMEOUT
-        )
+        return httpx.AsyncClient(transport=transport, follow_redirects=False, trust_env=False, timeout=timeout)
 
     async def guard(self, url: str) -> str:
         """An address sign-in may call: https (http only on a test network), no user info, and
@@ -288,13 +286,8 @@ def bind_check(entries: Mapping[str, ToolsTabEntry]) -> Callable[[Actor, str], N
     return check
 
 
-async def org_registry(
-    db: AsyncSession, registry: ToolRegistry, org_id: uuid.UUID, runtime: McpRuntime | None
-) -> ToolRegistry:
-    """`registry` with this organization's MCP servers added as plugins. Without a runtime (or
-    servers) it is `registry` itself."""
-    if runtime is None:
-        return registry
+async def plugins(db: AsyncSession, org_id: uuid.UUID, runtime: McpRuntime) -> list[PluginManifest]:
+    """This organization's MCP servers as plugins (`org_plugins` adds them to the registry)."""
     plugins: list[PluginManifest] = []
     for server in await list_servers(db, org_id):
         if not any(offered(entry) for entry in server.tools):
@@ -303,7 +296,7 @@ async def org_registry(
             plugins.append(validate_manifest(manifest(server, runtime)))
         except PluginError as error:  # one odd snapshot must not break every bot's Tools
             logger.warning("MCP server %s skipped: %s", server.id, "; ".join(error.problems))
-    return registry.extended(plugins) if plugins else registry
+    return plugins
 
 
 # Changing (owners and admins)

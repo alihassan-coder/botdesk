@@ -69,7 +69,7 @@ from src.services import (
     local_tool_service,
     local_turn_core,
     local_turn_waits,
-    mcp_server_service,
+    org_plugins,
     push_notices,
     push_service,
     routine_service,
@@ -267,7 +267,7 @@ async def _away_message(env: JobEnv, db: AsyncSession, member: Membership, now: 
     """Today's email; None when nothing happened."""
     org_id, user_id = member.org_id, member.user_id
     user, org = await db.get_one(User, user_id), await db.get_one(Organization, org_id)
-    registry = await mcp_server_service.org_registry(db, env.runs.registry, org_id, env.runs.mcp)
+    registry = await org_plugins.org_registry(db, env.runs.registry, org_id, env.runs.mcp)
     since = away_service.email_window(member, now)
     report = await away_service.report(db, org_id=org_id, user_id=user_id, since=since, now=now, registry=registry)
     if not report.anything_new:

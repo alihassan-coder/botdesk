@@ -21,15 +21,15 @@ Every refusal is an SDK `HttpError` whose message is safe for the model and for 
 """
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any, Protocol
 
 import httpx
 from botdesk_plugin_sdk import HostNotAllowed, HttpError, HttpResponse, NoAnswer, NotConnected, ResponseTooLarge, Retry
 from botdesk_plugin_sdk.http import Params
 
 from src.core.url_guard import GuardedTransport, UnsafeUrl
-from src.services.credential_vault import Credential, CredentialUnavailable
+from src.services.credential_vault import CredentialUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,23 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Failures that mean the request never left: no connection was made.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+class Authorises(Protocol):
+    """What gives a request its credential: the vault's `Credential`, or an own API's key."""
+
+    def auth_headers(self) -> dict[str, str]: ...
+
+
+class Redirected(HttpError):
+    """The answer sent the request elsewhere. `path`: where, when that's at the same address (outside text)."""
+
+    retry = Retry.never()
+
+    def __init__(self, message: str, *, status: int, path: str | None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.path = path
 
 
 class RebaseHosts(httpx.AsyncBaseTransport):
@@ -88,13 +105,13 @@ class AuthorisedHttp:
         *,
         client: httpx.AsyncClient,
         egress: Iterable[str],
-        credential: Callable[[], Credential] | None = None,
+        credential: Callable[[], Authorises] | None = None,
         max_bytes: int = DEFAULT_MAX_BYTES,
     ) -> None:
         self._client = client
         self._hosts = frozenset(egress)
         self._open_credential = credential
-        self._credential: Credential | None = None
+        self._credential: Authorises | None = None
         self._max_bytes = max_bytes
         self.used = False  # at least one request reached the service
         # Requests that can change something (POST, PUT, PATCH, DELETE…) that were sent and didn't
@@ -115,7 +132,7 @@ class AuthorisedHttp:
         method: str,
         url: str,
         *,
-        params: Params | None = None,
+        params: Params | Sequence[tuple[str, str]] | None = None,
         json: Any = None,
         data: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
@@ -129,9 +146,8 @@ class AuthorisedHttp:
             merged = {name: value for name, value in merged.items() if name.lower() not in taken} | auth
         # Built first, so a request that can't even be built (say, a body that isn't JSON) is
         # refused before anything counts as sent.
-        request = self._client.build_request(
-            method.upper(), target, params=dict(params or {}), json=json, data=data, headers=merged
-        )
+        query = httpx.QueryParams(dict(params) if isinstance(params, Mapping) else list(params or ()))
+        request = self._client.build_request(method.upper(), target, params=query, json=json, data=data, headers=merged)
         counted = request.method not in SAFE_METHODS
         if counted:
             self._may_have_acted += 1  # from here on the service may act on it
@@ -148,10 +164,11 @@ class AuthorisedHttp:
                 if 400 <= response.status_code < 500:
                     had_no_effect()  # refused: the service didn't do it
                 if response.status_code in REDIRECTS:
-                    raise HttpError(
+                    raise Redirected(
                         f"{target.host} answered with a redirect ({response.status_code}). "
                         "Tools never follow redirects; call the final address directly.",
-                        retry=Retry.never(),
+                        status=response.status_code,
+                        path=_path_here(target, response.headers.get("location", "")),
                     )
                 content = await self._read_capped(response, target.host)
             finally:
@@ -210,6 +227,16 @@ class AuthorisedHttp:
                 raise too_large
             chunks.append(chunk)
         return b"".join(chunks)
+
+
+def _path_here(target: httpx.URL, location: str) -> str | None:
+    """The path a redirect names, without its query (some services repeat the key there)."""
+    try:
+        there = target.join(location)
+    except (httpx.InvalidURL, ValueError):
+        return None
+    same = (there.scheme, there.host, there.port) == (target.scheme, target.host, target.port)
+    return there.path[:500] if location and same else None
 
 
 def _failure_text(error: httpx.HTTPError, host: str) -> str:

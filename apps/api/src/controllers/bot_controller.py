@@ -26,6 +26,7 @@ from src.services import (
     file_service,
     follow_up_service,
     mcp_server_service,
+    org_plugins,
     provider_service,
     task_service,
     trigger_service,
@@ -171,7 +172,7 @@ async def get_tools(
     catalog: ModelCatalog | None = None,
 ) -> BotToolsOut:
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
-    registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)  # + the org's MCP servers
+    registry = await org_plugins.org_registry(db, registry, access.org.id, mcp)  # + its MCP servers and own APIs
     return await _tools_out(db, registry, await binding_service.bindings_of(db, bot.id), bot, mcp, catalog)
 
 
@@ -184,7 +185,7 @@ async def _tools_out(
     catalog: ModelCatalog | None,
 ) -> BotToolsOut:
     subscriptions = await trigger_service.subscriptions_of(db, [binding.id for binding in bindings.values()])
-    servers = await mcp_server_service.tools_tab(db, bot.org_id) if mcp is not None else {}
+    servers = await org_plugins.tools_tab(db, bot.org_id) if mcp is not None else {}
     reads = catalog.context_window(bot.org_id, bot.model_id or "") if catalog else None
     return binding_service.tools_out(registry, bindings, subscriptions, servers, bot.computer, reads)
 
@@ -200,9 +201,9 @@ async def set_tools(
     """Switching Follow-ups off cancels those the bot had set: nothing may bring it back (ADR 0054)."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
     mcp = runs.mcp
-    registry = await mcp_server_service.org_registry(db, runs.registry, access.org.id, mcp)
+    registry = await org_plugins.org_registry(db, runs.registry, access.org.id, mcp)
     actor = Actor(org_id=access.org.id, user_id=access.user.id, role=access.role)
-    servers = await mcp_server_service.tools_tab(db, access.org.id) if mcp is not None else {}
+    servers = await org_plugins.tools_tab(db, access.org.id) if mcp is not None else {}
     bindings = await binding_service.update_bindings(
         db,
         actor,
@@ -231,7 +232,7 @@ async def set_trigger(
 ) -> BotToolsOut:
     """Switch a bot's trigger on (you become its subscriber) or off (slice 6.3)."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
-    registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)
+    registry = await org_plugins.org_registry(db, registry, access.org.id, mcp)
     actor = Actor(org_id=access.org.id, user_id=access.user.id, role=access.role)
     await trigger_service.set_trigger(db, actor, bot, registry, plugin_id, trigger, enabled=body.enabled)
     await db.commit()

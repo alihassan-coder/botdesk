@@ -1,0 +1,272 @@
+"""Asking an organization's own API (ADR 0060), and saying truthfully what came of it.
+
+    answer = await ask(place, http, "GET", "/orders", query=[("status", "open")])   # {"status": 200, "answer": …}
+
+`ask` returns what the API answered. Otherwise it raises: `NotDone` when nothing can have changed, with the API's own
+words when it gave some, and `MayHaveHappened` when a request that can change something went out and nobody can tell
+whether it was acted on (ADR 0004 §2). It never asks twice."""
+
+import asyncio
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+from urllib.parse import urljoin
+
+import httpx
+from botdesk_plugin_sdk import HttpError, HttpResponse, NotDone, Retry
+
+from src.core.url_guard import UnsafeUrl
+from src.own_apis import address
+from src.own_apis.description import MAX_JSON, Description, NotADescription, named_in, read
+from src.own_apis.key import Key
+from src.plugins.authorised_http import AuthorisedHttp, Redirected
+
+MAX_ANSWER = 512 * 1024  # a bot reads on in a long answer (`read_result`); more than this it asks for in parts
+MAX_REFUSAL = 2000  # characters of an API's own words about what went wrong
+AGENT = "BotDesk"
+# What an answer says besides its body: where the rest of a list is, what was made, when to come back.
+_TELLING = ("link", "location", "x-total-count", "x-total", "x-next-page", "x-ratelimit-remaining")
+_NOT_DONE_BY_REDIRECT = (307, 308)  # "ask there instead", which only comes before anything happened
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+KEY_REFUSED = (
+    "{name} didn't accept the key ({status}). An owner or admin can give another one in Connect apps, or one that may "
+    "do this."
+)
+MOVED = "{name} says this is somewhere else ({status}){where}. Nothing was changed."
+ANSWERED = "{name} answered with an error ({status})."
+
+
+class MayHaveHappened(Exception):
+    """A request that can change something went out, and what came of it isn't known."""
+
+
+@dataclass(frozen=True)
+class Place:
+    """One API: what calls need of it. `open_key` reads the key only when a call is made."""
+
+    name: str
+    base: str
+    open_key: Callable[[], Key] = field(repr=False, default=lambda: Key("none"))
+
+
+Pairs = Sequence[tuple[str, str]]
+
+
+async def ask(
+    place: Place,
+    http: httpx.AsyncClient,
+    method: str,
+    path: str,
+    *,
+    query: Pairs = (),
+    headers: Mapping[str, str] | None = None,
+    body: Any = None,
+    form: Pairs = (),
+    changes: bool = False,
+) -> dict[str, Any]:
+    """`changes`: the call may change something, whatever its method says."""
+    key = place.open_key()
+    client = AuthorisedHttp(
+        client=http, egress=(address.host_of(place.base),), credential=lambda: key, max_bytes=MAX_ANSWER
+    )
+    # A GET that acts isn't counted by the client, which goes by the method.
+    unsure = changes and method == "GET"
+    try:
+        response = await client.request(
+            method,
+            address.target(place.base, path),
+            params=[*query, *key.params().items()],
+            headers={"Accept": "application/json", "User-Agent": AGENT, **(headers or {})},
+            json=body,
+            data=_form(form),
+        )
+    except Redirected as moved:
+        if changes and moved.status not in _NOT_DONE_BY_REDIRECT:
+            raise MayHaveHappened(str(moved)) from moved
+        where = f": {tidy(key.blank(moved.path))}" if moved.path else ""
+        raise NotDone(
+            MOVED.format(name=place.name, status=moved.status, where=where), retry=Retry.other_arguments("path")
+        ) from moved
+    except HttpError as error:
+        if client.may_have_changed_something or (unsure and not isinstance(error, NotDone)):
+            raise MayHaveHappened(str(error)) from error
+        raise NotDone(str(error), retry=error.retry) from error
+    if response.status_code >= 500 and changes:
+        raise MayHaveHappened(ANSWERED.format(name=place.name, status=response.status_code))
+    if response.status_code >= 400:
+        raise NotDone(_refusal(place, response, key), retry=response.retry)
+    said = {name: tidy(key.blank(value)) for name in _TELLING if (value := response.headers.get(name))}
+    return {"status": response.status_code, **({"headers": said} if said else {}), "answer": _answer(response, key)}
+
+
+Outcome = Literal["answered", "key_refused", "error", "no_answer"]
+
+
+async def try_it(place: Place, http: httpx.AsyncClient, path: str) -> tuple[Outcome, int | None, str]:
+    """One GET, for an admin who is connecting it: what came of it, the status, and that in words."""
+    key = place.open_key()
+    host = address.host_of(place.base)
+    client = AuthorisedHttp(client=http, egress=(host,), credential=lambda: key, max_bytes=MAX_ANSWER)
+    try:
+        response = await client.request(
+            "GET",
+            address.target(place.base, path) if path else place.base,
+            params=list(key.params().items()),
+            headers={"Accept": "application/json", "User-Agent": AGENT},
+        )
+    except Redirected as moved:
+        return "answered", moved.status, f"It answered, and says this is somewhere else ({moved.status})."
+    except HttpError as error:
+        return "no_answer", None, str(error)
+    status = response.status_code
+    if status in (401, 403):
+        return "key_refused", status, f"It answered, but didn't accept the key ({status})."
+    if status < 400:
+        return "answered", status, f"It answered ({status})."
+    if status == 404 and not path:
+        return "answered", status, "It answered. There's nothing at the address itself (404), which is usual."
+    return "error", status, ANSWERED.format(name="It", status=status)
+
+
+def _form(form: Pairs) -> Any:
+    if not form:
+        return None
+    together: dict[str, list[str]] = {}
+    for name, value in form:
+        together.setdefault(name, []).append(value)
+    return together
+
+
+def _refusal(place: Place, response: HttpResponse, key: Key) -> str:
+    status = response.status_code
+    said = _answer(response, key)
+    words = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
+    ours = (KEY_REFUSED if status in (401, 403) else ANSWERED).format(name=place.name, status=status)
+    return f"{ours} It said: {words[:MAX_REFUSAL]}" if words else ours
+
+
+def _answer(response: HttpResponse, key: Key) -> Any:
+    """An answer as a bot reads it: its JSON, its text, or what it is when it's neither."""
+    if not response.content:
+        return ""
+    kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    try:
+        return tidy(key.blank_all(response.json()))
+    except (ValueError, RecursionError):
+        pass
+    if kind.startswith("text/") or "json" in kind or "xml" in kind or (not kind and b"\x00" not in response.content):
+        return tidy(key.blank(response.text))
+    size = max(1, len(response.content) // 1024)
+    return f"A file ({kind or 'of no known kind'}, {size} KB), which this tool can't show."
+
+
+def tidy(value: Any) -> Any:
+    """Without what a database can't keep: NUL and other control characters, and halves of a character."""
+    if isinstance(value, str):
+        return _CONTROL.sub("", value).encode("utf-8", errors="replace").decode()
+    if isinstance(value, dict):
+        return {tidy(name): tidy(each) for name, each in value.items()}
+    if isinstance(value, list):
+        return [tidy(each) for each in value]
+    return value
+
+
+# Its description
+
+MAX_HOPS = 4
+MAX_PAGE = 2 * 1024 * 1024
+DOCS_SECONDS = 40.0
+# Where servers put their description when nobody says otherwise (FastAPI, Spring, ASP.NET, Swagger UI).
+USUAL_PLACES = ("/openapi.json", "/swagger.json", "/v3/api-docs", "/swagger/v1/swagger.json")
+
+
+@dataclass(frozen=True)
+class Docs:
+    """What was found at an address. `description` is None for a page people read."""
+
+    url: str
+    description: Description | None = None
+
+
+class DocsUnread(Exception):
+    """Nothing usable there; the message says why."""
+
+
+class NobodyThere(DocsUnread):
+    """Nothing answered at all, so nothing else at that place will either."""
+
+
+async def read_docs(place: Place, http: httpx.AsyncClient, url: str) -> Docs:
+    """The description at `url`, or the one a documentation page there names (Swagger UI, Redoc)."""
+    try:
+        async with asyncio.timeout(DOCS_SECONDS):
+            content = await _fetch(place, http, url)
+            try:
+                return Docs(url, await _read(content, place))
+            except NotADescription as not_one:
+                if not content.lstrip()[:1] == b"<":
+                    raise DocsUnread(str(not_one)) from not_one
+            for name in named_in(content[:MAX_PAGE].decode("utf-8", errors="replace")):
+                there = urljoin(url, name)
+                try:
+                    return Docs(there, await _read(await _fetch(place, http, there), place))
+                except (DocsUnread, NotADescription):
+                    continue
+            return Docs(url)
+    except TimeoutError as error:
+        raise DocsUnread("It took too long to answer.") from error
+
+
+async def find_docs(place: Place, http: httpx.AsyncClient) -> Docs | None:
+    """The API's description where servers usually put it, for an admin who didn't say. None: not there."""
+    root = str(httpx.URL(place.base).copy_with(path="/")).rstrip("/")
+    places = dict.fromkeys(base + usual for usual in USUAL_PLACES for base in (place.base, root))
+
+    try:
+        async with asyncio.timeout(DOCS_SECONDS):
+            for url in places:  # one at a time: it's somebody's server
+                try:
+                    return Docs(url, await _read(await _fetch(place, http, url), place))
+                except NobodyThere:
+                    return None
+                except (DocsUnread, NotADescription):
+                    continue
+    except TimeoutError:
+        pass
+    return None
+
+
+async def _read(content: bytes, place: Place) -> Description:
+    return await asyncio.to_thread(read, content, base=place.base)
+
+
+async def _fetch(place: Place, http: httpx.AsyncClient, url: str) -> bytes:
+    """What's at `url`, a few redirects on. The key goes along only to the API's own address."""
+    key = place.open_key()
+    for _ in range(MAX_HOPS):
+        try:
+            address.base_address(url.partition("?")[0].partition("#")[0])
+            own = address.same_place(url, place.base)
+            headers = {"User-Agent": AGENT, "Accept": "application/json, */*;q=0.8"}
+            asked = httpx.URL(url)
+            if own:
+                headers |= key.auth_headers()
+                asked = asked.copy_merge_params(key.params()) if key.params() else asked
+            async with http.stream("GET", asked, headers=headers) as response:
+                if response.has_redirect_location:
+                    url = urljoin(url, response.headers["location"])
+                    continue
+                if response.status_code != 200:
+                    raise DocsUnread(f"It answered {response.status_code}.")
+                content = bytearray()
+                async for chunk in response.aiter_bytes():
+                    content += chunk
+                    if len(content) > MAX_JSON:
+                        raise DocsUnread(f"It's larger than {MAX_JSON // 1024 // 1024} MB.")
+                return bytes(content)
+        except (httpx.HTTPError, httpx.InvalidURL, address.BadAddress, UnsafeUrl, ValueError) as error:
+            raise NobodyThere("Nothing answered there.") from error
+    raise DocsUnread("It keeps sending us elsewhere.")

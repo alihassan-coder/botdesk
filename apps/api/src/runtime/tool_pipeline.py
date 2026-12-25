@@ -65,6 +65,8 @@ from src.services import approval_service
 from src.services import tool_execution_service as executions
 from src.services.mcp_server_service import CALL_TIMEOUT_SECONDS as MCP_CALL_TIMEOUT_SECONDS
 from src.services.mcp_server_service import is_mcp_plugin
+from src.services.own_api_tools import CALL_TIMEOUT_SECONDS as OWN_API_CALL_TIMEOUT_SECONDS
+from src.services.own_api_tools import is_own_api
 from src.services.tool_execution_service import ApprovalDraft, NewCall, Recorded, RunRef
 
 logger = logging.getLogger(__name__)
@@ -506,11 +508,14 @@ def reads_outside_text(tool: RegisteredTool | None) -> bool:
 
 
 def time_limit(tool: RegisteredTool, default: float) -> float:
-    """An MCP call (re-check its definition, then call) gets its own limit (ADR 0012 §6); a computer
+    """An MCP call (re-check its definition, then call) gets its own limit (ADR 0012 §6), and so does a call to
+    the organization's own API (ADR 0060); a computer
     tool may first start the computer, then run a command for up to 5 minutes (ADR 0020); a web search
     is a model call of its own (ADR 0038)."""
     if is_mcp_plugin(tool.plugin_id):
         return MCP_CALL_TIMEOUT_SECONDS
+    if is_own_api(tool.plugin_id):
+        return OWN_API_CALL_TIMEOUT_SECONDS
     if tool.plugin_id == COMPUTER_PLUGIN_ID:
         return COMPUTER_CALL_TIMEOUT_SECONDS
     if tool.plugin_id == WEB_PLUGIN_ID:

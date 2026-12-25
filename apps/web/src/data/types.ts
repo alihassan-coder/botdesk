@@ -538,7 +538,7 @@ export interface Promotion {
 export type PromotionAnswer = "yes" | "not-yet" | "never";
 
 /** Why a kind of action always asks: a fixed limit, or a person's "never". */
-export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
+export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "own-api" | "outside" | "not-earned" | "never";
 
 /** Where a bot stands with one kind of action: a tool on one account, or commands that start the same way. */
 export interface ActionKind {
@@ -745,6 +745,52 @@ export interface McpServerInput {
   signIn?: boolean;
   oauthClientId?: string;
   oauthClientSecret?: string;
+}
+
+/** How an app's key travels: a Bearer token, a header or a parameter with a name, or a user name and password. */
+export type OwnApiKeyKind = "none" | "bearer" | "header" | "query" | "basic";
+
+/** An app an owner or admin connected by the address of its API (ADR 0060). It is the plugin `pluginId`. Never carries its key. */
+export interface OwnApi {
+  id: ID;
+  pluginId: ID;
+  name: string;
+  /** Bots only reach addresses under this one. */
+  address: string;
+  /** What an admin wrote about it for the bots. */
+  about: string;
+  keyKind: OwnApiKeyKind;
+  /** The header's or the parameter's name; a user name is never shown again. */
+  keyName: string | null;
+  docsUrl: string | null;
+  /** A `description` bots look things up in, a `page` they read themselves, or none. */
+  docsKind: "none" | "description" | "page";
+  docsProblem: string | null;
+  /** How many things its description says it can do. */
+  operationCount: number;
+  operationsLeftOut: number;
+}
+
+export interface OwnApiList {
+  status: "loading" | "ready" | "error";
+  items: OwnApi[];
+}
+
+/** Connecting or changing one. `key` left out while changing: the saved one stays. */
+export interface OwnApiInput {
+  name: string;
+  address: string;
+  about: string;
+  keyKind: OwnApiKeyKind;
+  keyName?: string;
+  key?: string;
+  docsUrl?: string;
+}
+
+/** What it said when it was asked once, before saving. */
+export interface OwnApiTest {
+  outcome: "answered" | "key_refused" | "error" | "no_answer";
+  message: string;
 }
 
 export interface ServerConnectorList {

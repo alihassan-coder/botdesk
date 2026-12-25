@@ -29,6 +29,9 @@ import {
   type ApiMcpServerAdded,
   type ApiMcpServerInput,
   type ApiMcpToolChoice,
+  type ApiOwnApi,
+  type ApiOwnApiInput,
+  type ApiOwnApiTest,
   type ApiFile,
   type ApiMemory,
   type ApiMemoryKey,
@@ -340,6 +343,19 @@ export const mcpApi = {
     apiFetch<{ authorizeUrl: string }>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}/sign-in`, { method: "POST" }),
   remove: (orgId: string, serverId: string) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}`, { method: "DELETE" }),
+};
+
+/** Apps connected by the address of their API (ADR 0060). Every member lists; owners and admins change. The key goes in once and never comes back out. */
+export const ownApiApi = {
+  list: (orgId: string) => apiFetch<ApiOwnApi[]>(`/api/v1/orgs/${orgId}/own-apis`),
+  add: (orgId: string, input: ApiOwnApiInput) => apiFetch<ApiOwnApi>(`/api/v1/orgs/${orgId}/own-apis`, { method: "POST", body: input }),
+  change: (orgId: string, apiId: string, input: ApiOwnApiInput) =>
+    apiFetch<ApiOwnApi>(`/api/v1/orgs/${orgId}/own-apis/${apiId}`, { method: "PUT", body: input }),
+  /** Asks it once and saves nothing. `apiId`: the one being edited, whose saved key is used when none is given. */
+  test: (orgId: string, input: ApiOwnApiInput & { apiId?: string; path?: string }) =>
+    apiFetch<ApiOwnApiTest>(`/api/v1/orgs/${orgId}/own-apis/test`, { method: "POST", body: input }),
+  refresh: (orgId: string, apiId: string) => apiFetch<ApiOwnApi>(`/api/v1/orgs/${orgId}/own-apis/${apiId}/refresh`, { method: "POST" }),
+  remove: (orgId: string, apiId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/own-apis/${apiId}`, { method: "DELETE" }),
 };
 
 export const usageApi = {

@@ -60,6 +60,17 @@ describe("several steps in one line", () => {
     expect([stepsSummary([none[0], refused[0]]), failedSteps([none[0], refused[0]])]).toEqual(["Tried 1 thing that didn't work", "1 wasn't allowed"]);
   });
 
+  it("names an app connected by its API, and shows what was changed there on its own", () => {
+    const apps = { "api-1a2b3c4d": "Acme shop" };
+    const [look, read, change] = ["look_up", "read", "change"].map((name) => step(`api-1a2b3c4d.${name}`));
+    expect([look, read, change].map((each) => stepWords(each, apps))).toEqual(["Looked up how Acme shop works", "Read from Acme shop", "Changed something in Acme shop"]);
+    expect(stepWords(step("api-1a2b3c4d.change", {}, "failed"), apps)).toBe("Couldn't change something in Acme shop");
+    expect(stepsSummary([look, read, read], apps)).toBe("Looked up how Acme shop works and 2 more steps");
+    expect(stepsSummary([read, read, read], apps)).toBe("Read from Acme shop 3 times");
+    expect(stepWords(read)).toBe("Read from an app"); // removed since
+    expect([look, read, change].map(standsOut)).toEqual([false, false, true]);
+  });
+
   it("names what changed something before what only looked", () => {
     expect(stepsSummary([step("browser.open"), step("browser.click"), step("browser.read")])).toBe("Clicked on the page and 2 more steps");
   });

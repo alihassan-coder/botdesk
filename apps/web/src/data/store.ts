@@ -41,10 +41,10 @@ import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubsc
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
@@ -57,7 +57,7 @@ import * as mock from "./mock/fixtures";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org, OwnApi, OwnApiInput, OwnApiList, OwnApiTest,
   DefaultModel, Desktop, DesktopList, FollowUp, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings,
   FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
@@ -171,6 +171,8 @@ interface State {
   accounts: AccountConnectionList;
   /** The organization's MCP servers (API only; the demo has none). */
   mcpServers: McpServerList;
+  /** The apps the organization connected by the address of their API. */
+  ownApis: OwnApiList;
   /** Each bot's Tools tab (which plugins it uses, through which account), by bot id. */
   botTools: Record<string, BotTools>;
   /** The follow-ups you've seen or have waiting (ADR 0054). A chat's own load as it opens, all waiting ones for the lists. */
@@ -269,6 +271,7 @@ function seed(): State {
     serverConnectors: { status: "ready", items: [] },
     accounts: { status: "ready", items: mock.accountConnections },
     mcpServers: { status: "ready", items: [] },
+    ownApis: { status: "ready", items: mock.ownApis },
     botTools: {},
     followUpsLoaded: new Set(),
     followUps: [], // MOCK: their times count from now, so they're filled in when a screen asks (`loadFollowUps`)
@@ -341,6 +344,7 @@ function apiSeed(): State {
     serverConnectors: { status: "loading", items: [] },
     accounts: { status: "loading", items: [] },
     mcpServers: { status: "loading", items: [] },
+    ownApis: { status: "loading", items: [] },
     botTools: {},
     memories: [],
     memoryStatus: null,
@@ -581,6 +585,7 @@ function enterOrg(org: Membership) {
     serverConnectors: { status: "loading", items: [] },
     accounts: { status: "loading", items: [] },
     mcpServers: { status: "loading", items: [] },
+    ownApis: { status: "loading", items: [] },
     botTools: {},
     memories: [],
     memoryLists: {},
@@ -4770,10 +4775,72 @@ export const actions = {
     return { ok: true };
   },
 
+  /** The apps connected by their API, for Connect apps and for a chat that names one. */
+  async loadOwnApis(): Promise<void> {
+    if (isDemoMode()) return;
+    const orgId = state.org.id;
+    const items = await ownApiApi.list(orgId).catch(() => null);
+    set((st) =>
+      st.org.id !== orgId ? st
+      : { ...st, ownApis: items ? { status: "ready", items: items.map(toOwnApi) } : { ...st.ownApis, status: "error" } },
+    );
+  },
+
+  /** Owners and admins: connect an app by its API, or change one (`apiId`). Its key is sent once and never kept here. */
+  async saveOwnApi(input: OwnApiInput, apiId?: string): Promise<{ ok: true; api: OwnApi } | { ok: false; error: string }> {
+    const orgId = state.org.id;
+    try {
+      const saved = isDemoMode() ? mockOwnApi(input, apiId) : toOwnApi(await (apiId ? ownApiApi.change(orgId, apiId, input) : ownApiApi.add(orgId, input)));
+      // Bots' Tools tabs now have one more app, or its new name: they load again when next opened.
+      set((st) => (st.org.id !== orgId ? st : { ...st, ownApis: { status: "ready", items: withOwnApi(st.ownApis.items, saved) }, botTools: isDemoMode() ? withPlugin(st.botTools, saved) : {} }));
+      return { ok: true, api: saved };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: ask the app once, before saving. Saves nothing. */
+  async testOwnApi(input: OwnApiInput, path: string, apiId?: string): Promise<{ ok: true; test: OwnApiTest } | { ok: false; error: string }> {
+    if (isDemoMode()) return { ok: true, test: { outcome: "answered", message: "It answered (200)." } };
+    try {
+      const { outcome, message } = await ownApiApi.test(state.org.id, { ...input, ...(apiId ? { apiId } : {}), ...(path ? { path } : {}) });
+      return { ok: true, test: { outcome, message } };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: read its documentation again. */
+  async refreshOwnApi(apiId: string): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: true };
+    const orgId = state.org.id;
+    try {
+      const saved = toOwnApi(await ownApiApi.refresh(orgId, apiId));
+      set((st) => (st.org.id !== orgId ? st : { ...st, ownApis: { ...st.ownApis, items: withOwnApi(st.ownApis.items, saved) }, botTools: {} }));
+      return saved.docsProblem ? { ok: false, error: `Couldn't read its documentation. ${saved.docsProblem}` } : { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  /** Owners and admins: remove it with its key; every bot loses it. */
+  async removeOwnApi(apiId: string): Promise<ActionResult> {
+    const orgId = state.org.id;
+    if (!isDemoMode()) {
+      try {
+        await ownApiApi.remove(orgId, apiId);
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    set((st) => (st.org.id !== orgId ? st : { ...st, ownApis: { ...st.ownApis, items: st.ownApis.items.filter((a) => a.id !== apiId) }, botTools: withoutPlugin(st.botTools, st.ownApis.items.find((a) => a.id === apiId)?.pluginId) }));
+    return { ok: true };
+  },
+
   /** A bot's Tools tab. MOCK in the demo: every bot starts with the demo tools on. */
   async loadBotTools(botId: string): Promise<void> {
     if (isDemoMode()) {
-      if (!state.botTools[botId]) setBotTools(botId, { status: "ready", plugins: mock.botToolPlugins });
+      if (!state.botTools[botId]) setBotTools(botId, { status: "ready", plugins: [...mock.botToolPlugins, ...state.ownApis.items.map(mock.ownApiPlugin)] });
       if (state.accounts.items.length === 0) set((st) => ({ ...st, accounts: { status: "ready", items: mock.accountConnections } }));
       return;
     }
@@ -4848,6 +4915,33 @@ export const actions = {
 
 function setBotTools(botId: string, tools: BotTools) {
   set((st) => ({ ...st, botTools: { ...st.botTools, [botId]: tools } }));
+}
+
+/** The list with this one in it, in its old place when it had one. */
+function withOwnApi(items: OwnApi[], saved: OwnApi): OwnApi[] {
+  return items.some((a) => a.id === saved.id) ? items.map((a) => (a.id === saved.id ? saved : a)) : [...items, saved];
+}
+
+const withoutPlugin = (botTools: State["botTools"], pluginId?: string): State["botTools"] =>
+  Object.fromEntries(Object.entries(botTools).map(([botId, tools]) => [botId, { ...tools, plugins: tools.plugins.filter((p) => p.pluginId !== pluginId) }]));
+
+/** MOCK: the bots' Tools with this app in them, still on where it was on. */
+const withPlugin = (botTools: State["botTools"], api: OwnApi): State["botTools"] =>
+  Object.fromEntries(
+    Object.entries(botTools).map(([botId, tools]) => {
+      const enabled = tools.plugins.some((p) => p.pluginId === api.pluginId && p.enabled);
+      return [botId, { ...tools, plugins: [...tools.plugins.filter((p) => p.pluginId !== api.pluginId), { ...mock.ownApiPlugin(api), enabled }] }];
+    }),
+  );
+
+/** MOCK: a saved app, with documentation as far as a link was given. */
+function mockOwnApi({ name, address, about, keyKind, keyName, docsUrl }: OwnApiInput, apiId?: string): OwnApi {
+  const known = state.ownApis.items.find((a) => a.id === apiId);
+  return {
+    id: known?.id ?? `api_${id()}`, pluginId: known?.pluginId ?? `api-${id()}`, name, address, about, keyKind, keyName: keyKind === "basic" ? null : (keyName ?? null),
+    docsUrl: docsUrl ?? null, docsKind: docsUrl ? "page" : "none", docsProblem: null, operationCount: 0, operationsLeftOut: 0,
+    ...(known && known.docsUrl === (docsUrl ?? null) ? { docsKind: known.docsKind, operationCount: known.operationCount } : {}),
+  };
 }
 
 /** The API's owner fields for a connection: `botId` only for a bot's own account. */
@@ -5813,6 +5907,15 @@ export const useConnections = () => useStore(useCallback((s: State) => s.connect
 export const useServerConnectors = () => useStore(useCallback((s: State) => s.serverConnectors, []));
 /** Connect apps: the organization's MCP servers, as last loaded with `actions.loadMcpServers`. */
 export const useMcpServers = () => useStore(useCallback((s: State) => s.mcpServers, []));
+
+/** The apps connected by their API, as last loaded with `actions.loadOwnApis`. */
+export const useOwnApis = () => useStore(useCallback((s: State) => s.ownApis, []));
+
+/** Their names by plugin, for what a bot did in one ("Read from Acme shop"). */
+export function useOwnApiNames(): Record<string, string> {
+  const { items } = useOwnApis();
+  return useMemo(() => Object.fromEntries(items.map((a) => [a.pluginId, a.name])), [items]);
+}
 /**
  * Where providers send people back after signing in: the redirect URI an admin gives an OAuth app
  * they create. The API's own (`{API_PUBLIC_URL}/api/v1/oauth/callback`, from GET /auth/options, which

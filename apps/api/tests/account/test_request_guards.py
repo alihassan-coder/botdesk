@@ -134,3 +134,13 @@ async def test_an_unexpected_error_is_an_answer_the_web_app_can_read(providers: 
     assert response.status_code == 500
     assert response.json() == {"detail": "Something went wrong on our side. Try again in a moment."}
     assert response.headers["access-control-allow-origin"] == web
+
+
+async def test_a_wrong_request_is_answered_without_what_it_held(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/api/v1/auth/sign-up", json={"name": "Ali", "email": "no-email", "password": "s3cret"}
+    )
+
+    assert response.status_code == 422 and "s3cret" not in response.text
+    assert {error["loc"][-1] for error in response.json()["detail"]} == {"email", "password"}
+    assert all(set(error) >= {"type", "loc", "msg"} for error in response.json()["detail"])

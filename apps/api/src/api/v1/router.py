@@ -22,6 +22,7 @@ from src.api.v1.routes import (
     memories,
     oauth,
     organizations,
+    own_apis,
     plugins,
     providers,
     push,
@@ -66,6 +67,7 @@ api_router.include_router(memories.router)
 api_router.include_router(skills.router)
 api_router.include_router(usage.router)
 api_router.include_router(mcp_servers.router)
+api_router.include_router(own_apis.router)
 api_router.include_router(templates.router)
 api_router.include_router(slash_commands.router)
 api_router.include_router(voice.router)

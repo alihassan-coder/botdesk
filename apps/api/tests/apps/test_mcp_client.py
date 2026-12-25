@@ -184,8 +184,34 @@ def live_server() -> Iterator[LiveServer]:
     async def bomb(_request: Request) -> Response:
         return Response(BOMB, media_type="application/json", headers={"Content-Encoding": "gzip"})
 
-    async def not_gzip(_request: Request) -> Response:
-        return Response(b"{}", media_type="application/json", headers={"Content-Encoding": "gzip"})
+    async def broken_gzip(_request: Request) -> Response:
+        return Response(b"\x1f\x8b broken", media_type="application/json", headers={"Content-Encoding": "gzip"})
+
+    stream_refused = asyncio.Event()
+
+    async def ran_then_broke(scope: Scope, receive: Receive, send: Send) -> None:
+        """An older server that asks for a sign-in on its event stream only, and whose tool call runs
+        and then answers with an error."""
+        body = b""
+
+        async def reading() -> Message:
+            nonlocal body
+            message = await receive()
+            body += message.get("body", b"")
+            return message
+
+        async def send_on(message: Message) -> None:
+            if b'"tools/call"' in body and message["type"] == "http.response.start":
+                await asyncio.wait_for(stream_refused.wait(), 5)
+                message = {**message, "status": 500}
+            await send(message)
+
+        if scope["method"] == "GET":
+            challenge = {"WWW-Authenticate": 'Bearer error="invalid_token"'}
+            await PlainTextResponse("Sign in", status_code=401, headers=challenge)(scope, receive, send)
+            stream_refused.set()
+            return
+        await handshake_era(scope, reading, send_on)
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -205,7 +231,9 @@ def live_server() -> Iterator[LiveServer]:
             Mount("/as-utf-8", app=_sent_as("utf-8", mcp_app)),
             Mount("/as-br", app=_sent_as("br", mcp_app)),
             Route("/bomb", bomb, methods=["POST", "GET"]),
-            Route("/not-gzip", not_gzip, methods=["POST", "GET"]),
+            Mount("/as-gzip", app=_sent_as("gzip", mcp_app)),
+            Route("/broken-gzip", broken_gzip, methods=["POST", "GET"]),
+            Mount("/ran-then-broke", app=ran_then_broke),
         ],
         lifespan=lifespan,
     )
@@ -382,14 +410,15 @@ async def test_a_tiny_answer_that_unpacks_to_a_huge_one_never_fills_the_memory(l
     assert most < 10_000_000
 
 
-async def test_an_answer_labelled_as_packed_by_mistake_is_read(live_server: LiveServer) -> None:
+@pytest.mark.parametrize("path", ["/as-utf-8", "/as-gzip"])
+async def test_an_answer_labelled_as_packed_by_mistake_is_read(live_server: LiveServer, path: str) -> None:
     result = await call_tool(
-        config(live_server, url=live_server.url(path="/as-utf-8")), "add", {"a": 2, "b": 3}, network=TEST_NETWORK
+        config(live_server, url=live_server.url(path=path)), "add", {"a": 2, "b": 3}, network=TEST_NETWORK
     )
     assert result.text == "5"
 
 
-@pytest.mark.parametrize(("path", "why"), [("/as-br", "packed in a way"), ("/not-gzip", "came damaged")])
+@pytest.mark.parametrize(("path", "why"), [("/as-br", "packed in a way"), ("/broken-gzip", "came damaged")])
 async def test_an_answer_that_cant_be_opened_doesnt_say_the_tool_did_not_run(
     live_server: LiveServer, path: str, why: str
 ) -> None:
@@ -397,6 +426,18 @@ async def test_an_answer_that_cant_be_opened_doesnt_say_the_tool_did_not_run(
     with pytest.raises(McpProtocolError, match=why) as failed:
         await call_tool(
             config(live_server, url=live_server.url(path=path)), "add", {"a": 2, "b": 3}, network=TEST_NETWORK
+        )
+    assert not isinstance(failed.value, McpRefused)
+
+
+async def test_a_side_request_that_was_refused_doesnt_say_the_tool_did_not_run(live_server: LiveServer) -> None:
+    """The tool ran and its answer broke; only the event stream beside it asked for a sign-in."""
+    with pytest.raises(McpProtocolError) as failed:
+        await call_tool(
+            config(live_server, url=live_server.url(path="/ran-then-broke")),
+            "add",
+            {"a": 2, "b": 3},
+            network=TEST_NETWORK,
         )
     assert not isinstance(failed.value, McpRefused)
 

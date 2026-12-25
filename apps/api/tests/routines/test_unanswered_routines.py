@@ -13,7 +13,7 @@ from src.jobs.queue import JobEnv
 from src.jobs.tasks import fire_routines
 from src.models import Approval, Routine, Run
 from src.models.routine import RoutineRun
-from src.services import routine_service
+from src.services import approval_service, routine_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.follow_ups.world import World
 
@@ -80,6 +80,24 @@ async def test_on_the_fourth_the_oldest_question_gives_way_and_says_why(world: W
     oldest, *later = await world.all_runs()
     assert oldest.status == "succeeded"  # told no, it ends instead of waiting for ever
     assert [run.status for run in later] == ["waiting_approval"] * 3
+
+
+async def test_a_question_that_cant_be_closed_doesnt_hold_up_the_routine(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _mornings(world, 3)
+
+    async def broken(*_: Any, **__: Any) -> bool:
+        raise RuntimeError("the lock of a chat that sorts before this one")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(approval_service, "expire", broken)
+        await _mornings(world, 1)
+    assert len(await world.all_runs()) == 4
+    assert [approval.status for approval in await _approvals(world)] == ["pending"] * 4
+
+    await _mornings(world, 1)  # the next morning closes both
+    assert [approval.status for approval in await _approvals(world)] == ["expired"] * 2 + ["pending"] * 3
 
 
 async def test_an_older_question_can_still_be_answered(world: World) -> None:

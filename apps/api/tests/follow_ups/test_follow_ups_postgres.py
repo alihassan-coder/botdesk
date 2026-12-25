@@ -31,6 +31,7 @@ async def _due(pg: Postgres) -> tuple[FollowUp, datetime]:
         due_at=now - timedelta(minutes=1),
         timezone="Asia/Karachi",
         chain_id=own,
+        most_times=follow_up_service.MAX_TIMES,
         security_level="read-only",
         set_key=str(own),
     )

@@ -39,6 +39,7 @@ class FollowUp(IdMixin, CreatedAtMixin, Base):
     reason: Mapped[str | None] = mapped_column(Text)
     chain_id: Mapped[uuid.UUID] = mapped_column(index=True)  # the first follow-up's id
     until: Mapped[datetime | None]  # when the chain ends, as first set; a later one can only end it sooner
+    most_times: Mapped[int]  # how often its chain may come back in all, fixed when the chain began
     times: Mapped[int] = mapped_column(default=0)  # how often it came back
     quiet_times: Mapped[int] = mapped_column(default=0)  # of those, with nothing new to say
     came_back_at: Mapped[datetime | None]  # the last time
@@ -47,7 +48,9 @@ class FollowUp(IdMixin, CreatedAtMixin, Base):
     has_read: Mapped[bool] = mapped_column(default=False)
     security_level: Mapped[str] = mapped_column(String(30))  # that run's effective level: its cap
     set_key: Mapped[str] = mapped_column(String(200), unique=True)  # the call that set it, so a retry finds it
-    set_by_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    set_by_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
     # The run its chain began in, for what the person asked then.
-    asked_in_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
-    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))  # the last it started
+    asked_in_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(  # the last it started
+        ForeignKey("runs.id", ondelete="SET NULL"), index=True
+    )

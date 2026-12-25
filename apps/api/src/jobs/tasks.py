@@ -135,6 +135,19 @@ async def _expire(env: JobEnv, db: AsyncSession, approval_id: uuid.UUID, *, why:
     return approval.thread_id
 
 
+async def _give_way(env: JobEnv, approval_id: uuid.UUID) -> None:
+    """Close a routine's old question now that it ran again. One that fails stays: the next time closes it."""
+    try:
+        async with env.sessionmaker() as db:
+            thread_id = await _expire(env, db, approval_id, why=routine_service.RAN_AGAIN)
+            await db.commit()
+    except Exception:
+        log.exception("Couldn't close the old question %s of a routine.", approval_id)
+        return
+    if thread_id is not None:
+        env.runs.bus.announce(thread_id)
+
+
 @JOBS.task("remind_approvals", cron="*/5 * * * *")
 async def remind_approvals(env: JobEnv, timestamp: int) -> None:
     """Approvals still waiting `APPROVAL_REMINDER_HOURS` after they were asked: one email each, to the
@@ -329,7 +342,10 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
     """Each due routine in its own short transaction: its trigger message, its run and the run's
     job together. `timestamp` is the minute this job is for, so a late job fires what was due
     then, and running it twice fires nothing twice (the routine moved on to its next slot). One
-    routine that fails is logged and left for the next minute: the others still fire."""
+    routine that fails is logged and left for the next minute: the others still fire.
+
+    The old questions that give way close after that, each on its own: they can be in another chat (the routine
+    had another bot then), and one that can't be closed must not hold up the routine."""
     now = datetime.fromtimestamp(timestamp, UTC)
     async with env.sessionmaker() as db:
         due = await routine_service.due(db, now)
@@ -339,14 +355,14 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
                 fired = await routine_service.fire_on_schedule(db, routine_id, now=now, settings=env.settings)
                 if fired.run is not None:
                     await env.runs.start(db, [fired.run])
-                for approval_id in fired.gives_way:  # so that its unanswered questions don't pile up
-                    await _expire(env, db, approval_id, why=routine_service.RAN_AGAIN)
                 await db.commit()
         except Exception:
             log.exception("Routine %s failed to fire; the other due routines carry on.", routine_id)
             continue
         if fired.thread_id is not None:
             env.runs.bus.announce(fired.thread_id)
+        for approval_id in fired.gives_way:  # so that its unanswered questions don't pile up
+            await _give_way(env, approval_id)
 
 
 @JOBS.task("fire_follow_ups", cron="* * * * *")

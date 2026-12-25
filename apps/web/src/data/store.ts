@@ -3655,7 +3655,7 @@ async function loadFollowUps(orgId: string, threadId?: string) {
   set((st) => (st.org.id !== orgId ? st : {
     ...st,
     followUps: [...st.followUps.filter((f) => !isListedAgain(f)), ...(listed ?? []).map(toFollowUp)],
-    followUpsLoaded: threadId ? new Set([...st.followUpsLoaded, threadId]) : st.followUpsLoaded,
+    followUpsLoaded: threadId && listed ? new Set([...st.followUpsLoaded, threadId]) : st.followUpsLoaded,
   }));
 }
 

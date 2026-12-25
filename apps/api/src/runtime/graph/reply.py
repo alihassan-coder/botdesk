@@ -79,6 +79,8 @@ async def remember(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     deps = runtime.context
     if state.get("hop", 0) > 0 or not state.get("memory_on", True) or state.get("remembered"):
         return {}
+    if state["history"][-1].get("authorType") == "system":  # its own note (a follow-up): nobody said that
+        return {}
     only_their_words = state.get("tainted", False)
     if only_their_words and not state["history"][-1].get("fromPerson"):
         return {}

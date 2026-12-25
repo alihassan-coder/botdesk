@@ -50,8 +50,10 @@ def after_recall(state: RunState) -> Literal["desktop_turn", "call_model"]:
     return "desktop_turn" if is_local_agent_model(state.get("model_id", "")) else "call_model"
 
 
-def after_desktop_turn(state: RunState) -> Literal["check_answer", "call_model"]:
+def after_desktop_turn(state: RunState) -> Literal["check_answer", "call_model", "end_quietly"]:
     """The local agent answered (the run's model is still the agent), or the backup model takes the step."""
+    if state.get("quiet"):
+        return "end_quietly"
     return "check_answer" if is_local_agent_model(state.get("model_id", "")) else "call_model"
 
 
@@ -71,9 +73,19 @@ def after_remember(state: RunState) -> Literal["stopped_at_limit", "__end__"]:
     return "stopped_at_limit" if state.get("limit_stop") else "__end__"
 
 
-def after_reads(
-    state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+def after_quiet(state: RunState) -> Literal["check_answer", "call_model", "__end__"]:
+    """Over without a message, unless there's something to tell after all (`quiet_end`)."""
+    if state.get("quiet"):
+        return "__end__"
+    return "check_answer" if is_local_agent_model(state.get("model_id", "")) else "call_model"
+
+
+AfterCall = Literal[
+    "find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "end_quietly", "call_model"
+]
+
+
+def after_reads(state: RunState) -> AfterCall:
     return after_call(state) if state.get("read_together") else "prepare_call"
 
 
@@ -108,9 +120,9 @@ def to_helpers(state: RunState) -> list[Send] | Literal["finish_call"]:
     return [Send("helper", job) for job in state.get("helper_jobs") or []] or "finish_call"
 
 
-def after_call(
-    state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+def after_call(state: RunState) -> AfterCall:
     if next_call := _next_call(state):
         return next_call
-    return "save_progress" if state.get("handoff_task_ids") else "call_model"
+    if state.get("handoff_task_ids"):
+        return "save_progress"
+    return "end_quietly" if state.get("quiet") else "call_model"

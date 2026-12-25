@@ -78,7 +78,7 @@ async def set_tools(
 ) -> BotToolsOut:
     """Switch plugins on or off and choose their connections. Only the plugins sent change.
     Any member may switch a plugin; choosing a connection takes someone who may use it."""
-    return await bot_controller.set_tools(db, access, bot_id, body, runs.registry, runs.mcp, catalog)
+    return await bot_controller.set_tools(db, access, runs, bot_id, body, catalog)
 
 
 @router.put("/{bot_id}/tools/{plugin_id}/triggers/{trigger}")

@@ -16,6 +16,8 @@
   there to hear it): its approved calls are made, and it goes on (`local_tool_service.settle`).
 - `fire_routines` (every minute): each routine that is due starts a run in its creator's DM
   (`routine_service`).
+- `fire_follow_ups` (every minute): each follow-up that is due brings its bot back to its chat (ADR 0054,
+  `follow_up_service`).
 - `poll_triggers` (every minute): each bot trigger that is on ("React to new email") is polled;
   new events post a message in the subscriber's DM and start a tainted run (`trigger_service`).
 - `prune_routine_runs` (daily): routine runs older than 90 days, or beyond each routine's
@@ -62,6 +64,7 @@ from src.services import (
     away_email,
     away_service,
     email_service,
+    follow_up_service,
     history_service,
     local_tool_service,
     local_turn_core,
@@ -331,6 +334,27 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
                 await db.commit()
         except Exception:
             log.exception("Routine %s failed to fire; the other due routines carry on.", routine_id)
+            continue
+        if fired.thread_id is not None:
+            env.runs.bus.announce(fired.thread_id)
+
+
+@JOBS.task("fire_follow_ups", cron="* * * * *")
+async def fire_follow_ups(env: JobEnv, timestamp: int) -> None:
+    """Each due follow-up in its own short transaction, like the routines: two workers, or a late job run twice,
+    start it once (it stops waiting in the transaction that starts its run)."""
+    now = datetime.fromtimestamp(timestamp, UTC)
+    async with env.sessionmaker() as db:
+        due = await follow_up_service.due(db, now)
+    for follow_up_id in due:
+        try:
+            async with env.sessionmaker() as db:
+                fired = await follow_up_service.fire_when_due(db, follow_up_id, now=now, settings=env.settings)
+                if fired.run is not None:
+                    await env.runs.start(db, [fired.run])
+                await db.commit()
+        except Exception:
+            log.exception("Follow-up %s failed to start; the other due ones carry on.", follow_up_id)
             continue
         if fired.thread_id is not None:
             env.runs.bus.announce(fired.thread_id)

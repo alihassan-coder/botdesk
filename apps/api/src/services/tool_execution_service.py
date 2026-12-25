@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
 from src.models import Approval, Run, ToolExecution
+from src.plugins.follow_ups import SET_FOLLOW_UP
 from src.plugins.team import is_team_tool
 from src.plugins.web import WEB_HELPERS
 from src.runtime.helper_card import helpers_part
@@ -253,7 +254,8 @@ async def reply_cards(
 
     Leaves out `exclude_execution_ids` (cards already shown in an earlier message of the run, when
     it paused for handed-off tasks) and core tools like `team.handoff`, whose handoff card is what
-    people see (ADR 0014). Helpers (ADR 0047) are one card, without a line for each thing they looked up."""
+    people see (ADR 0014). A follow-up it set is its card (ADR 0054). Helpers (ADR 0047) are one card, without a
+    line for each thing they looked up."""
     rows = await db.execute(
         select(ToolExecution, Approval.id, Approval.status)
         .outerjoin(Approval, Approval.tool_execution_id == ToolExecution.id)
@@ -271,6 +273,9 @@ async def reply_cards(
             continue
         if approval_id:
             cards.append({"type": "approval", "approvalId": str(approval_id)})
+        if execution.tool_name == SET_FOLLOW_UP and execution.status == "succeeded" and execution.result:
+            cards.append(follow_up_part(execution.result["id"]))
+            continue
         if execution.status in _SHOWN_STATUSES and not _denied_by_a_person(execution, approval_status):
             cards.append(tool_call_part(execution))
     return cards
@@ -377,6 +382,11 @@ def _page_of(url: str) -> str:
         return f"{parts.scheme}://{parts.hostname}{parts.path}" if parts.hostname else url.split("?")[0]
     except ValueError:
         return url.split("?")[0]
+
+
+def follow_up_part(follow_up_id: object) -> dict[str, Any]:
+    """A follow-up's card (ADR 0054): how it stands comes with the chat's follow-ups, by this id."""
+    return {"type": "follow-up", "followUpId": str(follow_up_id)}
 
 
 def tool_call_part(execution: ToolExecution) -> dict[str, Any]:

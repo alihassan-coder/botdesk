@@ -72,6 +72,7 @@ from src.runtime.tool_access import ToolAccessProvider
 from src.runtime.tool_pipeline import NeedsAttention
 from src.services import (
     approval_service,
+    follow_up_service,
     history_service,
     local_turn_core,
     local_turn_service,
@@ -89,6 +90,7 @@ from src.services.computer_tools import ComputerTools
 from src.services.credential_vault import CredentialVault
 from src.services.desktop_service import BotInChat
 from src.services.file_tools import FileTools
+from src.services.follow_up_tools import FollowUpTools
 from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
@@ -183,6 +185,8 @@ class RunManager:
         # Notifications on people's phones (ADR 0048). main.py points its `transport` at the app's outbound
         # network (tests); without it, through the guard against private addresses.
         self.push = PushSender(settings)
+        # Bots that come back by themselves (ADR 0054).
+        self.follow_ups = FollowUpTools(sessionmaker, lambda: self.registry, self.bus)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
@@ -197,6 +201,7 @@ class RunManager:
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
             web_access=self.web,
+            follow_up_access=self.follow_ups,
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.
@@ -290,8 +295,11 @@ class RunManager:
         self, *, org_id: uuid.UUID, user_id: uuid.UUID, thread_id: uuid.UUID | None = None
     ) -> None:
         """Someone isn't in this chat any more (None: in the organization), and that's saved: what works there on
-        their computer, on their plan, stops, and what waits for an approval only they could have given. The rest
-        goes on: it's the chat's, and the people in it can stop it."""
+        their computer, on their plan, stops, and what waits for an approval only they could have given. No bot
+        comes back for them (ADR 0054). The rest goes on: it's the chat's, and the people in it can stop it."""
+        await self.cancel_follow_ups(
+            org_id=org_id, requester_id=user_id, thread_id=thread_id, reason=follow_up_service.PERSON_LEFT
+        )
         async with self.sessionmaker() as db:
             going = await local_turn_core.open_turns_of(db, org_id=org_id, user_id=user_id, thread_id=thread_id)
             going += await approval_service.runs_nobody_can_decide(
@@ -299,6 +307,25 @@ class RunManager:
             )
         for run_id in dict.fromkeys(going):
             await self.stop_as_left(run_id)
+
+    async def cancel_follow_ups(
+        self,
+        *,
+        org_id: uuid.UUID,
+        reason: str,
+        bot_id: uuid.UUID | None = None,
+        requester_id: uuid.UUID | None = None,
+        thread_id: uuid.UUID | None = None,
+    ) -> None:
+        """Nothing brings this bot back (there), or any bot for this person, and the cards say why. Once the change
+        that ends them is saved."""
+        async with self.sessionmaker() as db:
+            chats = await follow_up_service.cancel_all(
+                db, org_id=org_id, reason=reason, bot_id=bot_id, requester_id=requester_id, thread_id=thread_id
+            )
+            await db.commit()
+        for chat in chats:
+            self.bus.announce(chat)
 
     async def stop_as_left(self, run_id: uuid.UUID) -> None:
         """Whoever asked for this run isn't in its chat any more: it stops, and the chat says why."""
@@ -343,6 +370,7 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
+                await follow_up_service.show_unanswered(db, run.id)
                 await self._settle_parked_parent(db, run.id)
                 if waited_for_desktop:
                     await self._start_queued_behind(db, run)
@@ -786,6 +814,7 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, ticket.id)  # a turn still open is cancelled
+                await follow_up_service.show_unanswered(db, ticket.id)
                 await self._settle_parked_parent(db, ticket.id)
             await db.commit()
         reporter.announce()

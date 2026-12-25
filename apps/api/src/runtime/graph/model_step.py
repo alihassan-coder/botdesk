@@ -16,6 +16,7 @@ from langchain_core.messages import (
 from langgraph.runtime import Runtime
 
 from src.core.database import utcnow
+from src.plugins.follow_ups import SET_FOLLOW_UP
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.call_ids import with_own_ids
@@ -116,6 +117,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         asked_by_bot=state.get("hop", 0) > 0,
         can_hand_off=tools_of_run.get(HANDOFF_TOOL) is not None,
         has_computer=tools_of_run.get(COMPUTER_RUN_TOOL) is not None,
+        can_follow_up=tools_of_run.get(SET_FOLLOW_UP) is not None,
         teammates=_teammates(state),
         more_teammates=state.get("more_teammates", 0),
         task=_task_brief(state),

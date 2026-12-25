@@ -129,6 +129,9 @@ _PHRASES: dict[str, Phrase] = {
     "platform.pause_routine": ("Paused a routine", "Paused {n} routines"),
     "platform.resume_routine": ("Resumed a routine", "Resumed {n} routines"),
     "platform.delete_routine": ("Deleted a routine", "Deleted {n} routines"),
+    "follow-ups.set": ("Set a follow-up", "Set {n} follow-ups"),
+    "follow-ups.cancel": ("Cancelled a follow-up", "Cancelled {n} follow-ups"),
+    "follow-ups.list": ("Looked at its follow-ups", "Looked at its follow-ups {n} times"),
     # The demo plugin sends nothing: never let it read as a real email.
     "demo.send_email": ("Sent a pretend email", "Sent {n} pretend emails"),
     "demo.draft_email": ("Drafted a pretend email", "Drafted {n} pretend emails"),

@@ -43,5 +43,7 @@ class Bot(IdMixin, CreatedAtMixin, Base):
     # "Have another AI check its work" (ADR 0041 §2). Off: no checker and no second opinions; what
     # BotDesk looks up by itself still shows on its receipts.
     checks_enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # At its limit with its plan unfinished it goes on by itself, a few rounds at most (ADR 0054 §2).
+    carries_on: Mapped[bool] = mapped_column(default=True, server_default=true())
     computer: Mapped[str] = mapped_column(String(20), default="browser", server_default=text("'browser'"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

@@ -65,7 +65,7 @@ class TurnLine:
     """One message as the run read it: its id, who wrote it ("Sara (@sara)", empty when unknown) and its text."""
 
     message_id: str
-    author_type: str  # user | bot
+    author_type: str  # user | bot | system (BotDesk's own note: a follow-up)
     author: str
     text: str
 
@@ -141,6 +141,11 @@ def _summary(summary: str, room: int) -> str:
     return "\n".join([SUMMARY_INTRO, SUMMARY_OPEN, text, SUMMARY_CLOSE]) if text else ""
 
 
+def said(line: TurnLine) -> str:
+    """One line of the chat with who said it; BotDesk's own notes say so themselves."""
+    return line.text if line.author_type == "system" else f"{speaker(line)} {line.text}"
+
+
 def speaker(line: TurnLine) -> str:
     """`[Sara]` for a person, `[@reader]` for a bot, `[Someone]` when the chat doesn't say (a routine's
     request, a removed account)."""
@@ -161,7 +166,7 @@ def local_turn_prompt(
         lines = lines[ids.index(after_message_id) + 1 :]
     closing = CLOSING.format(handle=handle, answer=ANSWER_ALL if answers_several else ANSWER_LAST)
     room = PROMPT_CHARS - len(closing) - len(SEPARATOR)
-    messages = [f"{speaker(line)} {line.text}" for line in lines[-HISTORY_MESSAGES:]]
+    messages = [said(line) for line in lines[-HISTORY_MESSAGES:]]
     while len(messages) > 1 and _length(messages) > room:
         messages.pop(0)
     if messages and len(messages[0]) > room:  # one message alone is too long: keep its label and its end

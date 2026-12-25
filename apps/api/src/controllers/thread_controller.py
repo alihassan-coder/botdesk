@@ -26,6 +26,7 @@ from src.schemas.thread import (
 )
 from src.services import (
     file_service,
+    follow_up_service,
     local_turn_service,
     run_event_service,
     run_retry_service,
@@ -122,6 +123,9 @@ async def remove_participant(
     if emptied:
         going = await run_service.unfinished_in_threads(db, [thread.id])
     elif kind == "bot":
+        await runs.cancel_follow_ups(
+            org_id=access.org.id, bot_id=participant_id, thread_id=thread.id, reason=follow_up_service.BOT_LEFT
+        )
         going = await run_service.unfinished_in_thread(db, thread.id, bot_id=participant_id)
     else:
         await runs.requester_left(org_id=access.org.id, user_id=participant_id, thread_id=thread.id)

@@ -420,7 +420,7 @@ class _Asked:
 
 async def _toolset(deps: ToolDeps, db: AsyncSession, run: Run) -> toolset.Toolset:
     """The run's tools now, less those a local turn can't use here."""
-    tools = await toolset.load(db, deps.registry, run.id, deps.mcp)
+    tools = await toolset.load(db, deps.registry, run.id, deps.mcp, settings=deps.settings)
     tools = tools.only(lambda tool: tool.name != WEB_HELPERS)  # these agents have helpers of their own (ADR 0047)
     if deps.settings.worker_mode == "separate":
         # A bot's browser lives in the process that opened it, and one bot's calls may reach several.

@@ -33,6 +33,11 @@ async def find(db: AsyncSession, org_id: uuid.UUID) -> ComputerProvider | None:
     )
 
 
+async def is_there_one(db: AsyncSession, org_id: uuid.UUID, settings: Settings) -> bool:
+    """Whether bots of this organization have a browser: this server's own, or the cloud provider's it chose."""
+    return settings.local_browser or await find(db, org_id) is not None
+
+
 def view_of(row: ComputerProvider | None, settings: Settings) -> BrowserProviderOut:
     if row is None:
         return BrowserProviderOut(

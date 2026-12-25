@@ -121,7 +121,9 @@ READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
 # working folder: what's in them is outside text, also for a later turn that opens one.
 FROM_OUTSIDE = ("from-botdesk", "from-the-web")
 # A question's id stands for one question: its answer isn't an answer to anything else.
-ANOTHER_QUESTION = "This isn't what was asked before under the same number, so the answer doesn't count for it. Ask anew."
+ANOTHER_QUESTION = (
+    "This isn't what was asked before under the same number, so the answer doesn't count for it. Ask anew."
+)
 
 
 # What people see of a turn

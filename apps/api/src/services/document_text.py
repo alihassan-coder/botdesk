@@ -1,4 +1,5 @@
-"""The text of a file a bot reads (`files.read`): text files as they are, PDFs through pypdf (BSD).
+"""The text of a file a bot reads (`files.read`): text files as they are, PDFs through pypdf (BSD), and Word,
+Excel and PowerPoint files through a reader of our own, bounded in the same way (`src/office/reading.py`).
 
 PDFs come from people and the web, and a tiny one can unpack to gigabytes or draw the same text thousands of
 times. So reading one is bounded: at most `MAX_PDF_PAGES` pages and `MAX_PDF_TEXT` characters, each page within
@@ -14,6 +15,9 @@ from dataclasses import dataclass
 
 from pypdf import PageObject, PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PyPdfError
+
+from src.office.reading import is_office, office_text
+from src.office.unpack import READ_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -49,20 +53,37 @@ def is_text(content_type: str) -> bool:
 
 
 def is_readable(content_type: str) -> bool:
-    """Whether `text_of` can give this file's words: text files and PDFs."""
-    return is_text(content_type) or content_type.split(";")[0] == PDF
+    """Whether `text_of` can give this file's words: text files, PDFs and Office files."""
+    return is_text(content_type) or content_type.split(";")[0] == PDF or is_office(content_type)
 
 
 async def text_of(data: bytes, content_type: str) -> DocumentText | None:
     """The file's text, or None when it isn't a kind BotDesk reads (images, video, archives)."""
     if is_text(content_type):
         return DocumentText(data.decode("utf-8", errors="replace"))
+    if is_office(content_type):
+        return await _office_text(data, content_type)
     if content_type.split(";")[0] != PDF:
         return None
     try:
         return await asyncio.wait_for(asyncio.to_thread(_pdf_text, data), PDF_SECONDS)
     except TimeoutError:
         return DocumentText("", note="This PDF took too long to read. Ask a person to share its text another way.")
+
+
+async def _office_text(data: bytes, content_type: str) -> DocumentText:
+    try:
+        found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
+    except TimeoutError:  # its reader looks at the clock itself, so only a server that's overloaded gets here
+        return DocumentText("", note="This file took too long to read. Try again later.")
+    return DocumentText(found.text, note=" ".join(found.notes) or None)
+
+
+async def contents_of(data: bytes, content_type: str) -> str | None:
+    """What an Office file holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made. None:
+    it doesn't open."""
+    found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
+    return found.contents if found.holds else None
 
 
 def _pdf_text(data: bytes) -> DocumentText:

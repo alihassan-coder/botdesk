@@ -12,10 +12,12 @@ from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import PurePosixPath
 
 from botdesk_plugin_sdk import NotDone, Retry, ToolContext, ToolResult, UndoResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src import office
 from src.core.config import Settings
 from src.core.errors import AppError
 from src.models import Bot, File
@@ -73,10 +75,12 @@ class FileTools:
             if is_picture(file.content_type):
                 note = "A picture: a model that sees pictures is shown it next."
                 return {**entry, PICTURE: str(file.id), "note": note}
-            if not document_text.is_readable(file.content_type):
-                return {**entry, "note": "This isn't a text file or a PDF, so its content can't be shown as text."}
+            kind = file_service.content_type_of(file.path, file.content_type)
+            if not document_text.is_readable(kind):
+                note = "This isn't a text file, a PDF or an Office file, so its content can't be shown as text."
+                return {**entry, "note": note}
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
-        document = await document_text.text_of(data, file.content_type)
+        document = await document_text.text_of(data, kind)
         text = document.text if document else ""
         part, next_start = part_of(text, start)
         note = document.note if document else None
@@ -125,18 +129,42 @@ class FileTools:
             path, kind, was = file.path, file.content_type, file.sha256
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
         changed, line = await asyncio.to_thread(_changed, data, before, after, path)
-        saved = await self._write(ctx, path, changed, shared=shared, kind=kind, instead_of=was)
+        saved = await self._write(ctx, path, changed.encode("utf-8"), shared=shared, kind=kind, instead_of=was)
         return {"changed": path, "line": line, **_entry(saved.file), **saved.note()}
 
     async def save(self, ctx: ToolContext, *, path: str, text: str, shared: bool) -> ToolResult:
         kind = file_service.content_type_of(path)  # what a bot writes is text, whatever its name says
-        saved = await self._write(ctx, path, text, shared=shared, kind=kind if is_text(kind) else "text/plain")
+        if kind in office.KINDS.values():
+            raise ToolFailed(
+                f"files.save writes plain text, and no program could open that as {PurePosixPath(path).name}. Make the "
+                "real file with workshop.write, or save the text with a name ending in .md, .txt or .csv.",
+                retry=Retry.other_arguments("path"),
+            )
+        kind = kind if is_text(kind) else "text/plain"
+        saved = await self._write(ctx, path, text.encode("utf-8"), shared=shared, kind=kind)
         return {"saved": saved.file.storage_key, **_entry(saved.file), **saved.note()}
 
+    async def save_made(
+        self, ctx: ToolContext, *, path: str, data: bytes, kind: str, shared: bool, part: str = ""
+    ) -> ToolResult:
+        """A file BotDesk made for the bot (ADR 0053). `part`: which one, when a call makes several."""
+        saved = await self._write(ctx, path, data, shared=shared, kind=kind, part=part)
+        noted: ToolResult = {"shared": True} if shared else {}
+        about: ToolResult = {"saved": saved.file.storage_key, **_entry(saved.file), "sha256": saved.file.sha256}
+        return {**about, **noted, **saved.note()}
+
     async def _write(
-        self, ctx: ToolContext, path: str, text: str, *, shared: bool, kind: str, instead_of: str | None = None
+        self,
+        ctx: ToolContext,
+        path: str,
+        data: bytes,
+        *,
+        shared: bool,
+        kind: str,
+        instead_of: str | None = None,
+        part: str = "",
     ) -> Saved:
-        async with self._replacing(ctx) as (db, aside):
+        async with self._replacing(ctx, part) as (db, aside):
             bot = await self._bot(db, ctx)
             storage = await self._storage(db, ctx.org_id)
             saved = await _call(
@@ -146,7 +174,7 @@ class FileTools:
                     org_id=ctx.org_id,
                     bot=None if shared else bot,
                     path=path,
-                    data=text.encode("utf-8"),
+                    data=data,
                     content_type=kind,
                     settings=self._settings,
                     run_id=ctx.run_id,
@@ -169,8 +197,10 @@ class FileTools:
             await file_history.commit(db)
         return {"deleted": file.path, **({"before": before, **noted} if before is not None else {})}
 
-    async def undo(self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult) -> UndoResult:
-        async with self._replacing(ctx) as (db, aside):
+    async def undo(
+        self, ctx: ToolContext, *, path: str, shared: bool, result: ToolResult, part: str = ""
+    ) -> UndoResult:
+        async with self._replacing(ctx, part) as (db, aside):
             bot = await self._bot(db, ctx)
             storage = await self._storage(db, ctx.org_id)
             work = file_undo.undo(
@@ -193,10 +223,10 @@ class FileTools:
         return UndoResult(undone, detail)
 
     @asynccontextmanager
-    async def _replacing(self, ctx: ToolContext) -> AsyncIterator[tuple[AsyncSession, Aside]]:
+    async def _replacing(self, ctx: ToolContext, part: str = "") -> AsyncIterator[tuple[AsyncSession, Aside]]:
         """A session, and what the call puts aside in it. However it ends, a time-out or a stop included, no
         copy is left behind that nobody knows of, and the last copy of a file is never thrown away."""
-        aside = Aside(ctx.idempotency_key)
+        aside = Aside(f"{ctx.idempotency_key}:{part}" if part else ctx.idempotency_key)
         try:
             async with self._sessionmaker() as db:
                 yield db, aside

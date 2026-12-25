@@ -11,7 +11,7 @@ from typing import Any
 
 from botdesk_plugin_sdk import PluginManifest, ToolSpec, validate_manifest
 
-from src.plugins import browser, computer, files, platform, team, web
+from src.plugins import browser, computer, files, platform, team, web, workshop
 from src.plugins.browser import BrowserAccess
 from src.plugins.computer import ComputerAccess
 from src.plugins.core import CORE_PLUGIN_IDS
@@ -19,6 +19,7 @@ from src.plugins.files import FileAccess
 from src.plugins.loader import installed_plugins, load_plugins
 from src.plugins.platform import PlatformAccess
 from src.plugins.web import WebAccess
+from src.plugins.workshop import WorkshopAccess
 
 MODEL_NAME_SEPARATOR = "__"
 
@@ -106,6 +107,7 @@ def build_registry(
     computer_access: ComputerAccess | None = None,
     platform_access: PlatformAccess | None = None,
     web_access: WebAccess | None = None,
+    workshop_access: WorkshopAccess | None = None,
 ) -> ToolRegistry:
     """The registry for the allowlisted plugins, found through their entry points.
 
@@ -128,6 +130,7 @@ def build_registry(
     registry.register(computer.manifest(computer_access))
     registry.register(platform.manifest(platform_access))
     registry.register(web.manifest(web_access))
+    registry.register(workshop.manifest(workshop_access))
     for manifest in load_plugins(plugin_ids):
         registry.register(manifest)
     return registry

@@ -16,6 +16,7 @@ from src.models.run import really_succeeded
 from src.plugins.registry import RegisteredTool
 from src.plugins.team import is_team_tool
 from src.plugins.web import WEB_HELPERS
+from src.plugins.workshop import WORKSHOP_WRITE
 from src.runtime.checking.sources import ToolRecord
 from src.runtime.policy import STAYS_INSIDE
 from src.services import undo_marks
@@ -31,6 +32,8 @@ LABEL_CHARS = 160
 SEVERAL_SOURCES = 2
 # Tools that find sources rather than read one: a search and one page is one source.
 _LOOKS_FOR = ("search", "list", "find")
+# A file somebody may send on, so it's worth a second look.
+_WRITES_FILES = frozenset({"files.save", "files.edit", WORKSHOP_WRITE})
 
 ToolOf = Callable[[str], RegisteredTool | None]
 
@@ -172,7 +175,7 @@ def worth_checking(actions: Sequence[Action], *, unattended: bool) -> bool:
     return (
         unattended
         or any(action.tried_outside for action in actions)
-        or any(action.worked and action.tool in ("files.save", "files.edit") for action in actions)
+        or any(action.worked and action.tool in _WRITES_FILES for action in actions)
         or len({(action.tool, str(sorted(action.args.items()))) for action in actions if action.is_a_source})
         >= SEVERAL_SOURCES
     )

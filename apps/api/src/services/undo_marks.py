@@ -19,6 +19,7 @@ from botdesk_plugin_sdk import show_hidden
 from src.core.database import as_utc
 from src.plugins import files
 from src.plugins.registry import RegisteredTool
+from src.plugins.workshop import WORKSHOP_PLUGIN_ID
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ class Mark:
 
     action_id: str
     can_undo: bool = False  # its tool knows how, it worked, its record has what that takes, and it isn't settled
-    removes: str | None = None  # the file undoing it takes away
+    removes: tuple[str, ...] = ()  # the files undoing it takes away
     state: str | None = None  # `ToolExecution.undo_state`
     detail: str | None = None
     by_id: str | None = None
@@ -51,11 +52,12 @@ def mark(row: Any, tool: RegisteredTool | None, *, worked: bool, by_name: str | 
     """`row`: the tool call (or the same columns of it). `by_name`: the name of who undid it, None when
     their account is gone."""
     can_undo = worked and row.undo_state not in SETTLED and _can_be_undone(row, tool)
-    path = files.made(row.result or {}) if can_undo and tool and tool.plugin_id == files.FILES_PLUGIN_ID else None
+    keeps_files = tool is not None and tool.plugin_id in (files.FILES_PLUGIN_ID, WORKSHOP_PLUGIN_ID)
+    made = files.made(row.result or {}) if can_undo and keeps_files else []
     return Mark(
         action_id=str(row.id),
         can_undo=can_undo,
-        removes=plain_line(path, PATH_CHARS) if path else None,
+        removes=tuple(plain_line(path, PATH_CHARS) for path in made),
         state=row.undo_state,
         detail=row.undo_detail,
         by_id=str(row.undo_by) if by_name is not None else None,
@@ -98,7 +100,7 @@ def shown(marks: Sequence[Mark]) -> dict[str, Any]:
     open_ = [mark for mark in reversed(marks) if mark.can_undo][:TOGETHER]
     offer = {
         "actionIds": [mark.action_id for mark in open_],
-        "removes": list(dict.fromkeys(mark.removes for mark in open_ if mark.removes)),
+        "removes": list(dict.fromkeys(path for mark in open_ for path in mark.removes)),
     }
     return {"undo": offer if open_ else None, "undone": _undone(marks)}
 

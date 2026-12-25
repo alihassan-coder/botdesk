@@ -22,6 +22,7 @@ from src.core.errors import AppError, Conflict
 from src.models import Bot, File, FileVersion, Run, ToolExecution
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.plugins.files import LOST, NOTHING, THE_SAME, changed
+from src.plugins.workshop import WORKSHOP_WRITE
 from src.services import file_history, file_service, storage_service
 from src.services.file_history import Aside, NotKept, sha256_of
 from src.services.storage_service import DATABASE, OrgStorage
@@ -41,7 +42,7 @@ UNKNOWN = (
     "There's something in this file that BotDesk didn't save there, so it stays. Open it in your storage to check."
 )
 
-CHANGES = ("files.save", "files.edit", "files.delete")  # the tools whose undo this is
+CHANGES = ("files.save", "files.edit", "files.delete", WORKSHOP_WRITE)  # the tools whose undo this is
 
 
 @dataclass(frozen=True)
@@ -332,9 +333,9 @@ async def _changed_again(
     """Whether another run (this bot's, or in the shared folder any bot's) changed the file after this call and
     can still be undone. That goes first: what it replaced could never come back otherwise. (`undo_service` sees
     to the later calls of the same run, for every app.)"""
-    if not (place := changed(result)):
+    if not (places := changed(result)):
         return False
-    kind, path = place[0]
+    kind, path = place = places[0]
     ended = func.coalesce(ToolExecution.finished_at, ToolExecution.created_at)
     this_ended = select(ended).where(ToolExecution.run_id == run_id, ToolExecution.tool_call_id == tool_call_id)
     noted = ToolExecution.result
@@ -353,7 +354,7 @@ async def _changed_again(
     )
     if kind != "shared":
         later = later.where(Run.bot_id == bot.id)
-    return any(changed(other or {}) == place for other in await db.scalars(later))
+    return any(place in changed(other or {}) for other in await db.scalars(later))
 
 
 async def _being_changed(db: AsyncSession, bot: Bot, path: str, *, shared: bool) -> bool:

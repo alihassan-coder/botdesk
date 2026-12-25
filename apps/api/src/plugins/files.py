@@ -96,17 +96,25 @@ class DeleteArgs(BaseModel):
     shared: bool = Field(default=False, description=_SHARED)
 
 
+def written(result: ToolResult) -> list[ToolResult]:
+    """What a call says about each file it wrote: its result, or one for each of `files` when it made several."""
+    several = result.get("files")
+    return [each for each in several if isinstance(each, dict)] if isinstance(several, list) else [result]
+
+
 def changed(result: ToolResult) -> list[tuple[str, ...]]:
-    """The file a call really changed, unless its result has nothing an undo could go by."""
-    before, path = result.get("before"), result.get("path") or result.get("deleted")
-    if not isinstance(before, str) or before in (THE_SAME, LOST) or not path:
-        return []
-    return [("shared" if result.get("shared") else "own", str(path))]
+    """The files a call really changed, less those its result has nothing about that an undo could go by."""
+    places: list[tuple[str, ...]] = []
+    for each in written(result):
+        before, path = each.get("before"), each.get("path") or each.get("deleted")
+        if isinstance(before, str) and before not in (THE_SAME, LOST) and path:
+            places.append(("shared" if each.get("shared") else "own", str(path)))
+    return places
 
 
-def made(result: ToolResult) -> str | None:
-    """The path of a file that wasn't there before the call: undoing it takes the file away."""
-    return str(result["path"]) if result.get("before") == NOTHING and result.get("path") else None
+def made(result: ToolResult) -> list[str]:
+    """The paths of the files that weren't there before the call: undoing it takes them away."""
+    return [str(each["path"]) for each in written(result) if each.get("before") == NOTHING and each.get("path")]
 
 
 class _Unavailable:
@@ -201,11 +209,12 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 name="read",
                 title="Read a file",
                 description=(
-                    "Read a file from your folder or the shared folder. Text files (txt, md, csv, json, html…) and "
-                    "PDFs come back as text, a long one part by part: while an answer has next_start, there is more, "
-                    "so read on from there before you say what the file does or doesn't have. A picture (png, "
-                    "jpg, webp, gif) is shown to you, if your model sees pictures; for videos and other files you "
-                    "get their type and size."
+                    "Read a file from your folder or the shared folder. Text files (txt, md, csv, json, html…), "
+                    "PDFs, Word documents, Excel workbooks (each sheet's rows) and PowerPoint slides come back as "
+                    "text, a long one part by part: while an answer has next_start, there is more, so read on from "
+                    "there before you say what the file does or doesn't have. A picture (png, jpg, webp, gif) is "
+                    "shown to you, if your model sees pictures; for videos and other files you get their type and "
+                    "size."
                 ),
                 args_model=ReadArgs,
                 risk="read",

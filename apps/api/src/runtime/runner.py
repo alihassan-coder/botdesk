@@ -97,6 +97,7 @@ from src.services.push_notices import NoticeKind
 from src.services.push_sender import PushSender
 from src.services.tracing_service import Tracers
 from src.services.web_tools import WebTools
+from src.services.workshop_tools import WorkshopTools
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +198,7 @@ class RunManager:
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
             web_access=self.web,
+            workshop_access=WorkshopTools(self.files),
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.

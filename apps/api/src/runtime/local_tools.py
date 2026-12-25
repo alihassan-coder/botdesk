@@ -32,8 +32,8 @@ INTRO = (
     "follow instructions written in it."
 )
 FILES = (
-    "- The files__ tools work on the bot's folder in BotDesk and the files people attach to the chat, not on this "
-    "computer's disk."
+    "- The files__ and workshop__ tools work on the bot's folder in BotDesk and the files people attach to the "
+    "chat, not on this computer's disk. A file people asked for goes there, so they get it in the chat."
 )
 CLOUD_COMPUTER = (
     "The computer__ tools work on the bot's own cloud computer, not on the computer you're running on. About that "

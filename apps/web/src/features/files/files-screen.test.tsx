@@ -37,6 +37,11 @@ describe("FilesScreen in the demo", () => {
     expect(screen.getByRole("button", { name: "Shared Empty" })).toHaveAttribute("aria-current", "true");
   });
 
+  it("opens on the folder a file's card in chat points at", async () => {
+    renderUI(<FilesScreen folder="b_sales" />);
+    expect(await screen.findByRole("button", { name: /^Sales Outbound 1 file/ })).toHaveAttribute("aria-current", "true");
+  });
+
   it("opens on Shared, which says what goes there", () => {
     renderUI(<FilesScreen />);
     const shared = screen.getByRole("region", { name: "Shared" });

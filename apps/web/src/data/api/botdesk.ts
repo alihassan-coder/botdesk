@@ -395,6 +395,8 @@ export const fileApi = {
   remove: (orgId: string, fileId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/files/${fileId}`, { method: "DELETE" }),
   /** The file's bytes, for a link or an <img>: the session cookie goes with it (same site). */
   contentUrl: (orgId: string, fileId: string) => `${apiBaseUrl()}/api/v1/orgs/${orgId}/files/${fileId}/content`,
+  /** The same bytes, always as a download: a picture or a text would open in the browser otherwise. */
+  downloadUrl: (orgId: string, fileId: string) => `${fileApi.contentUrl(orgId, fileId)}?download=true`,
 };
 
 /** Where the org's bots' browsers run (owners and admins choose), and a bot's browser (ADR 0017 §5): watch it and take over, for example to sign in. Any member. */

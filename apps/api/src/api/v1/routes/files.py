@@ -74,10 +74,13 @@ async def upload_file(
 
 
 @router.get("/files/{file_id}/content")
-async def file_content(file_id: uuid.UUID, access: OrgAccess, db: Db, settings: AppSettings, vault: Vault) -> Response:
+async def file_content(
+    file_id: uuid.UUID, access: OrgAccess, db: Db, settings: AppSettings, vault: Vault, download: bool = False
+) -> Response:
+    """The file's bytes. `download`: as a download, also when the browser could show it."""
     file, data = await file_controller.content(db, access, file_id, settings=settings, vault=vault)
     name = quote(file.path.rsplit("/", 1)[-1])
-    shown = file.content_type in _INLINE or file.content_type.startswith(("video/", "audio/"))
+    shown = not download and (file.content_type in _INLINE or file.content_type.startswith(("video/", "audio/")))
     headers = {
         "Content-Disposition": f"{'inline' if shown else 'attachment'}; filename*=UTF-8''{name}",
         "X-Content-Type-Options": "nosniff",

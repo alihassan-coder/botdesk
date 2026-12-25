@@ -10,11 +10,12 @@ import { FolderPicker, type FolderChoice } from "./folder-picker";
 /**
  * /files — the organization's Files by folder: Shared first (every bot can read it), then one
  * folder per bot. Pick a folder to see, upload, open and delete its files.
+ * `folder`: the one to open first, a bot's id (a file's card in chat links to it).
  * Like Settings, the layout follows the space the page has (container queries), not the screen.
  */
-export function FilesScreen() {
+export function FilesScreen({ folder }: { folder?: string }) {
   const bots = useBots();
-  const [selected, setSelected] = useState(SHARED_FOLDER.key);
+  const [selected, setSelected] = useState(folder ?? SHARED_FOLDER.key);
   const choices: FolderChoice[] = [{ folder: SHARED_FOLDER }, ...bots.map((bot) => ({ folder: botFolder(bot), bot }))];
   // A bot removed while its folder is open: back to Shared.
   const open = choices.find((c) => c.folder.key === selected)?.folder ?? SHARED_FOLDER;

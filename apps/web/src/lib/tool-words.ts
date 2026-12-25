@@ -92,6 +92,9 @@ const TOOLS: Record<string, Words> = {
   "files.save": words("Saving a file", "Saved a file", "save a file", { about: fileAt, short: { doing: "Saving", did: "Saved", base: "save" }, many: (n) => `Saved ${n} files` }),
   "files.delete": words("Deleting a file", "Deleted a file", "delete a file", { about: fileAt, short: { doing: "Deleting", did: "Deleted", base: "delete" }, many: (n) => `Deleted ${n} files` }),
 
+  "workshop.write": words("Making a file", "Made a file", "make a file", { about: fileAt, short: { doing: "Making", did: "Made", base: "make" }, many: (n) => `Made ${n} files` }),
+  "workshop.run": words("Working it out with code", "Worked it out with code", "work it out with code", { many: (n) => `Worked it out with code, ${n} times` }),
+
   "platform.list_bots": words("Looking at your bots", "Looked at your bots", "look at your bots"),
   "platform.get_bot": words("Looking at a bot's settings", "Looked at a bot's settings", "look at a bot's settings"),
   "platform.list_approvals": words("Checking what's waiting for approval", "Checked what's waiting for approval", "check what's waiting for approval"),
@@ -109,6 +112,7 @@ const INSIDE = new Set([
   "computer.run", "computer.inspect", "computer.start_app", "computer.stop_app", "computer.app_logs", "computer.preview", "computer.open",
   "computer.screenshot", "computer.upload", "computer.download",
   "files.list", "files.read", "files.search", "files.edit", "files.save",
+  "workshop.write", "workshop.run",
   "platform.list_bots", "platform.get_bot", "platform.list_approvals", "platform.usage",
 ]);
 export const staysInside = (tool: string) => INSIDE.has(tool);

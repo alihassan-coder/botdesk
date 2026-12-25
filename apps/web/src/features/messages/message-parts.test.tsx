@@ -49,7 +49,7 @@ describe("MessageParts", () => {
     expect(screen.getByText("Archive cold emails?")).toBeInTheDocument(); // question
     expect(screen.getByText("Overnight outbound")).toBeInTheDocument(); // routine created
     expect(screen.getByText("report.csv")).toBeInTheDocument(); // file
-    expect(screen.getByText("18 KB")).toBeInTheDocument();
+    expect(screen.getByText("CSV table · 18 KB")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Chief handed a task to Sales Outbound" })).toHaveTextContent("Draft openers"); // handoff
   });
 

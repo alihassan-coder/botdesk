@@ -46,7 +46,7 @@ The official Python SDK `mcp` is at 2.x (MIT). Its client speaks 2026-07-28 and 
 
 - Every MCP tool starts as **`external-send`, egress `open`, untrusted output**. Annotations (`readOnlyHint`, `destructiveHint` …) are shown to the admin as the server's claims and never set the risk (the spec says clients must treat them as untrusted).
 - Admins may set any risk class per tool. Lowering below `external-send` is an explicit, audited choice with a warning ("this server will see the arguments; if it can reach the internet, this is still a way out").
-- Egress stays `open` for every MCP tool, and every result taints the run. So in practice: the **first** MCP call of an untainted run follows the admin's risk; after any MCP result, every MCP call above `write-internal` asks. That is the honest consequence of "output is untrusted", and the UI says so.
+- (Changed by [ADR 0055](0055-a-connected-server-that-only-works-in-its-own-app.md): an admin can say a server only works in its own app.) Egress stays `open` for every MCP tool, and every result taints the run. So in practice: the **first** MCP call of an untainted run follows the admin's risk; after any MCP result, every MCP call above `write-internal` asks. That is the honest consequence of "output is untrusted", and the UI says so.
 - Tools are not idempotent unless the admin marks them so (a crash mid-call goes to `needs_attention`, ADR 0004 §2).
 
 ### 6. Calls: limits and how results reach the model

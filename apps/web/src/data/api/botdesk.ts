@@ -332,7 +332,7 @@ export const mcpApi = {
   refresh: (orgId: string, serverId: string) =>
     apiFetch<ApiMcpServer>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}/refresh`, { method: "POST" }),
   /** The review screen's save: approve these tools as they are, on or off, at these risks. 409 if they changed since `toolsHash`. */
-  reviewTools: (orgId: string, serverId: string, body: { toolsHash: string; tools: ApiMcpToolChoice[] }) =>
+  reviewTools: (orgId: string, serverId: string, body: { toolsHash: string; tools: ApiMcpToolChoice[]; ownAppOnly: boolean }) =>
     apiFetch<ApiMcpServer>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}/tools`, { method: "PUT", body }),
   /** Sign in (or reconnect) the organization's OAuth sign-in: where to send the browser. */
   signIn: (orgId: string, serverId: string) =>

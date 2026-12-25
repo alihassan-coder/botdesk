@@ -319,7 +319,7 @@ export function toAccountConnection(c: ApiConnection): AccountConnection {
 export function toMcpServer(s: ApiMcpServer): McpServer {
   const { id, pluginId, name, url, authKind, authHeader, status, statusReason, toolsHash, toolsChanged } = s;
   return {
-    id, pluginId, name, url, authKind, authHeader, status, statusReason, toolsHash, toolsChanged,
+    id, pluginId, name, url, authKind, authHeader, status, statusReason, toolsHash, toolsChanged, ownAppOnly: s.ownAppOnly ?? false,
     tools: s.tools.map(({ name, serverName, title, description, annotations, inputSchema, outputSchema, state, enabled, risk, previous }) => ({
       name, serverName, title, description, annotations, inputSchema, outputSchema: outputSchema ?? null, state, enabled, risk,
       previous: previous ? { ...previous, outputSchema: previous.outputSchema ?? null } : null,

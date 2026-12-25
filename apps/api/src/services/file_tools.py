@@ -71,8 +71,8 @@ class FileTools:
             file = await self._find(db, ctx.org_id, bot, path, shared)
             entry = _entry(file)
             if is_picture(file.content_type):
-                note = "A picture: a model that sees pictures is shown it next."
-                return {**entry, PICTURE: str(file.id), "note": note}
+                seen = "A picture: a model that sees pictures is shown it next."
+                return {**entry, PICTURE: str(file.id), "note": seen}
             if not document_text.is_readable(file.content_type):
                 return {**entry, "note": "This isn't a text file or a PDF, so its content can't be shown as text."}
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))

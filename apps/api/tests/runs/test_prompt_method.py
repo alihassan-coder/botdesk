@@ -12,13 +12,16 @@ def system(**options: object) -> str:
 
 def test_every_bot_gets_the_working_method_and_it_stays_short() -> None:
     assert WORKING_METHOD in system()
-    assert len(WORKING_METHOD) < 1_100  # read at every step of every run
+    assert len(WORKING_METHOD) < 1_600  # read at every step of every run
 
 
 @pytest.mark.parametrize(
     ("habit", "words"),
     [
-        ("says what it's about to do", ("first say", "about to do")),
+        ("says what it's about to do, and does it at once", ("about to do", "in the same answer")),
+        ("goes on until the job is finished", ("finish the job", "keep going", "until all of it is done")),
+        ("never pretends to be working on it", ("never say", "unless a tool has set that up")),
+        ("hands over a file, not a wall of text", ("is a file",)),
         ("looks things up instead of guessing", ("guessing", "never invent")),
         ("shows the plan of a longer job", ("update_plan",)),
         ("asks for independent lookups in one step", ("together", "tool calls")),

@@ -298,6 +298,38 @@ async def test_a_bound_server_is_a_plugin_in_the_tools_tab_and_its_calls_ask_and
         assert row is not None and row.tainted
 
 
+async def test_a_server_that_only_works_in_its_own_app_is_read_without_asking_again(live: Live) -> None:
+    """ADR 0055. A bot that has read outside text asks before every tool that could open any address. An admin can
+    say a server can't: then its tools that read run at once, and the ones that send something still ask."""
+    async with acme_with_mcp() as team:
+        added = await _add(team, live, review=False)
+        tool = f"{added['pluginId']}.echo"
+        choices = [{"serverName": "echo", "enabled": True, "risk": "read"}]
+        choices += [{"serverName": "Search Issues!", "enabled": True, "risk": "external-send"}]
+        url = f"{team.org}/mcp-servers/{added['id']}/tools"
+        saved = (await team.client.put(url, json={"toolsHash": added["toolsHash"], "tools": choices})).json()
+        assert saved["ownAppOnly"] is False  # never on by itself
+        run = await _bind_and_ask(team, added["pluginId"])
+
+        async def decided(name: str, args: dict[str, Any]) -> str:
+            request = ToolCallRequest("c-1", name, args)
+            return tool_pipeline.prepare(
+                await _toolset(team, run), request, level="ask-before-acting", tainted=True
+            ).decision
+
+        assert await decided(tool, {"text": "hi"}) == "ask"
+
+        body = {"toolsHash": saved["toolsHash"], "tools": [], "ownAppOnly": True}
+        assert (await team.client.put(url, json=body)).json()["ownAppOnly"] is True
+        assert await decided(tool, {"text": "hi"}) == "auto"
+        assert await decided(f"{added['pluginId']}.search_issues", {"query": "hi"}) == "ask"
+
+        # A later review that doesn't mention it leaves it, and a member can't set it.
+        assert (await team.client.put(url, json={"toolsHash": saved["toolsHash"], "tools": []})).json()["ownAppOnly"]
+        await team.sign_in("sara@acme.dev")
+        assert (await team.client.put(url, json=body)).status_code == 403
+
+
 async def test_a_tool_that_fails_on_the_server_still_reaches_the_model(live: Live) -> None:
     async with acme_with_mcp() as team:
         plugin = (await _add(team, live))["pluginId"]

@@ -24,6 +24,9 @@ class ApprovalRule(IdMixin, CreatedAtMixin, Base):
     command_prefix: Mapped[str | None] = mapped_column(String(200))
     # The account it covers: when that connection goes, so does the rule.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="CASCADE"))
+    # For a command of a member's own AI tool (ADR 0056): the computer it's for, always the one of whoever saved
+    # it. `command_prefix` is then a project's script or a whole command (`runtime.local_rules`).
+    desktop_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("desktops.id", ondelete="CASCADE"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # The approval it was saved with, to show where it came from.
     approval_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("approvals.id", ondelete="SET NULL"))

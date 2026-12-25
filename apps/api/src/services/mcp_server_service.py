@@ -8,8 +8,9 @@
 
 Each server is the plugin `mcp-<short id>`, built from its tool snapshot (never from what the
 server says now), offering only the tools an admin approved as they are and left on. Their risk is
-`external-send` unless an admin chose another on the review screen (audited); egress is open and
-their output untrusted whatever the server's annotations claim, so results taint the run.
+`external-send` unless an admin chose another on the review screen (audited); egress is open
+unless an admin said the server only works in its own app (ADR 0055), and their output is untrusted
+whatever the server's annotations claim, so results taint the run.
 
 Before each call the server's list is read again and the tool's hash compared with the snapshot:
 a changed (or vanished) tool is refused, and the change is recorded on the server so Connect apps
@@ -425,6 +426,8 @@ async def review(db: AsyncSession, actor: Actor, server_id: uuid.UUID, data: Mcp
         kept.append(approve(entry, enabled=choice.enabled, risk=choice.risk))
     server.tools = kept
     server.tools_hash = snapshot_hash(kept)
+    if data.own_app_only is not None:
+        server.own_app_only = data.own_app_only
     db.add(
         AuditEntry(
             org_id=actor.org_id,
@@ -436,6 +439,7 @@ async def review(db: AsyncSession, actor: Actor, server_id: uuid.UUID, data: Mcp
                 "name": server.name,
                 "approved": approved,
                 "offered": sorted(f"{server.plugin_id}.{e['localName']}" for e in kept if offered(e)),
+                "ownAppOnly": server.own_app_only,
             },
         )
     )
@@ -857,6 +861,7 @@ class _ServerRef:
     auth_kind: str
     sealed: str | None
     oauth: Mapping[str, Any] | None
+    own_app_only: bool
 
 
 def _ref(server: McpServer) -> _ServerRef:
@@ -869,6 +874,7 @@ def _ref(server: McpServer) -> _ServerRef:
         auth_kind=server.auth_kind,
         sealed=server.encrypted_auth,
         oauth=dict(server.oauth) if server.oauth else None,
+        own_app_only=server.own_app_only,
     )
 
 
@@ -955,7 +961,7 @@ def _tool(ref: _ServerRef, entry: Mapping[str, Any], runtime: McpRuntime) -> Too
         args_model=_args_model(entry.get("inputSchema") or {"type": "object"}, f"mcp_{ref.id.hex}"),
         risk=entry["risk"],  # external-send unless an admin chose otherwise (audited)
         handler=call,
-        egress="open",
+        egress="fixed" if ref.own_app_only else "open",  # an admin's word, never the server's (ADR 0055)
         idempotent=False,
         untrusted_output=True,
     )

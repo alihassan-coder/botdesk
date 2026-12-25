@@ -11,7 +11,8 @@ import pytest
 from botdesk_plugin_sdk import NoArgs, OAuth2Auth, PluginManifest, ToolContext, ToolSpec
 from sqlalchemy import select
 
-from src.models import Approval, AuditEntry, Connection, Run, ThreadParticipant, ToolExecution, User
+from src.core.config import Settings
+from src.models import Approval, AuditEntry, ComputerProvider, Connection, Run, ThreadParticipant, ToolExecution, User
 from src.runtime import tool_pipeline, toolset
 from src.runtime.reporter import RunReporter
 from src.runtime.runner import RunManager
@@ -99,6 +100,28 @@ async def test_each_app_says_about_how_many_tokens_its_tools_add_to_every_messag
     definitions = [registry.get(t["name"]).for_model() for t in demo["tools"]]
     characters = sum(len(json.dumps(d, separators=(",", ":"))) for d in definitions)
     assert abs(demo["promptTokens"] - characters / 4) <= len(definitions)
+
+
+async def test_browser_tools_are_offered_only_where_bots_have_a_browser(team: Team) -> None:
+    """A server without its own browser, and no cloud browser chosen: a bot would spend its steps on calls that
+    can't work."""
+    runs: RunManager = team.app.state.runs
+    await _run_tool(team, "demo__create_note", {"title": "Hi", "body": "x"})
+    async with runs.sessionmaker() as db:
+        run = (await db.scalars(select(Run))).one()
+    without = TEST_SETTINGS.model_copy(update={"local_browser": False})
+
+    async def offers_a_browser(settings: Settings) -> bool:
+        async with runs.sessionmaker() as db:
+            tools = await toolset.load(db, runs.registry, run.id, settings=settings)
+        return any(tool.plugin_id == "browser" for tool in tools.tools())
+
+    assert await offers_a_browser(TEST_SETTINGS.model_copy(update={"local_browser": True}))
+    assert not await offers_a_browser(without)
+    async with runs.sessionmaker() as db:
+        db.add(ComputerProvider(org_id=run.org_id, kind="browser", provider="steel", encrypted_secret="x", config={}))
+        await db.commit()
+    assert await offers_a_browser(without)
 
 
 async def _handler(_args: NoArgs, _ctx: ToolContext) -> dict[str, str]:

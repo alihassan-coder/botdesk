@@ -30,7 +30,7 @@ from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound, Unprocessable
 from src.models import Approval, Bot, Desktop, LocalTurn, Run, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
-from src.runtime import policy
+from src.runtime import local_rules, policy
 from src.runtime.local_prompt import (
     TurnContext,
     TurnLine,
@@ -57,6 +57,7 @@ from src.schemas.desktop import (
     resumable_session,
 )
 from src.services import (
+    approval_rule_service,
     approval_service,
     local_turn_record,
     local_turn_waits,
@@ -599,14 +600,17 @@ async def ask_permission(
         tainted = run.tainted or (egress == "open" and turn.has_read)
         decided = policy.decide(level, risk, tainted=tainted, egress=egress)
         trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {policy.READ_TRACE}"
+        decision = decided.decision
+        if decision == "ask" and not run.tainted and (rule := await _always_allowed(db, turn, run, ask)):
+            decision, trace = "auto", f"{trace.rsplit(' → ', 1)[0]} → auto · rule={rule}"
         call = tool_execution_service.NewCall(
             tool_call_id=tool_call_id,
             tool_name=_tool_name(turn.agent, ask.tool),
             args=ask.input,
             risk=decided.risk,
-            decision=decided.decision,
+            decision=decision,
             trace=trace,
-            error=f"Not allowed at {policy.LEVEL_NAMES[level]}." if decided.decision == "deny" else None,
+            error=f"Not allowed at {policy.LEVEL_NAMES[level]}." if decision == "deny" else None,
         )
         draft = tool_execution_service.ApprovalDraft(
             title=ask.title,
@@ -618,7 +622,7 @@ async def ask_permission(
         ref = tool_execution_service.RunRef(
             run_id=run.id, org_id=run.org_id, thread_id=run.thread_id, bot_id=run.bot_id
         )
-        asks = decided.decision == "ask"
+        asks = decision == "ask"
         same = (call.tool_name, tool_execution_service.args_hash(call.args))
         answered = await local_turn_record.unheard_answer(db, turn, *same) if asks else None
         if answered is not None:
@@ -637,6 +641,15 @@ async def ask_permission(
     if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
         turn.has_read = run.has_read = True
     return answer
+
+
+async def _always_allowed(db: AsyncSession, turn: LocalTurn, run: Run, ask: PermissionAsk) -> uuid.UUID | None:
+    """The rule its member saved for this very command on this computer (ADR 0056), if there is one."""
+    tool = _tool_name(turn.agent, ask.tool)
+    command = local_rules.command_of(tool, ask.input) if ask.kind == "execute" else None
+    if command is None or turn.desktop_id is None:
+        return None
+    return await approval_rule_service.for_command(db, run.bot_id, turn.desktop_id, tool, command)
 
 
 async def withdraw_permission(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, request_id: str) -> None:

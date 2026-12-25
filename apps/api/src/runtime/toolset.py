@@ -214,9 +214,9 @@ async def load(
         ),
         scope,
     )
-    if settings is not None and any(tool.plugin_id == BROWSER_PLUGIN_ID for tool in resolved.tools()):
-        if not await browser_service.is_there_one(db, run.org_id, settings):
-            resolved = resolved.without({BROWSER_PLUGIN_ID})
+    offered = settings is not None and any(tool.plugin_id == BROWSER_PLUGIN_ID for tool in resolved.tools())
+    if settings is not None and offered and not await browser_service.is_there_one(db, run.org_id, settings):
+        resolved = resolved.without({BROWSER_PLUGIN_ID})
     return replace(resolved, approval_rules=await approval_rule_service.for_bot(db, run.bot_id))
 
 

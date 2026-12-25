@@ -43,8 +43,24 @@ describe("Review tools (an MCP server's tools, ADR 0012 §4)", () => {
       expect(api.sent.find((r) => r.key === "PUT /api/v1/orgs/o1/mcp-servers/m1/tools")?.body).toEqual({
         toolsHash: "hash-1",
         tools: [{ serverName: "search", enabled: true, risk: "read" }],
+        ownAppOnly: false,
       }),
     );
+  });
+
+  it("an admin says the server only works in its own app, so looking things up there stops asking", async () => {
+    api.routes["GET /api/v1/orgs/o1/mcp-servers"] = { status: 200, body: [server([tool("search", { risk: "read" })])] };
+    api.routes["PUT /api/v1/orgs/o1/mcp-servers/m1/tools"] = { status: 200, body: server([tool("search", { risk: "read" })], { ownAppOnly: true }) };
+    await signInOnApi();
+    const { user } = renderUI(<McpToolReviewScreen serverId="m1" />);
+
+    const only = await screen.findByRole("switch", { name: "Only works in its own app" });
+    expect(only).not.toBeChecked(); // never on by itself
+    await user.click(only);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(api.sent.find((r) => r.key === "PUT /api/v1/orgs/o1/mcp-servers/m1/tools")?.body).toMatchObject({ ownAppOnly: true }));
+    expect(screen.getByRole("switch", { name: "Only works in its own app" })).toBeChecked();
   });
 
   it("a changed tool shows what changed: words out and in, and the schema line by line", async () => {
@@ -72,6 +88,7 @@ describe("Review tools (an MCP server's tools, ADR 0012 §4)", () => {
 
     expect(await screen.findByText(/until an owner or admin approves them/)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Offer to bots" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Only works in its own app" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: /save/i })).not.toBeInTheDocument();
     expect(screen.getByText("Only owners and admins can change these.")).toBeInTheDocument();
   });

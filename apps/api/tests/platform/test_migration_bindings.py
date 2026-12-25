@@ -140,7 +140,7 @@ def test_upgrade_switches_the_web_on_for_every_bot_that_has_no_web_binding(tmp_p
 def test_upgrade_switches_make_files_on_for_every_bot_that_has_no_such_binding(tmp_path: Path) -> None:
     """ADR 0053: bots made before the plugin get it too, one that has it switched off keeps it off."""
     database = tmp_path / "botdesk.db"
-    _alembic(database, "upgrade", "b7c2e5f81a94")
+    _alembic(database, "upgrade", "8c2f6b0d9e34")
     db = sqlite3.connect(database)
     user = _insert(db, "users", email="ali@acme.dev")
     org = _insert(db, "organizations")
@@ -158,5 +158,5 @@ def test_upgrade_switches_make_files_on_for_every_bot_that_has_no_such_binding(t
 
     _alembic(database, "upgrade", "9e4b7f2c6d13")
     assert bindings() == {(scout, "workshop", 1), (off, "workshop", 0)}
-    _alembic(database, "downgrade", "b7c2e5f81a94")
+    _alembic(database, "downgrade", "8c2f6b0d9e34")
     assert bindings() == set()

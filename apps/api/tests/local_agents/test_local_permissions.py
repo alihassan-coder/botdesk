@@ -2,12 +2,15 @@
 the kind of action, or makes an approval that only the member whose computer it is decides, by approving or
 denying it. Deciding it lets the agent carry on; the run itself keeps waiting for the desktop."""
 
+import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from httpx import Response
+from sqlalchemy import select, update
 
-from src.models import Approval, Organization, Run
+from src.models import Approval, ApprovalRule, Organization, Run
+from src.services import approval_rule_service
 from tests.local_agents.conftest import Desk
 
 
@@ -83,9 +86,7 @@ async def test_a_question_becomes_an_approval_only_the_computers_owner_decides(d
     decide = f"{desk.org}/approvals/{asked['approvalId']}/decide"
     edited = await desk.client.post(decide, json={"decision": "approve", "editedArgs": {"command": "ls"}})
     assert edited.status_code == 400
-    assert edited.json()["detail"] == "Questions from a local agent can only be approved or denied."
-    always = await desk.client.post(decide, json={"decision": "approve", "remember": {}})
-    assert always.status_code == 400
+    assert edited.json()["detail"] == "What a local agent asks can't be changed: approve or deny it."
 
     approved = await desk.client.post(decide, json={"decision": "approve"})
     await desk.idle()
@@ -278,3 +279,120 @@ async def test_a_question_nobody_answers_expires_and_the_run_keeps_waiting_for_i
     async with desk.db() as db:
         run = await db.get(Run, (await desk.turns())[0].run_id)
         assert run is not None and run.status == "waiting_desktop"
+
+
+# Always allow, on one's own computer (ADR 0056)
+
+
+def _run_it(request_id: str, command: str) -> dict[str, Any]:
+    return _ask(request_id, summary=command, input={"command": command})
+
+
+async def _say_yes_always(desk: Desk, turn: dict[str, Any], command: str = "npm test src/cart.test.ts") -> Response:
+    asked = (await desk.post(turn["id"], "permissions", _run_it("first", command))).json()
+    assert asked["decision"] == "pending"
+    return await desk.client.post(
+        f"{desk.org}/approvals/{asked['approvalId']}/decide", json={"decision": "approve", "remember": {}}
+    )
+
+
+async def test_a_command_can_be_always_allowed_and_then_runs_without_asking(desk: Desk) -> None:
+    _, turn, _ = await _working(desk)
+
+    saved = await _say_yes_always(desk, turn)
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["alwaysAllow"] == {"commandPrefix": "npm test", "stillAsksWhenTainted": True, "exact": False}
+    again = (await desk.post(turn["id"], "permissions", _run_it("second", "npm test src/other.test.ts"))).json()
+    assert again == {"decision": "allow", "approvalId": None, "message": None, "park": False}
+    for request_id, command in (("third", "npm test && rm -rf ~"), ("fourth", "npm run build"), ("fifth", "npm testx")):
+        other = await desk.post(turn["id"], "permissions", _run_it(request_id, command))
+        assert other.json()["decision"] == "pending", command
+
+
+async def test_another_command_is_allowed_to_the_letter(desk: Desk) -> None:
+    _, turn, _ = await _working(desk, "autonomous")
+
+    saved = await _say_yes_always(desk, turn, "pytest tests/cart -q")
+
+    assert saved.json()["alwaysAllow"]["exact"] is True
+    same = await desk.post(turn["id"], "permissions", _run_it("second", "pytest tests/cart -q"))
+    longer = await desk.post(turn["id"], "permissions", _run_it("third", "pytest tests/cart -q --pdb"))
+    assert (same.json()["decision"], longer.json()["decision"]) == ("allow", "pending")
+
+
+async def test_a_command_that_could_do_anything_is_never_always_allowed(desk: Desk) -> None:
+    _, turn, _ = await _working(desk)
+    asked = (await desk.post(turn["id"], "permissions", _run_it("first", "rm -rf dist"))).json()
+    approval = f"{desk.org}/approvals/{asked['approvalId']}"
+
+    assert (await desk.client.get(approval)).json()["alwaysAllow"] is None
+    refused = await desk.client.post(f"{approval}/decide", json={"decision": "approve", "remember": {}})
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "This can't be always allowed on your computer. Approve each one."
+    assert (await desk.client.get(approval)).json()["status"] == "pending"
+
+
+async def test_only_what_the_card_said_is_saved(desk: Desk) -> None:
+    _, turn, _ = await _working(desk)
+    asked = (await desk.post(turn["id"], "permissions", _run_it("first", "npm test"))).json()
+
+    wider = await desk.client.post(
+        f"{desk.org}/approvals/{asked['approvalId']}/decide",
+        json={"decision": "approve", "remember": {"commandPrefix": "npm"}},
+    )
+
+    assert wider.status_code == 400
+    assert wider.json()["detail"] == "On your computer, only the command on the card can be always allowed."
+
+
+async def test_after_reading_outside_text_an_always_allowed_command_asks_again(desk: Desk) -> None:
+    _, turn, _ = await _working(desk)
+    await _say_yes_always(desk, turn)
+
+    await _fetch(desk, turn)
+
+    again = (await desk.post(turn["id"], "permissions", _run_it("second", "npm test"))).json()
+    assert again["decision"] == "pending"
+
+    # And a no there takes the rule back.
+    await desk.client.post(f"{desk.org}/approvals/{again['approvalId']}/decide", json={"decision": "deny"})
+    async with desk.db() as db:
+        assert (await db.scalars(select(ApprovalRule))).all() == []
+
+
+async def test_a_rule_is_for_one_computer_and_goes_with_it(desk: Desk) -> None:
+    _, turn, _ = await _working(desk)
+    await _say_yes_always(desk, turn)
+    async with desk.db() as db:
+        rule = (await db.scalars(select(ApprovalRule))).one()
+        assert str(rule.desktop_id) == desk.desktop["id"]
+        elsewhere = await approval_rule_service.for_command(db, rule.bot_id, uuid.uuid4(), rule.tool_name, "npm test")
+        assert elsewhere is None
+
+    assert (await desk.client.delete(f"/api/v1/desktops/{desk.desktop['id']}")).status_code == 204
+
+    async with desk.db() as db:
+        assert (await db.scalars(select(ApprovalRule))).all() == []
+
+
+async def test_the_bots_page_says_what_it_may_run_and_where_and_it_can_be_taken_back(desk: Desk) -> None:
+    _, turn, _ = await _working(desk)
+    await _say_yes_always(desk, turn)
+    bot = f"{desk.org}/bots/{desk.bot_id}"
+
+    (kind,) = (await desk.client.get(f"{bot}/trust")).json()["kinds"]
+
+    assert (kind["state"], kind["title"], kind["commandPrefix"], kind["exact"], kind["accountLabel"]) == (
+        "by-itself",
+        "Run a command with Claude Code",
+        "npm test",
+        False,
+        "Ali's PC",
+    )
+    assert kind["canRemove"] and kind["stillAsksWhenTainted"]
+    assert (await desk.client.delete(f"{bot}/approval-rules/{kind['ruleId']}")).status_code == 204
+    again = await desk.post(turn["id"], "permissions", _run_it("second", "npm test"))
+    assert again.json()["decision"] == "pending"
+    assert (await desk.client.get(f"{bot}/trust")).json()["kinds"] == []

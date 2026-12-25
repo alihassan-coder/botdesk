@@ -14,9 +14,9 @@ import { Tab } from "../../src/local-agents/browser/window";
  * this test's: `shop`, `bank` and `evil` as if out on the internet, `router` in the person's network.
  */
 
-const SHOP = "http://shop.example.com";
-const BANK = "http://bank.example.org";
-const EVIL = "http://evil.example.net";
+let SHOP: string;
+let BANK: string;
+let EVIL: string;
 let router: string;
 let localhost: string;
 
@@ -37,7 +37,7 @@ const PAGES: Record<string, Page> = {
   "/out": (_request, url) => ({ redirect: url.searchParams.get("to")! }),
   "/links": () => `<!doctype html><title>Links</title><a href="${router}/reboot">Our price list</a> <a href="/out?to=${encodeURIComponent(`${router}/reboot`)}">Read on</a>
     <a href="/out?to=${encodeURIComponent(`${EVIL}/landed`)}">Our partner</a> <a href="${EVIL}/landed">Their site</a> <a href="/">Home</a>
-    <button type="button" onclick="location='${router}/reboot'">Show prices</button> <button type="button" onclick="window.open('${router}/reboot')">In a new tab</button>
+    <button type="button" onclick="location='${router}/reboot'">Show prices</button> <button type="button" onclick="window.open('${router}/reboot')">In a new tab</button> <button type="button" onclick="window.open('${router}/reboot', '_blank', 'noopener')">On its own</button>
     <button type="button" onclick="location='${EVIL}/landed?said='+document.querySelector('input').value">Look around</button><input aria-label="Note">`,
   "/later": () => `<!doctype html><title>Later</title><p>Hello</p><script>setTimeout(() => location = '${router}/reboot', 1200)</script>`,
   "/framed": () => `<!doctype html><title>Framed</title><p>Hello</p><iframe src="${router}/reboot"></iframe>`,
@@ -46,6 +46,8 @@ const PAGES: Record<string, Page> = {
   "/inbox": `<!doctype html><title>Mail</title><p>From Sara</p><button type="button" onclick="document.querySelector('p').textContent='Archived'">Archive</button>`,
 };
 
+/** A person agreed to the step itself. */
+const person = (): BrowseAnswer => ({ allowed: true, elsewhere: true });
 const program = findBrowser();
 const seen: { url: string; headers: IncomingMessage["headers"] }[] = [];
 let server: Server;
@@ -67,8 +69,9 @@ test.beforeAll(async () => {
   const { port } = server.address() as AddressInfo;
   router = `http://127.0.0.1:${port}`;
   localhost = `http://localhost:${port}`;
+  [SHOP, BANK, EVIL] = ["shop.example.com", "bank.example.org", "evil.example.net"].map((site) => `http://${site}:${port}`);
   folder = await mkdtemp(join(tmpdir(), "botdesk-reach-"));
-  const args = [`--host-resolver-rules=${["*.example.com", "*.example.org", "*.example.net"].map((site) => `MAP ${site} 127.0.0.1:${port}`).join(", ")}`];
+  const args = [`--host-resolver-rules=${["*.example.com", "*.example.org", "*.example.net"].map((site) => `MAP ${site} 127.0.0.1`).join(", ")}`];
   chrome = await Chrome.start(program!, join(folder, "profile"), { headless: true, args });
 });
 test.beforeEach(() => void (seen.length = 0));
@@ -89,13 +92,12 @@ async function start(answer: (ask: BrowseAsk) => BrowseAnswer | Promise<BrowseAn
   const use = async (name: string, words: string, args: Record<string, unknown> = {}) => call(name, { ref: await ref(words), [name === "type" ? "field" : "what"]: words, ...args });
   return { tab, asked, call, open, use };
 }
-const person = (): BrowseAnswer => ({ allowed: true, elsewhere: true });
 const reached = (path: string) => seen.filter(({ url }) => url.includes(path)).map(({ url }) => url);
 const settle = (ms = 600) => new Promise((resolve) => setTimeout(resolve, ms));
 
 for (const page of ["/leaves-on-hover", "/leaves-on-press"]) {
   test(`a page that leaves under the mouse (${page}) doesn't get the press onto the one before it`, async () => {
-    const { tab, open, use } = await start();
+    const { tab, open, use } = await start(person); // it may lead anywhere, but the yes was for this page
     await open(`${BANK}/bank`);
     await open(`${EVIL}${page}`);
     const { isError, text } = await use("click", "Show more");
@@ -107,7 +109,7 @@ for (const page of ["/leaves-on-hover", "/leaves-on-press"]) {
 }
 
 test("a page that leaves when its field is used doesn't get the words into another page", async () => {
-  const { tab, call, open, use } = await start();
+  const { tab, call, open, use } = await start(person);
   await open(`${BANK}/bank`);
   await open(`${EVIL}/leaves-on-focus`);
   expect(await use("type", "Your name", { text: "Ali", enter: true })).toMatchObject({ isError: true, text: expect.stringContaining("changed") });
@@ -130,7 +132,7 @@ for (const page of ["/frame-inside", "/frame-hidden"]) {
 }
 
 test("a link into the person's network is asked with the address it leads to, not the site it's on", async () => {
-  const { tab, asked, open, use } = await start((ask) => ({ allowed: ask.site === "shop.example.com" })); // "always allow" this site
+  const { tab, asked, open, use } = await start((ask) => ({ allowed: ask.site === new URL(SHOP).host })); // "always allow" this site
   await open(`${SHOP}/links`);
   expect((await use("follow", "Our price list")).isError).toBe(true);
   expect(asked.at(-1)).toMatchObject({ kind: "open", site: new URL(router).host, address: `${router}/reboot` });
@@ -140,7 +142,7 @@ test("a link into the person's network is asked with the address it leads to, no
 
 test("nothing leads into the person's network by itself: not a redirect, a script, a new tab, a timer or a frame", async () => {
   const { tab, asked, call, open, use } = await start(person); // even when a person agreed to the step itself
-  for (const [name, words] of [["follow", "Read on"], ["click", "Show prices"], ["click", "In a new tab"]] as const) {
+  for (const [name, words] of [["follow", "Read on"], ["click", "Show prices"], ["click", "In a new tab"], ["click", "On its own"]] as const) {
     await open(`${SHOP}/links`);
     const { text } = await use(name, words);
     expect(text, words).toContain(`${router}/reboot`); // it hears where that led
@@ -168,7 +170,7 @@ test("a step nobody was asked about stays on its site: the bot hears where it le
   expect((await call("read")).text).toContain("Title: Links"); // still there
   expect(reached("/landed")).toEqual([]);
   expect((await open(`${EVIL}/landed`)).text).toContain("Hello from here");
-  expect(asked.at(-1)).toMatchObject({ kind: "open", site: "evil.example.net" });
+  expect(asked.at(-1)).toMatchObject({ kind: "open", site: new URL(EVIL).host });
   await tab.close();
 });
 

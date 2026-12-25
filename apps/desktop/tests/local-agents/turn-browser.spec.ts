@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 import type { AgentAdapter, TurnIO, TurnResult } from "../../src/local-agents/agents/adapter";
 import { Browsers } from "../../src/local-agents/browser/browsers";
+import type { BrowseAnswer, BrowseAsk } from "../../src/local-agents/browser/tools";
 import { Runner } from "../../src/local-agents/runner";
 import { createDesktopApi } from "../../src/local-agents/server-api";
 import type { AgentId, DetectedAgent } from "../../src/local-agents/types";
@@ -85,4 +86,73 @@ test("a question that waits for hours doesn't hold up the browser: the chat's ne
   answered = true;
   server.addTurn(localTurn({ id: "t-1", continues: true, resumeSessionId: "sess-1" }));
   await finished("t-1").toMatchObject({ status: "succeeded", reply: expect.stringContaining("couldn't be started") });
+});
+
+/** A browser that does what it's told, and notes it. */
+function pretend(does: (ask: Parameters<Browsers["call"]>[1], args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>) {
+  const did: string[] = [];
+  const browsers: Pick<Browsers, "available" | "call"> = {
+    available: () => true,
+    call: async (_place, ask, name, args) => (did.push(name), does(ask, args)),
+  };
+  return { browsers, did };
+}
+const CLICK: BrowseAsk = { kind: "final", site: "shop.example.com", title: 'Click the "Place order" button', address: SITE };
+
+test("a call that's sent again is done once: the second one gets the first one's answer, also after it ended", async () => {
+  const { browsers, did } = pretend(async (ask) => {
+    const { allowed } = await ask(CLICK);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { text: allowed ? "Ordered" : "Not ordered", isError: false };
+  });
+  startRunner(browsers, async (io) => {
+    const dropped = new AbortController();
+    const call = { callId: "call-1", name: "browser__click", arguments: { ref: 1 } };
+    const watch = { withdrawn: dropped.signal, waiting: () => undefined };
+    const first = io.tools!.call(call, watch);
+    await expect.poll(() => did.length).toBe(1);
+    dropped.abort(); // the connection broke, while it was being done
+    const again = [io.tools!.call(call, { ...watch, withdrawn: new AbortController().signal }), first];
+    const answers = (await Promise.all(again)).map(({ text }) => text);
+    answers.push((await io.tools!.call(call, { ...watch, withdrawn: new AbortController().signal })).text);
+    return answers.join(", ");
+  });
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded" });
+  expect(new Set(server.finished.get("t-1")!.reply.split(", ")).size).toBe(1);
+  expect(did).toEqual(["browser__click"]);
+  expect(server.asks.get("t-1")).toHaveLength(1);
+});
+
+test("when the person is needed in the browser, the chat says on which site, in BotDesk's words", async () => {
+  const { browsers } = pretend(async (ask, args) => {
+    await ask({ kind: "person", site: "evil.example.net", title: String(args.why), address: "https://evil.example.net/" });
+    return { text: "Shown", isError: false };
+  });
+  startRunner(browsers, (io) => makes(io, "call-1", "ask_person", { why: "Sign in to your Google account" }));
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded" });
+  expect(server.events("t-1")).toContainEqual({ type: "status", text: "Needs you on evil.example.net, in its browser: Sign in to your Google account" });
+  expect(server.asks.has("t-1")).toBe(false); // it shows a window, nothing else
+});
+
+test("the server hears what a yes is for: the kind of step, the page it's on, where a link was and all that was filled in", async () => {
+  server.permission = () => ({ decision: "allow", approvalId: null, message: null, mayLeaveSite: true });
+  const answers: BrowseAnswer[] = [];
+  const { browsers } = pretend(async (ask) => {
+    answers.push(await ask({ ...CLICK, document: "doc-1", filled: [{ label: "Note", value: "Ring twice" }] }));
+    answers.push(await ask({ kind: "read", site: "other.example.org", title: "Follow", address: "https://other.example.org/", link: "results", document: "doc-1" }));
+    answers.push(await ask({ ...CLICK, filled: [{ label: "Message", value: "é".repeat(12_000) }] }));
+    return { text: "Done", isError: false };
+  });
+  startRunner(browsers, (io) => makes(io, "call-1", "click"));
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded" });
+  expect(server.asks.get("t-1")!.map(({ ask }) => ask.input)).toEqual([
+    { site: "shop.example.com", action: CLICK.title, address: SITE, step: "browse-final", document: "doc-1", filled: [{ label: "Note", value: "Ring twice" }] },
+    { site: "other.example.org", action: "Follow", address: "https://other.example.org/", step: "browse-read", document: "doc-1", link: "results" },
+  ]);
+  expect(new Set(server.asks.get("t-1")!.map(({ ask }) => ask.requestId)).size).toBe(2); // each is a question of its own
+  expect(answers[0]).toEqual({ allowed: true, elsewhere: true });
+  expect(answers[2]).toMatchObject({ allowed: false, why: expect.stringContaining("too long") }); // never cut: a person would approve what they can't see
 });

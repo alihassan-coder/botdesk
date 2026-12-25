@@ -10,7 +10,7 @@
 import { cut, type AgentAdapter, type AgentEnv, type TurnIO, type TurnResult } from "./agents/adapter";
 import type { TurnTools } from "./bot-tools";
 import type { Browsers, Place } from "./browser/browsers";
-import { ASK_PERSON, BROWSER_INSTRUCTIONS, BROWSER_TOOLS, isBrowserTool, type BrowseAnswer, type BrowseAsk, type BrowseKind } from "./browser/tools";
+import { BROWSER_INSTRUCTIONS, BROWSER_TOOLS, isBrowserTool, type BrowseAnswer, type BrowseAsk, type BrowseKind } from "./browser/tools";
 import { checkTurnModel, isSessionId } from "./checks";
 import { EventBatch } from "./event-batch";
 import { keepFetched, readForSending, SEND_FILE, sizeOf } from "./file-tools";
@@ -99,6 +99,8 @@ interface Running {
   sessionKept: boolean;
   reason: StopReason | null;
   done: Promise<void>;
+  /** The calls of the bots' browser this turn has made: each is done once. */
+  browsed: Map<string, Promise<BotToolResult>>;
 }
 
 const MAX_INPUT_JSON = 20_000;
@@ -109,7 +111,10 @@ const PENDING_PAUSE_MS = 1_000;
 /** A server that won't take an ask says so before it waits for anyone. */
 const REFUSED_AT_ONCE_MS = 5_000;
 
-const STEP_OF: Record<BrowseKind, BrowseStep> = { open: "browse", search: "browse", read: "browse-read", use: "browse-use", final: "browse-final" };
+/** Of what's asked about a step in the browser, in bytes: a little less than the server takes. */
+const MAX_BROWSE_INPUT = 18_000;
+
+const STEP_OF: Record<Exclude<BrowseKind, "person">, BrowseStep> = { open: "browse", search: "browse", read: "browse-read", use: "browse-use", final: "browse-final" };
 
 const TURN_STOPPED = "The turn was stopped.";
 
@@ -281,6 +286,7 @@ export class Runner {
         this.options.onChange();
       }),
       sessionKept: false,
+      browsed: new Map(),
       reason: null,
       done: Promise.resolve(),
     };
@@ -425,8 +431,8 @@ export class Runner {
   private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal, waiting?: () => void): Promise<PermissionDecision> {
     const question = sanitizeAsk(guardToolSettings(ask));
     const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
-      const { decision, message, park } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
-      if (decision !== "pending") return { decision, ...(message ? { message } : {}) };
+      const { decision, message, park, mayLeaveSite } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
+      if (decision !== "pending") return { decision, ...(message ? { message } : {}), ...(mayLeaveSite ? { mayLeaveSite } : {}) };
       running.waits.question(question.requestId, true);
       waiting?.();
       if (park) this.park(running);
@@ -496,8 +502,18 @@ export class Runner {
     return null;
   }
 
-  /** One call of the bots' browser on this computer (ADR 0058): the server decides, and the chat shows what it does. */
-  private async browse(
+  /**
+   * One call of the bots' browser on this computer (ADR 0058). An agent sends a call again when it lost sight of it:
+   * what a person agreed to once is done once, so that gets the first one's answer.
+   */
+  private browse(browsers: Pick<Browsers, "call">, place: Place, turnId: string, call: BotToolCall, watch: { withdrawn: AbortSignal; waiting(what: WaitingFor): void }, running: Running, batch: EventBatch): Promise<BotToolResult> {
+    const made = running.browsed.get(call.callId) ?? this.browseOnce(browsers, place, turnId, call, watch, running, batch);
+    running.browsed.set(call.callId, made);
+    return made;
+  }
+
+  /** The server decides, and the chat shows what it does. */
+  private async browseOnce(
     browsers: Pick<Browsers, "call">,
     place: Place,
     turnId: string,
@@ -510,8 +526,17 @@ export class Runner {
     const { signal } = running.controller;
     let step: { title: string; kind: BrowseStep } | null = null;
     let cutOff = false;
-    const ask = async ({ kind, site, title, address, text }: BrowseAsk): Promise<BrowseAnswer> => {
-      const question: PermissionAsk = { requestId: id, tool: "browser", kind: STEP_OF[kind], title, summary: text ?? address, input: { site, action: title, address, ...(text === undefined ? {} : { text }) } };
+    let questions = 0;
+    const ask = async ({ kind, site, title, address, ...more }: BrowseAsk): Promise<BrowseAnswer> => {
+      if (kind === "person") {
+        // Where it is comes from the browser, before the agent's own words: those could name any site.
+        batch.push({ type: "status", text: cut(`Needs you on ${site.length > 80 ? `…${site.slice(-80)}` : site}, in its browser: ${title}`, 200) });
+        return { allowed: true };
+      }
+      // All of what the person's yes is for goes along, so that the server never gives it to anything else.
+      const input = { site, action: title, address, step: STEP_OF[kind], ...more };
+      if (Buffer.byteLength(JSON.stringify(input)) > MAX_BROWSE_INPUT) return { allowed: false, why: "That's too long to show to a person before it's done. Do it in smaller parts, or ask them to do it with browser__ask_person." };
+      const question: PermissionAsk = { requestId: ++questions === 1 ? id : `${id}#${questions}`, tool: "browser", kind: STEP_OF[kind], title, summary: more.text ?? address, input };
       const relayed = this.relayPermission(turnId, question, running, batch, withdrawn, () => {
         waiting("approval");
         running.waits.call(call.callId, "approval");
@@ -524,12 +549,12 @@ export class Runner {
         cutOff = true;
         return { allowed: false, why: TURN_STOPPED, later: goesOnLater(running) };
       }
-      if (answer.decision !== "allow" || withdrawn.aborted) return { allowed: false, ...(answer.message ? { why: answer.message } : {}) };
+      if (withdrawn.aborted) return { allowed: false, why: "The tool stopped waiting for an answer, so nothing was done." };
+      if (answer.decision !== "allow") return { allowed: false, ...(answer.message ? { why: answer.message } : {}) };
       step = { title: cut(title, 200), kind: question.kind as BrowseStep };
       batch.push({ type: "step", id, ...step, status: "running" });
-      return { allowed: true };
+      return { allowed: true, elsewhere: answer.mayLeaveSite === true };
     };
-    if (call.name === ASK_PERSON && typeof call.arguments.why === "string") batch.push({ type: "status", text: cut(`Needs you in its browser: ${call.arguments.why}`, 200) });
     const result = await browsers.call(place, ask, call.name, call.arguments);
     if (cutOff && goesOnLater(running)) return noAnswer();
     if (step) batch.push({ type: "step", id, ...(step as { title: string; kind: BrowseStep }), status: result.isError ? "failed" : "succeeded", ...(result.isError ? { detail: cut(result.text, 300) } : {}) });

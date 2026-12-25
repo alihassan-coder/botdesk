@@ -100,12 +100,16 @@ export interface PermissionAnswer {
   message: string | null;
   /** With "pending": better to end the agent and go on once a person has decided. */
   park: boolean;
+  /** With "allow", in the bots' browser: the step may lead to other sites. A server from before this doesn't say. */
+  mayLeaveSite: boolean;
 }
 
 /** A decision the agent acts on: the server's, or a deny when the turn ends first. */
 export interface PermissionDecision {
   decision: "allow" | "deny";
   message?: string;
+  /** In the bots' browser (PermissionAnswer). */
+  mayLeaveSite?: boolean;
 }
 
 /** One of the bot's own tools, which run on the BotDesk server, as the agent sees it. */

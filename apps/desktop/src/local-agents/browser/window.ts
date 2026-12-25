@@ -30,6 +30,7 @@ const REASONS: [RegExp, string][] = [
   [/NAME_NOT_RESOLVED|DNS_PROBE/, "That website couldn't be found. Check the address."],
   [/INTERNET_DISCONNECTED|NETWORK_CHANGED/, "This computer isn't on the internet right now."],
   [/CONNECTION_REFUSED|CONNECTION_TIMED_OUT|TIMED_OUT|ADDRESS_UNREACHABLE|CONNECTION_RESET/, "The website didn't answer."],
+  [/BLOCKED_BY_CLIENT/, "The website isn't encrypted (its address starts with http://), so the browser didn't open it. The person can open it in the window themself."],
   [/CERT_|SSL_/, "The website's certificate isn't right, so the browser didn't open it. It may not be the real site."],
 ];
 
@@ -164,7 +165,7 @@ export class Tab implements BrowserDriver {
     await this.steady(what.place, async (look, send) => {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       // The mouse alone can change a page: only what's still the same under it is pressed.
-      if (!(await look(stillThere(what)))) throw new BrowserProblem(CHANGED);
+      if (!(await look(stillThere(what, yes)))) throw new BrowserProblem(CHANGED);
       if (await this.isFrame(send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
       this.yes = yes;
       const at = { x, y, button: "left", clickCount: 1 };

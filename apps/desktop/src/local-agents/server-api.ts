@@ -190,7 +190,7 @@ function parsePermissionAnswer(data: unknown): PermissionAnswer {
   const decision = isRecord(data) ? data.decision : undefined;
   if (decision !== "allow" && decision !== "deny" && decision !== "pending") throw new DesktopApiError(502, "The server's answer to a permission question didn't make sense.");
   const record = data as Record<string, unknown>;
-  return { decision, approvalId: typeof record.approvalId === "string" ? record.approvalId : null, message: typeof record.message === "string" ? record.message : null, park: record.park === true };
+  return { decision, approvalId: typeof record.approvalId === "string" ? record.approvalId : null, message: typeof record.message === "string" ? record.message : null, park: record.park === true, mayLeaveSite: record.mayLeaveSite === true };
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;

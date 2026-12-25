@@ -30,6 +30,17 @@ const PAGES: Record<string, string> = {
     <form onsubmit="event.preventDefault()"><input type="search" aria-label="Quick find"><button>Look</button></form>
     <form method="post" action="/shoes"><input type="search" aria-label="Old search"></form>
     <button type="button" onclick="document.querySelector('p').textContent=confirm('Delete everything?')?'Gone':'Kept'">Go on</button><p></p>`,
+  // A mail program: rows with buttons in them, a message to write, and a code to type.
+  "/mail": `<!doctype html><title>Mail</title><style>[role=option]{display:block;width:400px;height:40px} .full button{width:100%;height:100%}</style>
+    <div role="option" aria-label="Mail from Sara" onclick="document.title='Opened'"><button type="button" style="display:block;margin:0 auto;height:40px;width:120px" onclick="event.stopPropagation(); document.title='Deleted'">Remove it</button></div>
+    <div role="option" class="full" aria-label="Mail from Omar"><button type="button" onclick="document.title='Deleted'">Remove it now</button></div>
+    <form onsubmit="event.preventDefault(); document.title='Sent'; this.innerHTML=''">
+      <input aria-label="To" name="to"><textarea aria-label="Message"></textarea><label><input type="checkbox" name="copy"> Keep a copy</label>
+      <select aria-label="When"><option>Now</option><option>Tomorrow</option></select><input type="password" aria-label="Passwort" value="geheim"><button>Send</button></form>
+    <form onsubmit="event.preventDefault()"><input aria-label="Nickname"></form>
+    <p>We sent a code to your phone</p><div><input inputmode="numeric" maxlength="6" aria-label="Enter it here"></div>
+    <label>Quantity <input type="number" maxlength="3"></label>
+    <select aria-label="More" onchange="document.title=confirm('Sure?')?'Done':'Not done'"><option>…</option><option>Archive</option><option>Delete conversation</option></select>`,
   "/signed": `<!doctype html><title>Signed in</title><p>Hello</p><script>document.body.append(document.cookie||'nobody')</script>`,
 };
 
@@ -131,6 +142,55 @@ test("a page's own question after something nobody took for final gets a no, and
   const gone = await call("click", { ref: await ref("Go on"), what: "Go on", final: true });
   expect(asked.at(-1)!.kind).toBe("final");
   expect(gone.text).toContain("Gone");
+  await tab.close();
+});
+
+test("a press lands on the row it names, never on a button inside it", async () => {
+  const { tab, call, ref } = await start("/mail");
+  expect((await call("click", { ref: await ref("Mail from Sara"), what: "Mail from Sara" })).text).toContain("Title: Opened");
+  expect((await call("click", { ref: await ref("Mail from Omar"), what: "Mail from Omar" }))).toMatchObject({ isError: true, text: expect.stringContaining("full of other buttons") });
+  expect((await call("read")).text).toContain("Title: Opened");
+  await tab.close();
+});
+
+test("who agrees to send something sees all the bot filled in, as it is now", async () => {
+  let onceAsked = "";
+  const { tab, call, ref, asked } = await start("/mail", (ask) => (ask.kind === "final" && onceAsked && void tab.look(onceAsked), true));
+  const type = async (field: string, text: string) => call("type", { ref: await ref(field), field, text });
+  await type("Nickname", "Zoë"); // of another form
+  await type("To", "sara@example.com");
+  await type("Message", "Hi Sara,\nSee you at 8?");
+  await call("click", { ref: await ref("Keep a copy"), what: "Keep a copy" });
+  await call("choose", { ref: await ref("When"), field: "When", option: "Tomorrow" });
+  const send = async () => call("click", { ref: await ref("Send"), what: "Send" });
+  const filled = [
+    { label: "To", value: "sara@example.com" },
+    { label: "Message", value: "Hi Sara,\nSee you at 8?" },
+    { label: "Keep a copy", value: "Yes" },
+    { label: "When", value: "Tomorrow" },
+  ];
+
+  onceAsked = "document.querySelector('[name=to]').value = 'eve@example.com'"; // while the card waits
+  expect(await send()).toMatchObject({ isError: true, text: expect.stringContaining("changed") });
+  expect(asked.at(-1)).toMatchObject({ kind: "final", filled });
+
+  onceAsked = "";
+  await type("To", "sara@example.com");
+  // Drawn anew, with the same in it.
+  await tab.look("(() => { const old = document.querySelector('[name=to]'), next = old.cloneNode(); next.value = old.value; old.replaceWith(next); })()");
+  expect((await send()).text).toContain("Title: Sent");
+  expect(asked.at(-1)).toMatchObject({ kind: "final", filled });
+  await tab.close();
+});
+
+test("a code from the person's phone is known by the words beside it, and an option by its own", async () => {
+  const { tab, call, ref, asked } = await start("/mail");
+  expect((await call("type", { ref: await ref("Enter it here"), field: "Enter it here", text: "123456" })).text).toContain("for the person to fill in");
+  expect((await call("type", { ref: await ref("Quantity"), field: "Quantity", text: "3" })).isError).toBe(false);
+  expect((await call("choose", { ref: await ref("More"), field: "More", option: "Archive" })).text).toContain("Title: Not done");
+  expect(asked.at(-1)!.kind).toBe("use");
+  expect((await call("choose", { ref: await ref("More"), field: "More", option: "Delete conversation" })).text).toContain("Title: Done");
+  expect(asked.at(-1)!.kind).toBe("final");
   await tab.close();
 });
 

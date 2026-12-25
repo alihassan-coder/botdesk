@@ -6,7 +6,7 @@
  *
  * Pure, apart from the scripts, which run in the page in a world of their own.
  */
-import { soundsFinal } from "./words";
+import { soundsFinal, soundsLikeCard, soundsLikeCode, soundsPrivate } from "./words";
 
 export const MAX_ELEMENTS = 150;
 export const TEXT_CHARS = 8_000;
@@ -26,6 +26,10 @@ export interface PageElement {
   submits: boolean;
   /** The page says it's for searching: a search box, or in a search form. */
   searches: boolean;
+  /** What else a field is called: its example text, its names in the page; for a short one that takes digits, the words beside it. */
+  hints: string;
+  /** A short field that takes digits, as for a code. */
+  digits: boolean;
   /** What the browser would fill in here: "cc-number", "one-time-code", "new-password"… */
   autocomplete: string;
   /** Text on the page itself that can be written in, like the box of a chat. */
@@ -67,6 +71,15 @@ export interface Found {
   blocked: "" | "covered" | "frame" | "inner";
   /** It stands on a page about paying: any button there may be the one that pays. */
   paying: boolean;
+  /** What the bot has filled in on this page that goes along with it: in its form, or outside any. */
+  filled: Filled[];
+}
+
+/** A field as the bot filled it, with what's in it now. */
+export interface Filled {
+  label: string;
+  value: string;
+  element: PageElement;
 }
 
 const INTERACTIVE = [
@@ -96,6 +109,10 @@ const DESCRIBE = `
   const pressed = (el) => [el.tagName === 'LABEL' ? el.control : around(el, 'button, input')].find((button) => button && sends(button)) || null;
   const formOf = (el) => (el.tagName !== 'FORM' && el.form) || around(el, 'form');
   const written = (el) => [attr(el, 'aria-label'), el.innerText, el.tagName === 'INPUT' && ['submit', 'button', 'reset', 'image'].includes(el.type) ? el.value : '', attr(el, 'title'), attr(el, 'alt')].map(tidy).filter(Boolean);
+  /** What people see as a field's name. */
+  const labelOf = (el) => tidy([attr(el, 'aria-labelledby').split(' ').map((id) => id && document.getElementById(id)).filter(Boolean).map((label) => label.innerText).join(' '), attr(el, 'aria-label'), el.labels && el.labels[0] && el.labels[0].innerText, attr(el, 'placeholder')].find((each) => tidy(each)));
+  /** "cardNumber" and "card_number" as words. */
+  const apart = (name) => name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[^\\p{L}\\p{N}]+/gu, ' ');
   const isSearchBox = (el) => (el.tagName === 'INPUT' && el.type === 'search') || attr(el, 'role') === 'searchbox';
   const isFilledIn = (el) => !(el.tagName === 'INPUT' && ['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio'].includes(el.type));
   const forSearching = (el, form) => {
@@ -110,8 +127,9 @@ const DESCRIBE = `
     // Enter presses the form's first button that sends it, and that button's own method and address win over the form's.
     const button = own || (form && [...document.querySelectorAll('button, input')].find((each) => sends(each) && each.form === form)) || null;
     const words = written(el);
-    const labels = el.labels ? [...el.labels].map((label) => label.innerText) : [];
-    const name = tidy([attr(el, 'aria-label'), labels[0], attr(el, 'placeholder'), el.innerText, words[0], attr(el, 'name')].find((each) => tidy(each)));
+    const name = labelOf(el) || tidy([el.innerText, words[0], attr(el, 'name')].find((each) => tidy(each)));
+    const digits = el.tagName === 'INPUT' && (['numeric', 'decimal'].includes(attr(el, 'inputmode').toLowerCase()) || ['tel', 'number'].includes(el.type)) && el.maxLength > 0 && el.maxLength <= 8;
+    const beside = digits ? [el, el.parentElement].flatMap((each) => [each.previousSibling, each.previousElementSibling, each.nextSibling]).map((node) => node ? (node.innerText || node.data || '').slice(0, 100) : '') : [];
     const to = (button && attr(button, 'formaction')) || (form && attr(form, 'action')) || location.href;
     return {
       ref, tag: el.tagName.toLowerCase(), name: cut(name, 80), words: cut(words.join(' · '), 2000),
@@ -125,9 +143,32 @@ const DESCRIBE = `
       } : null,
       submits: Boolean(own),
       searches: Boolean(forSearching(el, form)),
+      hints: ['INPUT', 'TEXTAREA'].includes(el.tagName) ? cut(tidy([attr(el, 'placeholder'), ...[attr(el, 'name'), attr(el, 'id')].map(apart), ...beside].join(' · ')), 400) : '',
+      digits,
       autocomplete: attr(el, 'autocomplete').toLowerCase(),
       editable: el.isContentEditable,
     };
+  };
+  /** The fields the bot filled in, remembered in the scripts' own world: the page can't see or change that. */
+  const kept = (globalThis.botdeskFilled ??= new Set());
+  const isTicked = (el) => ['checkbox', 'radio'].includes(el.type) || ['checkbox', 'radio', 'switch'].includes(attr(el, 'role'));
+  const valueOf = (el) => {
+    if (el.tagName === 'SELECT') return [...el.selectedOptions].map((option) => tidy(option.label || option.text)).join(', ');
+    if (isTicked(el)) return (el.checked ?? attr(el, 'aria-checked') === 'true') ? 'Yes' : 'No';
+    return (el.value ?? el.innerText).toWellFormed();
+  };
+  /** What goes along when this is pressed. */
+  const filledFor = (el) => {
+    const fields = [...document.querySelectorAll('input, textarea, select, [contenteditable], [role=checkbox], [role=radio], [role=switch]')];
+    for (const field of [...kept]) {
+      if (field.isConnected) continue;
+      kept.delete(field);
+      // The page drew it anew: what's called the same now stands for it.
+      for (const again of fields) if (again.tagName === field.tagName && labelOf(again) === labelOf(field)) kept.add(again);
+    }
+    const own = pressed(el);
+    const form = own ? own.form : formOf(el);
+    return fields.filter((field) => kept.has(field) && field !== el && (!form || !formOf(field) || formOf(field) === form)).map((field) => ({ label: cut(labelOf(field) || tidy(attr(field, 'name')) || 'Text', 80), value: valueOf(field), element: describe(field, 0) }));
   };
   /** What a press at this point would hit instead of the element; '' when it's the element. */
   const between = (el, x, y) => {
@@ -173,15 +214,27 @@ export const inspect = (ref: number): string => `(() => {
   const points = [0.5, 0.25, 0.75, 0.08, 0.92].flatMap((down) => [0.5, 0.25, 0.75, 0.08, 0.92].map((across) => [left + (right - left) * across, top + (bottom - top) * down]));
   const free = points.find(([x, y]) => !between(el, x, y));
   const [x, y] = free || points[0];
-  const paying = /check-?out|payment|\\bpay\\b|billing|kasse|paiement|\\bpago\\b/i.test(location.pathname) || document.querySelector('[autocomplete*="cc-"], input[name*="card" i]') !== null;
-  return { element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying };
+  const names = [...document.querySelectorAll('input')].slice(0, 100).map((field) => [labelOf(field), attr(field, 'placeholder'), apart(attr(field, 'name')), apart(attr(field, 'id'))].join(' · ')).join(' · ');
+  const paying = /check-?out|payment|\\bpay\\b|billing|kasse|paiement|\\bpago\\b/i.test(location.pathname) || document.querySelector('[autocomplete*="cc-"]') !== null;
+  return { element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying, names, filled: filledFor(el) };
 })()`;
 
-/** Whether the element is still the one that was looked at, with nothing in the way of the press. */
-export const stillThere = ({ element, x, y }: Pick<Found, "element" | "x" | "y">): string => `(() => {
+/** What `inspect` answered, as far as the page can tell. */
+export type Inspected = Omit<Found, "place"> & { names: string };
+/** With what's known here: which words are about a card, and what's never shown. */
+export const understood = ({ names, ...found }: Inspected, place: Place): Found => ({ ...found, place, paying: found.paying || soundsLikeCard(names), filled: found.filled.filter(({ element, value }) => value !== "" && !isPrivate(element)) });
+
+/**
+ * Whether the element is still the one that was looked at, with nothing in the way of the press. `whole`: and what goes
+ * along is still what was filled in, because a person agreed to that.
+ */
+export const stillThere = ({ element, x, y, filled }: Pick<Found, "element" | "x" | "y" | "filled">, whole: boolean): string => `(() => {
   ${DESCRIBE}
   const el = numbered("${element.ref}");
-  return Boolean(el) && JSON.stringify(describe(el, ${element.ref})) === ${JSON.stringify(JSON.stringify(element))} && !between(el, ${x}, ${y});
+  if (!el || JSON.stringify(describe(el, ${element.ref})) !== ${JSON.stringify(JSON.stringify(element))} || between(el, ${x}, ${y})) return false;
+  if (${whole} && !${JSON.stringify(filled.map(({ label, value }) => [label, value]))}.every(([label, value]) => filledFor(el).some((field) => field.label === label && field.value === value))) return false;
+  if (isTicked(el)) kept.add(el);
+  return true;
 })()`;
 
 /**
@@ -193,6 +246,7 @@ export const focusField = ({ element }: Found, text: string): string => `(() => 
   ${DESCRIBE}
   const el = numbered("${element.ref}");
   if (!el || JSON.stringify(describe(el, ${element.ref})) !== ${JSON.stringify(JSON.stringify(element))}) return '';
+  kept.add(el);
   if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) {
     el.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)});
@@ -232,6 +286,7 @@ export const pickOption = ({ element }: Found, option: string): string => `(() =
   const plain = (text) => text.replace(/\\s+/g, ' ').trim().toLowerCase();
   const found = [...el.options].find((each) => !each.disabled && plain(each.label || each.text) === plain(${JSON.stringify(option)}));
   if (!found) return { picked: false, options: [...el.options].slice(0, 40).map((each) => (each.label || each.text).trim().slice(0, 80)) };
+  kept.add(el);
   el.value = found.value;
   found.selected = true;
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -275,11 +330,17 @@ function protocolOf(url: string): string {
 }
 
 const TEXT_INPUTS = new Set(["", "text", "email", "tel", "url", "number", "search", "date", "time", "datetime-local", "month", "week"]);
-/** What only the person themself types: their password, their card, the code on their phone. */
+/** What only the person themself types: their password, their card, their bank account, the code on their phone. */
 const PRIVATE_FIELD = /(?:^|\s)(?:cc-[a-z-]+|one-time-code|current-password|new-password)(?:\s|$)/;
-const PRIVATE_NAME = /\b(?:password|passcode|passphrase|pin(?: code)?|cvv|cvc|security code|card number|iban|one[- ]time code|verification code|2fa|otp)\b/i;
+const PLAIN_FIELD = /(?:^|\s)(?:postal-code|address-\S+|street-address|country\S*|bday\S*)(?:\s|$)/;
+const CARD_SHAPE = /(?:[\dx•*]{4}[ -]){3}[\dx•*]{1,4}/i;
 
-export const isPrivate = (el: PageElement): boolean => (el.tag === "input" && el.type === "password") || PRIVATE_FIELD.test(el.autocomplete) || (isField(el) && PRIVATE_NAME.test(el.name));
+export function isPrivate(el: PageElement): boolean {
+  if ((el.tag === "input" && el.type === "password") || PRIVATE_FIELD.test(el.autocomplete)) return true;
+  if (!isField(el) || PLAIN_FIELD.test(el.autocomplete)) return false;
+  const names = `${el.name} · ${el.hints}`;
+  return soundsPrivate(names) || CARD_SHAPE.test(names) || (el.digits && soundsLikeCode(names));
+}
 export const isLink = (el: PageElement): boolean => el.tag === "a" && isWebAddress(el.href);
 export const isDropdown = (el: PageElement): boolean => el.tag === "select";
 export const isField = (el: PageElement): boolean => el.editable || el.tag === "textarea" || el.role === "textbox" || el.role === "searchbox" || el.role === "combobox" || (el.tag === "input" && TEXT_INPUTS.has(el.type));

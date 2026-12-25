@@ -1,10 +1,12 @@
 """What a made table says its numbers are (ADR 0053): each formula's result and how it's shown. A wrong number is worse
 than none, so what isn't certain is left to Excel, and the bot is told."""
 
+import io
 import time
 from typing import Any
 
 import pytest
+from openpyxl import load_workbook
 
 from src.office import CantMake
 from src.office.cells import Cell, cell_of, number_format
@@ -170,10 +172,13 @@ def test_a_formula_excel_cant_work_out_either_is_refused(rows: list[list[Any]], 
 def test_a_long_running_total_is_worked_out_or_left_to_excel_but_never_breaks() -> None:
     rows: list[list[Any]] = [["Sales", "So far"], *([f"${at}", f"=SUM(A$2:A{at + 1})"] for at in range(1, 2_500))]
     made = _made(rows)
-    assert made.answers["S!B4"] == "$6" and len(made.answers) < 2_499 and made.notes
+    kept = load_workbook(io.BytesIO(made.data), data_only=True)["S"]
+    assert (kept["B4"].value, kept["B4"].number_format) == (6, '"$"#,##0')
+    assert not kept["B2500"].value and any("S!B2500 shows its result once" in note for note in made.notes)
     chain: list[list[Any]] = [["Step"], [1], *([f"=A{at}+1"] for at in range(2, 2_500))]
     began = time.monotonic()
-    assert _made(chain).answers["S!A2500"] == "2,499"
+    kept = load_workbook(io.BytesIO(_made(chain).data), data_only=True)["S"]
+    assert kept["A2500"].value == 2_499
     assert time.monotonic() - began < 10  # each formula reads what it names, not the sheet
 
 

@@ -8,7 +8,7 @@ import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
 import { Chrome, findBrowser, hasScreen } from "./chrome";
-import { BrowserProblem, browse, type AskToBrowse, type BrowserDriver } from "./tools";
+import { BrowserProblem, browse, type AskToBrowse, type BrowserDriver, type Reach } from "./tools";
 import { FROM_THE_WEB, Tab } from "./window";
 import type { BotToolResult } from "../types";
 
@@ -113,21 +113,28 @@ export class Browsers {
       if (!now || now.closed) throw new BrowserProblem("The browser was closed. Open the page again with browser__open.");
       return now;
     };
+    let agreed: Reach | null = null;
     return {
-      address: () => tab()?.address() ?? null,
+      place: () => tab()?.place() ?? null,
+      keepTo: (reach) => {
+        tab()?.keepTo(reach);
+        agreed = reach;
+      },
       open: async (url) => {
         if (!open) {
           open = await this.start(place.botId);
           this.touch(open, 1);
         }
         if (!tab() || tab()!.closed) open.tabs.set(place.threadId, { tab: await Tab.open(open.chrome, { folder: place.folder, hasScreen: this.screen }), folder: place.folder });
+        if (agreed) there().keepTo(agreed);
         return there().open(url);
       },
+      follow: (url, from) => there().follow(url, from),
       view: () => there().view(),
       look: (script) => there().look(script),
-      click: (x, y, yes) => there().click(x, y, yes),
-      type: (ref, text, enter, yes) => there().type(ref, text, enter, yes),
-      pick: (ref, option) => there().pick(ref, option),
+      click: (what, yes) => there().click(what, yes),
+      type: (what, text, enter, yes) => there().type(what, text, enter, yes),
+      pick: (what, option, yes) => there().pick(what, option, yes),
       back: () => there().back(),
       settled: () => there().settled(),
       picture: () => there().picture(),

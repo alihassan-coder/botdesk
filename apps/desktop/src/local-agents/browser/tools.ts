@@ -8,24 +8,39 @@
  * right before it's done, because the page can change while they decide.
  */
 import { isDeepStrictEqual } from "node:util";
-import { inspect, isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, type PageElement, type PageView } from "./page";
+import { inspect, isCalled, isDropdown, isField, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, samePlace, siteOf, type Found, type PageElement, type PageView, type Place } from "./page";
 import { soundsFinal } from "./words";
 import type { BotTool, BotToolResult } from "../types";
 
+/** What a step may lead to. Never into the person's own network, unless one of these sites is in it. */
+export interface Reach {
+  /** The sites it was asked about. */
+  sites: string[];
+  /** A person agreed to this very step, or nothing from outside could have led to it: then it goes where it leads. */
+  elsewhere: boolean;
+}
+
 /** What the window can do. What goes wrong is a BrowserProblem, in words for the agent. */
 export interface BrowserDriver {
-  open(url: string): Promise<PageView>;
   /** Of the page that's open; null when none is. */
-  address(): string | null;
+  place(): Place | null;
+  /** Called when a step was allowed, before it's done. It holds until the next one: a page can go on long after a click. */
+  keepTo(reach: Reach): void;
+  open(url: string): Promise<PageView>;
+  /** Goes to a link's address from its page, as a click on it would. */
+  follow(url: string, from: Place): Promise<PageView>;
   /** The page as it is now. Gives its elements new numbers. */
   view(): Promise<PageView>;
   look(script: string): Promise<unknown>;
-  /** `yes`: a person agreed to something final, so a "Are you sure?" of the page is answered with yes; else with no. */
-  click(x: number, y: number, yes: boolean): Promise<void>;
-  /** Types into the field with this number, in place of what's there. `yes`: as for a click, for what Enter brings up. */
-  type(ref: number, text: string, enter: boolean, yes: boolean): Promise<void>;
+  /**
+   * These do nothing unless the page and the element are still what was looked at. `yes`: it was asked as final and
+   * allowed, so a "Are you sure?" of the page is answered with yes; else with no.
+   */
+  click(what: Found, yes: boolean): Promise<void>;
+  /** Types into the field, in place of what's there. */
+  type(what: Found, text: string, enter: boolean, yes: boolean): Promise<void>;
   /** Null when it was picked; else the options there are. */
-  pick(ref: number, option: string): Promise<string[] | null>;
+  pick(what: Found, option: string, yes: boolean): Promise<string[] | null>;
   back(): Promise<void>;
   /** Once the page is quiet again after something was done. */
   settled(): Promise<PageView>;
@@ -59,6 +74,8 @@ export interface BrowseAnswer {
   allowed: boolean;
   /** When it's a no. */
   why?: string;
+  /** When it's a yes: it may lead to other sites too (Reach). */
+  elsewhere?: boolean;
   /** Nobody answered yet, and the turn ends until somebody does: the same call comes again then. */
   later?: boolean;
 }
@@ -135,6 +152,10 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   const allowed = async (question: BrowseAsk) => {
     const answer = await ask(question);
     if (!answer.allowed) throw new BrowserProblem(answer.why || "A person said no to this. Don't try it another way.");
+    // Using a page leaves the bot on its site: an open question about another one doesn't take that away.
+    const here = driver.place();
+    const sites = question.kind === "open" || !here ? [question.site] : [question.site, siteOf(here.address)];
+    driver.keepTo({ sites, elsewhere: answer.elsewhere === true });
   };
 
   if (action === "open") {
@@ -150,8 +171,9 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     return "The browser window is in front of the person now, if they're at this computer. Don't wait for it: finish your reply with what they should do there, and that you go on when they write back.";
   }
 
-  const address = driver.address();
-  if (!address) throw new BrowserProblem(NO_PAGE);
+  const place = driver.place();
+  if (!place) throw new BrowserProblem(NO_PAGE);
+  const { address } = place;
   const site = siteOf(address);
   const readsOn = () => allowed({ kind: "read", site, title: `Read ${site}`, address });
   switch (action) {
@@ -171,23 +193,23 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   if (!Number.isInteger(ref) || ref < 1) throw new BrowserProblem("ref is the number of an element in the page's list.");
   const seen = await find(driver, ref);
   const el = seen.element;
-  /** Asks, and makes sure it's still the same thing on the same site when the answer comes. */
-  const agreed = async (kind: BrowseKind, title: string, more: { address?: string; text?: string } = {}) => {
-    await allowed({ kind, site, title, address, ...more });
-    const again = siteOf(driver.address() ?? "") === site ? await refind(driver, el, ref) : null;
+  /** Asks, and makes sure it's still the same thing on the same page when the answer comes. */
+  const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>) => {
+    await allowed({ site, address, ...question });
+    const again = samePlace(place, driver.place()) ? await refind(driver, seen) : null;
     if (!again) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
     return again;
   };
-  /** Opens the link's address and never clicks it: a page can make a click on a link do anything. */
+  /** Goes to the link's address and never clicks it: a page can make a click on a link do anything. */
   const follow = async () => {
-    // A page out there has no business in the person's own network, so a link into it is asked about like an address.
-    const inwards = isInside(el.href) && siteOf(el.href) !== site;
-    const { element } = await agreed(inwards ? "open" : "read", `Follow the link "${el.name}"${inwards ? ` to ${siteOf(el.href)}` : ""}`, { address: el.href });
-    return pageText(await driver.open(element.href));
+    const to = siteOf(el.href);
+    const leaves = to !== site;
+    const at = await agreed({ kind: leaves ? "open" : "read", site: to, title: `Follow the link "${el.name}"${leaves ? ` to ${to}` : ""}`, address: el.href });
+    return pageText(await driver.follow(at.element.href, at.place));
   };
   const click = async (at: Found, yes: boolean) => {
-    if (at.covered) throw new BrowserProblem(`[${ref}] is behind something else on the page, like a cookie notice. Close that first.`);
-    await driver.click(at.x, at.y, yes);
+    if (at.blocked) throw new BrowserProblem(IN_THE_WAY[at.blocked](ref));
+    await driver.click(at, yes);
     return pageText(await driver.settled());
   };
   const named = (words: string) => {
@@ -200,13 +222,13 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       return follow();
     case "search":
       if (!isSearchBox(el) || isPrivate(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a search box. Use browser__type for it.`);
-      return typed(await agreed("search", `Search ${site} for "${text("text").slice(0, 200)}"`, { text: text("text") }), text("text"), true, false);
+      return typed(await agreed({ kind: "search", title: `Search ${site} for "${text("text").slice(0, 200)}"`, text: text("text") }), text("text"), true, false);
     case "click": {
       if (isLink(el)) return follow();
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
       const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(`${el.name} · ${el.words}`) || (el.submits && !onlySearches(el));
-      return click(await agreed(final ? "final" : "use", `Click the "${el.name}" ${kindOf(el)}`), final);
+      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}` }), final);
     }
     case "type": {
       if (isPrivate(el)) throw new BrowserProblem(PRIVATE);
@@ -216,13 +238,13 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       const enter = args.enter === true;
       // Enter sends a message, a comment, a form: only in a search it's harmless.
       const kind = !enter ? "use" : isSearchBox(el) ? "search" : "final";
-      return typed(await agreed(kind, `Type into "${el.name}"${enter ? " and press Enter" : ""}`, { text: words }), words, enter, kind === "final");
+      return typed(await agreed({ kind, title: `Type into "${el.name}"${enter ? " and press Enter" : ""}`, text: words }), words, enter, kind === "final");
     }
     case "choose": {
       if (!isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a dropdown.`);
       named(text("field"));
-      const at = await agreed("use", `Choose "${text("option").slice(0, 80)}" in "${el.name}"`);
-      const options = await driver.pick(at.element.ref, text("option"));
+      const at = await agreed({ kind: "use", title: `Choose "${text("option").slice(0, 80)}" in "${el.name}"` });
+      const options = await driver.pick(at, text("option"), false);
       if (options) throw new BrowserProblem(`It has no option "${text("option").slice(0, 80)}". It has: ${options.join(", ") || "none"}.`);
       return pageText(await driver.settled());
     }
@@ -231,39 +253,35 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   }
 
   async function typed(at: Found, words: string, enter: boolean, yes: boolean): Promise<string> {
-    await driver.type(at.element.ref, words, enter, yes);
+    await driver.type(at, words, enter, yes);
     return pageText(await driver.settled());
   }
 }
 
-interface Found {
-  element: PageElement;
-  x: number;
-  y: number;
-  covered: boolean;
-  /** It stands on a page about paying: any button there may be the one that pays. */
-  paying: boolean;
+const IN_THE_WAY: Record<Exclude<Found["blocked"], "">, (ref: number) => string> = {
+  covered: (ref) => `[${ref}] is behind something else on the page, like a cookie notice. Close that first.`,
+  frame: (ref) => `There's another page's window over [${ref}], so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.`,
+  inner: (ref) => `[${ref}] is full of other buttons, so pressing it would press one of those. Use the one you mean by its own number, or ask the person with browser__ask_person.`,
+};
+
+/** Looks closely at the element with this number, on the page that's open now. */
+async function lookAt(driver: BrowserDriver, ref: number): Promise<Found | null> {
+  const place = driver.place();
+  const found = (await driver.look(inspect(ref))) as Omit<Found, "place"> | null;
+  return found && place && samePlace(place, driver.place()) ? { ...found, place } : null;
 }
 
 async function find(driver: BrowserDriver, ref: number): Promise<Found> {
-  const found = (await driver.look(inspect(ref))) as Found | null;
+  const found = await lookAt(driver, ref);
   if (!found) throw new BrowserProblem(`There's no [${ref}] on the page now. Read it again.`);
   return found;
 }
 
 /** The same element, after a person took their time: under its number, or, on a page that was drawn anew, the only one that reads and works the same. */
-async function refind(driver: BrowserDriver, el: PageElement, ref: number): Promise<Found | null> {
-  const same = (other: PageElement) => other.name === el.name && other.tag === el.tag && other.type === el.type && other.role === el.role && other.href === el.href && isDeepStrictEqual(other.form, el.form);
-  const found = (await driver.look(inspect(ref))) as Found | null;
+async function refind(driver: BrowserDriver, { element: el }: Found): Promise<Found | null> {
+  const same = (other: PageElement) => isDeepStrictEqual({ ...other, ref: 0 }, { ...el, ref: 0 });
+  const found = await lookAt(driver, el.ref);
   if (found && same(found.element)) return found;
   const others = (await driver.view()).elements.filter(same);
   return others.length === 1 ? find(driver, others[0].ref) : null;
-}
-
-export function siteOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return "";
-  }
 }

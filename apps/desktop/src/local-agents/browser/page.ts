@@ -50,6 +50,25 @@ export interface PageView {
   notes?: string[];
 }
 
+/** One document at one address: what a person agrees to is agreed for this, and for no other page. */
+export interface Place {
+  /** The browser's own mark for the document, a new one with every page that's loaded. */
+  document: string;
+  address: string;
+}
+
+/** An element, looked at closely, with a point on it to press. */
+export interface Found {
+  element: PageElement;
+  place: Place;
+  x: number;
+  y: number;
+  /** What's in the way, when there's nowhere to press it. */
+  blocked: "" | "covered" | "frame" | "inner";
+  /** It stands on a page about paying: any button there may be the one that pays. */
+  paying: boolean;
+}
+
 const INTERACTIVE = [
   "a[href]",
   "button",
@@ -63,10 +82,12 @@ const INTERACTIVE = [
 ].join(", ");
 
 const DESCRIBE = `
+  const numbered = (ref) => document.querySelector('[data-botdesk-ref="' + ref + '"]');
   // A form's own methods can be hidden by a field called "closest", so they aren't asked for on the form itself.
   const attr = (el, name) => Element.prototype.getAttribute.call(el, name) || '';
   const around = (el, selector) => Element.prototype.closest.call(el, selector);
   const tidy = (text) => (text || '').replace(/\\s+/g, ' ').trim();
+  const cut = (text, most) => text.slice(0, most).toWellFormed();
   // A link to this very page (href="#") goes nowhere: what it does is up to the page's scripts, like a button.
   const page = (url) => url.split('#')[0];
   const elsewhere = (el) => el.tagName === 'A' && page(el.href) !== page(location.href);
@@ -90,23 +111,33 @@ const DESCRIBE = `
     const button = own || (form && [...document.querySelectorAll('button, input')].find((each) => sends(each) && each.form === form)) || null;
     const words = written(el);
     const labels = el.labels ? [...el.labels].map((label) => label.innerText) : [];
-    const name = tidy([attr(el, 'aria-label'), labels[0], attr(el, 'placeholder'), el.innerText, words[0], attr(el, 'name')].find((each) => tidy(each))).slice(0, 80);
+    const name = tidy([attr(el, 'aria-label'), labels[0], attr(el, 'placeholder'), el.innerText, words[0], attr(el, 'name')].find((each) => tidy(each)));
     const to = (button && attr(button, 'formaction')) || (form && attr(form, 'action')) || location.href;
     return {
-      ref, tag: el.tagName.toLowerCase(), name, words: words.join(' · ').slice(0, 2000),
+      ref, tag: el.tagName.toLowerCase(), name: cut(name, 80), words: cut(words.join(' · '), 2000),
       type: attr(el, 'type').toLowerCase(),
       role: attr(el, 'role').toLowerCase(),
       href: elsewhere(el) ? el.href : '',
       form: form ? {
         method: ((button && attr(button, 'formmethod')) || attr(form, 'method')).toLowerCase(),
         to: URL.canParse(to, document.baseURI) ? new URL(to, document.baseURI).href : '',
-        button: button ? written(button).join(' · ').slice(0, 200) : '',
+        button: button ? cut(written(button).join(' · '), 200) : '',
       } : null,
       submits: Boolean(own),
       searches: Boolean(forSearching(el, form)),
       autocomplete: attr(el, 'autocomplete').toLowerCase(),
       editable: el.isContentEditable,
     };
+  };
+  /** What a press at this point would hit instead of the element; '' when it's the element. */
+  const between = (el, x, y) => {
+    const top = document.elementFromPoint(x, y);
+    if (!top) return 'covered';
+    if (['IFRAME', 'FRAME', 'FENCEDFRAME', 'EMBED', 'OBJECT'].includes(top.tagName)) return 'frame';
+    const label = el.labels && [...el.labels].find((each) => each.contains(top));
+    if (!el.contains(top) && !label) return 'covered';
+    const control = around(top, ${JSON.stringify(INTERACTIVE)});
+    return control && control !== el && (el.contains(control) || (label && label.contains(control))) ? 'inner' : '';
   };`;
 
 /** Numbers what can be used on the page, and answers a PageView. What someone typed into a field isn't in it. */
@@ -130,26 +161,38 @@ export const SNAPSHOT = `(() => {
   return { url: location.href, title: document.title, text, elements };
 })()`;
 
-/** The element as it is now, brought into view, with the middle of it to click on; null when it's gone. */
+/** The element as it is now, brought into view, with a point on it to press; null when it's gone. */
 export const inspect = (ref: number): string => `(() => {
   ${DESCRIBE}
-  const el = document.querySelector('[data-botdesk-ref="${Math.trunc(ref)}"]');
+  const el = numbered("${Math.trunc(ref)}");
   if (!el) return null;
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const box = el.getBoundingClientRect();
-  const x = box.left + box.width / 2, y = box.top + box.height / 2;
-  const top = document.elementFromPoint(x, y);
+  const left = Math.max(box.left, 0), top = Math.max(box.top, 0), right = Math.min(box.right, innerWidth), bottom = Math.min(box.bottom, innerHeight);
+  // The middle first, then around it: a row can have buttons of its own in it.
+  const points = [0.5, 0.25, 0.75, 0.08, 0.92].flatMap((down) => [0.5, 0.25, 0.75, 0.08, 0.92].map((across) => [left + (right - left) * across, top + (bottom - top) * down]));
+  const free = points.find(([x, y]) => !between(el, x, y));
+  const [x, y] = free || points[0];
   const paying = /check-?out|payment|\\bpay\\b|billing|kasse|paiement|\\bpago\\b/i.test(location.pathname) || document.querySelector('[autocomplete*="cc-"], input[name*="card" i]') !== null;
-  return { element: describe(el, ${Math.trunc(ref)}), x, y, paying, covered: !(top && (el.contains(top) || top.contains(el) || (el.labels && [...el.labels].some((label) => label.contains(top))))) };
+  return { element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying };
+})()`;
+
+/** Whether the element is still the one that was looked at, with nothing in the way of the press. */
+export const stillThere = ({ element, x, y }: Pick<Found, "element" | "x" | "y">): string => `(() => {
+  ${DESCRIBE}
+  const el = numbered("${element.ref}");
+  return Boolean(el) && JSON.stringify(describe(el, ${element.ref})) === ${JSON.stringify(JSON.stringify(element))} && !between(el, ${x}, ${y});
 })()`;
 
 /**
  * Puts the cursor into a field, with all of what's in it selected, so that typing replaces it. A field for a date or
- * a time has parts of its own to type in, so it's filled in here: "filled". "" when there's no such field any more.
+ * a time has parts of its own to type in, so it's filled in here: "filled". "" when it isn't the field that was looked at
+ * any more, or can't be typed into.
  */
-export const focusField = (ref: number, text: string): string => `(() => {
-  const el = document.querySelector('[data-botdesk-ref="${Math.trunc(ref)}"]');
-  if (!el) return '';
+export const focusField = ({ element }: Found, text: string): string => `(() => {
+  ${DESCRIBE}
+  const el = numbered("${element.ref}");
+  if (!el || JSON.stringify(describe(el, ${element.ref})) !== ${JSON.stringify(JSON.stringify(element))}) return '';
   if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) {
     el.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)});
@@ -163,6 +206,15 @@ export const focusField = (ref: number, text: string): string => `(() => {
   return document.activeElement === el || el.contains(document.activeElement) ? 'ready' : '';
 })()`;
 
+/** Whether Enter would still go to this field, and its form to where it went when it was looked at. */
+export const isFocused = ({ element }: Found): string => `(() => {
+  ${DESCRIBE}
+  const el = numbered("${element.ref}");
+  if (!el || !(document.activeElement === el || el.contains(document.activeElement))) return false;
+  const { form, searches } = describe(el, ${element.ref});
+  return JSON.stringify([form && form.method, form && form.to, searches]) === ${JSON.stringify(JSON.stringify([element.form && element.form.method, element.form && element.form.to, element.searches]))};
+})()`;
+
 /** Answers once nothing on the page has changed for a moment, or after a while anyway. */
 export const QUIET = `new Promise((resolve) => {
   const done = () => { watcher.disconnect(); clearTimeout(last); resolve(document.readyState); };
@@ -173,9 +225,10 @@ export const QUIET = `new Promise((resolve) => {
 })`;
 
 /** Picks an option of a dropdown by its words; the options there are when none fits. */
-export const pickOption = (ref: number, option: string): string => `(() => {
-  const el = document.querySelector('[data-botdesk-ref="${Math.trunc(ref)}"]');
-  if (!el || el.tagName !== 'SELECT') return { picked: false, options: [] };
+export const pickOption = ({ element }: Found, option: string): string => `(() => {
+  ${DESCRIBE}
+  const el = numbered("${element.ref}");
+  if (!el || el.tagName !== 'SELECT' || JSON.stringify(describe(el, ${element.ref})) !== ${JSON.stringify(JSON.stringify(element))}) return { picked: false, options: null };
   const plain = (text) => text.replace(/\\s+/g, ' ').trim().toLowerCase();
   const found = [...el.options].find((each) => !each.disabled && plain(each.label || each.text) === plain(${JSON.stringify(option)}));
   if (!found) return { picked: false, options: [...el.options].slice(0, 40).map((each) => (each.label || each.text).trim().slice(0, 80)) };
@@ -198,6 +251,20 @@ export function isInside(url: string): boolean {
     return true;
   }
 }
+
+export function siteOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+/** "example.com" and "www.example.com" are one site to people, and sites send from one to the other all the time. */
+export const isSameSite = (one: string, other: string): boolean => one !== "" && one.replace(/^www\./, "") === other.replace(/^www\./, "");
+
+/** The same document, at the same address: what comes after a # is only a spot on it. */
+export const samePlace = (one: Place, other: Place | null): boolean => one.document === other?.document && one.address.split("#")[0] === other.address.split("#")[0];
 
 function protocolOf(url: string): string {
   try {

@@ -1,13 +1,19 @@
 /*
  * One tab of the bots' browser (ADR 0058): a BrowserDriver over Chrome's own protocol. The scripts that read a page
  * run in a world of their own there, so the page can't change what they do; it can change what's on it, which is why
- * `tools.ts` looks again right before anything is done.
+ * everything is looked at again right before it's done.
+ *
+ * Two things a page can't get around, because they happen outside it:
+ * - while something is pressed or typed, no request for another page leaves the browser, so that what was agreed to on
+ *   this page can't land on the next one;
+ * - every request for a page is held against what the step may lead to (`Reach`): never into the person's own network
+ *   by itself, and to another site only when a person agreed to the step.
  */
 import { randomBytes } from "node:crypto";
 import { keepCopy } from "../file-tools";
-import type { CdpEvent, Chrome } from "./chrome";
-import { focusField, pickOption, QUIET, SNAPSHOT, type PageView } from "./page";
-import { BrowserProblem, siteOf, type BrowserDriver } from "./tools";
+import type { CdpEvent, Chrome, NewTab } from "./chrome";
+import { focusField, isFocused, isInside, isSameSite, isWebAddress, pickOption, QUIET, samePlace, siteOf, SNAPSHOT, stillThere, type Found, type PageView, type Place } from "./page";
+import { BrowserProblem, type BrowserDriver, type Reach } from "./tools";
 
 /** Where pictures and downloads go, inside the bot's working folder. */
 export const FROM_THE_WEB = "from-the-web";
@@ -15,10 +21,13 @@ export const FROM_THE_WEB = "from-the-web";
 const WORLD = "botdesk";
 const LOAD_MS = 20_000;
 const AFTER_ACTION_MS = 200;
+/** How long a new tab may take to begin loading something. */
+const BEGIN_MS = 300;
 const GONE = "The browser was closed. Open the page again with browser__open.";
+const CHANGED = "The page changed meanwhile, so nothing was done. Read it again.";
 
 const REASONS: [RegExp, string][] = [
-  [/NAME_NOT_RESOLVED/, "That website couldn't be found. Check the address."],
+  [/NAME_NOT_RESOLVED|DNS_PROBE/, "That website couldn't be found. Check the address."],
   [/INTERNET_DISCONNECTED|NETWORK_CHANGED/, "This computer isn't on the internet right now."],
   [/CONNECTION_REFUSED|CONNECTION_TIMED_OUT|TIMED_OUT|ADDRESS_UNREACHABLE|CONNECTION_RESET/, "The website didn't answer."],
   [/CERT_|SSL_/, "The website's certificate isn't right, so the browser didn't open it. It may not be the real site."],
@@ -31,62 +40,101 @@ export interface TabOptions {
   hasScreen: boolean;
 }
 
+/** One tab of the browser as it is now: the bot's own, or one a page of it opened. */
+interface Sheet {
+  readonly target: string;
+  readonly session: string;
+  frame: string;
+  /** The browser's own mark for the document that's in it. */
+  document: string;
+  url: string;
+  /** Where the scripts run; 0: to be made. */
+  world: number;
+  loading: boolean;
+  /** It has begun to load something, ever. */
+  began: boolean;
+  /** Set when the page couldn't be reached, and Chrome shows its own instead. */
+  unreachable: boolean;
+}
+
 export class Tab implements BrowserDriver {
-  private session = "";
-  private target = "";
-  private frame = "";
-  private world = 0;
-  private url = "about:blank";
-  private loading = false;
+  /** The last one is where the bot is; the ones before it opened the next. */
+  private readonly sheets: Sheet[] = [];
   private notes: string[] = [];
   /** What was just done was asked as final, and allowed: a question of the page about it gets a yes too. */
   private yes = false;
-  private readonly before: { target: string; session: string }[] = [];
-  private readonly off: () => void;
+  private reach: Reach = { sites: [], elsewhere: false };
+  /** The person has the window: they go where they like in it, until the bot goes on. */
+  private persons = false;
+  /** Where the last step would have led, and why it didn't. */
+  private stopped = "";
+  /** Requests for another page, held back while something is pressed or typed. */
+  private held: (() => void)[] | null = null;
+  /** A new tab is being taken over. */
+  private moving: Promise<void> = Promise.resolve();
+  private readonly off: (() => void)[];
 
   private constructor(
     private readonly chrome: Chrome,
     private readonly options: TabOptions,
   ) {
-    this.off = chrome.on((event) => this.heard(event));
+    this.off = [chrome.on((event) => this.heard(event)), chrome.onNewTab((tab) => this.takes(tab))];
   }
 
   static async open(chrome: Chrome, options: TabOptions): Promise<Tab> {
     const tab = new Tab(chrome, options);
     const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", background: true });
-    await tab.goTo(String(targetId));
+    const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
+    await tab.enter(tab.add(String(targetId), String(sessionId)));
     return tab;
   }
 
   get closed(): boolean {
-    return this.chrome.closed || !this.target;
+    return this.chrome.closed || this.sheets.length === 0;
   }
 
   async close(): Promise<void> {
-    this.off();
-    const targets = [this.target, ...this.before.map((each) => each.target)].filter(Boolean);
-    this.target = "";
-    await Promise.all(targets.map((targetId) => this.chrome.send("Target.closeTarget", { targetId }).catch(() => undefined)));
+    for (const off of this.off) off();
+    await Promise.all(this.sheets.splice(0).map((sheet) => this.shut(sheet)));
   }
 
-  address(): string | null {
-    return !this.closed && /^https?:/.test(this.url) ? this.url : null;
+  place(): Place | null {
+    const sheet = this.current();
+    return !this.chrome.closed && sheet && isWebAddress(sheet.url) ? { document: sheet.document, address: sheet.url } : null;
+  }
+
+  keepTo(reach: Reach): void {
+    this.reach = reach;
+    this.yes = false;
+    this.persons = false;
+    this.stopped = "";
   }
 
   async open(url: string): Promise<PageView> {
-    this.loading = true;
-    const { errorText } = await this.send("Page.navigate", { url }, LOAD_MS).catch((error: Error) => {
+    const { sheet } = this;
+    sheet.loading = true;
+    const { errorText, isDownload } = await this.send("Page.navigate", { url }, LOAD_MS).catch((error: Error): Record<string, unknown> => {
       if (this.closed) throw new BrowserProblem(GONE);
       return { errorText: /no answer/.test(error.message) ? "TIMED_OUT" : error.message };
     });
     if (typeof errorText === "string" && errorText) {
-      this.loading = false;
+      sheet.loading = false;
+      this.explainStop();
       // A download isn't a page: the one before is still there.
-      if (/ERR_ABORTED/.test(errorText) && this.address()) return this.settled();
-      const [, why] = REASONS.find(([pattern]) => pattern.test(errorText)) ?? [null, `The page couldn't be opened (${errorText.replace(/^net::/, "").slice(0, 80)}).`];
-      throw new BrowserProblem(why);
+      if (/ERR_ABORTED/.test(errorText) && (isDownload === true || this.place())) return this.settled();
+      throw new BrowserProblem(reasonFor(errorText) ?? `The page couldn't be opened (${errorText.replace(/^net::/, "").slice(0, 80)}).`);
     }
     return this.settled();
+  }
+
+  async follow(url: string, from: Place): Promise<PageView> {
+    // From the page, as a click would: the site it leads to sees that, and can keep back what's only for its own pages.
+    await this.steady(from, async () => void (await this.run(this.sheet, `location.assign(${JSON.stringify(url)})`).catch(() => {
+      throw new BrowserProblem(CHANGED);
+    })));
+    const view = await this.settled();
+    this.explainStop();
+    return view;
   }
 
   async view(): Promise<PageView> {
@@ -101,78 +149,104 @@ export class Tab implements BrowserDriver {
     // A page that goes on to another takes the scripts' world with it: made anew, and asked once more.
     for (let attempt = 1; ; attempt++) {
       try {
-        if (!this.world) {
-          const { executionContextId } = await this.send("Page.createIsolatedWorld", { frameId: this.frame, worldName: WORLD });
-          this.world = Number(executionContextId);
-        }
-        const { result, exceptionDetails } = (await this.send("Runtime.evaluate", { expression: script, contextId: this.world, returnByValue: true, awaitPromise: true })) as { result?: { value?: unknown }; exceptionDetails?: { text?: string } };
-        if (exceptionDetails) throw new Error(exceptionDetails.text ?? "The script failed.");
-        return result?.value ?? null;
+        return await this.run(this.sheet, script);
       } catch (error) {
-        this.world = 0;
         if (this.closed) throw new BrowserProblem(GONE);
+        this.sheet.world = 0;
         if (attempt >= 4) throw error;
         await wait(AFTER_ACTION_MS);
       }
     }
   }
 
-  async click(x: number, y: number, yes: boolean): Promise<void> {
-    this.yes = yes;
-    const at = { x, y, button: "left", clickCount: 1 };
-    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
-    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+  async click(what: Found, yes: boolean): Promise<void> {
+    const { x, y } = what;
+    await this.steady(what.place, async (look, send) => {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      // The mouse alone can change a page: only what's still the same under it is pressed.
+      if (!(await look(stillThere(what)))) throw new BrowserProblem(CHANGED);
+      if (await this.isFrame(send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
+      this.yes = yes;
+      const at = { x, y, button: "left", clickCount: 1 };
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+    });
   }
 
-  async type(ref: number, text: string, enter: boolean, yes: boolean): Promise<void> {
-    this.yes = yes;
-    const field = await this.look(focusField(ref, text));
-    if (!field) throw new BrowserProblem(`Nothing can be typed into [${ref}].`);
-    if (field === "ready") {
-      if (text) await this.send("Input.insertText", { text });
-      else await this.press("Delete", 46);
-    }
-    if (enter) await this.press("Enter", 13, "\r");
+  async type(what: Found, text: string, enter: boolean, yes: boolean): Promise<void> {
+    await this.steady(what.place, async (look, send) => {
+      const press = async (key: string, code: number, typed = "") => {
+        const event = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+        await send("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...event, ...(typed ? { text: typed } : {}) });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+      };
+      const field = await look(focusField(what, text));
+      if (!field) throw new BrowserProblem(CHANGED);
+      if (field === "ready") {
+        if (text) await send("Input.insertText", { text });
+        else await press("Delete", 46);
+      }
+      if (!enter) return;
+      if (!(await look(isFocused(what)))) throw new BrowserProblem("The page went on to something else while this was typed, so Enter wasn't pressed. Read it again.");
+      this.yes = yes;
+      await press("Enter", 13, "\r");
+    });
   }
 
-  async pick(ref: number, option: string): Promise<string[] | null> {
-    const { picked, options } = (await this.look(pickOption(ref, option))) as { picked: boolean; options: string[] };
-    return picked ? null : options;
+  async pick(what: Found, option: string, yes: boolean): Promise<string[] | null> {
+    let answer = { picked: false, options: null as string[] | null };
+    await this.steady(what.place, async (look) => {
+      this.yes = yes;
+      answer = (await look(pickOption(what, option))) as typeof answer;
+      if (!answer.picked && !answer.options) throw new BrowserProblem(CHANGED);
+    });
+    return answer.picked ? null : answer.options;
   }
 
   async back(): Promise<void> {
     const { currentIndex, entries } = (await this.send("Page.getNavigationHistory")) as { currentIndex: number; entries: { id: number; url: string }[] };
     const entry = entries[currentIndex - 1];
-    if (entry && /^https?:/.test(entry.url)) return void (await this.send("Page.navigateToHistoryEntry", { entryId: entry.id }));
-    if (this.before.length === 0) throw new BrowserProblem("There's no page before this one.");
-    await this.leave(true);
+    if (entry && isWebAddress(entry.url)) {
+      this.reach = { sites: [siteOf(entry.url)], elsewhere: false }; // it was there before
+      await this.send("Page.navigateToHistoryEntry", { entryId: entry.id });
+      return;
+    }
+    const at = this.sheets.indexOf(this.sheet);
+    const before = this.sheets[at - 1];
+    if (!before) throw new BrowserProblem("There's no page before this one.");
+    this.reach = { sites: [siteOf(before.url)], elsewhere: false };
+    await Promise.all(this.sheets.splice(at).map((sheet) => this.shut(sheet)));
   }
 
   /** Once it has loaded and stopped changing, or after a while anyway: some pages never stop. */
   async settled(): Promise<PageView> {
     await wait(AFTER_ACTION_MS);
+    await this.moving;
     const until = Date.now() + LOAD_MS;
+    const loading = () => !this.closed && this.sheet.loading && Date.now() < until;
     do {
-      while (this.loading && !this.closed && Date.now() < until) await wait(50);
+      while (loading()) await wait(50);
       await this.look(QUIET);
-    } while (this.loading && !this.closed && Date.now() < until);
+    } while (loading());
     this.yes = false;
+    if (this.sheet.unreachable) throw new BrowserProblem(reasonFor(String(await this.look("document.body.innerText"))) ?? "That page couldn't be opened: the website didn't answer.");
     return this.view();
   }
 
   async picture(): Promise<string> {
     const { data } = await this.send("Page.captureScreenshot", { format: "png" });
-    const name = `${siteOf(this.url).replace(/[^\w.-]/g, "_").slice(0, 60)}-${randomBytes(3).toString("hex")}.png`;
+    const name = `${siteOf(this.sheet.url).replace(/[^\w.-]/g, "_").slice(0, 60)}-${randomBytes(3).toString("hex")}.png`;
     return keepCopy(this.options.folder, FROM_THE_WEB, name, Buffer.from(String(data), "base64"));
   }
 
   async show(): Promise<void> {
     if (!this.options.hasScreen) throw new BrowserProblem("Nobody can see a window on this computer: it has no screen. Say in your reply what the person should do themself.");
     if (this.closed) throw new BrowserProblem("Open the page first with browser__open, then ask.");
-    const { windowId } = await this.chrome.send("Browser.getWindowForTarget", { targetId: this.target });
+    const targetId = this.sheet.target;
+    this.persons = true;
+    const { windowId } = await this.chrome.send("Browser.getWindowForTarget", { targetId });
     await this.chrome.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
-    await this.chrome.send("Target.activateTarget", { targetId: this.target });
+    await this.chrome.send("Target.activateTarget", { targetId });
     await this.send("Page.bringToFront");
   }
 
@@ -182,93 +256,192 @@ export class Tab implements BrowserDriver {
   }
 
   isShowing(frame: string): boolean {
-    return this.frame === frame;
+    return this.sheets.some((sheet) => sheet.frame === frame);
   }
 
-  private send(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<Record<string, unknown>> {
-    if (this.closed) return Promise.reject(new BrowserProblem(GONE));
-    return this.chrome.send(method, params, this.session, timeoutMs);
+  /* ---------- One thing on one page ---------- */
+
+  /** The last tab with something in it: a page can open an empty one, and fill it later or never. */
+  private current(): Sheet | undefined {
+    return this.sheets.findLast((sheet) => sheet.loading || sheet.unreachable || isWebAddress(sheet.url)) ?? this.sheets[0];
   }
 
-  private async press(key: string, code: number, text = ""): Promise<void> {
-    const event = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
-    await this.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...event, ...(text ? { text } : {}) });
-    await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  private get sheet(): Sheet {
+    const sheet = this.current();
+    if (!sheet || this.chrome.closed) throw new BrowserProblem(GONE);
+    return sheet;
   }
 
-  private async goTo(target: string): Promise<void> {
-    const { sessionId } = await this.chrome.send("Target.attachToTarget", { targetId: target, flatten: true });
-    const session = String(sessionId);
-    this.target = target;
-    this.session = session;
-    this.world = 0;
-    const { frameTree } = (await this.chrome.send("Page.getFrameTree", {}, session)) as { frameTree: { frame: { id: string; url: string } } };
-    this.frame = frameTree.frame.id;
-    this.url = frameTree.frame.url;
-    await this.chrome.send("Page.enable", {}, session);
-    // It works like a page someone looks at, though its window is behind others or put away.
-    await this.chrome.send("Emulation.setFocusEmulationEnabled", { enabled: true }, session);
+  private async send(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<Record<string, unknown>> {
+    return this.chrome.send(method, params, this.sheet.session, timeoutMs);
   }
 
-  /** Back to the tab this one was opened from. */
-  private async leave(close: boolean): Promise<void> {
-    const left = this.target;
-    const back = this.before.pop();
-    this.target = "";
-    if (close) await this.chrome.send("Target.closeTarget", { targetId: left }).catch(() => undefined);
-    if (back) await this.goTo(back.target);
+  /** Runs a script in a page once, in the scripts' own world there. */
+  private async run(sheet: Sheet, script: string): Promise<unknown> {
+    if (!sheet.world) {
+      const { executionContextId } = await this.chrome.send("Page.createIsolatedWorld", { frameId: sheet.frame, worldName: WORLD }, sheet.session);
+      sheet.world = Number(executionContextId);
+    }
+    const { result, exceptionDetails } = (await this.chrome.send("Runtime.evaluate", { expression: script, contextId: sheet.world, returnByValue: true, awaitPromise: true }, sheet.session)) as { result?: { value?: unknown }; exceptionDetails?: { text?: string } };
+    if (exceptionDetails) throw new Error(exceptionDetails.text ?? "The script failed.");
+    return result?.value ?? null;
+  }
+
+  /**
+   * Does something on the page that was agreed to, and on no other: until it's done, the page can't go on to another
+   * one, because every request for one is held back. When it wanted to go before it was done, or had gone already,
+   * nothing more is done.
+   */
+  private async steady(place: Place, act: (look: (script: string) => Promise<unknown>, send: (method: string, params: Record<string, unknown>) => Promise<unknown>) => Promise<void>): Promise<void> {
+    const { sheet } = this;
+    const held: (() => void)[] = (this.held = []);
+    const isSame = () => held.length === 0 && this.current() === sheet && samePlace(place, this.place());
+    const look = async (script: string) => {
+      const answer = isSame() ? await this.run(sheet, script).catch(() => undefined) : undefined;
+      if (answer === undefined || !isSame()) throw new BrowserProblem(CHANGED);
+      return answer;
+    };
+    try {
+      if (!isSame()) throw new BrowserProblem(CHANGED);
+      await act(look, (method, params) => this.chrome.send(method, params, sheet.session));
+    } finally {
+      this.held = null;
+      for (const go of held) go();
+    }
+  }
+
+  /** Whether a page of its own is what's at this point: also one hidden where the scripts can't look. */
+  private async isFrame(send: (method: string, params: Record<string, unknown>) => Promise<unknown>, x: number, y: number): Promise<boolean> {
+    const [left, top] = (await this.run(this.sheet, "[scrollX, scrollY]")) as [number, number];
+    const { backendNodeId, frameId } = (await send("DOM.getNodeForLocation", { x: Math.round(x + left), y: Math.round(y + top) })) as { backendNodeId: number; frameId: string };
+    if (frameId !== this.sheet.frame) return true;
+    const { node } = (await send("DOM.describeNode", { backendNodeId })) as { node: { nodeName: string } };
+    return ["IFRAME", "FRAME", "FENCEDFRAME", "EMBED", "OBJECT"].includes(node.nodeName);
+  }
+
+  /* ---------- Tabs, and where they go ---------- */
+
+  private add(target: string, session: string): Sheet {
+    const sheet: Sheet = { target, session, frame: target, document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false };
+    this.sheets.push(sheet);
+    return sheet;
+  }
+
+  /** Listens to a tab, and stands between it and the network, before anything in it happens. */
+  private async enter(sheet: Sheet): Promise<void> {
+    const send = (method: string, params: Record<string, unknown> = {}) => this.chrome.send(method, params, sheet.session);
+    // First what's heard, then what's there: a page that goes on in between is heard.
+    const [, , { frameTree }] = await Promise.all([
+      send("Page.enable"),
+      send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }),
+      send("Page.getFrameTree") as Promise<{ frameTree: { frame: { id: string; loaderId: string; url: string } } }>,
+      // A page made ready behind this one would come without its request being seen.
+      send("Page.setPrerenderingAllowed", { isAllowed: false }).catch(() => undefined),
+      // It works like a page someone looks at, though its window is behind others or put away.
+      send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+    ]);
+    if (sheet.document) return; // heard of already
+    sheet.frame = frameTree.frame.id;
+    sheet.document = frameTree.frame.loaderId;
+    sheet.url = frameTree.frame.url;
+  }
+
+  private async shut({ target }: Sheet): Promise<void> {
+    await this.chrome.send("Target.closeTarget", { targetId: target }).catch(() => undefined);
+  }
+
+  /** A page of this tab opened another: that's where the bot goes on. */
+  private takes({ target, session, opener }: NewTab): boolean {
+    if (!this.sheets.some((sheet) => sheet.target === opener)) return false;
+    const sheet = this.add(target, session);
+    sheet.loading = true;
+    const entered = this.enter(sheet).then(() => this.chrome.letGo(session));
+    this.moving = Promise.all([this.moving, entered.then(() => wait(BEGIN_MS), () => undefined)]).then(() => {
+      if (!sheet.began) sheet.loading = false;
+    });
+    return true;
   }
 
   private heard({ method, params, sessionId }: CdpEvent): void {
-    if (method === "Target.targetCreated") {
-      const { targetInfo } = params as { targetInfo: { targetId: string; type: string; openerId?: string } };
-      // A page that opens another in a new tab: that's where the agent goes on.
-      if (targetInfo.type === "page" && targetInfo.openerId && targetInfo.openerId === this.target) {
-        this.before.push({ target: this.target, session: this.session });
-        this.loading = true;
-        void this.goTo(targetInfo.targetId)
-          .catch(() => undefined)
-          .finally(() => (this.loading = false));
-      }
-      return;
-    }
     if (method === "Target.targetDestroyed") {
-      if (params.targetId === this.target) void this.leave(false).catch(() => undefined);
+      const at = this.sheets.findIndex((sheet) => sheet.target === params.targetId);
+      if (at >= 0) this.sheets.splice(at, 1);
       return;
     }
-    if (sessionId !== this.session) return;
+    const sheet = this.sheets.find((each) => each.session === sessionId);
+    if (!sheet) return;
     switch (method) {
       case "Page.frameStartedLoading":
-        if (params.frameId === this.frame) this.loading = true;
+        if (params.frameId !== sheet.frame) break;
+        sheet.loading = true;
+        sheet.began = true;
         break;
       case "Page.frameStoppedLoading":
-        if (params.frameId === this.frame) this.loading = false;
+        if (params.frameId === sheet.frame) sheet.loading = false;
         break;
       case "Page.frameNavigated": {
-        const { frame } = params as { frame: { id: string; parentId?: string; url: string } };
+        const { frame } = params as { frame: { id: string; parentId?: string; loaderId: string; url: string; unreachableUrl?: string } };
         if (frame.parentId) break;
-        this.frame = frame.id;
-        this.url = frame.url;
-        this.world = 0;
+        sheet.frame = frame.id;
+        sheet.document = frame.loaderId;
+        sheet.url = frame.url;
+        sheet.unreachable = Boolean(frame.unreachableUrl);
+        sheet.world = 0;
         break;
       }
       case "Page.navigatedWithinDocument":
-        if (params.frameId === this.frame) this.url = String(params.url);
+        if (params.frameId === sheet.frame) sheet.url = String(params.url);
         break;
       case "Page.javascriptDialogOpening":
-        this.answer(String(params.type), String(params.message));
+        this.answer(sheet, String(params.type), String(params.message));
         break;
+      case "Fetch.requestPaused": {
+        const { requestId, frameId, request } = params as { requestId: string; frameId: string; request: { url: string } };
+        const go = () => this.judge(sheet, requestId, request.url, frameId === sheet.frame);
+        if (this.held && frameId === sheet.frame) this.held.push(go);
+        else go();
+        break;
+      }
     }
   }
 
+  /** A request for a page: it goes out, or it doesn't, and the bot hears where that would have led. */
+  private judge(sheet: Sheet, requestId: string, url: string, itself: boolean): void {
+    const refused = itself ? this.refuses(url) : isInside(url) && siteOf(url) !== siteOf(sheet.url);
+    const [method, params] = refused ? ["Fetch.failRequest", { requestId, errorReason: itself ? "Aborted" : "BlockedByClient" }] : ["Fetch.continueRequest", { requestId }];
+    void this.chrome.send(method as string, params as Record<string, unknown>, sheet.session).catch(() => undefined);
+    if (!itself || !refused) return;
+    this.stopped = `This leads to ${siteOf(url)}, ${refused}, and nobody agreed to that, so it wasn't opened: ${url.slice(0, 2_000)}\nIf it's needed, open that address yourself with browser__open.`;
+    this.tell(this.stopped);
+    // A tab that was only opened for that stays empty.
+    if (sheet !== this.sheets[0] && !isWebAddress(sheet.url)) {
+      this.sheets.splice(this.sheets.indexOf(sheet), 1);
+      void this.shut(sheet);
+    }
+  }
+
+  private refuses(url: string): string | null {
+    if (this.persons || this.reach.sites.some((site) => isSameSite(siteOf(url), site))) return null;
+    if (isInside(url)) return "in the person's own network";
+    return this.reach.elsewhere ? null : "another site";
+  }
+
+  /** For a step that was only to get somewhere, and didn't. */
+  private explainStop(): void {
+    if (!this.stopped) return;
+    this.notes = this.notes.filter((note) => note !== this.stopped);
+    throw new BrowserProblem(this.stopped);
+  }
+
   /** "Are you sure?" gets a yes only when a person said yes to what brought it up. */
-  private answer(type: string, message: string): void {
+  private answer(sheet: Sheet, type: string, message: string): void {
     const accept = type === "alert" || type === "beforeunload" || (type === "confirm" && this.yes);
-    void this.send("Page.handleJavaScriptDialog", { accept }).catch(() => undefined);
+    void this.chrome.send("Page.handleJavaScriptDialog", { accept }, sheet.session).catch(() => undefined);
     const said = message.replace(/\s+/g, " ").trim().slice(0, 300);
-    if (type === "alert") this.notes.push(`The page said: "${said}"`);
-    else if (type !== "beforeunload") this.notes.push(`The page asked: "${said}" It got ${accept ? "a yes" : "a no: nobody was asked about that. If it should be a yes, do the same again with final true, so that a person can agree"}.`);
+    if (type === "alert") this.tell(`The page said: "${said}"`);
+    else if (type !== "beforeunload") this.tell(`The page asked: "${said}" It got ${accept ? "a yes" : "a no: nobody was asked about that. If it should be a yes, do the same again with final true, so that a person can agree"}.`);
   }
 }
 
+const reasonFor = (error: string): string | undefined => REASONS.find(([pattern]) => pattern.test(error))?.[1];
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

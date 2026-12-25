@@ -11,6 +11,14 @@ import type { Readable, Writable } from "node:stream";
 
 export type CdpEvent = { method: string; params: Record<string, unknown>; sessionId?: string };
 
+/** A tab that was just opened. It stands still until it's let go, so that whoever takes it is there before its first page. */
+export interface NewTab {
+  target: string;
+  session: string;
+  /** The tab whose page opened it. */
+  opener: string;
+}
+
 const ANSWER_MS = 20_000;
 const START_MS = 30_000;
 const CLOSE_MS = 5_000;
@@ -39,9 +47,16 @@ export function hasScreen(platform = process.platform, env: NodeJS.ProcessEnv = 
   return platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
 }
 
+interface Attached {
+  sessionId: string;
+  targetInfo: { targetId: string; openerId?: string };
+  waitingForDebugger: boolean;
+}
+
 export class Chrome {
   private readonly pending = new Map<number, { resolve(result: Record<string, unknown>): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
+  private readonly takers = new Set<(tab: NewTab) => boolean>();
   private next = 1;
   private left = "";
   closed = false;
@@ -60,7 +75,8 @@ export class Chrome {
     out.on("error", gone);
   }
 
-  static async start(program: string, profile: string, { headless = false } = {}): Promise<Chrome> {
+  /** `args`: more of Chrome's own, for tests. */
+  static async start(program: string, profile: string, { headless = false, args: more = [] as string[] } = {}): Promise<Chrome> {
     await mkdir(profile, { recursive: true });
     const args = [
       "--remote-debugging-pipe",
@@ -72,13 +88,17 @@ export class Chrome {
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
+      // Going back loads the page again, so that it's asked for like any other.
+      "--disable-back-forward-cache",
       ...(headless ? ["--headless=new"] : ["--start-minimized"]),
+      ...more,
       "about:blank",
     ];
     const child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: false });
     const chrome = new Chrome(child, child.stdio[3] as Writable, child.stdio[4] as Readable);
     try {
-      await chrome.send("Target.setDiscoverTargets", { discover: true }, undefined, START_MS); // tells of tabs a page opens
+      await chrome.send("Target.setDiscoverTargets", { discover: true }, undefined, START_MS); // tells of tabs that close
+      await chrome.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] }); // and of new ones
     } catch (error) {
       chrome.kill();
       throw error;
@@ -89,6 +109,16 @@ export class Chrome {
   on(listener: (event: CdpEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** `take` answers whether it takes a new tab, and then lets it go itself (`letGo`). One nobody takes is the person's own. */
+  onNewTab(take: (tab: NewTab) => boolean): () => void {
+    this.takers.add(take);
+    return () => this.takers.delete(take);
+  }
+
+  async letGo(session: string): Promise<void> {
+    await this.send("Runtime.runIfWaitingForDebugger", {}, session);
   }
 
   send(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs = ANSWER_MS): Promise<Record<string, unknown>> {
@@ -137,9 +167,16 @@ export class Chrome {
         if (message.error) waiting.reject(new Error(message.error.message ?? "The browser refused."));
         else waiting.resolve(message.result ?? {});
       } else if (message.method) {
+        if (message.method === "Target.attachedToTarget") this.arrived(message.params as unknown as Attached);
         for (const listener of this.listeners) listener({ method: message.method, params: message.params ?? {}, sessionId: message.sessionId });
       }
     }
+  }
+
+  private arrived({ sessionId: session, targetInfo, waitingForDebugger }: Attached): void {
+    if (!waitingForDebugger) return;
+    const tab = { target: targetInfo.targetId, session, opener: targetInfo.openerId ?? "" };
+    if (![...this.takers].some((take) => take(tab))) void this.letGo(session).catch(() => undefined);
   }
 
   private end(): void {

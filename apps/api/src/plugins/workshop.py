@@ -4,11 +4,15 @@
 BotDesk's own server: no code, no other company, the same on every model. The file goes into the bot's folder as
 `files.save` would put it there: versions kept, read back, with Undo; and it's shown in the chat with the bot's reply.
 
-`workshop.run` works something out with code, in the sandbox of the AI company whose key the organization added
-(`services/code_work.py`): for what takes more than laying out words. It's only offered when there's such a key.
+`workshop.run` works something out with code, in the sandbox of the bot's own AI company (`services/code_work.py`): for
+what takes more than laying out words. When that company has none and the organization has a key of another that does,
+the bot gets `workshop.run_at_openai` (or `_anthropic`) instead: the same, but the files go to a company the bot
+doesn't work with, so it counts as sending something out. A tool's risk is fixed, so that takes a tool of its own;
+`code_work.offered` says which of them a run gets.
 
 What they take is forgiving on purpose (rows as CSV, as objects or as JSON text; a table in `text`): a small model
-gets one of those wrong often, and what it meant is clear. What isn't clear is refused with how to put it right.
+gets one of those wrong often, and what it meant is clear. What isn't clear, or has no place in the file, is refused
+with how to put it right: nothing a bot gives is left out without a word.
 
 A core plugin like Files; the handlers call `WorkshopAccess`, provided by the app (`services/workshop_tools.py`).
 """
@@ -16,26 +20,37 @@ A core plugin like Files; the handlers call `WorkshopAccess`, provided by the ap
 import csv
 import io
 import json
+from collections.abc import Iterable, Sequence
 from typing import Annotated, Any, Protocol
 
 from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec, UndoResult
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
+from src.office import writable
 from src.office.charts import ChartKind
 from src.plugins.files import MAX_SAVE_CHARS, changed
 
 WORKSHOP_PLUGIN_ID = "workshop"
 WORKSHOP_WRITE = "workshop.write"
 WORKSHOP_RUN = "workshop.run"
+COMPANIES = {"anthropic": "Anthropic", "openai": "OpenAI"}  # that run code in a sandbox (`model_providers/sandboxes`)
 WRITE_TIMEOUT_SECONDS = 90.0  # a big workbook, on a busy server
 RUN_TIMEOUT_SECONDS = 600.0  # another model works, runs code and looks at what came of it: minutes, not seconds
 
 Value = str | int | float | bool | None
 
 
+def run_at(company: str) -> str:
+    """The tool that runs code at a company that isn't the bot's own."""
+    return f"{WORKSHOP_RUN}_at_{company}"
+
+
+WORKSHOP_RUNS = (WORKSHOP_RUN, *(run_at(company) for company in COMPANIES))
+
+
 class WorkshopAccess(Protocol):
     async def write(self, ctx: ToolContext, args: "WriteArgs") -> ToolResult: ...
-    async def run(self, ctx: ToolContext, args: "RunArgs") -> ToolResult: ...
+    async def run(self, ctx: ToolContext, args: "RunArgs", company: str = "") -> ToolResult: ...
     async def confirm(self, ctx: ToolContext, result: ToolResult) -> Confirmation:
         """Whether what `result` says was made is in storage, and opens."""
         ...
@@ -47,10 +62,53 @@ def _from_text(value: Any) -> Any:
     """Models write a list as JSON text now and then."""
     if isinstance(value, str) and value.strip()[:1] in ("[", "{"):
         try:
-            return json.loads(value)
-        except ValueError:
+            return _writable(json.loads(value))
+        except (ValueError, RecursionError):
             return value
     return value
+
+
+def _writable(value: Any) -> Any:
+    if isinstance(value, str):
+        return writable(value)
+    if isinstance(value, list):
+        return [_writable(each) for each in value]
+    if isinstance(value, dict):
+        return {str(name): _writable(each) for name, each in value.items()}
+    return value
+
+
+# How something looks isn't lost words: BotDesk's own layout stands in for it.
+_LOOKS = frozenset(
+    """
+    align alignment animation background bg bold center color colour depth fill font format height id indent
+    index italic key kind layout level order position size slide_number slide_type style template theme
+    transition type underline width
+    """.split()  # noqa: SIM905 - easier to read
+)
+
+
+def _said(value: dict[str, Any]) -> dict[str, Any]:
+    """What it says, without how it looks."""
+    return {
+        name: each
+        for name, each in value.items()
+        if name.lower() not in _LOOKS and not isinstance(each, bool) and each not in (None, "", [], {})
+    }
+
+
+def _refuse_others(value: dict[str, Any], known: Iterable[str], what: str, instead: str) -> None:
+    known = set(known)
+    if others := [name for name in _said(value) if name not in known]:
+        raise ValueError(f"{what} has no `{others[0][:60]}`: {instead}")
+
+
+def _one_of(value: dict[str, Any], names: Sequence[str], what: str) -> Any:
+    """What stands under any of these names, which mean the same."""
+    given = [name for name in names if value.get(name) not in (None, "", [], {})]
+    if len(given) > 1 and value[given[0]] != value[given[1]]:
+        raise ValueError(f"{what} can't have both `{given[0]}` and `{given[1]}`: put it all in `{names[0]}`.")
+    return value[given[0]] if given else None
 
 
 def _rows(value: Any) -> Any:
@@ -116,31 +174,63 @@ class SheetArgs(BaseModel):
             return {"rows": value}
         if not isinstance(value, dict):
             return value
-        given = next((value[name] for name in ("headings", "headers", "columns") if value.get(name)), None)
-        rows = _rows(value.get("rows", value.get("data")))
-        if isinstance(rows, list) and isinstance(given, list) and all(isinstance(each, str) for each in given):
-            rows = rows if rows[:1] == [given] else [given, *rows]
-        return {**value, "rows": rows, "chart": value.get("chart") or "none"}
+        names, tables, headings = ("name", "title"), ("rows", "data"), ("headings", "headers", "columns")
+        _refuse_others(
+            value,
+            (*names, *tables, *headings, "chart", "chart_columns"),
+            "a sheet",
+            "everything on it stands in `rows`.",
+        )
+        given = _from_text(_one_of(value, headings, "a sheet"))
+        rows = _rows(_one_of(value, tables, "a sheet") or [])
+        if given is not None:
+            if not isinstance(given, list) or not all(isinstance(each, str) for each in given):
+                raise ValueError("the headings are words, and stand in the first of the `rows`.")
+            rows = [given, *rows] if isinstance(rows, list) and rows[:1] != [given] else rows
+        return {
+            "name": _one_of(value, names, "a sheet") or "",
+            "rows": rows,
+            "chart": value.get("chart") or "none",
+            "chart_columns": value.get("chart_columns"),
+        }
 
 
-def _points(value: Any) -> Any:
+def _points(value: Any) -> list[str]:
     """Points as lines of text, a step in with two spaces, from lists in lists or one text."""
     value = _from_text(value)
     if isinstance(value, str):
         return [line for line in value.split("\n") if line.strip()]
+    if isinstance(value, dict):
+        return _point(value)
     if not isinstance(value, list):
-        return [] if value is None else value
+        return [] if value is None or isinstance(value, bool) else [str(value)]
     found: list[str] = []
     for each in value:
         if isinstance(each, list):
-            found += [f"  {line}" for line in _points(each)]
-        elif isinstance(each, dict):  # {"text": …, "bullets": […]}
-            texts = [text for text in each.values() if isinstance(text, str)]
-            found += texts[:1]
-            found += [f"  {line}" for more in each.values() if isinstance(more, list) for line in _points(more)]
+            found += _step_in(_points(each))
         else:
-            found.append(str(each))
+            found += [each] if isinstance(each, str) else _points(each)
     return found
+
+
+def _point(given: dict[str, Any]) -> list[str]:
+    """`{"title": …, "text": …, "bullets": […]}`: one point, and everything else it says a step in below it."""
+    said = _said(given)
+    heads = [
+        name for name in ("title", "heading", "text", "point", *said) if isinstance(said.get(name), (str, int, float))
+    ]
+    head = _points(said.pop(heads[0])) if heads else []
+    below = [line for each in said.values() for line in _points(each)]
+    lines = [*head[:1], *_step_in(head[1:]), *(_step_in(below) if head else below)]
+    level = next((given[name] for name in ("level", "indent", "depth") if type(given.get(name)) is int), 0)
+    return _step_in(lines, min(max(level, 0), 4))
+
+
+def _step_in(lines: Iterable[str], steps: int = 1) -> list[str]:
+    return ["  " * steps + line for line in lines]
+
+
+_POINTS = ("bullets", "points", "content", "text", "body")
 
 
 class SlideArgs(BaseModel):
@@ -170,17 +260,29 @@ class SlideArgs(BaseModel):
             return {"title": title, "bullets": below}
         if not isinstance(value, dict):
             return value
-        points: Any = next(
-            (value[name] for name in ("bullets", "points", "content", "text", "body") if value.get(name)), []
+        titles, tables = ("title", "heading", "headline"), ("rows", "table")
+        pictures, notes = ("picture", "image"), ("notes", "speaker_notes")
+        _refuse_others(
+            value,
+            (*titles, "subtitle", *_POINTS, *tables, "chart", "chart_columns", *pictures, *notes),
+            "a slide",
+            "it has a `title`, `bullets`, `rows`, a `chart` of them, a `picture` and `notes`.",
         )
-        table = value.get("rows") or value.get("table") or []
+        table = _from_text(_one_of(value, tables, "a slide") or [])
         if isinstance(table, dict):
-            table = [table.get("headers") or table.get("headings") or [], *(table.get("rows") or [])]
+            table = SheetArgs.model_validate(table).rows
         return {
-            **{name: each for name, each in value.items() if each is not None},
-            "bullets": points,
+            "title": _one_of(value, titles, "a slide") or "",
+            "bullets": [
+                line
+                for name in ("subtitle", *(name for name in value if name in _POINTS))
+                for line in _points(value.get(name))
+            ],
             "rows": table,
             "chart": value.get("chart") or "none",
+            "chart_columns": value.get("chart_columns"),
+            "picture": _one_of(value, pictures, "a slide") or "",
+            "notes": _one_of(value, notes, "a slide") or "",
         }
 
 
@@ -225,6 +327,19 @@ class WriteArgs(BaseModel):
         description="True for the shared folder every bot in the organization can read; false (default) for your own.",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _as_meant(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        value = _writable(value)
+        if others := [name for name in _said(value) if name not in cls.model_fields]:
+            raise ValueError(
+                f"there's no `{others[0][:60]}` here: all of a document goes in `text`, a workbook's in `sheets` and "
+                "a presentation's in `slides`."
+            )
+        return value
+
 
 class RunArgs(BaseModel):
     task: str = Field(
@@ -246,6 +361,14 @@ class RunArgs(BaseModel):
     shared: bool = Field(default=False, description="True: keep what it makes in the shared folder.")
 
 
+_USES = (
+    "For sums and statistics over big files, charts as pictures, changing, combining or converting files, or a file "
+    "that needs more than workshop.write can. It takes a few minutes and costs more, so make plain documents, tables "
+    "and slides with workshop.write. It has no internet. Files it makes are kept in your folder and stand with your "
+    "reply."
+)
+
+
 class _Unavailable:
     async def _refuse(self, *_: Any, **__: Any) -> Any:
         raise RuntimeError("Files can't be made here.")
@@ -261,6 +384,32 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
 
     async def run(args: RunArgs, ctx: ToolContext) -> ToolResult:
         return await workshop.run(ctx, args)
+
+    def at_another_company(company: str, name: str) -> ToolSpec:
+        async def run_there(args: RunArgs, ctx: ToolContext) -> ToolResult:
+            return await workshop.run(ctx, args, company)
+
+        def asks(args: RunArgs) -> str:
+            sent = ", ".join(args.files) or "this task"
+            return f"Send {sent} to {name} and work it out there with code: {args.task[:120]}"
+
+        return ToolSpec(
+            name=run_at(company).removeprefix(f"{WORKSHOP_PLUGIN_ID}."),
+            title=f"Work it out with code at {name}",
+            description=(
+                f"Have something worked out by running code in a sandbox at {name}. That isn't the AI company you work "
+                f"with, so the task and the files go to another company, and a person may be asked first. {_USES}"
+            ),
+            args_model=RunArgs,
+            risk="external-send",
+            handler=run_there,
+            untrusted_output=True,
+            summarize=asks,
+            confirm=confirm,
+            undo=undo,
+            changed=changed,
+            done=lambda args: f"{', '.join(args.make) or 'It'} worked out with code at {name}",
+        )
 
     async def confirm(_args: BaseModel, result: ToolResult, ctx: ToolContext) -> Confirmation:
         return await workshop.confirm(ctx, result)
@@ -300,11 +449,8 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
                 name="run",
                 title="Work it out with code",
                 description=(
-                    "Have something worked out by running code, in a sandbox at the AI company of this bot: sums and "
-                    "statistics over big files, charts as pictures, changing, combining or converting files, or a "
-                    "file that needs more than workshop.write can. It takes a few minutes and costs more, so make "
-                    "plain documents, tables and slides with workshop.write. It has no internet, and the files you "
-                    "give go to that company. Files it makes are kept in your folder and stand with your reply."
+                    "Have something worked out by running code, in a sandbox at the AI company you work with, where "
+                    f"the files you give go. {_USES}"
                 ),
                 args_model=RunArgs,
                 risk="write-internal",
@@ -316,6 +462,7 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
                 changed=changed,
                 done=lambda args: f"{', '.join(args.make)} made with code" if args.make else "Worked out with code",
             ),
+            *(at_another_company(company, name) for company, name in COMPANIES.items()),
         ),
         auth=None,
     )

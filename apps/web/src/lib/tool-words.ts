@@ -96,6 +96,8 @@ const TOOLS: Record<string, Words> = {
 
   "workshop.write": words("Making a file", "Made a file", "make a file", { about: fileAt, short: { doing: "Making", did: "Made", base: "make" }, many: (n) => `Made ${n} files` }),
   "workshop.run": words("Working it out with code", "Worked it out with code", "work it out with code", { many: (n) => `Worked it out with code, ${n} times` }),
+  "workshop.run_at_anthropic": words("Working it out with code at Anthropic", "Worked it out with code at Anthropic", "work it out with code at Anthropic"),
+  "workshop.run_at_openai": words("Working it out with code at OpenAI", "Worked it out with code at OpenAI", "work it out with code at OpenAI"),
 
   "platform.list_bots": words("Looking at your bots", "Looked at your bots", "look at your bots"),
   "platform.get_bot": words("Looking at a bot's settings", "Looked at a bot's settings", "look at a bot's settings"),

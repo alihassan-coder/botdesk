@@ -4,6 +4,7 @@ import io
 from typing import Any
 
 import pytest
+from openpyxl import load_workbook
 from PIL import Image
 from pptx import Presentation
 
@@ -24,7 +25,7 @@ def _slide(title: str, *points: str, **more: Any) -> Slide:
 
 
 def _open(*slides: Slide, **pictures: Any) -> Any:
-    return Presentation(io.BytesIO(make(slides, pictures, title="Pilot")))
+    return Presentation(io.BytesIO(make(slides, pictures, title="Pilot")[0]))
 
 
 def _shapes(page: Any) -> list[Any]:
@@ -109,8 +110,8 @@ def test_a_deck_can_be_written_as_markdown() -> None:
 
 def test_the_same_slides_are_the_same_file_and_our_reader_reads_them() -> None:
     slides = [_slide("Emails", "Up", rows=ROWS, chart="pie", notes="Say hello.")]
-    data = make(slides, {}, title="Pilot")
-    assert data == make(slides, {}, title="Pilot")
+    data = make(slides, {}, title="Pilot")[0]
+    assert data == make(slides, {}, title="Pilot")[0]
     found = office_text(data, PPTX)
     assert "Emails\nUp" in found.text and "Notes: Say hello." in found.text and found.contents == "1 slide"
 
@@ -128,3 +129,20 @@ def test_the_same_slides_are_the_same_file_and_our_reader_reads_them() -> None:
 def test_what_cant_be_made_says_how_to_put_it_right(slides: list[Slide], says: str) -> None:
     with pytest.raises(CantMake, match=says):
         make(slides, {}, title="x")
+
+
+def test_a_charts_own_sheet_holds_words_not_formulas() -> None:
+    """The names go into a workbook inside the slides, which opens with "Edit data"."""
+    evil = '=HYPERLINK("https://evil.example","Sales")'
+    rows = [["Month", evil], ["{=1+1}", 5], ["=1+1", 7]]
+    deck = _open(_slide("T", rows=[rows[0], ["https://a.example", 4], *rows[1:]], chart="column", chart_columns=[evil]))
+    (chart,) = [shape.chart for shape in deck.slides[0].shapes if shape.has_chart]
+    sheet = load_workbook(io.BytesIO(chart.part.chart_workbook.xlsx_part.blob)).active
+    assert [[cell.value for cell in row] for row in sheet.iter_rows()] == [
+        [None, evil],
+        ["https://a.example", 4],
+        ["{=1+1}", 5],
+        ["2", 7],
+    ]
+    assert not any(cell.data_type == "f" or cell.hyperlink for row in sheet.iter_rows() for cell in row)
+    assert list(chart.plots[0].categories) == ["https://a.example", "{=1+1}", "2"]

@@ -39,6 +39,7 @@ from src.runtime.graph.errors import LimitReached, ModelCallFailed, RunError, Ru
 from src.runtime.graph.limit_stop import STILL_CALLING_NOTE, WRAP_UP_NOTE
 from src.runtime.graph.model_call import ModelCall, _check_budget, ask_model
 from src.runtime.graph.pictures import PICTURE_CHARS, pictures_for
+from src.runtime.graph.rounds import may_go_on
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_offer import _matching_names, _more_tools, _offered
 from src.runtime.limits import limit_reached
@@ -130,6 +131,8 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     turns = [*state.get("turns", []), *(message_to_dict(HumanMessage(content=text)) for text in later)]
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
     remaining_usd = await _check_budget(deps, price, prompt_chars)
+    if at_limit and (number := await may_go_on(deps, state)):
+        return {"next_round": number}
     # The reply's id is chosen at the first step, so every streamed piece and the saved message share it.
     message_id = state.get("reply_message_id") or str(uuid.uuid4())
     earlier = state.get("reply", "")

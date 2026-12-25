@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import utcnow
 from src.models import Approval, Run, ToolExecution
 from src.plugins.follow_ups import SET_FOLLOW_UP
+from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
 from src.plugins.web import WEB_HELPERS
 from src.runtime.helper_card import helpers_part
@@ -440,3 +441,17 @@ async def most_used(
         .limit(limit)
     )
     return [name for name, _ in rows]
+
+
+async def declared_risks(
+    db: AsyncSession, run_id: uuid.UUID, registry: ToolRegistry, *, statuses: Collection[str]
+) -> list[str]:
+    """The risk of each of the run's calls in these statuses, as its tool declares it: the recorded one is higher
+    once the run has read outside text, where opening a page counts as sending."""
+    calls = await db.execute(
+        select(ToolExecution.tool_name, ToolExecution.risk).where(
+            ToolExecution.run_id == run_id, ToolExecution.status.in_(statuses)
+        )
+    )
+    found = [(registry.get(name), recorded) for name, recorded in calls]
+    return [tool.spec.risk if tool else recorded for tool, recorded in found]

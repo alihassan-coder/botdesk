@@ -16,6 +16,7 @@
                      (none left, a check that found nothing new) → end_quietly
                      (at the limit) call_model answers with what it has → save_reply → remember →
                         stopped_at_limit ─(Continue)→ call_model
+                     (at the limit, its plan unfinished) → next_round → call_model
 
 Tool calls are handled one at a time (ADR 0004 §7), except reads the model asked for together:
 `run_reads` runs those at the same time first (`tool_calls.py`). Helpers (ADR 0047) are one step of the
@@ -46,6 +47,7 @@ from src.runtime.graph.limit_stop import stopped_at_limit
 from src.runtime.graph.model_step import call_model
 from src.runtime.graph.quiet_end import end_quietly
 from src.runtime.graph.reply import remember, save_reply
+from src.runtime.graph.rounds import NEXT_ROUND, next_round
 from src.runtime.graph.routing import (
     after_call,
     after_check,
@@ -92,6 +94,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("helper", helper, input_schema=HelperJob)
     graph.add_node("helpers_done", helpers_done)
     graph.add_node("end_quietly", end_quietly)  # a check that found nothing new (ADR 0054)
+    graph.add_node(NEXT_ROUND, next_round)  # goes on by itself at its limit (ADR 0054)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "recall")
     graph.add_conditional_edges("recall", after_recall)
@@ -117,4 +120,5 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_edge("save_reply", "remember")
     graph.add_conditional_edges("remember", after_remember)
     graph.add_edge("stopped_at_limit", "call_model")
+    graph.add_edge(NEXT_ROUND, "call_model")
     return graph.compile(checkpointer=checkpointer)

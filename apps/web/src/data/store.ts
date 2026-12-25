@@ -48,7 +48,7 @@ import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, 
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
-import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, upsertFollowUp, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
+import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, upsertFollowUp, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals, type WorkRound } from "./api/run-events";
 import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
@@ -67,7 +67,7 @@ import type {
 export type NewBotInput = Pick<
   Bot,
   "name" | "role" | "description" | "avatarColor" | "modelId" | "securityLevel" | "computerMode" | "instructions" | "monthlyBudgetUsd"
-> & Partial<Pick<Bot, "memoryEnabled" | "checksEnabled" | "computer" | "backupModelId" | "maxSteps" | "maxMinutes">>;
+> & Partial<Pick<Bot, "memoryEnabled" | "checksEnabled" | "carriesOn" | "computer" | "backupModelId" | "maxSteps" | "maxMinutes">>;
 
 /** What you pick to start a group chat. You're in it anyway, so leave yourself out of `userIds`. */
 export interface NewGroupInput {
@@ -4864,7 +4864,7 @@ function createMockBot(input: NewBotInput) {
     ...st,
     bots: [
       ...st.bots,
-      { memoryEnabled: true, checksEnabled: true, computer: "browser", ...input, id: botId, handle, status: "idle", statusText: "Just hired", connectionIds: [], createdAt: now(), spentThisMonthUsd: 0 },
+      { memoryEnabled: true, checksEnabled: true, carriesOn: true, computer: "browser", ...input, id: botId, handle, status: "idle", statusText: "Just hired", connectionIds: [], createdAt: now(), spentThisMonthUsd: 0 },
     ],
     threads: [
       {
@@ -5655,6 +5655,12 @@ export const useReplyLocalTurn = (messageId: string): LocalTurn | null | undefin
       },
       [messageId],
     ),
+  );
+
+/** Which round of its limits the run writing this reply is in, once it goes on by itself (ADR 0054). */
+export const useWorkRound = (messageId: string): WorkRound | undefined =>
+  useStore(
+    useCallback((s: State) => s.runs.find((r) => r.messageId === messageId || typingId(r.id) === messageId)?.round, [messageId]),
   );
 
 /** The run writing this reply, while its local turn waits (ADR 0040). */

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.database import utcnow
 from src.core.time_zones import time_zone
-from src.models import Run, Task, ToolExecution
+from src.models import Run, Task
 from src.models.follow_up import FollowUp
 from src.plugins.follow_ups import SetArgs
 from src.plugins.registry import ToolRegistry
@@ -25,6 +25,7 @@ from src.services import follow_up_service, run_service
 from src.services.follow_up_service import MAX_IN_CHAT, MAX_PER_BOT, Chain
 from src.services.follow_up_when import BadTime, When, end_of, in_words
 from src.services.run_event_service import lock_chat
+from src.services.tool_execution_service import declared_risks
 
 NO_PERSON = "Nobody asked for this work, so there's nobody to come back for. Say what's left in your answer."
 IS_A_TASK = (
@@ -171,18 +172,9 @@ class FollowUpTools:
 
 
 async def did_something(db: AsyncSession, run_id: uuid.UUID, registry: ToolRegistry) -> bool:
-    """Whether the run changed anything outside BotDesk, or may have: then it can't end without a word. By the
-    risk a tool declares, as after outside text the recorded one counts opening a page as sending."""
-    calls = await db.execute(
-        select(ToolExecution.tool_name, ToolExecution.risk).where(
-            ToolExecution.run_id == run_id, ToolExecution.status.in_(("started", "succeeded", "unknown"))
-        )
-    )
-    for name, risk in calls:
-        tool = registry.get(name)
-        if (tool.spec.risk if tool else risk) not in STAYS_INSIDE:
-            return True
-    return False
+    """Whether the run changed anything outside BotDesk, or may have: then it can't end without a word."""
+    done = await declared_risks(db, run_id, registry, statuses=("started", "succeeded", "unknown"))
+    return any(risk not in STAYS_INSIDE for risk in done)
 
 
 def _zone(name: str | None) -> ZoneInfo:

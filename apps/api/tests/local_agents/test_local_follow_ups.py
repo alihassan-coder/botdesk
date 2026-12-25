@@ -21,7 +21,7 @@ IN_3_DAYS = {"title": "Check the deploy", "what": "See whether the deploy went t
 
 async def _follow_up(desk: Desk) -> FollowUp:
     async with desk.db() as db:
-        found = await db.scalar(select(FollowUp))
+        found: FollowUp | None = await db.scalar(select(FollowUp))
     assert found is not None
     return found
 

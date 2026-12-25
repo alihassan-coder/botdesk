@@ -79,8 +79,10 @@ class Run(IdMixin, CreatedAtMixin, Base):
     max_seconds: Mapped[int] = mapped_column(Integer)
     steps_used: Mapped[int] = mapped_column(Integer, default=0)
     # Carrying on by itself at a limit (ADR 0054 §2): which round of its limits it is in, and how long it has
-    # worked in all (`max_seconds` counts each stretch anew).
+    # worked in all (`max_seconds` counts each stretch anew). `round_progress`: how much it had got done when this
+    # round began (`round_service`).
     round: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    round_progress: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     worked_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     # Set once a tool returned outside text (an email, a web page): from then on risky calls ask.
     tainted: Mapped[bool] = mapped_column(default=False)

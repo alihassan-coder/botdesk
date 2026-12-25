@@ -128,6 +128,8 @@ export interface Bot {
   memoryEnabled: boolean;
   /** Another AI checks its work before the reply is saved (ADR 0041). Missing: on. */
   checksEnabled?: boolean;
+  /** At a limit with its plan unfinished it goes on by itself, a few times (ADR 0054). Missing: on. */
+  carriesOn?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
 }

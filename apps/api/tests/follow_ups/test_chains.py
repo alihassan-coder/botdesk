@@ -67,7 +67,7 @@ async def test_it_cant_move_the_end_a_person_gave(world: World) -> None:
     world.plan(follow_up(in_days=1, until="2027-04-05"))
     await world.later(days=1)
     first, second = await world.follow_ups()
-    assert second.until == first.until
+    assert first.until is not None and second.until == first.until
     world.plan(follow_up(in_days=1, until="2027-03-04"))
     await world.later(days=1)
     assert (await world.follow_ups())[-1].until == first.until - timedelta(days=1)  # sooner is fine

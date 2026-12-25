@@ -82,6 +82,7 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("follow_up_id", sa.Uuid(), nullable=True))
         batch_op.add_column(sa.Column("quiet", sa.Boolean(), server_default=sa.false(), nullable=False))
         batch_op.add_column(sa.Column("round", sa.Integer(), server_default=sa.text("1"), nullable=False))
+        batch_op.add_column(sa.Column("round_progress", sa.Integer(), server_default=sa.text("0"), nullable=False))
         batch_op.add_column(sa.Column("worked_seconds", sa.Integer(), server_default=sa.text("0"), nullable=False))
         batch_op.create_foreign_key(RUN_FK, "follow_ups", ["follow_up_id"], ["id"], ondelete="SET NULL")
     with op.batch_alter_table("bots", schema=None) as batch_op:
@@ -139,6 +140,7 @@ def downgrade() -> None:
     with op.batch_alter_table("runs", schema=None) as batch_op:
         batch_op.drop_constraint(RUN_FK, type_="foreignkey")
         batch_op.drop_column("worked_seconds")
+        batch_op.drop_column("round_progress")
         batch_op.drop_column("round")
         batch_op.drop_column("quiet")
         batch_op.drop_column("follow_up_id")

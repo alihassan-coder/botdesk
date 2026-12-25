@@ -74,6 +74,8 @@ export interface ActiveRun {
   waited?: ReplyWait;
   /** Why it needs attention. */
   error?: string;
+  /** It reached its limit with work left and goes on by itself (ADR 0054): the round it is in. Unset: its first. */
+  round?: WorkRound;
   /** The Tasks a `waiting_handoff` run waits for, when the stream said (the active-runs list doesn't). */
   taskIds?: string[];
   /** The newest of its events this chat has applied (event ids only grow within a chat). */
@@ -86,6 +88,11 @@ export interface ActiveRun {
   queued?: boolean;
   /** Send now was pressed: the bot working in the chat reads its message at its next step. */
   sendingNow?: boolean;
+}
+
+export interface WorkRound {
+  number: number;
+  of: number;
 }
 
 export interface ChatSlice {
@@ -246,6 +253,11 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const reply = replyOf(chat, event.runId);
       const messages = chat.messages.map((m) => (m === reply ? { ...m, status: "streaming" as const } : m));
       return { ...chat, messages, runs: upsertRun(chat.runs, resumed) };
+    }
+
+    case "run_round": {
+      if (!run) return chat; // a replay of a run that has ended
+      return { ...chat, runs: upsertRun(chat.runs, { ...run, round: { number: event.data.round, of: event.data.of } }) };
     }
 
     case "plan_updated":
@@ -426,6 +438,7 @@ export function withActiveRuns(
       ...(known && leaveDesktop(known)), id: apiRun.id, threadId, botId: apiRun.botId, status: undefined, error: undefined,
       triggerMessageId: apiRun.triggerMessageId ?? known?.triggerMessageId,
       queued: queued || undefined, sendingNow: queued ? known?.sendingNow : undefined,
+      round: roundOf(apiRun) ?? known?.round,
     };
     next = { ...next, runs: upsertRun(next.runs, running) };
     if (apiRun.status === "running" && !replyOf(next, apiRun.id)) {
@@ -441,6 +454,8 @@ export function withActiveRuns(
   if (!next.runs.some(unsaid)) return next;
   return { ...next, runs: next.runs.map((r) => (unsaid(r) ? { ...r, ...whose({ requesterId: requesters.get(r.id) }) } : r)) };
 }
+
+const roundOf = ({ round = 1, rounds }: ApiRun): WorkRound | undefined => (round > 1 && rounds ? { number: round, of: rounds } : undefined);
 
 /** Whose run it was, for its notice: only they may set it going again. */
 const whose = (run?: { requesterId?: string | null }): Pick<Message, "requesterId"> => (run?.requesterId ? { requesterId: run.requesterId } : {});

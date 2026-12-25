@@ -9,6 +9,7 @@ from src.plugins.team import HANDOFF_TOOL
 from src.plugins.web import WEB_HELPERS
 from src.runtime import tool_search
 from src.runtime.graph.correcting import is_correcting
+from src.runtime.graph.rounds import NEXT_ROUND
 from src.runtime.graph.state import RunState
 from src.runtime.plans import UPDATE_PLAN
 from src.runtime.skills import READ_SKILL
@@ -59,7 +60,11 @@ def after_desktop_turn(state: RunState) -> Literal["check_answer", "call_model",
 
 def after_model(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "check_answer"]:
+) -> Literal[
+    "find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "check_answer", "next_round"
+]:
+    if state.get("next_round"):
+        return NEXT_ROUND
     return _next_call(state) or ("call_model" if state.get("answer_again") else "check_answer")
 
 

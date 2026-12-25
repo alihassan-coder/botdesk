@@ -431,6 +431,20 @@ const apiRun = (patch: Partial<ApiRun> = {}): ApiRun => ({
 });
 const empty: ChatSlice = { ...start, runs: [] };
 
+describe("a long task that goes on by itself (ADR 0054)", () => {
+  it("run_round says which round it is in, and its end takes that away", () => {
+    const later = play(started, delta("Two done. "), event({ kind: "run_round", data: { round: 2, of: 4 } }));
+    expect(later.runs[0].round).toEqual({ number: 2, of: 4 });
+    expect(only(later)).toMatchObject({ status: "streaming" });
+    expect(applyRunEvent(later, cancelled).runs).toEqual([]);
+  });
+
+  it("a chat opened in the middle of it knows the round too; the first round is nothing to mention", () => {
+    expect(withActiveRuns(empty, "t1", [apiRun({ round: 3, rounds: 4 })]).runs[0].round).toEqual({ number: 3, of: 4 });
+    expect(withActiveRuns(empty, "t1", [apiRun({ round: 1, rounds: 4 })]).runs[0].round).toBeUndefined();
+  });
+});
+
 describe("withActiveRuns (the chat's runs that haven't finished, when it opens)", () => {
   it("a running bot shows thinking", () => {
     const chat = withActiveRuns(empty, "t1", [apiRun()]);

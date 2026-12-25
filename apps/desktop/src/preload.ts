@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld(
       openFolder: async () => {
         await call("botdesk:local-agents:open-folder");
       },
+      /** Signs the bots' own browser out everywhere: closes it and takes away what it kept (ADR 0058). */
+      forgetSites: () => call("botdesk:local-agents:forget-sites"),
       onChange: (listener: unknown) => listen("botdesk:local-agents:state", listener),
     }),
     /** New versions of this app: what's new, the download, and restarting into it. */

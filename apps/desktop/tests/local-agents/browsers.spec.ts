@@ -57,6 +57,15 @@ test("each chat has its own tab, each bot its own sign-ins, and those are still 
   expect((await call("nova", "one", "open", { url: `${site}/` })).text).toContain("Hello who=ali");
 });
 
+test("the sign-ins are gone when the person forgets them, also while a page is open", async () => {
+  expect(browsers.kept()).toBe(false);
+  await call("nova", "one", "open", { url: `${site}/sign-in` });
+  expect(browsers.kept()).toBe(true);
+  await browsers.forget();
+  expect(browsers.kept()).toBe(false);
+  expect((await call("nova", "one", "open", { url: `${site}/` })).text).toContain("Hello stranger");
+});
+
 test("a file a page gives lands in the working folder, and the bot hears where", async () => {
   await call("nova", "one", "open", { url: `${site}/` });
   const page = await call("nova", "one", "read");

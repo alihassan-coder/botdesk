@@ -6,6 +6,7 @@ import { actions, useDesktops } from "@/data/store";
 import type { LocalAgentsState } from "@/data/types";
 import { localAgentName } from "@/lib/local-agents";
 import { cn } from "@/lib/utils";
+import { ForgetSitesButton } from "./forget-sites-button";
 import { RenameDesktopDialog } from "./rename-desktop-dialog";
 import { UnlinkDesktopButton } from "./unlink-desktop-button";
 
@@ -86,6 +87,16 @@ export function ThisComputerCard({ state, brokenLink = false }: { state: LocalAg
           </Button>
         </div>
       </div>
+
+      {state.browserKept && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
+          <div className="min-w-0 flex-1 basis-48">
+            <p className="text-sm font-medium">Your bots&apos; browser</p>
+            <p className="text-sm text-pretty text-muted-foreground">Sites you signed in to there stay signed in, for your bots only.</p>
+          </div>
+          <ForgetSitesButton />
+        </div>
+      )}
 
       {!state.secureStorage && (
         <p className="px-4 py-3 text-sm text-pretty text-muted-foreground">

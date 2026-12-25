@@ -2971,6 +2971,8 @@ const desktopActions = {
   checkLocalAgents: () => askTheApp(() => localAgents.detect(), "Couldn't check the tools."),
   /** Pick where the tools work (a native folder picker; cancelling keeps the folder). */
   chooseLocalAgentsFolder: () => askTheApp(() => localAgents.chooseFolder(), "Couldn't change the folder."),
+  /** Sign your bots' own browser on this computer out of every site (ADR 0058). */
+  forgetBrowserSites: () => askTheApp(() => localAgents.forgetSites(), "Couldn't forget the sign-ins."),
   async openLocalAgentsFolder(): Promise<ActionResult> {
     try {
       await localAgents.openFolder();

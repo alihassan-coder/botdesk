@@ -615,6 +615,8 @@ export interface AlwaysAllowOffer {
   stillAsksWhenTainted: boolean;
   /** That command to the letter, for one a local agent runs on your computer. */
   exact?: boolean;
+  /** All but what can't be taken back, on this site ("shop.example.com") in the bot's browser on your computer. */
+  site?: string;
 }
 
 /** Approve and always allow: for a command tool, the words its commands start with. */
@@ -1549,6 +1551,8 @@ export interface LocalAgentsState {
   activeTurns: { id: ID; botName: string; agent: string; startedAt: ISODate }[];
   /** False: the operating system can't keep the link safe, so it lasts only until the app closes. */
   secureStorage: boolean;
+  /** Your bots used their own browser here, so it may keep sign-ins to forget (ADR 0058). */
+  browserKept: boolean;
 }
 
 /** Where the desktop app's own update is. `unsupported`: this copy can't update itself (a portable or dev build). */

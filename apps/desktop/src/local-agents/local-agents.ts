@@ -23,7 +23,7 @@ export interface LocalAgentsOptions {
   links: LinkKeeper;
   folders: FolderSettings;
   /** The bots' own browsers (ADR 0058); absent where they have none. */
-  browsers?: Pick<Browsers, "available" | "call" | "closeAll">;
+  browsers?: Pick<Browsers, "available" | "call" | "closeAll" | "kept" | "forget">;
   fetch: Fetch;
   /** The native folder picker; null when cancelled. */
   pickFolder(current: string): Promise<string | null>;
@@ -85,6 +85,7 @@ export class LocalAgents {
       agents: this.agents,
       activeTurns: this.runner?.activeTurns() ?? [],
       secureStorage: links.secure,
+      browserKept: this.options.browsers?.kept() ?? false,
     };
   }
 
@@ -130,6 +131,7 @@ export class LocalAgents {
       throw new LinkError(error instanceof Error ? error.message : "Couldn't check the link.");
     }
     await this.stopRunner("unlinked");
+    if (this.link && this.link.desktopId !== parsed.link.desktopId) await this.forgetBrowsers();
     await this.options.links.save(parsed.link);
     this.link = parsed.link;
     this.refused = false;
@@ -148,6 +150,18 @@ export class LocalAgents {
     const picked = await this.options.pickFolder(this.options.folders.folder);
     if (picked) {
       this.options.folders.setFolder(picked);
+      this.changed();
+    }
+    return this.state();
+  }
+
+  /** Closes the bots' browsers and forgets the sites they're signed in to. Throws LinkError. */
+  async forgetSites(): Promise<LocalAgentsState> {
+    try {
+      await this.options.browsers?.forget();
+    } catch {
+      throw new LinkError("Something still uses the bots' browser. Close its windows and try again.");
+    } finally {
       this.changed();
     }
     return this.state();
@@ -232,7 +246,13 @@ export class LocalAgents {
     this.refused = refused;
     this.options.links.clear();
     await this.stopRunner("unlinked");
+    await this.forgetBrowsers();
     this.changed();
+  }
+
+  /** Whoever links this computer next doesn't find the last person's sign-ins. */
+  private async forgetBrowsers(): Promise<void> {
+    await this.options.browsers?.forget().catch((error: unknown) => console.warn("[botdesk] The bots' browser couldn't be cleared:", error));
   }
 
   private async stopRunner(reason: "quit" | "unlinked"): Promise<void> {

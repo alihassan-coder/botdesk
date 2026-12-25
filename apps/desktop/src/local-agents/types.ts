@@ -214,4 +214,6 @@ export interface LocalAgentsState {
   activeTurns: ActiveTurn[];
   /** False: the link lasts only until the app closes. */
   secureStorage: boolean;
+  /** The bots' own browser was used here and keeps its sign-ins (ADR 0058). */
+  browserKept: boolean;
 }

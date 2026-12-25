@@ -3,6 +3,7 @@
  * chat it works in. Started when a bot first opens a page. It stays open for a while after the last use, so that the
  * bot's next message finds the page as it was, and for longer when a person was asked to do something in it.
  */
+import { existsSync } from "node:fs";
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
@@ -71,6 +72,18 @@ export class Browsers {
     });
     this.turns.set(key, mine.catch(() => undefined));
     return mine;
+  }
+
+  /** A bot has used a browser here, so there may be sign-ins to forget. */
+  kept(): boolean {
+    return existsSync(this.options.folder);
+  }
+
+  /** Closes the browsers and takes away all they kept: sign-ins, history, cookies. */
+  async forget(): Promise<void> {
+    await this.closeAll();
+    // Chrome lets go of its files a moment after it ended.
+    await rm(this.options.folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
   }
 
   async closeAll(): Promise<void> {

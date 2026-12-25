@@ -84,6 +84,16 @@ describe("Settings → Local agents in the desktop app", () => {
     expect(app.localAgents.openFolder).toHaveBeenCalled();
   });
 
+  it("forgets the sites your bots' browser is signed in to, after asking, and only offers it when there may be some", async () => {
+    app.install({ state: { ...linkedHere, browserKept: true } });
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
+    await user.click(await screen.findByRole("button", { name: "Forget sign-ins" }));
+    expect(app.localAgents.forgetSites).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Forget sign-ins" }));
+    expect(app.localAgents.forgetSites).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByText("Your bots' browser")).not.toBeInTheDocument());
+  });
+
   it("a linked computer shows its live connection, from the app's changes, and lists only your other computers", async () => {
     app.install({ state: { ...linkedHere, connection: "connecting" } });
     renderUI(<LocalAgentsSettings commandReady />);

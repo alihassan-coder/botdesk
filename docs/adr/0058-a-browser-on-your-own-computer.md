@@ -27,8 +27,9 @@ A person's own computer has all that's missing: their connection, a real browser
 4. **"Always allow on this site"** makes it usable: for one bot, one site, on one computer. It covers opening addresses there, searching, clicking, typing and choosing, also after outside text. **It never covers the last row.** That's what ADR 0041 stopped: one tick that covered every click on every site, "Place order" included.
 5. **What can't be taken back** is recognised by the app: the words on the button in many languages, a form that gets sent, Enter in anything but a search, any button on a page about paying, and the agent saying so itself. "Are you sure?" from the page gets a yes only after a person's yes.
 6. **Passwords, cards and codes are never typed by a bot**, at any level. It brings the window to the front, says what to do, and goes on when the person writes back.
-7. **A link is opened, never clicked.** A page can make a click on a link do anything, and following one asks nobody.
-8. **What was approved is what's done.** A card names the thing by its own words on the page. Right before the click it's looked up again: on another page, or with other words, nothing happens.
+7. **Sign-ins are kept and can be forgotten.** They stay in the bot's profile, so nobody signs in twice. "Forget sign-ins" in Settings clears them for all bots on that computer, and so does unlinking it, so the next person who links it finds none.
+8. **A link is opened, never clicked.** A page can make a click on a link do anything, and following one asks nobody.
+9. **What was approved is what's done.** A card names the thing by its own words on the page. Right before the click it's looked up again: on another page, or with other words, nothing happens.
 
 ## What we didn't choose
 
@@ -39,7 +40,9 @@ A person's own computer has all that's missing: their connection, a real browser
 ## Known limits
 
 - **Only bots that work on a computer have it.** A bot with an API key, or one whose computer is off, doesn't. Sending single steps from the server to the app would fix that; it's the next step.
-- **Nobody can sign in on a computer without a screen.** There the bot can use public sites only.
+- **An always-on computer run by the `botdesk` command** ([ADR 0052](0052-bots-that-work-while-your-laptop-is-closed.md)) doesn't have it yet: nobody is there to sign in. Its bots use the server's browser.
+- **An allowed site can have pages others write on** (a marketplace's messages, a wiki). What's written there can steer a bot that may use that site without asking, on that site only. Sending, paying and deleting still ask.
+- **Files can be downloaded, not uploaded** to a site yet.
 - **"Can't be taken back" is a good guess, not a proof.** A button in a language we don't list, or with only a picture on it, counts as an ordinary click. With no words on it, it isn't clicked at all. Without "always allow" every click asks anyway.
 - **Frames from other sites** (some cookie notices, card forms, puzzles) aren't seen. What's behind one isn't clicked.
 - **The profile is a folder on the computer.** Like your own Chrome's, a program you run there could read it. An agent's commands ask first.

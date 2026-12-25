@@ -99,6 +99,20 @@ describe("Always allow on an approval card", () => {
     expect(await screen.findByText(/This can't be always allowed on your computer/)).toBeInTheDocument();
   });
 
+  it("in a bot's browser on your computer, the site is allowed, and it says what still asks", async () => {
+    const { user } = await showCard({
+      ...onAlisPc, tool: "local.claude-code.browser.use", riskClass: "write-external", title: "Click the \"Next\" button", summary: "On shop.example.com",
+      args: { site: "shop.example.com" }, alwaysAllow: { commandPrefix: null, stillAsksWhenTainted: false, exact: false, site: "shop.example.com" },
+    });
+    api.routes[DECIDE] = { status: 200, body: approval({ status: "approved", decidedBy: { id: "u1", name: "Zara" } }) };
+
+    await user.click(screen.getByRole("checkbox", { name: "Always allow Scout to use shop.example.com on Ali's PC" }));
+    expect(screen.getByText(/Scout still asks before it pays, orders, sends, posts or deletes\.$/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(sentDecision()).toEqual({ decision: "approve", remember: {} });
+  });
+
   it("isn't offered when no rule may cover the action", async () => {
     await showCard({ args: { command: "npm test && rm -rf ~" }, alwaysAllow: null });
     expect(screen.queryByRole("checkbox", { name: /Always allow/ })).not.toBeInTheDocument();

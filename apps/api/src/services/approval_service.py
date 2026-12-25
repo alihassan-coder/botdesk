@@ -36,7 +36,7 @@ from src.models.approval import ApprovalStatus
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
-from src.runtime import approval_rules
+from src.runtime import approval_rules, local_rules
 from src.runtime.policy import READ_TRACE
 from src.schemas.approval import (
     AlwaysAllowOffer,
@@ -59,7 +59,7 @@ NOT_FOUND = "This approval doesn't exist."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
 NOT_YOUR_REQUEST = "Only the person who asked can decide this: here the bot acts with their rights."
 TOOL_GONE = "This tool isn't available any more."
-LOCAL_ONLY_YES_OR_NO = "Questions from a local agent can only be approved or denied."
+LOCAL_AS_IT_IS = "What a local agent asks can't be changed: approve or deny it."
 NOT_YOUR_COMPUTER = "Only the member whose computer this runs on can decide it."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 NOTE_NEEDS_DENY = "Say what was wrong with Deny."
@@ -204,8 +204,9 @@ async def decide(
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     if refusal := await refuses(db, approval, user.id):
         raise Forbidden(refusal)
-    if _is_agents_own(approval) and (edited_args is not None or remember is not None):
-        raise BadRequest(LOCAL_ONLY_YES_OR_NO)
+    agents_own = _is_agents_own(approval)
+    if agents_own and edited_args is not None:
+        raise BadRequest(LOCAL_AS_IT_IS)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
@@ -223,7 +224,9 @@ async def decide(
     if approve and edited_args is not None:
         final_args, summary = _checked_args(registry, approval.tool_name, edited_args)
     command_prefix: str | None = None
-    if remember is not None:
+    if remember is not None and agents_own:
+        local_command = approval_rule_service.local_command(approval)
+    elif remember is not None:
         tool = registry.get(approval.tool_name)
         if tool is None:
             raise Conflict(TOOL_GONE)
@@ -242,7 +245,13 @@ async def decide(
     )
     if not settled:
         raise Conflict(ALREADY_DECIDED)
-    if remember is not None:
+    if agents_own and not approve:
+        await approval_rule_service.denied_on_computer(db, approval)
+    if remember is not None and agents_own:
+        await approval_rule_service.save_for_computer(
+            db, approval, user_id=user.id, command=local_command, wanted=remember.command_prefix
+        )
+    elif remember is not None:
         await approval_rule_service.save(
             db,
             approval_rules.Kind(approval.tool_name, command_prefix, approval.connection_id),
@@ -549,7 +558,8 @@ def approval_out(
     """`record` and `promotion`: what `trust_service.for_approvals` says to the person asking."""
     approval = view.approval
     # A local agent's own tools are never BotDesk's (a plugin can't lend them a schema or a rule).
-    tool = None if _is_agents_own(approval) else registry.get(approval.tool_name)
+    agents_own = _is_agents_own(approval)
+    tool = None if agents_own else registry.get(approval.tool_name)
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,
@@ -574,7 +584,9 @@ def approval_out(
         decided_at=approval.decided_at,
         decided_by=view.decider,
         note=approval.note,
-        always_allow=_always_allow(tool, approval.final_args or approval.args),
+        always_allow=_on_their_computer(approval)
+        if agents_own
+        else _always_allow(tool, approval.final_args or approval.args),
         desktop=view.desktop,
         record=record,
         promotion=promotion,
@@ -594,6 +606,15 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
     if offer is None:
         return None
     return AlwaysAllowOffer(command_prefix=offer.command_prefix, still_asks_when_tainted=offer.still_asks_when_tainted)
+
+
+def _on_their_computer(approval: Approval) -> AlwaysAllowOffer | None:
+    """The same for a command a local agent asks about (ADR 0056). Those always ask in a tainted run."""
+    command = local_rules.command_of(approval.tool_name, approval.args)
+    if command is None:
+        return None
+    saved = local_rules.offered(command)
+    return AlwaysAllowOffer(command_prefix=saved, still_asks_when_tainted=True, exact=not local_rules.is_script(saved))
 
 
 def approval_json(view: ApprovalView, registry: ToolRegistry) -> dict[str, Any]:

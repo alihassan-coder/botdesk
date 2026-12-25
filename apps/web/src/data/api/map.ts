@@ -141,7 +141,7 @@ export function toApproval(a: ApiApproval): Approval {
     ...(a.decidedAt ? { decidedAt: asUtc(a.decidedAt) } : {}),
     ...(a.decidedBy ? { decidedBy: a.decidedBy.id, decidedByName: a.decidedBy.name } : {}),
     ...(a.alwaysAllow
-      ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}) } }
+      ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}), ...(a.alwaysAllow.exact ? { exact: true } : {}) } }
       : {}),
     ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
     ...(a.note ? { note: a.note } : {}),
@@ -178,6 +178,7 @@ function toActionKind(k: ApiActionKind): ActionKind {
     key: k.key, state: k.state, title: k.title, canRemove: k.canRemove, stillAsksWhenTainted: k.stillAsksWhenTainted,
     approvedInARow: k.approvedInARow, approvalsNeeded: k.approvalsNeeded, days: k.days, daysNeeded: k.daysNeeded,
     ...(k.commandPrefix ? { commandPrefix: k.commandPrefix } : {}),
+    ...(k.exact ? { exact: true } : {}),
     ...(k.accountLabel ? { accountLabel: k.accountLabel } : {}),
     ...(k.since ? { since: asUtc(k.since) } : {}),
     ...(k.ruleId ? { ruleId: k.ruleId } : {}),

@@ -75,7 +75,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const risk = RISK[approval.riskClass];
 
   const onDesktop = approval.desktop;
-  const alwaysAllow = onDesktop ? undefined : approval.alwaysAllow;
+  const alwaysAllow = approval.alwaysAllow;
   const saving = alwaysAllow !== undefined && remember !== null;
 
   async function decide(decision: "approve" | "deny", note?: string) {
@@ -145,6 +145,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
               offer={alwaysAllow}
               botName={botName}
               title={approval.title}
+              computer={onDesktop?.name}
               remember={remember}
               onChange={changeRemember}
               error={rememberError}

@@ -23,10 +23,12 @@ class Decider(ApiModel):
 class AlwaysAllowOffer(ApiModel):
     """What "Always allow" on this card would save (ADR 0026): the whole tool, or the commands
     that start with `commandPrefix` (a narrow suggestion people can change). With
-    `stillAsksWhenTainted`, a run that read outside content still asks."""
+    `stillAsksWhenTainted`, a run that read outside content still asks. `exact`: that command to the letter, for
+    one a local agent runs on its member's computer (ADR 0056); there nothing about it can be changed."""
 
     command_prefix: str | None
     still_asks_when_tainted: bool
+    exact: bool = False
 
 
 class ApprovalDesktop(ApiModel):
@@ -145,13 +147,15 @@ class DecisionIn(ApiModel):
 
 class ApprovalRuleOut(ApiModel):
     """One of a bot's approval rules, "Always allow" (ADR 0026): `tool` with any arguments, or
-    only commands that start with `commandPrefix`, on the account `accountLabel` when it has one."""
+    only commands that start with `commandPrefix` (that command itself, when `exact`), on the account
+    `accountLabel` when it has one, or on that computer for a local agent's command (ADR 0056)."""
 
     id: uuid.UUID
     bot_id: uuid.UUID
     tool: str
     title: str  # the tool's title, like "Run a command" (its name when the tool is gone)
     command_prefix: str | None
+    exact: bool = False
     connection_id: uuid.UUID | None
     account_label: str | None
     created_by: Decider | None

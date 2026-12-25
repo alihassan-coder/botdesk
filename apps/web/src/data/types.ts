@@ -537,6 +537,9 @@ export interface ActionKind {
   state: "by-itself" | "asks-again" | "on-its-way" | "always-asks";
   title: string;
   commandPrefix?: string;
+  /** Only that command, not all that start with it. */
+  exact?: boolean;
+  /** The account it goes through, or the computer it runs on. */
   accountLabel?: string;
   /** "by-itself": the approval rule (GLOSSARY.md) that lets it, since when, and who saved it. */
   since?: ISODate;
@@ -601,6 +604,8 @@ export interface AlwaysAllowOffer {
   commandPrefix?: string;
   /** In a run that read outside content, this tool counts as sending something out, so it asks anyway. */
   stillAsksWhenTainted: boolean;
+  /** That command to the letter, for one a local agent runs on your computer. */
+  exact?: boolean;
 }
 
 /** Approve and always allow: for a command tool, the words its commands start with. */

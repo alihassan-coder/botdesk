@@ -16,6 +16,7 @@ from src.models.routine import RoutineRun
 from src.services import approval_service, routine_service
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 from tests.follow_ups.world import World
+from tests.support.jobs import jobs_held
 
 EMAIL: tuple[str, dict[str, Any]] = (
     "demo__send_email",
@@ -48,7 +49,8 @@ async def _mornings(world: World, count: int) -> None:
     runs = world.runs
     env = JobEnv(runs=runs, queue=runs.queue, sessionmaker=runs.sessionmaker, settings=runs.settings)
     for _ in range(count):
-        await fire_routines(env, timestamp=int(world.now.timestamp()))
+        async with jobs_held(runs):  # the run it starts would share the one connection with what it still closes
+            await fire_routines(env, timestamp=int(world.now.timestamp()))
         await runs.wait_until_idle()
         world.now += timedelta(days=1)
 

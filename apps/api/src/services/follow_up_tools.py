@@ -22,7 +22,7 @@ from src.plugins.registry import ToolRegistry
 from src.runtime.event_bus import EventBus
 from src.runtime.policy import STAYS_INSIDE
 from src.services import follow_up_service, run_service
-from src.services.follow_up_service import MAX_IN_CHAT, MAX_PER_BOT, Chain
+from src.services.follow_up_service import MAX_IN_CHAT, MAX_PER_BOT, Chain, most_times
 from src.services.follow_up_when import BadTime, When, end_of, in_words
 from src.services.run_event_service import lock_chat
 from src.services.tool_execution_service import declared_risks
@@ -103,6 +103,7 @@ class FollowUpTools:
                     timezone=zone.key,
                     set_by_run_id=run.id,
                     asked_in_run_id=chain.asked_in_run_id if chain else run.id,
+                    most_times=chain.most if chain else most_times(until=until, tainted=run.tainted),
                     created_at=now,
                     tainted=False,
                     has_read=False,
@@ -145,8 +146,9 @@ class FollowUpTools:
         return {"cancelled": follow_up_id.strip()}
 
     async def _run(self, db: AsyncSession, ctx: ToolContext) -> Run:
-        """The run making the call, with its chat locked first, so two bots there can't both take the last place."""
-        run = await db.get(Run, ctx.run_id)
+        """The run making the call, with its chat locked, so two bots there can't both take the last place. The run's
+        row first: a computer that reports on its turn takes the two in that order too."""
+        run = await db.scalar(select(Run).where(Run.id == ctx.run_id).with_for_update(key_share=True))
         if run is None or run.org_id != ctx.org_id:
             raise NotDone("This run is gone.", retry=Retry.never())
         await lock_chat(db, run.thread_id)
@@ -160,7 +162,7 @@ class FollowUpTools:
 
     async def _check_again(self, db: AsyncSession, run: Run) -> FollowUp:
         """The follow-up this run came back for, to move on in place of a new one."""
-        if run.follow_up_id is None or run.parent_run_id is not None:
+        if run.follow_up_id is None or run.parent_run_id is not None or await somebody_wrote(db, run.id):
             raise NotDone(SOMEBODY_ASKED, retry=Retry.other_arguments("nothing_new"))
         if await did_something(db, run.id, self._registry()):
             raise NotDone(PEOPLE_SHOULD_KNOW, retry=Retry.other_arguments("nothing_new"))
@@ -175,6 +177,11 @@ async def did_something(db: AsyncSession, run_id: uuid.UUID, registry: ToolRegis
     """Whether the run changed anything outside BotDesk, or may have: then it can't end without a word."""
     done = await declared_risks(db, run_id, registry, statuses=("started", "succeeded", "unknown"))
     return any(risk not in STAYS_INSIDE for risk in done)
+
+
+async def somebody_wrote(db: AsyncSession, run_id: uuid.UUID) -> bool:
+    """Whether the run took a message sent while it worked (ADR 0022): then its answer is the only one there'll be."""
+    return bool(await db.scalar(select(exists().where(Run.taken_by_run_id == run_id))))
 
 
 def _zone(name: str | None) -> ZoneInfo:

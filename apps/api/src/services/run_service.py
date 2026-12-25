@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, true, update
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -42,6 +42,7 @@ from src.models.desktop import OPEN_TURN_STATES
 from src.models.routine import Routine, RoutineRun
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
+from src.runtime.limits import ROUNDS
 from src.runtime.policy import LEVELS, strictest_level
 from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, follow_up_text, handoff_prompt, undone_text
 from src.schemas.desktop import LocalTurnView
@@ -1080,6 +1081,8 @@ async def queue_again(db: AsyncSession, run: Run, *, settings: Settings) -> bool
             finished_at=None,
             stop_requested=False,
             max_steps=Run.steps_used + func.coalesce(bot_steps, settings.run_max_steps),
+            # Continue on a run that stopped at its limit is one more round, not the rest of them (ADR 0054).
+            round=case((Run.status == "succeeded", ROUNDS), else_=Run.round),
         )
         .returning(Run.id)
     )

@@ -12,8 +12,9 @@ A bot sets one with a tool (`follow_up_tools`). When it's due, the every-minute 
 One that came due while the server was down runs once when it's back.
 
 **Chains.** A run that came back may set the next follow-up. All of one chain share `chain_id`, and a chain ends: at
-the date the person gave (`until`), else after `MAX_TIMES`; the last run is told so. A check that found nothing new
-moves its own follow-up on (`check_again`) and ends without a message (`Run.quiet`).
+the date the person gave (`until`), and after so many times (`most_times`); the last run is told so. A bot that had
+read outside text when it set the end gets fewer: the date may be that text's, not the person's. A check that found
+nothing new moves its own follow-up on (`check_again`) and ends without a message (`Run.quiet`).
 """
 
 import uuid
@@ -39,6 +40,7 @@ MAX_IN_CHAT = 10  # waiting at once
 MAX_PER_BOT = 30
 MAX_TIMES = 5  # how often one chain comes back when nobody gave an end
 MAX_TIMES_UNTIL = 200  # and when somebody did
+MAX_TIMES_AFTER_READING = 20  # and when the run that set the end had read outside text: a daily look for weeks
 MOST_STEPS_BACK = 20  # from a run to the one whose words started it
 SHOWN_IN_CHAT = 200  # a chat's follow-ups that its cards can show, the newest first
 
@@ -60,11 +62,8 @@ class Chain:
     id: uuid.UUID
     until: datetime | None = None
     used: int = 0  # times it came back, and those waiting
+    most: int = MAX_TIMES
     asked_in_run_id: uuid.UUID | None = None
-
-    @property
-    def most(self) -> int:
-        return MAX_TIMES_UNTIL if self.until else MAX_TIMES
 
     @property
     def left(self) -> int:
@@ -75,12 +74,19 @@ class Chain:
         return self.left == 0 or (self.until is not None and now + SOONEST > self.until)
 
 
+def most_times(*, until: datetime | None, tainted: bool) -> int:
+    """How often a chain that begins now may come back in all. `tainted`: the run that begins it."""
+    if until is None:
+        return MAX_TIMES
+    return MAX_TIMES_AFTER_READING if tainted else MAX_TIMES_UNTIL
+
+
 async def chain_of(db: AsyncSession, follow_up: FollowUp) -> Chain:
     waiting = FollowUp.status == "waiting"
     used = await db.scalar(
         select(func.sum(FollowUp.times) + func.count().filter(waiting)).where(FollowUp.chain_id == follow_up.chain_id)
     )
-    return Chain(follow_up.chain_id, follow_up.until, int(used or 0), follow_up.asked_in_run_id)
+    return Chain(follow_up.chain_id, follow_up.until, int(used or 0), follow_up.most_times, follow_up.asked_in_run_id)
 
 
 async def behind(db: AsyncSession, run: Run) -> FollowUp | None:
@@ -400,6 +406,7 @@ async def end_quietly(db: AsyncSession, run_id: uuid.UUID) -> uuid.UUID | None:
     The caller commits."""
     run = await db.get(Run, run_id)
     assert run is not None
+    await lock_chat(db, run.thread_id)  # before its rows, as a follow-up that comes due here does
     trigger_id = run.trigger_message_id
     if trigger_id is None:
         return None

@@ -43,6 +43,7 @@ def upgrade() -> None:
         sa.Column("reason", sa.Text(), nullable=True),
         sa.Column("chain_id", sa.Uuid(), nullable=False),
         sa.Column("until", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("most_times", sa.Integer(), nullable=False),
         sa.Column("times", sa.Integer(), nullable=False),
         sa.Column("quiet_times", sa.Integer(), nullable=False),
         sa.Column("came_back_at", sa.DateTime(timezone=True), nullable=True),
@@ -78,6 +79,8 @@ def upgrade() -> None:
     op.create_index("ix_follow_ups_thread_id_status", "follow_ups", ["thread_id", "status"])
     op.create_index("ix_follow_ups_bot_id_status", "follow_ups", ["bot_id", "status"])
     op.create_index(op.f("ix_follow_ups_chain_id"), "follow_ups", ["chain_id"])
+    for column in ("set_by_run_id", "asked_in_run_id", "run_id"):  # deleting a chat's runs looks here
+        op.create_index(op.f(f"ix_follow_ups_{column}"), "follow_ups", [column])
     with op.batch_alter_table("runs", schema=None) as batch_op:
         batch_op.add_column(sa.Column("follow_up_id", sa.Uuid(), nullable=True))
         batch_op.add_column(sa.Column("quiet", sa.Boolean(), server_default=sa.false(), nullable=False))
@@ -85,6 +88,7 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("round_progress", sa.Integer(), server_default=sa.text("0"), nullable=False))
         batch_op.add_column(sa.Column("worked_seconds", sa.Integer(), server_default=sa.text("0"), nullable=False))
         batch_op.create_foreign_key(RUN_FK, "follow_ups", ["follow_up_id"], ["id"], ondelete="SET NULL")
+        batch_op.create_index(op.f("ix_runs_follow_up_id"), ["follow_up_id"])
     with op.batch_alter_table("bots", schema=None) as batch_op:
         batch_op.add_column(sa.Column("carries_on", sa.Boolean(), server_default=sa.true(), nullable=False))
     _backfill_bindings()
@@ -138,6 +142,7 @@ def downgrade() -> None:
     with op.batch_alter_table("bots", schema=None) as batch_op:
         batch_op.drop_column("carries_on")
     with op.batch_alter_table("runs", schema=None) as batch_op:
+        batch_op.drop_index(op.f("ix_runs_follow_up_id"))
         batch_op.drop_constraint(RUN_FK, type_="foreignkey")
         batch_op.drop_column("worked_seconds")
         batch_op.drop_column("round_progress")

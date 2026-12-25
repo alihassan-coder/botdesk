@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.core.config import Settings
 from src.core.errors import AppError
 from src.models import Bot, File
-from src.plugins.files import READ_CHARS
 from src.services import document_text, file_history, file_service, file_undo, storage_service
 from src.services.credential_vault import CredentialVault
 from src.services.document_text import is_text
@@ -28,6 +27,7 @@ from src.services.file_undo import Saved
 from src.services.picture_service import PICTURE, is_picture
 from src.services.storage_service import DATABASE, OrgStorage
 from src.services.text_files import Search, replace_once
+from src.services.text_parts import part_of
 from src.services.tool_failures import retry_after
 from src.storage import StorageError
 
@@ -78,13 +78,15 @@ class FileTools:
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
         document = await document_text.text_of(data, file.content_type)
         text = document.text if document else ""
-        part = text[start : start + READ_CHARS]
-        more = start + READ_CHARS < len(text)
+        part, next_start = part_of(text, start)
+        note = document.note if document else None
+        if start and not part:
+            note = f"The file ends before that: its text is {len(text):,} characters long."
         return {
             **entry,
             "text": part,
-            **({"next_start": start + READ_CHARS} if more else {}),
-            **({"note": document.note} if document and document.note else {}),
+            **({"length": len(text), "next_start": next_start} if next_start else {}),
+            **({"note": note} if note else {}),
         }
 
     async def search(

@@ -14,7 +14,7 @@ from botdesk_plugin_sdk import NotDone
 from src.core.url_guard import GuardedTransport, UnsafeUrl
 from src.runtime import tool_pipeline
 from src.services import web_page
-from src.services.web_tools import READ_CHARS
+from src.services.text_parts import READ_CHARS
 from tests.support.bot_at_work import BotAtWork, a_bot_at_work
 from tests.support.pdf import a_pdf
 

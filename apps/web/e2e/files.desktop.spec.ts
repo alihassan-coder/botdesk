@@ -4,7 +4,8 @@ import { expect, test } from "./fixtures";
 
 test("a photo that's too big is made smaller instead of refused", async ({ page }) => {
   await page.goto("/files");
-  const picker = page.getByLabel("Upload files to Shared");
+  // In main: while the page streams in, its content is there a second time, hidden, outside it.
+  const picker = page.getByRole("main").getByLabel("Upload files to Shared");
   await expect(picker).toBeAttached();
   // A real 4000 × 3000 picture, half of it see-through, padded to 26 MB: the demo takes 25 MB a file.
   await picker.evaluate(async (input: HTMLInputElement) => {

@@ -23,7 +23,7 @@ export interface LocalAgentsOptions {
   links: LinkKeeper;
   folders: FolderSettings;
   /** The bots' own browsers (ADR 0058); absent where they have none. */
-  browsers?: Pick<Browsers, "available" | "call" | "closeAll" | "kept" | "forget">;
+  browsers?: Pick<Browsers, "available" | "call" | "closeAll" | "kept" | "forget" | "belongTo">;
   fetch: Fetch;
   /** The native folder picker; null when cancelled. */
   pickFolder(current: string): Promise<string | null>;
@@ -67,6 +67,7 @@ export class LocalAgents {
     const saved = await this.options.links.load();
     if (this.link) return; // linked from the page meanwhile
     this.link = saved;
+    if (!saved) await this.options.browsers?.belongTo(null); // what couldn't be cleared when it was unlinked
     this.changed();
     if (this.link) this.whileLinked();
   }
@@ -131,7 +132,8 @@ export class LocalAgents {
       throw new LinkError(error instanceof Error ? error.message : "Couldn't check the link.");
     }
     await this.stopRunner("unlinked");
-    if (this.link && this.link.desktopId !== parsed.link.desktopId) await this.forgetBrowsers();
+    // Whoever links this computer next doesn't find the last person's sign-ins: a linked computer is one person's.
+    await this.options.browsers?.belongTo(parsed.link.desktopId);
     await this.options.links.save(parsed.link);
     this.link = parsed.link;
     this.refused = false;
@@ -220,7 +222,8 @@ export class LocalAgents {
     this.detectTimer = setInterval(() => void this.detect(), this.options.detectEveryMs ?? DETECT_EVERY_MS);
     this.detectTimer.unref?.();
     const ready = this.detected ? Promise.resolve() : this.detect().then(() => undefined);
-    void ready.then(() => {
+    void ready.then(async () => {
+      await this.options.browsers?.belongTo(link.desktopId);
       if (this.link !== link || this.runner) return;
       this.runner = new Runner({
         api: createDesktopApi({ link, fetch: this.options.fetch }),
@@ -246,13 +249,8 @@ export class LocalAgents {
     this.refused = refused;
     this.options.links.clear();
     await this.stopRunner("unlinked");
-    await this.forgetBrowsers();
+    await this.options.browsers?.belongTo(null);
     this.changed();
-  }
-
-  /** Whoever links this computer next doesn't find the last person's sign-ins. */
-  private async forgetBrowsers(): Promise<void> {
-    await this.options.browsers?.forget().catch((error: unknown) => console.warn("[botdesk] The bots' browser couldn't be cleared:", error));
   }
 
   private async stopRunner(reason: "quit" | "unlinked"): Promise<void> {

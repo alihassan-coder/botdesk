@@ -4,9 +4,9 @@ server decides what goes on, what a person is asked about, and what "always allo
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from src.models import ApprovalRule, Run
+from src.models import ApprovalRule, Organization, Run
 from tests.local_agents.conftest import Desk
 from tests.local_agents.desktops import DESKTOP, bearer
 
@@ -214,6 +214,9 @@ async def test_a_step_may_lead_to_another_site_only_when_someone_agreed_or_nothi
 
 
 async def test_full_access_goes_where_it_leads(desk: Desk) -> None:
+    async with desk.db() as db:  # only an owner's choice allows it (ADR 0030)
+        await db.execute(update(Organization).values(max_security_level="full-access"))
+        await db.commit()
     turn = await working(desk, "full-access")
     await ask(desk, turn, "browse-read", "1")
     assert (await ask(desk, turn, "browse-use", "2"))["mayLeaveSite"] is True

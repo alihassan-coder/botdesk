@@ -24,6 +24,9 @@ const AFTER_ACTION_MS = 200;
 /** How long a new tab may take to begin loading something. */
 const BEGIN_MS = 300;
 const PICTURE_MS = 2_500;
+/** How long after something was done a file can still come of it, and how many. */
+const FILE_MS = 60_000;
+const MAX_FILES = 20;
 const GONE = "The browser was closed. Open the page again with browser__open.";
 const CHANGED = "The page changed meanwhile, so nothing was done. Read it again.";
 
@@ -47,6 +50,8 @@ interface Sheet {
   readonly target: string;
   readonly session: string;
   frame: string;
+  /** The frames in its page. */
+  readonly inside: Set<string>;
   /** The browser's own mark for the document that's in it. */
   document: string;
   url: string;
@@ -70,6 +75,8 @@ export class Tab implements BrowserDriver {
   private persons = false;
   /** Where the last step would have led, and why it didn't. */
   private stopped = "";
+  /** What was done last that a file can come of. */
+  private acted = { at: 0, document: "", by: "press" as "address" | "press", files: 0 };
   /** Requests for another page, held back while something is pressed or typed. */
   private held: (() => void)[] | null = null;
   /** A new tab is on its way, or being taken over. */
@@ -114,6 +121,7 @@ export class Tab implements BrowserDriver {
 
   async open(url: string): Promise<PageView> {
     const { sheet } = this;
+    this.acts("address");
     sheet.loading = true;
     const { errorText, isDownload } = await this.send("Page.navigate", { url }, LOAD_MS).catch((error: Error): Record<string, unknown> => {
       if (this.closed) throw new BrowserProblem(GONE);
@@ -131,6 +139,7 @@ export class Tab implements BrowserDriver {
 
   async follow(url: string, from: Place): Promise<PageView> {
     // From the page, as a click would: the site it leads to sees that, and can keep back what's only for its own pages.
+    this.acts("address");
     await this.steady(from, async () => void (await this.run(this.sheet, `location.assign(${JSON.stringify(url)})`).catch(() => {
       throw new BrowserProblem(CHANGED);
     })));
@@ -169,6 +178,7 @@ export class Tab implements BrowserDriver {
       if (!(await look(stillThere(what, yes)))) throw new BrowserProblem(CHANGED);
       if (await this.isFrame(send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
       this.yes = yes;
+      this.acts("press");
       const at = { x, y, button: "left", clickCount: 1 };
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
@@ -191,6 +201,7 @@ export class Tab implements BrowserDriver {
       if (!enter) return;
       if (!(await look(isFocused(what)))) throw new BrowserProblem("The page went on to something else while this was typed, so Enter wasn't pressed. Read it again.");
       this.yes = yes;
+      this.acts("press");
       await press("Enter", 13, "\r");
     });
   }
@@ -199,6 +210,7 @@ export class Tab implements BrowserDriver {
     let answer = { picked: false, options: null as string[] | null };
     await this.steady(what.place, async (look) => {
       this.yes = yes;
+      this.acts("press");
       answer = (await look(pickOption(what, option))) as typeof answer;
       if (!answer.picked && !answer.options) throw new BrowserProblem(CHANGED);
     });
@@ -263,7 +275,26 @@ export class Tab implements BrowserDriver {
   }
 
   isShowing(frame: string): boolean {
-    return this.sheets.some((sheet) => sheet.frame === frame);
+    return this.sheetOf(frame) !== undefined;
+  }
+
+  /**
+   * Whether a file that comes from this frame is what comes of something the bot just did. A click can bring files by
+   * any way the page likes; an address that was opened is the file itself, not one that the page there drops.
+   */
+  takesFile(frame: string): boolean {
+    if (this.persons) return true;
+    const { at, document, by } = this.acted;
+    if (Date.now() - at > FILE_MS || (by === "address" && (this.sheetOf(frame)?.document !== document || this.acted.files > 0))) return false;
+    return ++this.acted.files <= MAX_FILES;
+  }
+
+  private sheetOf(frame: string): Sheet | undefined {
+    return this.sheets.find((sheet) => sheet.frame === frame || sheet.inside.has(frame));
+  }
+
+  private acts(by: "address" | "press"): void {
+    this.acted = { at: Date.now(), document: this.sheet.document, by, files: 0 };
   }
 
   /* ---------- One thing on one page ---------- */
@@ -329,7 +360,7 @@ export class Tab implements BrowserDriver {
   /* ---------- Tabs, and where they go ---------- */
 
   private add(target: string, session: string): Sheet {
-    const sheet: Sheet = { target, session, frame: target, document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false };
+    const sheet: Sheet = { target, session, frame: target, inside: new Set(), document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false };
     this.sheets.push(sheet);
     return sheet;
   }
@@ -388,9 +419,16 @@ export class Tab implements BrowserDriver {
       case "Page.frameStoppedLoading":
         if (params.frameId === sheet.frame) sheet.loading = false;
         break;
+      case "Page.frameAttached":
+        sheet.inside.add(String(params.frameId));
+        break;
+      case "Page.frameDetached":
+        sheet.inside.delete(String(params.frameId));
+        break;
       case "Page.frameNavigated": {
         const { frame } = params as { frame: { id: string; parentId?: string; loaderId: string; url: string; unreachableUrl?: string } };
         if (frame.parentId) break;
+        sheet.inside.clear();
         sheet.frame = frame.id;
         sheet.document = frame.loaderId;
         sheet.url = frame.url;

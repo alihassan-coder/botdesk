@@ -12,7 +12,6 @@ The first that answers wins; when none can, the bot is told why and what fixes i
 """
 
 import asyncio
-import json
 import logging
 import uuid
 from collections.abc import Callable
@@ -38,13 +37,9 @@ from src.runtime.tool_access import ToolAccessProvider
 from src.services import binding_service, browser_service, pricing, provider_service, usage_service, web_page
 from src.services.credential_vault import CredentialVault
 from src.services.provider_service import ProviderAccess
+from src.services.text_parts import part_of
 
 logger = logging.getLogger(__name__)
-
-# How much of a page one read gives, as the model gets it (JSON, every "<" escaped): with the address
-# and the title it stays under the tool pipeline's own limit, which would cut the middle out.
-READ_CHARS = 9_000
-_ENCODED_CHARS = 10_500
 
 BRAVE_PLUGIN_ID = BRAVE_SEARCH.partition(".")[0]
 _BRAVE_FRESHNESS = {"any": "", "day": "pd", "week": "pw", "month": "pm", "year": "py"}
@@ -232,7 +227,8 @@ class WebTools:
     async def read(self, ctx: ToolContext, *, url: str, start: int) -> ToolResult:
         otherwise = await self._when_a_page_needs_more(ctx)
         page = await web_page.read(url, otherwise=otherwise, transport=self.transport)
-        part, next_start = _part(page.text, start)
+        part, next_start = part_of(page.text, start)
+        part = part.strip()
         note = page.note
         if start and not part:
             note = f"The page ends before that: its text is {len(page.text):,} characters long."
@@ -295,18 +291,3 @@ def _search_result(query: str, pages: list[dict[str, Any]], *, searched_with: st
         "searched_with": searched_with,
         "note": LINK_YOUR_SOURCES if pages or answer else "Nothing was found. Try other words.",
     }
-
-
-def _part(text: str, start: int) -> tuple[str, int | None]:
-    """The text from `start` that fits one answer, ending between words (an address is never cut in
-    two), and where the next part begins (None: that was all)."""
-    size = READ_CHARS
-    while True:
-        end = start + size
-        if end < len(text):
-            space = max(text.rfind("\n", start, end), text.rfind(" ", start, end))
-            end = space if space > start + size // 2 else end
-        part = text[start:end]
-        if len(json.dumps(part, ensure_ascii=False).replace("<", "\\u003c")) <= _ENCODED_CHARS or size <= 1_000:
-            return part.strip(), end if end < len(text) else None
-        size = size * 3 // 4  # a page full of quotes and brackets takes more room than its characters

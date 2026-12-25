@@ -74,7 +74,7 @@ async def state(
 ) -> BrowserOut:
     key = await _key(db, access, bot_id)
     browsers = _browsers(runs, settings)
-    chosen = settings.local_browser or await browser_service.find(db, access.org.id) is not None
+    chosen = await browser_service.is_there_one(db, access.org.id, settings)
     await db.commit()
     if browsers is None or not chosen:
         return BrowserOut(available=False, open=False, url=None, title=None)

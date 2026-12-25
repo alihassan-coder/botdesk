@@ -22,7 +22,8 @@ A connection is usable when it is active and its owner fits the run:
 - org-owned: always.
 
 A bot works either in its browser or on its cloud computer (`Bot.computer`, ADR 0020 §2): a
-"cloud" bot isn't offered the Browser plugin, and only a "cloud" bot is offered the Computer one.
+"cloud" bot isn't offered the Browser plugin, and only a "cloud" bot is offered the Computer one. Where there's
+no browser at all (a server without its own, and no cloud browser chosen), nobody is offered the Browser one.
 
 The graph resolves the toolset again in every node that uses it, so a tool unbound mid-run is
 refused when the run resumes.
@@ -35,11 +36,13 @@ from dataclasses import dataclass, field, replace
 from botdesk_plugin_sdk import Auth, OAuth2Auth, PluginManifest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import Settings
 from src.models import Connection
+from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.web import BRAVE_SEARCH, WEB_SEARCH
 from src.runtime.approval_rules import RuleRow
-from src.services import approval_rule_service, binding_service, mcp_server_service
+from src.services import approval_rule_service, binding_service, browser_service, mcp_server_service
 from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
 
 
@@ -174,10 +177,17 @@ def _effective_scopes(auth: Auth | None, granted: Iterable[str]) -> frozenset[st
     return auth.effective_scopes(granted) if isinstance(auth, OAuth2Auth) else frozenset(granted)
 
 
-async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp: McpRuntime | None = None) -> Toolset:
+async def load(
+    db: AsyncSession,
+    registry: ToolRegistry,
+    run_id: uuid.UUID,
+    mcp: McpRuntime | None = None,
+    *,
+    settings: Settings | None = None,
+) -> Toolset:
     """The run's toolset and its bot's approval rules, read from the database now (three queries;
     a fourth when the bot has an MCP server bound, to add the organization's servers as plugins).
-    A run that's gone has none."""
+    `settings` say whether this server runs browsers itself; without them it's taken to. A run that's gone has none."""
     rows = await binding_service.run_bindings(db, run_id)
     if rows is None:
         return Toolset(_registry=registry)
@@ -204,6 +214,9 @@ async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp:
         ),
         scope,
     )
+    if settings is not None and any(tool.plugin_id == BROWSER_PLUGIN_ID for tool in resolved.tools()):
+        if not await browser_service.is_there_one(db, run.org_id, settings):
+            resolved = resolved.without({BROWSER_PLUGIN_ID})
     return replace(resolved, approval_rules=await approval_rule_service.for_bot(db, run.bot_id))
 
 

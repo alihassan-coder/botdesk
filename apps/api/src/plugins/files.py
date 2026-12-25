@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 
 FILES_PLUGIN_ID = "files"
 MAX_SAVE_CHARS = 500_000
-READ_CHARS = 20_000
 
 # What was there before a save, a change or a delete, as its result notes it (`before`): the id of the version
 # BotDesk kept of it (ADR 0051), or one of these.
@@ -56,7 +55,7 @@ class ReadArgs(BaseModel):
     start: int = Field(
         default=0,
         ge=0,
-        description=f"For long text files: the character to start from (each read gives {READ_CHARS:,}).",
+        description="For long text files: the character to start from (from next_start).",
     )
 
 
@@ -203,7 +202,8 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 title="Read a file",
                 description=(
                     "Read a file from your folder or the shared folder. Text files (txt, md, csv, json, html…) and "
-                    f"PDFs come back as text, {READ_CHARS:,} characters at a time; a picture (png, "
+                    "PDFs come back as text, a long one part by part: while an answer has next_start, there is more, "
+                    "so read on from there before you say what the file does or doesn't have. A picture (png, "
                     "jpg, webp, gif) is shown to you, if your model sees pictures; for videos and other files you "
                     "get their type and size."
                 ),

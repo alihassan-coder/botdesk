@@ -46,7 +46,7 @@ async def _toolset(deps: RunDeps) -> toolset.Toolset:
     """The tools this run may use now, from the bot's bindings. Read fresh in every node that
     uses tools, so a tool unbound (or an account disconnected) mid-run is refused on resume."""
     async with deps.sessionmaker() as db:
-        return await toolset.load(db, deps.registry, deps.run_id, deps.mcp)
+        return await toolset.load(db, deps.registry, deps.run_id, deps.mcp, settings=deps.settings)
 
 
 def _memory_scope(state: RunState, deps: RunDeps) -> MemoryScope:

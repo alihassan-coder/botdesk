@@ -15,6 +15,7 @@ record the first time, not made again (`_made_before`). A call approved while no
 made here all the same (`settle`), and the agent hears what came of it.
 """
 
+import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -31,10 +32,11 @@ from src.models import LocalTurn, Run, ToolExecution
 from src.models.bot import SecurityLevel
 from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.core import CORE_PLUGIN_IDS
+from src.plugins.files import FILES_FETCH, FILES_SEND, carrying
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
 from src.plugins.web import WEB_HELPERS
-from src.runtime import local_tools, tool_pipeline, tool_search, toolset
+from src.runtime import local_tools, read_result, tool_pipeline, tool_search, toolset
 from src.runtime.event_bus import EventBus
 from src.runtime.graph.handoffs import handoff_result
 from src.runtime.policy import looser_than
@@ -51,7 +53,7 @@ from src.runtime.tool_pipeline import (
     finished_event,
 )
 from src.runtime.tool_search import FIND_TOOLS
-from src.schemas.desktop import ToolCallAnswer, ToolCallIn, TurnToolsOut
+from src.schemas.desktop import FileFetchIn, ToolCallAnswer, ToolCallIn, TurnToolsOut
 from src.services import (
     approval_service,
     local_turn_record,
@@ -59,6 +61,7 @@ from src.services import (
     local_turn_waits,
     run_service,
     skill_service,
+    storage_service,
     task_service,
     tool_execution_service,
 )
@@ -124,15 +127,47 @@ async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> Tu
         )
         skills = await skill_service.cards_of_bot(db, run.bot_id)
         teammates, more = await run_service.teammates_of(db, org_id=run.org_id, bot_id=run.bot_id)
-    return local_tools.turn_tools(tools, most_used=most_used, skills=skills, teammates=teammates, more_teammates=more)
+        with_files = await _toolset(deps, db, run, moves_files=True)
+        max_bytes = await storage_service.largest_file(db, run.org_id, deps.settings)
+    out = local_tools.turn_tools(tools, most_used=most_used, skills=skills, teammates=teammates, more_teammates=more)
+    out.file_tools = local_tools.file_tools(with_files, max_bytes)
+    out.browser = deps.settings.browser_on_own_computers
+    return out
 
 
-async def call(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: ToolCallIn) -> ToolCallAnswer:
+async def send_file(
+    deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, *, call_id: str, path: str, data: bytes
+) -> ToolCallAnswer:
+    """The agent sends a file from its computer (`files.send`, ADR 0057): a call like any other, with the bytes
+    next to it. The app may ask again with the same `call_id`: with other bytes, when the agent changed the
+    file meanwhile, it's another call."""
+    sha256 = hashlib.sha256(data).hexdigest()
+    arguments = {"path": path, "sha256": sha256}
+    body = ToolCallIn(call_id=f"{call_id}-{sha256[:16]}", name=FILES_SEND, arguments=arguments)
+    with carrying(data):
+        return await call(deps, desktop_id, turn_id, body, moves_files=True)
+
+
+async def fetch_file(
+    deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: FileFetchIn
+) -> bytes | ToolCallAnswer:
+    """A file of BotDesk's for the agent's computer (`files.fetch`), or why it doesn't get it. Each ask is a call
+    of its own, as it only reads."""
+    asked = ToolCallIn(call_id=f"fetch_{uuid.uuid4().hex}", name=FILES_FETCH, arguments=body.model_dump())
+    with carrying() as carried:
+        answer = await call(deps, desktop_id, turn_id, asked, moves_files=True)
+    return answer if answer.is_error or carried.data is None else carried.data
+
+
+async def call(
+    deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, body: ToolCallIn, *, moves_files: bool = False
+) -> ToolCallAnswer:
     """Make this call, or see how it's going: `pending` while it waits for a person or still runs. When it
-    may run now, it runs here, for as long as its tool takes."""
+    may run now, it runs here, for as long as its tool takes. `moves_files`: it comes with a file, or for one."""
     async with deps.sessionmaker() as db:
         turn, run = await local_turn_service.working_turn(db, desktop_id, turn_id)
-        asked = _Asked(deps, db, turn, run, RunReporter(deps.sessionmaker, deps.bus, run.org_id, run.thread_id, run.id))
+        reporter = RunReporter(deps.sessionmaker, deps.bus, run.org_id, run.thread_id, run.id)
+        asked = _Asked(deps, db, turn, run, reporter, moves_files)
         step = await asked.next_step(body)
         await db.commit()
     asked.reporter.announce()
@@ -192,6 +227,10 @@ class _Asked:
     turn: LocalTurn
     run: Run
     reporter: RunReporter
+    moves_files: bool = False
+
+    async def _tools(self) -> toolset.Toolset:
+        return await _toolset(self.deps, self.db, self.run, moves_files=self.moves_files)
 
     async def next_step(self, body: ToolCallIn) -> ToolCallAnswer | _ToRun:
         meant = local_tools.unwrapped(body.name, body.arguments)
@@ -200,10 +239,13 @@ class _Asked:
         name, arguments = meant
         # Looking things up changes nothing and reads only what the bot has: no approval, no record.
         if name == FIND_TOOLS:
-            tools = await _toolset(self.deps, self.db, self.run)
+            tools = await self._tools()
             return _done(local_tools.find(tools, str(arguments.get("query", ""))))
         if name == READ_SKILL:
             return await self._read_skill(arguments)
+        if name == read_result.READ_RESULT:
+            text, failed = await read_result.read(self.db, self.run.id, await self._tools(), arguments)
+            return _done(text, failed=failed)
         tool_call_id = local_turn_service.botdesk_call_id(body.call_id)
         before = await local_turn_record.told_before(self.db, self.turn, tool_call_id)
         recorded = before or await tool_execution_service.find(self.db, self.run.id, tool_call_id)
@@ -211,7 +253,7 @@ class _Asked:
             return self._waits_for_approval(recorded)
         if recorded is not None and before is None and _handed_off(recorded.execution):
             return await self._teammates_answer(recorded.execution)
-        tools = await _toolset(self.deps, self.db, self.run)
+        tools = await self._tools()
         if recorded is None:
             prepared = await self._prepare(ToolCallRequest(id=tool_call_id, name=name, args=arguments), tools)
             args_hash = tool_execution_service.args_hash(prepared.args)
@@ -237,7 +279,7 @@ class _Asked:
         """The oldest of the turn's calls that a person approved and nobody made yet. None: there's none."""
         for call in await local_turn_record.unfinished_calls(self.db, self.turn):
             if call.status == "ready":
-                return await self._start(call, await _toolset(self.deps, self.db, self.run))
+                return await self._start(call, await self._tools())
         return None
 
     async def _read_skill(self, arguments: dict[str, Any]) -> ToolCallAnswer:
@@ -388,7 +430,10 @@ class _Asked:
             tool = tools.registry.get(call.tool_name)
             # A tool that's gone can't say whether its answers come from outside: then they do.
             untrusted = tool is None or tool.spec.untrusted_output
-            return _done(tool_pipeline.success(call.tool_name, call.result or {}, untrusted=untrusted).text)
+            answer = tool_pipeline.success(
+                call.tool_name, call.result or {}, untrusted=untrusted, call_id=call.tool_call_id
+            )
+            return _done(answer.text)
         decided = approval_service.resume_answer(recorded.approval.status) if recorded.approval else None
         if decided is not None and not decided["approved"]:
             return _done(str(decided["message"]), failed=True)
@@ -418,9 +463,10 @@ class _Asked:
         return RunRef(run_id=run.id, org_id=run.org_id, thread_id=run.thread_id, bot_id=run.bot_id)
 
 
-async def _toolset(deps: ToolDeps, db: AsyncSession, run: Run) -> toolset.Toolset:
-    """The run's tools now, less those a local turn can't use here."""
-    tools = await toolset.load(db, deps.registry, run.id, deps.mcp)
+async def _toolset(deps: ToolDeps, db: AsyncSession, run: Run, *, moves_files: bool = False) -> toolset.Toolset:
+    """The run's tools now, less those a local turn can't use here. `moves_files`: with the two that only work
+    when the app on the computer does its half."""
+    tools = await toolset.load(db, deps.registry, run.id, deps.mcp, settings=deps.settings, on_a_computer=moves_files)
     tools = tools.only(lambda tool: tool.name != WEB_HELPERS)  # these agents have helpers of their own (ADR 0047)
     if deps.settings.worker_mode == "separate":
         # A bot's browser lives in the process that opened it, and one bot's calls may reach several.

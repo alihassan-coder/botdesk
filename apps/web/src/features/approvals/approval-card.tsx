@@ -8,6 +8,8 @@ import { actions, useApproval, useBot } from "@/data/store";
 import type { Approval, RememberRule } from "@/data/types";
 import { useNow } from "@/hooks/use-now";
 import { explainReason, expiryLabel } from "@/lib/approval-text";
+import { holdsNumberTooLong } from "@/lib/args-form";
+import { cn } from "@/lib/utils";
 import { PartCard } from "@/features/messages/part-card";
 import { AlwaysAllow } from "./always-allow";
 import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
@@ -30,7 +32,8 @@ import { SecondOpinion } from "./second-opinion";
  * form) moves to the decision line once.
  *
  * A tool on a member's computer asking (ADR 0033: `approval.desktop`) says which computer and tool,
- * and offers only Approve or Deny: its call can't be edited or always allowed.
+ * and offers only Approve or Deny: its call can't be edited or always allowed. Nor can one be edited that holds a
+ * number longer than a browser keeps: saving any edit would change it.
  */
 export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const approval = useApproval(approvalId);
@@ -75,8 +78,10 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const risk = RISK[approval.riskClass];
 
   const onDesktop = approval.desktop;
-  const alwaysAllow = onDesktop ? undefined : approval.alwaysAllow;
+  const alwaysAllow = approval.alwaysAllow;
   const saving = alwaysAllow !== undefined && remember !== null;
+  const tooLongToEdit = !onDesktop && holdsNumberTooLong(approval.args);
+  const canEdit = !onDesktop && !tooLongToEdit;
 
   async function decide(decision: "approve" | "deny", note?: string) {
     setDeciding(decision);
@@ -139,12 +144,14 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
+          <FilledIn fields={approval.filled} botName={botName} />
           <ApprovalRecord approval={approval} />
           {alwaysAllow && !isDenying && (
             <AlwaysAllow
               offer={alwaysAllow}
               botName={botName}
               title={approval.title}
+              computer={onDesktop?.name}
               remember={remember}
               onChange={changeRemember}
               error={rememberError}
@@ -158,7 +165,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
               <Button size="sm" className="max-sm:h-11" onClick={() => decide("approve")} disabled={deciding !== null}>
                 {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
               </Button>
-              {!onDesktop && (
+              {canEdit && (
                 <Button ref={editButton} size="sm" variant="outline" className="max-sm:h-11" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
                   Edit
                 </Button>
@@ -167,11 +174,12 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
               <Button ref={denyButton} size="sm" variant="ghost" className="max-sm:h-11" onClick={() => (onDesktop ? void decide("deny") : setIsDenying(true))} disabled={deciding !== null}>
                 {deciding === "deny" && <Spinner />} Deny
               </Button>
+              {tooLongToEdit && <p className="basis-full text-xs text-muted-foreground">It holds a number too long to edit here: it would change. Approve or deny it as it is.</p>}
             </div>
           )}
         </>
       ) : null}
-      {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">Said: {approval.note}</p>}
+      {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">{approval.status === "expired" ? approval.note : `Said: ${approval.note}`}</p>}
       {!isPending && approval.promotion && <PromotionNote promotion={approval.promotion} className="mt-3 border-t pt-3" />}
     </PartCard>
   );
@@ -210,14 +218,27 @@ function PreviewFields({ approval }: { approval: Approval }) {
   );
 }
 
-function PreviewRows({ preview }: { preview: Approval["preview"] }) {
+/** What goes along with a final step in the bot's browser (ADR 0058), as it filled it in: whole, so "Send" shows the message. */
+function FilledIn({ fields, botName }: { fields: Approval["filled"]; botName: string }) {
+  const captionId = useId();
+  if (!fields) return null;
+  return (
+    <div role="group" aria-labelledby={captionId} className="mt-3">
+      <p id={captionId} className="text-xs text-muted-foreground">What {botName} filled in</p>
+      <PreviewRows preview={fields} className="mt-1" />
+    </div>
+  );
+}
+
+function PreviewRows({ preview, className }: { preview: Approval["preview"]; className?: string }) {
   if (preview.length === 0) return null;
   return (
-    <dl className="mt-3 flex flex-col gap-2 rounded-xl bg-muted/60 p-3 text-[13px]">
-      {preview.map((field) => (
-        <div key={field.label} className="grid gap-0.5 sm:grid-cols-[72px_1fr] sm:gap-3">
-          <dt className="text-muted-foreground">{field.label}</dt>
-          <dd className="break-words whitespace-pre-wrap">{field.value}</dd>
+    <dl className={cn("mt-3 flex flex-col gap-2 rounded-xl bg-muted/60 p-3 text-[13px]", className)}>
+      {preview.map((field, index) => (
+        // Two fields of a page can have the same name.
+        <div key={index} className="grid gap-0.5 sm:grid-cols-[72px_1fr] sm:gap-3">
+          <dt className="min-w-0 break-words text-muted-foreground">{field.label}</dt>
+          <dd className="min-w-0 break-words whitespace-pre-wrap">{field.value}</dd>
         </div>
       ))}
     </dl>

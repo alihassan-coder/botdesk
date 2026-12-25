@@ -17,6 +17,8 @@ import { EditBotDialog } from "@/features/bots/edit-bot-dialog";
 import { BotBrowser } from "@/features/browser/bot-browser";
 import { BotCloudComputer } from "@/features/computer/bot-cloud-computer";
 import { BotFiles } from "@/features/files/bot-files";
+import { FollowUpCard } from "@/features/follow-ups/follow-up-card";
+import { useFreshFollowUps } from "@/features/follow-ups/waiting-follow-ups";
 import { BotWaits } from "@/features/local-turns/bot-waits";
 import { BotMemories } from "@/features/memory/bot-memories";
 import { RemoveBotButton } from "@/features/bots/remove-bot-button";
@@ -43,7 +45,7 @@ export function BotDetails({ bot }: { bot: Bot }) {
         <TabsContent value="details"><Profile bot={bot} /></TabsContent>
         <TabsContent value="tools"><BotTools bot={bot} /></TabsContent>
         <TabsContent value="skills"><BotSkills bot={bot} /></TabsContent>
-        <TabsContent value="routines"><Routines botId={bot.id} /></TabsContent>
+        <TabsContent value="routines"><Routines botId={bot.id} /><FollowUps botId={bot.id} /></TabsContent>
         <TabsContent value="memory"><BotMemories bot={bot} compact /></TabsContent>
         <TabsContent value="computer"><Computer bot={bot} /></TabsContent>
       </div>
@@ -129,6 +131,18 @@ function Routines({ botId }: { botId: string }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** When it comes back by itself (ADR 0054), below what it repeats. */
+function FollowUps({ botId }: { botId: string }) {
+  const followUps = useFreshFollowUps(botId);
+  if (followUps.length === 0) return null;
+  return (
+    <section aria-labelledby="bot-follow-ups" className="mt-6 flex flex-col gap-2">
+      <h3 id="bot-follow-ups" className="text-sm font-medium">Follow-ups</h3>
+      {followUps.map((followUp) => <FollowUpCard key={followUp.id} followUp={followUp} />)}
+    </section>
   );
 }
 

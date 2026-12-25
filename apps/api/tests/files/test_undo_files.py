@@ -342,7 +342,7 @@ async def test_a_save_that_fails_leaves_no_copy_behind(desk: Desk) -> None:
     await desk.upload("plan.md", b"Ali's plan")
     with pytest.raises(ToolFailed, match="same moment"):
         await desk.work.app.state.runs.files._write(
-            desk.work.ctx, "plan.md", "new", shared=False, kind="text/plain", instead_of="0" * 64
+            desk.work.ctx, "plan.md", b"new", shared=False, kind="text/plain", instead_of="0" * 64
         )
     assert await desk.kept() == await desk.bytes_kept() == 0
     assert await desk.text("plan.md") == "Ali's plan"

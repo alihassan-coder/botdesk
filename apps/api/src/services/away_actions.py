@@ -12,12 +12,15 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from src.plugins.files import FILES_SEND
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
+from src.plugins.workshop import WORKSHOP_WRITE
 from src.services.mcp_server_service import is_mcp_plugin
+from src.services.own_api_tools import is_own_api
 from src.services.undo_marks import Mark
 
-SAVED_FILE = "files.save"
+SAVED_FILES = frozenset({"files.save", FILES_SEND, WORKSHOP_WRITE})
 MAX_TITLE = 80
 
 
@@ -78,6 +81,14 @@ _SCREENSHOTS: Phrase = ("Saved a screenshot", "Saved {n} screenshots")
 _READ_FILES: Phrase = ("Read a file", "Read files")
 _BOT_CHANGED: Phrase = ("Changed a bot's settings", "Made {n} changes to bots")
 
+# An organization's own API (ADR 0060), by its tool.
+_OWN_API: dict[str, Phrase] = {
+    "look_up": ("Looked up how {app} works", "Looked up how {app} works"),
+    "read": ("Read from {app}", "Read from {app}"),
+    "change": ("Changed something in {app}", "Made {n} changes in {app}"),
+    "delete": ("Deleted something in {app}", "Deleted {n} things in {app}"),
+}
+
 # The tools BotDesk ships. Tools that mean the same to a person share a phrase and are counted together.
 _PHRASES: dict[str, Phrase] = {
     "gmail.send": _SENT,
@@ -129,6 +140,9 @@ _PHRASES: dict[str, Phrase] = {
     "platform.pause_routine": ("Paused a routine", "Paused {n} routines"),
     "platform.resume_routine": ("Resumed a routine", "Resumed {n} routines"),
     "platform.delete_routine": ("Deleted a routine", "Deleted {n} routines"),
+    "follow-ups.set": ("Set a follow-up", "Set {n} follow-ups"),
+    "follow-ups.cancel": ("Cancelled a follow-up", "Cancelled {n} follow-ups"),
+    "follow-ups.list": ("Looked at its follow-ups", "Looked at its follow-ups {n} times"),
     # The demo plugin sends nothing: never let it read as a real email.
     "demo.send_email": ("Sent a pretend email", "Sent {n} pretend emails"),
     "demo.draft_email": ("Drafted a pretend email", "Drafted {n} pretend emails"),
@@ -169,7 +183,7 @@ def describe(counts: Iterable[ToolCount], files: list[str], registry: ToolRegist
     for used in counts:
         if is_team_tool(used.tool):
             continue  # a handoff is shown as its task
-        if used.tool == SAVED_FILE:
+        if used.tool in SAVED_FILES:
             saves += used.count
             saved += used.marks
             continue
@@ -224,7 +238,7 @@ def _what_went_wrong(call: Call, registry: ToolRegistry) -> tuple[Phrase, bool]:
         once = f"Not allowed to use {_named(call.tool, registry)}"
         return (once, f"{once} ({{n}} times)"), False
     used = ToolCount(call.tool, call.risk, 1)
-    if call.tool == SAVED_FILE:
+    if call.tool in SAVED_FILES:
         return _SAVE_FAILED, False
     phrase = _phrase(used, registry)
     looked = _only_looked(used, phrase, registry)
@@ -267,6 +281,9 @@ def _phrase(used: ToolCount, registry: ToolRegistry) -> Phrase:
         return known
     if used.tool.startswith("local."):
         return _LOCAL.get(used.risk, _LOCAL_STEPS)
+    if is_own_api(used.tool) and (tool := registry.get(used.tool)) and (plugin := registry.plugin(tool.plugin_id)):
+        once, more = _OWN_API[tool.spec.name]
+        return once.format(app=_plain(plugin.name)), more.format(app=_plain(plugin.name), n="{n}")
     return _by_title(used.tool, registry)
 
 
@@ -280,7 +297,7 @@ def _named(name: str, registry: ToolRegistry) -> str:
     """“Create issue” in Linear."""
     tool = registry.get(name)
     title = tool.spec.title if tool else name.rsplit(".", 1)[-1].replace("_", " ").capitalize()
-    plugin = registry.plugin(tool.plugin_id) if tool else None
+    plugin = registry.plugin(tool.plugin_id) if tool and not is_own_api(name) else None  # its titles say which app
     return f"“{_plain(title)}”" + (f" in {_plain(plugin.name)}" if plugin else "")
 
 

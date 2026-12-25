@@ -12,7 +12,6 @@ never fetches anything itself.
 import asyncio
 import codecs
 import re
-import zlib
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from itertools import islice
@@ -23,17 +22,17 @@ from urllib.parse import unquote, urldefrag, urljoin
 import httpx
 from botdesk_plugin_sdk import HttpResponse, NotDone, Retry
 
+from src.core.unpacked import Damaged, unzipped
 from src.core.url_guard import PRIVATE_NETWORK, GuardedTransport, UnsafeUrl
 from src.services import document_text
 
 MAX_REDIRECTS = 5
 MAX_PAGE_BYTES = 3 * 1024 * 1024  # a longer page is read up to here
-MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024  # a PDF or an Office file
 FETCH_SECONDS = 25.0  # every hop together
 EXTRACT_SECONDS = 15.0
 MAX_LINKS = 40  # listed after the text, of those the text doesn't have
 _LINKS_LOOKED_AT = 1_000  # extracting runs in a thread, which no time limit can stop: its work is limited
-_UNPACKED_AT_ONCE = 64 * 1024
 _LINK_WORDS = 80  # characters of a link's text
 
 _TIMEOUT = httpx.Timeout(15.0, connect=10.0)
@@ -73,7 +72,7 @@ class _Fetched:
 
 
 async def read(url: str, *, otherwise: str, transport: httpx.AsyncBaseTransport | None = None) -> Page:
-    """The page (or PDF, or text file) at `url`. Raises `NotDone` with why it couldn't be read, in words
+    """The page (or PDF, Office or text file) at `url`. Raises `NotDone` with why it couldn't be read, in words
     for the bot; `otherwise` is what to do instead when plain fetching isn't enough ("Open it with
     browser.open."). `transport` replaces the network in tests; it must guard private addresses itself."""
     host = _checked(url).host
@@ -91,8 +90,8 @@ async def read(url: str, *, otherwise: str, transport: httpx.AsyncBaseTransport 
             f"Couldn't reach {host} ({type(error).__name__}). Check the address.", retry=ANOTHER_ADDRESS
         ) from None
 
-    if fetched.content_type == document_text.PDF:
-        return await _pdf(fetched)
+    if document_text.opens_here(fetched.content_type):
+        return await _document(fetched)
     if fetched.content_type in _HTML:
         html = _decoded(fetched.body, fetched.charset)
         try:
@@ -104,7 +103,7 @@ async def read(url: str, *, otherwise: str, transport: httpx.AsyncBaseTransport 
         text = _decoded(fetched.body, fetched.charset).strip()
         page = Page(fetched.url, _file_name(fetched.url), text)
         return _with_note(page, "It's very long: only its first part could be read.") if fetched.cut else page
-    raise NotDone("This address is a file, not a page, text or PDF, so it can't be read here.")
+    raise NotDone("This address is a file, not a page, text, PDF or Office file, so it can't be read here.")
 
 
 # Fetching
@@ -164,27 +163,27 @@ def _another_try(response: httpx.Response) -> Retry | None:
 
 async def _read_body(response: httpx.Response) -> _Fetched:
     declared = response.headers.get("content-type", "").split(";")[0].strip().lower()
-    body, limit, cut = bytearray(), MAX_PDF_BYTES, False
+    body, limit, cut = bytearray(), MAX_DOCUMENT_BYTES, False
     kind = ""
     async for chunk in _unpacked(response):
         body += chunk
         if not kind and len(body) >= 5:
             kind = _kind(declared, bytes(body[:1024]))
-            limit = MAX_PDF_BYTES if kind == document_text.PDF else MAX_PAGE_BYTES
+            limit = MAX_DOCUMENT_BYTES if document_text.opens_here(kind) else MAX_PAGE_BYTES
             if kind not in _HTML and not document_text.is_readable(kind):
                 break  # nothing BotDesk reads: no need for the rest
         if len(body) > limit:
             cut = True
             break
     kind = kind or _kind(declared, bytes(body))
-    if cut and kind == document_text.PDF:
-        raise NotDone(f"This PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB, too large to read here.")
+    if cut and document_text.opens_here(kind):
+        raise NotDone(f"This file is larger than {MAX_DOCUMENT_BYTES // (1024 * 1024)} MB, too large to read here.")
     return _Fetched(str(response.url), kind, response.charset_encoding, bytes(body[:limit]), cut)
 
 
 async def _unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
-    """The body in small pieces, so the reader stops at its limit: a few kilobytes can unpack to gigabytes,
-    and httpx would unpack each chunk whole. Only gzip, once: nothing else was asked for."""
+    """The body in small pieces, so the reader stops at its limit (`core/unpacked.py`). Only gzip, once:
+    nothing else was asked for."""
     encoding = response.headers.get("content-encoding", "").strip().lower()
     if encoding in ("", "identity"):
         async for chunk in response.aiter_raw():
@@ -192,16 +191,10 @@ async def _unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
         return
     if encoding not in ("gzip", "x-gzip"):
         raise NotDone("This page is sent packed in a way that can't be opened here. Read another page.")
-    unpack = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)  # gzip
     try:
-        async for chunk in response.aiter_raw():
-            while chunk:
-                yield unpack.decompress(chunk, _UNPACKED_AT_ONCE)
-                chunk = unpack.unconsumed_tail
-            if unpack.eof:  # what comes after isn't part of the page
-                return
-        yield unpack.flush()
-    except zlib.error:
+        async for chunk in unzipped(response.aiter_raw()):
+            yield chunk
+    except Damaged:
         raise NotDone("This page came damaged, so it can't be read. Try again, or read another page.") from None
 
 
@@ -248,11 +241,10 @@ def _decoded(body: bytes, charset: str | None) -> str:
 # Reading
 
 
-async def _pdf(fetched: _Fetched) -> Page:
-    document = await document_text.text_of(fetched.body, document_text.PDF)
-    assert document is not None  # it is a PDF
-    if not document.text:
-        raise NotDone(document.note or "This PDF has no text to read.")
+async def _document(fetched: _Fetched) -> Page:
+    document = await document_text.text_of(fetched.body, fetched.content_type)
+    if document is None or not document.text:
+        raise NotDone((document and document.note) or "This file has no text to read.")
     return Page(fetched.url, _file_name(fetched.url), document.text, note=document.note)
 
 

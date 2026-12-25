@@ -112,6 +112,8 @@ export interface ApiBot {
   monthlyBudgetUsd: number;
   memoryEnabled: boolean;
   checksEnabled?: boolean;
+  /** ADR 0054. Left out by an older API: on. */
+  carriesOn?: boolean;
   /** ADR 0020. Left out by an older API: "browser". */
   computer?: "browser" | "cloud";
   status: "idle" | "working" | "waiting-approval" | "sleeping" | "error";
@@ -121,7 +123,7 @@ export interface ApiBot {
 /** What you send to hire or edit a bot; the API fills in id, handle, status and createdAt. */
 export type ApiBotInput = Pick<
   ApiBot,
-  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "checksEnabled" | "computer" | "maxSteps" | "maxMinutes"
+  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "checksEnabled" | "carriesOn" | "computer" | "maxSteps" | "maxMinutes"
 >;
 
 /* ---------- Usage and budgets ---------- */
@@ -296,6 +298,9 @@ export interface ApiRun {
   stepsUsed: number;
   maxSteps: number;
   maxSeconds: number;
+  /** Which round of its limits it is in, going on by itself (ADR 0054). Left out by an older API: the first. */
+  round?: number;
+  rounds?: number;
   /** Why it failed, or why it needs attention. */
   error: string | null;
   /** Why it failed, as `run_failed`'s `code`. */
@@ -342,13 +347,15 @@ export interface ApiApproval {
   /** JSON Schema of the tool's arguments; null if the tool is gone. */
   argsSchema: Record<string, unknown> | null;
   preview: { label: string; value: string }[];
+  /** What a bot filled in on a page, before something final there (ADR 0058). Older APIs leave it out. */
+  filled?: { label: string; value: string }[];
   status: ApiApprovalStatus;
   requestedAt: string;
   expiresAt: string;
   decidedAt: string | null;
   decidedBy: { id: string; name: string } | null;
   /** What "Always allow" would save (ADR 0026); null when no rule may cover this call. Older APIs leave it out. */
-  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean } | null;
+  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean; exact?: boolean; site?: string | null } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
   /** What the person who denied it said was wrong. */
@@ -389,7 +396,7 @@ export interface ApiPromotion {
   canAnswer: boolean;
 }
 
-export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
+export type ApiAlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "own-api" | "outside" | "not-earned" | "never";
 
 export interface ApiActionKind {
   key: string;
@@ -397,6 +404,7 @@ export interface ApiActionKind {
   tool: string;
   title: string;
   commandPrefix: string | null;
+  exact?: boolean;
   accountLabel: string | null;
   since: string | null;
   ruleId: string | null;
@@ -466,6 +474,8 @@ export type ApiRunEvent = {
   | { kind: "approval_decided"; data: { approval: ApiApproval } }
   /** `after` is missing on older events: read it as "approval". "attention": a person said whether a half-run call was done. */
   | { kind: "run_resumed"; data: { botId: string; after?: "approval" | "tasks" | "attention" | "limit" } }
+  /** At its limit with its plan unfinished, it goes on by itself: "round 2 of 4" (ADR 0054). */
+  | { kind: "run_round"; data: { round: number; of: number } }
   /** A bot showed or updated its plan: the reply's checklist card (`part` is a work-log part). */
   | { kind: "plan_updated"; data: { messageId: string | null; botId: string; part: Record<string, unknown> } }
   /** What the bot's helpers are doing (ADR 0047): the ones that changed. The first event has all of them. */
@@ -483,6 +493,10 @@ export type ApiRunEvent = {
   | { kind: "local_turn_updated"; data: { runId: string; botId: string; turn: ApiLocalTurn } }
   /** What the bot does by itself changed, or it asks (ADR 0041). Only where to look: who sees a question depends on who asks. */
   | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
+  /** A follow-up was set, ran, was cancelled or missed (ADR 0054). */
+  | { kind: "follow_up_updated"; data: { followUp: ApiFollowUp } }
+  /** The bot checked something and found nothing new: `messageId`, the line that said it came back, is gone. */
+  | { kind: "run_quiet"; data: { messageId: string | null } }
 );
 
 /**
@@ -494,6 +508,7 @@ const EVERY_KIND: Record<ApiRunEvent["kind"], true> = {
   tool_started: true, tool_finished: true, approval_requested: true, approval_opinion: true, approval_decided: true,
   run_resumed: true, run_needs_attention: true, task_updated: true, run_waiting_handoff: true, thread_updated: true,
   message_read: true, plan_updated: true, helpers_updated: true, local_turn_updated: true, trust_updated: true,
+  follow_up_updated: true, run_quiet: true, run_round: true,
 };
 export const RUN_EVENT_KINDS = Object.keys(EVERY_KIND) as ApiRunEvent["kind"][];
 
@@ -689,6 +704,8 @@ export interface ApiMcpServer {
     previous: { title: string | null; description: string | null; inputSchema: Record<string, unknown> | null; outputSchema?: Record<string, unknown> | null } | null;
   }[];
   toolsHash: string;
+  /** Older APIs don't send it. */
+  ownAppOnly?: boolean;
   toolsChanged: number;
   lastCheckedAt: string | null;
   createdAt: string;
@@ -709,6 +726,32 @@ export interface ApiMcpToolChoice {
   enabled: boolean;
   risk: ApiMcpServer["tools"][number]["risk"];
 }
+
+/** An app connected by its API (GET /orgs/{id}/own-apis). Never carries its key. */
+export interface ApiOwnApi {
+  id: string;
+  pluginId: string;
+  name: string;
+  address: string;
+  about: string;
+  keyKind: "none" | "bearer" | "header" | "query" | "basic";
+  keyName: string | null;
+  docsUrl: string | null;
+  docsKind: "none" | "description" | "page";
+  docsProblem: string | null;
+  docsReadAt: string | null;
+  operationCount: number;
+  operationsLeftOut: number;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface ApiOwnApiInput {
+  name: string; address: string; about: string; keyKind: ApiOwnApi["keyKind"]; keyName?: string; key?: string; docsUrl?: string;
+}
+
+/** POST /orgs/{id}/own-apis/test */
+export interface ApiOwnApiTest { outcome: "answered" | "key_refused" | "error" | "no_answer"; status: number | null; message: string }
 
 export interface ApiConnector {
   id: string;
@@ -783,6 +826,23 @@ export interface ApiRoutine {
   nextRunAt: string | null;
   /** The latest run's status, or "skipped" (its previous run was still going, or a budget ran out). */
   lastResult: ApiRunStatus | "skipped" | null;
+  createdAt: string;
+}
+
+/** GET /orgs/{id}/follow-ups (ADR 0054). */
+export interface ApiFollowUp {
+  id: string;
+  botId: string;
+  threadId: string;
+  requesterId: string;
+  title: string;
+  instructions: string;
+  dueAt: string;
+  status: "waiting" | "came_back" | "cancelled" | "missed";
+  reason: string | null;
+  until: string | null;
+  quietTimes: number;
+  cameBackAt: string | null;
   createdAt: string;
 }
 
@@ -931,7 +991,7 @@ export interface ApiUndoAnswer {
 export interface ApiAwayItem {
   id: string;
   outcome: "done" | "answered" | "failed" | "skipped";
-  source: "you" | "routine" | "trigger" | "bot";
+  source: "you" | "routine" | "trigger" | "bot" | "follow-up";
   title: string;
   botId: string | null;
   helperBotIds: string[];

@@ -179,4 +179,28 @@ describe("ApprovalCard for a cloud computer's command", () => {
     expect(field).toHaveValue(command);
     expect(field).toHaveClass("font-mono");
   });
+
+  it("offers no Edit where a number is longer than a browser keeps, and says why", async () => {
+    // As the API sends it: 9007199254740993 is 9007199254740992 once a browser has read it.
+    const args = JSON.parse('{"method": "POST", "path": "/orders", "body": {"variant": 9007199254740993}}') as Record<string, unknown>;
+    api.routes["GET /api/v1/orgs/o1/approvals?status=all&limit=30"] = {
+      status: 200,
+      body: [{
+        id: "a_long", runId: "r1", threadId: "t1", botId: "b1", toolExecutionId: "x1", tool: "api-1a2b3c4d.change",
+        title: "Acme shop: Change something", summary: "POST api.acme.dev/v1/orders", riskClass: "external-send",
+        reason: "level=Ask before acting · risk=external-send · tainted=no → ask", tainted: false,
+        args, finalArgs: null, argsSchema: null,
+        preview: [{ label: "Body", value: '{"variant": 9007199254740993}' }], status: "pending",
+        requestedAt: "2026-11-27T09:00:00Z", expiresAt: "2099-11-30T09:00:00Z", decidedAt: null, decidedBy: null,
+      }],
+    };
+    await signInOnApi();
+    await actions.loadApprovals();
+    renderUI(<ApprovalCard approvalId="a_long" />);
+
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.getByText(/a number too long to edit here/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+  });
 });

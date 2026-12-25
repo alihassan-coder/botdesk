@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
@@ -91,6 +93,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
                 jobs.runs.computers.transport = outbound
                 # So do the pages bots read (ADR 0038); without it, through the guard against private addresses.
                 jobs.runs.web.transport = outbound
+                # So do the AI companies' sandboxes (ADR 0053).
+                jobs.runs.code.transport = outbound
                 # And the browsers' push services (ADR 0048).
                 jobs.runs.push.transport = outbound
                 # Signing in with OAuth apps (ADR 0010 §5): the same plugins and vault as the runs.
@@ -134,6 +138,12 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     # comes from a proxy in FORWARDED_ALLOW_IPS. Done here (uvicorn runs with --no-proxy-headers)
     # so the rule is in one place and the same under any server and in tests.
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.forwarded_allow_ips)
+
+    @app.exception_handler(RequestValidationError)
+    async def wrong_request(_request: Request, error: RequestValidationError) -> JSONResponse:
+        """FastAPI's own answer without what was sent: it can hold a password or a key."""
+        detail = [{name: value for name, value in each.items() if name != "input"} for each in error.errors()]
+        return JSONResponse(status_code=422, content=jsonable_encoder({"detail": detail}))
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, error: AppError) -> JSONResponse:

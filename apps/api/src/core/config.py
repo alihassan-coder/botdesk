@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # Whether a person can undo what a bot did to a file (ADR 0051). Off, nothing is kept and no Undo is shown for
     # files.
     undo_files: bool = True
+    # Whether bots that work on a member's computer get a browser window there (ADR 0058). Off until what its
+    # second review found is fixed: a yes to one Delete could delete the row that took its place.
+    browser_on_own_computers: bool = False
     # Whether every organization on this server may use the provider keys below when it has none of
     # its own. Off by default: on a server open to others, their bots would spend your money.
     lend_server_keys: bool = False

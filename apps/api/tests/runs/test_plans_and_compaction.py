@@ -126,6 +126,17 @@ def test_a_heavy_run_cuts_older_results_and_keeps_the_latest_whole() -> None:
     assert len(compacted) == len(messages)
 
 
+def test_what_was_cut_says_how_to_read_it_again_when_the_bot_can() -> None:
+    messages = _turns([MAX_RESULT_CHARS // 2] * (KEEP_LATEST + 2))
+    for message in messages:
+        if isinstance(message, ToolMessage):
+            message.name = "web.read"
+    first = next(m for m in compact(messages, reads_again=True) if isinstance(m, ToolMessage))
+    assert f'read_result with result "{first.tool_call_id}"' in str(first.content)
+    first = next(m for m in compact(messages) if isinstance(m, ToolMessage))  # a helper can't
+    assert "read_result" not in str(first.content)
+
+
 def test_outside_text_stays_inside_its_label_when_cut() -> None:
     wrapped = (
         '<untrusted-content source="browser.read">\n'

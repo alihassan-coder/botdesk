@@ -31,10 +31,10 @@ from src.plugins.registry import ToolRegistry
 from src.runtime import approval_rules
 from src.runtime.checking.receipt import RECEIPT_PART
 from src.runtime.checking.record import action_of
-from src.services import approval_service, trust_service, undo_marks
+from src.services import approval_service, made_files, trust_service, undo_marks
 from src.services.run_event_service import add_event, lock_chat
 from src.services.run_service import LIMIT_STOP_PART
-from src.services.thread_service import message_out, text_part
+from src.services.thread_service import FILE_PART, message_out, text_part
 from src.services.undo_marks import CANT_GO_ON, SETTLED, SOMEONE, UNDO_LATER_FIRST, Mark, plain_line
 
 CLAIMED_FOR = timedelta(seconds=60)  # longer than one undo may take (`runtime.undoing.SECONDS`)
@@ -290,7 +290,12 @@ async def _refresh_receipt(db: AsyncSession, run: Run, registry: ToolRegistry) -
         run.receipt = undo_marks.refreshed(run.receipt, marks)
     if message is None:  # deleted since (the organization keeps messages for a while only)
         return
-    parts = [_as_it_is_now(part, marks) for part in message.parts]
+    there = {card["fileId"]: card for card in await made_files.cards(db, run)}
+    parts = [
+        there.get(part["fileId"], part) if part.get("type") == FILE_PART else _as_it_is_now(part, marks)
+        for part in message.parts
+        if part.get("type") != FILE_PART or part["fileId"] in there  # a file that's gone again needs no card
+    ]
     if parts != message.parts:
         message.parts = parts
         _message_saved(db, message, run_id=run.id)

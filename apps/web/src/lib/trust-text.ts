@@ -84,6 +84,7 @@ const LIMIT: Record<Limit, string> = {
   credential: "sign-ins and access",
   "acts-for-you": "changing your bots",
   websites: "clicking and typing on websites",
+  "own-api": "changing an app connected by its API",
   outside: "sending after it has read outside text",
 };
 

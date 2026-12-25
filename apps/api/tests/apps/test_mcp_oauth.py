@@ -9,11 +9,13 @@ sign-in page is played by the test; the callback is the real `/api/v1/oauth/call
 
 import asyncio
 import base64
+import gzip
 import hashlib
 import json
 import logging
 import threading
 import time
+import tracemalloc
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -690,6 +692,51 @@ async def test_an_endless_metadata_answer_is_cut_off() -> None:
 
     with pytest.raises(McpSignInError, match="far more data"):
         await _discover(handle)
+
+
+def _sent(body: bytes, encoding: str) -> Any:
+    """The sign-in documents' first one, as these bytes with this `Content-Encoding`."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.headers["accept-encoding"] == "gzip"
+        if "oauth-protected-resource" in request.url.path:
+            headers = [(b"content-encoding", encoding.encode()), (b"x-made-by", "José".encode())]
+            return httpx.Response(200, headers=headers, stream=httpx.ByteStream(body))
+        answer: httpx.Response = _serving(PRM, _metadata())(request)
+        return answer
+
+    return handle
+
+
+async def test_a_tiny_metadata_answer_that_unpacks_to_a_huge_one_is_cut_off() -> None:
+    bomb = gzip.compress(bytes(60_000_000))
+    assert len(bomb) < 100_000
+    tracemalloc.start()
+    try:
+        with pytest.raises(McpSignInError, match="far more data"):
+            await _discover(_sent(bomb, "gzip"))
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert most < 10_000_000
+
+
+async def test_packed_and_mislabelled_metadata_is_read() -> None:
+    plain = json.dumps(PRM).encode()
+    for body, encoding in (
+        (gzip.compress(plain), "gzip"),
+        (gzip.compress(plain), "x-gzip"),
+        (plain, "utf-8"),
+        (plain, "gzip"),
+    ):
+        assert (await _discover(_sent(body, encoding)))["tokenEndpoint"] == f"{ISSUER}/token"
+
+
+async def test_metadata_that_cant_be_opened_is_said_so() -> None:
+    with pytest.raises(McpSignInError, match="packed in a way"):
+        await _discover(_sent(b"\x28\xb5", "br"))
+    with pytest.raises(McpSignInError, match="damaged"):
+        await _discover(_sent(b"\x1f\x8b broken", "gzip"))
 
 
 async def test_a_server_that_drips_its_answer_is_cut_off_in_time(monkeypatch: pytest.MonkeyPatch) -> None:

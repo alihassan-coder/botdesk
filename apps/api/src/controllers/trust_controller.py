@@ -8,7 +8,7 @@ from src.api.deps import Access
 from src.core.errors import Conflict
 from src.runtime.runner import RunManager
 from src.schemas.trust import TrustAnswerIn, TrustOut
-from src.services import bot_service, mcp_server_service, trust_record_service, trust_service
+from src.services import bot_service, org_plugins, trust_record_service, trust_service
 
 
 async def get_trust(db: AsyncSession, access: Access, runs: RunManager, bot_id: uuid.UUID) -> TrustOut:
@@ -20,7 +20,7 @@ async def get_trust(db: AsyncSession, access: Access, runs: RunManager, bot_id: 
         user_id=access.user.id,
         admin=access.role in ("owner", "admin"),
         # The organization's MCP servers too, so their tools get their titles.
-        registry=await mcp_server_service.org_registry(db, runs.registry, access.org.id, runs.mcp),
+        registry=await org_plugins.org_registry(db, runs.registry, access.org.id, runs.mcp),
         goal=trust_service.goal(runs.settings),
     )
 
@@ -41,7 +41,7 @@ async def answer(
         user_id=access.user.id,
         promotion_id=promotion_id,
         answer=body.answer,
-        registry=await mcp_server_service.org_registry(db, runs.registry, access.org.id, runs.mcp),
+        registry=await org_plugins.org_registry(db, runs.registry, access.org.id, runs.mcp),
     )
     await db.commit()
     if answered.promotion.thread_id is not None:

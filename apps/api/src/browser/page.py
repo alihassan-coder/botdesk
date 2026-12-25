@@ -20,6 +20,9 @@ _INTERACTIVE = (
 
 # One element, as both scripts describe it.
 _DESCRIBE = """
+// A link to this very page (`href="#"`) goes nowhere: what it does is up to the page's scripts, like a button.
+const page = (url) => url.split('#')[0];
+const elsewhere = (el) => el.tagName === 'A' && page(el.href) !== page(location.href);
 const describe = (el, ref) => {
   const tag = el.tagName.toLowerCase();
   const form = el.form || el.closest('form');
@@ -34,7 +37,7 @@ const describe = (el, ref) => {
     ref, tag, name,
     type: (el.getAttribute('type') || '').toLowerCase(),
     role: (el.getAttribute('role') || '').toLowerCase(),
-    href: tag === 'a' ? el.href : '',
+    href: elsewhere(el) ? el.href : '',
     formMethod: form
       ? ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase()
       : '',
@@ -116,7 +119,7 @@ class Element:
 
     @property
     def is_link(self) -> bool:
-        """A plain link to another page: following it only reads."""
+        """A plain link to another page. Opening its address only reads; a click could run the page's scripts."""
         return self.tag == "a" and urlsplit(self.href).scheme in ("http", "https")
 
     @property

@@ -3,6 +3,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { ToolCallPart as ToolCallPartData } from "@/data/types";
 import { failedSteps, stepsSummary, stepWords } from "@/lib/tool-words";
+import { useAppNames } from "./use-app-names";
 import { ToolCallPart, commandOf } from "./tool-call-part";
 
 /**
@@ -13,11 +14,12 @@ import { ToolCallPart, commandOf } from "./tool-call-part";
  */
 export function ToolSteps({ steps }: { steps: ToolCallPartData[] }) {
   const [only] = steps;
+  const apps = useAppNames(steps);
   if (steps.length === 1 && commandOf(only) === undefined) return <ToolCallPart part={only} />;
 
   const running = steps.findLast((s) => s.status === "running");
   const failed = running ? "" : failedSteps(steps);
-  const summary = running ? stepWords(running) : stepsSummary(steps);
+  const summary = running ? stepWords(running, apps) : stepsSummary(steps, apps);
   const Outcome = steps.some((s) => s.status === "succeeded") ? Check : steps.every((s) => s.status === "denied") ? Ban : X;
 
   return (

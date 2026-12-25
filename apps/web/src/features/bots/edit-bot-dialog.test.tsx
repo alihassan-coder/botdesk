@@ -43,6 +43,28 @@ describe("EditBotDialog", () => {
     expect(chief().checksEnabled).toBe(false);
   });
 
+  it("keeps going on a long task by itself, until someone picks otherwise", async () => {
+    const { user } = renderUI(<EditBotDialog bot={chief()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const choice = screen.getByRole("combobox", { name: "When a long task reaches its limit" });
+    expect(choice).toHaveTextContent("Keep going by itself");
+    expect(choice).toHaveAccessibleDescription(/up to 3 more rounds, within its budget/);
+    await user.click(choice);
+    await user.click(screen.getByRole("option", { name: "Stop and offer Continue" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(chief().carriesOn).toBe(false);
+  });
+
+  it("with a limit of its own, a bot always stops there", async () => {
+    const { user } = renderUI(<EditBotDialog bot={chief()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByRole("spinbutton", { name: "Steps" }), "40");
+    const choice = screen.getByRole("combobox", { name: "When a long task reaches its limit" });
+    expect(choice).toBeDisabled();
+    expect(choice).toHaveTextContent("Stop and offer Continue");
+    expect(choice).toHaveAccessibleDescription(/a limit of its own above, so it stops there/);
+  });
+
   it("owners and admins give a bot its own limits per task; empty is the server's", async () => {
     const { user } = renderUI(<EditBotDialog bot={chief()} />);
     await user.click(screen.getByRole("button", { name: "Edit" }));

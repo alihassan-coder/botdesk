@@ -114,5 +114,9 @@ class RunState(TypedDict, total=False):
     helpers_used: int
     helper_jobs: list[HelperJob]
     findings: Annotated[dict[str, Finding], merge_findings]
+    # The bot came back by itself and found nothing new (ADR 0054): the run ends without a message.
+    quiet: bool
+    # At its limit and going on by itself: the round that comes next (ADR 0054; None again once it began).
+    next_round: int | None
     # Someone pressed Stop after the answer was written: it's saved, but starts no other bot.
     stopped: bool

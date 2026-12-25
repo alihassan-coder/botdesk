@@ -29,6 +29,9 @@ import {
   type ApiMcpServerAdded,
   type ApiMcpServerInput,
   type ApiMcpToolChoice,
+  type ApiOwnApi,
+  type ApiOwnApiInput,
+  type ApiOwnApiTest,
   type ApiFile,
   type ApiMemory,
   type ApiMemoryKey,
@@ -49,6 +52,7 @@ import {
   type ApiProviderTest,
   type ApiRetentionDays,
   type ApiRole,
+  type ApiFollowUp,
   type ApiRoutine,
   type ApiRoutineInput,
   type ApiFoundSkill,
@@ -332,13 +336,26 @@ export const mcpApi = {
   refresh: (orgId: string, serverId: string) =>
     apiFetch<ApiMcpServer>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}/refresh`, { method: "POST" }),
   /** The review screen's save: approve these tools as they are, on or off, at these risks. 409 if they changed since `toolsHash`. */
-  reviewTools: (orgId: string, serverId: string, body: { toolsHash: string; tools: ApiMcpToolChoice[] }) =>
+  reviewTools: (orgId: string, serverId: string, body: { toolsHash: string; tools: ApiMcpToolChoice[]; ownAppOnly: boolean }) =>
     apiFetch<ApiMcpServer>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}/tools`, { method: "PUT", body }),
   /** Sign in (or reconnect) the organization's OAuth sign-in: where to send the browser. */
   signIn: (orgId: string, serverId: string) =>
     apiFetch<{ authorizeUrl: string }>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}/sign-in`, { method: "POST" }),
   remove: (orgId: string, serverId: string) =>
     apiFetch<void>(`/api/v1/orgs/${orgId}/mcp-servers/${serverId}`, { method: "DELETE" }),
+};
+
+/** Apps connected by the address of their API (ADR 0060). Every member lists; owners and admins change. The key goes in once and never comes back out. */
+export const ownApiApi = {
+  list: (orgId: string) => apiFetch<ApiOwnApi[]>(`/api/v1/orgs/${orgId}/own-apis`),
+  add: (orgId: string, input: ApiOwnApiInput) => apiFetch<ApiOwnApi>(`/api/v1/orgs/${orgId}/own-apis`, { method: "POST", body: input }),
+  change: (orgId: string, apiId: string, input: ApiOwnApiInput) =>
+    apiFetch<ApiOwnApi>(`/api/v1/orgs/${orgId}/own-apis/${apiId}`, { method: "PUT", body: input }),
+  /** Asks it once and saves nothing. `apiId`: the one being edited, whose saved key is used when none is given. */
+  test: (orgId: string, input: ApiOwnApiInput & { apiId?: string; path?: string }) =>
+    apiFetch<ApiOwnApiTest>(`/api/v1/orgs/${orgId}/own-apis/test`, { method: "POST", body: input }),
+  refresh: (orgId: string, apiId: string) => apiFetch<ApiOwnApi>(`/api/v1/orgs/${orgId}/own-apis/${apiId}/refresh`, { method: "POST" }),
+  remove: (orgId: string, apiId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/own-apis/${apiId}`, { method: "DELETE" }),
 };
 
 export const usageApi = {
@@ -395,6 +412,8 @@ export const fileApi = {
   remove: (orgId: string, fileId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/files/${fileId}`, { method: "DELETE" }),
   /** The file's bytes, for a link or an <img>: the session cookie goes with it (same site). */
   contentUrl: (orgId: string, fileId: string) => `${apiBaseUrl()}/api/v1/orgs/${orgId}/files/${fileId}/content`,
+  /** The same bytes, always as a download: a picture or a text would open in the browser otherwise. */
+  downloadUrl: (orgId: string, fileId: string) => `${fileApi.contentUrl(orgId, fileId)}?download=true`,
 };
 
 /** Where the org's bots' browsers run (owners and admins choose), and a bot's browser (ADR 0017 §5): watch it and take over, for example to sign in. Any member. */
@@ -480,6 +499,16 @@ export const memoryApi = {
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/memories/${memoryId}`, { method: "DELETE" }),
   /** Owners and admins only: the bot forgets everything, from every chat. */
   forgetAll: (orgId: string, botId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/memories`, { method: "DELETE" }),
+};
+
+/** Follow-ups (ADR 0054): the times at which bots come back by themselves, in the chats you're in. */
+export const followUpApi = {
+  inChat: (orgId: string, threadId: string) => apiFetch<ApiFollowUp[]>(`/api/v1/orgs/${orgId}/follow-ups?threadId=${threadId}`),
+  waiting: (orgId: string) => apiFetch<ApiFollowUp[]>(`/api/v1/orgs/${orgId}/follow-ups?waiting=true`),
+  cancel: (orgId: string, followUpId: string) =>
+    apiFetch<ApiFollowUp>(`/api/v1/orgs/${orgId}/follow-ups/${followUpId}/cancel`, { method: "POST" }),
+  runNow: (orgId: string, followUpId: string) =>
+    apiFetch<{ runId: string; threadId: string }>(`/api/v1/orgs/${orgId}/follow-ups/${followUpId}/run-now`, { method: "POST" }),
 };
 
 /** Routines: a bot repeats a task on a schedule, in its creator's DM. */

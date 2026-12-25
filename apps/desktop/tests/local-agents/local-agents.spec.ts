@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentAdapter } from "../../src/local-agents/agents/adapter";
+import { Browsers } from "../../src/local-agents/browser/browsers";
 import { LinkStore } from "../../src/local-agents/link-store";
 import { LocalAgents } from "../../src/local-agents/local-agents";
 import { FolderSettings } from "../../src/local-agents/settings-store";
@@ -37,7 +39,7 @@ test.afterEach(async () => {
   folder.remove();
 });
 
-function localAgents(detect: () => Promise<DetectedAgent>): LocalAgents {
+function localAgents(detect: () => Promise<DetectedAgent>, browsers?: Browsers): LocalAgents {
   const adapter: AgentAdapter = { id: "claude-code", name: "Claude Code", detect, runTurn: async () => ({ status: "succeeded", reply: "ok" }) };
   const noKeychain = { isAvailable: async () => false, encrypt: async () => Buffer.alloc(0), decrypt: async () => ({ text: "", reEncrypt: false }) };
   agents = new LocalAgents({
@@ -52,6 +54,7 @@ function localAgents(detect: () => Promise<DetectedAgent>): LocalAgents {
     pickFolder: async () => null,
     openPath: async () => undefined,
     keepAwake: (on) => awake.push(on),
+    browsers,
     runnerTiming: { pollWaitSeconds: 1, batchMs: 20, backoffMinMs: 50, backoffMaxMs: 200 },
   });
   return agents;
@@ -85,4 +88,40 @@ test("a ready agent stays ready through one failed re-check, not two", async () 
   expect((await la.detect()).agents[0]).toMatchObject({ status: "ready" });
   next = { ...ready, status: "signed_out", detail: "Not signed in.", models: [] };
   expect((await la.detect()).agents[0]).toMatchObject({ status: "signed_out" }); // only errors get the benefit of the doubt
+});
+
+test("a bot's sign-ins stay only with the linked computer they belong to, also when the app wasn't there to forget them", async () => {
+  const profiles = join(folder.dir, "bots-browsers");
+  const cookies = join(profiles, "nova", "Cookies");
+  const signedIn = (whose?: string) => {
+    mkdirSync(join(profiles, "nova"), { recursive: true });
+    writeFileSync(cookies, "who=ali");
+    if (whose) writeFileSync(join(profiles, "whose.json"), JSON.stringify({ desktopId: whose }));
+  };
+  const app = () => localAgents(async () => ready, new Browsers({ folder: profiles, program: () => null }));
+  const link = (la: LocalAgents, desktopId: string) => la.linkTo({ desktopId, token: TOKEN, apiOrigin: server.url }, server.url);
+
+  signedIn("desk-1");
+  const la = app();
+  await link(la, "desk-1");
+  expect(existsSync(cookies)).toBe(true);
+  await la.unlink();
+  expect(la.state().browserKept).toBe(false);
+
+  signedIn("desk-1"); // unlinked elsewhere, or in a way the app didn't see
+  await link(la, "desk-2");
+  expect(existsSync(cookies)).toBe(false);
+  signedIn("desk-2");
+  await link(la, "desk-3");
+  expect(existsSync(cookies)).toBe(false);
+  await la.stop();
+
+  signedIn(); // what couldn't be cleared has no name any more
+  await link(app(), "desk-3");
+  expect(existsSync(cookies)).toBe(false);
+  await agents!.unlink();
+
+  signedIn("desk-3");
+  await app().start(); // nobody's computer now
+  expect(existsSync(cookies)).toBe(false);
 });

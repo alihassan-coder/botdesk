@@ -109,8 +109,60 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: "routines", path: "/routines" },
+  {
+    name: "follow-ups",
+    path: "/routines",
+    first: async (page) => {
+      await page.getByRole("heading", { name: "Follow-ups" }).evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    },
+  },
+  {
+    name: "bot-follow-ups",
+    path: "/chat/t_expense",
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("tab", { name: "Routines" }).click();
+    },
+  },
+  {
+    name: "edit-bot-limits",
+    path: "/chat/t_inbox",
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+      const choice = page.getByRole("combobox", { name: "When a long task reaches its limit" });
+      await choice.evaluate((select) => select.scrollIntoView({ block: "center" }));
+    },
+  },
   { name: "new-routine", path: "/routines/new" },
   { name: "apps", path: "/apps" },
+  {
+    name: "apps-any-api",
+    path: "/apps",
+    first: async (page) => {
+      await page.getByRole("region", { name: "Any other app" }).evaluate((section) => section.scrollIntoView({ block: "start" }));
+    },
+  },
+  {
+    name: "connect-any-api",
+    path: "/apps",
+    first: async (page) => {
+      await page.getByRole("region", { name: "Any other app" }).getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByRole("dialog", { name: "Connect any API" }).waitFor();
+    },
+  },
+  {
+    name: "connect-any-api-bots",
+    path: "/apps",
+    first: async (page) => {
+      await page.getByRole("region", { name: "Any other app" }).getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByLabel("Name", { exact: true }).fill("Bookings");
+      await page.getByLabel("Address of its API").fill("https://api.bookings.example");
+      await page.getByLabel("Key", { exact: true }).fill("test-bookings-key-not-real-1234");
+      await page.getByRole("dialog").getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByRole("dialog", { name: "Bookings is connected" }).waitFor();
+    },
+  },
   { name: "skills", path: "/skills" },
   { name: "files", path: "/files" },
   {

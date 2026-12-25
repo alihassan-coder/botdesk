@@ -8,6 +8,7 @@ import type { AgentAdapter, AgentEnv } from "./agents/adapter";
 import { parseLinkInput } from "./checks";
 import { detectAgents, settleChecks } from "./detection";
 import type { LinkKeeper } from "./link-store";
+import type { Browsers } from "./browser/browsers";
 import { Runner, type RunnerTiming } from "./runner";
 import { createDesktopApi, DesktopApiError, NetworkError, type Fetch } from "./server-api";
 import type { FolderSettings } from "./settings-store";
@@ -21,6 +22,8 @@ export interface LocalAgentsOptions {
   adapters: Map<AgentId, AgentAdapter>;
   links: LinkKeeper;
   folders: FolderSettings;
+  /** The bots' own browsers (ADR 0058); absent where they have none. */
+  browsers?: Pick<Browsers, "available" | "call" | "closeAll" | "kept" | "forget" | "belongTo">;
   fetch: Fetch;
   /** The native folder picker; null when cancelled. */
   pickFolder(current: string): Promise<string | null>;
@@ -64,6 +67,7 @@ export class LocalAgents {
     const saved = await this.options.links.load();
     if (this.link) return; // linked from the page meanwhile
     this.link = saved;
+    if (!saved) await this.options.browsers?.belongTo(null); // what couldn't be cleared when it was unlinked
     this.changed();
     if (this.link) this.whileLinked();
   }
@@ -82,6 +86,7 @@ export class LocalAgents {
       agents: this.agents,
       activeTurns: this.runner?.activeTurns() ?? [],
       secureStorage: links.secure,
+      browserKept: this.options.browsers?.kept() ?? false,
     };
   }
 
@@ -127,6 +132,8 @@ export class LocalAgents {
       throw new LinkError(error instanceof Error ? error.message : "Couldn't check the link.");
     }
     await this.stopRunner("unlinked");
+    // Whoever links this computer next doesn't find the last person's sign-ins: a linked computer is one person's.
+    await this.options.browsers?.belongTo(parsed.link.desktopId);
     await this.options.links.save(parsed.link);
     this.link = parsed.link;
     this.refused = false;
@@ -145,6 +152,18 @@ export class LocalAgents {
     const picked = await this.options.pickFolder(this.options.folders.folder);
     if (picked) {
       this.options.folders.setFolder(picked);
+      this.changed();
+    }
+    return this.state();
+  }
+
+  /** Closes the bots' browsers and forgets the sites they're signed in to. Throws LinkError. */
+  async forgetSites(): Promise<LocalAgentsState> {
+    try {
+      await this.options.browsers?.forget();
+    } catch {
+      throw new LinkError("Something still uses the bots' browser. Close its windows and try again.");
+    } finally {
       this.changed();
     }
     return this.state();
@@ -203,7 +222,8 @@ export class LocalAgents {
     this.detectTimer = setInterval(() => void this.detect(), this.options.detectEveryMs ?? DETECT_EVERY_MS);
     this.detectTimer.unref?.();
     const ready = this.detected ? Promise.resolve() : this.detect().then(() => undefined);
-    void ready.then(() => {
+    void ready.then(async () => {
+      await this.options.browsers?.belongTo(link.desktopId);
       if (this.link !== link || this.runner) return;
       this.runner = new Runner({
         api: createDesktopApi({ link, fetch: this.options.fetch }),
@@ -213,6 +233,7 @@ export class LocalAgents {
         appVersion: this.options.appVersion,
         agents: () => this.agents,
         folderFor: (handle) => this.options.folders.botFolder(handle),
+        browsers: this.options.browsers,
         onChange: () => this.changed(),
         onUnauthorized: () => void this.forget(true),
         timing: this.options.runnerTiming,
@@ -228,6 +249,7 @@ export class LocalAgents {
     this.refused = refused;
     this.options.links.clear();
     await this.stopRunner("unlinked");
+    await this.options.browsers?.belongTo(null);
     this.changed();
   }
 
@@ -235,6 +257,7 @@ export class LocalAgents {
     const runner = this.runner;
     this.runner = null;
     await runner?.stop(reason);
+    await this.options.browsers?.closeAll();
     this.changed();
   }
 

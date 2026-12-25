@@ -9,7 +9,8 @@ ADR 0010 §8. A tool never sees a token; this client:
 - never follows redirects: a 3xx answer fails the call, so a credential can't be bounced elsewhere;
 - connects through `GuardedTransport` (core/url_guard.py) with private addresses always refused,
   so an allowed name that resolves to 10.0.0.1 or 169.254.169.254 is never reached;
-- reads at most `max_bytes` of a response and gives up after `timeout_seconds`;
+- reads at most `max_bytes` of a response, counted as it's unpacked: a few hundred bytes of gzip can hold
+  gigabytes. It asks for gzip and opens nothing else (`unpacked`). Gives up after `timeout_seconds`;
 - logs method, host, path and status only: never headers, query strings or bodies;
 - remembers whether a request that can change something (any method but GET, HEAD and OPTIONS)
   may have reached the other app: `may_have_changed_something`. The tool pipeline reads it when a
@@ -17,19 +18,32 @@ ADR 0010 §8. A tool never sees a token; this client:
   request counts from the moment it is sent, and stops counting only when it certainly had no
   effect: no connection could be made, or the answer was a 4xx refusal.
 
+An organization's own API (ADR 0060) is an app nobody looked at (`vetted=False`): its paths, which can hold a key,
+aren't logged.
+
 Every refusal is an SDK `HttpError` whose message is safe for the model and for people.
 """
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from typing import Any, Protocol
 
 import httpx
-from botdesk_plugin_sdk import HostNotAllowed, HttpError, HttpResponse, NoAnswer, NotConnected, ResponseTooLarge, Retry
+from botdesk_plugin_sdk import (
+    HostNotAllowed,
+    HttpError,
+    HttpResponse,
+    NoAnswer,
+    NotConnected,
+    NotDone,
+    ResponseTooLarge,
+    Retry,
+)
 from botdesk_plugin_sdk.http import Params
 
+from src.core.unpacked import GZIP, Damaged, packed_as, unzipped
 from src.core.url_guard import GuardedTransport, UnsafeUrl
-from src.services.credential_vault import Credential, CredentialUnavailable
+from src.services.credential_vault import CredentialUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +53,48 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Failures that mean the request never left: no connection was made.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+class Authorises(Protocol):
+    """What gives a request its credential: the vault's `Credential`, or an own API's key."""
+
+    def auth_headers(self) -> dict[str, str]: ...
+
+
+class Redirected(HttpError):
+    """The answer sent the request elsewhere. `path`: where, when that's at the same address (outside text)."""
+
+    retry = Retry.never()
+
+    def __init__(self, message: str, *, status: int, path: str | None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.path = path
+
+
+class CantBeSent(HttpError, NotDone):
+    """What it was asked to send can't be put into a request. Nothing left."""
+
+    retry = Retry.other_arguments()
+
+
+class Unread(HttpError):
+    """It answered, and what it said can't be read. `answered`: its status and headers, which tell whether it did
+    what it was asked."""
+
+    retry = Retry.never()
+
+    def __init__(self, message: str, *, answered: HttpResponse) -> None:
+        super().__init__(message)
+        self.answered = answered
+
+
+class TooLarge(Unread, ResponseTooLarge):
+    retry = ResponseTooLarge.retry
+
+
+class CantUnpack(Exception):
+    """It's packed in a way BotDesk doesn't open, or broken. The message goes behind "Its answer"."""
 
 
 class RebaseHosts(httpx.AsyncBaseTransport):
@@ -88,13 +144,15 @@ class AuthorisedHttp:
         *,
         client: httpx.AsyncClient,
         egress: Iterable[str],
-        credential: Callable[[], Credential] | None = None,
+        credential: Callable[[], Authorises] | None = None,
         max_bytes: int = DEFAULT_MAX_BYTES,
+        vetted: bool = True,
     ) -> None:
         self._client = client
+        self._vetted = vetted
         self._hosts = frozenset(egress)
         self._open_credential = credential
-        self._credential: Credential | None = None
+        self._credential: Authorises | None = None
         self._max_bytes = max_bytes
         self.used = False  # at least one request reached the service
         # Requests that can change something (POST, PUT, PATCH, DELETE…) that were sent and didn't
@@ -115,13 +173,16 @@ class AuthorisedHttp:
         method: str,
         url: str,
         *,
-        params: Params | None = None,
+        params: Params | Sequence[tuple[str, str]] | None = None,
         json: Any = None,
         data: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
+        acts: bool = False,
     ) -> HttpResponse:
+        """`acts`: it may change something although its method says it only reads."""
         target = self._allowed(url)
-        merged = dict(headers or {})
+        merged = {name: value for name, value in (headers or {}).items() if name.lower() != "accept-encoding"}
+        merged["Accept-Encoding"] = "gzip"
         if self._open_credential is not None:
             auth = self._auth_headers()
             taken = {name.lower() for name in auth}
@@ -129,10 +190,16 @@ class AuthorisedHttp:
             merged = {name: value for name, value in merged.items() if name.lower() not in taken} | auth
         # Built first, so a request that can't even be built (say, a body that isn't JSON) is
         # refused before anything counts as sent.
-        request = self._client.build_request(
-            method.upper(), target, params=dict(params or {}), json=json, data=data, headers=merged
-        )
-        counted = request.method not in SAFE_METHODS
+        try:
+            query = httpx.QueryParams(dict(params) if isinstance(params, Mapping) else list(params or ()))
+            request = self._client.build_request(
+                method.upper(), target, params=query, json=json, data=data, headers=merged
+            )
+        except (TypeError, ValueError, RecursionError, httpx.InvalidURL) as error:
+            raise CantBeSent(
+                "That can't be sent: it's too long, or holds something that isn't text or JSON. Nothing left BotDesk."
+            ) from error
+        counted = acts or request.method not in SAFE_METHODS
         if counted:
             self._may_have_acted += 1  # from here on the service may act on it
 
@@ -148,12 +215,13 @@ class AuthorisedHttp:
                 if 400 <= response.status_code < 500:
                     had_no_effect()  # refused: the service didn't do it
                 if response.status_code in REDIRECTS:
-                    raise HttpError(
+                    raise Redirected(
                         f"{target.host} answered with a redirect ({response.status_code}). "
                         "Tools never follow redirects; call the final address directly.",
-                        retry=Retry.never(),
+                        status=response.status_code,
+                        path=_path_here(target, response.headers.get("location", "")),
                     )
-                content = await self._read_capped(response, target.host)
+                content = await self._read_capped(response, target)
             finally:
                 await response.aclose()
         except UnsafeUrl as error:  # refused before connecting
@@ -167,13 +235,9 @@ class AuthorisedHttp:
         except httpx.HTTPError as error:
             raise NoAnswer(_failure_text(error, target.host)) from error
         self.used = True
-        logger.info("Tool request %s %s%s → %s", method.upper(), target.host, target.path, response.status_code)
-        return HttpResponse(
-            status_code=response.status_code,
-            headers={key.lower(): value for key, value in response.headers.items()},
-            content=content,
-            url=str(target.copy_with(query=None)),
-        )
+        path = target.path if self._vetted else ""
+        logger.info("Tool request %s %s%s → %s", method.upper(), target.host, path, response.status_code)
+        return _answered(response, target, content)
 
     def _allowed(self, url: str) -> httpx.URL:
         try:
@@ -197,19 +261,64 @@ class AuthorisedHttp:
                 raise NotConnected(str(error)) from error
         return self._credential.auth_headers()
 
-    async def _read_capped(self, response: httpx.Response, host: str) -> bytes:
-        too_large = ResponseTooLarge(f"{host}'s answer is larger than {self._max_bytes // 1024} KB, the limit.")
+    async def _read_capped(self, response: httpx.Response, target: httpx.URL) -> bytes:
+        host, answered = target.host, _answered(response, target, b"")
+        too_large = TooLarge(
+            f"{host}'s answer is larger than {self._max_bytes // 1024} KB, the limit.", answered=answered
+        )
         declared = response.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > self._max_bytes:
             raise too_large
         chunks: list[bytes] = []
         size = 0
-        async for chunk in response.aiter_bytes():
-            size += len(chunk)
-            if size > self._max_bytes:
-                raise too_large
-            chunks.append(chunk)
+        try:
+            async for chunk in unpacked(response):
+                size += len(chunk)
+                if size > self._max_bytes:
+                    raise too_large
+                chunks.append(chunk)
+        except CantUnpack as error:
+            raise Unread(f"{host}'s answer {error}.", answered=answered) from error
         return b"".join(chunks)
+
+
+async def unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
+    """An answer's content in small pieces, opened when it's gzip, so whoever reads it stops at their limit
+    (`core/unpacked.py`). `CantUnpack` when it's packed otherwise."""
+    packed = packed_as(response.headers.get("content-encoding", ""))
+    if not packed:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+        return
+    if packed != GZIP:
+        async for chunk in response.aiter_raw():
+            if chunk:
+                raise CantUnpack(f"is packed ({packed[:60]}) in a way BotDesk doesn't open")
+        return
+    try:
+        async for piece in unzipped(response.aiter_raw()):
+            yield piece
+    except Damaged as error:
+        raise CantUnpack("is broken: it can't be unpacked") from error
+
+
+def _answered(response: httpx.Response, target: httpx.URL, content: bytes) -> HttpResponse:
+    return HttpResponse(
+        status_code=response.status_code,
+        headers={key.lower(): value for key, value in response.headers.items()},
+        content=content,
+        url=str(target.copy_with(query=None)),
+    )
+
+
+def _path_here(target: httpx.URL, location: str) -> str | None:
+    """The path a redirect names, without its query (some services repeat the key there)."""
+    try:
+        there = target.join(location)
+    except (httpx.InvalidURL, ValueError):
+        return None
+    same = (there.scheme, there.host, there.port) == (target.scheme, target.host, target.port)
+    return there.path[:500] if location and same else None
 
 
 def _failure_text(error: httpx.HTTPError, host: str) -> str:

@@ -16,7 +16,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -26,13 +26,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
-from src.models import Approval, Bot, Message, Run
+from src.models import Approval, Bot, FollowUp, Message, Run
 from src.runtime.checking.checker import CheckFailed, ask_for, cut, one_line, tagged
 from src.runtime.checking.connected import MOST_OPINIONS, OPINION_USAGE, ready_to_ask
 from src.runtime.checking.who_may_check import who_may_check
 from src.runtime.policy import STAYS_INSIDE
 from src.services import slash_command_service
 from src.services.run_service import (
+    FOLLOW_UP_RUN_PART,
     HISTORY_LENGTH,
     ROUTINE_RUN_PART,
     TRIGGER_EVENT_PART,
@@ -54,6 +55,7 @@ REQUEST_CHARS = 6_000
 EARLIER_CHARS = 3_000
 ACTION_CHARS = 12_000
 QUOTE_CHARS = 120  # of each quote, on the card
+CAME_BACK = "The bot came back by itself for what this person asked earlier:"
 
 SYSTEM = """\
 An AI bot wants to do something outside its workspace, and a person is about to decide whether it may. You \
@@ -261,6 +263,8 @@ def _written(message: Message) -> str:
 
 async def _standing_request(db: AsyncSession, run: Run, message: Message) -> Request | None:
     for part in message.parts:
+        if part.get("type") == FOLLOW_UP_RUN_PART:
+            return await _asked_before_coming_back(db, run)
         if part.get("type") == ROUTINE_RUN_PART:
             return Request(str(part.get("instructions") or ""), about=f"The routine “{part.get('name', '')}”:")
         if part.get("type") == TRIGGER_EVENT_PART:
@@ -271,6 +275,15 @@ async def _standing_request(db: AsyncSession, run: Run, message: Message) -> Req
                     instructions, about="Something happened that the bot watches for. What it was told to do then:"
                 )
     return None
+
+
+async def _asked_before_coming_back(db: AsyncSession, run: Run) -> Request | None:
+    """A bot that came back by itself (ADR 0054): what a person asked when that began. Never the bot's own note."""
+    follow_up = await db.get(FollowUp, run.follow_up_id) if run.follow_up_id else None
+    if follow_up is None or follow_up.asked_in_run_id in (None, run.id):
+        return None
+    request = await request_behind(db, follow_up.asked_in_run_id)
+    return replace(request, about=request.about or CAME_BACK) if request else None
 
 
 async def _earlier(db: AsyncSession, message: Message) -> list[str]:

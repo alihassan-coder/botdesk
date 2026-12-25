@@ -11,7 +11,7 @@ What callers get for free:
 - **The guard** (`_guard.py`): private and loopback addresses refused (unless the network policy
   allows them), the checked IP is the IP connected to, https only, no request leaves the server's
   origin, and an off-origin redirect is never followed (the SDK follows only same-origin 307/308).
-- **Limits**: connect timeout, a whole-operation timeout, a response body cap, a cap on the text
+- **Limits**: connect timeout, a whole-operation timeout, a cap on the unpacked response body, a cap on the text
   a result hands to the model (`MAX_RESULT_TEXT`, cut with a note).
 - **The protocol**: the SDK's `auto` mode speaks 2026-07-28 and falls back to the handshake
   versions. Sampling, elicitation and roots are never offered; a tool that asks for input fails.
@@ -47,7 +47,7 @@ from pydantic import ValidationError
 
 from src.core.errors import AppError
 from src.core.url_guard import Resolver, resolve_host
-from src.mcp._guard import GuardedTransport, GuardRefused, ResponseTooLarge
+from src.mcp._guard import GuardedTransport, GuardRefused, ResponseTooLarge, Unopenable
 
 logger = logging.getLogger(__name__)
 
@@ -262,11 +262,18 @@ async def _with_client[T](
 ) -> T:
     url = _checked_url(server.url, network)
     call_timeout = _call_timeout(server)
-    # A 401's or 403's WWW-Authenticate: the SDK only reports "an error response".
+    # A 401's or 403's WWW-Authenticate: the SDK only reports "an error response". Once a tool is called,
+    # only that request's own answer counts: a refused event stream beside it doesn't mean that nothing ran.
     refused: list[tuple[int, str]] = []
+    calls: list[httpx2.Request] = []
+
+    async def on_request(request: httpx2.Request) -> None:
+        if await _calls_a_tool(request):
+            calls.append(request)
+            refused.clear()
 
     async def on_response(response: httpx2.Response) -> None:
-        if response.status_code in (401, 403) and not refused:
+        if response.status_code in (401, 403) and not refused and (not calls or response.request in calls):
             refused.append((response.status_code, response.headers.get("www-authenticate", "")[:2000]))
 
     transport = GuardedTransport(
@@ -283,7 +290,7 @@ async def _with_client[T](
         timeout=httpx2.Timeout(call_timeout, connect=server.connect_timeout),
         follow_redirects=False,
         trust_env=False,
-        event_hooks={"response": [on_response]},
+        event_hooks={"request": [on_request], "response": [on_response]},
     )
     try:
         # One deadline for the whole operation (connect, handshake, all pages / the call).
@@ -306,6 +313,13 @@ async def _with_client[T](
         if status == 403 and "insufficient_scope" in challenge.lower():
             raise McpInsufficientScope(f"{url.host} needs more access.", challenge) from error
         raise _translate(error, url.host) from error
+
+
+async def _calls_a_tool(request: httpx2.Request) -> bool:
+    if request.method != "POST":
+        return False
+    message = json.loads(await request.aread())
+    return isinstance(message, dict) and message.get("method") == "tools/call"
 
 
 def _checked_url(raw: str, network: McpNetwork) -> httpx2.URL:
@@ -338,6 +352,8 @@ def _translate(error: Exception, host: str) -> McpClientError:
             return McpUnsafeUrl(str(leaf))
         if isinstance(leaf, ResponseTooLarge):
             return McpResponseTooLarge(str(leaf))
+        if isinstance(leaf, Unopenable):  # it answered: a tool may have run
+            return McpProtocolError(str(leaf))
     for leaf in leaves:
         # The SDK's own request timeout races httpx2's read timeout; either one is a timeout.
         timed_out = isinstance(leaf, MCPError) and leaf.error.code == mcp_types.REQUEST_TIMEOUT

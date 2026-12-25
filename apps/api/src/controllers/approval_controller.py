@@ -20,7 +20,7 @@ from src.schemas.approval import ApprovalOut, DecisionIn
 from src.services import (
     approval_service,
     local_turn_waits,
-    mcp_server_service,
+    org_plugins,
     run_event_service,
     trust_record_service,
     trust_service,
@@ -30,7 +30,7 @@ from src.services.approval_service import ApprovalView
 
 async def _registry(db: AsyncSession, access: Access, runs: RunManager) -> ToolRegistry:
     """The loaded plugins plus this organization's MCP servers, so their cards get a schema and edits."""
-    return await mcp_server_service.org_registry(db, runs.registry, access.org.id, runs.mcp)
+    return await org_plugins.org_registry(db, runs.registry, access.org.id, runs.mcp)
 
 
 async def list_approvals(

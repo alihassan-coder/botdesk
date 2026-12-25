@@ -1,5 +1,5 @@
 """Tools answered inside the graph, not by the tool pipeline: they change nothing and need no
-approval (find_tools, read_skill, update_plan)."""
+approval (find_tools, read_skill, read_result, update_plan)."""
 
 from langchain_core.messages import (
     ToolMessage,
@@ -7,6 +7,7 @@ from langchain_core.messages import (
 )
 from langgraph.runtime import Runtime
 
+from src.runtime import read_result as read_results
 from src.runtime import tool_search
 from src.runtime.graph.context import _skill_cards, _toolset
 from src.runtime.graph.deps import RunDeps
@@ -56,6 +57,17 @@ async def read_skill(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     else:
         content = read_text(name, file, found.contents, found.other_files)
     answer = ToolMessage(content=content, tool_call_id=first["id"], name=READ_SKILL)
+    return {"pending_calls": rest, "turns": [*state.get("turns", []), message_to_dict(answer)]}
+
+
+async def read_result(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
+    """`read_result`: more of a long result of this run. What came from outside is labelled so again; the run
+    has been tainted since it was first given."""
+    first, *rest = state["pending_calls"]
+    tools = await _toolset(runtime.context)
+    async with runtime.context.sessionmaker() as db:
+        content, _ = await read_results.read(db, runtime.context.run_id, tools, first.get("args") or {})
+    answer = ToolMessage(content=content, tool_call_id=first["id"], name=read_results.READ_RESULT)
     return {"pending_calls": rest, "turns": [*state.get("turns", []), message_to_dict(answer)]}
 
 

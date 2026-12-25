@@ -90,7 +90,14 @@ const TOOLS: Record<string, Words> = {
   "files.search": words("Searching its files", "Searched its files", "search its files", { many: (n) => `Searched its files ${n} times` }),
   "files.edit": words("Changing a file", "Changed a file", "change a file", { about: fileAt, short: { doing: "Changing", did: "Changed", base: "change" }, many: (n) => `Changed ${n} files` }),
   "files.save": words("Saving a file", "Saved a file", "save a file", { about: fileAt, short: { doing: "Saving", did: "Saved", base: "save" }, many: (n) => `Saved ${n} files` }),
+  "files.send": words("Sending a file from the computer", "Sent a file from the computer", "send a file from the computer", { about: fileAt, short: { doing: "Sending", did: "Sent", base: "send" }, many: (n) => `Sent ${n} files from the computer` }),
+  "files.fetch": words("Getting a file onto the computer", "Got a file onto the computer", "get a file onto the computer", { about: fileAt, short: { doing: "Getting", did: "Got", base: "get" }, many: (n) => `Got ${n} files onto the computer` }),
   "files.delete": words("Deleting a file", "Deleted a file", "delete a file", { about: fileAt, short: { doing: "Deleting", did: "Deleted", base: "delete" }, many: (n) => `Deleted ${n} files` }),
+
+  "workshop.write": words("Making a file", "Made a file", "make a file", { about: fileAt, short: { doing: "Making", did: "Made", base: "make" }, many: (n) => `Made ${n} files` }),
+  "workshop.run": words("Working it out with code", "Worked it out with code", "work it out with code", { many: (n) => `Worked it out with code, ${n} times` }),
+  "workshop.run_at_anthropic": words("Working it out with code at Anthropic", "Worked it out with code at Anthropic", "work it out with code at Anthropic"),
+  "workshop.run_at_openai": words("Working it out with code at OpenAI", "Worked it out with code at OpenAI", "work it out with code at OpenAI"),
 
   "platform.list_bots": words("Looking at your bots", "Looked at your bots", "look at your bots"),
   "platform.get_bot": words("Looking at a bot's settings", "Looked at a bot's settings", "look at a bot's settings"),
@@ -101,6 +108,24 @@ const TOOLS: Record<string, Words> = {
   "platform.create_routine": words("Creating a routine", "Created a routine", "create a routine"),
 };
 
+/** An app connected by its API (ADR 0060): always these four tools, said with the app's name. */
+const OWN_API_TOOL = /^(api-[^.]+)\.(look_up|read|change|delete)$/;
+const OWN_API: Record<string, (app: string) => Words> = {
+  look_up: (app) => words(`Looking up how ${app} works`, `Looked up how ${app} works`, `look up how ${app} works`),
+  read: (app) => words(`Reading from ${app}`, `Read from ${app}`, `read from ${app}`, { many: (n) => `Read from ${app} ${n} times` }),
+  change: (app) => words(`Changing something in ${app}`, `Changed something in ${app}`, `change something in ${app}`, { many: (n) => `Made ${n} changes in ${app}` }),
+  delete: (app) => words(`Deleting something in ${app}`, `Deleted something in ${app}`, `delete something in ${app}`, { many: (n) => `Deleted ${n} things in ${app}` }),
+};
+export const ownApiOf = (tool: string): string | undefined => OWN_API_TOOL.exec(tool)?.[1];
+
+/** Names of the apps connected by their API, by plugin id. One we don't know (removed since) is "an app". */
+export type AppNames = Record<string, string>;
+
+function wordsFor(tool: string, apps: AppNames): Words | undefined {
+  const [, plugin, name] = OWN_API_TOOL.exec(tool) ?? [];
+  return name ? OWN_API[name](apps[plugin] ?? "an app") : TOOLS[tool];
+}
+
 /** Tools that only look, or work in the bot's own files and computer. Every other one changes something people care about. */
 const INSIDE = new Set([
   "web.search", "web.read", "web.helpers", "brave-search.search",
@@ -108,10 +133,11 @@ const INSIDE = new Set([
   "browser.open", "browser.read", "browser.follow", "browser.search", "browser.back", "browser.screenshot", "browser.download",
   "computer.run", "computer.inspect", "computer.start_app", "computer.stop_app", "computer.app_logs", "computer.preview", "computer.open",
   "computer.screenshot", "computer.upload", "computer.download",
-  "files.list", "files.read", "files.search", "files.edit", "files.save",
+  "files.list", "files.read", "files.search", "files.edit", "files.save", "files.send", "files.fetch",
+  "workshop.write", "workshop.run",
   "platform.list_bots", "platform.get_bot", "platform.list_approvals", "platform.usage",
 ]);
-export const staysInside = (tool: string) => INSIDE.has(tool);
+export const staysInside = (tool: string) => INSIDE.has(tool) || (ownApiOf(tool) !== undefined && /\.(look_up|read)$/.test(tool));
 
 /** Small changes that come in long rows (labels, clicks) can share a line, which names them first. */
 const SMALL = new Set(["gmail.add_labels", "gmail.remove_labels", "gmail.archive", "gmail.create_draft", "browser.click", "browser.type", "browser.choose"]);
@@ -126,13 +152,13 @@ export function standsOut({ tool, status }: Pick<ToolCallPart, "tool" | "status"
 }
 
 /** The words for one call, with what it was about when we know. */
-function sentence({ tool, args = {} }: Pick<ToolCallPart, "tool" | "args">): Pick<Words, "doing" | "did" | "base"> {
+function sentence({ tool, args = {} }: Pick<ToolCallPart, "tool" | "args">, apps: AppNames): Pick<Words, "doing" | "did" | "base"> {
   // A local agent describes its own steps ("Edit src/app.ts"), so its words are used as they are.
   if (tool.startsWith("local.") && text(args.title)) {
     const title = clip(text(args.title));
     return { doing: title, did: title, base: `do this: ${title}` };
   }
-  const known = TOOLS[tool];
+  const known = wordsFor(tool, apps);
   if (!known) {
     const name = `${toolTitle(tool)}${forQuery(args)}`;
     return { doing: `Using ${name}`, did: `Used ${name}`, base: `use ${name}` };
@@ -143,8 +169,8 @@ function sentence({ tool, args = {} }: Pick<ToolCallPart, "tool" | "args">): Pic
 }
 
 /** One step, as it stands: "Searching…", "Searched…", "Couldn't search…". */
-export function stepWords(part: Pick<ToolCallPart, "tool" | "args" | "status">): string {
-  const { doing, did, base } = sentence(part);
+export function stepWords(part: Pick<ToolCallPart, "tool" | "args" | "status">, apps: AppNames = {}): string {
+  const { doing, did, base } = sentence(part, apps);
   switch (part.status) {
     case "running": return doing;
     case "succeeded": return did;
@@ -159,19 +185,19 @@ export function stepWords(part: Pick<ToolCallPart, "tool" | "args" | "status">):
  * inbox and 3 more steps". One that changed something is named before those that only looked. How many
  * didn't work is `failedSteps`' to say.
  */
-export function stepsSummary(parts: Pick<ToolCallPart, "tool" | "args" | "status">[]): string {
-  if (parts.length === 1) return stepWords(parts[0]);
+export function stepsSummary(parts: Pick<ToolCallPart, "tool" | "args" | "status">[], apps: AppNames = {}): string {
+  if (parts.length === 1) return stepWords(parts[0], apps);
   const worked = parts.filter((p) => p.status === "succeeded");
   if (worked.length === 0) {
     const failed = parts.filter((p) => p.status !== "denied").length;
     return failed > 0 ? `Tried ${things(failed)} that didn't work` : `Wasn't allowed to do ${things(parts.length)}`;
   }
   const first = worked.find((p) => !staysInside(p.tool)) ?? worked[0];
-  if (worked.length === 1) return stepWords(first);
+  if (worked.length === 1) return stepWords(first, apps);
   const kind = (tool: string) => TOOLS[tool] ?? tool;
-  const many = worked.every((p) => kind(p.tool) === kind(first.tool)) ? TOOLS[first.tool]?.many : undefined;
+  const many = worked.every((p) => kind(p.tool) === kind(first.tool)) ? wordsFor(first.tool, apps)?.many : undefined;
   const more = worked.length - 1;
-  return many ? many(worked.length) : `${stepWords(first)} and ${more} more ${more === 1 ? "step" : "steps"}`;
+  return many ? many(worked.length) : `${stepWords(first, apps)} and ${more} more ${more === 1 ? "step" : "steps"}`;
 }
 
 const things = (n: number) => (n === 1 ? "1 thing" : `${n} things`);

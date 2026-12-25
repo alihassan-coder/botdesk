@@ -3,6 +3,7 @@ bot keeps every plugin in PLUGINS, through the connection 5.1 chose automaticall
 person's message started act for that person. Run with Alembic on a scratch SQLite file, from the
 revision before it, then down again."""
 
+import contextlib
 import os
 import sqlite3
 import subprocess
@@ -135,3 +136,49 @@ def test_upgrade_switches_the_web_on_for_every_bot_that_has_no_web_binding(tmp_p
     assert bindings() == {(scout, "files", 1), (scout, "web", 1), (off, "web", 0)}
     _alembic(database, "downgrade", "7c3e9a1f5d20")
     assert bindings() == {(scout, "files", 1)}
+
+
+def test_the_app_a_call_is_tied_to_comes_in_a_step_after_the_apps(tmp_path: Path) -> None:
+    """A database that already has the apps' table gets the column too (ADR 0060)."""
+    database = tmp_path / "scratch.db"
+
+    def columns(table: str) -> set[str]:
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+
+    _alembic(database, "upgrade", "2c7d9e5a1b68")
+    assert "encrypted_key" in columns("own_apis") and "tied_to" not in columns("tool_executions")
+    _alembic(database, "upgrade", "3f8a6c1d7b42")
+    assert "tied_to" in columns("tool_executions")
+    _alembic(database, "downgrade", "2c7d9e5a1b68")
+    assert "tied_to" not in columns("tool_executions")
+
+
+def test_upgrade_switches_make_files_on_for_every_bot_that_has_no_such_binding(tmp_path: Path) -> None:
+    """ADR 0053: bots made before the plugin get it too, one that has it switched off keeps it off."""
+    database = tmp_path / "botdesk.db"
+    _alembic(database, "upgrade", "8c2f6b0d9e34")
+    db = sqlite3.connect(database)
+    user = _insert(db, "users", email="ali@acme.dev")
+    org = _insert(db, "organizations")
+    scout = _insert(db, "bots", org_id=org, created_by=user, handle="scout")
+    off = _insert(db, "bots", org_id=org, created_by=user, handle="off")
+    _insert(db, "bot_tools", org_id=org, bot_id=off, plugin_id="workshop", enabled=0)
+    db.commit()
+    db.close()
+
+    def bindings() -> set[tuple[str, str, int]]:
+        db = sqlite3.connect(database)
+        found = set(db.execute("SELECT bot_id, plugin_id, enabled FROM bot_tools"))
+        db.close()
+        return found
+
+    _alembic(database, "upgrade", "9e4b7f2c6d13")
+    assert bindings() == {(scout, "workshop", 1), (off, "workshop", 0)}
+    db = sqlite3.connect(database)
+    rows = db.execute("SELECT id, org_id, created_by, created_at, updated_at FROM bot_tools WHERE enabled = 1")
+    [(row_id, *owners, created, updated)] = rows.fetchall()
+    assert uuid.UUID(row_id) and owners == [org, user] and created == updated and created.startswith("20")
+    db.close()
+    _alembic(database, "downgrade", "8c2f6b0d9e34")
+    assert bindings() == set()

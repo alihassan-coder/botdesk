@@ -9,6 +9,8 @@ interface AlwaysAllowProps {
   botName: string;
   /** The tool's title, like "Label an email". */
   title: string;
+  /** The computer it runs on, for a command of a local agent: the rule is for that computer, as offered. */
+  computer?: string;
   /** What to save with Approve; null while unticked. */
   remember: RememberRule | null;
   onChange: (remember: RememberRule | null) => void;
@@ -24,14 +26,23 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
  * It says exactly what it lets the bot do without asking: the whole action with any details, or
  * the commands that start with the words shown (a narrow suggestion you can change). Where taint
  * still makes the bot ask, it says that too, so nobody expects more than the rule gives.
+ * On a person's own computer it's one project script or one command (ADR 0056), or one site in the bot's
+ * browser there (ADR 0058), and nothing to change.
  */
-export function AlwaysAllow({ offer, botName, title, remember, onChange, error, disabled }: AlwaysAllowProps) {
+export function AlwaysAllow({ offer, botName, title, computer, remember, onChange, error, disabled }: AlwaysAllowProps) {
   const id = useId();
   const isCommand = offer.commandPrefix !== undefined;
-  const label = isCommand ? `Always allow ${botName} to run commands that start the same way` : `Always allow ${botName} to ${lowerFirst(title)}`;
+  const label = computer ? <OnComputer offer={offer} botName={botName} computer={computer} /> : isCommand ? `Always allow ${botName} to run commands that start the same way` : `Always allow ${botName} to ${lowerFirst(title)}`;
   const stillAsks = offer.stillAsksWhenTainted
-    ? ` Still asks once ${botName} has read outside content in that run (an email, a web page, a command's output).`
+    ? ` Still asks once ${botName} has read outside content in that run (an email, a web page${computer ? "" : ", a command's output"}).`
     : "";
+  const allows = !computer
+    ? "With any details, from now on, without asking."
+    : offer.site
+      ? `Opening pages, clicking and typing there, from now on. ${botName} still asks before it pays, orders, sends, posts or deletes.`
+      : offer.exact
+        ? "Word for word the same, from now on, without asking."
+        : "On any files of the project, from now on, without asking.";
 
   function toggle(on: boolean) {
     onChange(on ? (isCommand ? { commandPrefix: offer.commandPrefix } : {}) : null);
@@ -43,10 +54,11 @@ export function AlwaysAllow({ offer, botName, title, remember, onChange, error, 
         <Checkbox id={`${id}-on`} checked={remember !== null} disabled={disabled} onCheckedChange={(v) => toggle(v === true)} />
         <FieldContent>
           <FieldLabel htmlFor={`${id}-on`} className="font-normal">{label}</FieldLabel>
-          {!isCommand && <FieldDescription className="text-xs">With any details, from now on, without asking.{stillAsks}</FieldDescription>}
+          {(!isCommand || computer) && <FieldDescription className="text-xs">{allows}{stillAsks}</FieldDescription>}
+          {computer && error && <FieldError>{error}</FieldError>}
         </FieldContent>
       </Field>
-      {isCommand && remember !== null && (
+      {isCommand && !computer && remember !== null && (
         <Field data-invalid={error ? true : undefined} className="gap-1.5 pl-7">
           <FieldLabel htmlFor={`${id}-words`} className="text-xs font-normal text-muted-foreground">Commands starting with</FieldLabel>
           <Input
@@ -73,4 +85,10 @@ export function AlwaysAllow({ offer, botName, title, remember, onChange, error, 
       )}
     </div>
   );
+}
+
+function OnComputer({ offer, botName, computer }: { offer: AlwaysAllowOffer; botName: string; computer: string }) {
+  if (offer.site) return <span>Always allow {botName} to use <span className="font-medium break-all">{offer.site}</span> on {computer}</span>;
+  if (offer.exact) return <span>Always allow {botName} to run exactly this command on {computer}</span>;
+  return <span>Always allow {botName} to run <code className="font-mono text-xs">{offer.commandPrefix}</code> on {computer}</span>;
 }

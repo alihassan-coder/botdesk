@@ -485,7 +485,10 @@ def add_trust_event(
 
 async def rule_removed(db: AsyncSession, rule: ApprovalRule, *, user_id: uuid.UUID) -> None:
     """A person had the bot ask again (`approval_rule_service.remove`): the streak starts over, so its next
-    approval doesn't bring the question straight back, and the rule can be given back."""
+    approval doesn't bring the question straight back, and the rule can be given back. A command on someone's
+    computer (ADR 0056) is never earned, so there's nothing to start over."""
+    if rule.desktop_id is not None:
+        return
     thread_id = await db.scalar(select(Approval.thread_id).where(Approval.id == rule.approval_id))
     db.add(
         Promotion(

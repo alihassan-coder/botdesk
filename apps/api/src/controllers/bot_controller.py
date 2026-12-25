@@ -13,6 +13,7 @@ from src.core.config import Settings
 from src.core.errors import Forbidden
 from src.models import Bot, BotTool, File, FileVersion
 from src.models.bot import SecurityLevel
+from src.plugins.follow_ups import FOLLOW_UPS_PLUGIN_ID
 from src.plugins.registry import ToolRegistry
 from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, looser_than
 from src.runtime.runner import RunManager
@@ -23,7 +24,9 @@ from src.services import (
     bot_service,
     file_history,
     file_service,
+    follow_up_service,
     mcp_server_service,
+    org_plugins,
     provider_service,
     task_service,
     trigger_service,
@@ -169,7 +172,7 @@ async def get_tools(
     catalog: ModelCatalog | None = None,
 ) -> BotToolsOut:
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
-    registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)  # + the org's MCP servers
+    registry = await org_plugins.org_registry(db, registry, access.org.id, mcp)  # + its MCP servers and own APIs
     return await _tools_out(db, registry, await binding_service.bindings_of(db, bot.id), bot, mcp, catalog)
 
 
@@ -182,7 +185,7 @@ async def _tools_out(
     catalog: ModelCatalog | None,
 ) -> BotToolsOut:
     subscriptions = await trigger_service.subscriptions_of(db, [binding.id for binding in bindings.values()])
-    servers = await mcp_server_service.tools_tab(db, bot.org_id) if mcp is not None else {}
+    servers = await org_plugins.tools_tab(db, bot.org_id) if mcp is not None else {}
     reads = catalog.context_window(bot.org_id, bot.model_id or "") if catalog else None
     return binding_service.tools_out(registry, bindings, subscriptions, servers, bot.computer, reads)
 
@@ -190,16 +193,19 @@ async def _tools_out(
 async def set_tools(
     db: AsyncSession,
     access: Access,
+    runs: RunManager,
     bot_id: uuid.UUID,
     body: BotToolsIn,
-    registry: ToolRegistry,
-    mcp: McpRuntime | None = None,
     catalog: ModelCatalog | None = None,
 ) -> BotToolsOut:
+    """Switching Follow-ups off cancels those the bot had set: nothing may bring it back (ADR 0054)."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
-    registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)
+    mcp = runs.mcp
+    # An admin giving an app its first key at this moment takes it from every bot: one after the other.
+    await org_plugins.hold(db, access.org.id, [change.plugin_id for change in body.plugins])
+    registry = await org_plugins.org_registry(db, runs.registry, access.org.id, mcp)
     actor = Actor(org_id=access.org.id, user_id=access.user.id, role=access.role)
-    servers = await mcp_server_service.tools_tab(db, access.org.id) if mcp is not None else {}
+    servers = await org_plugins.tools_tab(db, access.org.id) if mcp is not None else {}
     bindings = await binding_service.update_bindings(
         db,
         actor,
@@ -210,6 +216,8 @@ async def set_tools(
         check_switch=mcp_server_service.bind_check(servers),
     )
     await db.commit()
+    if any(change.plugin_id == FOLLOW_UPS_PLUGIN_ID and not change.enabled for change in body.plugins):
+        await runs.cancel_follow_ups(org_id=access.org.id, bot_id=bot_id, reason=follow_up_service.SWITCHED_OFF)
     return await _tools_out(db, registry, bindings, bot, mcp, catalog)
 
 
@@ -226,7 +234,7 @@ async def set_trigger(
 ) -> BotToolsOut:
     """Switch a bot's trigger on (you become its subscriber) or off (slice 6.3)."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
-    registry = await mcp_server_service.org_registry(db, registry, access.org.id, mcp)
+    registry = await org_plugins.org_registry(db, registry, access.org.id, mcp)
     actor = Actor(org_id=access.org.id, user_id=access.user.id, role=access.role)
     await trigger_service.set_trigger(db, actor, bot, registry, plugin_id, trigger, enabled=body.enabled)
     await db.commit()

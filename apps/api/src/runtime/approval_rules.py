@@ -9,6 +9,8 @@ The fixed limits (ADR 0004) hold whatever rules say:
 
 - a rule only ever turns "ask" into "auto", never "deny";
 - never for `credential`, `destructive` or `spend` tools;
+- never for an app connected by its API (ADR 0060): one tool does whatever its path says, so a rule for it would
+  cover everything that app can do;
 - never for clicking, typing or choosing on websites: a rule names a tool, not a page or a button, so it
   would cover "Place order" too (ADR 0041 §3);
 - a call that counts as `external-send` in a tainted run still asks (an `open` tool counts as
@@ -33,6 +35,7 @@ from src.plugins.browser import BROWSER_PLUGIN_ID
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime.policy import effective_risk
+from src.services.own_api_tools import is_own_api
 
 # Command tools: the argument that holds the shell command. A rule for one of them names the words
 # its commands start with; "every command" is never a rule.
@@ -78,6 +81,7 @@ NEVER: Mapping[RiskClass, str] = {
 }
 ONLY_WHEN_TAINTED = "This asks only because the bot read outside content, and that can't be always allowed."
 ACTS_FOR_SOMEONE = "Here the bot acts with your rights, so this can't be always allowed. Approve each one."
+BY_ITS_API = "What a bot changes in this app can't be always allowed: any change would be. Approve each one."
 ON_WEBSITES = "Clicking and typing on websites can't be always allowed. Approve each one."
 CHAINED = "Commands with ; & | < > $ ` ( ) or a line break can't be always allowed."
 NEEDS_WORDS = "Say which commands to always allow: the words they start with, like npm test."
@@ -168,6 +172,10 @@ def _command(tool: RegisteredTool, args: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def takes_no_rules(plugin_id: str) -> bool:
+    return plugin_id in NO_RULES or is_own_api(plugin_id)
+
+
 def still_asks_when_tainted(tool: RegisteredTool) -> bool:
     tainted_risk = effective_risk(tool.spec.risk, egress=tool.spec.egress, tainted=True)
     return not may_allow(tool.spec.risk, tainted_risk, tainted=True)
@@ -175,7 +183,7 @@ def still_asks_when_tainted(tool: RegisteredTool) -> bool:
 
 def offer(tool: RegisteredTool, args: Mapping[str, Any]) -> Offer | None:
     """What a card for this call may offer to always allow, or None when no rule could cover it."""
-    if tool.spec.risk not in RULE_RISKS or tool.plugin_id in NO_RULES:
+    if tool.spec.risk not in RULE_RISKS or takes_no_rules(tool.plugin_id):
         return None
     if tool.name not in COMMAND_TOOLS:
         return Offer(command_prefix=None, still_asks_when_tainted=still_asks_when_tainted(tool))
@@ -211,6 +219,8 @@ def saved_prefix(tool: RegisteredTool, args: Mapping[str, Any], command_prefix: 
         raise RuleRefused(ACTS_FOR_SOMEONE)
     if tool.plugin_id == BROWSER_PLUGIN_ID:
         raise RuleRefused(ON_WEBSITES)
+    if is_own_api(tool.plugin_id):
+        raise RuleRefused(BY_ITS_API)
     if tool.spec.risk in NEVER:
         raise RuleRefused(NEVER[tool.spec.risk])
     if tool.spec.risk not in RULE_RISKS:
@@ -298,7 +308,7 @@ def matching(
     connection_id: uuid.UUID | None,
 ) -> RuleRow | None:
     """The rule that lets this call run without asking, if one does and the limits allow it."""
-    if tool.plugin_id in NO_RULES or not may_allow(tool.spec.risk, risk, tainted=tainted):
+    if takes_no_rules(tool.plugin_id) or not may_allow(tool.spec.risk, risk, tainted=tainted):
         return None
     is_plain = plain(tool.name, args)
     return next(

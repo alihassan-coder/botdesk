@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
 from src.models import Approval, Run, ToolExecution
+from src.plugins.follow_ups import SET_FOLLOW_UP
+from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
 from src.plugins.web import WEB_HELPERS
 from src.runtime.helper_card import helpers_part
@@ -57,6 +59,7 @@ class NewCall:
     trace: str
     error: str | None = None
     connection_id: uuid.UUID | None = None  # the account it works on (and its approval asks about)
+    tied_to: str | None = None  # the address and key of the own API it's for (`ToolExecution.tied_to`)
     helper_of: uuid.UUID | None = None  # the call whose helper makes it (ADR 0047)
 
 
@@ -111,6 +114,7 @@ async def record_call(db: AsyncSession, run: RunRef, call: NewCall, approval: Ap
         args_hash=args_hash(call.args),
         error=call.error,
         connection_id=call.connection_id,
+        tied_to=call.tied_to,
         helper_of=call.helper_of,
         created_at=now,
         finished_at=now if call.decision in ("deny", "invalid") else None,
@@ -253,7 +257,8 @@ async def reply_cards(
 
     Leaves out `exclude_execution_ids` (cards already shown in an earlier message of the run, when
     it paused for handed-off tasks) and core tools like `team.handoff`, whose handoff card is what
-    people see (ADR 0014). Helpers (ADR 0047) are one card, without a line for each thing they looked up."""
+    people see (ADR 0014). A follow-up it set is its card (ADR 0054). Helpers (ADR 0047) are one card, without a
+    line for each thing they looked up."""
     rows = await db.execute(
         select(ToolExecution, Approval.id, Approval.status)
         .outerjoin(Approval, Approval.tool_execution_id == ToolExecution.id)
@@ -271,6 +276,9 @@ async def reply_cards(
             continue
         if approval_id:
             cards.append({"type": "approval", "approvalId": str(approval_id)})
+        if execution.tool_name == SET_FOLLOW_UP and execution.status == "succeeded" and execution.result:
+            cards.append(follow_up_part(execution.result["id"]))
+            continue
         if execution.status in _SHOWN_STATUSES and not _denied_by_a_person(execution, approval_status):
             cards.append(tool_call_part(execution))
     return cards
@@ -379,6 +387,11 @@ def _page_of(url: str) -> str:
         return url.split("?")[0]
 
 
+def follow_up_part(follow_up_id: object) -> dict[str, Any]:
+    """A follow-up's card (ADR 0054): how it stands comes with the chat's follow-ups, by this id."""
+    return {"type": "follow-up", "followUpId": str(follow_up_id)}
+
+
 def tool_call_part(execution: ToolExecution) -> dict[str, Any]:
     """A `tool-call` message part. Same fields as the `tool_finished` event the web shows live, with what
     it was about (`telling_args`); a computer tool's keeps all its arguments, and its result."""
@@ -430,3 +443,17 @@ async def most_used(
         .limit(limit)
     )
     return [name for name, _ in rows]
+
+
+async def declared_risks(
+    db: AsyncSession, run_id: uuid.UUID, registry: ToolRegistry, *, statuses: Collection[str]
+) -> list[str]:
+    """The risk of each of the run's calls in these statuses, as its tool declares it: the recorded one is higher
+    once the run has read outside text, where opening a page counts as sending."""
+    calls = await db.execute(
+        select(ToolExecution.tool_name, ToolExecution.risk).where(
+            ToolExecution.run_id == run_id, ToolExecution.status.in_(statuses)
+        )
+    )
+    found = [(registry.get(name), recorded) for name, recorded in calls]
+    return [tool.spec.risk if tool else recorded for tool, recorded in found]

@@ -9,6 +9,10 @@ describe("what a bot did, in a person's words", () => {
     expect(stepWords(step("web.search", { query: "best CRM" }))).toBe("Searched the web for “best CRM”");
     expect(stepWords(step("web.read", { url: "https://www.example.com/pricing?ref=1" }))).toBe("Read example.com");
     expect(stepWords(step("files.save", { path: "reports/march.csv" }))).toBe("Saved march.csv");
+    expect(stepWords(step("files.send", { path: "march.xlsx" }))).toBe("Sent march.xlsx");
+    expect(stepWords(step("files.fetch"))).toBe("Got a file onto the computer");
+    expect(stepWords(step("workshop.write", { path: "reports/march.xlsx" }))).toBe("Made march.xlsx");
+    expect(stepWords(step("workshop.run_at_openai", { task: "Add it up." }))).toBe("Worked it out with code at OpenAI");
   });
 
   it("still reads well when it isn't known what the call was about (a reply saved before this)", () => {
@@ -55,6 +59,17 @@ describe("several steps in one line", () => {
     expect(stepsSummary(refused)).toBe("Wasn't allowed to do 2 things");
     expect(failedSteps(refused)).toBe("");
     expect([stepsSummary([none[0], refused[0]]), failedSteps([none[0], refused[0]])]).toEqual(["Tried 1 thing that didn't work", "1 wasn't allowed"]);
+  });
+
+  it("names an app connected by its API, and shows what was changed there on its own", () => {
+    const apps = { "api-1a2b3c4d": "Acme shop" };
+    const [look, read, change] = ["look_up", "read", "change"].map((name) => step(`api-1a2b3c4d.${name}`));
+    expect([look, read, change].map((each) => stepWords(each, apps))).toEqual(["Looked up how Acme shop works", "Read from Acme shop", "Changed something in Acme shop"]);
+    expect(stepWords(step("api-1a2b3c4d.change", {}, "failed"), apps)).toBe("Couldn't change something in Acme shop");
+    expect(stepsSummary([look, read, read], apps)).toBe("Looked up how Acme shop works and 2 more steps");
+    expect(stepsSummary([read, read, read], apps)).toBe("Read from Acme shop 3 times");
+    expect(stepWords(read)).toBe("Read from an app"); // removed since
+    expect([look, read, change].map(standsOut)).toEqual([false, false, true]);
   });
 
   it("names what changed something before what only looked", () => {

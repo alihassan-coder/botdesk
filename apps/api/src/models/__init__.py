@@ -13,11 +13,13 @@ from src.models.desktop import Desktop, DesktopLinkCode, LocalTurn
 from src.models.file import File
 from src.models.file_blob import FileBlob
 from src.models.file_version import FileVersion
+from src.models.follow_up import FollowUp
 from src.models.invitation import Invitation
 from src.models.mcp_server import McpServer
 from src.models.memory_key import MemoryKey
 from src.models.oauth_flow import OAuthFlow
 from src.models.organization import Membership, Organization
+from src.models.own_api import OwnApi
 from src.models.promotion import Promotion
 from src.models.provider_credential import ProviderCredential
 from src.models.push import PushKey, PushNotice, PushSettings, PushSubscription
@@ -48,6 +50,7 @@ __all__ = [
     "File",
     "FileBlob",
     "FileVersion",
+    "FollowUp",
     "Invitation",
     "LocalTurn",
     "McpServer",
@@ -56,6 +59,7 @@ __all__ = [
     "Message",
     "OAuthFlow",
     "Organization",
+    "OwnApi",
     "PasswordResetToken",
     "Promotion",
     "ProviderCredential",

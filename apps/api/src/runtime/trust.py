@@ -32,10 +32,13 @@ from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.runtime import approval_rules
 from src.runtime.approval_rules import Kind
+from src.services.own_api_tools import is_own_api
 
 # Why a kind of action always asks, whatever its record: a fixed limit (ADR 0004, 0026), "not-earned" for one
 # that only a person can allow, by hand, or "never" when a person said so.
-AlwaysAsks = Literal["spend", "destructive", "credential", "acts-for-you", "websites", "outside", "not-earned", "never"]
+AlwaysAsks = Literal[
+    "spend", "destructive", "credential", "acts-for-you", "websites", "own-api", "outside", "not-earned", "never"
+]
 
 _SCRIPTS = ("test", "lint", "typecheck", "format", "build")
 # Commands a bot can earn: the project's own scripts that test, check or build it, on the bot's own computer.
@@ -114,7 +117,7 @@ def earnable(tool: RegisteredTool, kind: Kind) -> bool:
 def counts(tool: RegisteredTool, risk: str, *, tainted: bool) -> bool:
     """Whether a rule could have let this call through without asking: only then does its approval
     count towards one."""
-    if tool.plugin_id in approval_rules.NO_RULES:
+    if approval_rules.takes_no_rules(tool.plugin_id):
         return False
     return approval_rules.may_allow(tool.spec.risk, cast("RiskClass", risk), tainted=tainted)
 
@@ -151,6 +154,8 @@ def always_asks(tool: RegisteredTool, kind: Kind, decisions: Sequence[Decision])
         return "acts-for-you"
     if tool.plugin_id == BROWSER_PLUGIN_ID:
         return "websites"
+    if is_own_api(tool.plugin_id) and tool.spec.risk != "destructive":
+        return "own-api"
     if tool.spec.risk in ("spend", "destructive", "credential"):
         return tool.spec.risk
     asked = [decision for decision in decisions if decision.is_a(kind)]

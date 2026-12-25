@@ -5,6 +5,7 @@ Bot replies come in a later slice; for now messages are stored and read back.
 """
 
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -53,13 +54,31 @@ def text_of(parts: list[dict[str, Any]]) -> str:
     return "\n".join(str(part.get("text", "")) for part in parts if part.get("type") == "text")
 
 
-def message_out(message: Message) -> MessageOut:
+async def gone_files(db: AsyncSession, messages: Sequence[Message]) -> frozenset[str]:
+    """The ids of files that bots' replies have a card for and that were deleted since: such a card opens nothing."""
+    shown = {
+        str(part["fileId"])
+        for message in messages
+        if message.author_type == "bot"
+        for part in message.parts
+        if part.get("type") == FILE_PART
+    }
+    if not shown:
+        return frozenset()
+    there = await db.scalars(select(File.id).where(File.id.in_([uuid.UUID(each) for each in shown])))
+    return frozenset(shown - {str(each) for each in there})
+
+
+def message_out(message: Message, *, gone: Collection[str] = ()) -> MessageOut:
+    """`gone`: files whose cards are left out (`gone_files`)."""
     return MessageOut.model_validate(
         {
             "id": message.id,
             "thread_id": message.thread_id,
             "author": AuthorOut.model_validate({"type": message.author_type, "id": message.author_id}),
-            "parts": message.parts,
+            "parts": [
+                part for part in message.parts if not (part.get("type") == FILE_PART and part.get("fileId") in gone)
+            ],
             "status": message.status,
             "created_at": message.created_at,
         }

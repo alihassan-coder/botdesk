@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from botdesk_plugin_sdk import NotDone, Retry
 
+from src.runtime import tool_pipeline
 from src.services import file_service, file_tools, storage_service, text_files
 from src.services.file_tools import ToolFailed
 from src.services.storage_service import OrgStorage
@@ -42,11 +43,23 @@ async def test_a_bot_saves_lists_and_reads_its_own_files(inbox_manager: BotAtWor
 
 
 async def test_long_text_comes_in_parts(inbox_manager: BotAtWork) -> None:
-    await inbox_manager.call("files.save", path="long.txt", text="a" * 20_000 + "b" * 5)
-    first = await inbox_manager.call("files.read", path="long.txt")
-    assert (len(first["text"]), first["next_start"]) == (20_000, 20_000)
-    rest = await inbox_manager.call("files.read", path="long.txt", start=first["next_start"])
-    assert (rest["text"], "next_start" in rest) == ("bbbbb", False)
+    """The bot reads every character: no part is cut on its way to the model, also of a file full of quotes and tags."""
+    text = "\n".join(f'<td class="n">{number}</td>,"{number * 7}"' for number in range(1_500)) + "  \n" + "a" * 20_000
+    await inbox_manager.call("files.save", path="long.txt", text=text)
+    parts: list[str] = []
+    start = 0
+    while True:
+        read = await inbox_manager.call("files.read", path="long.txt", start=start)
+        assert "cut from the middle" not in tool_pipeline.success("files.read", read, untrusted=True).text
+        parts.append(read["text"])
+        if "next_start" not in read:
+            break
+        assert read["length"] == len(text)
+        start = read["next_start"]
+    assert "".join(parts) == text
+
+    past_the_end = await inbox_manager.call("files.read", path="long.txt", start=900_000)
+    assert past_the_end["text"] == "" and "ends before that" in past_the_end["note"]
 
 
 async def test_files_that_are_not_text_say_what_they_are(inbox_manager: BotAtWork) -> None:

@@ -2,12 +2,14 @@ import { useWaitingRun } from "@/data/store";
 import type { Message, MessagePart, SlashCommandPart, ToolCallPart as ToolCallPartData } from "@/data/types";
 import { standsOut } from "@/lib/tool-words";
 import { ApprovalCard } from "@/features/approvals/approval-card";
+import { FollowUpPart } from "@/features/follow-ups/follow-up-part";
 import { CheckingLine } from "@/features/receipts/checking-line";
 import { ReceiptPart } from "@/features/receipts/receipt-part";
 import { ComputerTaskPart } from "./computer-task-part";
 import { QuestionPart } from "./question-part";
 import { ReasoningPart } from "./reasoning-part";
 import { FilePart } from "./file-part";
+import { MadeFilePart } from "./made-file-part";
 import { HelpersPart } from "./helpers-part";
 import { HandoffPart } from "./handoff-part";
 import { RoutineCreatedPart } from "./small-parts";
@@ -27,6 +29,7 @@ function ownKey(part: MessagePart): string | undefined {
     case "tool-call": return part.toolExecutionId;
     case "handoff": return part.taskId;
     case "helpers": return part.id;
+    case "follow-up": return part.followUpId;
   }
 }
 
@@ -76,8 +79,10 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
         return <QuestionPart key={key} part={part} messageId={message.id} />;
       case "routine-created":
         return <RoutineCreatedPart key={key} part={part} />;
+      case "follow-up":
+        return <FollowUpPart key={key} part={part} threadId={message.threadId} />;
       case "file":
-        return <FilePart key={key} part={part} />;
+        return message.author.type === "bot" ? <MadeFilePart key={key} part={part} /> : <FilePart key={key} part={part} />;
       case "handoff":
         return <HandoffPart key={key} part={part} />;
       case "receipt":

@@ -16,8 +16,8 @@ from typing import Any
 
 from src.plugins.registry import RegisteredTool
 
-# Up to this many tools, a bot gets all of them with every call, as before on-demand tools.
-SMALL_TOOLSET = 40
+# Up to this many tools, a bot gets all of them with every call (ADR 0059).
+SMALL_TOOLSET = 50
 # Above it: the tools a bot used most lately (over MOST_USED_WINDOW) are always offered, the ones
 # best matching the message that started the run are offered from the first call, a search finds
 # this many more, and no call ever gets more than this many, `find_tools` included (well under
@@ -147,12 +147,18 @@ def search(
 ) -> list[RegisteredTool]:
     """The tools that best match `query`, best first, at most `limit`; none when no word matches.
     `plugin_names` gives each plugin id its name ("mcp-1a2b" → "Notion"), so it can be searched for."""
+    documents = [_document(tool, plugin_names.get(tool.plugin_id, tool.plugin_id)) for tool in tools]
+    return [tools[position] for position in rank(documents, query, limit=limit)]
+
+
+def rank(texts: Sequence[Sequence[str]], query: str, *, limit: int) -> list[int]:
+    """Which of these texts (each its `words`) best match `query`: their positions, best first."""
     asked = set(words(query))
-    if not asked or not tools or limit < 1:
+    if not asked or not texts or limit < 1:
         return []
-    documents = [Counter(_document(tool, plugin_names.get(tool.plugin_id, tool.plugin_id))) for tool in tools]
+    documents = [Counter(text) for text in texts]
     average_length = sum(sum(document.values()) for document in documents) / len(documents)
-    tools_with_word = Counter(word for document in documents for word in asked if word in document)
+    texts_with_word = Counter(word for document in documents for word in asked if word in document)
     scored: list[tuple[float, int]] = []
     for position, document in enumerate(documents):
         length = sum(document.values())
@@ -161,12 +167,12 @@ def search(
             count = document.get(word, 0)
             if not count:
                 continue
-            rarity = math.log(1 + (len(documents) - tools_with_word[word] + 0.5) / (tools_with_word[word] + 0.5))
+            rarity = math.log(1 + (len(documents) - texts_with_word[word] + 0.5) / (texts_with_word[word] + 0.5))
             score += rarity * count * (_K1 + 1) / (count + _K1 * (1 - _B + _B * length / average_length))
         if score > 0:
             scored.append((score, position))
-    scored.sort(key=lambda item: (-item[0], item[1]))  # ties keep the tools' own order
-    return [tools[position] for _, position in scored[:limit]]
+    scored.sort(key=lambda item: (-item[0], item[1]))  # ties keep the texts' own order
+    return [position for _, position in scored[:limit]]
 
 
 @dataclass(frozen=True)

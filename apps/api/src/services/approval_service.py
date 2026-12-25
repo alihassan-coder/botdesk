@@ -8,12 +8,13 @@ one of BotDesk's tools (ADR 0036) is decided like any bot's. Deciding is one con
 `status = 'pending'`; whoever doesn't win gets 409. Callers own the transaction.
 """
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
-from botdesk_plugin_sdk import show_hidden
+from botdesk_plugin_sdk import RISK_CLASSES, RiskClass, show_hidden
 from pydantic import ValidationError
 from sqlalchemy import Select, and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,7 +37,7 @@ from src.models.approval import ApprovalStatus
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX
 from src.plugins.platform import PLATFORM_PLUGIN_ID
 from src.plugins.registry import RegisteredTool, ToolRegistry
-from src.runtime import approval_rules
+from src.runtime import approval_rules, local_rules
 from src.runtime.policy import READ_TRACE
 from src.schemas.approval import (
     AlwaysAllowOffer,
@@ -59,10 +60,12 @@ NOT_FOUND = "This approval doesn't exist."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
 NOT_YOUR_REQUEST = "Only the person who asked can decide this: here the bot acts with their rights."
 TOOL_GONE = "This tool isn't available any more."
-LOCAL_ONLY_YES_OR_NO = "Questions from a local agent can only be approved or denied."
+LOCAL_AS_IT_IS = "What a local agent asks can't be changed: approve or deny it."
 NOT_YOUR_COMPUTER = "Only the member whose computer this runs on can decide it."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 NOTE_NEEDS_DENY = "Say what was wrong with Deny."
+TOO_LONG_TO_EDIT = "It holds a number too long to edit here: it would change. Approve or deny it as it is."
+MAX_WHOLE_NUMBER = 2**53 - 1  # the longest that every browser keeps exactly
 # What the paused run is told when it carries on (the model reads these).
 DENIED_MESSAGE = "A person denied this action, so it wasn't done. Don't try it again without asking."
 EXPIRED_MESSAGE = "Nobody approved this action in time, so it wasn't done."
@@ -172,17 +175,35 @@ def summarize(tool: RegisteredTool, args: dict[str, Any]) -> str:
     return tool.spec.summary(tool.spec.args_model.model_validate(args))
 
 
-def _checked_args(registry: ToolRegistry, tool_name: str, edited: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """The edited arguments, validated, and the summary they give."""
-    tool = registry.get(tool_name)
+@dataclass(frozen=True)
+class _Edited:
+    args: dict[str, Any]
+    summary: str
+    risk: RiskClass  # what is recorded: never less than what was asked for
+
+
+def _checked_args(registry: ToolRegistry, approval: Approval, edited: dict[str, Any]) -> _Edited:
+    """The edited arguments, validated, and what the card and the record say of them."""
+    if _holds_a_number_too_long(approval.args):
+        raise BadRequest(TOO_LONG_TO_EDIT)
+    tool = registry.get(approval.tool_name)
     if tool is None:
         raise Conflict(TOOL_GONE)
     try:
-        args = tool.spec.args_model.model_validate(edited).model_dump(mode="json")
+        checked = tool.spec.args_model.model_validate(edited)
     except ValidationError as error:
         problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'args'}: {e['msg']}" for e in error.errors())
         raise BadRequest(f"Those changes don't fit this action: {problems}") from error
-    return args, summarize(tool, args)
+    args = checked.model_dump(mode="json")
+    risk = max(cast("RiskClass", approval.risk), tool.spec.risk_with(checked), key=RISK_CLASSES.index)
+    return _Edited(args, summarize(tool, args), risk)
+
+
+def _holds_a_number_too_long(value: Any) -> bool:
+    """One that a browser can't keep as it is: an edit would send another number back (`lib/args-form.ts`)."""
+    if isinstance(value, dict | list):
+        return any(_holds_a_number_too_long(each) for each in (value.values() if isinstance(value, dict) else value))
+    return isinstance(value, int | float) and abs(value) > MAX_WHOLE_NUMBER
 
 
 async def decide(
@@ -204,8 +225,9 @@ async def decide(
     approval = (await get_approval(db, org_id=org_id, user_id=user.id, approval_id=approval_id)).approval
     if refusal := await refuses(db, approval, user.id):
         raise Forbidden(refusal)
-    if _is_agents_own(approval) and (edited_args is not None or remember is not None):
-        raise BadRequest(LOCAL_ONLY_YES_OR_NO)
+    agents_own = _is_agents_own(approval)
+    if agents_own and edited_args is not None:
+        raise BadRequest(LOCAL_AS_IT_IS)
     if approval.status != "pending":
         raise Conflict(ALREADY_DECIDED)
     if remember is not None and not approve:
@@ -219,11 +241,14 @@ async def decide(
             raise Conflict(ALREADY_DECIDED)
         return Decided(view=await view_by_id(db, approval.id), expired=True)
 
-    final_args, summary = approval.args, approval.summary
+    final_args, summary, risk = approval.args, approval.summary, approval.risk
     if approve and edited_args is not None:
-        final_args, summary = _checked_args(registry, approval.tool_name, edited_args)
+        edited = _checked_args(registry, approval, edited_args)
+        final_args, summary, risk = edited.args, edited.summary, edited.risk
     command_prefix: str | None = None
-    if remember is not None:
+    if remember is not None and agents_own:
+        covered = approval_rule_service.coverable(approval)
+    elif remember is not None:
         tool = registry.get(approval.tool_name)
         if tool is None:
             raise Conflict(TOOL_GONE)
@@ -238,11 +263,18 @@ async def decide(
         user_id=user.id,
         final_args=final_args if approve else None,
         summary=summary if status == "edited" else None,
+        risk=risk if status == "edited" else None,
         note=note,
     )
     if not settled:
         raise Conflict(ALREADY_DECIDED)
-    if remember is not None:
+    if agents_own and not approve:
+        await approval_rule_service.denied_on_computer(db, approval)
+    if remember is not None and agents_own:
+        await approval_rule_service.save_for_computer(
+            db, approval, user_id=user.id, covered=covered, wanted=remember.command_prefix
+        )
+    elif remember is not None:
         await approval_rule_service.save(
             db,
             approval_rules.Kind(approval.tool_name, command_prefix, approval.connection_id),
@@ -383,14 +415,17 @@ async def _settle(
     user_id: uuid.UUID | None,
     final_args: dict[str, Any] | None,
     summary: str | None = None,
+    risk: str | None = None,
     note: str | None = None,
 ) -> bool:
     """The atomic part: pending → `status`, and the tool call becomes ready to run (with the
-    approved arguments) or denied. An edit also replaces the summary, so the card describes
-    what runs. False if someone else decided first."""
+    approved arguments) or denied. An edit also replaces the summary and may raise the risk, so the card and the
+    records describe what runs. False if someone else decided first."""
     values: dict[str, Any] = {"status": status, "decided_by": user_id, "decided_at": utcnow(), "final_args": final_args}
     if summary is not None:
         values["summary"] = summary
+    if risk is not None:
+        values["risk"] = risk
     if note is not None:
         values["note"] = note
     won = await db.execute(
@@ -401,11 +436,13 @@ async def _settle(
     )
     if won.first() is None:
         return False
-    await _settle_tool_call(db, approval.tool_execution_id, final_args)
+    await _settle_tool_call(db, approval.tool_execution_id, final_args, risk)
     return True
 
 
-async def _settle_tool_call(db: AsyncSession, execution_id: uuid.UUID, approved_args: dict[str, Any] | None) -> None:
+async def _settle_tool_call(
+    db: AsyncSession, execution_id: uuid.UUID, approved_args: dict[str, Any] | None, risk: str | None
+) -> None:
     waiting = (ToolExecution.id == execution_id, ToolExecution.status == "waiting_approval")
     if approved_args is None:
         await db.execute(
@@ -415,7 +452,12 @@ async def _settle_tool_call(db: AsyncSession, execution_id: uuid.UUID, approved_
     await db.execute(
         update(ToolExecution)
         .where(*waiting)
-        .values(status="ready", args=approved_args, args_hash=args_hash(approved_args))
+        .values(
+            status="ready",
+            args=approved_args,
+            args_hash=args_hash(approved_args),
+            **({"risk": risk} if risk is not None else {}),
+        )
     )
 
 
@@ -428,13 +470,13 @@ async def answer_to(db: AsyncSession, approval_id: uuid.UUID) -> dict[str, Any] 
 def resume_answer(status: str | None, note: str | None = None) -> dict[str, Any] | None:
     """What a paused run continues with, from its approval's status: `{"approved", "message"}`.
     None while nobody has decided. Expired counts as no; so does an approval that's gone. `note`: what
-    the person who denied it said was wrong, so the bot can put it right."""
+    the person who denied it said was wrong, so the bot can put it right; or why it expired early."""
     if status == "pending":
         return None
     if status in ("approved", "edited"):
         return {"approved": True, "message": None}
     if status != "denied":
-        return {"approved": False, "message": EXPIRED_MESSAGE}
+        return {"approved": False, "message": f"{EXPIRED_MESSAGE} {note}" if note else EXPIRED_MESSAGE}
     return {"approved": False, "message": f"{DENIED_MESSAGE} They said: {note}" if note else DENIED_MESSAGE}
 
 
@@ -510,13 +552,13 @@ async def take_reminder(db: AsyncSession, approval_id: uuid.UUID) -> Reminder | 
     )
 
 
-async def expire(db: AsyncSession, approval_id: uuid.UUID) -> bool:
-    """Nobody answered in time: pending → expired, and its tool call is denied. False if someone
-    decided it first. The caller commits."""
+async def expire(db: AsyncSession, approval_id: uuid.UUID, *, why: str | None = None) -> bool:
+    """Nobody answered in time: pending → expired, and its tool call is denied. `why`: what closed it early, for
+    people and the bot. False if someone decided it first. The caller commits."""
     approval = await db.get(Approval, approval_id)
     if approval is None or approval.status != "pending":
         return False
-    return await _settle(db, approval, status="expired", user_id=None, final_args=None)
+    return await _settle(db, approval, status="expired", user_id=None, final_args=None, note=why)
 
 
 async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]:
@@ -529,14 +571,27 @@ async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]
     ]
 
 
+# Of a question about the bot's browser: what only the app and the policy go by, and what the card shows by itself.
+_NOT_IN_PREVIEW = frozenset({"step", "document", "link", "filled"})
+
+
+def _filled(approval: Approval) -> list[PreviewLine]:
+    fields = approval.args.get("filled", []) if local_rules.is_in_its_browser(approval.tool_name) else []
+    return [PreviewLine(label=show_hidden(field["label"]), value=show_hidden(field["value"])) for field in fields]
+
+
 def _preview(args: dict[str, Any]) -> list[PreviewLine]:
     return [
         PreviewLine(
             label=key.replace("_", " ").capitalize(),
-            value=show_hidden(value if isinstance(value, str) else str(value)),
+            value=show_hidden(_as_text(value)),
         )
         for key, value in args.items()
     ]
+
+
+def _as_text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False) if isinstance(value, dict | list) else str(value)
 
 
 def approval_out(
@@ -549,7 +604,11 @@ def approval_out(
     """`record` and `promotion`: what `trust_service.for_approvals` says to the person asking."""
     approval = view.approval
     # A local agent's own tools are never BotDesk's (a plugin can't lend them a schema or a rule).
-    tool = None if _is_agents_own(approval) else registry.get(approval.tool_name)
+    agents_own = _is_agents_own(approval)
+    tool = None if agents_own else registry.get(approval.tool_name)
+    asked = approval.final_args or approval.args
+    if local_rules.is_in_its_browser(approval.tool_name):
+        asked = {name: value for name, value in asked.items() if name not in _NOT_IN_PREVIEW}
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,
@@ -567,14 +626,17 @@ def approval_out(
         args=approval.args,
         final_args=approval.final_args,
         args_schema=tool.args_schema() if tool else None,
-        preview=_preview(approval.final_args or approval.args),
+        preview=_preview(asked),
+        filled=_filled(approval),
         status=approval.status,
         requested_at=approval.created_at,
         expires_at=approval.expires_at,
         decided_at=approval.decided_at,
         decided_by=view.decider,
         note=approval.note,
-        always_allow=_always_allow(tool, approval.final_args or approval.args),
+        always_allow=_on_their_computer(approval)
+        if agents_own
+        else _always_allow(tool, approval.final_args or approval.args),
         desktop=view.desktop,
         record=record,
         promotion=promotion,
@@ -594,6 +656,18 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
     if offer is None:
         return None
     return AlwaysAllowOffer(command_prefix=offer.command_prefix, still_asks_when_tainted=offer.still_asks_when_tainted)
+
+
+def _on_their_computer(approval: Approval) -> AlwaysAllowOffer | None:
+    """The same for what a local agent asks about: a command (ADR 0056), which always asks in a tainted run, or a
+    site (ADR 0058)."""
+    if site := local_rules.site_of(approval.tool_name, approval.args):
+        return AlwaysAllowOffer(command_prefix=None, still_asks_when_tainted=False, site=site)
+    command = local_rules.command_of(approval.tool_name, approval.args)
+    if command is None:
+        return None
+    saved = local_rules.offered(command)
+    return AlwaysAllowOffer(command_prefix=saved, still_asks_when_tainted=True, exact=not local_rules.is_script(saved))
 
 
 def approval_json(view: ApprovalView, registry: ToolRegistry) -> dict[str, Any]:

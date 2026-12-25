@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArgsSchema } from "@/data/types";
-import { fieldErrorsFrom, formFields, initialValues, previewFromArgs, readValues } from "./args-form";
+import { fieldErrorsFrom, formFields, holdsNumberTooLong, initialValues, previewFromArgs, readValues } from "./args-form";
 
 /* The schema pydantic gives the demo plugin's EmailArgs, plus a few other kinds of field. */
 const emailSchema: ArgsSchema = {
@@ -142,9 +142,61 @@ describe("fieldErrorsFrom (the API's 400 answer)", () => {
   });
 });
 
+describe("objects and lists", () => {
+  // What `change` of an own API takes (ADR 0060), as the API gives its schema.
+  const schema: ArgsSchema = {
+    properties: {
+      path: { type: "string", title: "Path" },
+      query: { type: "object", title: "Query" },
+      headers: { type: "object", title: "Headers" },
+      body: { anyOf: [{ type: "object" }, { type: "array" }, { type: "null" }], title: "Body" },
+    },
+    required: ["path"],
+  };
+  const order = { path: "/orders", query: {}, headers: {}, body: { customer: "c-1", lines: [{ sku: "mug" }] } };
+  const fields = formFields(schema, order);
+  const values = initialValues(fields, order);
+
+  it("shows them as JSON, and sends back objects", () => {
+    expect(values.body).toBe(JSON.stringify(order.body, null, 2));
+    expect(values.query).toBe("");
+    expect(fields.map((f) => [f.kind, f.json])).toEqual([["text", undefined], ["textarea", "object"], ["textarea", "object"], ["textarea", "any"]]);
+    expect(readValues(fields, values, order)).toEqual({ args: order, errors: {} });
+
+    const edited = { ...values, body: '[{"sku": "cup"}]', query: '{"draft": true}' };
+    expect(readValues(fields, edited, order).args).toEqual({ ...order, body: [{ sku: "cup" }], query: { draft: true } });
+    expect(readValues(fields, { ...values, body: "" }, order).args.body).toBeNull(); // cleared on purpose
+  });
+
+  it("says what's wrong with it", () => {
+    const { errors } = readValues(fields, { ...values, body: '{"customer": ', query: "[1]", headers: '"x"' }, order);
+    expect(errors.body).toBe("This isn't complete JSON. Check its quotes, commas and brackets.");
+    expect(errors.query).toBe('Write names and values, like {"status": "open"}.');
+    expect(errors.headers).toBe('Write names and values, like {"status": "open"}.');
+    // Parsed, it would already be another number.
+    expect(readValues(fields, { ...values, body: '{"id": 9007199254740993}' }, order).errors.body).toMatch(/number too long/);
+  });
+
+  it("knows one without a schema by its value, and leaves plain values alone", () => {
+    const [to, meta] = formFields(null, { to: "sara@acme.dev", meta: { a: 1 } });
+    expect([to.json, meta.json]).toEqual([undefined, "any"]);
+    const either: ArgsSchema = { properties: { to: { anyOf: [{ type: "string" }, { type: "array" }] } } };
+    expect(formFields(either, { to: "sara@acme.dev" })[0].json).toBeUndefined();
+    expect(formFields(either, { to: ["sara@acme.dev"] })[0].json).toBe("any");
+  });
+});
+
+it("finds a number too long to send back unchanged, however deep it is", () => {
+  const parsed = (json: string) => holdsNumberTooLong(JSON.parse(json));
+  expect(parsed('{"body": {"lines": [{"variant": 9007199254740993}]}}')).toBe(true);
+  expect(parsed('{"id": -12345678901234567890}')).toBe(true);
+  expect(parsed('{"id": 9007199254740991, "price": 12.5, "text": "9007199254740993", "none": null}')).toBe(false);
+});
+
 it("previewFromArgs labels rows the way the API does", () => {
-  expect(previewFromArgs({ send_to: "sara@acme.dev", count: 2 })).toEqual([
+  expect(previewFromArgs({ send_to: "sara@acme.dev", count: 2, body: { id: 7 } })).toEqual([
     { label: "Send to", value: "sara@acme.dev" },
     { label: "Count", value: "2" },
+    { label: "Body", value: '{"id":7}' },
   ]);
 });

@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentAdapter } from "../../src/local-agents/agents/adapter";
 import { createAgentAdapters } from "../../src/local-agents/agents/registry";
 import { Runner } from "../../src/local-agents/runner";
 import { createDesktopApi } from "../../src/local-agents/server-api";
+import type { Browsers } from "../../src/local-agents/browser/browsers";
 import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
 import { FakeDesktopServer, TOKEN } from "./fake-server";
-import { fakeEnv, localTurn, QUICK, READ_CALENDAR, recorder, SEND_EMAIL, tempFolder } from "./helpers";
+import { FILE_TOOLS, fakeEnv, localTurn, QUICK, READ_CALENDAR, recorder, SEND_EMAIL, tempFolder } from "./helpers";
 
 /*
  * The bot's tools in a whole local turn: the fake Claude Code, Codex and Copilot call them through the
@@ -40,7 +43,7 @@ interface FakeCall {
   cancelAfterMs?: number;
 }
 
-function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapters: Map<AgentId, AgentAdapter> = createAgentAdapters({ timeouts: QUICK })) {
+function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapters: Map<AgentId, AgentAdapter> = createAgentAdapters({ timeouts: QUICK }), browsers?: Pick<Browsers, "available" | "call">) {
   runner = new Runner({
     api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }), token: TOKEN,
     adapters,
@@ -56,6 +59,7 @@ function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapte
     appVersion: "0.2.1",
     agents: () => AGENTS,
     folderFor: async () => folder.dir,
+    browsers,
     onChange: () => undefined,
     onUnauthorized: () => undefined,
     timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 500, backoffMinMs: 20, backoffMaxMs: 40, stopGraceMs: 3_000, permissionErrorsMax: 3 },
@@ -103,6 +107,56 @@ test("a call the agent cancels is withdrawn, and the turn goes on", async () => 
   await finished("t-1").toMatchObject({ status: "succeeded", reply: "Standup at 10." });
   const [first] = server.toolCalls.get("t-1")!;
   expect(server.withdrawnCalls.get("t-1")).toEqual([first.call.callId]);
+});
+
+for (const id of ["claude-code", "codex", "copilot", "opencode"] as const) {
+  test(`${id}: gets a file people attached, and sends one it made, with no question and no step of its own`, async () => {
+    const made = Buffer.from([0x50, 0x4b, 0, 0xff, 0x0a]);
+    server.tools!.fileTools = FILE_TOOLS;
+    server.files.set("plan.pdf", Buffer.from([0x25, 0x50, 0, 0xfe]));
+    writeFileSync(join(folder.dir, "march.xlsx"), made);
+    startRunner([{ name: "files__fetch", arguments: { path: "plan.pdf" } }, { name: "files__send", arguments: { path: "march.xlsx" } }]);
+    server.addTurn(localTurn({ id: "t-1", agent: id }));
+    await finished("t-1").toMatchObject({ status: "succeeded", reply: "march.xlsx is in the chat." });
+
+    expect([...readFileSync(join(folder.dir, "from-botdesk", "plan.pdf"))]).toEqual([0x25, 0x50, 0, 0xfe]);
+    expect(server.sentFiles).toEqual([{ callId: expect.any(String), path: "march.xlsx", data: made }]);
+    expect(server.toolCalls.size).toBe(0); // not as ordinary calls
+    expect(server.asks.size).toBe(0);
+    expect(server.events("t-1").filter((event) => event.type === "step")).toEqual([]);
+  });
+}
+
+test("a file that may not leave the computer never reaches the server, and the agent hears why", async () => {
+  server.tools!.fileTools = FILE_TOOLS;
+  writeFileSync(join(folder.dir, ".env"), "KEY=1");
+  startRunner([{ name: "files__send", arguments: { path: ".env" } }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: expect.stringContaining("BotDesk doesn't send it") });
+  expect(server.sentFiles).toEqual([]);
+});
+
+test("a server in trouble gets the same file again; one that finds it too big says so once", async () => {
+  server.tools!.fileTools = FILE_TOOLS;
+  writeFileSync(join(folder.dir, "march.xlsx"), "sheet");
+  server.sendFile = (path, times) => (times === 1 ? { status: 503, detail: "Busy" } : { status: "done", text: `${path} is in the chat.`, isError: false });
+  startRunner([{ name: "files__send", arguments: { path: "march.xlsx" } }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: "march.xlsx is in the chat." });
+  expect(new Set(server.sentFiles.map((file) => file.callId)).size).toBe(1);
+
+  server.sendFile = () => ({ status: 413, detail: "Request Entity Too Large" });
+  server.addTurn(localTurn({ id: "t-2" }));
+  await finished("t-2").toMatchObject({ reply: "That file is too big for this BotDesk server." });
+  expect(server.sentFiles).toHaveLength(3);
+});
+
+test("a file that isn't there makes no copy", async () => {
+  server.tools!.fileTools = FILE_TOOLS;
+  startRunner([{ name: "files__fetch", arguments: { path: "nothing.pdf" } }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: "There's no file called that in your folder." });
+  expect(existsSync(join(folder.dir, "from-botdesk"))).toBe(false);
 });
 
 const RECORD = "[BotDesk] Already done in this turn, don't repeat: gmail__send_email to sara@example.com: succeeded.";
@@ -288,4 +342,47 @@ test("a server that refuses plans gets the step the plan is on, in every turn", 
     expect(server.events(id)).toEqual([{ type: "status", text: "Fix the bug" }]);
   }
   expect(server.refusedBatches).toBe(2); // each turn finds out: the server may have been updated in between
+});
+
+/** A browser that asks to click "Add to cart", and does when that's allowed. */
+const shop: Pick<Browsers, "available" | "call"> = {
+  available: () => true,
+  call: async (place, ask, name, args) => {
+    expect([place, name, args]).toEqual([{ botId: expect.any(String), threadId: expect.any(String), folder: folder.dir }, "browser__click", { ref: 4, what: "Add to cart" }]);
+    const { allowed, why } = await ask({ kind: "use", site: "shop.example.com", title: 'Click the "Add to cart" button', address: "https://shop.example.com/shoes" });
+    return allowed ? { text: "In the cart", isError: false } : { text: why ?? "No", isError: true };
+  },
+};
+const CLICK = { name: "browser__click", arguments: { ref: 4, what: "Add to cart" } };
+
+test("a click in the bot's browser is asked about, waits for the person, and is a step of the turn", async () => {
+  server.tools!.browser = true;
+  startRunner([CLICK], {}, undefined, shop);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "In the cart" });
+
+  const [{ ask }] = server.asks.get("t-1")!;
+  expect(ask).toMatchObject({ tool: "browser", kind: "browse-use", title: 'Click the "Add to cart" button', input: { site: "shop.example.com", address: "https://shop.example.com/shoes" } });
+  const steps = server.events("t-1").filter((event) => event.type === "step");
+  expect(steps).toEqual([
+    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "browse-use", status: "running" },
+    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "browse-use", status: "succeeded" },
+  ]);
+  expect(server.toolCalls.size).toBe(0);
+});
+
+test("a no reaches the agent in the person's words, and nothing is shown as done", async () => {
+  server.tools!.browser = true;
+  server.permission = () => ({ decision: "deny", approvalId: null, message: "Denied by Ali." });
+  startRunner([CLICK], {}, undefined, shop);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: expect.stringContaining("Denied by Ali.") });
+  expect(server.events("t-1").filter((event) => event.type === "step")).toEqual([]);
+});
+
+test("the browser is offered only where the server knows it and the computer has one", async () => {
+  startRunner([CLICK], {}, undefined, shop);
+  server.addTurn(localTurn({ id: "older-server" }));
+  await finished("older-server").toMatchObject({ status: "failed" }); // the agent has no such tool
+  expect(server.asks.size).toBe(0);
 });

@@ -21,7 +21,7 @@ from src.runtime import tool_pipeline
 from src.runtime.reporter import RunReporter
 from src.runtime.runner import RunManager
 from src.runtime.tool_pipeline import ExecuteDeps, NeedsAttention, ToolCallRequest, ToolOutcome
-from src.services import tool_execution_service
+from src.services import made_files, tool_execution_service
 from src.services.tool_execution_service import Recorded, RunRef
 from tests.account.test_members import _invite
 from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
@@ -284,6 +284,10 @@ async def test_files_copy_to_and_from_the_computer(coder: Coder) -> None:
     assert downloaded["path"] == "downloads/report.txt" and downloaded["size"] == 11
     read = await coder.call("files.read", path="downloads/report.txt")
     assert read["text"] == "hello world"
+    async with coder.runs.sessionmaker() as db:  # and people get it with the reply
+        run = await db.get(Run, coder.run.run_id)
+        assert run is not None
+        assert [card["path"] for card in await made_files.cards(db, run)] == ["notes/todo.txt", "downloads/report.txt"]
 
 
 async def test_a_file_too_big_to_copy_is_refused(coder: Coder) -> None:

@@ -9,6 +9,7 @@ import { PageHeader } from "@/features/shell/page-header";
 import { ConnectDialog } from "./connect-dialog";
 import { McpServers } from "./mcp-servers";
 import { MoreApps } from "./more-apps";
+import { OwnApis } from "./own-apis";
 import { ServerConnectors } from "./server-connectors";
 import { ToolList } from "./tool-list";
 
@@ -32,6 +33,7 @@ export function AppsScreen() {
     if (!signedIn) return;
     void actions.loadConnections();
     void actions.loadMcpServers();
+    void actions.loadOwnApis();
   }, [signedIn, orgId]);
 
   return (
@@ -59,6 +61,8 @@ export function AppsScreen() {
           )}
 
           {(mcpServers.items.length > 0 || mcpServers.status === "error") && <McpServers />}
+
+          <OwnApis />
 
           <MoreApps>
             {customMcp.map((c) => <ConnectorCard key={c.id} connector={c} onConnect={() => setConnecting(c)} />)}

@@ -16,6 +16,7 @@ from langchain_core.messages import (
 from langgraph.runtime import Runtime
 
 from src.core.database import utcnow
+from src.plugins.follow_ups import SET_FOLLOW_UP
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.call_ids import with_own_ids
@@ -38,6 +39,7 @@ from src.runtime.graph.errors import LimitReached, ModelCallFailed, RunError, Ru
 from src.runtime.graph.limit_stop import STILL_CALLING_NOTE, WRAP_UP_NOTE
 from src.runtime.graph.model_call import ModelCall, _check_budget, ask_model
 from src.runtime.graph.pictures import PICTURE_CHARS, pictures_for
+from src.runtime.graph.rounds import may_go_on
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_offer import _matching_names, _more_tools, _offered
 from src.runtime.limits import limit_reached
@@ -50,6 +52,7 @@ from src.runtime.prompt import (
     new_message_text,
     now_text,
 )
+from src.runtime.read_result import READ_RESULT
 from src.runtime.skills import READ_SKILL
 from src.services import (
     run_event_service,
@@ -64,7 +67,7 @@ STEP_SEPARATOR = "\n\n"  # between the text of two model steps in one reply
 # Steps that only plan or look something up (their calls are all among these) don't use the run's step
 # limit, up to FREE_STEPS of them per run: a bot that keeps its plan up to date gets as many working
 # steps as one that doesn't, and one that only plans still stops. `steps_used` still counts every step.
-FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL})
+FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL, READ_RESULT})
 
 FREE_STEPS = 10
 
@@ -116,6 +119,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         asked_by_bot=state.get("hop", 0) > 0,
         can_hand_off=tools_of_run.get(HANDOFF_TOOL) is not None,
         has_computer=tools_of_run.get(COMPUTER_RUN_TOOL) is not None,
+        can_follow_up=tools_of_run.get(SET_FOLLOW_UP) is not None,
         teammates=_teammates(state),
         more_teammates=state.get("more_teammates", 0),
         task=_task_brief(state),
@@ -128,6 +132,8 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     turns = [*state.get("turns", []), *(message_to_dict(HumanMessage(content=text)) for text in later)]
     prompt_chars = sum(len(str(message.content)) for message in [*prompt, *messages_from_dict(turns)])
     remaining_usd = await _check_budget(deps, price, prompt_chars)
+    if at_limit and (number := await may_go_on(deps, state)):
+        return {"next_round": number}
     # The reply's id is chosen at the first step, so every streamed piece and the saved message share it.
     message_id = state.get("reply_message_id") or str(uuid.uuid4())
     earlier = state.get("reply", "")
@@ -139,7 +145,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     if at_limit:
         turns = [*turns, message_to_dict(HumanMessage(content=WRAP_UP_NOTE.format(reason=at_limit)))]
     # Older tool results are cut short once a run has read a lot (compaction): the state keeps them whole.
-    messages = compact([*prompt, *messages_from_dict(turns)])
+    messages = compact([*prompt, *messages_from_dict(turns)], reads_again=True)
     pictures, tainted = await pictures_for(
         deps, messages, models=(model_id, backup), tainted=state.get("tainted", False)
     )
@@ -149,6 +155,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         tools=offered.tools,
         with_find_tools=offered.on_demand,
         with_read_skill=bool(state.get("skills")),
+        with_read_result=True,
         message_id=message_id,
         separator=STEP_SEPARATOR if earlier else "",
         remaining_usd=remaining_usd,

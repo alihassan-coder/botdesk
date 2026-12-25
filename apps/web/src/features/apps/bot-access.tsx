@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { actions, useAllBotTools, useBots } from "@/data/store";
-import type { AccountConnection } from "@/data/types";
+import type { AccountConnection, BotToolChange, OwnApi } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
-import { botsForAccount } from "@/lib/connections";
+import { botsForAccount, botsForPlugin, type BotAccess as BotAccessRow } from "@/lib/connections";
 import { pluralize } from "@/lib/format";
 
 /**
@@ -13,6 +13,17 @@ import { pluralize } from "@/lib/format";
  */
 export function BotAccess({ account, appName, onDone }: { account: AccountConnection; appName: string; onDone: () => void }) {
   const rows = botsForAccount(account, useBots(), useAllBotTools());
+  const change = { pluginId: account.connectorId, enabled: true, connectionId: account.id };
+  return <BotPicker rows={rows} change={change} appName={appName} note={account.ownerKind === "member" ? "They use your account only in your own chats with them. " : ""} onDone={onDone} />;
+}
+
+/** The same question for an app connected by its API: it has no account of its own to choose. */
+export function OwnApiAccess({ api, onDone }: { api: OwnApi; onDone: () => void }) {
+  const rows = botsForPlugin(api.pluginId, useBots(), useAllBotTools());
+  return <BotPicker rows={rows} change={{ pluginId: api.pluginId, enabled: true, connectionId: null }} appName={api.name} onDone={onDone} />;
+}
+
+function BotPicker({ rows, change, appName, note = "", onDone }: { rows: BotAccessRow[]; change: BotToolChange; appName: string; note?: string; onDone: () => void }) {
   const [picked, setPicked] = useState(() => new Set(rows.filter((r) => r.suggested).map((r) => r.bot.id)));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -23,7 +34,6 @@ export function BotAccess({ account, appName, onDone }: { account: AccountConnec
 
   async function save() {
     setSaving(true);
-    const change = { pluginId: account.connectorId, enabled: true, connectionId: account.id };
     const failed: Record<string, string> = {};
     await Promise.all(
       [...picked].map(async (botId) => {
@@ -42,7 +52,7 @@ export function BotAccess({ account, appName, onDone }: { account: AccountConnec
       <div>
         <h2 id="bot-access" className="font-medium">Which bots may use {appName}?</h2>
         <p className="text-sm text-pretty text-muted-foreground">
-          {account.ownerKind === "member" ? "They use your account only in your own chats with them. " : ""}Each bot keeps to its own security level, so one that asks first still asks. You can change this later in a bot&apos;s Tools.
+          {note}Each bot keeps to its own security level, so one that asks first still asks. You can change this later in a bot&apos;s Tools.
         </p>
       </div>
       <ul className="flex max-h-[50svh] flex-col divide-y overflow-y-auto rounded-2xl border">

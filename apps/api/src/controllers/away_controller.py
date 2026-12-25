@@ -11,7 +11,7 @@ from src.core.rate_limit import RateLimiter
 from src.models import Membership, User
 from src.runtime.runner import RunManager
 from src.schemas.away import AwayReportOut, DailyEmailOut, SeenIn
-from src.services import approval_service, auth_limits, away_email, away_service, email_service, mcp_server_service
+from src.services import approval_service, auth_limits, away_email, away_service, email_service, org_plugins
 from src.services.away_email import Confirmation
 from src.services.email_service import EmailSender
 
@@ -22,7 +22,7 @@ async def report(db: AsyncSession, access: Access, runs: RunManager, settings: S
     now = utcnow()
     member = await away_service.membership(db, org_id=access.org.id, user_id=access.user.id)
     window = away_service.window(member, now)
-    registry = await mcp_server_service.org_registry(db, runs.registry, access.org.id, runs.mcp)
+    registry = await org_plugins.org_registry(db, runs.registry, access.org.id, runs.mcp)
     found = await away_service.report(
         db,
         org_id=access.org.id,

@@ -12,9 +12,10 @@ import pytest
 from botdesk_plugin_sdk import NotDone
 
 from src.core.url_guard import GuardedTransport, UnsafeUrl
+from src.office import XLSX, xlsx
 from src.runtime import tool_pipeline
 from src.services import web_page
-from src.services.web_tools import READ_CHARS
+from src.services.text_parts import READ_CHARS
 from tests.support.bot_at_work import BotAtWork, a_bot_at_work
 from tests.support.pdf import a_pdf
 
@@ -274,7 +275,7 @@ async def test_a_page_with_endless_links_lists_the_first_ones() -> None:
 
 
 async def test_a_pdf_over_the_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(web_page, "MAX_PDF_BYTES", 1_000)
+    monkeypatch.setattr(web_page, "MAX_DOCUMENT_BYTES", 1_000)
     with pytest.raises(NotDone, match="too large"):
         await read("https://acme.com/a.pdf", lambda _: httpx.Response(200, content=b"%PDF-1.7" + b"0" * 5_000))
 
@@ -412,3 +413,17 @@ async def test_a_page_that_needs_a_browser_names_it_only_when_the_bot_has_one(re
     assert (await reader.client.put(f"{reader.org}/bots/{reader.bot['id']}/tools", json=off)).status_code == 200
     with pytest.raises(NotDone, match="another page, or ask a person"):
         await _read(reader, url="https://app.example/")
+
+
+async def test_an_office_file_on_the_web_is_read_like_a_pdf() -> None:
+    book = xlsx.make([xlsx.Sheet("Prices", [["Plan", "Price"], ["Pro", "$20"]])]).data
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=book, headers={"content-type": XLSX})
+
+    page = await read("https://acme.com/files/prices.xlsx", answer)
+    assert "Prices" in page.text and "Pro" in page.text and page.title == "prices.xlsx"
+    with pytest.raises(NotDone, match="damaged"):
+        await read(
+            "https://acme.com/a.xlsx", lambda _: httpx.Response(200, content=b"PK no", headers={"content-type": XLSX})
+        )

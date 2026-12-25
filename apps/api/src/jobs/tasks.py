@@ -16,6 +16,8 @@
   there to hear it): its approved calls are made, and it goes on (`local_tool_service.settle`).
 - `fire_routines` (every minute): each routine that is due starts a run in its creator's DM
   (`routine_service`).
+- `fire_follow_ups` (every minute): each follow-up that is due brings its bot back to its chat (ADR 0054,
+  `follow_up_service`).
 - `poll_triggers` (every minute): each bot trigger that is on ("React to new email") is polled;
   new events post a message in the subscriber's DM and start a tainted run (`trigger_service`).
 - `prune_routine_runs` (daily): routine runs older than 90 days, or beyond each routine's
@@ -62,11 +64,12 @@ from src.services import (
     away_email,
     away_service,
     email_service,
+    follow_up_service,
     history_service,
     local_tool_service,
     local_turn_core,
     local_turn_waits,
-    mcp_server_service,
+    org_plugins,
     push_notices,
     push_service,
     routine_service,
@@ -105,23 +108,44 @@ async def expire_approvals(env: JobEnv, timestamp: int) -> None:
         overdue = await approval_service.overdue(db)
     for approval_id in overdue:
         async with env.sessionmaker() as db:
-            if not await approval_service.expire(db, approval_id):
-                continue  # someone decided it meanwhile
-            view = await approval_service.view_by_id(db, approval_id)
-            approval = view.approval
-            run_event_service.add_event(
-                db,
-                org_id=approval.org_id,
-                thread_id=approval.thread_id,
-                run_id=approval.run_id,
-                kind="approval_decided",
-                data={"approval": approval_service.approval_json(view, env.runs.registry)},
-            )
-            run = await db.get(Run, approval.run_id)
-            if run is not None and run.status == "waiting_approval":
-                await env.runs.resume(db, run)
+            thread_id = await _expire(env, db, approval_id)
             await db.commit()
-        env.runs.bus.announce(approval.thread_id)
+        if thread_id is not None:
+            env.runs.bus.announce(thread_id)
+
+
+async def _expire(env: JobEnv, db: AsyncSession, approval_id: uuid.UUID, *, why: str | None = None) -> uuid.UUID | None:
+    """Close an approval nobody answered, say so in its chat and let its run go on. Returns the chat, to announce
+    once the caller has committed; None: someone decided it meanwhile."""
+    if not await approval_service.expire(db, approval_id, why=why):
+        return None
+    view = await approval_service.view_by_id(db, approval_id)
+    approval = view.approval
+    run_event_service.add_event(
+        db,
+        org_id=approval.org_id,
+        thread_id=approval.thread_id,
+        run_id=approval.run_id,
+        kind="approval_decided",
+        data={"approval": approval_service.approval_json(view, env.runs.registry)},
+    )
+    run = await db.get(Run, approval.run_id)
+    if run is not None and run.status == "waiting_approval":
+        await env.runs.resume(db, run)
+    return approval.thread_id
+
+
+async def _give_way(env: JobEnv, approval_id: uuid.UUID) -> None:
+    """Close a routine's old question now that it ran again. One that fails stays: the next time closes it."""
+    try:
+        async with env.sessionmaker() as db:
+            thread_id = await _expire(env, db, approval_id, why=routine_service.RAN_AGAIN)
+            await db.commit()
+    except Exception:
+        log.exception("Couldn't close the old question %s of a routine.", approval_id)
+        return
+    if thread_id is not None:
+        env.runs.bus.announce(thread_id)
 
 
 @JOBS.task("remind_approvals", cron="*/5 * * * *")
@@ -243,7 +267,7 @@ async def _away_message(env: JobEnv, db: AsyncSession, member: Membership, now: 
     """Today's email; None when nothing happened."""
     org_id, user_id = member.org_id, member.user_id
     user, org = await db.get_one(User, user_id), await db.get_one(Organization, org_id)
-    registry = await mcp_server_service.org_registry(db, env.runs.registry, org_id, env.runs.mcp)
+    registry = await org_plugins.org_registry(db, env.runs.registry, org_id, env.runs.mcp)
     since = away_service.email_window(member, now)
     report = await away_service.report(db, org_id=org_id, user_id=user_id, since=since, now=now, registry=registry)
     if not report.anything_new:
@@ -318,7 +342,10 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
     """Each due routine in its own short transaction: its trigger message, its run and the run's
     job together. `timestamp` is the minute this job is for, so a late job fires what was due
     then, and running it twice fires nothing twice (the routine moved on to its next slot). One
-    routine that fails is logged and left for the next minute: the others still fire."""
+    routine that fails is logged and left for the next minute: the others still fire.
+
+    The old questions that give way close after that, each on its own: they can be in another chat (the routine
+    had another bot then), and one that can't be closed must not hold up the routine."""
     now = datetime.fromtimestamp(timestamp, UTC)
     async with env.sessionmaker() as db:
         due = await routine_service.due(db, now)
@@ -331,6 +358,29 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
                 await db.commit()
         except Exception:
             log.exception("Routine %s failed to fire; the other due routines carry on.", routine_id)
+            continue
+        if fired.thread_id is not None:
+            env.runs.bus.announce(fired.thread_id)
+        for approval_id in fired.gives_way:  # so that its unanswered questions don't pile up
+            await _give_way(env, approval_id)
+
+
+@JOBS.task("fire_follow_ups", cron="* * * * *")
+async def fire_follow_ups(env: JobEnv, timestamp: int) -> None:
+    """Each due follow-up in its own short transaction, like the routines: two workers, or a late job run twice,
+    start it once (it stops waiting in the transaction that starts its run)."""
+    now = datetime.fromtimestamp(timestamp, UTC)
+    async with env.sessionmaker() as db:
+        due = await follow_up_service.due(db, now)
+    for follow_up_id in due:
+        try:
+            async with env.sessionmaker() as db:
+                fired = await follow_up_service.fire_when_due(db, follow_up_id, now=now, settings=env.settings)
+                if fired.run is not None:
+                    await env.runs.start(db, [fired.run])
+                await db.commit()
+        except Exception:
+            log.exception("Follow-up %s failed to start; the other due ones carry on.", follow_up_id)
             continue
         if fired.thread_id is not None:
             env.runs.bus.announce(fired.thread_id)

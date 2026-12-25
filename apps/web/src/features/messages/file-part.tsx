@@ -7,8 +7,8 @@ import { fileNameOf, hasThumbnail } from "@/lib/attachments";
 import { formatBytes } from "@/lib/format";
 
 /**
- * A file in a message, the same whether a person attached it or a bot shared it, in a DM or a group:
- * its name and size, a thumbnail for pictures, and the whole card opens the file in a new tab.
+ * A file a person attached, in a DM or a group: its name and size, a thumbnail for pictures, and the whole card
+ * opens the file in a new tab. One a bot made is a `MadeFilePart`.
  */
 export function FilePart({ part }: { part: FilePartData }) {
   const url = useFileUrl(part);

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { MessageSquare, Puzzle, Server, type LucideIcon } from "lucide-react";
+import { Braces, MessageSquare, Puzzle, Server, type LucideIcon } from "lucide-react";
 import {
   siAsana,
   siGithub,
@@ -42,6 +42,7 @@ const FALLBACK: Record<string, LucideIcon> = {
   demo: Puzzle,
   mcp: Server,
   slack: MessageSquare,
+  api: Braces,
 };
 
 /** True when a brand colour would vanish on a dark background (GitHub, Notion, Sentry's deep purple…). */
@@ -87,7 +88,7 @@ export function ConnectorLogo({
   const a11y = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": name };
   const picture = iconUrl?.startsWith("data:image/") ? iconUrl : null;
   const icon = LOGOS[connectorId];
-  const Fallback = FALLBACK[connectorId];
+  const Fallback = FALLBACK[connectorId.startsWith("api-") ? "api" : connectorId]; // an app connected by its API
 
   return (
     <span

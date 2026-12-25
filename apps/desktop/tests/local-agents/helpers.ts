@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AgentEnv, TurnIO } from "../../src/local-agents/agents/adapter";
 import type { TurnTools } from "../../src/local-agents/bot-tools";
 import { startProcess } from "../../src/local-agents/process/spawn";
-import type { BotTool, BotToolCall, BotToolResult, LocalTurn, PermissionAsk, PermissionDecision, TurnEvent } from "../../src/local-agents/types";
+import type { BotFileTools, BotTool, BotToolCall, BotToolResult, LocalTurn, PermissionAsk, PermissionDecision, TurnEvent } from "../../src/local-agents/types";
 
 export const FIXTURES = join(__dirname, "fixtures");
 
@@ -72,6 +72,16 @@ export const SEND_EMAIL: BotTool = {
 export const READ_CALENDAR: BotTool = { name: "calendar__list_events", title: "List events", description: "Lists the events of a day.", inputSchema: { type: "object" }, readOnly: true };
 
 /** The bot's tools for a turn, answered by `call`. */
+/** The tools this computer does its half of, as the server lists them. */
+export const FILE_TOOLS: BotFileTools = {
+  tools: [
+    { name: "files__send", title: "Send a file from the computer", description: "Give people a file.", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }, readOnly: false },
+    { name: "files__fetch", title: "Get a file onto the computer", description: "Copy a file here.", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }, readOnly: true },
+  ],
+  instructions: "- People can't open this computer's folders.",
+  maxBytes: 1000,
+};
+
 export function botTools(call: (call: BotToolCall, watch: Parameters<TurnTools["call"]>[1]) => Promise<BotToolResult> | BotToolResult = () => ({ text: "Sent.", isError: false })) {
   const calls: BotToolCall[] = [];
   const tools: TurnTools = {

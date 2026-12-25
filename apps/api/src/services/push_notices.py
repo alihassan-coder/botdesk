@@ -43,6 +43,7 @@ from src.models import (
     ToolExecution,
 )
 from src.models.desktop import LOCAL_TOOL_PREFIX
+from src.models.follow_up import FollowUp
 from src.models.routine import RoutineRun
 from src.plugins.registry import ToolRegistry
 from src.services import approval_service, push_service
@@ -105,6 +106,7 @@ class Thing:
     waits: bool = False  # it needs an answer: worth telling once they stop looking
     approval: Approval | None = None
     routine: bool = False
+    follow_up: bool = False
     stopped_early: bool = False  # at its limit, with what it had: Continue goes on
 
     def wanted(self, settings: PushSettings) -> bool:
@@ -171,15 +173,18 @@ async def _ended(db: AsyncSession, run: Run, kind: NoticeKind) -> Thing | None:
     wanted_status = "succeeded" if kind == "finished" else "failed"
     if run.status != wanted_status or run.parent_run_id is not None or run.finished_at is None:
         return None
+    if kind == "finished" and run.quiet:  # it came back and found nothing new (ADR 0054)
+        return None
     routine_id = await db.scalar(select(RoutineRun.routine_id).where(RoutineRun.run_id == run.id))
     stopped_early = kind == "finished" and run.error_code == "limit"
     quick = run.finished_at - as_utc(run.created_at) < LONG_JOB
-    if kind == "finished" and quick and not stopped_early and routine_id is None:
+    if kind == "finished" and quick and not stopped_early and routine_id is None and run.follow_up_id is None:
         return None
     people = await _in_the_chat(db, run, not_read_since=run.finished_at) & {run.requester_id}
     if not people:
         return None
-    subject = f"routine:{routine_id}" if routine_id else f"run:{run.id}"
+    chain_id = await db.scalar(select(FollowUp.chain_id).where(FollowUp.id == run.follow_up_id))
+    subject = f"routine:{routine_id}" if routine_id else f"follow-up:{chain_id}" if chain_id else f"run:{run.id}"
     return Thing(
         kind=kind,
         org_id=run.org_id,
@@ -188,6 +193,7 @@ async def _ended(db: AsyncSession, run: Run, kind: NoticeKind) -> Thing | None:
         people=frozenset(people),
         tag=subject if kind == "finished" else f"failed:{run.bot_id}",
         routine=routine_id is not None,
+        follow_up=run.follow_up_id is not None,
         stopped_early=stopped_early,
     )
 
@@ -338,6 +344,8 @@ async def _words(
             title, said = f"{bot} couldn't finish", "See what happened and what you can do"
         case _ if thing.stopped_early:
             title, said = f"{bot} stopped early", "It reached its limit. Press Continue and it goes on"
+        case _ if thing.follow_up:
+            title, said = f"{bot} came back", "It looked into it again, as it said it would"
         case _:
             title, said = f"{bot} is done", "Your routine has finished" if thing.routine else "Your job has finished"
     return PushMessage(title=title, body=" · ".join([said, *where]), path=chat, tag=thing.tag)

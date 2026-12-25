@@ -128,6 +128,8 @@ export interface Bot {
   memoryEnabled: boolean;
   /** Another AI checks its work before the reply is saved (ADR 0041). Missing: on. */
   checksEnabled?: boolean;
+  /** At a limit with its plan unfinished it goes on by itself, a few times (ADR 0054). Missing: on. */
+  carriesOn?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
 }
@@ -238,6 +240,12 @@ export interface RoutineCreatedPart {
   name: string;
 }
 
+/** The bot set a follow-up here (ADR 0054). The card shows it as it is now, from `useFollowUp`. */
+export interface FollowUpPart {
+  type: "follow-up";
+  followUpId: ID;
+}
+
 /**
  * A file in a message: one a person attached (uploaded to Files first, then sent by id) or one a
  * bot shared. It lives in a bot's folder, or the shared one without `botId`. `useFileUrl` says where it opens.
@@ -308,6 +316,7 @@ export type MessagePart =
   | ToolCallPart
   | QuestionPart
   | RoutineCreatedPart
+  | FollowUpPart
   | FilePart
   | HandoffPart
   | SlashCommandPart
@@ -411,7 +420,7 @@ export interface ArgsSchema {
 }
 
 export interface ArgSchema {
-  type?: "string" | "number" | "integer" | "boolean";
+  type?: "string" | "number" | "integer" | "boolean" | "object" | "array";
   title?: string;
   description?: string;
   enum?: (string | number)[];
@@ -454,6 +463,8 @@ export interface Approval {
   tainted?: boolean;
   /** The exact action, as label/value rows. */
   preview: { label: string; value: string }[];
+  /** In its browser on a member's computer (ADR 0058): what the bot filled in that goes along with this step. */
+  filled?: { label: string; value: string }[];
   /** What the bot asked for, and the schema the Edit form is built from. */
   args?: Record<string, unknown>;
   argsSchema?: ArgsSchema | null;
@@ -529,7 +540,7 @@ export interface Promotion {
 export type PromotionAnswer = "yes" | "not-yet" | "never";
 
 /** Why a kind of action always asks: a fixed limit, or a person's "never". */
-export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "outside" | "not-earned" | "never";
+export type AlwaysAsks = "spend" | "destructive" | "credential" | "acts-for-you" | "websites" | "own-api" | "outside" | "not-earned" | "never";
 
 /** Where a bot stands with one kind of action: a tool on one account, or commands that start the same way. */
 export interface ActionKind {
@@ -537,6 +548,9 @@ export interface ActionKind {
   state: "by-itself" | "asks-again" | "on-its-way" | "always-asks";
   title: string;
   commandPrefix?: string;
+  /** Only that command, not all that start with it. */
+  exact?: boolean;
+  /** The account it goes through, or the computer it runs on. */
   accountLabel?: string;
   /** "by-itself": the approval rule (GLOSSARY.md) that lets it, since when, and who saved it. */
   since?: ISODate;
@@ -601,6 +615,10 @@ export interface AlwaysAllowOffer {
   commandPrefix?: string;
   /** In a run that read outside content, this tool counts as sending something out, so it asks anyway. */
   stillAsksWhenTainted: boolean;
+  /** That command to the letter, for one a local agent runs on your computer. */
+  exact?: boolean;
+  /** All but what can't be taken back, on this site ("shop.example.com") in the bot's browser on your computer. */
+  site?: string;
 }
 
 /** Approve and always allow: for a command tool, the words its commands start with. */
@@ -708,6 +726,8 @@ export interface McpServer {
   tools: McpTool[];
   /** Sent back with the review, so a change in between isn't approved unseen. */
   toolsHash: string;
+  /** An owner's or admin's word that the server opens no address outside its own app: looking things up there never asks. */
+  ownAppOnly: boolean;
   /** Changed, new or removed tools waiting for the review ("Tools changed"). */
   toolsChanged: number;
   lastCheckedAt: string | null;
@@ -729,6 +749,52 @@ export interface McpServerInput {
   signIn?: boolean;
   oauthClientId?: string;
   oauthClientSecret?: string;
+}
+
+/** How an app's key travels: a Bearer token, a header or a parameter with a name, or a user name and password. */
+export type OwnApiKeyKind = "none" | "bearer" | "header" | "query" | "basic";
+
+/** An app an owner or admin connected by the address of its API (ADR 0060). It is the plugin `pluginId`. Never carries its key. */
+export interface OwnApi {
+  id: ID;
+  pluginId: ID;
+  name: string;
+  /** Bots only reach addresses under this one. */
+  address: string;
+  /** What an admin wrote about it for the bots. */
+  about: string;
+  keyKind: OwnApiKeyKind;
+  /** The header's or the parameter's name; a user name is never shown again. */
+  keyName: string | null;
+  docsUrl: string | null;
+  /** A `description` bots look things up in, a `page` they read themselves, or none. */
+  docsKind: "none" | "description" | "page";
+  docsProblem: string | null;
+  /** How many things its description says it can do. */
+  operationCount: number;
+  operationsLeftOut: number;
+}
+
+export interface OwnApiList {
+  status: "loading" | "ready" | "error";
+  items: OwnApi[];
+}
+
+/** Connecting or changing one. `key` left out while changing: the saved one stays. */
+export interface OwnApiInput {
+  name: string;
+  address: string;
+  about: string;
+  keyKind: OwnApiKeyKind;
+  keyName?: string;
+  key?: string;
+  docsUrl?: string;
+}
+
+/** What it said when it was asked once, before saving. */
+export interface OwnApiTest {
+  outcome: "answered" | "key_refused" | "error" | "no_answer";
+  message: string;
 }
 
 export interface ServerConnectorList {
@@ -869,6 +935,30 @@ export interface Routine {
   disabledReason?: string;
   /** True when the API doesn't show you what it does (someone else's, and you're a member). */
   instructionsHidden?: boolean;
+}
+
+/** One time at which a bot comes back to a chat by itself (ADR 0054). The bot sets it; people see it and can cancel it. */
+export interface FollowUp {
+  id: ID;
+  botId: ID;
+  threadId: ID;
+  /** Whom it's for: only they may run it now. */
+  requesterId: ID;
+  /** "Check whether Sara replied" */
+  title: string;
+  /** What the bot will do then, in its own words. */
+  instructions: string;
+  dueAt: ISODate;
+  /** "missed": it couldn't start (`reason`), and nobody is coming back for it unless someone runs it. */
+  status: "waiting" | "came_back" | "cancelled" | "missed";
+  /** Why it was missed, or cancelled when nobody pressed Cancel. */
+  reason?: string;
+  /** When the bot stops coming back for this. */
+  until?: ISODate;
+  /** How often it checked and found nothing new, without a message. */
+  quietTimes: number;
+  cameBackAt?: ISODate;
+  createdAt: ISODate;
 }
 
 /** A model a bot can use, from a connected provider's live list. */
@@ -1509,6 +1599,8 @@ export interface LocalAgentsState {
   activeTurns: { id: ID; botName: string; agent: string; startedAt: ISODate }[];
   /** False: the operating system can't keep the link safe, so it lasts only until the app closes. */
   secureStorage: boolean;
+  /** Your bots used their own browser here, so it may keep sign-ins to forget (ADR 0058). */
+  browserKept: boolean;
 }
 
 /** Where the desktop app's own update is. `unsupported`: this copy can't update itself (a portable or dev build). */
@@ -1563,7 +1655,7 @@ export interface AwayAction extends Undoable {
 export interface AwayItem {
   id: ID;
   outcome: "done" | "answered" | "failed" | "skipped";
-  source: "you" | "routine" | "trigger" | "bot";
+  source: "you" | "routine" | "trigger" | "bot" | "follow-up";
   title: string;
   /** Missing once its bot was removed. */
   botId?: ID;

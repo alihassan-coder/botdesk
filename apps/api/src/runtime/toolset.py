@@ -22,7 +22,8 @@ A connection is usable when it is active and its owner fits the run:
 - org-owned: always.
 
 A bot works either in its browser or on its cloud computer (`Bot.computer`, ADR 0020 §2): a
-"cloud" bot isn't offered the Browser plugin, and only a "cloud" bot is offered the Computer one.
+"cloud" bot isn't offered the Browser plugin, and only a "cloud" bot is offered the Computer one. Where there's
+no browser at all (a server without its own, and no cloud browser chosen), nobody is offered the Browser one.
 
 The graph resolves the toolset again in every node that uses it, so a tool unbound mid-run is
 refused when the run resumes.
@@ -35,12 +36,16 @@ from dataclasses import dataclass, field, replace
 from botdesk_plugin_sdk import Auth, OAuth2Auth, PluginManifest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import Settings
 from src.models import Connection
+from src.plugins.browser import BROWSER_PLUGIN_ID
+from src.plugins.files import ON_A_COMPUTER
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.web import BRAVE_SEARCH, WEB_SEARCH
+from src.plugins.workshop import WORKSHOP_RUN, WORKSHOP_RUNS
 from src.runtime.approval_rules import RuleRow
-from src.services import approval_rule_service, binding_service, mcp_server_service
-from src.services.mcp_server_service import McpRuntime, is_mcp_plugin
+from src.services import approval_rule_service, binding_service, browser_service, code_work, org_plugins
+from src.services.mcp_server_service import McpRuntime
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,7 @@ class RunScope:
     thread_created_by: uuid.UUID | None
     thread_bot_id: uuid.UUID | None  # a DM's own bot
     computer: str = "browser"  # the bot's: browser | cloud (ADR 0020 §2)
+    on_a_computer: bool = False  # it works in a person's own AI tool, and may move files to and from there (ADR 0057)
 
 
 @dataclass(frozen=True)
@@ -162,7 +168,7 @@ def resolve(registry: ToolRegistry, bindings: Iterable[BindingRow], scope: RunSc
             if granted is not None and not granted.issuperset(spec.scopes):
                 continue
             tool = registry.get(f"{plugin.id}.{spec.name}")
-            if tool is not None:
+            if tool is not None and (scope.on_a_computer or tool.name not in ON_A_COMPUTER):
                 tools[tool.name] = tool
     return Toolset(_tools=tools, _registry=registry, connections=connections)
 
@@ -174,16 +180,24 @@ def _effective_scopes(auth: Auth | None, granted: Iterable[str]) -> frozenset[st
     return auth.effective_scopes(granted) if isinstance(auth, OAuth2Auth) else frozenset(granted)
 
 
-async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp: McpRuntime | None = None) -> Toolset:
+async def load(
+    db: AsyncSession,
+    registry: ToolRegistry,
+    run_id: uuid.UUID,
+    mcp: McpRuntime | None = None,
+    *,
+    settings: Settings | None = None,
+    on_a_computer: bool = False,
+) -> Toolset:
     """The run's toolset and its bot's approval rules, read from the database now (three queries;
-    a fourth when the bot has an MCP server bound, to add the organization's servers as plugins).
-    A run that's gone has none."""
+    two more when the bot has one of the organization's own plugins, to add those).
+    `settings` say whether this server runs browsers itself; without them it's taken to. A run that's gone has none."""
     rows = await binding_service.run_bindings(db, run_id)
     if rows is None:
         return Toolset(_registry=registry)
     run, thread, bindings, computer = rows
-    if any(is_mcp_plugin(binding.plugin_id) for binding, _ in bindings):
-        registry = await mcp_server_service.org_registry(db, registry, run.org_id, mcp)
+    if any(org_plugins.belongs_to_an_org(binding.plugin_id) for binding, _ in bindings):
+        registry = await org_plugins.org_registry(db, registry, run.org_id, mcp)
     scope = RunScope(
         bot_id=run.bot_id,
         requester_id=run.requester_id,
@@ -191,6 +205,7 @@ async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp:
         thread_created_by=thread.created_by,
         thread_bot_id=thread.bot_id,
         computer=computer,
+        on_a_computer=on_a_computer,
     )
     resolved = resolve(
         registry,
@@ -204,6 +219,12 @@ async def load(db: AsyncSession, registry: ToolRegistry, run_id: uuid.UUID, mcp:
         ),
         scope,
     )
+    offered = settings is not None and any(tool.plugin_id == BROWSER_PLUGIN_ID for tool in resolved.tools())
+    if settings is not None and offered and not await browser_service.is_there_one(db, run.org_id, settings):
+        resolved = resolved.without({BROWSER_PLUGIN_ID})
+    if settings is not None and resolved.get(WORKSHOP_RUN):
+        fits = await code_work.offered(db, run, settings)
+        resolved = resolved.only(lambda tool: tool.name not in WORKSHOP_RUNS or tool.name in fits)
     return replace(resolved, approval_rules=await approval_rule_service.for_bot(db, run.bot_id))
 
 

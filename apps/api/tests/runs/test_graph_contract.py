@@ -24,6 +24,7 @@ SHIPPED_NODES = frozenset(
         "wait_for_tasks",
         "find_tools",
         "read_skill",
+        "read_result",
         "update_plan",
         "run_reads",
         "desktop_turn",
@@ -32,6 +33,8 @@ SHIPPED_NODES = frozenset(
         "start_helpers",
         "helper",
         "helpers_done",
+        "end_quietly",
+        "next_round",
     }
 )
 

@@ -64,7 +64,7 @@ class BrowserTools:
             if not element.is_link:
                 raise NotDone(f"[{ref}] is a {element.kind}, not a link. Use browser.click for it.")
 
-        return (await self._local().act(_key(ctx), ref, link_only, "click")).result()
+        return (await self._local().act(_key(ctx), ref, link_only, "follow")).result()
 
     async def search(self, ctx: ToolContext, *, ref: int, text: str) -> ToolResult:
         def search_box_only(element: Element) -> None:

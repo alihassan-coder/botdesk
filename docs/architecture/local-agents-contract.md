@@ -150,7 +150,7 @@ Only the owner sees or changes their desktops. Anyone else's id answers `404`.
 
 **Bots.** `require_usable_model` accepts `desktop:<agent>/<model>` for a known agent id whatever the desktops say today. Someone may choose it before linking, and other members may have the tool. A `desktop:` `backupModelId` answers `422`.
 
-**Approvals.** `ApprovalOut` gains `desktop: {id, name, agent, agentName} | null` (set when `local_turn_id` is). Deciding one with `editedArgs` or `remember: true` answers `400` ("Questions from a local agent can only be approved or denied").
+**Approvals.** `ApprovalOut` gains `desktop: {id, name, agent, agentName} | null` (set when `local_turn_id` is). Deciding one with `editedArgs` answers `400`. `remember` saves a rule for that command on that computer, when `alwaysAllow` offers one ([ADR 0056](../adr/0056-always-allow-on-your-own-computer.md)).
 
 ## API for the desktop app (desktop token)
 
@@ -565,7 +565,7 @@ interface UpdateState {
 - **Chat:** while a run is `waiting_desktop`, show the turn's state next to the bot's working indicator:
   - queued: "Waiting for Ali's PC…"
   - working: "Working in Claude Code on Ali's PC · 1:12", plus the last status.
-- **Approvals:** for an approval with `desktop`, show "On Ali's PC · Claude Code" and hide Edit and "Always allow".
+- **Approvals:** for an approval with `desktop`, show "On Ali's PC · Claude Code" and hide Edit. "Always allow" shows when it's offered (ADR 0056), with nothing to change.
 
 *Built (2026-12-23, ADR 0052):* **Add a computer that's always on**, in both modes (`features/local-agents/always-on-card.tsx`). Opening it asks for a link code (`actions.newLinkCode`) and shows what's needed and one command (`lib/always-on.ts`). While it's open the page asks for the desktops every 2.5 seconds, until there's an always-on one that wasn't there before and has reported its tools. Such computers have an "Always on" badge, and say to run `botdesk status` when they're offline.
 

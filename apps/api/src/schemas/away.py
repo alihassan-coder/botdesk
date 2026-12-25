@@ -52,7 +52,7 @@ class AwayItem(ApiModel):
 
     id: uuid.UUID  # the run's, or a skipped routine slot's
     outcome: Literal["done", "answered", "failed", "skipped"]
-    source: Literal["you", "routine", "trigger", "bot"]
+    source: Literal["you", "routine", "follow-up", "trigger", "bot"]
     title: str
     bot_id: uuid.UUID | None
     helper_bot_ids: list[uuid.UUID] = Field(default_factory=list)  # teammates whose work is counted here

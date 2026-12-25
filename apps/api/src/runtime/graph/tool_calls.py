@@ -15,7 +15,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models import ToolExecution
+from src.models import Run, ToolExecution
+from src.plugins.follow_ups import SET_FOLLOW_UP
 from src.plugins.team import HANDOFF_TOOL, is_team_tool
 from src.plugins.web import WEB_HELPERS
 from src.runtime import loop_guard, tool_pipeline, toolset
@@ -227,6 +228,10 @@ async def execute_tool(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     update: RunState = {"call": {**call, "result": outcome.text, "failed": outcome.failed}}
     if outcome.tainted:
         update["tainted"] = True
+    if call["tool"] == SET_FOLLOW_UP and not outcome.failed:
+        async with deps.sessionmaker() as db:
+            run = await db.get(Run, deps.run_id)
+            update["quiet"] = run is not None and run.quiet  # nothing new: it ends here (`quiet_end`)
     return update
 
 

@@ -16,6 +16,7 @@ from langchain_core.messages import HumanMessage, message_to_dict
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
+from src.models import Run
 from src.models.desktop import OPEN_TURN_STATES, parse_local_agent_model
 from src.runtime.graph.context import _task_brief
 from src.runtime.graph.deps import RunDeps
@@ -66,6 +67,7 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         turn = found
     async with deps.sessionmaker() as db:
         result = await local_turn_service.result_of(db, deps.run_id)
+        run = await db.get(Run, deps.run_id)
     assert result is not None  # the turn has ended
     if result.state == "cancelled":
         raise RunStopped
@@ -89,6 +91,7 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "tainted": state.get("tainted", False) or result.tainted,
         "plan": result.plan,
         "waited": result.waited,
+        "quiet": run is not None and run.quiet,  # it came back and found nothing new (ADR 0054)
     }
 
 

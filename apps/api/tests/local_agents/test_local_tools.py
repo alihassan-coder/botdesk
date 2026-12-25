@@ -80,6 +80,7 @@ async def test_the_agent_is_offered_the_bots_tools_and_told_how_they_work(desk: 
     assert tools["demo__read_inbox"]["readOnly"] is True
     assert "files__read" in tools
     assert "update_plan" not in tools
+    assert tools["read_result"]["readOnly"] is True
     told = listed.json()["instructions"]
     assert "MCP server named botdesk" in told
     assert "<untrusted-content>" in told
@@ -95,7 +96,8 @@ async def test_a_bot_with_no_tools_gets_none_and_no_words_about_them(desk: Desk)
 
     listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
 
-    assert listed.json() == {"tools": [], "instructions": ""}
+    # `browser`: the app's own one (ADR 0058), which is no tool of BotDesk's.
+    assert listed.json() == {"tools": [], "instructions": "", "fileTools": None, "browser": True}
 
 
 async def test_browser_tools_are_left_out_when_the_worker_is_another_process(desk: Desk) -> None:
@@ -282,6 +284,26 @@ async def test_outside_text_taints_the_run_so_the_next_risky_call_asks(desk: Des
     assert (await desk.run(run_id)).tainted is True
     assert (after["status"], after["waitingFor"]) == ("pending", "approval")
     assert (await the_approval(desk))["tainted"] is True
+
+
+async def test_the_agent_looks_through_a_result_it_was_given_and_no_other_runs(desk: Desk) -> None:
+    _, turn, run_id = await working(desk)
+    await call(desk, turn, "demo__read_inbox")
+    (made,) = await calls(desk, run_id)
+
+    found = await call(desk, turn, "read_result", {"result": made.tool_call_id, "find": "a"}, call_id="c2")
+    nothing = await call(
+        desk, turn, "read_result", {"result": made.tool_call_id, "find": "zebra crossing"}, call_id="c3"
+    )
+    await desk.finish(turn, reply="Read it.")
+    _, later, _ = await working(desk, "And now?")
+    other_run = await call(desk, later, "read_result", {"result": made.tool_call_id})
+
+    assert found["isError"] is False
+    assert '<untrusted-content source="demo.read_inbox">' in found["text"]
+    assert nothing["text"].startswith('"zebra crossing" isn\'t in the result')
+    assert other_run["isError"] is True and "no such result in this task" in other_run["text"]
+    assert len(await calls(desk, run_id)) == 1  # reading on is no call of its own
 
 
 async def test_a_call_still_running_is_waited_for_then_nobody_knows(desk: Desk) -> None:

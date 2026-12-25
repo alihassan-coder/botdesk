@@ -1,4 +1,5 @@
-"""The text of a file a bot reads (`files.read`): text files as they are, PDFs through pypdf (BSD).
+"""The text of a file a bot reads (`files.read`): text files as they are, PDFs through pypdf (BSD), and Word,
+Excel and PowerPoint files through a reader of our own, bounded in the same way (`src/office/reading.py`).
 
 PDFs come from people and the web, and a tiny one can unpack to gigabytes or draw the same text thousands of
 times. So reading one is bounded: at most `MAX_PDF_PAGES` pages and `MAX_PDF_TEXT` characters, each page within
@@ -14,6 +15,9 @@ from dataclasses import dataclass
 
 from pypdf import PageObject, PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PyPdfError
+
+from src.office.reading import is_office, office_text
+from src.office.unpack import READ_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -49,20 +53,56 @@ def is_text(content_type: str) -> bool:
 
 
 def is_readable(content_type: str) -> bool:
-    """Whether `text_of` can give this file's words: text files and PDFs."""
-    return is_text(content_type) or content_type.split(";")[0] == PDF
+    """Whether `text_of` can give this file's words: text files, PDFs and Office files."""
+    return is_text(content_type) or content_type.split(";")[0] == PDF or is_office(content_type)
 
 
 async def text_of(data: bytes, content_type: str) -> DocumentText | None:
     """The file's text, or None when it isn't a kind BotDesk reads (images, video, archives)."""
     if is_text(content_type):
         return DocumentText(data.decode("utf-8", errors="replace"))
+    if is_office(content_type):
+        return await _office_text(data, content_type)
     if content_type.split(";")[0] != PDF:
         return None
     try:
         return await asyncio.wait_for(asyncio.to_thread(_pdf_text, data), PDF_SECONDS)
     except TimeoutError:
         return DocumentText("", note="This PDF took too long to read. Ask a person to share its text another way.")
+
+
+async def _office_text(data: bytes, content_type: str) -> DocumentText:
+    try:
+        found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
+    except TimeoutError:  # its reader looks at the clock itself, so only a server that's overloaded gets here
+        return DocumentText("", note="This file took too long to read. Try again later.")
+    return DocumentText(found.text, note=" ".join(found.notes) or None)
+
+
+def opens_here(content_type: str) -> bool:
+    """Whether BotDesk can look inside such a file, to say that it opens."""
+    return content_type == PDF or is_office(content_type)
+
+
+async def contents_of(data: bytes, content_type: str) -> str | None:
+    """What an Office file or a PDF holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made.
+    None: it doesn't open."""
+    try:
+        if content_type == PDF:
+            pages = await asyncio.wait_for(asyncio.to_thread(_pages_of, data), READ_SECONDS + 5)
+            return f"{pages} page{'s' if pages != 1 else ''}" if pages else None
+        found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
+        return found.contents if found.holds else None
+    except Exception as error:  # a broken file breaks its reader in ways no list has, or keeps it busy
+        logger.info("A file of type %s doesn't open: %s", content_type, type(error).__name__)
+        return None
+
+
+def _pages_of(data: bytes) -> int:
+    try:
+        return len(PdfReader(io.BytesIO(data)).pages)
+    except (PyPdfError, ValueError, KeyError, RecursionError):
+        return 0
 
 
 def _pdf_text(data: bytes) -> DocumentText:
@@ -125,6 +165,7 @@ def _read_pages(data: bytes) -> DocumentText:
                 too_big += 1
                 continue
             if words:
+                words = words.replace("\x7f", "•")  # how a PDF in one of the standard fonts may write it
                 parts.append(f"--- Page {number} ---\n{words}")
                 size += len(words)
     except (PyPdfError, ValueError, KeyError, TypeError, RecursionError) as error:

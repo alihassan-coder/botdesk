@@ -206,14 +206,23 @@ class Browsers:
         self, key: BotKey, ref: int, check: Callable[[Element], None], action: str, value: str = ""
     ) -> PageView:
         """Find element `ref`, let `check` refuse it (raising `NotDone`), then click it, fill it
-        with `value` (press Enter after when `action` is "submit"), or pick the option `value`."""
+        with `value` (press Enter after when `action` is "submit"), or pick the option `value`.
+        "follow" opens a link's address and never clicks it: a page can make a click on a link do anything."""
 
         async def do(session: _Session) -> PageView:
             page = _page(session)
             raw = await page.evaluate(INSPECT_JS, ref)
             if raw is None:
                 raise BrowserUnavailable(GONE.format(ref=ref), retry=Retry.other_arguments("ref"))
-            check(Element.from_js(raw))
+            element = Element.from_js(raw)
+            check(element)
+            if action == "follow":
+                if why_not := await session.guard.why_not(element.href):
+                    raise BrowserUnavailable(why_not)
+                with contextlib.suppress(PlaywrightTimeout):
+                    await page.goto(element.href, wait_until="domcontentloaded", timeout=NAVIGATION_MS)
+                await _settle(session)
+                return await _view(_page(session))
             target = page.locator(f'[data-botdesk-ref="{ref}"]').first
             if action == "click":
                 await target.click(timeout=ACTION_MS)
@@ -583,6 +592,8 @@ def _explain(error: PlaywrightError) -> str:
         return PRIVATE
     if "ERR_NAME_NOT_RESOLVED" in message:
         return "That website couldn't be found. Check the address."
+    if "Download is starting" in message:
+        return "That link is a file. Save it with browser.download."
     return f"The browser couldn't do that: {message}"
 
 

@@ -1,11 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { BotToolAnswer, BotToolCall, BotTools, DetectedAgent, LocalTurn, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "../../src/local-agents/types";
+import type { BotFileTools, BotTool, BotToolAnswer, BotToolCall, DetectedAgent, LocalTurn, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish } from "../../src/local-agents/types";
 
 export const TOKEN = "bdd_" + "f".repeat(43);
 
 /** An answer as the server sends it: `park` only when it asks for that. */
-type Answer<T> = T extends { park: boolean } ? Omit<T, "park"> & { park?: boolean } : T;
+type Answer<T> = T extends { park: boolean } ? Omit<T, "park" | "mayLeaveSite"> & { park?: boolean; mayLeaveSite?: boolean } : T;
 
 /**
  * The desktop routes of the BotDesk API, in memory: queue turns, then see what the app reported,
@@ -29,7 +29,13 @@ export class FakeDesktopServer {
   /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
   permission: (ask: PermissionAsk, call: number) => Answer<PermissionAnswer> | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
   /** The bot's tools for every turn; null is a server from before them (404). */
-  tools: BotTools | null = null;
+  tools: { tools: BotTool[]; instructions: string; fileTools?: BotFileTools | null; browser?: boolean } | null = null;
+  /** The files computers sent, as they came. */
+  readonly sentFiles: { callId: string; path: string; data: Buffer }[] = [];
+  /** Answers a file a computer sent. */
+  sendFile: (path: string, times: number) => Answer<BotToolAnswer> | { status: number; detail: string } = (path) => ({ status: "done", text: `${path} is in the chat.`, isError: false });
+  /** The files computers can get, by path. */
+  readonly files = new Map<string, Buffer>();
   /** Answers each ask about a tool call (or fails it with a status); `times` counts the asks with the same callId. */
   toolCall: (call: BotToolCall, times: number, turnId: string) => Answer<BotToolAnswer> | { status: number; detail: string } = () => ({ status: "done", text: "Done.", isError: false });
   readonly toolCalls = new Map<string, { call: BotToolCall; wait: number }[]>();
@@ -109,6 +115,16 @@ export class FakeDesktopServer {
     }
     if (this.signInPage) return void response.writeHead(401, { "content-type": "text/html" }).end("<h1>Sign in to go on</h1>");
     if (this.unauthorized || request.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { detail: "This desktop isn't linked." });
+    const sending = path.match(/^\/desktop\/turns\/([^/]+)\/files$/);
+    if (sending && request.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const [callId, name] = [url.searchParams.get("callId") ?? "", url.searchParams.get("path") ?? ""];
+      this.sentFiles.push({ callId, path: name, data: Buffer.concat(chunks) });
+      const answer = this.sendFile(name, this.sentFiles.length);
+      if ("detail" in answer) return json(answer.status, { detail: answer.detail });
+      return json(200, answer);
+    }
     const body = await readJson(request);
     this.bodies.push(JSON.stringify(body));
     const wait = Number(url.searchParams.get("wait") ?? "0");
@@ -163,6 +179,11 @@ export class FakeDesktopServer {
       const [, turnId, callId] = withdrawCall;
       this.withdrawnCalls.set(turnId, [...(this.withdrawnCalls.get(turnId) ?? []), decodeURIComponent(callId)]);
       return json(204);
+    }
+    if (/^\/desktop\/turns\/[^/]+\/files\/fetch$/.test(path) && request.method === "POST") {
+      const file = this.files.get((body as { path: string }).path);
+      if (!file) return json(200, { status: "done", text: "There's no file called that in your folder.", isError: true });
+      return void response.writeHead(200, { "content-type": "application/octet-stream" }).end(file);
     }
     const tools = path.match(/^\/desktop\/turns\/([^/]+)\/(tools|tool-calls)$/);
     if (tools && this.tools) {

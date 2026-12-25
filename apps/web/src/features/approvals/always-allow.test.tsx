@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { actions, getStoreSnapshot } from "@/data/store";
 import { renderUI } from "@/test/render";
@@ -71,6 +71,62 @@ describe("Always allow on an approval card", () => {
     expect(sentDecision()).toEqual({ decision: "approve", remember: {} });
   });
 
+  const onAlisPc = {
+    tool: "local.claude-code.Bash", riskClass: "destructive", summary: "npm test src/cart.test.ts", args: { command: "npm test src/cart.test.ts" },
+    desktop: { id: "d1", name: "Ali's PC", agent: "claude-code", agentName: "Claude Code" },
+  };
+
+  it("on your own computer, a project's script is allowed there on any files, and can't be widened", async () => {
+    const { user } = await showCard({ ...onAlisPc, alwaysAllow: { commandPrefix: "npm test", stillAsksWhenTainted: true, exact: false } });
+    api.routes[DECIDE] = { status: 200, body: approval({ status: "approved", decidedBy: { id: "u1", name: "Zara" } }) };
+
+    await user.click(screen.getByRole("checkbox", { name: "Always allow Scout to run npm test on Ali's PC" }));
+    expect(screen.getByText(/On any files of the project.*Still asks once Scout has read outside content in that run \(an email, a web page\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(sentDecision()).toEqual({ decision: "approve", remember: { commandPrefix: "npm test" } });
+  });
+
+  it("on your own computer, any other command is allowed word for word, and a refusal is said next to it", async () => {
+    const { user } = await showCard({ ...onAlisPc, args: { command: "pytest -q" }, alwaysAllow: { commandPrefix: "pytest -q", stillAsksWhenTainted: true, exact: true } });
+    api.routes[DECIDE] = { status: 400, body: { detail: "This can't be always allowed on your computer. Approve each one." } };
+
+    await user.click(screen.getByRole("checkbox", { name: "Always allow Scout to run exactly this command on Ali's PC" }));
+    expect(screen.getByText(/Word for word the same/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(await screen.findByText(/This can't be always allowed on your computer/)).toBeInTheDocument();
+  });
+
+  it("in a bot's browser on your computer, the site is allowed, and it says what still asks", async () => {
+    const { user } = await showCard({
+      ...onAlisPc, tool: "local.claude-code.browser.use", riskClass: "write-external", title: "Click the \"Next\" button", summary: "On shop.example.com",
+      args: { site: "shop.example.com" }, alwaysAllow: { commandPrefix: null, stillAsksWhenTainted: false, exact: false, site: "shop.example.com" },
+    });
+    api.routes[DECIDE] = { status: 200, body: approval({ status: "approved", decidedBy: { id: "u1", name: "Zara" } }) };
+
+    await user.click(screen.getByRole("checkbox", { name: "Always allow Scout to use shop.example.com on Ali's PC" }));
+    expect(screen.getByText(/Scout still asks before it pays, orders, sends, posts or deletes\.$/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve and always allow" }));
+
+    expect(sentDecision()).toEqual({ decision: "approve", remember: {} });
+  });
+
+  it("a final step in its browser shows all that was filled in, whole, and can't be always allowed", async () => {
+    const message = `Dear Omar,\n\n${"We can't take the order. ".repeat(80)}\nAli`;
+    await showCard({
+      ...onAlisPc, tool: "local.claude-code.browser.final", title: "Click the \"Send\" button", summary: "On mail.example.com", args: { site: "mail.example.com" },
+      preview: [{ label: "Address", value: "https://mail.example.com/new" }], alwaysAllow: null,
+      filled: [{ label: "To", value: "omar@example.com" }, { label: "Message", value: message }, { label: "Message", value: "A second one with the same name" }],
+    });
+
+    const filled = screen.getByRole("group", { name: "What Scout filled in" });
+    expect(within(filled).getAllByRole("term").map((term) => term.textContent)).toEqual(["To", "Message", "Message"]);
+    expect(within(filled).getAllByRole("definition").map((value) => value.textContent)).toEqual(["omar@example.com", message, "A second one with the same name"]);
+    expect(screen.queryByRole("checkbox", { name: /Always allow/ })).not.toBeInTheDocument();
+  });
+
   it("isn't offered when no rule may cover the action", async () => {
     await showCard({ args: { command: "npm test && rm -rf ~" }, alwaysAllow: null });
     expect(screen.queryByRole("checkbox", { name: /Always allow/ })).not.toBeInTheDocument();
@@ -94,9 +150,10 @@ describe("Always allow on an approval card", () => {
 });
 
 describe("an approval from a tool on a member's computer (ADR 0033)", () => {
-  it("says which computer and tool asks, and offers only Approve or Deny: no Edit, no Always allow", async () => {
+  it("says which computer and tool asks, and offers only Approve or Deny when no rule may cover it: never Edit", async () => {
     await showCard({
       tool: "local.bash", title: "Run a command", desktop: { id: "d1", name: "Ali's PC", agent: "claude-code", agentName: "Claude Code" },
+      alwaysAllow: null,
     });
     expect(screen.getByText("On Ali's PC · Claude Code")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();

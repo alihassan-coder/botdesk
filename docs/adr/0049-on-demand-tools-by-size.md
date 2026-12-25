@@ -8,7 +8,7 @@ A bot got its tools on demand from 41 tools on. The number says little: 12 tools
 
 ## Decision
 
-1. **Tools come on demand when there are more than 40, or when the apps' tools take more than a tenth of what the bot's model reads at once, and never more than 20,000 tokens.** The core plugins' tools don't count for the size: they always come. A bot with only those has nothing to look up.
+1. **Tools come on demand when there are more than 40 (50 since [ADR 0059](0059-fifty-tools-before-they-come-on-demand.md)), or when the apps' tools take more than a tenth of what the bot's model reads at once, and never more than 20,000 tokens.** The core plugins' tools don't count for the size: they always come. A bot with only those has nothing to look up.
 2. **The same limit holds for what goes along on demand:** at most half of it for the tools the bot used most, and a search adds as many of its best matches as fit in the other half, always at least one. When found tools don't all fit, the oldest make room, as before.
 3. **A tool's size** is its definition's JSON at 4 characters a token, the figure the Tools tab already shows.
 4. **What a model reads** comes from its provider's model list. For OpenRouter and custom servers a run fetches that list when nobody has since the server started; for the others it uses the list if it's there. Nobody says (OpenAI never does): 128,000.

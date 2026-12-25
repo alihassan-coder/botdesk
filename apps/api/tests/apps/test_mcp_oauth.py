@@ -702,7 +702,8 @@ def _sent(body: bytes, encoding: str) -> Any:
         if "oauth-protected-resource" in request.url.path:
             headers = [(b"content-encoding", encoding.encode()), (b"x-made-by", "José".encode())]
             return httpx.Response(200, headers=headers, stream=httpx.ByteStream(body))
-        return _serving(PRM, _metadata())(request)
+        answer: httpx.Response = _serving(PRM, _metadata())(request)
+        return answer
 
     return handle
 
@@ -722,7 +723,12 @@ async def test_a_tiny_metadata_answer_that_unpacks_to_a_huge_one_is_cut_off() ->
 
 async def test_packed_and_mislabelled_metadata_is_read() -> None:
     plain = json.dumps(PRM).encode()
-    for body, encoding in ((gzip.compress(plain), "gzip"), (gzip.compress(plain), "x-gzip"), (plain, "utf-8")):
+    for body, encoding in (
+        (gzip.compress(plain), "gzip"),
+        (gzip.compress(plain), "x-gzip"),
+        (plain, "utf-8"),
+        (plain, "gzip"),
+    ):
         assert (await _discover(_sent(body, encoding)))["tokenEndpoint"] == f"{ISSUER}/token"
 
 
@@ -730,7 +736,7 @@ async def test_metadata_that_cant_be_opened_is_said_so() -> None:
     with pytest.raises(McpSignInError, match="packed in a way"):
         await _discover(_sent(b"\x28\xb5", "br"))
     with pytest.raises(McpSignInError, match="damaged"):
-        await _discover(_sent(b"{}", "gzip"))
+        await _discover(_sent(b"\x1f\x8b broken", "gzip"))
 
 
 async def test_a_server_that_drips_its_answer_is_cut_off_in_time(monkeypatch: pytest.MonkeyPatch) -> None:

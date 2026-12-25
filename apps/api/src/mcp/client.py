@@ -262,11 +262,18 @@ async def _with_client[T](
 ) -> T:
     url = _checked_url(server.url, network)
     call_timeout = _call_timeout(server)
-    # A 401's or 403's WWW-Authenticate: the SDK only reports "an error response".
+    # A 401's or 403's WWW-Authenticate: the SDK only reports "an error response". Once a tool is called,
+    # only that request's own answer counts: a refused event stream beside it doesn't mean that nothing ran.
     refused: list[tuple[int, str]] = []
+    calls: list[httpx2.Request] = []
+
+    async def on_request(request: httpx2.Request) -> None:
+        if await _calls_a_tool(request):
+            calls.append(request)
+            refused.clear()
 
     async def on_response(response: httpx2.Response) -> None:
-        if response.status_code in (401, 403) and not refused:
+        if response.status_code in (401, 403) and not refused and (not calls or response.request in calls):
             refused.append((response.status_code, response.headers.get("www-authenticate", "")[:2000]))
 
     transport = GuardedTransport(
@@ -283,7 +290,7 @@ async def _with_client[T](
         timeout=httpx2.Timeout(call_timeout, connect=server.connect_timeout),
         follow_redirects=False,
         trust_env=False,
-        event_hooks={"response": [on_response]},
+        event_hooks={"request": [on_request], "response": [on_response]},
     )
     try:
         # One deadline for the whole operation (connect, handshake, all pages / the call).
@@ -306,6 +313,13 @@ async def _with_client[T](
         if status == 403 and "insufficient_scope" in challenge.lower():
             raise McpInsufficientScope(f"{url.host} needs more access.", challenge) from error
         raise _translate(error, url.host) from error
+
+
+async def _calls_a_tool(request: httpx2.Request) -> bool:
+    if request.method != "POST":
+        return False
+    message = json.loads(await request.aread())
+    return isinstance(message, dict) and message.get("method") == "tools/call"
 
 
 def _checked_url(raw: str, network: McpNetwork) -> httpx2.URL:

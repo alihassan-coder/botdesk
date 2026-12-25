@@ -86,9 +86,7 @@ async def test_words_from_outside_stay_words_from_outside(world: World) -> None:
     await world.later(days=3)
     run = await world.newest_run()
     assert run.tainted
-    assert (
-        run.status == "waiting_approval"
-    )  # an autonomous bot asks once it has read outside text, three days later too
+    assert run.status == "waiting_approval"  # it asks after reading outside text, days later too
 
 
 async def test_a_clean_one_stays_clean(world: World) -> None:

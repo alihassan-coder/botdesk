@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.errors import Conflict, Forbidden, NotFound
 from src.core.time_zones import time_zone
-from src.models import Bot, BotTool, Membership, Message, Run, Thread, ThreadParticipant
+from src.models import BotTool, Membership, Message, Run, Thread, ThreadParticipant
 from src.models.follow_up import FollowUp
 from src.plugins.follow_ups import FOLLOW_UPS_PLUGIN_ID
 from src.schemas.follow_up import FollowUpOut

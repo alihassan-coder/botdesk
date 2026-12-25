@@ -68,6 +68,7 @@ def server_out(server: McpServer, sign_in: SignIn | None = None) -> McpServerOut
         status_reason=sign_in.reason if status == "needs_reconnect" and sign_in else server.status_reason,
         tools=tools,
         tools_hash=server.tools_hash,
+        own_app_only=server.own_app_only,
         tools_changed=sum(1 for tool in tools if tool.state != "approved"),
         last_checked_at=server.last_checked_at,
         created_at=server.created_at,

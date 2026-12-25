@@ -6,7 +6,9 @@ import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { actions, useAuthStatus, useCurrentUser, useMcpServers, useOrg } from "@/data/store";
 import type { McpServer, McpToolChoice } from "@/data/types";
 import { PageHeader } from "@/features/shell/page-header";
@@ -52,6 +54,7 @@ export function McpToolReviewScreen({ serverId }: { serverId: string }) {
 function ReviewForm({ server }: { server: McpServer }) {
   const canEdit = useCurrentUser().role !== "member";
   const [choices, setChoices] = useState(() => initialChoices(server.tools));
+  const [ownAppOnly, setOwnAppOnly] = useState(server.ownAppOnly);
   const [saving, setSaving] = useState(false);
   const tools = reviewOrder(server.tools);
   const offered = Object.values(choices).filter((c) => c.enabled).length;
@@ -61,7 +64,7 @@ function ReviewForm({ server }: { server: McpServer }) {
 
   async function save() {
     setSaving(true);
-    const result = await actions.reviewMcpTools(server.id, server.toolsHash, Object.values(choices));
+    const result = await actions.reviewMcpTools(server.id, server.toolsHash, Object.values(choices), ownAppOnly);
     setSaving(false);
     if (!result.ok) {
       toast.error(result.error);
@@ -88,10 +91,19 @@ function ReviewForm({ server }: { server: McpServer }) {
       <p className="text-sm text-muted-foreground">
         Every tool starts as &ldquo;sends outside your org&rdquo;, so bots ask before using it. What a tool returns is outside text: after it, risky actions always wait for approval.
       </p>
+      <Field orientation="horizontal" className="rounded-lg border p-3">
+        <FieldContent>
+          <FieldLabel htmlFor="own-app-only">Only works in its own app</FieldLabel>
+          <FieldDescription>
+            Turn this on if {server.name} can&apos;t open other websites. Bots then use its &ldquo;Reads your data&rdquo; tools without asking each time. Everything that sends, changes or deletes keeps its rules.
+          </FieldDescription>
+        </FieldContent>
+        <Switch id="own-app-only" checked={ownAppOnly} onCheckedChange={setOwnAppOnly} disabled={!canEdit} />
+      </Field>
       {canEdit && hinted > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/40 p-3">
           <p className="min-w-0 flex-1 text-sm">
-            The server says {hinted === 1 ? "1 tool only reads" : `${hinted} tools only read`}. Marked as read, they run without asking. Do this only for a server you trust: the claim is the server&apos;s own.
+            The server says {hinted === 1 ? "1 tool only reads" : `${hinted} tools only read`}. Marked as read, {ownAppOnly ? "they run without asking" : "only a bot's first look runs without asking, unless you turn on the switch above"}. Do this only for a server you trust: the claim is the server&apos;s own.
           </p>
           <Button
             variant="outline"

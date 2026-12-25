@@ -689,6 +689,8 @@ export interface ApiMcpServer {
     previous: { title: string | null; description: string | null; inputSchema: Record<string, unknown> | null; outputSchema?: Record<string, unknown> | null } | null;
   }[];
   toolsHash: string;
+  /** Older APIs don't send it. */
+  ownAppOnly?: boolean;
   toolsChanged: number;
   lastCheckedAt: string | null;
   createdAt: string;

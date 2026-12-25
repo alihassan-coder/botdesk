@@ -708,6 +708,8 @@ export interface McpServer {
   tools: McpTool[];
   /** Sent back with the review, so a change in between isn't approved unseen. */
   toolsHash: string;
+  /** An owner's or admin's word that the server opens no address outside its own app: looking things up there never asks. */
+  ownAppOnly: boolean;
   /** Changed, new or removed tools waiting for the review ("Tools changed"). */
   toolsChanged: number;
   lastCheckedAt: string | null;

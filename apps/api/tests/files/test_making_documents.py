@@ -85,7 +85,8 @@ def test_a_picture_goes_in_with_its_words() -> None:
     assert (ready.width, ready.height) == (2_000, 1_000)
     doc = _make("Look:\n\n![Sales by month](chart.png)", **{"chart.png": ready})
     (shape,) = doc.inline_shapes
-    assert shape.width <= doc.sections[0].page_width - 2 * doc.sections[0].left_margin
+    page = doc.sections[0]
+    assert page.page_width and page.left_margin and shape.width <= page.page_width - 2 * page.left_margin
     assert shape._inline.docPr.get("descr") == "Sales by month" and doc.paragraphs[-1].text == "Sales by month"
 
 

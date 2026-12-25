@@ -1,8 +1,8 @@
 """The "Make files" plugin (ADR 0053): a bot makes real files, with no setup of its own.
 
-`workshop.write` turns what the bot wrote into a Word document or an Excel workbook on BotDesk's own server: no
-code, no other company, the same on every model. The file goes into the bot's folder as `files.save` would put it
-there: versions kept, read back, with Undo; and it's shown in the chat with the bot's reply.
+`workshop.write` turns what the bot wrote into a Word document, a PDF, an Excel workbook or PowerPoint slides on
+BotDesk's own server: no code, no other company, the same on every model. The file goes into the bot's folder as
+`files.save` would put it there: versions kept, read back, with Undo; and it's shown in the chat with the bot's reply.
 
 What it takes is forgiving on purpose (rows as CSV, as objects or as JSON text; a table in `text`): a small model
 gets one of those wrong often, and what it meant is clear. What isn't clear is refused with how to put it right.
@@ -117,6 +117,65 @@ class SheetArgs(BaseModel):
         return {**value, "rows": rows, "chart": value.get("chart") or "none"}
 
 
+def _points(value: Any) -> Any:
+    """Points as lines of text, a step in with two spaces, from lists in lists or one text."""
+    value = _from_text(value)
+    if isinstance(value, str):
+        return [line for line in value.split("\n") if line.strip()]
+    if not isinstance(value, list):
+        return [] if value is None else value
+    found: list[str] = []
+    for each in value:
+        if isinstance(each, list):
+            found += [f"  {line}" for line in _points(each)]
+        elif isinstance(each, dict):  # {"text": …, "bullets": […]}
+            texts = [text for text in each.values() if isinstance(text, str)]
+            found += texts[:1]
+            found += [f"  {line}" for more in each.values() if isinstance(more, list) for line in _points(more)]
+        else:
+            found.append(str(each))
+    return found
+
+
+class SlideArgs(BaseModel):
+    title: str = Field(default="", max_length=300, description="What the slide says, in one line.")
+    bullets: Annotated[list[str], BeforeValidator(_points)] = Field(
+        default_factory=list,
+        max_length=60,
+        description='A few short points: ["Sales grew **12%**", "  most of it online"]. Two spaces first: a step in.',
+    )
+    rows: Rows = Field(
+        default_factory=list, description="A table, or the numbers for a chart: rows as in `sheets`, headings first."
+    )
+    chart: ChartKind = Field(
+        default="none", description="Draw the rows as a chart instead of a table: column, bar, line or pie."
+    )
+    chart_columns: Annotated[list[str], BeforeValidator(_list)] = Field(
+        default_factory=list, max_length=6, description="Headings of the columns to draw. Empty: BotDesk chooses."
+    )
+    picture: str = Field(default="", max_length=300, description="A picture from your Files to show: chart.png.")
+    notes: str = Field(default="", max_length=8_000, description="What to say with it: only the speaker sees this.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _as_meant(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            title, _, points = value.partition("\n")
+            return {"title": title, "bullets": points}
+        if not isinstance(value, dict):
+            return value
+        points = next((value[name] for name in ("bullets", "points", "content", "text", "body") if value.get(name)), [])
+        table = value.get("rows") or value.get("table") or []
+        if isinstance(table, dict):
+            table = [table.get("headers") or table.get("headings") or [], *(table.get("rows") or [])]
+        return {
+            **{name: each for name, each in value.items() if each is not None},
+            "bullets": points,
+            "rows": table,
+            "chart": value.get("chart") or "none",
+        }
+
+
 def _sheets(value: Any) -> Any:
     """One sheet instead of a list, or just its rows."""
     value = _list(value)
@@ -130,19 +189,28 @@ class WriteArgs(BaseModel):
         max_length=300,
         description=(
             "The file's name in your folder, with folders if you like. Its ending decides what's made: "
-            "reports/march.docx or budget.xlsx."
+            "reports/march.docx, invoice.pdf, budget.xlsx or pitch.pptx."
         ),
     )
     text: str = Field(
         default="",
         max_length=MAX_SAVE_CHARS,
         description=(
-            "For a document: all of it in Markdown, starting with a # title. Headings, lists, tables, **bold**, "
-            "*italic*, links, quotes; a picture from your Files on a line of its own: ![What it shows](chart.png)."
+            "For a document or a PDF: all of it in Markdown, starting with a # title. Headings, lists, tables, "
+            "**bold**, *italic*, links, quotes; a picture from your Files on a line of its own: "
+            "![What it shows](chart.png)."
         ),
     )
     sheets: Annotated[list[SheetArgs], BeforeValidator(_sheets)] = Field(
         default_factory=list, max_length=20, description="For a workbook (.xlsx): its sheets, in order."
+    )
+    slides: Annotated[list[SlideArgs], BeforeValidator(_list)] = Field(
+        default_factory=list,
+        max_length=60,
+        description=(
+            "For slides (.pptx), in order. The first is the cover: a title and one line under it. After that one "
+            "message a slide: the title says it, a few points or a chart show it."
+        ),
     )
     shared: bool = Field(
         default=False,
@@ -173,15 +241,16 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
         id=WORKSHOP_PLUGIN_ID,
         name="Make files",
         version="1.0.0",
-        description="Make Word documents and Excel workbooks, ready to open and send on.",
+        description="Make Word documents, PDFs, Excel workbooks and PowerPoint slides, ready to open and send on.",
         tools=(
             ToolSpec(
                 name="write",
                 title="Make a file",
                 description=(
-                    "Make a real file people can open, change and send on: a Word document (.docx) from Markdown, or "
-                    "an Excel workbook (.xlsx) from rows, with formulas and charts. When someone asks for a document, "
-                    "a report, a letter, a table or a spreadsheet, deliver this file, not text for them to copy. It "
+                    "Make a real file people can open, change and send on: a Word document (.docx) or a PDF (.pdf) "
+                    "from Markdown, an Excel workbook (.xlsx) from rows, with formulas and charts, or PowerPoint "
+                    "slides (.pptx). When someone asks for a document, a report, a letter, an invoice, a "
+                    "spreadsheet or a presentation, deliver this file, not text for them to copy. It "
                     "comes out neatly laid out, is kept in your folder and stands with your reply in the chat, so "
                     "don't repeat what's in it: say what it is and what matters in it. Making the same path again "
                     "replaces the file."

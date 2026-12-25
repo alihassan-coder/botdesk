@@ -80,10 +80,20 @@ async def _office_text(data: bytes, content_type: str) -> DocumentText:
 
 
 async def contents_of(data: bytes, content_type: str) -> str | None:
-    """What an Office file holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made. None:
-    it doesn't open."""
+    """What an Office file or a PDF holds, in a few words ("2 sheets, 14 rows"): BotDesk's own look at one it made.
+    None: it doesn't open."""
+    if content_type == "application/pdf":
+        pages = await asyncio.wait_for(asyncio.to_thread(_pages_of, data), READ_SECONDS + 5)
+        return f"{pages} page{'s' if pages != 1 else ''}" if pages else None
     found = await asyncio.wait_for(asyncio.to_thread(office_text, data, content_type), READ_SECONDS + 5)
     return found.contents if found.holds else None
+
+
+def _pages_of(data: bytes) -> int:
+    try:
+        return len(PdfReader(io.BytesIO(data)).pages)
+    except (PyPdfError, ValueError, KeyError, RecursionError):
+        return 0
 
 
 def _pdf_text(data: bytes) -> DocumentText:

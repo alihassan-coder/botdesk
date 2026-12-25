@@ -12,7 +12,7 @@ from openpyxl.workbook import Workbook
 from src.office import CantMake
 from src.office.xlsx import MAX_ROWS, Made, Sheet, make
 
-SALES = [
+SALES: list[list[Any]] = [
     ["Month", "Units", "Revenue", "Cost", "Profit", "Margin"],
     ["Jan", 120, "$4,000.00", "$2,500.00", "=C2-D2", "=E2/C2"],
     ["Feb", 127, "$4,310.50", "$2,620.00", "=C3-D3", "=E3/C3"],
@@ -25,7 +25,7 @@ def _open(made: Made, *, results: bool = False) -> Workbook:
     return load_workbook(io.BytesIO(made.data), data_only=results)
 
 
-def _one(rows: list[list[Any]], name: str = "Sales", **more: Any) -> Made:
+def _one(rows: Any, name: str = "Sales", **more: Any) -> Made:
     return make([Sheet(name, rows, **more)])
 
 

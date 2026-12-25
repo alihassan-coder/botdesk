@@ -11,6 +11,7 @@ from botdesk_plugin_sdk import NotDone
 from docx import Document
 from openpyxl import load_workbook
 from PIL import Image
+from pptx import Presentation
 
 from src.office import DOCX, XLSX
 from src.plugins.workshop import WriteArgs
@@ -20,7 +21,7 @@ from tests.support.bot_at_work import BotAtWork, a_bot_at_work
 
 __all__ = ["office"]
 
-ROWS = [["Month", "Sales"], ["Jan", 1200], ["Feb", 1350], ["Total", "=SUM(B2:B3)"]]
+ROWS: list[list[Any]] = [["Month", "Sales"], ["Jan", 1200], ["Feb", 1350], ["Total", "=SUM(B2:B3)"]]
 
 
 @pytest.fixture
@@ -184,3 +185,26 @@ async def test_switched_off_it_isnt_offered(office: Office) -> None:
     assert (await office.client.put(f"{office.org}/bots/{office.bot_id}/tools", json=off)).status_code == 200
     await office.run("Hi again")
     assert "workshop__write" not in office.worker.offered[-1] and uuid.UUID(office.bot_id)
+
+
+async def test_slides_and_a_pdf_are_made_the_same_way(writer: BotAtWork) -> None:
+    await writer.call("workshop.write", path="costs.xlsx", sheets=[{"name": "Costs", "rows": ROWS}])
+    deck = await writer.call(
+        "workshop.write",
+        path="pitch.ppt",
+        slides=[
+            {"title": "The pitch", "bullets": ["For the board"]},
+            {"title": "Sales", "points": [{"text": "Up", "bullets": ["in January"]}], "table": ROWS, "chart": "column"},
+            "Next\n- Hire two people",
+        ],
+    )
+    assert deck["path"] == "pitch.pptx" and not deck.get("note")
+    first, second, third = Presentation(io.BytesIO(await _file(writer, "pitch.pptx"))).slides
+    assert first.shapes.title.text == "The pitch" and third.placeholders[1].text == "Hire two people"
+    assert [para.level for para in second.placeholders[1].text_frame.paragraphs] == [0, 1]
+    assert any(shape.has_chart for shape in second.shapes)
+
+    paper = await writer.call("workshop.write", path="offer.pdf", text="# Offer\n\n**$1,200** for the year.")
+    assert paper["type"] == "application/pdf" and (await writer.call("files.read", path="offer.pdf"))["text"].strip()
+    with pytest.raises(NotDone, match=r"Arabic letters can't be drawn in a PDF"):
+        await writer.call("workshop.write", path="offer.pdf", text="# پیشکش")

@@ -238,3 +238,11 @@ def column_sides(table: Table) -> list[str]:
         if side == "left" and cells and all(cell.kind == "number" for cell in cells):
             sides[at] = "right"
     return sides
+
+
+def line_of(text: str) -> Line:
+    """One line's words, with what's **bold** in them; whatever else it looks like, it's a line."""
+    blocks = blocks_of(text)
+    if len(blocks) == 1 and isinstance(blocks[0], Paragraph):
+        return blocks[0].words
+    return (Words(text.strip()),) if text.strip() else ()

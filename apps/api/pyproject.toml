@@ -103,5 +103,7 @@ plugins = ["pydantic.mypy"]
 files = ["src", "tests", "migrations", "evals"]
 
 [[tool.mypy.overrides]]
-module = ["mem0", "mem0.*", "croniter", "regex"]  # ship no type hints
+module = [
+    "mem0", "mem0.*", "croniter", "regex", "xlsxwriter", "xlsxwriter.*", "reportlab", "reportlab.*", "openpyxl", "openpyxl.*",
+]  # ship no type hints
 ignore_missing_imports = true

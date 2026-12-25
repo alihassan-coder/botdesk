@@ -11,6 +11,7 @@ file (`file_undo`). They can use a whole core for a second or two: call them in 
 """
 
 import io
+import re
 import zipfile
 from datetime import UTC, datetime
 
@@ -22,6 +23,7 @@ PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentatio
 PDF = "application/pdf"
 # By the ending of the file's name. The operating system isn't asked: some know no Office types.
 KINDS = {".xlsx": XLSX, ".docx": DOCX, ".pptx": PPTX, ".pdf": PDF}
+_MOMENT = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 class CantMake(NotDone):
@@ -37,11 +39,18 @@ def made_today() -> datetime:
 
 
 def settled(data: bytes) -> bytes:
-    """The same Office file (a zip) without the moment each part was packed."""
+    """The same Office file (a zip) without the moment it was made: not on its parts, nor in the workbook that a
+    chart on a slide keeps its numbers in."""
+    today = made_today().strftime("%Y-%m-%dT%H:%M:%SZ").encode()
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as packed, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as again:
         for part in packed.infolist():
             info = zipfile.ZipInfo(part.filename, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o600 << 16
-            again.writestr(info, packed.read(part))
+            inside = packed.read(part)
+            if part.filename.endswith(".xlsx"):
+                inside = settled(inside)
+            elif part.filename == "docProps/core.xml":
+                inside = _MOMENT.sub(today, inside)
+            again.writestr(info, inside)
     return out.getvalue()

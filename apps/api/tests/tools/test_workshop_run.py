@@ -87,7 +87,8 @@ async def test_a_long_task_goes_on_after_a_pause_in_the_same_sandbox() -> None:
     async with _a_bot("anthropic:claude-opus-5-6", keys=("anthropic",)) as work:
         claude = FakeAnthropic({"a.csv": b"early"}, {}, {"a.csv": b"late", "b.csv": b"b"})
         work.providers.answer(ANTHROPIC, handler=claude)
-        done = await work.call("workshop.run", task="Split it.")
+        await work.call("files.save", path="b.csv", text="before")
+        done = await work.call("workshop.run", call_id="two", task="Split it.")
         assert [each["path"] for each in done["files"]] == ["a.csv", "b.csv"]  # none were named: all of them
         assert await _file(work, "a.csv") == b"late"
         first, second, third = claude.asked
@@ -98,6 +99,8 @@ async def test_a_long_task_goes_on_after_a_pause_in_the_same_sandbox() -> None:
 
         tool = work.app.state.runs.registry.get("workshop.run").spec
         assert (await tool.confirm(None, done, work.ctx)).detail == "BotDesk read all 2 files back, and they open."
+        assert (await tool.undo(None, done, work.as_call("two"))).detail == "All 2 files are back the way they were."
+        assert (await _file(work, "a.csv"), await _file(work, "b.csv")) == (None, b"before")
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
@@ -288,6 +291,7 @@ async def test_its_files_stand_with_the_reply() -> None:
                     tool_call_id="call-9",
                     tool_name="workshop.run",
                     args={},
+                    args_hash="0" * 64,
                     result=done,
                     status="succeeded",
                 )

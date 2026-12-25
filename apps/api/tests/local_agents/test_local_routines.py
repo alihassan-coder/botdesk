@@ -59,3 +59,21 @@ async def test_its_old_question_gives_way_to_the_next_morning(desk: Desk) -> Non
             "succeeded",
             "waiting_desktop",
         ]
+
+
+async def test_run_now_asks_for_the_answer_instead_of_queueing_behind_an_old_question(desk: Desk) -> None:
+    body = {"botId": desk.bot_id, "name": "Digest", "instructions": "Email the digest.", "cron": "0 9 * * *"}
+    routine = (await desk.client.post(f"{desk.org}/routines", json=body | {"timezone": "UTC"})).json()
+    await _slot(desk, later=timedelta())
+    turn = await desk.take_turn(running=[])
+    await desk.post(turn["id"], "tool-calls", {"callId": "c1", "name": "demo__send_email", "arguments": EMAIL}, wait=0)
+    async with desk.db() as db:  # asked yesterday
+        await db.execute(update(Approval).values(created_at=utcnow() - 13 * HOUR))
+        await db.commit()
+
+    pressed = await desk.client.post(f"{desk.org}/routines/{routine['id']}/run-now")
+
+    assert pressed.status_code == 409, pressed.text
+    assert pressed.json()["detail"] == routine_service.WAITS_FOR_AN_ANSWER
+    async with desk.db() as db:
+        assert len(list(await db.scalars(select(Run)))) == 1

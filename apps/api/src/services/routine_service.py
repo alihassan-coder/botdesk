@@ -291,7 +291,9 @@ async def _over_budget(db: AsyncSession, routine: Routine, now: datetime) -> str
     return await usage_service.budget_stop(db, org_id=routine.org_id, bot_id=routine.bot_id, estimate_usd=0.0, now=now)
 
 
-async def _before_it(db: AsyncSession, routine: Routine, now: datetime) -> tuple[str | None, list[uuid.UUID]]:
+async def _before_it(
+    db: AsyncSession, routine: Routine, now: datetime, *, local_question_kept: timedelta = LOCAL_QUESTION_KEPT
+) -> tuple[str | None, list[uuid.UUID]]:
     """What its earlier runs mean for the next one: why it can't start yet, or None and the old questions that give
     way so that they don't pile up."""
     earlier = await db.scalars(
@@ -309,7 +311,7 @@ async def _before_it(db: AsyncSession, routine: Routine, now: datetime) -> tuple
         if not questions:
             return STILL_GOING, []
         if run.status == "waiting_desktop":
-            if any(as_utc(question.created_at) > now - LOCAL_QUESTION_KEPT for question in questions):
+            if any(now - as_utc(question.created_at) < local_question_kept for question in questions):
                 return WAITS_FOR_AN_ANSWER, []
             on_a_computer += [question.id for question in questions]
         else:
@@ -400,7 +402,8 @@ async def run_now(db: AsyncSession, routine: Routine, *, viewer: Viewer, now: da
     require_creator(routine, viewer)
     if problem := await _gone(db, routine) or await _over_budget(db, routine, now):
         raise Conflict(problem)
-    held_up, _ = await _before_it(db, routine, now)
+    # Whoever presses it can answer an old question on their computer, so none of those gives way here.
+    held_up, _ = await _before_it(db, routine, now, local_question_kept=timedelta.max)
     if held_up:
         raise Conflict(held_up)
     return await _start(db, routine, now=now, settings=settings)

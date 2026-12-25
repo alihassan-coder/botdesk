@@ -702,7 +702,8 @@ def _sent(body: bytes, encoding: str) -> Any:
         if "oauth-protected-resource" in request.url.path:
             headers = [(b"content-encoding", encoding.encode()), (b"x-made-by", "José".encode())]
             return httpx.Response(200, headers=headers, stream=httpx.ByteStream(body))
-        return _serving(PRM, _metadata())(request)
+        answer: httpx.Response = _serving(PRM, _metadata())(request)
+        return answer
 
     return handle
 

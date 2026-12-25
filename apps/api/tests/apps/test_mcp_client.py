@@ -128,11 +128,11 @@ def _sent_as(encoding: str, app: ASGIApp, *, pack: bool = False) -> ASGIApp:
         async def send_on(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = [(name, value) for name, value in message["headers"] if name.lower() != b"content-length"]
-                message = message | {"headers": [*headers, (b"content-encoding", encoding.encode())]}
+                message = {**message, "headers": [*headers, (b"content-encoding", encoding.encode())]}
             elif pack and message["type"] == "http.response.body":
                 more = message.get("more_body", False)
                 body = packer.compress(message.get("body", b""))
-                message = message | {"body": body + packer.flush(zlib.Z_SYNC_FLUSH if more else zlib.Z_FINISH)}
+                message = {**message, "body": body + packer.flush(zlib.Z_SYNC_FLUSH if more else zlib.Z_FINISH)}
             await send(message)
 
         await app(scope, receive, send_on)

@@ -4,10 +4,11 @@
  * limit, and the token goes only in the Authorization header, never in a URL, a log or what's sent.
  */
 import { clampTurnSeconds } from "./checks";
+import { FETCH_FILE, SEND_FILE } from "./file-tools";
 import { withoutToken } from "./hidden-token";
 import type { BotTool, BotToolAnswer, BotToolCall, BotTools, DesktopOut, DetectedAgent, LocalTurn, Link, PermissionAnswer, PermissionAsk, TurnEvent, TurnFinish, WaitingFor } from "./types";
 
-export type Fetch = (input: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
+export type Fetch = (input: string, init: { method: string; headers: Record<string, string>; body?: string | Uint8Array<ArrayBuffer>; signal: AbortSignal }) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> }>;
 
 /** The server answered with an error status; `message` is its `detail` when it gave one. */
 export class DesktopApiError extends Error {
@@ -52,6 +53,10 @@ export interface DesktopApi {
   listTools(turnId: string, signal?: AbortSignal): Promise<BotTools>;
   /** Makes a call, or asks how it's going: repeats with the same `callId` are the same call. */
   callTool(turnId: string, call: BotToolCall, waitSeconds: number, signal?: AbortSignal): Promise<BotToolAnswer>;
+  /** A file from this computer, as a call (ADR 0057): repeats with the same `callId` are the same call. */
+  sendFile(turnId: string, file: { callId: string; path: string; data: Buffer }, signal?: AbortSignal): Promise<BotToolAnswer>;
+  /** A file of BotDesk's, or the answer of a call that failed (there's no such file). */
+  fetchFile(turnId: string, file: { path: string; shared: boolean }, signal?: AbortSignal): Promise<Uint8Array | BotToolAnswer>;
   /** The agent stopped waiting for this call: an approval nobody answered expires on the server. */
   withdrawTool(turnId: string, callId: string): Promise<void>;
   finish(turnId: string, finish: TurnFinish): Promise<void>;
@@ -62,27 +67,34 @@ const CALL_MS = 20_000;
 const LIST_TOOLS_MS = 60_000;
 /** A tool that needs no approval runs inside the request; the slowest (the bot's computer) may take 11 minutes. */
 const TOOL_CALL_MS = 700_000;
+/** Some megabytes, over a slow line. */
+const FILE_MS = 300_000;
 /** Long polls get their wait plus this. */
 const SLACK_MS = 15_000;
 
-export type Call = (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal; timeoutMs?: number }) => Promise<{ status: number; data: unknown }>;
+const BYTES = "application/octet-stream";
+
+/** `bytes`: a file, sent instead of a JSON body, or answered instead of one. */
+export type Call = (method: string, path: string, options?: { body?: unknown; bytes?: Buffer; signal?: AbortSignal; timeoutMs?: number }) => Promise<{ status: number; data: unknown; bytes?: Uint8Array }>;
 
 /** Calls the API of the server at `origin`, with `token` when there is one. Throws DesktopApiError and NetworkError. */
 export function createCaller({ origin, token, fetch }: { origin: string; token: string | null; fetch: Fetch }): Call {
   const base = `${origin}/api/v1`;
 
-  return async (method, path, { body, signal, timeoutMs = CALL_MS } = {}) => {
+  return async (method, path, { body, bytes, signal, timeoutMs = CALL_MS } = {}) => {
     const limit = AbortSignal.timeout(timeoutMs);
     const combined = signal ? AbortSignal.any([signal, limit]) : limit;
     let response: Awaited<ReturnType<Fetch>>;
     let text: string;
+    const content = bytes ? { type: BYTES, body: new Uint8Array(bytes) } : body === undefined ? null : { type: "application/json", body: withoutToken(JSON.stringify(body), token) };
     try {
       response = await fetch(`${base}${path}`, {
         method,
-        headers: { ...(token === null ? {} : { authorization: `Bearer ${token}` }), accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        ...(body === undefined ? {} : { body: withoutToken(JSON.stringify(body), token) }),
+        headers: { ...(token === null ? {} : { authorization: `Bearer ${token}` }), accept: "application/json", ...(content ? { "content-type": content.type } : {}) },
+        ...(content ? { body: content.body } : {}),
         signal: combined,
       });
+      if (response.status < 400 && response.headers.get("content-type")?.startsWith(BYTES)) return { status: response.status, data: null, bytes: new Uint8Array(await response.arrayBuffer()) };
       text = await response.text();
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -142,6 +154,20 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
       const { data } = await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/tool-calls?wait=${wait(waitSeconds)}`, { body: toolCall, signal, timeoutMs: TOOL_CALL_MS });
       return parseToolAnswer(data);
     },
+    async sendFile(turnId, { callId, path, data: bytes }, signal) {
+      const query = `callId=${encodeURIComponent(callId)}&path=${encodeURIComponent(path)}`;
+      try {
+        return parseToolAnswer((await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/files?${query}`, { bytes, signal, timeoutMs: FILE_MS })).data);
+      } catch (error) {
+        // Something in front of the server may take less than the server does, and doesn't say so in words.
+        if (error instanceof DesktopApiError && error.status === 413) throw new DesktopApiError(413, "That file is too big for this BotDesk server.");
+        throw error;
+      }
+    },
+    async fetchFile(turnId, file, signal) {
+      const { data, bytes } = await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/files/fetch`, { body: file, signal, timeoutMs: FILE_MS });
+      return bytes ?? parseToolAnswer(data);
+    },
     async withdrawTool(turnId, callId) {
       await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/tool-calls/${encodeURIComponent(callId)}/withdraw`, { body: {} });
     },
@@ -172,7 +198,20 @@ const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** The turn's tools; one that isn't shaped like a tool is left out rather than losing the rest. */
 function parseTools(data: unknown): BotTools {
   if (!isRecord(data) || !Array.isArray(data.tools)) throw new DesktopApiError(502, "The server's list of tools didn't make sense.");
-  const tools = data.tools.flatMap((tool): BotTool[] => {
+  const files = isRecord(data.fileTools) && Array.isArray(data.fileTools.tools) ? data.fileTools : null;
+  return {
+    tools: toolsIn(data.tools),
+    instructions: typeof data.instructions === "string" ? data.instructions : "",
+    files: files && {
+      tools: toolsIn(files.tools as unknown[]).filter((tool) => tool.name === SEND_FILE || tool.name === FETCH_FILE),
+      instructions: typeof files.instructions === "string" ? files.instructions : "",
+      maxBytes: typeof files.maxBytes === "number" && files.maxBytes > 0 ? files.maxBytes : 0,
+    },
+  };
+}
+
+function toolsIn(list: unknown[]): BotTool[] {
+  return list.flatMap((tool): BotTool[] => {
     if (!isRecord(tool) || typeof tool.name !== "string" || !TOOL_NAME.test(tool.name)) return [];
     return [
       {
@@ -184,7 +223,6 @@ function parseTools(data: unknown): BotTools {
       },
     ];
   });
-  return { tools, instructions: typeof data.instructions === "string" ? data.instructions : "" };
 }
 
 const WAITING_FOR: readonly WaitingFor[] = ["approval", "teammate", "running"];

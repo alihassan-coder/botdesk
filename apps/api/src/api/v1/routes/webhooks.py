@@ -3,9 +3,10 @@ import uuid
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
+from src.api.bodies import read_body
 from src.api.deps import AppSettings, ClientIp, Db, OrgAccess, Runs
 from src.controllers import webhook_controller
-from src.core.errors import PayloadTooLarge, TooManyRequests
+from src.core.errors import TooManyRequests
 from src.core.rate_limit import Limit
 from src.schemas.webhook import WebhookCreatedOut, WebhookIn, WebhookOut, WebhookUpdate
 from src.services.webhook_service import MAX_BODY_BYTES
@@ -61,20 +62,6 @@ async def receive_event(
     limiter = request.app.state.limiter
     if (wait := limiter.hit((f"hooks-ip:{ip}", Limit(webhook_controller.PER_ADDRESS_PER_MINUTE, 60)))) is not None:
         raise TooManyRequests(webhook_controller.TOO_MANY_TRIES, retry_after_seconds=wait)
-    body = await _body(request)
+    body = await read_body(request, MAX_BODY_BYTES, f"An event can be at most {MAX_BODY_BYTES // 1024} KB.")
     await webhook_controller.receive_event(db, runs, limiter, secret, body, settings)
     return JSONResponse({"received": True}, status_code=status.HTTP_202_ACCEPTED)
-
-
-async def _body(request: Request) -> bytes:
-    """The body, refused as soon as it says (or turns out) to be over 64 KB: never held whole first."""
-    too_big = PayloadTooLarge(f"An event can be at most {MAX_BODY_BYTES // 1024} KB.")
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-        raise too_big
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_BODY_BYTES:
-            raise too_big
-    return bytes(body)

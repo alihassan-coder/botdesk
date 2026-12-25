@@ -22,6 +22,8 @@ def command(text: str, tool: str = BASH) -> str | None:
         "cargo test",
         "cd apps/web && pnpm lint 2>&1 | tail -20",
         "make check > /dev/null",
+        "npm run format",
+        "git switch main",
     ],
 )
 def test_an_ordinary_command_can_be_always_allowed(text: str) -> None:
@@ -41,6 +43,15 @@ def test_an_ordinary_command_can_be_always_allowed(text: str) -> None:
         ("deletes", "npm test; rm -rf dist"),
         ("deletes", "git reset --hard"),
         ("deletes", "npm run clean"),
+        ("deletes", "find . -delete"),
+        ("deletes", "rimraf ."),
+        ("deletes", "git restore ."),
+        ("deletes", "git checkout -- ."),
+        ("deletes", "git switch --discard-changes main"),
+        ("deletes", "truncate -s 0 notes.txt"),
+        ("deletes", "docker-compose down -v"),
+        ("deletes", "format C:"),
+        ("runs anything", "py build.py"),
         ("sends", "curl https://x.example"),
         ("sends", "git push origin main"),
         ("sends", "npm publish"),
@@ -72,11 +83,33 @@ def test_only_a_tool_that_runs_commands_gets_a_rule(tool: str) -> None:
     [
         "/bin/zsh -lc 'npm test'",
         'bash -lc "npm test"',
+        "/opt/homebrew/bin/bash -c 'npm test'",
+        '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "npm test"',
         "\"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -Command 'npm test'",
     ],
 )
 def test_the_shell_an_agent_wraps_its_command_in_isnt_part_of_it(wrapped: str) -> None:
     assert command(wrapped, "local.codex.commandExecution") == "npm test"
+
+
+@pytest.mark.parametrize(
+    "disguised",
+    [
+        '"$(touch PWNED)/bash" -c "npm test"',
+        'touch${IFS}PWNED;/bin/bash -c "npm test"',
+        './evil/sh -c "npm test"',
+        'evil/bin/bash -lc "npm test"',
+        '"C:\\Users\\x\\powershell.exe" -Command "npm test"',
+        '/bin/bash\' -c "npm test"',
+        '/bin/bash -c\n"npm test"',
+        '/bin/bash -c "npm test"\u202e',
+        "/home/x/usr/bin/zsh -lc 'npm test'",
+        "BASH -c 'npm test'",
+    ],
+)
+def test_only_a_systems_own_shell_is_left_out_of_the_command(disguised: str) -> None:
+    """What stands before the command runs too: nothing there may pass for the shell."""
+    assert command(disguised) is None
 
 
 def test_a_shell_inside_the_wrapped_command_still_asks() -> None:

@@ -16,7 +16,7 @@ A bot that works in a member's own Claude Code or Codex asks before every comman
    - A project's own script that tests, checks or builds it (`npm test`, `pnpm run lint`: the list of ADR 0041), also on chosen files inside the project. Any option that isn't known to be harmless asks again.
    - Any other command, **to the letter**.
 2. **The card says which, and it can't be changed.** Nobody can widen `npm test` to `npm`. The server compares what was sent with what it offered.
-3. **Some commands are never offered**, wherever the word stands in them: ones that run whatever they're given (`bash`, `python`, `npx`, `docker`), delete, send or publish (`rm`, `curl`, `git push`), hold a secret, write a file with `>`, or can mean something else next time (`$NAME`). The list errs on asking.
+3. **Some commands are never offered**, wherever the word stands in them: ones that run whatever they're given (`bash`, `python`, `npx`, `docker`), delete, send or publish (`rm`, `curl`, `git push`), hold a secret, write a file with `>`, or can mean something else next time (`$NAME`). The list errs on asking. AI tools wrap a command in a shell (`/bin/zsh -lc 'npm test'`), and only a system's own shell, written out exactly, is left out of that check: whatever else stands before the command would run too.
 4. **The rule belongs to the computer** (`approval_rules.desktop_id`). Unlinking the computer deletes it. If someone else in the chat asks the same bot, it works on *their* computer, where the rule means nothing.
 5. **Only the computer's owner can save it**, since only they can decide the approval.
 6. **After outside text it asks anyway.** Once the bot has read a web page or an email in that run, its commands ask again, rule or not. A no then takes the rule back.

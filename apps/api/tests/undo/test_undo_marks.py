@@ -21,7 +21,7 @@ def test_the_newest_hundred_are_offered_first() -> None:
 
 
 def test_the_files_that_would_go_are_named_once_and_only_while_offered() -> None:
-    a, b = Mark("1", can_undo=True, removes="a.md"), Mark("2", can_undo=True, removes="b.md")
+    a, b = Mark("1", can_undo=True, removes=("a.md",)), Mark("2", can_undo=True, removes=("b.md",))
     settled = Mark("3", state="undone", by_id="1", at=NOON)
     assert shown([a, a, settled, b])["undo"]["removes"] == ["b.md", "a.md"]
 

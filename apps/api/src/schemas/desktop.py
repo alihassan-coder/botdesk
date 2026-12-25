@@ -250,9 +250,24 @@ class TurnToolOut(ApiModel):
     read_only: bool
 
 
+class TurnFileToolsOut(ApiModel):
+    """The tools the app on the computer does itself (ADR 0057): it reads the file there, or writes it there."""
+
+    tools: list[TurnToolOut]
+    instructions: str
+    max_bytes: int  # of one file
+
+
 class TurnToolsOut(ApiModel):
     tools: list[TurnToolOut]
     instructions: str  # what the agent is told about them; "" with no tools
+    # Apart from `tools`, as an app from before them can't do them. Null: the bot has no Files.
+    file_tools: TurnFileToolsOut | None = None
+
+
+class FileFetchIn(ApiModel):
+    path: str = Field(min_length=1, max_length=300)
+    shared: bool = False
 
 
 class ToolCallIn(ApiModel):

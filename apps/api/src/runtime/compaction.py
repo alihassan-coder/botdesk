@@ -28,17 +28,18 @@ _READ_BEFORE = "to keep this task light. You read them earlier in this task."
 _TOO_BIG = "because the whole result is too big for this model. Ask for a smaller part if you need more."
 
 
-def compact(messages: list[BaseMessage], *, tight: bool = False) -> list[BaseMessage]:
+def compact(messages: list[BaseMessage], *, tight: bool = False, reads_again: bool = False) -> list[BaseMessage]:
     """`messages` with the older tool results cut, each time the results pass MAX_RESULT_CHARS together; with
     `tight`, every result but the latest cut, and the latest cut to TIGHT_LATEST. Results that aren't text
-    (images) count, and are kept as they are. What was cut for the first messages stays cut when more follow."""
+    (images) count, and are kept as they are. `reads_again`: the bot has `read_result`, so what's cut says how
+    to read it again. What was cut for the first messages stays cut when more follow."""
     if tight:
         messages = [message for message in messages if not _is_digest(message)]
     results = [i for i, message in enumerate(messages) if isinstance(message, ToolMessage)]
     compacted = list(messages)
     if tight:
         for i in results[:-1]:
-            compacted[i] = _shortened(compacted[i], CUT_TO, _READ_BEFORE)
+            compacted[i] = _shortened(compacted[i], CUT_TO, _read_before(compacted[i], reads_again))
         for i in results[-1:]:
             compacted[i] = _shortened(compacted[i], TIGHT_LATEST, _TOO_BIG, longer_than=TIGHT_LATEST)
         return compacted
@@ -50,9 +51,16 @@ def compact(messages: list[BaseMessage], *, tight: bool = False) -> list[BaseMes
             continue
         for i in results[: max(count - KEEP_LATEST, 0)]:
             whole = len(str(compacted[i].content))
-            compacted[i] = _shortened(compacted[i], CUT_TO, _READ_BEFORE)
+            compacted[i] = _shortened(compacted[i], CUT_TO, _read_before(compacted[i], reads_again))
             sent -= whole - len(str(compacted[i].content))
     return compacted
+
+
+def _read_before(message: BaseMessage, reads_again: bool) -> str:
+    # Only a plugin's tool ("files.read") has its result saved; what the run itself answers hasn't.
+    if not reads_again or not isinstance(message, ToolMessage) or "." not in (message.name or ""):
+        return _READ_BEFORE
+    return f'{_READ_BEFORE} To read it again: read_result with result "{message.tool_call_id}".'
 
 
 def _shortened(message: BaseMessage, keep: int, why: str, *, longer_than: int = CUT_TO * 2) -> BaseMessage:

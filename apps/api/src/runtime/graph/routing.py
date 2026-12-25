@@ -12,12 +12,13 @@ from src.runtime.graph.correcting import is_correcting
 from src.runtime.graph.rounds import NEXT_ROUND
 from src.runtime.graph.state import RunState
 from src.runtime.plans import UPDATE_PLAN
+from src.runtime.read_result import READ_RESULT
 from src.runtime.skills import READ_SKILL
 
 
 def _next_call(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads"] | None:
+) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "prepare_call", "run_reads"] | None:
     """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
     (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have). Two or more
     tool calls in a row go to `run_reads` first, which runs the reads among them at the same time.
@@ -35,12 +36,14 @@ def _next_call(
 
 def _route_of(
     call: dict[str, Any], state: RunState
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call"]:
+) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "prepare_call"]:
     name = call["name"]
     if name == tool_search.FIND_TOOLS:
         return "find_tools"
     if name == READ_SKILL and state.get("skills"):
         return "read_skill"
+    if name == READ_RESULT:
+        return "read_result"
     if name == UPDATE_PLAN:
         return "update_plan"
     return "prepare_call"
@@ -61,7 +64,15 @@ def after_desktop_turn(state: RunState) -> Literal["check_answer", "call_model",
 def after_model(
     state: RunState,
 ) -> Literal[
-    "find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "check_answer", "next_round"
+    "find_tools",
+    "read_skill",
+    "read_result",
+    "update_plan",
+    "prepare_call",
+    "run_reads",
+    "call_model",
+    "check_answer",
+    "next_round",
 ]:
     if state.get("next_round"):
         return NEXT_ROUND
@@ -86,7 +97,15 @@ def after_quiet(state: RunState) -> Literal["check_answer", "call_model", "__end
 
 
 AfterCall = Literal[
-    "find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "end_quietly", "call_model"
+    "find_tools",
+    "read_skill",
+    "read_result",
+    "update_plan",
+    "prepare_call",
+    "run_reads",
+    "save_progress",
+    "end_quietly",
+    "call_model",
 ]
 
 

@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.models import Connection
 from src.plugins.browser import BROWSER_PLUGIN_ID
+from src.plugins.files import ON_A_COMPUTER
 from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.plugins.web import BRAVE_SEARCH, WEB_SEARCH
 from src.runtime.approval_rules import RuleRow
@@ -56,6 +57,7 @@ class RunScope:
     thread_created_by: uuid.UUID | None
     thread_bot_id: uuid.UUID | None  # a DM's own bot
     computer: str = "browser"  # the bot's: browser | cloud (ADR 0020 §2)
+    on_a_computer: bool = False  # it works in a person's own AI tool, and may move files to and from there (ADR 0057)
 
 
 @dataclass(frozen=True)
@@ -165,7 +167,7 @@ def resolve(registry: ToolRegistry, bindings: Iterable[BindingRow], scope: RunSc
             if granted is not None and not granted.issuperset(spec.scopes):
                 continue
             tool = registry.get(f"{plugin.id}.{spec.name}")
-            if tool is not None:
+            if tool is not None and (scope.on_a_computer or tool.name not in ON_A_COMPUTER):
                 tools[tool.name] = tool
     return Toolset(_tools=tools, _registry=registry, connections=connections)
 
@@ -184,6 +186,7 @@ async def load(
     mcp: McpRuntime | None = None,
     *,
     settings: Settings | None = None,
+    on_a_computer: bool = False,
 ) -> Toolset:
     """The run's toolset and its bot's approval rules, read from the database now (three queries;
     a fourth when the bot has an MCP server bound, to add the organization's servers as plugins).
@@ -201,6 +204,7 @@ async def load(
         thread_created_by=thread.created_by,
         thread_bot_id=thread.bot_id,
         computer=computer,
+        on_a_computer=on_a_computer,
     )
     resolved = resolve(
         registry,

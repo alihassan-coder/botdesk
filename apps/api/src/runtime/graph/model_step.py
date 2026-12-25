@@ -52,6 +52,7 @@ from src.runtime.prompt import (
     new_message_text,
     now_text,
 )
+from src.runtime.read_result import READ_RESULT
 from src.runtime.skills import READ_SKILL
 from src.services import (
     run_event_service,
@@ -66,7 +67,7 @@ STEP_SEPARATOR = "\n\n"  # between the text of two model steps in one reply
 # Steps that only plan or look something up (their calls are all among these) don't use the run's step
 # limit, up to FREE_STEPS of them per run: a bot that keeps its plan up to date gets as many working
 # steps as one that doesn't, and one that only plans still stops. `steps_used` still counts every step.
-FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL})
+FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL, READ_RESULT})
 
 FREE_STEPS = 10
 
@@ -144,7 +145,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     if at_limit:
         turns = [*turns, message_to_dict(HumanMessage(content=WRAP_UP_NOTE.format(reason=at_limit)))]
     # Older tool results are cut short once a run has read a lot (compaction): the state keeps them whole.
-    messages = compact([*prompt, *messages_from_dict(turns)])
+    messages = compact([*prompt, *messages_from_dict(turns)], reads_again=True)
     pictures, tainted = await pictures_for(
         deps, messages, models=(model_id, backup), tainted=state.get("tainted", False)
     )
@@ -154,6 +155,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         tools=offered.tools,
         with_find_tools=offered.on_demand,
         with_read_skill=bool(state.get("skills")),
+        with_read_result=True,
         message_id=message_id,
         separator=STEP_SEPARATOR if earlier else "",
         remaining_usd=remaining_usd,

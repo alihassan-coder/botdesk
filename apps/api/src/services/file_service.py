@@ -14,12 +14,14 @@ import mimetypes
 import re
 import uuid
 from collections.abc import Sequence
+from pathlib import PurePosixPath
 
 from sqlalchemy import delete as delete_rows
 from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src import office
 from src.core.config import Settings
 from src.core.errors import AppError, BadRequest, Conflict, NotFound
 from src.models import Bot, File, FileBlob, FileVersion, Thread
@@ -76,7 +78,10 @@ def folder_of(bot: Bot | None) -> str:
 
 
 def content_type_of(path: str, given: str | None = None) -> str:
-    """The type people's browsers said, if it's a plain `type/subtype`; else guessed from the name."""
+    """By the name, for a kind whose type browsers and servers get wrong (`_BY_NAME`); then the type people's
+    browsers said, if it's a plain `type/subtype`; else guessed from the name."""
+    if known := _BY_NAME.get(PurePosixPath(path).suffix.lower()):
+        return known
     given = (given or "").split(";", 1)[0].strip().lower()
     plain = len(given) <= MAX_CONTENT_TYPE and _TYPE.fullmatch(given)
     if given and given != "application/octet-stream" and plain:
@@ -85,6 +90,8 @@ def content_type_of(path: str, given: str | None = None) -> str:
     return guessed or "application/octet-stream"
 
 
+# A computer without Office knows no type for its files, and one with Excel calls a CSV file an Excel file.
+_BY_NAME = {**office.KINDS, ".csv": "text/csv"}
 _TYPE = re.compile(r"[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*")
 
 

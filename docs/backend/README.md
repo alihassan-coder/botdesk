@@ -139,7 +139,7 @@ apps/api/
         model_call.py        talking to the model: streaming, usage, budget, the backup model
         tool_offer.py        which tools the model is offered (on-demand tools)
         tool_calls.py        prepare → approval_gate (interrupt) → recheck → execute → finish; run_reads
-        core_tools.py        find_tools, read_skill, update_plan (answered in the graph)
+        core_tools.py        find_tools, read_skill, read_result, update_plan (answered in the graph)
         check_step.py        another AI looks at the answer, and its receipt (ADR 0041)
         correcting.py        an answer sent back: the bot corrects its words, and can't act
         handoffs.py          hand_off, save_progress, wait_for_tasks (ADR 0014)
@@ -849,7 +849,8 @@ How it works (`controllers/undo_controller.py`, `services/undo_service.py`, `run
 ### The loop's guard rails
 
 - **Tool answers are cut for the model.** `tool_pipeline.fit` keeps the start and the last 2,000 characters of an answer over `RESULT_CHARS` (12,000), with a note of how much was cut, never more than the limit in all; an outside answer is cut inside its `<untrusted-content>` label, so the label always closes. Only the model's copy is cut: the saved result and the tool line keep it whole.
-- **Free steps.** A step whose calls are all `update_plan`, `find_tools` or `read_skill` doesn't count toward the step limit, up to `FREE_STEPS` (10) a run (`free_steps` in the run's state): it raises the run's own `max_steps` by one (`run_service.give_free_step`), so `steps_used` still counts every model call and Continue's "as many steps again" stays right. LangGraph's own recursion limit follows the run's step limit (`runner.recursion_limit`), and hitting it anyway fails the run with code "limit", so Continue works.
+- **Reading on.** The note in a cut answer names the call and where the cut is, and `read_result(result, start | find)` (`runtime/read_result.py`) gives the next part, or the places where some words are, from the answer saved in `tool_executions`: the tool doesn't run again. Only results of the same run. Outside text is labelled again. A local agent has it too. What compaction cut from an older result names it as well.
+- **Free steps.** A step whose calls are all `update_plan`, `find_tools`, `read_skill` or `read_result` doesn't count toward the step limit, up to `FREE_STEPS` (10) a run (`free_steps` in the run's state): it raises the run's own `max_steps` by one (`run_service.give_free_step`), so `steps_used` still counts every model call and Continue's "as many steps again" stays right. LangGraph's own recursion limit follows the run's step limit (`runner.recursion_limit`), and hitting it anyway fails the run with code "limit", so Continue works.
 - **One reminder.** A step that answers with no text and no calls gets `ANSWER_REMINDER` added to the run's turns (never to the chat) and one more, free, model call. Once a run.
 - **Loop guard** (`runtime/loop_guard.py`): the same call (tool and arguments) three times in a row, or three calls in a row that failed or were refused, adds a note to that call's answer telling the bot to change approach. The run carries on; the step limit still ends it.
 - **Edits apply mid-run.** Before every step the run reads its bot again (`run_service.bot_now`, one query): name, instructions and models for that step's prompt, and before every tool call the level (the strictest of the bot's, the run's own and the organization's ceiling), so making a bot stricter reaches a run already going. A backup that took over keeps the run unless the bot's models change (`configured_models`).

@@ -1,0 +1,152 @@
+"""The "Make files" plugin's `WorkshopAccess` (ADR 0053): what the bot wrote, made into a file in its folder.
+
+The making is `src/office`'s (pure, in a thread); the keeping is `FileTools`', the same way as what `files.save`
+saves. What was made is read back and opened before people are told it's there."""
+
+import asyncio
+from collections.abc import Sequence
+from pathlib import PurePosixPath
+from urllib.parse import unquote
+
+from botdesk_plugin_sdk import Confirmation, ToolContext, ToolResult, UndoResult
+
+from src.core.errors import AppError
+from src.office import DOCX, KINDS, XLSX, CantMake, docx, markdown, pictures, xlsx
+from src.office.markdown import Block, Heading, Picture, Table, Words, plain
+from src.office.pictures import Ready
+from src.plugins.workshop import SheetArgs, WriteArgs
+from src.services import document_text, file_service
+from src.services.file_history import sha256_of
+from src.services.file_tools import FileTools, ToolFailed
+
+MOST_PICTURES = 30
+_MOST_NOTES = 5
+_OLD_ENDINGS = {".doc": ".docx", ".xls": ".xlsx"}
+
+
+class WorkshopTools:
+    def __init__(self, files: FileTools) -> None:
+        self._files = files
+
+    async def write(self, ctx: ToolContext, args: WriteArgs) -> ToolResult:
+        path, kind = _what_to_make(args)
+        if kind == XLSX:
+            made = await asyncio.to_thread(xlsx.make, _sheets(args))
+            data, notes = made.data, made.notes
+            more: ToolResult = {"results": made.answers} if made.answers else {}
+        else:
+            data, notes = await self._document(ctx, args, title=PurePosixPath(path).stem)
+            more = {}
+        saved = await self._files.save_made(ctx, path=path, data=data, kind=kind, shared=args.shared)
+        if len(notes) > _MOST_NOTES:
+            notes = [*notes[:_MOST_NOTES], f"And {len(notes) - _MOST_NOTES} more like these."]
+        return {**saved, **more, **({"note": " ".join(notes)} if notes else {})}
+
+    async def _document(self, ctx: ToolContext, args: WriteArgs, *, title: str) -> tuple[bytes, list[str]]:
+        blocks = markdown.blocks_of(args.text)
+        for sheet in args.sheets:  # a table is a table
+            if sheet.name:
+                blocks.append(Heading(2, (Words(sheet.name),)))
+            blocks.append(Table(tuple(tuple(_words(cell) for cell in row) for row in sheet.rows), ()))
+        if not blocks:
+            raise CantMake("There's nothing to put in the document. Give all of it as Markdown in `text`.", "text")
+        ready, notes = await self._pictures(ctx, blocks, shared=args.shared)
+        title = next((plain(block.words) for block in blocks if isinstance(block, Heading)), title)
+        return await asyncio.to_thread(docx.make, blocks, ready, title=title), notes
+
+    async def _pictures(
+        self, ctx: ToolContext, blocks: Sequence[Block], *, shared: bool
+    ) -> tuple[dict[str, Ready], list[str]]:
+        """The pictures the text names, from the bot's folder or the shared one."""
+        sources = list(dict.fromkeys(block.source for block in blocks if isinstance(block, Picture)))
+        if len(sources) > MOST_PICTURES:
+            raise CantMake(f"That's {len(sources)} pictures, and one file takes {MOST_PICTURES}.", "text")
+        ready, notes = {}, []
+        for source in sources:
+            if "://" in source or source.startswith("data:"):
+                notes.append(f"The picture {source[:80]} isn't in it: only pictures from your Files can be.")
+                continue
+            data = await self._picture(ctx, unquote(source).removeprefix("./").lstrip("/"), shared=shared)
+            try:
+                ready[source] = await asyncio.to_thread(pictures.ready, data)
+            except (OSError, ValueError, SyntaxError):
+                raise CantMake(f"{source} can't go in: it isn't a PNG, JPG, WebP or GIF picture.", "text") from None
+        return ready, notes
+
+    async def _picture(self, ctx: ToolContext, path: str, *, shared: bool) -> bytes:
+        for place in (shared, not shared):
+            try:
+                if (data := await self._files.stored(ctx, path=path, shared=place)) is not None:
+                    return data
+            except ToolFailed:
+                raise
+            except Exception:  # not a path at all
+                break
+        raise CantMake(
+            f"There's no picture called {path} in your Files. List them to see what's there, or leave it out.", "text"
+        )
+
+    async def confirm(self, ctx: ToolContext, result: ToolResult) -> Confirmation:
+        path, shared = str(result["path"]), bool(result.get("shared"))
+        stored = await self._files.stored(ctx, path=path, shared=shared)
+        if stored is None:
+            return Confirmation(False, "There's no such file.")
+        if sha256_of(stored) != result["sha256"]:
+            return Confirmation(False, "The file is there, but it doesn't hold what was made.")
+        holds = await document_text.contents_of(stored, str(result["type"]))
+        if holds is None:
+            return Confirmation(False, "The file is there, but it doesn't open.")
+        return Confirmation(True, f"BotDesk read it back and it opens: {holds}.")
+
+    async def undo(self, ctx: ToolContext, result: ToolResult) -> UndoResult:
+        return await self._files.undo(ctx, path=str(result["path"]), shared=bool(result.get("shared")), result=result)
+
+
+def _what_to_make(args: WriteArgs) -> tuple[str, str]:
+    """The file's path, and its type by its ending."""
+    path = args.path.strip()
+    ending = PurePosixPath(path).suffix.lower()
+    if ending in _OLD_ENDINGS:
+        path, ending = path[: -len(ending)] + _OLD_ENDINGS[ending], _OLD_ENDINGS[ending]
+    elif not ending:
+        ending = ".xlsx" if args.sheets and not args.text else ".docx"
+        path += ending
+    try:
+        path = file_service.clean_path(path)
+    except AppError as error:
+        raise CantMake(error.message, "path") from None
+    if (kind := KINDS.get(ending)) not in (DOCX, XLSX):
+        raise CantMake(
+            f"A {ending} file can't be made here: the path has to end in .docx or .xlsx. Plain text files (.md, .csv, "
+            ".txt) are saved with files.save.",
+            "path",
+        )
+    return path, kind
+
+
+def _words(cell: str | int | float | bool | None) -> tuple[Words, ...]:
+    return (Words(str(cell)),) if cell not in (None, "") else ()
+
+
+def _sheets(args: WriteArgs) -> list[xlsx.Sheet]:
+    sheets = args.sheets or _tables_in(args.text)
+    if not sheets:
+        raise CantMake(
+            'A workbook is made from `sheets`, like [{"name": "Sales", "rows": [["Month", "Sales"], ["Jan", 1200]]}].',
+            "sheets",
+        )
+    return [xlsx.Sheet(each.name, each.rows, each.chart, each.chart_columns) for each in sheets]
+
+
+def _tables_in(text: str) -> list[SheetArgs]:
+    """A workbook asked for with a Markdown table, or with CSV."""
+    found, heading = [], ""
+    for block in markdown.blocks_of(text):
+        if isinstance(block, Heading):
+            heading = plain(block.words)
+        elif isinstance(block, Table):
+            found.append(SheetArgs(name=heading[:100], rows=[[plain(cell) for cell in row] for row in block.rows]))
+            heading = ""
+    if not found and "," in text.partition("\n")[0] and "\n" in text.strip():
+        found.append(SheetArgs.model_validate({"rows": text}))
+    return found

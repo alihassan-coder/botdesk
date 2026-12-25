@@ -39,6 +39,7 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - The tools are the run's toolset now (`runtime.toolset.load`): bindings, connections, the requester's rules. Nothing is offered that the bot couldn't use with an API model.
 - Up to 40 tools go as they are, unless the apps' are big ([ADR 0049](../adr/0049-on-demand-tools-by-size.md)). With more, the list holds the core tools, the most used, and two more: `find_tools {query}` (finds tools and returns their names, descriptions and input schemas) and `use_tool {name, arguments}` (calls one). They use `runtime.tool_search` like on-demand tools (ADR 0024).
 - `read_skill {name, file?}` is there when the bot has skills (ADR 0025).
+- `read_result {result, start?, find?}` reads on in a long answer that was cut; the note in that answer says how.
 - `team__handoff` is there when the bot may hand off: see "Teammates".
 - Left out: `update_plan` (the agent has its own plan, see "Plan"). *Built:* also the `browser__` tools when the worker is a separate process (`worker_mode=separate`): a bot's browser lives in the process that opened it.
 - *Built:* `find_tools` and `read_skill` only look things up, so they have no approval, no tool line and no record. A call through `use_tool` is recorded as the tool it calls. `use_tool` also takes `arguments` written as JSON text.
@@ -70,6 +71,13 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - *Built (ADR 0042):* once the agent has read something on the computer, a call that sends something out (risk `external-send`) or can reach any address (egress `open`) is decided as after outside text: it asks in Ask before acting and Autonomous. So does whoever its work reaches (`runs.has_read`): a teammate it hands a task to and the one that reads a teammate's answer, a bot its reply mentions, and the backup model that takes over. Neither marks a run as tainted.
 - *Built:* a call that started and whose end nobody knows is told to the agent as such, and is kept as `unknown` when the turn ends: never `failed`, never run again.
 - *Built:* when a turn fails and the backup model takes over, that model is told what the agent already did with these tools, so nothing is done twice.
+
+### Files ([ADR 0057](../adr/0057-files-between-your-computer-and-the-chat.md))
+
+`GET …/tools` also answers `"fileTools": {"tools": [...], "instructions": "...", "maxBytes": 4194304} | null`: `files__send {path, name?}` and `files__fetch {path, shared?}`, in the shape of `tools`. The app offers them with the rest, adds the paragraph to the instructions, and never passes them to `tool-calls`. Null when the bot has no Files.
+
+- `POST /desktop/turns/{id}/files?callId=…&path=march.xlsx`, the file as the raw body (`application/octet-stream`). Answers like `tool-calls`; the same `callId` with the same bytes is the same call. 413 when it's too big. `path` is the name in the bot's folder: the app reads the agent's `path` in the working folder and checks what may leave (`file-tools.ts`).
+- `POST /desktop/turns/{id}/files/fetch` with `{"path", "shared"}`: the file as `application/octet-stream`, whatever its type. A call that failed answers JSON like `tool-calls`, with `isError`. Each ask is a call of its own.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
 

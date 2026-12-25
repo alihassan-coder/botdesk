@@ -1191,7 +1191,9 @@ async function checkLeftChats() {
 }
 
 /** Tools that add or remove a bot's files: when one finishes, the Files lists on screen catch up. */
-const FILE_CHANGING_TOOLS = new Set(["files.save", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
+const FILE_CHANGING_TOOLS = new Set([
+  "files.save", "files.send", "files.edit", "files.delete", "workshop.write", "workshop.run", "browser.download", "browser.screenshot",
+]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
   if (event.kind === "message_saved" && isBeforeLoaded(event.threadId, event.data.message)) return;
@@ -5755,6 +5757,12 @@ export function useFileUrl({ fileId, botId }: Pick<FilePart, "fileId" | "botId">
     if (!url && isDemoMode()) void fileActions.loadFiles(folder);
   }, [url, folder]);
   return url;
+}
+
+/** Where to download it from, also when the browser could show it. */
+export function useFileDownloadUrl(part: Pick<FilePart, "fileId" | "botId">): string {
+  const url = useFileUrl(part);
+  return useStore(useCallback((s: State) => (isDemo(s) ? url : fileApi.downloadUrl(s.org.id, part.fileId)), [url, part.fileId]));
 }
 
 /* Whole-collection hooks for the app pages (marketplace, settings, approvals…). */

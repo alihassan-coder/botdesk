@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
+from src.api.bodies import pieces
 from src.api.v1.routes import files as files_routes
 from src.core.errors import BadRequest
 from src.models import FileBlob
@@ -202,7 +203,7 @@ async def test_the_connection_is_given_back_before_the_bytes_are_sent(
 ) -> None:
     file = (await diskless.upload("a.txt", b"hello")).json()
     used: list[AsyncSession] = []
-    load, pieces = file_service.load, files_routes._pieces
+    load = file_service.load
     in_a_transaction: list[bool] = []
 
     async def remember(db: AsyncSession, *args: Any, **kwargs: Any) -> bytes:
@@ -215,7 +216,7 @@ async def test_the_connection_is_given_back_before_the_bytes_are_sent(
             yield piece
 
     monkeypatch.setattr(file_service, "load", remember)
-    monkeypatch.setattr(files_routes, "_pieces", look)
+    monkeypatch.setattr(files_routes, "pieces", look)
     opened = await diskless.client.get(f"{diskless.org}/files/{file['id']}/content")
     assert (opened.content, in_a_transaction) == (b"hello", [False])
 

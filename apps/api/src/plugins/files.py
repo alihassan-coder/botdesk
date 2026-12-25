@@ -7,13 +7,22 @@ and call `FileAccess`, which the app provides (`services/file_tools.py`): a plug
 database or storage of its own (see `ToolContext`).
 """
 
+import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Protocol
 
-from botdesk_plugin_sdk import Confirmation, PluginManifest, ToolContext, ToolResult, ToolSpec, UndoResult
+from botdesk_plugin_sdk import Confirmation, NotDone, PluginManifest, ToolContext, ToolResult, ToolSpec, UndoResult
 from pydantic import BaseModel, Field
 
 FILES_PLUGIN_ID = "files"
 MAX_SAVE_CHARS = 500_000
+# Only a bot that works in a person's own AI tool has these (ADR 0057): the app on that computer reads the file
+# there, or writes it there.
+FILES_SEND, FILES_FETCH = "files.send", "files.fetch"
+ON_A_COMPUTER = frozenset({FILES_SEND, FILES_FETCH})
 
 # What was there before a save, a change or a delete, as its result notes it (`before`): the id of the version
 # BotDesk kept of it (ADR 0051), or one of these.
@@ -21,6 +30,28 @@ NOTHING, THE_SAME, LOST = "nothing", "the same", "lost"
 
 _PATH = "Where the file is inside the folder, with folders if you like: reports/march.csv."
 _SHARED = "True for the shared folder every bot in the organization can read; false (default) for your own."
+
+
+@dataclass
+class Carried:
+    """The bytes of a file on its way to or from a computer, next to the call that is about them: what a tool is
+    given and answers is recorded, and read by models."""
+
+    data: bytes | None = None
+
+
+_carried: ContextVar[Carried | None] = ContextVar("a_file_on_its_way", default=None)
+
+
+@contextmanager
+def carrying(data: bytes | None = None) -> Iterator[Carried]:
+    """Run `files.send` with these bytes, or `files.fetch` to be left them in `data`."""
+    carried = Carried(data)
+    token = _carried.set(carried)
+    try:
+        yield carried
+    finally:
+        _carried.reset(token)
 
 
 class FileAccess(Protocol):
@@ -35,6 +66,8 @@ class FileAccess(Protocol):
     async def save(self, ctx: ToolContext, *, path: str, text: str, shared: bool) -> ToolResult: ...
     async def edit(self, ctx: ToolContext, *, path: str, before: str, after: str, shared: bool) -> ToolResult: ...
     async def delete(self, ctx: ToolContext, *, path: str, shared: bool) -> ToolResult: ...
+    async def keep(self, ctx: ToolContext, *, path: str, data: bytes) -> ToolResult: ...
+    async def fetch(self, ctx: ToolContext, *, path: str, shared: bool) -> tuple[ToolResult, bytes]: ...
     async def stored(self, ctx: ToolContext, *, path: str, shared: bool) -> bytes | None:
         """The file as storage has it now, or None when there's no such file."""
         ...
@@ -96,17 +129,35 @@ class DeleteArgs(BaseModel):
     shared: bool = Field(default=False, description=_SHARED)
 
 
+class SendArgs(BaseModel):
+    path: str = Field(min_length=1, max_length=300, description="What the file is called in the bot's folder.")
+    sha256: str = Field(description="Which bytes: the same file sent again after a change is another call.")
+
+
+class FetchArgs(BaseModel):
+    path: str = Field(min_length=1, max_length=300, description=_PATH)
+    shared: bool = Field(default=False, description=_SHARED)
+
+
+def written(result: ToolResult) -> list[ToolResult]:
+    """What a call says about each file it wrote: its result, or one for each of `files` when it made several."""
+    several = result.get("files")
+    return [each for each in several if isinstance(each, dict)] if isinstance(several, list) else [result]
+
+
 def changed(result: ToolResult) -> list[tuple[str, ...]]:
-    """The file a call really changed, unless its result has nothing an undo could go by."""
-    before, path = result.get("before"), result.get("path") or result.get("deleted")
-    if not isinstance(before, str) or before in (THE_SAME, LOST) or not path:
-        return []
-    return [("shared" if result.get("shared") else "own", str(path))]
+    """The files a call really changed, less those its result has nothing about that an undo could go by."""
+    places: list[tuple[str, ...]] = []
+    for each in written(result):
+        before, path = each.get("before"), each.get("path") or each.get("deleted")
+        if isinstance(before, str) and before not in (THE_SAME, LOST) and path:
+            places.append(("shared" if each.get("shared") else "own", str(path)))
+    return places
 
 
-def made(result: ToolResult) -> str | None:
-    """The path of a file that wasn't there before the call: undoing it takes the file away."""
-    return str(result["path"]) if result.get("before") == NOTHING and result.get("path") else None
+def made(result: ToolResult) -> list[str]:
+    """The paths of the files that weren't there before the call: undoing it takes them away."""
+    return [str(each["path"]) for each in written(result) if each.get("before") == NOTHING and each.get("path")]
 
 
 class _Unavailable:
@@ -115,7 +166,10 @@ class _Unavailable:
     async def _refuse(self, *_: Any, **__: Any) -> ToolResult:
         raise RuntimeError("Files aren't available here.")
 
-    list = read = search = save = edit = delete = _refuse
+    list = read = search = save = edit = delete = keep = _refuse
+
+    async def fetch(self, *_: Any, **__: Any) -> tuple[ToolResult, bytes]:
+        raise RuntimeError("Files aren't available here.")
 
     async def stored(self, *_: Any, **__: Any) -> bytes | None:
         raise RuntimeError("Files aren't available here.")
@@ -176,6 +230,30 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
             return Confirmation(False, "The file is still there.")
         return Confirmation(True, "The file isn't there any more.")
 
+    async def send_file(args: SendArgs, ctx: ToolContext) -> ToolResult:
+        carried = _carried.get()
+        if carried is None or carried.data is None:
+            raise NotDone("The BotDesk app on the computer sends the file.")
+        return await files.keep(ctx, path=args.path, data=carried.data)
+
+    async def fetch_file(args: FetchArgs, ctx: ToolContext) -> ToolResult:
+        carried = _carried.get()
+        if carried is None:
+            raise NotDone("The BotDesk app on the computer gets the file.")
+        entry, carried.data = await files.fetch(ctx, path=args.path, shared=args.shared)
+        return entry
+
+    async def confirm_sent(args: SendArgs, _result: ToolResult, ctx: ToolContext) -> Confirmation:
+        stored = await files.stored(ctx, path=args.path, shared=False)
+        if stored is None:
+            return Confirmation(False, "There's no such file.")
+        if hashlib.sha256(stored).hexdigest() != args.sha256:
+            return Confirmation(False, "The file is there, but it doesn't hold what was sent.")
+        return Confirmation(True, "BotDesk read it back and it holds what was sent.")
+
+    async def undo_sent(args: SendArgs, result: ToolResult, ctx: ToolContext) -> UndoResult:
+        return await files.undo(ctx, path=args.path, shared=False, result=result)
+
     async def undo(args: SaveArgs | EditArgs | DeleteArgs, result: ToolResult, ctx: ToolContext) -> UndoResult:
         return await files.undo(ctx, path=args.path, shared=args.shared, result=result)
 
@@ -201,11 +279,12 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 name="read",
                 title="Read a file",
                 description=(
-                    "Read a file from your folder or the shared folder. Text files (txt, md, csv, json, html…) and "
-                    "PDFs come back as text, a long one part by part: while an answer has next_start, there is more, "
-                    "so read on from there before you say what the file does or doesn't have. A picture (png, "
-                    "jpg, webp, gif) is shown to you, if your model sees pictures; for videos and other files you "
-                    "get their type and size."
+                    "Read a file from your folder or the shared folder. Text files (txt, md, csv, json, html…), "
+                    "PDFs, Word documents, Excel workbooks (each sheet's rows) and PowerPoint slides come back as "
+                    "text, a long one part by part: while an answer has next_start, there is more, so read on from "
+                    "there before you say what the file does or doesn't have. A picture (png, jpg, webp, gif) is "
+                    "shown to you, if your model sees pictures; for videos and other files you get their type and "
+                    "size."
                 ),
                 args_model=ReadArgs,
                 risk="read",
@@ -275,6 +354,39 @@ def manifest(access: FileAccess | None = None) -> PluginManifest:
                 undo=undo,
                 changed=changed,
                 done=lambda args: f"{args.path} deleted",
+            ),
+            ToolSpec(
+                name="send",
+                title="Send a file from the computer",
+                description=(
+                    "Give the people in the chat a file from this computer: a document, a picture, a spreadsheet, a "
+                    "zip. They can't open this computer's folders, so send every file they asked you for, before your "
+                    "last message. It shows under your reply and stays in your folder in BotDesk; the same name "
+                    "again replaces it there."
+                ),
+                args_model=SendArgs,
+                risk="write-internal",
+                handler=send_file,
+                idempotent=True,
+                summarize=lambda args: f"Send {args.path}",
+                confirm=confirm_sent,
+                undo=undo_sent,
+                changed=changed,
+                done=lambda args: f"{args.path} sent",
+            ),
+            ToolSpec(
+                name="fetch",
+                title="Get a file onto the computer",
+                description=(
+                    "Copy a file from BotDesk onto this computer, to open it as it is: a PDF, a picture, an Excel "
+                    "file or a zip someone attached to the chat. The answer says where the copy is. files__list shows "
+                    "what's there."
+                ),
+                args_model=FetchArgs,
+                risk="read",
+                handler=fetch_file,
+                idempotent=True,
+                untrusted_output=True,  # people and web pages put files there
             ),
         ),
         auth=None,

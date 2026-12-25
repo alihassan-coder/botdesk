@@ -1,7 +1,7 @@
 """Bots that come back by themselves and carry on (ADR 0054): follow-ups, and runs in rounds.
 
 Revision ID: 6b1f4d8e2a57
-Revises: b7c2e5f81a94
+Revises: 9e4b7f2c6d13
 Create Date: 2026-12-25 10:00:00
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "6b1f4d8e2a57"
-down_revision: str | Sequence[str] | None = "b7c2e5f81a94"
+down_revision: str | Sequence[str] | None = "9e4b7f2c6d13"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

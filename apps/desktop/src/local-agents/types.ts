@@ -118,6 +118,16 @@ export interface BotTool {
 export interface BotTools {
   tools: BotTool[];
   instructions: string;
+  /** The ones this app does its half of (ADR 0057); null from a server before them, or when the bot has no Files. */
+  files: BotFileTools | null;
+}
+
+/** The tools that move a file between this computer and BotDesk. */
+export interface BotFileTools {
+  tools: BotTool[];
+  instructions: string;
+  /** Of one file. */
+  maxBytes: number;
 }
 
 /** One call of a bot's tool. The same `callId` is the same call: asking again never runs it twice. */

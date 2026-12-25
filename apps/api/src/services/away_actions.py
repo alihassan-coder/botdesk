@@ -12,12 +12,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from src.plugins.files import FILES_SEND
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import is_team_tool
+from src.plugins.workshop import WORKSHOP_WRITE
 from src.services.mcp_server_service import is_mcp_plugin
 from src.services.undo_marks import Mark
 
-SAVED_FILE = "files.save"
+SAVED_FILES = frozenset({"files.save", FILES_SEND, WORKSHOP_WRITE})
 MAX_TITLE = 80
 
 
@@ -172,7 +174,7 @@ def describe(counts: Iterable[ToolCount], files: list[str], registry: ToolRegist
     for used in counts:
         if is_team_tool(used.tool):
             continue  # a handoff is shown as its task
-        if used.tool == SAVED_FILE:
+        if used.tool in SAVED_FILES:
             saves += used.count
             saved += used.marks
             continue
@@ -227,7 +229,7 @@ def _what_went_wrong(call: Call, registry: ToolRegistry) -> tuple[Phrase, bool]:
         once = f"Not allowed to use {_named(call.tool, registry)}"
         return (once, f"{once} ({{n}} times)"), False
     used = ToolCount(call.tool, call.risk, 1)
-    if call.tool == SAVED_FILE:
+    if call.tool in SAVED_FILES:
         return _SAVE_FAILED, False
     phrase = _phrase(used, registry)
     looked = _only_looked(used, phrase, registry)

@@ -15,6 +15,7 @@ runs they're handed and wake the chat (and the desktop, for a new turn).
 """
 
 import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -106,6 +107,9 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
 # What puts something of this computer into the agent's hands: a file, a command's output, another tool's
 # answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
 READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
+# Where the app keeps copies of files that came through BotDesk (ADR 0057), in the bot's working folder: what's in
+# them is outside text, also for a later turn that opens one.
+FROM_OUTSIDE = "from-botdesk"
 
 
 # What people see of a turn
@@ -530,6 +534,8 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     risk = KIND_RISK[kind][0]
     if kind in READS_THE_COMPUTER:
         turn.has_read = True
+    if FROM_OUTSIDE in event.title or FROM_OUTSIDE in (event.detail or ""):
+        await tool_execution_service.mark_run_tainted(db, turn.run_id)
     execution_id = uuid.uuid5(turn.id, event.id)
     args = {"title": event.title}
     row = await db.get(ToolExecution, execution_id)
@@ -636,7 +642,8 @@ async def ask_permission(
             )
             await tell(db, "approval", recorded.approval.id, run.org_id)
     answer = await _answer(db, turn, recorded, settings)
-    if answer.decision == "allow" and ask.kind == "fetch" and not run.tainted:
+    opens_outside = ask.kind == "fetch" or FROM_OUTSIDE in json.dumps(ask.input)
+    if answer.decision == "allow" and opens_outside and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on
     if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
         turn.has_read = run.has_read = True

@@ -9,6 +9,7 @@ import { ComputerTaskPart } from "./computer-task-part";
 import { QuestionPart } from "./question-part";
 import { ReasoningPart } from "./reasoning-part";
 import { FilePart } from "./file-part";
+import { MadeFilePart } from "./made-file-part";
 import { HelpersPart } from "./helpers-part";
 import { HandoffPart } from "./handoff-part";
 import { RoutineCreatedPart } from "./small-parts";
@@ -81,7 +82,7 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
       case "follow-up":
         return <FollowUpPart key={key} part={part} threadId={message.threadId} />;
       case "file":
-        return <FilePart key={key} part={part} />;
+        return message.author.type === "bot" ? <MadeFilePart key={key} part={part} /> : <FilePart key={key} part={part} />;
       case "handoff":
         return <HandoffPart key={key} part={part} />;
       case "receipt":

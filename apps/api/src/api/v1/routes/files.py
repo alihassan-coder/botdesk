@@ -1,11 +1,11 @@
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
+from src.api.bodies import pieces
 from src.api.deps import AppSettings, Db, OrgAccess, Outbound, Vault
 from src.controllers import file_controller
 from src.schemas.file import FileOut, StorageIn, StorageOut
@@ -74,24 +74,20 @@ async def upload_file(
 
 
 @router.get("/files/{file_id}/content")
-async def file_content(file_id: uuid.UUID, access: OrgAccess, db: Db, settings: AppSettings, vault: Vault) -> Response:
+async def file_content(
+    file_id: uuid.UUID, access: OrgAccess, db: Db, settings: AppSettings, vault: Vault, download: bool = False
+) -> Response:
+    """The file's bytes. `download`: as a download, also when the browser could show it."""
     file, data = await file_controller.content(db, access, file_id, settings=settings, vault=vault)
     name = quote(file.path.rsplit("/", 1)[-1])
-    shown = file.content_type in _INLINE or file.content_type.startswith(("video/", "audio/"))
+    shown = not download and (file.content_type in _INLINE or file.content_type.startswith(("video/", "audio/")))
     headers = {
         "Content-Disposition": f"{'inline' if shown else 'attachment'}; filename*=UTF-8''{name}",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox; default-src 'none'",
         "Cache-Control": "private, no-store",
     }
-    # Streamed: hosts such as Vercel refuse a whole response over a few MB.
-    return StreamingResponse(_pieces(data), media_type=file.content_type, headers=headers)
-
-
-async def _pieces(data: bytes, size: int = 64 * 1024) -> AsyncIterator[bytes]:
-    view = memoryview(data)
-    for start in range(0, len(view), size):
-        yield bytes(view[start : start + size])
+    return StreamingResponse(pieces(data), media_type=file.content_type, headers=headers)
 
 
 @router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

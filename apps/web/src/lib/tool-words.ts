@@ -90,7 +90,12 @@ const TOOLS: Record<string, Words> = {
   "files.search": words("Searching its files", "Searched its files", "search its files", { many: (n) => `Searched its files ${n} times` }),
   "files.edit": words("Changing a file", "Changed a file", "change a file", { about: fileAt, short: { doing: "Changing", did: "Changed", base: "change" }, many: (n) => `Changed ${n} files` }),
   "files.save": words("Saving a file", "Saved a file", "save a file", { about: fileAt, short: { doing: "Saving", did: "Saved", base: "save" }, many: (n) => `Saved ${n} files` }),
+  "files.send": words("Sending a file from the computer", "Sent a file from the computer", "send a file from the computer", { about: fileAt, short: { doing: "Sending", did: "Sent", base: "send" }, many: (n) => `Sent ${n} files from the computer` }),
+  "files.fetch": words("Getting a file onto the computer", "Got a file onto the computer", "get a file onto the computer", { about: fileAt, short: { doing: "Getting", did: "Got", base: "get" }, many: (n) => `Got ${n} files onto the computer` }),
   "files.delete": words("Deleting a file", "Deleted a file", "delete a file", { about: fileAt, short: { doing: "Deleting", did: "Deleted", base: "delete" }, many: (n) => `Deleted ${n} files` }),
+
+  "workshop.write": words("Making a file", "Made a file", "make a file", { about: fileAt, short: { doing: "Making", did: "Made", base: "make" }, many: (n) => `Made ${n} files` }),
+  "workshop.run": words("Working it out with code", "Worked it out with code", "work it out with code", { many: (n) => `Worked it out with code, ${n} times` }),
 
   "platform.list_bots": words("Looking at your bots", "Looked at your bots", "look at your bots"),
   "platform.get_bot": words("Looking at a bot's settings", "Looked at a bot's settings", "look at a bot's settings"),
@@ -108,7 +113,8 @@ const INSIDE = new Set([
   "browser.open", "browser.read", "browser.follow", "browser.search", "browser.back", "browser.screenshot", "browser.download",
   "computer.run", "computer.inspect", "computer.start_app", "computer.stop_app", "computer.app_logs", "computer.preview", "computer.open",
   "computer.screenshot", "computer.upload", "computer.download",
-  "files.list", "files.read", "files.search", "files.edit", "files.save",
+  "files.list", "files.read", "files.search", "files.edit", "files.save", "files.send", "files.fetch",
+  "workshop.write", "workshop.run",
   "platform.list_bots", "platform.get_bot", "platform.list_approvals", "platform.usage",
 ]);
 export const staysInside = (tool: string) => INSIDE.has(tool);

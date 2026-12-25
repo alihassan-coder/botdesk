@@ -129,7 +129,8 @@ export const SCREENS: Screen[] = [
     path: "/chat/t_inbox",
     first: async (page, look) => {
       if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
-      await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+      // Not a real tap: on a phone the panel is still sliding in, and the button never holds still for one.
+      await page.getByRole("button", { name: "Edit", exact: true }).last().evaluate((button: HTMLElement) => button.click());
       const choice = page.getByRole("combobox", { name: "When a long task reaches its limit" });
       await choice.evaluate((select) => select.scrollIntoView({ block: "center" }));
     },

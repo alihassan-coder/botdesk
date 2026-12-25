@@ -2,6 +2,8 @@
 
 import json
 import time
+import tracemalloc
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -131,10 +133,26 @@ definitions:
     ],
 )
 def test_paths_are_as_a_call_gives_them(server: str | None, described: str, base: str, path: str) -> None:
-    document = {"openapi": "3.0.0", "paths": {described: {"get": {"summary": "List"}}}}
+    document: dict[str, Any] = {"openapi": "3.0.0", "paths": {described: {"get": {"summary": "List"}}}}
     if server:
         document["servers"] = [{"url": server}]
     assert read(json.dumps(document).encode(), base=base).operations[0]["path"] == path
+
+
+def test_the_server_that_counts_is_the_one_at_the_address() -> None:
+    upload = {"post": {"summary": "Upload", "servers": [{"url": "https://files.acme.dev"}]}}
+    old = {"get": {"summary": "Old"}, "servers": [{"url": "https://api.acme.dev/v0"}]}
+    document: dict[str, Any] = {
+        "openapi": "3.1.0",
+        "servers": [{"url": "https://sandbox.acme.dev/beta"}, {"url": "https://api.acme.dev/v1"}, {"url": 3}],
+        "paths": {"/orders": {"get": {"summary": "List"}}, "/files": upload, "/old": old},
+    }
+    here = read(json.dumps(document).encode(), base="https://api.acme.dev")
+    assert [operation["path"] for operation in here.operations] == ["/v1/orders", "/v0/old"]
+    assert here.left_out == 1  # at another address, which bots don't reach
+    # When none of them is the address given, they say nothing about it.
+    elsewhere = read(json.dumps(document).encode(), base="https://acme.example/api")
+    assert [operation["path"] for operation in elsewhere.operations] == ["/orders", "/files", "/old"]
 
 
 def test_a_bot_finds_what_it_needs() -> None:
@@ -145,6 +163,9 @@ def test_a_bot_finds_what_it_needs() -> None:
     assert search(operations, "POST /orders", limit=5) == [operations[1]]
     assert search(operations, "post /orders/42/refund", limit=5) == [operations[2]]
     assert search(operations, "weather", limit=5) == []
+    users = [{"method": "GET", "path": path, "what": ""} for path in ("/users/{id}", "/users/me")]
+    assert search(users, "GET /users/me", limit=5) == [users[1]]
+    assert search(users, "GET /users/7", limit=5) == [users[0]]
 
 
 @pytest.mark.parametrize(
@@ -208,6 +229,58 @@ def test_a_description_made_to_never_end_does() -> None:
     ring = {"A": {"$ref": "#/components/schemas/B"}, "B": {"$ref": "#/components/schemas/A"}}
     paths = {"/a": {"post": {"requestBody": {"content": {"application/json": {"schema": ring["A"]}}}}}}
     assert _quickly({"openapi": "3.0.0", "paths": paths, "components": {"schemas": ring}})[0]["body"] == "value"
+
+
+def _small(document: Any) -> bytes:
+    content = json.dumps(document, separators=(",", ":")).encode()
+    assert len(content) < 200_000
+    return content
+
+
+def test_a_small_one_that_points_at_long_lists_again_and_again() -> None:
+    """Parameters, kinds of body and required fields: each list long, and used by every operation."""
+    many = 10_000
+    text = {"properties": {"a": {"type": "string"}}, "required": ["a"] * many}
+    shared = {
+        "x": {"parameters": [{}] * many, "get": {}},
+        "kinds": {"content": {f"{n:x}": 0 for n in range(many // 4)}},
+        "text": text,
+        "twenty": {"properties": {f"p{n}": {"properties": {"z": {"$ref": "#/text"}}} for n in range(100)}},
+        "far": {"$ref": "#/" + "a/" * 5000},
+    }
+    body = {"requestBody": {"content": {"application/json": {"schema": {"$ref": "#/twenty"}}}}}
+    paths: dict[str, Any] = {f"/{n}": {"$ref": "#/x"} for n in range(500)}
+    paths |= {f"/k{n}": {"post": {"requestBody": {"$ref": "#/kinds"}}} for n in range(300)}
+    paths |= {f"/t{n}": {"post": body} for n in range(300)}
+    paths |= {f"/f{n}": {"$ref": "#/far"} for n in range(300)}
+    content = _small({"openapi": "3.0.0", **shared, "paths": paths})
+    assert len(_quickly(content)) == 1100
+
+
+def test_a_small_one_doesnt_grow_in_memory() -> None:
+    names = ["m0", "m1", "m2", "m3"]
+    parts: dict[str, Any] = {"m0": {"required": ["a"] * 10_000, "properties": {"a": {"type": "string"}}}}
+    parts |= {name: {"allOf": [{"$ref": f"#/{before}"}] * 20} for before, name in pairwise(names)}
+    body = {"requestBody": {"content": {"application/json": {"schema": {"$ref": "#/m3"}}}}}
+    content = _small({"openapi": "3.0.0", **parts, "paths": {"/a": {"post": body}}})
+    tracemalloc.start()
+    try:
+        assert list(_quickly(content)[0]["body"]) == ["a"]
+        assert tracemalloc.get_traced_memory()[1] < 20_000_000
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("yaml", [False, True])
+def test_it_stops_by_itself_when_the_time_is_up(yaml: bool) -> None:
+    """Nobody can stop a thread from outside."""
+    lines = [f"  /{n}: {{get: {{summary: List}}}}" for n in range(20_000)]
+    paths = {f"/{n}": {"get": {"summary": "List"}} for n in range(20_000)}
+    content = "\n".join(["openapi: 3.0.0", "paths:", *lines]) if yaml else json.dumps({"openapi": "3", "paths": paths})
+    started = time.monotonic()
+    with pytest.raises(NotADescription, match="too long"):
+        read(content.encode(), base=BASE, until=started)
+    assert time.monotonic() - started < 2
 
 
 def test_yaml_that_holds_itself_or_grows_without_end() -> None:

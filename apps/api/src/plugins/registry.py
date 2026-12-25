@@ -29,6 +29,7 @@ MODEL_NAME_SEPARATOR = "__"
 class RegisteredTool:
     plugin_id: str
     spec: ToolSpec
+    version: str = ""  # its plugin's
 
     @property
     def name(self) -> str:
@@ -65,7 +66,7 @@ class ToolRegistry:
         validate_manifest(plugin)
         if plugin.id in self._plugins:
             raise ValueError(f"Plugin {plugin.id!r} is already registered.")
-        tools = [RegisteredTool(plugin.id, spec) for spec in plugin.tools]
+        tools = [RegisteredTool(plugin.id, spec, plugin.version) for spec in plugin.tools]
         for tool in tools:
             if tool.name in self._tools:
                 raise ValueError(f"Tool {tool.name!r} is declared twice.")

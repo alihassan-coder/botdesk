@@ -7,14 +7,17 @@ which a bot searches with `look_up`. It's outside text: it only ever reaches a m
 
 import json
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import yaml
 
 from src.own_apis import plain_yaml
+from src.own_apis.address import MAX_ADDRESS
 from src.runtime.tool_search import rank, words
 
 MAX_JSON = 12 * 1024 * 1024  # GitHub's is 9 MB, Stripe's 7
@@ -25,13 +28,18 @@ MAX_KEPT = 3 * 1024 * 1024  # of everything together, as JSON
 MAX_DETAIL = 6000  # characters of one operation's parameters and body
 MAX_FIELDS = 120  # in one operation, nested ones included
 MAX_DEPTH = 4
-MAX_LOOKS = 1500  # schemas one operation may look into, and
+MAX_LISTED = 200  # of one list: parameters, required fields, kinds of body, servers
+MAX_REF = 500  # characters
+MAX_LOOKS = 1500  # parameters and schemas one operation may look into, and
 MAX_LOOKS_IN_ALL = 150_000  # all of them together: a description can name the same thing a million times over
+READ_SECONDS = 20.0
 SHORT = 200
 METHODS = ("get", "post", "put", "patch", "delete")
 _NAME_WEIGHT = 3
 _AGAIN = "the same again"
 _UNSEEN = "not looked into"
+_TOO_SLOW = "That description takes too long to read."
+_USED = ("type", "format", "enum", "description", "items", "properties", "required")  # of a schema
 _PAGE_NAMES_IT = re.compile(r"""["'(]([^"'()\s]{1,300}?\.(?:json|ya?ml))["')]""")
 
 Operation = dict[str, Any]
@@ -49,15 +57,18 @@ class Description:
     left_out: int  # operations beyond what is kept
 
 
-def read(content: bytes, *, base: str) -> Description:
+def read(content: bytes, *, base: str, until: float | None = None) -> Description:
     """Every operation, with paths as a call gives them (behind `base`). Takes a while for a big one: not in the
-    event loop."""
-    document = _loaded(content)
+    event loop. `until` (`time.monotonic()`): it gives up then, by itself, because nobody can stop a thread."""
+    until = time.monotonic() + READ_SECONDS if until is None else until
+    document = _loaded(content, until)
     paths = document.get("paths")
     if not ("openapi" in document or "swagger" in document) or not isinstance(paths, Mapping):
         raise NotADescription("It isn't an OpenAPI description.")
-    reader = _Reader(document)
-    own, here = _own_base(document), _path_of(base)
+    reader = _Reader(document, until)
+    here = _path_of(base)
+    home = _at_home(document.get("servers"), base)
+    own = _first_base(document) if home is None else home
     operations: list[Operation] = []
     left_out = size = 0
     for path, item in paths.items():
@@ -68,10 +79,15 @@ def read(content: bytes, *, base: str) -> Description:
             found = item.get(method)
             if not isinstance(found, Mapping):
                 continue
-            if len(operations) >= MAX_OPERATIONS or size > MAX_KEPT:
-                left_out += 1
+            there: str | None = own
+            if servers := found.get("servers") or item.get("servers"):
+                there = _at_home(servers, base)
+            if there is None and home is None:
+                there = own  # none of its servers is the address given, so they say nothing about it
+            if there is None or len(operations) >= MAX_OPERATIONS or size > MAX_KEPT:
+                left_out += 1  # too many, or at another address, which bots don't reach
                 continue
-            operation = reader.operation(method, _behind(own, here, path[:MAX_PATH]), found, item.get("parameters"))
+            operation = reader.operation(method, _behind(there, here, path[:MAX_PATH]), found, item.get("parameters"))
             size += len(json.dumps(operation))
             operations.append(operation)
     if not operations:
@@ -93,8 +109,8 @@ def search(operations: Sequence[Operation], query: str, *, limit: int) -> list[O
     method, _, path = query.strip().partition(" ")
     if method.lower() in METHODS and path.startswith("/"):
         exact = [o for o in operations if o["method"] == method.upper() and same_path(o["path"], path.strip())]
-        if exact:
-            return exact[:1]
+        if exact:  # `/users/me` rather than `/users/{id}`
+            return [min(exact, key=lambda operation: operation["path"].count("{"))]
     texts = [_words_of(operation) for operation in operations]
     return [operations[position] for position in rank(texts, query, limit=limit)]
 
@@ -114,7 +130,12 @@ def _words_of(operation: Operation) -> list[str]:
     return name * _NAME_WEIGHT + words(f"{operation['method']} {rest[:2000]}")
 
 
-def _loaded(content: bytes) -> Mapping[str, Any]:
+def _still(until: float) -> None:
+    if time.monotonic() > until:
+        raise NotADescription(_TOO_SLOW)
+
+
+def _loaded(content: bytes, until: float) -> Mapping[str, Any]:
     start = content[:200].lstrip(b"\xef\xbb\xbf \t\r\n")
     try:
         if start.startswith(b"{"):
@@ -128,7 +149,7 @@ def _loaded(content: bytes) -> Mapping[str, Any]:
                 raise NotADescription(
                     f"That description is larger than {MAX_YAML // 1024 // 1024} MB. Link its JSON form if it has one."
                 )
-            document = plain_yaml.load(content)
+            document = plain_yaml.load(content, still=lambda: _still(until))
     except NotADescription:
         raise
     except (ValueError, yaml.YAMLError, RecursionError) as error:
@@ -138,19 +159,38 @@ def _loaded(content: bytes) -> Mapping[str, Any]:
     return document
 
 
-def _own_base(document: Mapping[str, Any]) -> str:
+def _first_base(document: Mapping[str, Any]) -> str:
     """The path the description's own paths stand behind (`/v1`)."""
     servers = document.get("servers")
     first = servers[0] if isinstance(servers, list) and servers else None
     url = first.get("url") if isinstance(first, Mapping) else document.get("basePath")
-    return _path_of(url) if isinstance(url, str) else ""
+    return _path_of(url)
 
 
-def _path_of(url: str) -> str:
+def _at_home(servers: Any, base: str) -> str | None:
+    """The path of the one of `servers` that `base` is at: the same host, and the longest path that leads there. None
+    when it's none of them."""
+    home, here = _split(base).hostname, _path_of(base)
+    paths = []
+    for server in servers[:MAX_LISTED] if isinstance(servers, list) else []:
+        url = server.get("url") if isinstance(server, Mapping) else None
+        if isinstance(url, str) and _split(url).hostname in (None, home):  # None: just a path
+            paths.append(_path_of(url))
+    return max(paths, key=lambda path: len(path) if (here + "/").startswith(path + "/") else -1, default=None)
+
+
+def _split(url: Any) -> SplitResult:
+    """The parts of an address; of anything else, nothing."""
     try:
-        return urlsplit(url).path.rstrip("/")
+        parts = urlsplit(url[:MAX_ADDRESS] if isinstance(url, str) else "")
+        _ = parts.hostname  # raises too
+        return parts
     except ValueError:
-        return ""
+        return urlsplit("")
+
+
+def _path_of(url: Any) -> str:
+    return _split(url).path.rstrip("/")
 
 
 def _behind(own: str, here: str, path: str) -> str:
@@ -169,18 +209,21 @@ def _short(value: Any, most: int = SHORT) -> str:
 
 
 class _Reader:
-    """Shortens one document's operations. `$ref`s are followed inside the document only, and not in circles."""
+    """Shortens one document's operations. `$ref`s are followed inside the document only, and not in circles. A small
+    document can point at the same thing without end, so everything it goes through is cut, counted and timed."""
 
-    def __init__(self, document: Mapping[str, Any]) -> None:
+    def __init__(self, document: Mapping[str, Any], until: float) -> None:
         self._document = document
+        self._until = until
         self._left = 0  # fields this operation may still list
         self._looks = 0  # schemas it may still look into
         self._looks_in_all = MAX_LOOKS_IN_ALL
 
     def at(self, value: Any, seen: tuple[str, ...] = ()) -> Mapping[str, Any]:
         """What `value` is or points to; empty when that's nowhere here."""
+        _still(self._until)
         while isinstance(value, Mapping) and isinstance(ref := value.get("$ref"), str):
-            if ref in seen or not ref.startswith("#/") or len(seen) > 20:
+            if ref in seen or not ref.startswith("#/") or len(seen) > 20 or len(ref) > MAX_REF:
                 return {}
             seen = (*seen, ref)
             found: Any = self._document
@@ -210,12 +253,15 @@ class _Reader:
 
     @staticmethod
     def _list(value: Any) -> list[Any]:
-        return value if isinstance(value, list) else []
+        return value[:MAX_LISTED] if isinstance(value, list) else []
 
     def _parameters(self, given: list[Any]) -> dict[str, Any]:
         places = {"query": "query", "path": "in_path", "header": "headers", "formData": "form"}
         out: dict[str, Any] = {}
         for each in given:
+            self._looks -= 1
+            if self._looks < 0:
+                break
             parameter = self.at(each)
             place, name = parameter.get("in"), _short(parameter.get("name"), 100)
             if not name:
@@ -231,7 +277,7 @@ class _Reader:
         content = self.at(found.get("requestBody")).get("content")
         if not isinstance(content, Mapping):
             return {}
-        for kind, media in content.items():
+        for kind, media in islice(content.items(), MAX_LISTED):
             if not isinstance(media, Mapping):
                 continue
             if "json" in str(kind):
@@ -239,7 +285,7 @@ class _Reader:
             if str(kind).startswith("application/x-www-form-urlencoded"):
                 return {"form": self._schema(media.get("schema"), 0, ())}
         return {
-            "body": f"It takes {', '.join(str(kind)[:60] for kind in list(content)[:3])}, which BotDesk can't send."
+            "body": f"It takes {', '.join(str(kind)[:60] for kind in islice(content, 3))}, which BotDesk can't send."
         }
 
     def _schema(self, schema: Any, depth: int, seen: tuple[str, ...]) -> Any:
@@ -257,8 +303,7 @@ class _Reader:
         if isinstance(fields, Mapping) and fields:
             if depth >= MAX_DEPTH:
                 return "object"
-            required = whole.get("required")
-            must = {each for each in required if isinstance(each, str)} if isinstance(required, list) else set()
+            must = {each for each in self._list(whole.get("required")) if isinstance(each, str)}
             out: dict[str, Any] = {}
             for name, field in fields.items():
                 if self._left <= 0:
@@ -288,16 +333,16 @@ class _Reader:
             return schema
         fields: dict[str, Any] = {}
         required: list[Any] = []
-        out: dict[str, Any] = dict(schema)
+        out: dict[str, Any] = {key: schema[key] for key in _USED if key in schema}
         for part in [*parts[:20], {key: value for key, value in schema.items() if key in ("properties", "required")}]:
             ref = part.get("$ref") if isinstance(part, Mapping) else None
             if isinstance(ref, str) and ref in seen:
                 continue
             found = self._merged(self.at(part), (*seen, ref) if isinstance(ref, str) else (*seen, ""))
             own = found.get("properties")
-            fields |= dict(own) if isinstance(own, Mapping) else {}
-            required += self._list(found.get("required"))
-            out = {**found, **out}
+            fields |= dict(islice(own.items(), MAX_FIELDS + 1)) if isinstance(own, Mapping) else {}
+            required = (required + self._list(found.get("required")))[:MAX_LISTED]
+            out = {key: found[key] for key in _USED if key in found} | out
         return out | ({"properties": fields, "required": required} if fields else {})
 
     def _line(self, schema: Mapping[str, Any], parameter: Mapping[str, Any]) -> str:

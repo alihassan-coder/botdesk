@@ -77,6 +77,7 @@ PrepDecision = Literal["auto", "ask", "deny", "invalid"]
 MAX_ATTEMPTS = 2
 KEPT_STOPPING = "BotDesk stopped working twice while this was running, so it wasn't finished and isn't tried again."
 ACCOUNT_CHANGED = "The account for this app changed after this was decided, so it wasn't done. Ask again."
+APP_CHANGED = "This app's address or key changed after this was decided, so it wasn't done. Ask again."
 ONLY_GIVEN_ADDRESSES = (
     "After outside text you can still open a web address exactly as a person wrote it here or as it stands in "
     f"a web search or web page you read, up to {GIVEN_ADDRESS_LIMIT} of the latter; any other address counts as "
@@ -274,6 +275,7 @@ async def record(
         trace=call.trace,
         error=call.refusal,
         connection_id=call.connection.id if call.connection else None,
+        tied_to=_tied_to(call.tool),
         helper_of=helper_of,
     )
     return await executions.record_call(db, run, new, draft)
@@ -358,6 +360,7 @@ class StartedCall:
     tool_name: str
     args: dict[str, Any]
     connection_id: uuid.UUID | None  # the account it was decided with
+    tied_to: str | None  # the address and key of an own API it was decided for
     reads_on: bool = True  # who called it has `read_result`; a web helper is told to ask for less instead
 
 
@@ -368,8 +371,20 @@ async def start(db: AsyncSession, reporter: RunReporter, row: ToolExecution) -> 
         return None
     reporter.add(db, "tool_started", _started_event(row.id, row.tool_name, row.risk, row.args))
     return StartedCall(
-        row.id, row.tool_call_id, row.tool_name, row.args, row.connection_id, reads_on=row.helper_of is None
+        row.id,
+        row.tool_call_id,
+        row.tool_name,
+        row.args,
+        row.connection_id,
+        row.tied_to,
+        reads_on=row.helper_of is None,
     )
+
+
+def _tied_to(tool: RegisteredTool | None) -> str | None:
+    """An organization's own API is one address and one key (ADR 0060): with others it's another app, whatever its
+    name still says. Other apps' accounts are connections, which a call remembers by themselves."""
+    return tool.version if tool is not None and is_own_api(tool.plugin_id) else None
 
 
 async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
@@ -379,7 +394,13 @@ async def run_started(deps: ExecuteDeps, call: StartedCall) -> ToolOutcome:
     note = partial(_note_unknown, deps, call.execution_id, call.tool_name)
     try:
         result, failed = await _run_tool(
-            deps, tool, call.tool_call_id, call.args, decided_with=call.connection_id, stopped=note
+            deps,
+            tool,
+            call.tool_call_id,
+            call.args,
+            decided_with=call.connection_id,
+            decided_for=call.tied_to,
+            stopped=note,
         )
     except OutcomeUnknown as unknown:
         await note(str(unknown))
@@ -431,19 +452,23 @@ async def _run_tool(
     args: dict[str, Any],
     *,
     decided_with: uuid.UUID | None,
+    decided_for: str | None = None,
     stopped: Callable[[str], Awaitable[None]] | None = None,
 ) -> tuple[dict[str, Any] | None, _Failed | None]:
     """Call the plugin with a timeout. Returns (result, None) or (None, how it failed). Raises
     `OutcomeUnknown` when it failed but may still have changed something outside BotDesk.
-    `decided_with`: the connection the call was recorded (and maybe approved) with. `stopped` is
-    told why when the call is cancelled midway (Stop, the run's time limit, a worker shutting
-    down) and may have happened: a cancellation carries nothing out, so it's said on the way."""
+    `decided_with`: the connection the call was recorded (and maybe approved) with. `decided_for`: the
+    address and key of the own API it was. `stopped` is told why when the call is cancelled midway (Stop,
+    the run's time limit, a worker shutting down) and may have happened: a cancellation carries nothing
+    out, so it's said on the way."""
     if tool is None:
         return None, _Failed("This tool isn't available any more.")
     if decided_with != deps.connection_ids.get(tool.plugin_id):
         # The bot's account for this app changed after the call was decided: never run it on
         # an account nobody decided about.
         return None, _Failed(ACCOUNT_CHANGED)
+    if decided_for != _tied_to(tool):
+        return None, _Failed(APP_CHANGED)
     timeout = time_limit(tool, deps.timeout_seconds)
     try:
         parsed = tool.spec.args_model.model_validate(args)  # checked before: fails only if the tool changed

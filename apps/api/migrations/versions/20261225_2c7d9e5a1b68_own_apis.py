@@ -1,5 +1,5 @@
-"""Apps an organization connects by the address of their API and a key (ADR 0060). A new table: the version running
-meanwhile isn't affected.
+"""Apps an organization connects by the address of their API and a key (ADR 0060), and which address and key a call
+to one was decided for. A new table and an empty column: the version running meanwhile isn't affected.
 
 Revision ID: 2c7d9e5a1b68
 Revises: 6b1f4d8e2a57
@@ -57,8 +57,10 @@ def upgrade() -> None:
         sa.UniqueConstraint("org_id", "name", name="uq_own_apis_org_id_name"),
     )
     op.create_index(op.f("ix_own_apis_org_id"), "own_apis", ["org_id"], unique=False)
+    op.add_column("tool_executions", sa.Column("tied_to", sa.String(length=32), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("tool_executions", "tied_to")
     op.drop_index(op.f("ix_own_apis_org_id"), table_name="own_apis")
     op.drop_table("own_apis")

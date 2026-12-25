@@ -176,6 +176,9 @@ class ToolExecution(IdMixin, CreatedAtMixin, Base):
     attempts: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     # The account the call worked on (ADR 0010 §9), when its plugin has one.
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("connections.id", ondelete="SET NULL"))
+    # For an organization's own API (ADR 0060): which address and key it was decided for (a hash of them). With others
+    # it isn't done, however long it waited for a yes.
+    tied_to: Mapped[str | None] = mapped_column(String(32))
     # A helper's lookup (ADR 0047): the `web.helpers` call that sent the helper out. Empty: the bot's own call.
     # Not a foreign key: both rows go with their run, and one would search the table for each row deleted.
     helper_of: Mapped[uuid.UUID | None]

@@ -9,6 +9,8 @@
 A wrong path or header is turned down while the arguments are checked, before anybody is asked about it. What the
 API says is outside text and taints the run. The API reaches one host, so its tools' egress is `fixed`."""
 
+import asyncio
+import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar, Literal
@@ -20,7 +22,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from src.core.secrets import SecretUnreadable
 from src.models import OwnApi
 from src.own_apis import address, calls, key
-from src.own_apis.calls import Pairs, Place
+from src.own_apis.address import Pairs
+from src.own_apis.calls import Place
 from src.own_apis.description import Operation, search
 from src.services.mcp_server_service import McpRuntime
 
@@ -28,10 +31,12 @@ PLUGIN_PREFIX = "api-"
 CALL_TIMEOUT_SECONDS = 60.0  # the whole call; the tool pipeline enforces it
 _HTTP_TIMEOUT = httpx.Timeout(50.0, connect=10.0)
 FOUND_PER_LOOK = 5
+MAX_PAIRS = 500  # names and values, a list's each counted
 UNREADABLE = (
     "{name}'s saved key can't be read any more (did SECRET_KEY change?). An owner or admin can give it again in "
     "Connect apps."
 )
+NOT_SENDABLE = "It holds half of a character, or a number that isn't one. No app can read that."
 Reads = Callable[[], Awaitable[list[Operation]]]
 
 
@@ -65,7 +70,7 @@ class _Asks(BaseModel):
     @field_validator("query")
     @classmethod
     def plain_query(cls, value: dict[str, Any]) -> dict[str, Any]:
-        pairs(value)
+        address.refuse_turning(name for name, _ in pairs(value))
         if cls.key_param is not None and cls.key_param in value:
             raise ValueError(f"BotDesk adds {cls.key_param} itself. Leave it out.")
         return value
@@ -79,7 +84,7 @@ class _Asks(BaseModel):
 class ReadArgs(_Asks):
     @model_validator(mode="after")
     def only_reads(self) -> "ReadArgs":
-        address.refuse_acting(self.path, self.query)
+        address.refuse_acting(self.path, pairs(self.query))
         return self
 
 
@@ -93,9 +98,21 @@ class ChangeArgs(_Asks):
         description='Instead of body, for apps that take a form: {"amount": 500, "items[0][price]": "p_1"}.',
     )
 
+    @field_validator("body")
+    @classmethod
+    def plain_body(cls, value: dict[str, Any] | list[Any] | None) -> dict[str, Any] | list[Any] | None:
+        _check_sendable(value)
+        address.refuse_turning(value if isinstance(value, dict) else ())
+        return value
+
+    @field_validator("form")
+    @classmethod
+    def plain_form(cls, value: dict[str, Any]) -> dict[str, Any]:
+        address.refuse_turning(name for name, _ in pairs(value))
+        return value
+
     @model_validator(mode="after")
     def one_body(self) -> "ChangeArgs":
-        pairs(self.form)
         if self.form and self.body is not None:
             raise ValueError("Send body or form, not both.")
         if self.method == "GET" and (self.form or self.body is not None):
@@ -127,7 +144,18 @@ def pairs(values: Mapping[str, Any]) -> Pairs:
             if isinstance(each, dict | list):
                 raise ValueError(f"{name} holds more than one plain value. Give it as {name}[field] or as text.")
             out.append((name, ("true" if each else "false") if isinstance(each, bool) else str(each)))
+            if len(out) > MAX_PAIRS:
+                raise ValueError(f"That's more than {MAX_PAIRS} values.")
+    _check_sendable(out)
     return out
+
+
+def _check_sendable(value: Any) -> None:
+    """Said while the arguments are checked: found out while sending, it would look like something may have happened."""
+    try:
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
+    except (ValueError, RecursionError) as error:
+        raise ValueError(NOT_SENDABLE) from error
 
 
 # The plugin
@@ -136,7 +164,7 @@ def pairs(values: Mapping[str, Any]) -> Pairs:
 def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManifest:
     """The API as a plugin. `operations` reads its description, when a bot looks something up."""
     place = place_of(api, runtime)
-    name, plugin_id = api.name, api.plugin_id
+    name, plugin_id, host = api.name, api.plugin_id, address.host_of(api.address)
     how = _how(api)
     about = f"\n\nWhat the organization's admins say about it: {api.about}" if api.about else ""
     taken = {
@@ -173,7 +201,9 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
             )
 
     async def look_up(asked: Any, _ctx: ToolContext) -> dict[str, Any]:
-        found = search(known := await operations(), asked.what, limit=FOUND_PER_LOOK)
+        known = await operations()
+        # In a thread: ranking 1,500 of them takes a good part of a second.
+        found = await asyncio.to_thread(search, known, asked.what, limit=FOUND_PER_LOOK)
         if not found:
             raise NotDone(
                 f"Nothing in {name}'s description matches that. Try other words, like the name of the thing.",
@@ -208,7 +238,7 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
             risk="external-send",
             handler=change,
             untrusted_output=True,
-            summarize=lambda asked: f"{_DOES[asked.method]} {asked.path} in {name}",
+            summarize=lambda asked: f"{_DOES[asked.method]} {asked.path} in {name} ({host})",
             done=lambda asked: f"{_DID[asked.method]} {asked.path} in {name}",
         ),
         ToolSpec(
@@ -222,7 +252,7 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
             risk="destructive",
             handler=delete,
             untrusted_output=True,
-            summarize=lambda asked: f"Delete {asked.path} in {name}",
+            summarize=lambda asked: f"Delete {asked.path} in {name} ({host})",
             done=lambda asked: f"Deleted {asked.path} in {name}",
         ),
     ]
@@ -248,10 +278,17 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
     return PluginManifest(
         id=plugin_id,
         name=name,
-        version="1",
-        description=f"An app of this organization, at {address.host_of(api.address)}.",
+        version=version_of(api),
+        description=f"An app of this organization, at {host}.",
         tools=tuple(tools),
     )
+
+
+def version_of(api: OwnApi) -> str:
+    """Another one whenever its address or key changes: what a person said yes to for the one isn't done with the
+    other (`tool_pipeline`). A key is sealed anew only when it changes."""
+    where = json.dumps([api.address, api.key_kind, api.key_name, api.encrypted_key])
+    return hashlib.sha256(where.encode()).hexdigest()[:32]
 
 
 _DOES = {"POST": "Send to", "PUT": "Replace", "PATCH": "Change", "GET": "Set off"}

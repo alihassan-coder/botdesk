@@ -420,7 +420,7 @@ export interface ArgsSchema {
 }
 
 export interface ArgSchema {
-  type?: "string" | "number" | "integer" | "boolean";
+  type?: "string" | "number" | "integer" | "boolean" | "object" | "array";
   title?: string;
   description?: string;
   enum?: (string | number)[];

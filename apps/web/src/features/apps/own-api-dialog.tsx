@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { actions, useBots } from "@/data/store";
 import type { OwnApi, OwnApiTest } from "@/data/types";
-import { docsLine, formOf, inputOf, isMissing, keepsKey, KEY_KINDS, type OwnApiForm } from "@/lib/own-api";
+import { askedOf, docsLine, formOf, inputOf, isMissing, keepsKey, KEY_KINDS, losesBots, type OwnApiForm } from "@/lib/own-api";
 import { OwnApiAccess } from "./bot-access";
 
 /**
@@ -25,7 +25,7 @@ export function OwnApiDialog({ open, api = null, onClose }: { open: boolean; api
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto">
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         {open && (added ? <Connected api={added} onDone={close} /> : <OwnApiFormFields key={api?.id ?? "new"} saved={api} onAdded={setAdded} onClose={close} />)}
       </DialogContent>
     </Dialog>
@@ -40,7 +40,7 @@ function Connected({ api, onDone }: { api: OwnApi; onDone: () => void }) {
       <DialogHeader>
         <DialogTitle>{api.name} is connected</DialogTitle>
         <DialogDescription>
-          {docsLine(api)}.{api.docsKind === "none" && " Without it they have to guess its addresses. Add a link to it, or a few words about it, with Edit."}
+          {docsLine(api)}.{api.docsKind === "none" && " Without it, bots have to guess its addresses. Add a link to it, or a few words about it, with Edit."}
         </DialogDescription>
       </DialogHeader>
       {hasBots ? <OwnApiAccess api={api} onDone={onDone} /> : (
@@ -92,7 +92,7 @@ function OwnApiFormFields({ saved, onAdded, onClose }: { saved: OwnApi | null; o
       <Field>
         <FieldLabel htmlFor="own-api-address">Address of its API</FieldLabel>
         <Input id="own-api-address" type="url" inputMode="url" value={form.address} onChange={(e) => set({ address: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" required />
-        <FieldDescription>Bots only reach what is under this address.</FieldDescription>
+        <FieldDescription>Bots only reach what is under this address. Everyone here can see it, so a key in it isn&apos;t kept secret.</FieldDescription>
       </Field>
 
       <Field>
@@ -122,12 +122,12 @@ function OwnApiFormFields({ saved, onAdded, onClose }: { saved: OwnApi | null; o
       <Alert>
         <TriangleAlert />
         <AlertDescription>
-          A bot with this app can read everything this key can, for anyone who talks to that bot. It asks before it changes anything. For bots that only look things up, use a key that can only read.
+          A bot with this app can read everything this key can, for anyone who talks to that bot. Whether it asks before it changes something depends on its security level: on Autonomous and Full access it may not. For bots that only look things up, use a key that can only read.
         </AlertDescription>
       </Alert>
 
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <DialogFooter>
+      <DialogFooter className="sticky -bottom-4 bg-muted">
         <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={saving || isMissing(form, saved)}>{saving ? (saved ? "Saving…" : "Connecting…") : saved ? "Save" : "Connect"}</Button>
       </DialogFooter>
@@ -165,6 +165,7 @@ function KeyFields({ form, saved, set }: { form: OwnApiForm; saved: OwnApi | nul
           : saved && saved.keyKind !== "none"
             ? "This is another place, so it needs its key again."
             : "Kept encrypted. Nobody can read it back, bots included."}
+        {losesBots(form, saved) && " Bots that use this app now lose it: choose them again in their Tools."}
       </FieldDescription>
     </div>
   );
@@ -174,14 +175,16 @@ function KeyFields({ form, saved, set }: { form: OwnApiForm; saved: OwnApi | nul
 function TryIt({ form, saved }: { form: OwnApiForm; saved: OwnApi | null }) {
   const [path, setPath] = useState("");
   const [asking, setAsking] = useState(false);
-  const [answer, setAnswer] = useState<OwnApiTest | null>(null);
+  const [last, setLast] = useState<{ about: string; test: OwnApiTest } | null>(null);
+  const answer = last?.about === askedOf(form, path) ? last.test : null;
 
   async function ask() {
+    const about = askedOf(form, path);
     setAsking(true);
-    setAnswer(null);
+    setLast(null);
     const result = await actions.testOwnApi(inputOf(form), path.trim(), saved?.id);
     setAsking(false);
-    setAnswer(result.ok ? result.test : { outcome: "error", message: result.error });
+    setLast({ about, test: result.ok ? result.test : { outcome: "error", message: result.error } });
   }
 
   const works = answer?.outcome === "answered";

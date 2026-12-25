@@ -58,6 +58,13 @@ const placeOf = (address: string): string => {
 export const keepsKey = (form: OwnApiForm, saved: OwnApi | null): boolean =>
   saved !== null && saved.keyKind !== "none" && form.keyKind !== "none" && placeOf(form.address) === placeOf(saved.address);
 
+/** Its first key makes it the organization's account: its bots lose it, since a member may have switched it on for them. */
+export const losesBots = (form: OwnApiForm, saved: OwnApi | null): boolean => saved?.keyKind === "none" && form.keyKind !== "none";
+
+/** What an answer to "Try it" was about: with any of these changed it says nothing any more. */
+export const askedOf = (form: OwnApiForm, path: string): string =>
+  JSON.stringify([form.address.trim(), form.keyKind, form.keyName.trim(), form.key.trim(), path.trim()]);
+
 /** Whether something needed is still empty. */
 export function isMissing(form: OwnApiForm, saved: OwnApi | null): boolean {
   if (!form.name.trim() || !form.address.trim()) return true;

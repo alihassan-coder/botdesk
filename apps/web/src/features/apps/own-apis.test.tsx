@@ -63,6 +63,9 @@ describe("Any other app on the API", () => {
     expect(await screen.findByText("It didn't accept the key (401).")).toBeInTheDocument();
     expect(sent("POST /api/v1/orgs/o1/own-apis")).toEqual([]);
     expect(sent("POST /api/v1/orgs/o1/own-apis/test")).toMatchObject([{ path: "/orders", key: KEY }]);
+    await user.type(screen.getByLabelText("Key"), "x"); // another key: that answer isn't about it
+    expect(screen.queryByText("It didn't accept the key (401).")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Key"), "{Backspace}");
 
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await screen.findByRole("dialog", { name: "Acme shop is connected" });
@@ -92,6 +95,16 @@ describe("Any other app on the API", () => {
 
     expect(await screen.findByRole("listitem", { name: "Our shop" })).toBeInTheDocument();
     expect(sent("PUT /api/v1/orgs/o1/own-apis/a1")[0]).not.toHaveProperty("key");
+  });
+
+  it("says that its bots lose it when it gets its first key", async () => {
+    api.routes[list] = { status: 200, body: [{ ...apiShop, keyKind: "none" }] };
+    const { user } = await open();
+    await user.click(within(await row()).getByRole("button", { name: "Edit Acme shop" }));
+    expect(screen.queryByText(/lose it/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "How it takes its key" }));
+    await user.click(await screen.findByRole("option", { name: "Bearer token" }));
+    expect(screen.getByText(/Bots that use this app now lose it/)).toBeInTheDocument();
   });
 
   it("removes it after asking", async () => {

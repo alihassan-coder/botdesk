@@ -5,7 +5,15 @@ import json
 
 import pytest
 
-from src.own_apis.address import BadAddress, base_address, checked_headers, key_header, refuse_acting, target
+from src.own_apis.address import (
+    BadAddress,
+    base_address,
+    checked_headers,
+    key_header,
+    refuse_acting,
+    refuse_turning,
+    target,
+)
 from src.own_apis.key import Key, opened, sealed
 
 BASE = "https://api.acme.dev/v1"
@@ -50,6 +58,8 @@ def test_a_path_stands_behind_the_address(path: str) -> None:
         *("/%2e%2e/admin", "/%2E%2E%2Fadmin", "/%252e%252e/admin", "/..%2fadmin", "/..%5cadmin", "/a/./b"),
         *("/orders\\..\\..\\admin", "/orders?x=1", "/orders#x", "/or ders", "/orders\n", "/orders\x00", "/é\t"),
         *("@evil.example/x", ".evil.example/", ":8443/x", "/" + "a" * 2100),
+        # As Tomcat and others read them.
+        *("/..;/..;/manager/html", "/%2e%2e;x=1/admin", "/a/..%00/x", "/.%0a./x", "/..%3b/x", "/..%20/x"),
     ],
 )
 def test_no_path_leads_out_of_it(path: str) -> None:
@@ -72,10 +82,12 @@ def test_no_path_leads_out_of_it(path: str) -> None:
             "/newsletter",
         ),
         *("/refunds", "/payments", "/me", "/users.list", "/books", "/runs/9/steps", "/creatives", "/updates", "/sets"),
+        *("/v1/checkout", "/2.0/order/12", "/2026-01/order", "/captures/7", "/orders/canceled", "/a;b=1/c"),
+        "/orders/3add4b5c-0000-4add-9000-aaaaaaaaaaaa",  # not the word "add"
     ],
 )
 def test_reading_opens_what_names_a_thing(path: str) -> None:
-    refuse_acting(path, {})
+    refuse_acting(path, [])
 
 
 @pytest.mark.parametrize(
@@ -83,18 +95,61 @@ def test_reading_opens_what_names_a_thing(path: str) -> None:
     [
         *("/bot/sendMessage", "/users/3/delete", "/chat.postMessage", "/orders/7:cancel", "/orders/7/refund-now"),
         *("/create_order", "/channels.archive", "/deleteUser", "/subscribe", "/orders/7/approve", "/%64elete"),
+        *("/orders/batch-delete", "/orders/7/do_cancel", "/orders/7/mark-as-paid", "/orders/7;delete", "/logOut"),
+        *(
+            "/orders/7/void",
+            "/orders/7/capture",
+            "/forwardMessage",
+            "/banChatMember",
+            "/orders/7/refund",
+            "/%2564elete",
+        ),
     ],
 )
 def test_reading_opens_nothing_that_says_it_acts(path: str) -> None:
     with pytest.raises(BadAddress, match="only reads"):
-        refuse_acting(path, {})
+        refuse_acting(path, [])
 
 
-def test_reading_isnt_turned_into_another_request() -> None:
-    with pytest.raises(BadAddress):
-        refuse_acting("/orders/7", {"_method": "DELETE"})
+@pytest.mark.parametrize(
+    ("name", "value", "acts"),
+    [
+        ("action", "delete_order", True),
+        ("method", "flickr.photos.delete", True),
+        ("Method", "POST", True),
+        ("cmd", "archive", True),
+        ("op", "bulk_post", True),
+        ("method", "flickr.photos.search", False),
+        ("action", "query", False),
+        ("status", "cancel", False),  # what to look for, not what to do
+    ],
+)
+def test_a_query_can_say_what_to_do_too(name: str, value: str, acts: bool) -> None:
+    if not acts:
+        return refuse_acting("/api", [(name, value)])
+    with pytest.raises(BadAddress, match="only reads"):
+        refuse_acting("/api", [(name, value)])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *("_method", ".method", " _method", "\t_METHOD", "_method[]", "_method[0]", "_method\x00x", "-method"),
+        *("X-HTTP-Method-Override", "x.http.method.override", "x_http_method", "_http_method", "method_override"),
+    ],
+)
+def test_no_name_turns_a_request_into_another_one(name: str) -> None:
+    with pytest.raises(BadAddress, match="another one"):
+        refuse_turning(["page", name])
+    refuse_turning(["method", "payment_method", "shipping_methods", "x"])  # plain names
+
+
+def test_headers_that_arent_a_bots_to_set() -> None:
     for name in (
         "X-HTTP-Method-Override",
+        "X_HTTP_Method_Override",
+        "X-Method",
+        "X_Real_IP",
         "Host",
         "Cookie",
         "authorization",
@@ -103,8 +158,11 @@ def test_reading_isnt_turned_into_another_request() -> None:
     ):
         with pytest.raises(BadAddress):
             checked_headers({name: "x"})
+    for name in ("x-api-key", "X_API_Key"):
+        with pytest.raises(BadAddress):
+            checked_headers({name: "mine"}, own="X-API-Key")
     with pytest.raises(BadAddress):
-        checked_headers({"x-api-key": "mine"}, own="X-API-Key")
+        checked_headers({"X-Note": "caf\u00e9"})  # no header holds it
     with pytest.raises(BadAddress):
         checked_headers({"Accept": "x\r\nHost: evil.example"})
     assert checked_headers({"Accept": "text/csv", "Notion-Version": "2022-06-28"}) == {
@@ -116,7 +174,7 @@ def test_reading_isnt_turned_into_another_request() -> None:
 def test_where_a_key_may_go() -> None:
     assert key_header("X-API-Key") == "X-API-Key"
     assert key_header("Authorization") == "Authorization"  # "Token …"
-    for name in ("Host", "Cookie", "Content-Length", "X Key", "X-Key:", "Proxy-Authorization"):
+    for name in ("Host", "Cookie", "Content-Length", "X Key", "X-Key:", "Proxy-Authorization", "X-HTTP-Method"):
         with pytest.raises(BadAddress):
             key_header(name)
 

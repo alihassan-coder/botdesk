@@ -12,6 +12,7 @@ and port it was given for: another one needs the key again. The network is only 
 import logging
 import secrets
 import uuid
+from dataclasses import replace
 
 from botdesk_plugin_sdk import NotDone, PluginError, PluginManifest, validate_manifest
 from sqlalchemy import delete, func, select
@@ -43,6 +44,7 @@ NAME_TAKEN = "There's an app called {name} here already. Give this one another n
 NEEDS_KEY = "Give the key, or choose that it needs none."
 KEY_ELSEWHERE = "Give the key again: the one saved was for {host}."
 KEY_LOST = "The saved key can't be read any more. Give it again."
+CHANGED_MEANWHILE = "Somebody else changed this app a moment ago. Look at it again."
 PRIVATE = (
     "That address is on a private network, which this server doesn't allow. "
     "Self-hosting? Set ALLOW_PRIVATE_MCP_URLS=true."
@@ -124,11 +126,14 @@ async def add(db: AsyncSession, runtime: McpRuntime, actor: Actor, data: OwnApiI
 
 
 async def change(db: AsyncSession, runtime: McpRuntime, actor: Actor, api_id: uuid.UUID, data: OwnApiIn) -> OwnApi:
-    """Its key stays when none is given, unless the address is now another place."""
+    """Its key stays when none is given, unless the address is now another place. An app that gets its first key is
+    the organization's account from then on, which only owners and admins give a bot: every bot loses it, since a
+    member may have switched it on."""
     _require_admin(actor)
     before = await get_api(db, actor.org_id, api_id)
     await _check_name(db, actor.org_id, data.name, but=api_id)
     key = _key_after(before, data, runtime)
+    same_key = _is_saved(before, key, runtime)
     moved = before.address != data.address
     read_again = moved or before.docs_url != data.docs_url
     db.expunge(before)
@@ -141,9 +146,12 @@ async def change(db: AsyncSession, runtime: McpRuntime, actor: Actor, api_id: uu
         await _read_docs(fresh, data.docs_url, key, runtime)
     api = await get_api(db, actor.org_id, api_id, for_update=True)
     if not same_place(api.address, before.address) or api.encrypted_key != before.encrypted_key:
-        raise Conflict("Somebody else changed this app a moment ago. Look at it again.")
+        raise Conflict(CHANGED_MEANWHILE)
+    if api.key_kind == "none" and key.kind != "none":
+        await _take_from_bots(db, api)
     _describe(api, data)
-    _seal(api, key, runtime)
+    if not same_key:
+        _seal(api, key, runtime)
     if read_again:
         _take_docs(api, fresh)
     await _flush(db, data.name)
@@ -163,6 +171,8 @@ async def refresh(db: AsyncSession, runtime: McpRuntime, actor: Actor, api_id: u
     fresh = OwnApi(org_id=actor.org_id, operations=[], name=before.name, address=before.address)
     await _read_docs(fresh, before.docs_url, key, runtime)
     api = await get_api(db, actor.org_id, api_id, for_update=True)
+    if (api.address, api.docs_url) != (before.address, before.docs_url):  # what was read is the old app's
+        raise Conflict(CHANGED_MEANWHILE)
     if fresh.docs_problem and api.docs_kind != "none":
         api.docs_problem = fresh.docs_problem
     else:
@@ -175,7 +185,7 @@ async def remove(db: AsyncSession, actor: Actor, api_id: uuid.UUID) -> None:
     """Every bot loses it, and the key is gone for good."""
     _require_admin(actor)
     api = await get_api(db, actor.org_id, api_id)
-    await db.execute(delete(BotTool).where(BotTool.org_id == actor.org_id, BotTool.plugin_id == api.plugin_id))
+    await _take_from_bots(db, api)
     _audit(db, actor, "own_api.removed", api)
     await db.delete(api)
 
@@ -208,6 +218,10 @@ async def try_it(db: AsyncSession, runtime: McpRuntime, actor: Actor, data: OwnA
 def _require_admin(actor: Actor) -> None:
     if not actor.is_admin:
         raise Forbidden(ADMINS_ONLY)
+
+
+async def _take_from_bots(db: AsyncSession, api: OwnApi) -> None:
+    await db.execute(delete(BotTool).where(BotTool.org_id == api.org_id, BotTool.plugin_id == api.plugin_id))
 
 
 async def _check_name(db: AsyncSession, org_id: uuid.UUID, name: str, *, but: uuid.UUID | None = None) -> None:
@@ -253,9 +267,12 @@ def _saved_key(api: OwnApi, runtime: McpRuntime) -> Key:
 
 def _key_after(api: OwnApi, data: OwnApiIn, runtime: McpRuntime) -> Key:
     """The key an edit ends with: the one given, or the saved one, which never goes to another place."""
-    if data.key_kind == "none" or data.key is not None:
-        return _key(data)
     here = same_place(api.address, data.address)
+    if data.key_kind == "none" or data.key is not None:
+        given = _key(data)
+        if given.kind == "basic" and not given.name and api.key_kind == "basic" and here:
+            return replace(given, name=_saved_key(api, runtime).name)  # a new password for the same user
+        return given
     if (api.key_kind == "none" or not here) and _gives_a_key(data):
         return _key(data)
     if api.key_kind == "none":
@@ -266,6 +283,13 @@ def _key_after(api: OwnApi, data: OwnApiIn, runtime: McpRuntime) -> Key:
     # A user name isn't shown again, so leaving it out keeps it too.
     name = data.key_name or (saved.name if api.key_kind == data.key_kind else "")
     return Key(data.key_kind, name, saved.secret)
+
+
+def _is_saved(api: OwnApi, key: Key, runtime: McpRuntime) -> bool:
+    try:
+        return _saved_key(api, runtime) == key
+    except BadRequest:  # it can't be read any more
+        return False
 
 
 def _describe(api: OwnApi, data: OwnApiIn) -> None:

@@ -8,6 +8,7 @@ one of BotDesk's tools (ADR 0036) is decided like any bot's. Deciding is one con
 `status = 'pending'`; whoever doesn't win gets 409. Callers own the transaction.
 """
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -542,10 +543,14 @@ def _preview(args: dict[str, Any]) -> list[PreviewLine]:
     return [
         PreviewLine(
             label=key.replace("_", " ").capitalize(),
-            value=show_hidden(value if isinstance(value, str) else str(value)),
+            value=show_hidden(_as_text(value)),
         )
         for key, value in args.items()
     ]
+
+
+def _as_text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False) if isinstance(value, dict | list) else str(value)
 
 
 def approval_out(

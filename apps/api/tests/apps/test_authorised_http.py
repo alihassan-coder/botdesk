@@ -4,13 +4,16 @@ capped size and time. No network: httpx.MockTransport, or httpcore's mock backen
 
 import asyncio
 import contextlib
+import gzip
+import json
 import logging
-from collections.abc import Callable
+import tracemalloc
+from collections.abc import AsyncIterator, Callable
 
 import httpcore
 import httpx
 import pytest
-from botdesk_plugin_sdk import ApiKeyAuth, HostNotAllowed, HttpError, NotConnected, ResponseTooLarge
+from botdesk_plugin_sdk import ApiKeyAuth, HostNotAllowed, HttpError, NotConnected, NotDone, ResponseTooLarge
 
 from src.core.url_guard import GuardedTransport
 from src.plugins.authorised_http import AuthorisedHttp, guarded_client
@@ -101,6 +104,65 @@ async def test_a_response_larger_than_the_cap_is_refused() -> None:
     chunked, _ = http_for(lambda _r: httpx.Response(200, content=stream()))  # type: ignore[arg-type]  # no length
     with pytest.raises(ResponseTooLarge):
         await chunked.request("GET", f"https://{HOST}/big")
+
+
+class Wire(httpx.AsyncByteStream):
+    """An answer as it comes over the wire: httpx has opened nothing of it yet."""
+
+    def __init__(self, *pieces: bytes) -> None:
+        self._pieces = pieces
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for piece in self._pieces:
+            yield piece
+
+
+def packed(encoding: str, *pieces: bytes, status: int = 200) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda _request: httpx.Response(status, headers={"content-encoding": encoding}, stream=Wire(*pieces))
+
+
+async def test_a_packed_answer_is_opened_a_little_at_a_time() -> None:
+    small = gzip.compress(json.dumps({"ok": True}).encode())
+    fine, seen = http_for(packed("gzip", small[:9], small[9:]))
+    assert (await fine.request("GET", f"https://{HOST}/v1")).json() == {"ok": True}
+    assert seen[0].headers["accept-encoding"] == "gzip"
+
+    once = gzip.compress(bytes(60_000_000))
+    for encoding, bomb in (("gzip", once), ("gzip, gzip", gzip.compress(once)), ("br", b"x")):
+        http, _ = http_for(packed(encoding, bomb))
+        tracemalloc.start()
+        try:
+            with pytest.raises(HttpError):
+                await http.request("GET", f"https://{HOST}/bomb")
+            assert tracemalloc.get_traced_memory()[1] < 5_000_000, encoding
+        finally:
+            tracemalloc.stop()
+
+    broken, _ = http_for(packed("gzip", b"not gzip at all"))
+    with pytest.raises(HttpError, match="Couldn't reach"):
+        await broken.request("GET", f"https://{HOST}/v1")
+    nothing, _ = http_for(packed("br", status=204))
+    assert (await nothing.request("GET", f"https://{HOST}/v1")).content == b""
+
+
+async def test_an_app_nobody_looked_at_is_asked_for_plain_answers_and_its_paths_arent_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="src.plugins.authorised_http")
+    seen: list[httpx.Request] = []
+    answers = iter([ok, packed("gzip", gzip.compress(b"{}"))])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return next(answers)(request)
+
+    client = guarded_client(5, httpx.MockTransport(handler))
+    http = AuthorisedHttp(client=client, egress=(HOST,), vetted=False)
+    await http.request("GET", f"https://{HOST}/bot{KEY}/me", headers={"accept-encoding": "br"})
+    assert seen[0].headers["accept-encoding"] == "identity"
+    assert HOST in caplog.text and KEY not in caplog.text
+    with pytest.raises(HttpError, match="packed"):
+        await http.request("GET", f"https://{HOST}/v1")
 
 
 async def test_a_slow_answer_times_out() -> None:
@@ -227,10 +289,22 @@ async def test_refusals_before_sending_and_unbuildable_requests_never_count() ->
         (http_for(ok)[0], "https://evil.example/send", None),  # host not allowed
         (http_for(ok, opener=broken)[0], f"https://{HOST}/send", None),  # no credential
         (http_for(ok)[0], f"https://{HOST}/send", {"when": object()}),  # not JSON
+        (http_for(ok)[0], f"https://{HOST}/send", {"half": "\ud83d"}),
     ):
-        with pytest.raises((HttpError, TypeError)):
+        with pytest.raises(HttpError) as refused:
             await http.request("POST", url, json=body)
+        assert isinstance(refused.value, NotDone)
         assert not http.may_have_changed_something
+
+
+@pytest.mark.parametrize(("handler", "changed"), [(ok, True), (raising(httpx.ConnectError), False)])
+async def test_a_get_that_acts_counts_like_any_change(
+    handler: Callable[[httpx.Request], httpx.Response], changed: bool
+) -> None:
+    http, _ = http_for(handler)
+    with contextlib.suppress(HttpError):
+        await http.request("GET", f"https://{HOST}/v1/orders/7/cancel", acts=True)
+    assert http.may_have_changed_something is changed
 
 
 async def test_requests_sent_at_once_are_counted_one_by_one() -> None:

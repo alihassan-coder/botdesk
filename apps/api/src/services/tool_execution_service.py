@@ -59,6 +59,7 @@ class NewCall:
     trace: str
     error: str | None = None
     connection_id: uuid.UUID | None = None  # the account it works on (and its approval asks about)
+    tied_to: str | None = None  # the address and key of the own API it's for (`ToolExecution.tied_to`)
     helper_of: uuid.UUID | None = None  # the call whose helper makes it (ADR 0047)
 
 
@@ -113,6 +114,7 @@ async def record_call(db: AsyncSession, run: RunRef, call: NewCall, approval: Ap
         args_hash=args_hash(call.args),
         error=call.error,
         connection_id=call.connection_id,
+        tied_to=call.tied_to,
         helper_of=call.helper_of,
         created_at=now,
         finished_at=now if call.decision in ("deny", "invalid") else None,

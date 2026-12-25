@@ -2,8 +2,8 @@ import type { ArgSchema, ArgsSchema } from "@/data/types";
 
 /**
  * The Edit form on an approval card is built from the tool's JSON Schema: one field per
- * argument, pre-filled with what the bot asked for. Only simple schemas are supported
- * (strings, numbers, booleans and enums), which is what tools use today.
+ * argument, pre-filled with what the bot asked for: strings, numbers, booleans and enums each
+ * get their own input, and an object or a list is edited as its JSON.
  */
 
 export interface ArgField {
@@ -22,6 +22,8 @@ export interface ArgField {
   email?: boolean;
   /** A shell command or other code: shown in mono, never spell-checked. */
   code?: boolean;
+  /** An object or a list, edited as JSON: which of them it takes. */
+  json?: "object" | "array" | "any";
   minLength?: number;
   maxLength?: number;
   minimum?: number;
@@ -61,6 +63,7 @@ export function initialValues(fields: ArgField[], args: Record<string, unknown>)
     fields.map((field) => {
       const value = args[field.name];
       if (field.kind === "boolean") return [field.name, value === true];
+      if (field.json) return [field.name, value == null || (!field.required && isEmpty(value)) ? "" : JSON.stringify(value, null, 2)];
       return [field.name, value === undefined || value === null ? "" : String(value)];
     }),
   );
@@ -98,11 +101,13 @@ export function readValues(
     }
     if (text === "" && !field.required) {
       const before = original[field.name];
-      if (before === "" || before === null) args[field.name] = before; // empty as the bot sent it
+      if (before === "" || before === null || isEmpty(before)) args[field.name] = before; // empty as the bot sent it
       else if (wasSent && field.nullable) args[field.name] = null; // cleared on purpose
       continue;
     }
-    if (field.kind === "number") {
+    if (field.json) {
+      args[field.name] = JSON.parse(text); // checked above
+    } else if (field.kind === "number") {
       if (text.trim() !== "") args[field.name] = Number(text);
     } else if (field.kind === "enum") {
       const at = field.options?.indexOf(text) ?? -1;
@@ -136,11 +141,16 @@ export function fieldErrorsFrom(message: string, fields: ArgField[]): FieldError
 
 /** The preview rows for a set of arguments, as the API makes them. */
 export function previewFromArgs(args: Record<string, unknown>): { label: string; value: string }[] {
-  return Object.entries(args).map(([key, value]) => ({ label: humanize(key), value: typeof value === "string" ? value : String(value) }));
+  return Object.entries(args).map(([key, value]) => ({ label: humanize(key), value: typeof value === "string" ? value : isStructured(value) ? JSON.stringify(value) : String(value) }));
 }
+
+const isStructured = (value: unknown): value is object => typeof value === "object" && value !== null;
+const isEmpty = (value: unknown) => isStructured(value) && Object.keys(value).length === 0;
 
 function fieldFor(name: string, schema: ArgSchema, required: boolean, value: unknown): ArgField {
   const base = { name, label: schema.title ?? humanize(name), required, ...(schema.description ? { description: schema.description } : {}) };
+  const json = jsonOf(schema, value);
+  if (json) return { ...base, kind: "textarea", code: true, json };
   if (schema.enum) return { ...base, kind: "enum", options: schema.enum.map(String), optionValues: schema.enum };
   if (schema.type === "boolean") return { ...base, kind: "boolean" };
   if (schema.type === "number" || schema.type === "integer") {
@@ -159,6 +169,15 @@ function fieldFor(name: string, schema: ArgSchema, required: boolean, value: unk
   };
 }
 
+/** Which JSON an argument takes; none when it's a plain value. `body: dict | list | None` comes as `anyOf`. */
+function jsonOf(schema: ArgSchema, value: unknown): ArgField["json"] {
+  const types = [schema.type, ...(schema.anyOf ?? []).map((option) => option.type)];
+  const structured = [...new Set(types)].filter((type) => type === "object" || type === "array");
+  const isPlain = types.some((type) => type !== undefined && type !== "null" && type !== "object" && type !== "array");
+  if (isPlain || structured.length === 0) return isStructured(value) ? "any" : undefined;
+  return structured.length > 1 ? "any" : structured[0];
+}
+
 /** Optional arguments come as `anyOf: [{type: "string"}, {type: "null"}]`: use the real type. */
 function plain(schema: ArgSchema): ArgSchema {
   const real = schema.anyOf?.find((option): option is ArgSchema => option.type !== "null");
@@ -174,6 +193,7 @@ function guessSchema(value: unknown): ArgSchema {
 function checkText(field: ArgField, text: string): string | undefined {
   const empty = text.trim() === "";
   if (empty) return field.required && (field.minLength ?? 1) > 0 ? "Fill this in." : undefined;
+  if (field.json) return checkJson(field.json, text);
   if (field.kind === "number") {
     const n = Number(text);
     if (!Number.isFinite(n)) return "Enter a number.";
@@ -185,6 +205,20 @@ function checkText(field: ArgField, text: string): string | undefined {
   if (field.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text.trim())) return "Enter an email address, like sara@acme.dev.";
   if (field.minLength !== undefined && text.length < field.minLength) return `Use at least ${field.minLength} characters.`;
   if (field.maxLength !== undefined && text.length > field.maxLength) return `Use at most ${field.maxLength} characters.`;
+  return undefined;
+}
+
+function checkJson(takes: NonNullable<ArgField["json"]>, text: string): string | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return "This isn't complete JSON. Check its quotes, commas and brackets.";
+  }
+  const is = Array.isArray(value) ? "array" : isStructured(value) ? "object" : "plain";
+  if (is === "plain" || (takes !== "any" && is !== takes)) {
+    return takes === "array" ? "Write a list, like [1, 2]." : takes === "object" ? 'Write names and values, like {"status": "open"}.' : 'Write names and values, like {"status": "open"}, or a list, like [1, 2].';
+  }
   return undefined;
 }
 

@@ -2,6 +2,7 @@
 follows nesting in C (a few thousand brackets overflow the stack, which ends the process), copies what `<<` merges
 over and over, and reads `1:1:1:…` as one enormous number. Here each of those is an error, or stays text."""
 
+from collections.abc import Callable
 from typing import Any
 
 import yaml
@@ -51,14 +52,17 @@ class _Loader(_Safe):  # type: ignore[misc]
             node.value = copied + own
 
 
-def load(content: bytes) -> Any:
-    """`yaml.YAMLError`, `ValueError` or `RecursionError` when it can't be read."""
+def load(content: bytes, *, still: Callable[[], None] = lambda: None) -> Any:
+    """`yaml.YAMLError`, `ValueError` or `RecursionError` when it can't be read. `still` is asked now and then, and
+    raises when there's no time left."""
     depth = 0
     for count, part in enumerate(yaml.parse(content, Loader=_Safe)):  # one after the other: this can't overflow
         if isinstance(part, yaml.CollectionStartEvent):
             depth += 1
         elif isinstance(part, yaml.CollectionEndEvent):
             depth -= 1
+        if count % 1000 == 0:
+            still()
         if depth > MAX_NESTING or count > MAX_PARTS:
             raise yaml.YAMLError("it's too deep or too long")
         if getattr(part, "tag", None):  # `!!int`, `!!set`: no description needs them

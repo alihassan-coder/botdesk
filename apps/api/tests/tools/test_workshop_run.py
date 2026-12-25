@@ -297,4 +297,4 @@ async def test_its_files_stand_with_the_reply() -> None:
                 )
             )
             await db.commit()
-            assert [card["name"] for card in await made_files.cards(db, run)] == ["a.csv", "b.csv"]
+            assert [card["path"] for card in await made_files.cards(db, run)] == ["a.csv", "b.csv"]

@@ -15,7 +15,7 @@ export type CdpEvent = { method: string; params: Record<string, unknown>; sessio
 export interface NewTab {
   target: string;
   session: string;
-  /** The tab whose page opened it. */
+  /** The tab whose page opened it, also when that cut the tie (`noopener`); "" for one the person opened. */
   opener: string;
 }
 

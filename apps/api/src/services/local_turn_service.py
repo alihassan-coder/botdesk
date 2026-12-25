@@ -23,7 +23,7 @@ from datetime import timedelta
 from typing import Any
 
 from botdesk_plugin_sdk import Egress, RiskClass
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import Settings
@@ -33,6 +33,7 @@ from src.models import Approval, Bot, Desktop, LocalTurn, Message, Run, ToolExec
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.runtime import local_rules, policy
 from src.runtime.addresses import GivenAddresses, Source
+from src.runtime.limits import GIVEN_ADDRESS_LIMIT
 from src.runtime.local_prompt import (
     HISTORY_MESSAGES,
     TurnContext,
@@ -112,12 +113,15 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "browse-final": ("destructive", "fixed"),
 }
 BROWSES = frozenset({"browse", "browse-read", "browse-use", "browse-final"})
+LINKS = ("page", "results")  # where a link stands that's followed: on a page, or among a search engine's results
 # What puts something of this computer into the agent's hands: a file, a command's output, another tool's
 # answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
 READS_THE_COMPUTER = frozenset({"read", "search", "execute", "other"})
-# Where the app keeps copies of files that came through BotDesk (ADR 0057), in the bot's working folder: what's in
-# them is outside text, also for a later turn that opens one.
-FROM_OUTSIDE = "from-botdesk"
+# Where the app keeps files that came through BotDesk (ADR 0057) or out of the bot's browser (ADR 0058), in the bot's
+# working folder: what's in them is outside text, also for a later turn that opens one.
+FROM_OUTSIDE = ("from-botdesk", "from-the-web")
+# A question's id stands for one question: its answer isn't an answer to anything else.
+ANOTHER_QUESTION = "This isn't what was asked before under the same number, so the answer doesn't count for it. Ask anew."
 
 
 # What people see of a turn
@@ -550,7 +554,7 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     risk = KIND_RISK[kind][0]
     if kind in READS_THE_COMPUTER:
         turn.has_read = True
-    if FROM_OUTSIDE in event.title or FROM_OUTSIDE in (event.detail or ""):
+    if _is_from_outside(f"{event.title} {event.detail or ''}"):
         await tool_execution_service.mark_run_tainted(db, turn.run_id)
     execution_id = uuid.uuid5(turn.id, event.id)
     args = {"title": event.title}
@@ -612,6 +616,10 @@ async def ask_permission(
     if not await requester_is_there(db, turn):  # only they may answer, and they can't see it any more
         raise Conflict(NOT_THERE)
     tool_call_id = _call_id(QUESTION, ask.request_id)
+    tool = _asked_name(turn.agent, ask)
+    # Which kind of step it is belongs to what a person agreed to in the browser: a click there can be final or not.
+    args = ask.input | {"step": ask.kind} if ask.kind in BROWSES else ask.input
+    may_leave_site = False
     recorded = await local_turn_record.told_before(db, turn, tool_call_id)
     recorded = recorded or await tool_execution_service.find(db, run.id, tool_call_id)
     if recorded is None:
@@ -620,17 +628,24 @@ async def ask_permission(
         risk, egress = KIND_RISK[ask.kind]
         # Local reads only make ask what leaves the computer (an address, a website), never the agent's edits.
         tainted = run.tainted or (turn.has_read and (egress == "open" or ask.kind in BROWSES))
-        address = await _given_by_a_person(db, run, ask) if tainted and ask.kind == "browse" else None
+        address: Source | None = None
+        if ask.kind == "browse" and tainted:
+            address = await _given_by_a_person(db, run, ask)
+        elif ask.kind == "browse-read" and ask.input.get("link") in LINKS:
+            egress = "open"
+            address = "given" if await _links_followed(db, run.id) < GIVEN_ADDRESS_LIMIT else None
         decided = policy.decide(level, risk, tainted=tainted, egress=egress, address=address)
         trace = decided.trace if tainted == run.tainted else f"{decided.trace} · {policy.READ_TRACE}"
         decision = decided.decision
-        tool = _asked_name(turn.agent, ask)
+        by_someone = address == "written by a person" or (address == "given" and ask.input["link"] == "results")
+        may_leave_site = decision == "auto" and (not tainted or level == "full-access" or by_someone)
         if decision == "ask" and (rule := await _always_allowed(db, turn, run, ask, tool)):
             decision, trace = "auto", f"{trace.rsplit(' → ', 1)[0]} → auto · rule={rule}"
+            may_leave_site = not tainted
         call = tool_execution_service.NewCall(
             tool_call_id=tool_call_id,
             tool_name=tool,
-            args=ask.input,
+            args=args,
             risk=decided.risk,
             decision=decision,
             trace=trace,
@@ -659,13 +674,36 @@ async def ask_permission(
                 db, org_id=run.org_id, thread_id=run.thread_id, run_id=run.id, kind="approval_requested", data=data
             )
             await tell(db, "approval", recorded.approval.id, run.org_id)
+    elif (recorded.execution.tool_name, recorded.execution.args_hash) != (tool, tool_execution_service.args_hash(args)):
+        return PermissionAnswer(decision="deny", message=ANOTHER_QUESTION)
     answer = await _answer(db, turn, recorded, settings)
-    opens_outside = ask.kind == "fetch" or ask.kind in BROWSES or FROM_OUTSIDE in json.dumps(ask.input)
+    if ask.kind in BROWSES and answer.decision == "allow":  # a person who approved it saw this very step
+        answer.may_leave_site = may_leave_site or answer.approval_id is not None
+    opens_outside = ask.kind == "fetch" or ask.kind in BROWSES or _is_from_outside(json.dumps(ask.input))
     if answer.decision == "allow" and opens_outside and not run.tainted:
         await tool_execution_service.mark_run_tainted(db, run.id)  # it reads outside content from now on
     if answer.decision == "allow" and ask.kind in READS_THE_COMPUTER:
         turn.has_read = run.has_read = True
     return answer
+
+
+def _is_from_outside(text: str) -> bool:
+    return any(folder in text for folder in FROM_OUTSIDE)
+
+
+async def _links_followed(db: AsyncSession, run_id: uuid.UUID) -> int:
+    """How many links the run's bot went after in its browser without anyone asking (ADR 0037, 0058)."""
+    followed = await db.scalar(
+        select(func.count())
+        .select_from(ToolExecution)
+        .where(
+            ToolExecution.run_id == run_id,
+            ToolExecution.tool_name.like(f"local.%.{local_rules.USES_A_SITE}"),
+            ToolExecution.decision == "auto",
+            ToolExecution.args["link"].as_string().in_(LINKS),
+        )
+    )
+    return followed or 0
 
 
 async def _always_allowed(

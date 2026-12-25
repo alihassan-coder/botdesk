@@ -538,6 +538,15 @@ async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]
     ]
 
 
+# Of a question about the bot's browser: what only the app and the policy go by, and what the card shows by itself.
+_NOT_IN_PREVIEW = frozenset({"step", "document", "link", "filled"})
+
+
+def _filled(approval: Approval) -> list[PreviewLine]:
+    fields = approval.args.get("filled", []) if local_rules.is_in_its_browser(approval.tool_name) else []
+    return [PreviewLine(label=show_hidden(field["label"]), value=show_hidden(field["value"])) for field in fields]
+
+
 def _preview(args: dict[str, Any]) -> list[PreviewLine]:
     return [
         PreviewLine(
@@ -560,6 +569,9 @@ def approval_out(
     # A local agent's own tools are never BotDesk's (a plugin can't lend them a schema or a rule).
     agents_own = _is_agents_own(approval)
     tool = None if agents_own else registry.get(approval.tool_name)
+    asked = approval.final_args or approval.args
+    if local_rules.is_in_its_browser(approval.tool_name):
+        asked = {name: value for name, value in asked.items() if name not in _NOT_IN_PREVIEW}
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,
@@ -577,7 +589,8 @@ def approval_out(
         args=approval.args,
         final_args=approval.final_args,
         args_schema=tool.args_schema() if tool else None,
-        preview=_preview(approval.final_args or approval.args),
+        preview=_preview(asked),
+        filled=_filled(approval),
         status=approval.status,
         requested_at=approval.created_at,
         expires_at=approval.expires_at,

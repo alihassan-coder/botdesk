@@ -19,7 +19,7 @@ async def working(desk: Desk, level: str = "ask-before-acting", *, message: str 
     return await desk.take_turn()
 
 
-async def ask(desk: Desk, turn: dict[str, Any], kind: str, request_id: str, **about: str) -> dict[str, Any]:
+async def ask(desk: Desk, turn: dict[str, Any], kind: str, request_id: str, **about: Any) -> dict[str, Any]:
     site = about.pop("site", SHOP)
     question = {
         "requestId": request_id,
@@ -144,3 +144,102 @@ async def test_what_it_read_on_the_computer_doesnt_go_to_a_site_unasked(desk: De
 
     assert (await ask(desk, turn, "browse", "2"))["decision"] == "pending"
     assert (await ask(desk, turn, "browse-use", "3"))["decision"] == "pending"
+
+
+async def test_a_yes_is_given_again_only_for_the_very_same_thing(desk: Desk) -> None:
+    turn = await working(desk)
+    await ask(desk, turn, "browse-read", "0")
+    order = {"document": "doc-1", "filled": [{"label": "Note", "value": "Ring twice"}]}
+    asked = await ask(desk, turn, "browse-final", "1", **order)
+    await decide(desk, asked)
+
+    assert (await ask(desk, turn, "browse-final", "1", **order))["decision"] == "allow"
+    for kind, about in [
+        ("browse-use", order),
+        ("browse-final", order | {"site": "evil.example.net"}),
+        ("browse-final", order | {"address": f"https://{SHOP}/account"}),
+        ("browse-final", order | {"action": "Click the “Delete” button"}),
+        ("browse-final", order | {"document": "doc-2"}),
+        ("browse-final", order | {"filled": [{"label": "Note", "value": "Leave it outside"}]}),
+    ]:
+        again = await ask(desk, turn, kind, "1", **about)
+        assert (again["decision"], again["message"] is None) == ("deny", False), about
+
+
+async def test_an_answer_nobody_heard_counts_on_the_same_page_only(desk: Desk) -> None:
+    turn = await working(desk)
+    await ask(desk, turn, "browse-read", "0")
+    await decide(desk, await ask(desk, turn, "browse-use", "1", document="doc-1"))
+
+    # The agent was gone meanwhile, and asks anew once it's back.
+    assert (await ask(desk, turn, "browse-use", "2", document="doc-2"))["decision"] == "pending"
+    assert (await ask(desk, turn, "browse-final", "3", document="doc-1"))["decision"] == "pending"
+    assert (await ask(desk, turn, "browse-use", "4", document="doc-1"))["decision"] == "allow"
+
+
+async def test_only_so_many_links_are_followed_unasked_after_outside_text(desk: Desk) -> None:
+    turn = await working(desk)
+    await ask(desk, turn, "browse", "start")
+    assert (await ask(desk, turn, "browse", "elsewhere", site="other.example.org"))["decision"] == "pending"
+
+    for number in range(20):
+        link = "results" if number % 2 else "page"
+        about = {"link": link, "address": f"https://{SHOP}/{number}"}
+        assert (await ask(desk, turn, "browse-read", f"link-{number}", **about))["decision"] == "allow", number
+
+    assert (await ask(desk, turn, "browse-read", "read"))["decision"] == "allow"  # what's there already
+    for link in ("page", "results"):
+        assert (await ask(desk, turn, "browse-read", f"more-{link}", link=link))["decision"] == "pending", link
+    # A rule for the site is a person's yes for its links too.
+    await decide(desk, await ask(desk, turn, "browse-use", "use"), remember={})
+    assert (await ask(desk, turn, "browse-read", "ruled", link="page"))["decision"] == "allow"
+
+
+async def test_a_step_may_lead_to_another_site_only_when_someone_agreed_or_nothing_outside_was_read(desk: Desk) -> None:
+    turn = await working(desk, message="Look at https://news.example.com/today")
+
+    first = await ask(desk, turn, "browse", "1")
+    assert (first["decision"], first["mayLeaveSite"]) == ("allow", True)  # nothing from outside chose it
+    assert (await ask(desk, turn, "browse-read", "2"))["mayLeaveSite"] is False
+    assert (await ask(desk, turn, "browse-read", "3", link="page"))["mayLeaveSite"] is False
+    assert (await ask(desk, turn, "browse-read", "4", link="results"))["mayLeaveSite"] is True
+    written = {"site": "news.example.com", "address": "https://news.example.com/today"}
+    assert (await ask(desk, turn, "browse", "5", **written))["mayLeaveSite"] is True
+
+    asked = await ask(desk, turn, "browse-use", "6")
+    assert (asked["decision"], asked["mayLeaveSite"]) == ("pending", False)
+    await decide(desk, asked, remember={})
+    assert (await ask(desk, turn, "browse-use", "6"))["mayLeaveSite"] is True  # a person saw this one
+    assert (await ask(desk, turn, "browse-use", "7"))["mayLeaveSite"] is False  # a rule let it through
+
+
+async def test_full_access_goes_where_it_leads(desk: Desk) -> None:
+    turn = await working(desk, "full-access")
+    await ask(desk, turn, "browse-read", "1")
+    assert (await ask(desk, turn, "browse-use", "2"))["mayLeaveSite"] is True
+
+
+async def test_the_card_shows_all_that_was_filled_in_and_nothing_only_the_app_needs(desk: Desk) -> None:
+    turn = await working(desk)
+    await ask(desk, turn, "browse-read", "0")
+    message = "Hi Sara,\nsee you at 8.\n" * 200
+    filled = [{"label": "To", "value": "sara@example.com\u202e"}, {"label": "Message", "value": message}]
+
+    shown = await card(desk, await ask(desk, turn, "browse-final", "1", document="doc-1", filled=filled))
+
+    assert shown["filled"] == [
+        {"label": "To", "value": "sara@example.com[U+202E]"},
+        {"label": "Message", "value": message},
+    ]
+    assert [line["label"] for line in shown["preview"]] == ["Site", "Action", "Address"]
+    assert (await card(desk, await ask(desk, turn, "browse-use", "2")))["filled"] == []
+
+
+@pytest.mark.parametrize("filled", ["Ring twice", [{"label": "Note"}], [["Note", "Ring twice"]]])
+async def test_what_was_filled_in_has_to_be_readable_to_be_asked(desk: Desk, filled: Any) -> None:
+    turn = await working(desk)
+    question = {"requestId": "1", "tool": "browser", "kind": "browse-final", "title": "Click", "input": {}}
+
+    answer = await desk.post(turn["id"], "permissions", question | {"input": {"site": SHOP, "filled": filled}})
+
+    assert answer.status_code == 422

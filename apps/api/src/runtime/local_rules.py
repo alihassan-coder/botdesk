@@ -106,6 +106,11 @@ def is_for_a_site(tool_name: str) -> bool:
     return tool_name.startswith("local.") and tool_name.endswith(f".{USES_A_SITE}")
 
 
+def is_in_its_browser(tool_name: str) -> bool:
+    """Whether a question is about the bot's browser on a member's computer: what it uses there, or something final."""
+    return tool_name.startswith("local.") and tool_name.endswith((f".{USES_A_SITE}", f".{FINAL_ON_A_SITE}"))
+
+
 def command_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
     """The command of a call, as people mean it (without the shell it's wrapped in), when a rule may cover it.
     None: it always asks."""

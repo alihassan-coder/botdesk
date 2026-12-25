@@ -309,7 +309,7 @@ async def test_a_command_can_be_always_allowed_and_then_runs_without_asking(desk
         "site": None,
     }
     again = (await desk.post(turn["id"], "permissions", _run_it("second", "npm test src/other.test.ts"))).json()
-    assert again == {"decision": "allow", "approvalId": None, "message": None, "park": False}
+    assert again == {"decision": "allow", "approvalId": None, "message": None, "park": False, "mayLeaveSite": False}
     for request_id, command in (("third", "npm test && rm -rf ~"), ("fourth", "npm run build"), ("fifth", "npm testx")):
         other = await desk.post(turn["id"], "permissions", _run_it(request_id, command))
         assert other.json()["decision"] == "pending", command

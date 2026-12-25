@@ -115,6 +115,8 @@ class ApprovalOut(ApiModel):
     final_args: dict[str, Any] | None
     args_schema: dict[str, Any] | None
     preview: list[PreviewLine]
+    # In the bot's browser (ADR 0058): what it filled in that goes along with the step, whole.
+    filled: list[PreviewLine] = []
     status: ApprovalStatus
     requested_at: datetime
     expires_at: datetime

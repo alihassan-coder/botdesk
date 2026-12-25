@@ -23,6 +23,7 @@ const LOAD_MS = 20_000;
 const AFTER_ACTION_MS = 200;
 /** How long a new tab may take to begin loading something. */
 const BEGIN_MS = 300;
+const PICTURE_MS = 2_500;
 const GONE = "The browser was closed. Open the page again with browser__open.";
 const CHANGED = "The page changed meanwhile, so nothing was done. Read it again.";
 
@@ -71,8 +72,8 @@ export class Tab implements BrowserDriver {
   private stopped = "";
   /** Requests for another page, held back while something is pressed or typed. */
   private held: (() => void)[] | null = null;
-  /** A new tab is being taken over. */
-  private moving: Promise<void> = Promise.resolve();
+  /** A new tab is on its way, or being taken over. */
+  private moving: Promise<unknown> = Promise.resolve();
   private readonly off: (() => void)[];
 
   private constructor(
@@ -222,7 +223,10 @@ export class Tab implements BrowserDriver {
   /** Once it has loaded and stopped changing, or after a while anyway: some pages never stop. */
   async settled(): Promise<PageView> {
     await wait(AFTER_ACTION_MS);
-    await this.moving;
+    for (let moving: unknown; moving !== this.moving; ) {
+      moving = this.moving;
+      await moving;
+    }
     const until = Date.now() + LOAD_MS;
     const loading = () => !this.closed && this.sheet.loading && Date.now() < until;
     do {
@@ -235,7 +239,9 @@ export class Tab implements BrowserDriver {
   }
 
   async picture(): Promise<string> {
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    const shoot = (timeoutMs?: number) => this.send("Page.captureScreenshot", { format: "png" }, timeoutMs);
+    // A tab that isn't in front draws nothing by itself: Chrome often leaves the first try waiting for that, never the second.
+    const { data } = await shoot(PICTURE_MS).catch(() => shoot());
     const name = `${siteOf(this.sheet.url).replace(/[^\w.-]/g, "_").slice(0, 60)}-${randomBytes(3).toString("hex")}.png`;
     return keepCopy(this.options.folder, FROM_THE_WEB, name, Buffer.from(String(data), "base64"));
   }
@@ -356,7 +362,9 @@ export class Tab implements BrowserDriver {
     if (!this.sheets.some((sheet) => sheet.target === opener)) return false;
     const sheet = this.add(target, session);
     sheet.loading = true;
-    const entered = this.enter(sheet).then(() => this.chrome.letGo(session));
+    // Let go before the answers are there: a tab that cut its tie has no page to give them until it goes on. Chrome does
+    // these in order, so what stands between it and the network does by then.
+    const entered = Promise.all([this.enter(sheet), this.chrome.letGo(session)]);
     this.moving = Promise.all([this.moving, entered.then(() => wait(BEGIN_MS), () => undefined)]).then(() => {
       if (!sheet.began) sheet.loading = false;
     });
@@ -392,6 +400,9 @@ export class Tab implements BrowserDriver {
       }
       case "Page.navigatedWithinDocument":
         if (params.frameId === sheet.frame) sheet.url = String(params.url);
+        break;
+      case "Page.windowOpen":
+        this.moving = Promise.all([this.moving, wait(BEGIN_MS)]);
         break;
       case "Page.javascriptDialogOpening":
         this.answer(sheet, String(params.type), String(params.message));

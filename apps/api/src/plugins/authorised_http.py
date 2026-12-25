@@ -25,7 +25,6 @@ Every refusal is an SDK `HttpError` whose message is safe for the model and for 
 """
 
 import logging
-import zlib
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from typing import Any, Protocol
 
@@ -42,6 +41,7 @@ from botdesk_plugin_sdk import (
 )
 from botdesk_plugin_sdk.http import Params
 
+from src.core.unpacked import GZIP, Damaged, packed_as, unzipped
 from src.core.url_guard import GuardedTransport, UnsafeUrl
 from src.services.credential_vault import CredentialUnavailable
 
@@ -53,10 +53,6 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Failures that mean the request never left: no connection was made.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
-_UNPACKED_AT_ONCE = 64 * 1024
-# How an answer can be packed. Some servers write another thing there (`utf-8`, `none`, `binary`), which says nothing.
-_CODINGS = frozenset({"gzip", "x-gzip", "deflate", "compress", "x-compress", "br", "zstd", "dcb", "dcz"})
-_GZIP = (["gzip"], ["x-gzip"])
 _GZIP_STARTS = b"\x1f\x8b"
 
 
@@ -288,34 +284,32 @@ class AuthorisedHttp:
 
 
 async def unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
-    """An answer's content in small pieces, opened when it's gzip, so whoever reads it stops at their limit: httpx
-    would open each piece whole. `CantUnpack` when it's packed otherwise."""
-    names = (name.strip().lower() for name in response.headers.get("content-encoding", "").split(","))
-    packed = [name for name in names if name in _CODINGS]
+    """An answer's content in small pieces, opened when it's gzip, so whoever reads it stops at their limit
+    (`core/unpacked.py`). `CantUnpack` when it's packed otherwise."""
+    packed = packed_as(response.headers.get("content-encoding", ""))
     if not packed:
         async for chunk in response.aiter_bytes():
             yield chunk
         return
-    opening = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
-    start, is_gzip = b"", None
-    async for chunk in response.aiter_raw():
-        if packed not in _GZIP:
-            raise CantUnpack(f"is packed ({', '.join(packed)[:60]}) in a way BotDesk doesn't open")
-        if is_gzip is None:
-            start += chunk
-            if len(start) < len(_GZIP_STARTS):
-                continue
-            chunk, is_gzip = start, start.startswith(_GZIP_STARTS)
-        if not is_gzip:  # it only says so
+    start, rest = b"", response.aiter_raw()
+    async for chunk in rest:
+        start += chunk
+        if len(start) >= len(_GZIP_STARTS):
+            break
+    if start and packed != GZIP:
+        raise CantUnpack(f"is packed ({packed[:60]}) in a way BotDesk doesn't open")
+
+    async def whole() -> AsyncIterator[bytes]:
+        yield start
+        async for chunk in rest:
             yield chunk
-            continue
-        try:
-            while chunk and not opening.eof:
-                yield opening.decompress(chunk, _UNPACKED_AT_ONCE)
-                chunk = opening.unconsumed_tail
-        except zlib.error as error:
-            raise CantUnpack("is broken: it can't be unpacked") from error
-    yield opening.flush() if is_gzip else b"" if is_gzip is False else start
+
+    pieces = unzipped(whole()) if start.startswith(_GZIP_STARTS) else whole()  # some only say so
+    try:
+        async for piece in pieces:
+            yield piece
+    except Damaged as error:
+        raise CantUnpack("is broken: it can't be unpacked") from error
 
 
 def _answered(response: httpx.Response, target: httpx.URL, content: bytes) -> HttpResponse:

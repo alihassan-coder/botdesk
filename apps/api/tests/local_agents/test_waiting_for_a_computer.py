@@ -245,7 +245,8 @@ async def test_without_a_session_a_turn_that_was_cut_off_is_not_started_again(de
     _, _, run_id = await working(desk, READ)
     await app_closed(desk, run_id)
 
-    assert (await desk.take(running=[])).status_code == 204
+    async with jobs_held(desk.app.state.runs):
+        assert (await desk.take(running=[])).status_code == 204
     await desk.idle()
 
     failed = await desk.run(run_id)

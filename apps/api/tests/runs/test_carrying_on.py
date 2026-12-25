@@ -115,7 +115,8 @@ async def test_continue_is_one_more_round_wherever_it_stopped(world: World) -> N
     assert stopped_for_continue(run) and run.round == 1  # it only read
     await world.press_continue(str(run.id))
     again = await world.newest_run()
-    assert stopped_for_continue(again) and again.steps_used == run.steps_used + STEPS
+    # One more round: its calls, and the answer. Not the three it had left.
+    assert stopped_for_continue(again) and again.steps_used == run.steps_used + STEPS + 1
 
 
 async def test_ticking_off_its_plan_is_getting_somewhere_too(world: World) -> None:

@@ -14,6 +14,7 @@ from src.services import routine_service
 from tests.local_agents.conftest import Desk
 from tests.local_agents.test_local_tools import EMAIL
 from tests.local_agents.waiting import HOUR, cron
+from tests.support.jobs import jobs_held
 
 
 async def _slot(desk: Desk, *, later: timedelta) -> None:
@@ -23,7 +24,8 @@ async def _slot(desk: Desk, *, later: timedelta) -> None:
         await db.execute(update(Routine).values(next_run_at=now))
         await db.commit()
     env = JobEnv(runs=runs, queue=runs.queue, sessionmaker=runs.sessionmaker, settings=runs.settings)
-    await fire_routines(env, timestamp=int(now.timestamp()) + 1)
+    async with jobs_held(runs):
+        await fire_routines(env, timestamp=int(now.timestamp()) + 1)
     await desk.idle()
 
 

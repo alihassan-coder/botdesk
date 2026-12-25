@@ -1,11 +1,11 @@
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
+from src.api.bodies import pieces
 from src.api.deps import AppSettings, Db, OrgAccess, Outbound, Vault
 from src.controllers import file_controller
 from src.schemas.file import FileOut, StorageIn, StorageOut
@@ -87,14 +87,7 @@ async def file_content(
         "Content-Security-Policy": "sandbox; default-src 'none'",
         "Cache-Control": "private, no-store",
     }
-    # Streamed: hosts such as Vercel refuse a whole response over a few MB.
-    return StreamingResponse(_pieces(data), media_type=file.content_type, headers=headers)
-
-
-async def _pieces(data: bytes, size: int = 64 * 1024) -> AsyncIterator[bytes]:
-    view = memoryview(data)
-    for start in range(0, len(view), size):
-        yield bytes(view[start : start + size])
+    return StreamingResponse(pieces(data), media_type=file.content_type, headers=headers)
 
 
 @router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

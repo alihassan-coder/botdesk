@@ -3,8 +3,9 @@ from contextlib import suppress
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 
-from src.api.bodies import read_body
+from src.api.bodies import pieces, read_body
 from src.api.deps import AppSettings, ClientIp, CurrentUser, Db, Limiter, Runs
 from src.controllers import desktop_controller
 from src.core.errors import TooManyRequests
@@ -210,7 +211,9 @@ async def fetch_file(
     """A file of the bot's, or a shared one, for the computer: always as `application/octet-stream`, whatever its
     type. JSON is the answer of a call that failed: there's no such file."""
     answer = await desktop_controller.fetch_file(db, runs, desktop, turn_id, body)
-    return Response(answer, media_type="application/octet-stream") if isinstance(answer, bytes) else answer
+    if isinstance(answer, bytes):
+        return StreamingResponse(pieces(answer), media_type="application/octet-stream")
+    return answer
 
 
 @desktop_router.post("/turns/{turn_id}/tool-calls/{call_id:path}/withdraw", status_code=status.HTTP_204_NO_CONTENT)

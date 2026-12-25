@@ -20,6 +20,8 @@ from src.services.text_parts import part_of
 READ_RESULT = "read_result"
 _AROUND = 300  # characters shown on each side of words that were found
 _PLACES = 12
+_FIND_CHARS = 200  # looking for more words than that holds everybody up in a long result
+_ROOM = tool_pipeline.RESULT_CHARS - 500  # for the pieces found, as the model gets them
 
 READ_RESULT_SPEC: dict[str, object] = {
     "type": "function",
@@ -65,26 +67,35 @@ async def read(
 def _part(whole: str, start: int) -> tuple[str, str]:
     if start >= len(whole):
         return f"The result has {len(whole):,} characters, so there's nothing from {start:,} on.", ""
-    text, next_start = part_of(whole, start)
+    text, next_start = part_of(whole, start, as_read=tool_pipeline.as_outside_text)
     more = f"Read on with start {next_start}." if next_start is not None else "That's its end."
     return f"Characters {start:,} to {start + len(text):,} of {len(whole):,}. {more}", text
 
 
 def _places(whole: str, words: str) -> tuple[str, str]:
+    if len(words) > _FIND_CHARS:
+        return f"Look for at most {_FIND_CHARS} characters.", ""
     # As it stands in the saved text, where a quote or a line break is written as in JSON.
     pattern = re.escape(json.dumps(words, ensure_ascii=False)[1:-1])
     shown: list[str] = []
     count = shown_to = 0
+    room = _ROOM
     for found in re.finditer(pattern, whole, re.IGNORECASE):
         count += 1
-        if found.start() < shown_to or len(shown) == _PLACES:
+        if found.start() < shown_to or room <= 0:
             continue  # it's in the piece before it, or there are enough
-        start, shown_to = max(found.start() - _AROUND, 0), found.end() + _AROUND
-        shown.append(f"[from {start}] {whole[start:shown_to]}")
+        start, end = max(found.start() - _AROUND, 0), found.end() + _AROUND
+        piece = f"[from {start}] {whole[start:end]}"
+        room -= len(tool_pipeline.as_outside_text(piece)) + 2
+        if room < 0 or len(shown) == _PLACES:
+            room = 0
+            continue
+        shown.append(piece)
+        shown_to = end
     if not count:
         return f'"{words[:100]}" isn\'t in the result ({len(whole):,} characters). Try other words, or read it.', ""
     places = "1 place" if count == 1 else f"{count:,} places"
-    some = f" The first {_PLACES} pieces:" if len(shown) == _PLACES else ""
+    some = f" The first {len(shown)} pieces:" if room <= 0 else ""
     return f"Found in {places} of a result of {len(whole):,} characters.{some}", "\n\n".join(shown)
 
 

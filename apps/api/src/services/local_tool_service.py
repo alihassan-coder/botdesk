@@ -138,9 +138,11 @@ async def send_file(
     deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID, *, call_id: str, path: str, data: bytes
 ) -> ToolCallAnswer:
     """The agent sends a file from its computer (`files.send`, ADR 0057): a call like any other, with the bytes
-    next to it. The app may ask again with the same `call_id`, and the same bytes."""
-    arguments = {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
-    body = ToolCallIn(call_id=call_id, name=FILES_SEND, arguments=arguments)
+    next to it. The app may ask again with the same `call_id`: with other bytes, when the agent changed the
+    file meanwhile, it's another call."""
+    sha256 = hashlib.sha256(data).hexdigest()
+    arguments = {"path": path, "sha256": sha256}
+    body = ToolCallIn(call_id=f"{call_id}-{sha256[:16]}", name=FILES_SEND, arguments=arguments)
     with carrying(data):
         return await call(deps, desktop_id, turn_id, body, moves_files=True)
 

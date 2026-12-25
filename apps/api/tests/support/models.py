@@ -2,7 +2,7 @@
 run step by step and read what each model call was offered."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
@@ -13,11 +13,12 @@ from src.runtime.graph.limit_stop import TOOLS_OFF
 
 
 class PlannedModel(StandInModel):
-    """Makes the tool calls in `plan` (one per step, as `(model tool name, args)`), then answers. Told
+    """Makes the tool calls in `plan` (one per step, as `(model tool name, args)`; args that depend on what it
+    read are a function of the messages), then answers. Told
     its tools are off (the run reached its limit), it says what it has; continued, it goes on with its plan.
     Records the tools each call was offered and the prompts it read."""
 
-    plan: list[tuple[str, dict[str, Any]]] = Field(default_factory=list)
+    plan: list[tuple[str, dict[str, Any] | Callable[[list[BaseMessage]], dict[str, Any]]]] = Field(default_factory=list)
     offered: list[list[str]] = Field(default_factory=list)
     prompts: list[list[BaseMessage]] = Field(default_factory=list)
 
@@ -34,6 +35,7 @@ class PlannedModel(StandInModel):
         )
         step = sum(1 for m in messages[last_person:] if isinstance(m, ToolMessage))
         if step < len(self.plan):
-            name, args = self.plan[step]
+            name, given = self.plan[step]
+            args = given(messages) if callable(given) else given
             return "", {"name": name, "args": args, "id": f"call_{uuid.uuid4().hex[:12]}"}
         return "Done.", None

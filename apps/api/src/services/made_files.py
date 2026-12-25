@@ -1,8 +1,8 @@
 """The files a run made, as cards under its reply (ADR 0053): what someone asked for is there to open, not only
 named in the text. From what is recorded about its tool calls, never from what the model says it made.
 
-A file made with Make files, or sent from a computer, is always shown; one a bot saved as text only when it wasn't
-there before, so the notes and lists a bot keeps for itself don't come back under every reply."""
+A file made with Make files, or brought from a computer, is always shown; one a bot saved as text, or downloaded from
+a page, only when it wasn't there before, so what a bot keeps for itself doesn't come back under every reply."""
 
 from typing import Any
 
@@ -15,7 +15,8 @@ from src.plugins.workshop import WORKSHOP_WRITE
 from src.services.thread_service import file_part
 
 MOST_CARDS = 8
-_SAVED = "files.save"
+_ALWAYS = (WORKSHOP_WRITE, FILES_SEND, "computer.download")
+_WHEN_NEW = ("files.save", "browser.download")
 
 
 async def cards(db: AsyncSession, run: Run) -> list[dict[str, Any]]:
@@ -25,7 +26,7 @@ async def cards(db: AsyncSession, run: Run) -> list[dict[str, Any]]:
         select(ToolExecution.tool_name, ToolExecution.result)
         .where(
             ToolExecution.run_id == run.id,
-            ToolExecution.tool_name.in_((WORKSHOP_WRITE, FILES_SEND, _SAVED)),
+            ToolExecution.tool_name.in_((*_ALWAYS, *_WHEN_NEW)),
             ToolExecution.status == "succeeded",
             or_(ToolExecution.undo_state.is_(None), ToolExecution.undo_state != "undone"),
         )
@@ -36,7 +37,7 @@ async def cards(db: AsyncSession, run: Run) -> list[dict[str, Any]]:
         for each in written(result or {}):
             if path := each.get("path"):
                 place = (bool(each.get("shared")), str(path))
-                made[place] = made.get(place, False) or tool != _SAVED
+                made[place] = made.get(place, False) or tool in _ALWAYS
     if not made:
         return []
     rows = await db.scalars(

@@ -11,12 +11,13 @@ from src.runtime import tool_search
 from src.runtime.graph.correcting import is_correcting
 from src.runtime.graph.state import RunState
 from src.runtime.plans import UPDATE_PLAN
+from src.runtime.read_result import READ_RESULT
 from src.runtime.skills import READ_SKILL
 
 
 def _next_call(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads"] | None:
+) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "prepare_call", "run_reads"] | None:
     """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
     (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have). Two or more
     tool calls in a row go to `run_reads` first, which runs the reads among them at the same time.
@@ -34,12 +35,14 @@ def _next_call(
 
 def _route_of(
     call: dict[str, Any], state: RunState
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call"]:
+) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "prepare_call"]:
     name = call["name"]
     if name == tool_search.FIND_TOOLS:
         return "find_tools"
     if name == READ_SKILL and state.get("skills"):
         return "read_skill"
+    if name == READ_RESULT:
+        return "read_result"
     if name == UPDATE_PLAN:
         return "update_plan"
     return "prepare_call"
@@ -57,7 +60,9 @@ def after_desktop_turn(state: RunState) -> Literal["check_answer", "call_model"]
 
 def after_model(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "call_model", "check_answer"]:
+) -> Literal[
+    "find_tools", "read_skill", "read_result", "update_plan", "prepare_call", "run_reads", "call_model", "check_answer"
+]:
     return _next_call(state) or ("call_model" if state.get("answer_again") else "check_answer")
 
 
@@ -73,7 +78,9 @@ def after_remember(state: RunState) -> Literal["stopped_at_limit", "__end__"]:
 
 def after_reads(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+) -> Literal[
+    "find_tools", "read_skill", "read_result", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"
+]:
     return after_call(state) if state.get("read_together") else "prepare_call"
 
 
@@ -110,7 +117,9 @@ def to_helpers(state: RunState) -> list[Send] | Literal["finish_call"]:
 
 def after_call(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"]:
+) -> Literal[
+    "find_tools", "read_skill", "read_result", "update_plan", "prepare_call", "run_reads", "save_progress", "call_model"
+]:
     if next_call := _next_call(state):
         return next_call
     return "save_progress" if state.get("handoff_task_ids") else "call_model"

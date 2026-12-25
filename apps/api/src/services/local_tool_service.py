@@ -36,7 +36,7 @@ from src.plugins.files import FILES_FETCH, FILES_SEND, carrying
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
 from src.plugins.web import WEB_HELPERS
-from src.runtime import local_tools, tool_pipeline, tool_search, toolset
+from src.runtime import local_tools, read_result, tool_pipeline, tool_search, toolset
 from src.runtime.event_bus import EventBus
 from src.runtime.graph.handoffs import handoff_result
 from src.runtime.policy import looser_than
@@ -240,6 +240,9 @@ class _Asked:
             return _done(local_tools.find(tools, str(arguments.get("query", ""))))
         if name == READ_SKILL:
             return await self._read_skill(arguments)
+        if name == read_result.READ_RESULT:
+            text, failed = await read_result.read(self.db, self.run.id, await self._tools(), arguments)
+            return _done(text, failed=failed)
         tool_call_id = local_turn_service.botdesk_call_id(body.call_id)
         before = await local_turn_record.told_before(self.db, self.turn, tool_call_id)
         recorded = before or await tool_execution_service.find(self.db, self.run.id, tool_call_id)
@@ -424,7 +427,10 @@ class _Asked:
             tool = tools.registry.get(call.tool_name)
             # A tool that's gone can't say whether its answers come from outside: then they do.
             untrusted = tool is None or tool.spec.untrusted_output
-            return _done(tool_pipeline.success(call.tool_name, call.result or {}, untrusted=untrusted).text)
+            answer = tool_pipeline.success(
+                call.tool_name, call.result or {}, untrusted=untrusted, call_id=call.tool_call_id
+            )
+            return _done(answer.text)
         decided = approval_service.resume_answer(recorded.approval.status) if recorded.approval else None
         if decided is not None and not decided["approved"]:
             return _done(str(decided["message"]), failed=True)

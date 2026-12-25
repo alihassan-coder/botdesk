@@ -16,6 +16,7 @@ from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.graph.tool_offer import _more_tools, _plugin_name
 from src.runtime.prompt import COMPUTER, COMPUTER_RUN_TOOL, Teammate, _plugin_tools_line, roster
+from src.runtime.read_result import READ_RESULT_SPEC
 from src.runtime.skills import READ_SKILL_SPEC, SkillCard, skill_lines
 from src.runtime.tool_search import FIND_TOOLS, FIND_TOOLS_SPEC
 from src.runtime.toolset import Toolset
@@ -83,6 +84,8 @@ def turn_tools(
         listed.append(_READ_SKILL)
     if not listed:
         return TurnToolsOut(tools=[], instructions="")
+    if offered.tools or offered.on_demand:
+        listed.append(_READ_RESULT)
     lines = [INTRO]
     if any(tool.plugin_id == FILES_PLUGIN_ID for tool in tools.tools()):
         lines.append(FILES)
@@ -180,6 +183,7 @@ _FIND_TOOLS = _looks_up(
     f"the best matches: their names, what they do and their arguments. Call one with {USE_TOOL}.",
 )
 _READ_SKILL = _looks_up(READ_SKILL_SPEC, "Read a skill")
+_READ_RESULT = _looks_up(READ_RESULT_SPEC, "Read more of a result")
 _USE_TOOL = TurnToolOut(
     name=USE_TOOL,
     title="Use a tool you found",

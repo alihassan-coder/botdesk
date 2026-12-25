@@ -42,6 +42,7 @@ from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import BudgetReached, ModelCallFailed
 from src.runtime.graph.pictures import PICTURE_CHARS, Picture, can_see, shown_to, with_pictures
 from src.runtime.plans import UPDATE_PLAN_SPEC
+from src.runtime.read_result import READ_RESULT_SPEC
 from src.runtime.skills import READ_SKILL_SPEC
 from src.runtime.token_batcher import BackgroundSender, TokenBatcher
 from src.services import (
@@ -67,6 +68,7 @@ class ModelCall:
     pictures: tuple[Picture, ...] = ()  # shown next to the messages they belong to (`pictures.py`)
     pictures_refused: bool = False  # the model wouldn't take them: it's told so instead
     with_plan: bool = True  # with tools, it may also show its plan in the chat (`update_plan`)
+    with_read_result: bool = False  # with tools, it can read the rest of a long result (`read_result`)
     # No tool at all, and what its tools answered as text: the bot corrects its answer (`correcting.py`).
     only_words: bool = False
 
@@ -120,7 +122,7 @@ async def ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: ModelP
 
 
 def _shrunk(call: ModelCall) -> ModelCall:
-    messages = compact(call.messages, tight=True)
+    messages = compact(call.messages, tight=True, reads_again=call.with_read_result)
     pictures = call.pictures[-1:]  # the newest
     chars = sum(len(str(message.content)) for message in messages) + PICTURE_CHARS * len(pictures)
     return replace(call, messages=messages, pictures=pictures, prompt_chars=chars)
@@ -289,6 +291,7 @@ def _with_tools(
     with_find_tools: bool,
     with_read_skill: bool = False,
     with_plan: bool = True,
+    with_read_result: bool = False,
 ) -> Runnable[Any, Any]:
     """The model, told about the tools it may call: `read_skill` (skills) and `find_tools` (on-demand
     tools) first, so the start of the list stays the same as found tools join at its end (providers
@@ -297,7 +300,8 @@ def _with_tools(
     find = [tool_search.FIND_TOOLS_SPEC] if with_find_tools else []
     # Its plan, for a bot that works with tools (a model that can't use tools still answers without any).
     plan = [UPDATE_PLAN_SPEC] if with_plan and (offered or read or find) else []
-    tools = [*read, *find, *plan, *(tool.for_model() for tool in offered)]
+    rest = [READ_RESULT_SPEC] if with_read_result and (offered or find) else []
+    tools = [*read, *find, *plan, *rest, *(tool.for_model() for tool in offered)]
     if not tools:
         return model
     try:

@@ -53,7 +53,7 @@ async def test_its_old_question_gives_way_to_the_next_morning(desk: Desk) -> Non
             "queued",
         ]
     await desk.finish(turn["id"], reply="Nobody said yes, so I didn't send it.")
-    await cron(desk, later=24 * HOUR)
+    await cron(desk, later=HOUR)  # well within the day a turn waits for its computer
     async with desk.db() as db:
         assert [run.status for run in await db.scalars(select(Run).order_by(Run.created_at))] == [
             "succeeded",

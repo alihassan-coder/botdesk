@@ -18,18 +18,22 @@ A person's own computer has all that's missing: their connection, a real browser
 
    | What | Counts as | Ask before acting | Autonomous |
    | --- | --- | --- | --- |
-   | Read what's there, follow a link | reading | goes on | goes on |
+   | Read what's there, follow a link on the same site or among a search engine's results | reading | goes on, 20 links a request | goes on, 20 links a request |
+   | Follow a link to another site | reading where the page chose | asks after outside text | asks after outside text |
    | Open an address the agent wrote, search | reading that can carry words out | asks after outside text | asks after outside text |
    | Click, type, choose | a change outside | asks | asks after outside text |
    | Pay, order, send, post, delete, sign | can't be taken back | asks | asks |
 
-   Every page is outside text, so in practice the last two columns are the same. Read only bots only read. Full access never asks, as everywhere.
+   Every page is outside text, so in practice the last two columns are the same. An address a person wrote in the chat never asks. After 20 links in one request it asks for each (ADR 0037). Read only bots only read; to another site they go when it's a search engine's result or a person wrote the address. Full access never asks, as everywhere: choosing it is a yes to all of it in advance.
 4. **"Always allow on this site"** makes it usable: for one bot, one site, on one computer. It covers opening addresses there, searching, clicking, typing and choosing, also after outside text. **It never covers the last row.** That's what ADR 0041 stopped: one tick that covered every click on every site, "Place order" included.
-5. **What can't be taken back** is recognised by the app: the words on the button in many languages, a form that gets sent, Enter in anything but a search, any button on a page about paying, and the agent saying so itself. "Are you sure?" from the page gets a yes only after a person's yes.
-6. **Passwords, cards and codes are never typed by a bot**, at any level. It brings the window to the front, says what to do, and goes on when the person writes back.
-7. **Sign-ins are kept and can be forgotten.** They stay in the bot's profile, so nobody signs in twice. "Forget sign-ins" in Settings clears them for all bots on that computer, and so does unlinking it, so the next person who links it finds none.
-8. **A link is opened, never clicked.** A page can make a click on a link do anything, and following one asks nobody.
-9. **What was approved is what's done.** A card names the thing by its own words on the page. Right before the click it's looked up again: on another page, or with other words, nothing happens.
+5. **What can't be taken back** is recognised by the app: the words on or in the button, option or link in many languages, however they're spelled (look-alike letters, spaces, hidden characters); an address that acts by itself (`/logout`, `/confirm`); a form that gets sent; Enter in anything but a search; any button on a page about paying; and the agent saying so itself. A search box or a form counts as a search only when it's one by its marks and its form fetches: one that posts never is. "Are you sure?" from the page gets a yes only after a person's yes. **The card of such a step shows all the bot filled in**, so "Send" shows the message, never cut. What's too long for a card isn't done.
+6. **Passwords, cards and codes are never typed by a bot**, at any level: fields named so in 13 languages, short number fields beside words like "code", and any text that is a card number or an IBAN, whatever the field. It brings the window to the front, says what to do, and goes on when the person writes back. The card names the site the app sees there, not the one the agent says.
+7. **Sign-ins are kept and can be forgotten.** They stay in the bot's profile, so nobody signs in twice. "Forget sign-ins" in Settings clears them for all bots on that computer, and so does unlinking it. Beside the profiles stands which linked computer (so, which person) they belong to. Anyone else's, or ones that should be gone and couldn't be deleted, are cleared before a browser opens, and none opens until that worked.
+8. **A link is opened, never clicked.** A page can make a click on a link do anything. It's opened from its page, so a site sees where the visit came from, as it would from a click.
+9. **What was approved is what's done.** A yes counts for one step, once, on the document it was asked about: the same address and the same loaded page. Right before the click it's looked up again: on another page, with other words or other things filled in, nothing happens. What only changes behind the `#`, or a page that draws itself anew, is the same page. A question sent again under the same number with anything else in it is refused.
+10. **A step stays where it was allowed.** Until the next one, the page stays on the sites the question was about (with or without `www.`). Anything else that would lead away (a redirect, a form, a script, a new tab) is stopped, and the bot hears where it led and may ask for that. Two exceptions: a person said yes to this very step, or nothing from outside could have led to it. **Into the person's own network nothing leads by itself**, also not after a yes for something else: an address there is asked with that address. Nothing is pressed or typed while the page is leaving, or under another site's frame.
+11. **A file is taken only when the bot just did something for it**, up to 100 MB, stopped while it downloads. It gets Windows' mark of the web, and what's in it is outside text for every later turn (`from-the-web`).
+12. **A question can wait as long as a person needs.** After a few minutes the turn is put aside and its agent ended, as for every question (ADR 0040); the browser stays open for an hour. The yes then counts when the page is still the same one.
 
 ## What we didn't choose
 
@@ -43,6 +47,9 @@ A person's own computer has all that's missing: their connection, a real browser
 - **An always-on computer run by the `botdesk` command** ([ADR 0052](0052-bots-that-work-while-your-laptop-is-closed.md)) doesn't have it yet: nobody is there to sign in. Its bots use the server's browser.
 - **An allowed site can have pages others write on** (a marketplace's messages, a wiki). What's written there can steer a bot that may use that site without asking, on that site only. Sending, paying and deleting still ask.
 - **Files can be downloaded, not uploaded** to a site yet.
-- **"Can't be taken back" is a good guess, not a proof.** A button in a language we don't list, or with only a picture on it, counts as an ordinary click. With no words on it, it isn't clicked at all. Without "always allow" every click asks anyway.
-- **Frames from other sites** (some cookie notices, card forms, puzzles) aren't seen. What's behind one isn't clicked.
+- **"Can't be taken back" is a good guess, not a proof.** A button in a language we don't list, or whose words say something else than it does, counts as an ordinary click. With no words on it, it isn't clicked at all. Without "always allow" every click asks anyway. It errs on asking: a row whose text has "order" in it asks as if it ordered.
+- **Frames from other sites** (some cookie notices, card forms, puzzles) aren't seen. What's behind one isn't clicked. Where such a frame goes later, by itself, isn't stopped.
+- **What a page fetches without going anywhere** (pictures, scripts, requests in the background) isn't checked: that's Chrome's to guard, as in your own window. And an address counts as in the person's network by what it says: a public name that leads there isn't recognised.
+- **While the person has the window** (after "ask the person") the page goes where they take it.
+- **After an hour, or once the app was closed**, a yes finds no page any more: the bot opens it again and asks again.
 - **The profile is a folder on the computer.** Like your own Chrome's, a program you run there could read it. An agent's commands ask first.

@@ -151,9 +151,10 @@ test("the server hears what a yes is for: the kind of step, the page it's on, wh
   server.addTurn(localTurn({ id: "t-1" }));
   await finished("t-1").toMatchObject({ status: "succeeded" });
   expect(server.asks.get("t-1")!.map(({ ask }) => ask.input)).toEqual([
-    { site: "shop.example.com", action: CLICK.title, address: SITE, step: "browse-final", document: "doc-1", filled: [{ label: "Note", value: "Ring twice" }] },
-    { site: "other.example.org", action: "Follow", address: "https://other.example.org/", step: "browse-read", document: "doc-1", link: "results" },
+    { site: "shop.example.com", action: CLICK.title, address: SITE, document: "doc-1", filled: [{ label: "Note", value: "Ring twice" }] },
+    { site: "other.example.org", action: "Follow", address: "https://other.example.org/", document: "doc-1", link: "results" },
   ]);
+  expect(server.asks.get("t-1")!.map(({ ask }) => ask.kind)).toEqual(["browse-final", "browse-read"]);
   expect(new Set(server.asks.get("t-1")!.map(({ ask }) => ask.requestId)).size).toBe(2); // each is a question of its own
   expect(answers[0]).toEqual({ allowed: true, elsewhere: true });
   expect(answers[2]).toMatchObject({ allowed: false, why: expect.stringContaining("too long") }); // never cut: a person would approve what they can't see

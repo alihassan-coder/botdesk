@@ -373,6 +373,10 @@ export class Tab implements BrowserDriver {
       send("Page.enable"),
       send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }),
       send("Page.getFrameTree") as Promise<{ frameTree: { frame: { id: string; loaderId: string; url: string } } }>,
+      // A page that a site's own worker answers for would come without its request being seen. Chrome only heeds this
+      // while it tells of the network, and nothing of that is kept.
+      send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }),
+      send("Network.setBypassServiceWorker", { bypass: true }),
       // A page made ready behind this one would come without its request being seen.
       send("Page.setPrerenderingAllowed", { isAllowed: false }).catch(() => undefined),
       // It works like a page someone looks at, though its window is behind others or put away.

@@ -81,16 +81,22 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 
 ### The browser ([ADR 0058](../adr/0058-a-browser-on-your-own-computer.md))
 
-`GET …/tools` answers `"browser": true` when the bot has its Browser and this server knows the app's questions about it. An app that finds Chrome, Edge, Brave or Chromium then offers its own `browser__` tools (`browser/tools.ts`) in place of the server's, and never passes them to `tool-calls`: the browser is on this computer. Before each call that needs it, the app asks `POST …/permissions` as for the agent's own tools, with `tool: "browser"`, a `kind` and `input: {"site", "action", "address", "text"?}`:
+`GET …/tools` answers `"browser": true` when the bot has its Browser and this server knows the app's questions about it. An app that finds Chrome, Edge, Brave or Chromium then offers its own `browser__` tools (`browser/tools.ts`) in place of the server's, and never passes them to `tool-calls`: the browser is on this computer. Before each call that needs it, the app asks `POST …/permissions` as for the agent's own tools, with `tool: "browser"`, a `kind` and `input: {"site", "action", "address", "text"?, "document"?, "link"?, "filled"?}`:
 
 | `kind` | When | Risk |
 |---|---|---|
-| `browse-read` | following a link of the page | read |
-| `browse` | an address the agent wrote, a search | read, and asks after outside text unless a person gave the address |
+| `browse-read` | what's on the page; a link to the same site, or among a search engine's results | read |
+| `browse` | an address the agent wrote, a search, a link to another site | read, and asks after outside text unless a person gave the address |
 | `browse-use` | click, type, choose | write-external |
-| `browse-final` | pay, order, send, post, delete, sign | destructive |
+| `browse-final` | pay, order, send, post, delete, sign; a link or address that sounds like it | destructive |
 
-Each marks the run tainted. A rule ("always allow", `alwaysAllow.site`) covers `browse` and `browse-use` on one site, for one bot on one computer.
+- `site` is where the step leads: for a link and a form that isn't the page's own site. `document` is the browser's mark of the loaded page the step is on.
+- `link`: `"page"` or `"results"`, with a `browse-read` that follows one. After 20 of them in a run without a question, each asks (ADR 0037).
+- `filled`: `[{"label", "value"}]`, what the bot filled in that goes along with a final step, whole and without private fields. The approval gives it back as `filled`, and the card shows it. `422` when it isn't such a list. An `input` over 18 KB isn't asked: the app says no itself.
+- The server adds the `kind` to what's kept as asked. **A `requestId` stands for one question:** the same id with another tool or `input` is answered `deny`. The app makes each `callId` once: sent again, it gets the first one's answer.
+- With `allow`, the answer has `mayLeaveSite`: true when a person approved this very step, wrote the address, or nothing from outside was read; false when a rule or the level let it through after outside text. Then the app keeps the page on `site` and tells the agent where it wanted to go. An older server leaves it out, which counts as false.
+
+Each marks the run tainted. A rule ("always allow", `alwaysAllow.site`) covers `browse` and `browse-use` on one site, for one bot on one computer. Files it downloads go to `from-the-web/`, which counts as outside text like `from-botdesk/`.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
 

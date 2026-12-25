@@ -41,6 +41,8 @@ const PAGES: Record<string, Page> = {
     <button type="button" onclick="location='${EVIL}/landed?said='+document.querySelector('input').value">Look around</button><input aria-label="Note">`,
   "/later": () => `<!doctype html><title>Later</title><p>Hello</p><script>setTimeout(() => location = '${router}/reboot', 1200)</script>`,
   "/framed": () => `<!doctype html><title>Framed</title><p>Hello</p><iframe src="${router}/reboot"></iframe>`,
+  "/works-offline": `<!doctype html><title>Router</title><p>Wait</p><script>navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => document.querySelector('p').textContent = 'Works offline')</script>`,
+  "/worker.js": `addEventListener('install', () => skipWaiting()); addEventListener('activate', (event) => event.waitUntil(clients.claim())); addEventListener('fetch', (event) => event.respondWith(fetch(event.request)))`,
   "/reboot": `<!doctype html><title>Router</title><p>Restarting</p>`,
   "/landed": `<!doctype html><title>Landed</title><p>Hello from here</p>`,
   "/inbox": `<!doctype html><title>Mail</title><p>From Sara</p><button type="button" onclick="document.querySelector('p').textContent='Archived'">Archive</button>`,
@@ -63,7 +65,7 @@ test.beforeAll(async () => {
     const made = typeof page === "function" ? page(request, url) : page;
     if (made === undefined) return void response.writeHead(404).end();
     if (typeof made !== "string") return void response.writeHead(302, { location: made.redirect }).end();
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...(url.pathname === "/" ? { "set-cookie": ["strict=1; SameSite=Strict", "lax=1; SameSite=Lax"] } : {}) }).end(made);
+    response.writeHead(200, { "content-type": `text/${url.pathname.endsWith(".js") ? "javascript" : "html"}; charset=utf-8`, "cache-control": "no-store", ...(url.pathname === "/" ? { "set-cookie": ["strict=1; SameSite=Strict", "lax=1; SameSite=Lax"] } : {}) }).end(made);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -159,6 +161,16 @@ test("nothing leads into the person's network by itself: not a redirect, a scrip
   expect((await open(`${router}/reboot`)).text).toContain("Restarting"); // its own question
   expect(asked.at(-1)).toMatchObject({ kind: "open", site: new URL(router).host });
   await tab.close();
+});
+
+test("nor when that page has a worker of its own that answers for it", async () => {
+  const { call, open, use } = await start();
+  await open(`${router}/works-offline`);
+  await expect.poll(async () => (await call("read")).text).toContain("Works offline");
+  await open(`${SHOP}/links`);
+  expect((await use("click", "Show prices")).text).toContain("wasn't opened");
+  await settle();
+  expect(reached("/reboot")).toEqual([]);
 });
 
 test("a step nobody was asked about stays on its site: the bot hears where it led, and may ask for that", async () => {

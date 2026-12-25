@@ -534,7 +534,7 @@ export class Runner {
         return { allowed: true };
       }
       // All of what the person's yes is for goes along, so that the server never gives it to anything else.
-      const input = { site, action: title, address, step: STEP_OF[kind], ...more };
+      const input = { site, action: title, address, ...more };
       if (Buffer.byteLength(JSON.stringify(input)) > MAX_BROWSE_INPUT) return { allowed: false, why: "That's too long to show to a person before it's done. Do it in smaller parts, or ask them to do it with browser__ask_person." };
       const question: PermissionAsk = { requestId: ++questions === 1 ? id : `${id}#${questions}`, tool: "browser", kind: STEP_OF[kind], title, summary: more.text ?? address, input };
       const relayed = this.relayPermission(turnId, question, running, batch, withdrawn, () => {

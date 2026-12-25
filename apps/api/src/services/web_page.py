@@ -12,7 +12,6 @@ never fetches anything itself.
 import asyncio
 import codecs
 import re
-import zlib
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from itertools import islice
@@ -23,6 +22,7 @@ from urllib.parse import unquote, urldefrag, urljoin
 import httpx
 from botdesk_plugin_sdk import HttpResponse, NotDone, Retry
 
+from src.core.unpacked import Damaged, unzipped
 from src.core.url_guard import PRIVATE_NETWORK, GuardedTransport, UnsafeUrl
 from src.services import document_text
 
@@ -33,7 +33,6 @@ FETCH_SECONDS = 25.0  # every hop together
 EXTRACT_SECONDS = 15.0
 MAX_LINKS = 40  # listed after the text, of those the text doesn't have
 _LINKS_LOOKED_AT = 1_000  # extracting runs in a thread, which no time limit can stop: its work is limited
-_UNPACKED_AT_ONCE = 64 * 1024
 _LINK_WORDS = 80  # characters of a link's text
 
 _TIMEOUT = httpx.Timeout(15.0, connect=10.0)
@@ -183,8 +182,8 @@ async def _read_body(response: httpx.Response) -> _Fetched:
 
 
 async def _unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
-    """The body in small pieces, so the reader stops at its limit: a few kilobytes can unpack to gigabytes,
-    and httpx would unpack each chunk whole. Only gzip, once: nothing else was asked for."""
+    """The body in small pieces, so the reader stops at its limit (`core/unpacked.py`). Only gzip, once:
+    nothing else was asked for."""
     encoding = response.headers.get("content-encoding", "").strip().lower()
     if encoding in ("", "identity"):
         async for chunk in response.aiter_raw():
@@ -192,16 +191,10 @@ async def _unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
         return
     if encoding not in ("gzip", "x-gzip"):
         raise NotDone("This page is sent packed in a way that can't be opened here. Read another page.")
-    unpack = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)  # gzip
     try:
-        async for chunk in response.aiter_raw():
-            while chunk:
-                yield unpack.decompress(chunk, _UNPACKED_AT_ONCE)
-                chunk = unpack.unconsumed_tail
-            if unpack.eof:  # what comes after isn't part of the page
-                return
-        yield unpack.flush()
-    except zlib.error:
+        async for chunk in unzipped(response.aiter_raw()):
+            yield chunk
+    except Damaged:
         raise NotDone("This page came damaged, so it can't be read. Try again, or read another page.") from None
 
 

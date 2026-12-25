@@ -6,7 +6,7 @@ The address checks (`safe_addresses`) are shared with model servers. What's here
 - `PinnedNetworkBackend`: resolves the host once, checks every address, connects to a checked IP.
   TLS (SNI, certificate) and the Host header still use the name, because httpcore2 takes them
   from the URL, not the socket. Same reasoning as `core/url_guard.py` (DNS rebinding).
-- `GuardedTransport`: httpx2's normal transport with that backend underneath, plus three rules the
+- `GuardedTransport`: httpx2's normal transport with that backend underneath, plus four rules the
   model-server guard doesn't need:
   1. **one origin**: a request to any other scheme, host or port is refused before it leaves.
      The SDK already refuses off-origin redirects; this makes it true whatever the SDK does.
@@ -14,7 +14,10 @@ The address checks (`safe_addresses`) are shared with model servers. What's here
      OAuth flow will need its own guarded client, or this origin list widened to the
      discovered, checked authorization-server origin.)
   2. **https only**, unless the network policy allows plain http (tests);
-  3. **a size cap**: a response body larger than `max_bytes` fails mid-stream.
+  3. **a size cap**: a response body larger than `max_bytes` fails mid-stream, counted as it's unpacked;
+  4. **gzip only**: it asks for nothing else and unpacks it itself, a little at a time, because httpx2
+     would unpack a tiny answer into gigabytes above the cap (`core/unpacked.py`). An answer packed
+     another way is `Unopenable`, which says nothing about whether the server did what was asked.
 """
 
 from collections.abc import AsyncIterator, Iterable
@@ -23,6 +26,7 @@ import httpcore2
 import httpx2
 
 from src.core import url_guard
+from src.core.unpacked import GZIP, Damaged, packed_as, unzipped
 from src.core.url_guard import Resolver, UnsafeUrl, safe_addresses
 
 PRIVATE_NETWORK = (
@@ -37,6 +41,10 @@ class GuardRefused(Exception):
 
 class ResponseTooLarge(Exception):
     """A response body went past the size cap."""
+
+
+class Unopenable(Exception):
+    """The server answered, packed in a way BotDesk doesn't open, or damaged."""
 
 
 class PinnedNetworkBackend(httpcore2.AsyncNetworkBackend):
@@ -87,18 +95,28 @@ def origin(url: httpx2.URL) -> tuple[str, str, int]:
 
 
 class _CappedStream(httpx2.AsyncByteStream):
-    def __init__(self, inner: httpx2.AsyncByteStream, max_bytes: int, host: str) -> None:
+    """The body, unpacked, up to `max_bytes`."""
+
+    def __init__(self, inner: httpx2.AsyncByteStream, packed: str, max_bytes: int, host: str) -> None:
         self._inner = inner
+        self._packed = packed
         self._max_bytes = max_bytes
         self._host = host
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         size = 0
-        async for chunk in self._inner:
-            size += len(chunk)
-            if size > self._max_bytes:
-                raise ResponseTooLarge(f"{self._host}'s answer is larger than {self._max_bytes // 1024} KB, the limit.")
-            yield chunk
+        try:
+            async for chunk in unzipped(self._inner) if self._packed == GZIP else self._inner:
+                if chunk and self._packed not in ("", GZIP):  # not on the headers: a 401 is read by those alone
+                    raise Unopenable(f"{self._host} sent its answer packed in a way BotDesk doesn't open.")
+                size += len(chunk)
+                if size > self._max_bytes:
+                    raise ResponseTooLarge(
+                        f"{self._host}'s answer is larger than {self._max_bytes // 1024} KB, the limit."
+                    )
+                yield chunk
+        except Damaged:
+            raise Unopenable(f"{self._host}'s answer came damaged.") from None
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -135,6 +153,8 @@ class GuardedTransport(httpx2.AsyncHTTPTransport):
             raise GuardRefused("MCP servers must use https.")
         if origin(request.url) != self._origin:
             raise GuardRefused(f"Refused a request to {request.url.host}: it isn't the MCP server's address.")
+        if request.headers.get("accept-encoding") != "identity":
+            request.headers["Accept-Encoding"] = GZIP
         response = await super().handle_async_request(request)
         declared = response.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > self._max_bytes:
@@ -143,9 +163,14 @@ class GuardedTransport(httpx2.AsyncHTTPTransport):
                 f"{request.url.host}'s answer is larger than {self._max_bytes // 1024} KB, the limit."
             )
         assert isinstance(response.stream, httpx2.AsyncByteStream)
+        packed = packed_as(response.headers.get("content-encoding", ""))
+        # What's handed on is unpacked: without the headers of the packed body, httpx2 leaves it alone.
+        headers = response.headers.copy()
+        for name in ("content-encoding", "content-length") if packed else ():
+            headers.pop(name, None)
         return httpx2.Response(
             status_code=response.status_code,
-            headers=response.headers,
-            stream=_CappedStream(response.stream, self._max_bytes, request.url.host),
+            headers=headers,
+            stream=_CappedStream(response.stream, packed, self._max_bytes, request.url.host),
             extensions=response.extensions,
         )

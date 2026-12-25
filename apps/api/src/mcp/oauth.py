@@ -31,7 +31,7 @@ import asyncio
 import base64
 import ipaddress
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -39,6 +39,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx
 
 from src.core.errors import BadRequest
+from src.core.unpacked import GZIP, Damaged, packed_as, unzipped
 
 MAX_METADATA_BYTES = 256 * 1024  # any answer from a sign-in address: metadata, registration, tokens
 MAX_SCOPES = 30
@@ -117,12 +118,13 @@ async def _send(http: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -
     can't make BotDesk hold an endless body in memory) within `REQUEST_SECONDS`. The answer comes
     back already read."""
     request = http.build_request(method, url, **kwargs)
+    request.headers["Accept-Encoding"] = GZIP
     try:
         async with asyncio.timeout(REQUEST_SECONDS):
             response = await http.send(request, stream=True)
             try:
                 body = bytearray()
-                async for chunk in response.aiter_bytes():
+                async for chunk in _unpacked(response):
                     body.extend(chunk)
                     if len(body) > MAX_METADATA_BYTES:
                         raise McpSignInError("This MCP server's sign-in answered with far more data than expected.")
@@ -133,11 +135,24 @@ async def _send(http: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -
             f"{request.url.host} took longer than {REQUEST_SECONDS:g} seconds to answer.", request=request
         ) from error
     # The body is decoded already: drop the headers that describe the encoded one.
-    headers = [(k, v) for k, v in response.headers.multi_items() if k.lower() not in _BODY_HEADERS]
+    headers = [(name, value) for name, value in response.headers.raw if name.lower() not in _BODY_HEADERS]
     return httpx.Response(response.status_code, headers=headers, content=bytes(body), request=request)
 
 
-_BODY_HEADERS = {"content-encoding", "content-length", "transfer-encoding"}
+_BODY_HEADERS = {b"content-encoding", b"content-length", b"transfer-encoding"}
+
+
+async def _unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
+    """The body in small pieces, so `_send` stops at its limit (`core/unpacked.py`)."""
+    assert isinstance(response.stream, httpx.AsyncByteStream)
+    packed = packed_as(response.headers.get("content-encoding", ""))
+    try:
+        async for chunk in unzipped(response.stream) if packed == GZIP else response.stream:
+            if chunk and packed not in ("", GZIP):
+                raise McpSignInError("This MCP server's sign-in sent an answer packed in a way BotDesk doesn't open.")
+            yield chunk
+    except Damaged:
+        raise McpSignInError("This MCP server's sign-in sent a damaged answer.") from None
 
 
 async def _get_json(http: httpx.AsyncClient, url: str, guard: Guard) -> dict[str, Any] | None:

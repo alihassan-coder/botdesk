@@ -11,7 +11,7 @@ What callers get for free:
 - **The guard** (`_guard.py`): private and loopback addresses refused (unless the network policy
   allows them), the checked IP is the IP connected to, https only, no request leaves the server's
   origin, and an off-origin redirect is never followed (the SDK follows only same-origin 307/308).
-- **Limits**: connect timeout, a whole-operation timeout, a response body cap, a cap on the text
+- **Limits**: connect timeout, a whole-operation timeout, a cap on the unpacked response body, a cap on the text
   a result hands to the model (`MAX_RESULT_TEXT`, cut with a note).
 - **The protocol**: the SDK's `auto` mode speaks 2026-07-28 and falls back to the handshake
   versions. Sampling, elicitation and roots are never offered; a tool that asks for input fails.
@@ -47,7 +47,7 @@ from pydantic import ValidationError
 
 from src.core.errors import AppError
 from src.core.url_guard import Resolver, resolve_host
-from src.mcp._guard import GuardedTransport, GuardRefused, ResponseTooLarge
+from src.mcp._guard import GuardedTransport, GuardRefused, ResponseTooLarge, Unopenable
 
 logger = logging.getLogger(__name__)
 
@@ -338,6 +338,8 @@ def _translate(error: Exception, host: str) -> McpClientError:
             return McpUnsafeUrl(str(leaf))
         if isinstance(leaf, ResponseTooLarge):
             return McpResponseTooLarge(str(leaf))
+        if isinstance(leaf, Unopenable):  # it answered: a tool may have run
+            return McpProtocolError(str(leaf))
     for leaf in leaves:
         # The SDK's own request timeout races httpx2's read timeout; either one is a timeout.
         timed_out = isinstance(leaf, MCPError) and leaf.error.code == mcp_types.REQUEST_TIMEOUT

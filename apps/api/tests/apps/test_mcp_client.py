@@ -13,6 +13,8 @@ import json
 import socket
 import threading
 import time
+import tracemalloc
+import zlib
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -32,7 +34,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.mcp.client import (
     McpCallResult,
@@ -114,6 +116,30 @@ class LiveServer:
         return f"http://{host}:{self.port}{path}"
 
 
+BOMB = gzip.compress(bytes(60_000_000))
+
+
+def _sent_as(encoding: str, app: ASGIApp, *, pack: bool = False) -> ASGIApp:
+    """`app` with this `Content-Encoding` on every answer: really gzipped (`pack`), or only labelled."""
+
+    async def sending(scope: Scope, receive: Receive, send: Send) -> None:
+        packer = zlib.compressobj(wbits=16 + zlib.MAX_WBITS)
+
+        async def send_on(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = [(name, value) for name, value in message["headers"] if name.lower() != b"content-length"]
+                message = message | {"headers": [*headers, (b"content-encoding", encoding.encode())]}
+            elif pack and message["type"] == "http.response.body":
+                more = message.get("more_body", False)
+                body = packer.compress(message.get("body", b""))
+                message = message | {"body": body + packer.flush(zlib.Z_SYNC_FLUSH if more else zlib.Z_FINISH)}
+            await send(message)
+
+        await app(scope, receive, send_on)
+
+    return sending
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -155,6 +181,12 @@ def live_server() -> Iterator[LiveServer]:
             return
         await mcp_app(scope, receive, send)
 
+    async def bomb(_request: Request) -> Response:
+        return Response(BOMB, media_type="application/json", headers={"Content-Encoding": "gzip"})
+
+    async def not_gzip(_request: Request) -> Response:
+        return Response(b"{}", media_type="application/json", headers={"Content-Encoding": "gzip"})
+
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
         async with mcp_app.router.lifespan_context(mcp_app):
@@ -169,6 +201,11 @@ def live_server() -> Iterator[LiveServer]:
             Route("/gzipped.png", gzipped),
             Mount("/mcp", app=mcp_app),
             Mount("/legacy", app=handshake_era),
+            Mount("/packed", app=_sent_as("gzip", mcp_app, pack=True)),
+            Mount("/as-utf-8", app=_sent_as("utf-8", mcp_app)),
+            Mount("/as-br", app=_sent_as("br", mcp_app)),
+            Route("/bomb", bomb, methods=["POST", "GET"]),
+            Route("/not-gzip", not_gzip, methods=["POST", "GET"]),
         ],
         lifespan=lifespan,
     )
@@ -314,6 +351,54 @@ async def test_an_answer_over_the_byte_cap_is_refused(live_server: LiveServer) -
         await call_tool(
             config(live_server, max_response_bytes=64 * 1024), "chatty", {"size": HUGE}, network=TEST_NETWORK
         )
+
+
+# Packed answers
+
+
+async def test_a_packed_answer_is_opened(live_server: LiveServer) -> None:
+    before = len(live_server.recorder.requests)
+    packed = config(live_server, url=live_server.url(path="/packed"))
+
+    assert {tool.name for tool in (await list_tools(packed, network=TEST_NETWORK)).tools} >= {"add", "chatty"}
+    assert (await call_tool(packed, "add", {"a": 2, "b": 3}, network=TEST_NETWORK)).text == "5"
+    # Many pieces' worth, all of it there.
+    assert (await call_tool(packed, "chatty", {"size": 200_000}, network=TEST_NETWORK)).text == "x" * 200_000
+    assert {r["accept-encoding"] for r in live_server.recorder.requests[before:]} == {"gzip"}
+
+
+async def test_a_tiny_answer_that_unpacks_to_a_huge_one_never_fills_the_memory(live_server: LiveServer) -> None:
+    assert len(BOMB) < 100_000
+    tracemalloc.start()
+    try:
+        with pytest.raises(McpResponseTooLarge, match="larger than 1024 KB"):
+            await list_tools(
+                config(live_server, url=live_server.url(path="/bomb"), max_response_bytes=1024 * 1024),
+                network=TEST_NETWORK,
+            )
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert most < 10_000_000
+
+
+async def test_an_answer_labelled_as_packed_by_mistake_is_read(live_server: LiveServer) -> None:
+    result = await call_tool(
+        config(live_server, url=live_server.url(path="/as-utf-8")), "add", {"a": 2, "b": 3}, network=TEST_NETWORK
+    )
+    assert result.text == "5"
+
+
+@pytest.mark.parametrize(("path", "why"), [("/as-br", "packed in a way"), ("/not-gzip", "came damaged")])
+async def test_an_answer_that_cant_be_opened_doesnt_say_the_tool_did_not_run(
+    live_server: LiveServer, path: str, why: str
+) -> None:
+    """Only `McpRefused` and an unsafe address mean that nothing ran."""
+    with pytest.raises(McpProtocolError, match=why) as failed:
+        await call_tool(
+            config(live_server, url=live_server.url(path=path)), "add", {"a": 2, "b": 3}, network=TEST_NETWORK
+        )
+    assert not isinstance(failed.value, McpRefused)
 
 
 # The guard

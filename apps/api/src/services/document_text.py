@@ -156,6 +156,7 @@ def _read_pages(data: bytes) -> DocumentText:
                 too_big += 1
                 continue
             if words:
+                words = words.replace("\x7f", "•")  # how a PDF in one of the standard fonts may write it
                 parts.append(f"--- Page {number} ---\n{words}")
                 size += len(words)
     except (PyPdfError, ValueError, KeyError, TypeError, RecursionError) as error:

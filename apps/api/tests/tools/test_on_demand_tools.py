@@ -119,17 +119,17 @@ async def test_a_bot_with_many_tools_gets_core_tools_and_the_ones_its_message_ne
 
 
 def _erp() -> PluginManifest:
-    """12 tools with long manuals, about 1,000 tokens each: too few to count as many."""
+    """6 tools with long manuals, about 2,000 tokens each: too few to count as many."""
     tools = tuple(
         ToolSpec(
             name=name,
             title=name.replace("_", " "),
-            description=f"{name.replace('_', ' ')}. {'The manual goes on. ' * 190}",
+            description=f"{name.replace('_', ' ')}. {'The manual goes on. ' * 380}",
             args_model=NoArgs,
             risk="read",
             handler=_run_tool,
         )
-        for name in ("close_the_books", "print_payslips", *(f"report_{i:02}" for i in range(10)))
+        for name in ("close_the_books", "print_payslips", *(f"report_{i:02}" for i in range(4)))
     )
     return PluginManifest(id="erp", name="ERP", version="1", description="Books and wages.", tools=tools)
 
@@ -150,7 +150,7 @@ async def test_a_few_big_tools_go_with_every_call_only_when_the_model_has_the_ro
         first = world.model.offered[0]
         assert ("find_tools" in first) is on_demand
         assert "erp__close_the_books" in first  # its message asked for it
-        assert sum(name.startswith("erp__") for name in first) == (1 if on_demand else 12)
+        assert sum(name.startswith("erp__") for name in first) == (1 if on_demand else 6)
         if on_demand:
             assert "erp__print_payslips" in world.model.offered[1]
             assert first == [name for name in world.model.offered[1] if name in first]  # only added to

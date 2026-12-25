@@ -23,7 +23,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.pdfgen.textobject import PDFTextObject
-from reportlab.platypus import Flowable, HRFlowable, Image, Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import Flowable, HRFlowable, Image, Paragraph, SimpleDocTemplate
 from reportlab.platypus import Table as Grid
 
 from src.office import CantMake
@@ -363,13 +363,16 @@ class _Drawing:
                 *((f"{side}PADDING", (0, 0), (-1, -1), 5) for side in ("TOP", "BOTTOM", "LEFT", "RIGHT")),
             ]
         )
-        self.story += [Spacer(1, 2), grid, Spacer(1, 12)]
+        grid.spaceBefore, grid.spaceAfter = 4, 14  # not spacers: at the end they'd make a page of their own
+        self.story.append(grid)
 
     def _picture(self, picture: Ready | None, caption: str) -> None:
         if picture is None:
             return
         fits = min(0.75, _WIDTH / picture.width, 17 * cm / picture.height)  # of a point: 96 dots an inch
-        self.story.append(Image(io.BytesIO(picture.data), picture.width * fits, picture.height * fits))
+        shown = Image(io.BytesIO(picture.data), picture.width * fits, picture.height * fits)
+        shown.spaceBefore, shown.spaceAfter = 6, 4 if caption else 14
+        self.story.append(shown)
         if caption:
             style = self._style(
                 fontSize=9,
@@ -380,8 +383,6 @@ class _Drawing:
                 spaceAfter=12,
             )
             self.story.append(Paragraph(escape(self._letters.fitting(caption)), style))
-        else:
-            self.story.append(Spacer(1, 10))
 
 
 def _widths(block: Table, width: int, size: float) -> list[float]:

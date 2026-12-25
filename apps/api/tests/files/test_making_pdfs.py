@@ -17,7 +17,7 @@ def _make(text: str, **pictures: Any) -> tuple[PdfReader, list[str]]:
 
 
 def _text(pdf: PdfReader) -> str:
-    return "\n".join(page.extract_text() for page in pdf.pages)
+    return "\n".join(page.extract_text() for page in pdf.pages).replace("\x7f", "•")
 
 
 def test_a_report_keeps_its_words_headings_links_and_tables() -> None:
@@ -39,7 +39,8 @@ def test_a_report_keeps_its_words_headings_links_and_tables() -> None:
         assert words in text, words
     outline: Any = pdf.outline
     assert outline[0].title == "Sales" and outline[1][0].title == "Months"
-    assert pdf.pages[0]["/Annots"][0].get_object()["/A"]["/URI"] == "https://example.com/list"
+    links: Any = pdf.pages[0]["/Annots"]
+    assert links[0].get_object()["/A"]["/URI"] == "https://example.com/list"
     assert pdf.metadata is not None and pdf.metadata.title == "Report" and not notes
 
 
@@ -47,8 +48,8 @@ def test_a_long_table_goes_on_with_its_headings_and_pages_have_numbers() -> None
     rows = "\n".join(f"| row {number} | {number} |" for number in range(120))
     pdf, _ = _make(f"| Name | Count |\n|---|---|\n{rows}")
     pages = [page.extract_text() for page in pdf.pages]
-    assert len(pages) > 2 and all("Name" in page for page in pages)
-    assert pages[1].strip().endswith("2")
+    assert len(pages) == 4 and all("Name" in page for page in pages)  # and no empty one at the end
+    assert [page.split()[0] for page in pages] == ["Name", "2", "3", "4"]
 
 
 def test_polish_turkish_and_russian_come_out_with_a_font_of_our_own() -> None:

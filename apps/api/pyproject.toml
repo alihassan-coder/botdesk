@@ -104,6 +104,6 @@ files = ["src", "tests", "migrations", "evals"]
 
 [[tool.mypy.overrides]]
 module = [
-    "mem0", "mem0.*", "croniter", "regex", "xlsxwriter", "xlsxwriter.*", "reportlab", "reportlab.*", "openpyxl", "openpyxl.*",
+    "mem0", "mem0.*", "croniter", "regex", "xlsxwriter", "xlsxwriter.*", "reportlab", "reportlab.*", "openpyxl", "openpyxl.*", "lxml", "lxml.*",
 ]  # ship no type hints
 ignore_missing_imports = true

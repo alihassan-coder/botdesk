@@ -160,8 +160,8 @@ class SlideArgs(BaseModel):
     @classmethod
     def _as_meant(cls, value: Any) -> Any:
         if isinstance(value, str):
-            title, _, points = value.partition("\n")
-            return {"title": title, "bullets": points}
+            title, _, below = value.partition("\n")
+            return {"title": title, "bullets": below}
         if not isinstance(value, dict):
             return value
         points = next((value[name] for name in ("bullets", "points", "content", "text", "body") if value.get(name)), [])

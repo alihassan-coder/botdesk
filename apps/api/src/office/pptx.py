@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from lxml import etree
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -179,8 +180,6 @@ def _theme(master: Any) -> None:
 
 
 def _xml(element: Any) -> bytes:
-    from lxml import etree
-
     return bytes(etree.tostring(element, xml_declaration=True, encoding="UTF-8", standalone=True))
 
 
@@ -221,6 +220,10 @@ def _cover_style(shape: Any, size: str, color: str) -> None:
     )
 
 
+def _color(value: str) -> RGBColor:
+    return RGBColor(*bytes.fromhex(value))
+
+
 # One slide
 
 
@@ -234,7 +237,7 @@ class _Page:
         page = self._new(_COVER, slide, numbered=False)
         bar = page.shapes.add_shape(1, _LEFT + Inches(0.1), Inches(1.75), Inches(0.9), Inches(0.09))
         bar.fill.solid()
-        bar.fill.fore_color.rgb = RGBColor.from_string(SERIES[0])
+        bar.fill.fore_color.rgb = _color(SERIES[0])
         bar.line.fill.background()
         below = page.placeholders[1]
         if slide.bullets:
@@ -380,7 +383,7 @@ def _table(page: Any, figures: Figures, box: tuple[int, int, int, int]) -> None:
             run = para.add_run()
             run.text = text
             run.font.size, run.font.bold = Pt(size), strong
-            run.font.color.rgb = RGBColor.from_string(INK)
+            run.font.color.rgb = _color(INK)
             _line_under(cell, SHADE if number == 0 else "")
 
 
@@ -402,12 +405,12 @@ def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, 
     shape._element.nvGraphicFramePr.cNvPr.set("descr", f"Chart: {', '.join(figures.titles[at] for at in values)}")
     chart = shape.chart
     chart.font.size, chart.font.name = Pt(12), FONT
-    chart.font.color.rgb = RGBColor.from_string(SOFT)
+    chart.font.color.rgb = _color(SOFT)
     chart.has_title = len(values) == 1
     if chart.has_title:
         chart.chart_title.text_frame.text = figures.titles[values[0]]
         run = chart.chart_title.text_frame.paragraphs[0].runs[0]
-        run.font.size, run.font.bold, run.font.color.rgb = Pt(14), True, RGBColor.from_string(INK)
+        run.font.size, run.font.bold, run.font.color.rgb = Pt(14), True, _color(INK)
     chart.has_legend = len(values) > 1 or slide.chart == "pie"
     if chart.has_legend:
         chart.legend.position, chart.legend.include_in_layout = XL_LEGEND_POSITION.BOTTOM, False
@@ -416,7 +419,7 @@ def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, 
         _slices(plot, drawn.rows)
         return
     for number, series in enumerate(plot.series):
-        color = RGBColor.from_string(SERIES[number])
+        color = _color(SERIES[number])
         if slide.chart == "line":
             series.smooth = False
             series.format.line.color.rgb, series.format.line.width = color, Pt(2.25)
@@ -429,18 +432,18 @@ def _chart(page: Any, figures: Figures, slide: Slide, box: tuple[int, int, int, 
     if slide.chart != "line":
         plot.gap_width, plot.overlap = 60, -5
     amounts, names = chart.value_axis, chart.category_axis
-    amounts.major_gridlines.format.line.color.rgb = RGBColor.from_string(RULE)
+    amounts.major_gridlines.format.line.color.rgb = _color(RULE)
     amounts.format.line.fill.background()
     amounts.tick_labels.number_format = figures.seen(0, values[0]).look or "General"
     amounts.tick_labels.number_format_is_linked = False
-    names.format.line.color.rgb = RGBColor.from_string(RULE)
+    names.format.line.color.rgb = _color(RULE)
     names.has_major_gridlines = False
     if slide.chart == "bar":
         names.reverse_order = True  # the first name on top, as in the table
 
 
-def _data(figures: Figures, drawn: Drawn, values: Sequence[int]) -> CategoryChartData:
-    data = CategoryChartData()
+def _data(figures: Figures, drawn: Drawn, values: Sequence[int]) -> Any:
+    data: Any = CategoryChartData()  # type: ignore[no-untyped-call]
     data.categories = [figures.seen(line, drawn.labels).text for line in range(drawn.rows)]
     for at in values:
         cells = [figures.seen(line, at) for line in range(drawn.rows)]
@@ -453,7 +456,7 @@ def _slices(plot: Any, count: int) -> None:
     for at in range(count):
         fill = plot.series[0].points[at].format.fill
         fill.solid()
-        fill.fore_color.rgb = RGBColor.from_string(SERIES[at % len(SERIES)])
+        fill.fore_color.rgb = _color(SERIES[at % len(SERIES)])
     plot.has_data_labels = True
     labels = plot.data_labels
     labels.show_percentage, labels.show_value = True, False

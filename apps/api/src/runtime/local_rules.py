@@ -1,0 +1,107 @@
+"""Always allow for a member's own AI tool (ADR 0056): which commands on their computer a rule may cover.
+
+A local agent asks before every command below Full access: anything can be typed there, on a real computer. A
+person may say yes in advance to **the command they saw**, for one bot on that computer. Pure, no database.
+
+A rule is one of two things:
+
+- a project's own script that tests, checks or builds it (`trust.SAFE_COMMANDS`), also on chosen files:
+  `npm test` covers `npm test src/cart.test.ts`;
+- any other command, to the letter.
+
+It never covers a command that runs whatever it's given, deletes, sends or publishes something, holds a secret,
+or can mean something else next time (`$NAME`, a file it writes). Those are found by their words, anywhere in
+the command. The list errs on asking: `npm run clean` isn't offered either.
+"""
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from src.runtime.approval_rules import HARMLESS_OPTIONS, PREFIX_MAX_CHARS, RUNS_ANYTHING
+from src.runtime.trust import SAFE_COMMANDS
+
+# The agents' tools that run a command, as `local_turn_service` names them. A tool that isn't here gets no rule.
+COMMAND_TOOLS = frozenset(
+    {
+        "local.claude-code.Bash",
+        "local.codex.commandExecution",
+        "local.codex.execCommand",
+        *(f"local.{agent}.execute" for agent in ("opencode", "antigravity", "copilot")),
+    }
+)
+# Words that keep a command asking, wherever they stand in it.
+_RUNS_ANYTHING = RUNS_ANYTHING | {
+    *("powershell", "pwsh", "cmd", "wsl", "start", "cscript", "wscript", "mshta", "rundll32", "regsvr32", "iex"),
+    *("invoke-expression", "start-process", "osascript", "open", "docker", "podman", "kubectl", "exec", "dlx", "x"),
+}
+_DELETES = {
+    *("rm", "rmdir", "unlink", "shred", "dd", "mkfs", "del", "erase", "rd", "ri", "remove-item", "format"),
+    *("reset", "clean", "prune", "drop", "delete", "destroy", "uninstall", "kill", "pkill", "taskkill"),
+    *("shutdown", "reboot", "reg", "crontab", "schtasks", "launchctl", "systemctl", "chmod", "chown", "icacls"),
+}
+_SENDS = {
+    *("curl", "wget", "scp", "sftp", "ftp", "rsync", "nc", "ncat", "telnet", "invoke-webrequest", "iwr", "irm"),
+    *("invoke-restmethod", "push", "publish", "deploy", "release", "upload", "send", "mail", "gh", "aws", "gcloud"),
+    *("vercel", "netlify", "heroku", "terraform"),
+}
+_NEVER = _RUNS_ANYTHING | _DELETES | _SENDS
+_WORDS = re.compile(r"[A-Za-z0-9_-]+")
+_SECRET = re.compile(r"token|secret|passw|api[_-]?key|credential|bearer|\.env\b|\.ssh|id_rsa", re.IGNORECASE)
+# What a shell fills in when the command runs, and files it writes or reads through a redirect.
+_FILLED_IN = re.compile(r"[$`<>%^]|\bset\s|(?:^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*=")
+_HARMLESS_REDIRECTS = re.compile(r"(?<!\S)(?:2>&1|[12]?>\s?/dev/null)(?=$|[\s;&|)])")
+# The shell an agent wraps its command in: `/bin/zsh -lc 'npm test'`, `"C:\…\powershell.exe" -Command 'npm test'`.
+_WRAPPED = re.compile(
+    r"""(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"']*/)?(?:bash|sh|zsh|powershell|pwsh)(?:\.exe)?["']?
+        \s+(?:-lc|-c|-Command)\s+(?P<quote>["'])(?P<inner>[^"']+)(?P=quote)""",
+    re.VERBOSE | re.IGNORECASE,
+)
+# A file or folder inside the project, or the name of a script.
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_./:][A-Za-z0-9_./:-]*")
+
+
+def command_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
+    """The command of a call, as people mean it (without the shell it's wrapped in), when a rule may cover it.
+    None: it always asks."""
+    said = args.get("command")
+    if tool_name not in COMMAND_TOOLS or not isinstance(said, str):
+        return None
+    command = said.strip()
+    if wrapped := _WRAPPED.fullmatch(command):
+        command = wrapped["inner"].strip()
+    if not command or len(command) > PREFIX_MAX_CHARS or not (command.isascii() and command.isprintable()):
+        return None
+    if _FILLED_IN.search(_HARMLESS_REDIRECTS.sub(" ", command)) or _SECRET.search(command):
+        return None
+    words = {word.lower().removesuffix(".exe") for word in _WORDS.findall(command)}
+    return None if words & _NEVER else command
+
+
+def offered(command: str) -> str:
+    """What "Always allow" on this command's card saves: the project's script it runs, or the command itself."""
+    words = tuple(command.split())
+    script = next((script for script in SAFE_COMMANDS if _runs(script, words)), None)
+    return " ".join(script) if script else command
+
+
+def is_script(saved: str) -> bool:
+    """Whether a rule is for a project's script, on any files, and not for one command to the letter."""
+    return tuple(saved.split()) in SAFE_COMMANDS
+
+
+def covers(saved: str, command: str) -> bool:
+    """Whether a saved rule lets this command (`command_of`) run."""
+    return saved == command or (is_script(saved) and _runs(tuple(saved.split()), tuple(command.split())))
+
+
+def _runs(script: tuple[str, ...], words: tuple[str, ...]) -> bool:
+    """The script, with nothing after it but files in the project and options known to be harmless."""
+    return words[: len(script)] == script and all(
+        word in HARMLESS_OPTIONS or (_PLAIN_WORD.fullmatch(word) is not None and _inside(word))
+        for word in words[len(script) :]
+    )
+
+
+def _inside(word: str) -> bool:
+    return not word.startswith("/") and ".." not in word.split("/") and not re.match(r"[A-Za-z]:", word)

@@ -303,17 +303,19 @@ def _by_itself(view: RuleView, history: History, viewer: _Viewer, *, may_remove:
     rule, kind = view.rule, kind_named(view.rule)
     tool = viewer.registry.get(rule.tool_name)
     return ActionKindOut(
-        key=_key(kind),
+        key="|".join((_key(kind), *([str(rule.desktop_id)] if rule.desktop_id else []))),
         state="by-itself",
         tool=rule.tool_name,
-        title=tool.spec.title if tool else rule.tool_name,
+        title=approval_rule_service.title_of(rule, viewer.registry),
         command_prefix=rule.command_prefix,
-        account_label=view.account_label,
+        exact=approval_rule_service.is_exact(rule),
+        account_label=view.account_label or view.desktop_name,
         since=rule.created_at,
         rule_id=rule.id,
         saved_by=view.creator,
         can_remove=may_remove,
-        still_asks_when_tainted=tool is not None and approval_rules.still_asks_when_tainted(tool),
+        still_asks_when_tainted=rule.desktop_id is not None
+        or (tool is not None and approval_rules.still_asks_when_tainted(tool)),
         counts=_counts(history, kind),
     )
 

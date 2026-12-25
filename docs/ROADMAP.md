@@ -197,4 +197,6 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [ ] Desktop (released for Windows, macOS and Linux since 0.1.0): code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
 - [x] "While you were away": Home opens with what your bots really did (from their tools' records), what needs you and what didn't work; a finished job becomes a routine in one click; the same as a daily email, off by default
 - [x] BotDesk on your phone, without an app store: add it to the home screen, and it buzzes when a bot needs your yes, a long job is done or a bot is stuck ([ADR 0048](adr/0048-notifications-on-your-phone.md)). Not tried on a real phone yet
+- [x] Bots come back by themselves: "check on Thursday whether Sara replied" becomes a follow-up you can see and cancel, a watch that stays quiet until there's something to say, or a goal until a date ([ADR 0054](adr/0054-bots-that-come-back-and-carry-on.md))
+- [x] A long task goes on by itself for up to three more rounds while its plan isn't done and it gets somewhere, and a routine runs again though nobody answered its last question ([ADR 0054](adr/0054-bots-that-come-back-and-carry-on.md))
 - [ ] Mobile app

@@ -22,7 +22,7 @@ from src.core.errors import AppError, Conflict
 from src.models import Bot, File, FileVersion, Run, ToolExecution
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.plugins.files import FILES_SEND, LOST, NOTHING, THE_SAME, changed
-from src.plugins.workshop import WORKSHOP_WRITE
+from src.plugins.workshop import WORKSHOP_RUN, WORKSHOP_WRITE
 from src.services import file_history, file_service, storage_service
 from src.services.file_history import Aside, NotKept, sha256_of
 from src.services.storage_service import DATABASE, OrgStorage
@@ -42,7 +42,14 @@ UNKNOWN = (
     "There's something in this file that BotDesk didn't save there, so it stays. Open it in your storage to check."
 )
 
-CHANGES = ("files.save", "files.edit", "files.delete", FILES_SEND, WORKSHOP_WRITE)  # the tools whose undo this is
+CHANGES = (
+    "files.save",
+    "files.edit",
+    "files.delete",
+    FILES_SEND,
+    WORKSHOP_WRITE,
+    WORKSHOP_RUN,
+)  # the tools whose undo this is
 
 
 @dataclass(frozen=True)
@@ -349,7 +356,11 @@ async def _changed_again(
             ToolExecution.status == "succeeded",
             or_(ToolExecution.undo_state.is_(None), ToolExecution.undo_state.not_in(SETTLED)),
             ended > this_ended.scalar_subquery(),
-            or_(noted["path"].as_string() == path, noted["deleted"].as_string() == path),
+            or_(
+                noted["path"].as_string() == path,
+                noted["deleted"].as_string() == path,
+                ToolExecution.tool_name == WORKSHOP_RUN,  # it lists several: `changed` below says which
+            ),
         )
     )
     if kind != "shared":
@@ -372,8 +383,16 @@ async def _being_changed(db: AsyncSession, bot: Bot, path: str, *, shared: bool)
     )
     if not shared:
         calls = calls.where(Run.bot_id == bot.id)
-    here = (path, shared)
-    return any((str(args.get("path")).strip(), bool(args.get("shared"))) == here for args in await db.scalars(calls))
+    return any(
+        bool(args.get("shared")) == shared and path in {str(each).strip() for each in (args.get("path"), *_makes(args))}
+        for args in await db.scalars(calls)
+    )
+
+
+def _makes(args: dict[str, Any]) -> list[Any]:
+    """The files a `workshop.run` was asked for."""
+    make = args.get("make")
+    return make if isinstance(make, list) else [make]
 
 
 async def _version(db: AsyncSession, noted: str, org_id: uuid.UUID, owner: Bot | None, path: str) -> FileVersion | None:

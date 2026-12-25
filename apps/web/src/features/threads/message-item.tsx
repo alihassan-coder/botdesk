@@ -11,6 +11,7 @@ import { LimitStopNotice, stoppedAtLimit } from "./limit-stop-notice";
 import { LocalTurnChip } from "./local-turn-chip";
 import { QueuedNotice } from "./queued-notice";
 import { ReplyProblemNotice } from "./reply-problem-notice";
+import { RoundNote } from "./round-note";
 import { SystemNotice } from "./system-notice";
 import { ThinkingIndicator } from "./thinking-indicator";
 
@@ -38,6 +39,7 @@ export function MessageItem({ message, isGroup, dmBotId, movedOn }: { message: M
         <LocalTurnWait message={message}>{isThinking && <ThinkingIndicator botId={message.author.id} />}</LocalTurnWait>
         {/* Where the work is happening, when a tool on someone's computer is doing it (ADR 0033). */}
         {message.status === "streaming" && <LocalTurnChip messageId={message.id} />}
+        {message.status === "streaming" && <RoundNote messageId={message.id} />}
         {/* A reply can be whole and still have stopped at its limit: the bot answered with what it had. */}
         {stoppedAtLimit(message) ? (
           <LimitStopNotice message={message} />

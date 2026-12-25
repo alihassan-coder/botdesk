@@ -111,7 +111,7 @@ def test_a_call_never_gets_more_than_the_cap_and_the_newest_found_tools_always_f
 
 def test_one_rule_says_when_a_bot_gets_its_tools_on_demand() -> None:
     limit = app_tokens_limit(200_000)
-    assert not is_on_demand(40, 3_000, limit) and is_on_demand(41, 3_000, limit)  # many
+    assert not is_on_demand(50, 3_000, limit) and is_on_demand(51, 3_000, limit)  # many
     assert not is_on_demand(12, limit, limit) and is_on_demand(12, limit + 1, limit)  # few, but big
     assert not is_on_demand(60, 0, limit)  # only core tools: there's nothing to look up
 
@@ -122,7 +122,7 @@ def test_a_small_model_gets_less_and_a_huge_one_isnt_filled_with_tools() -> None
     assert app_tokens_limit(None) == 12_800  # nobody says: as for 128,000
 
 
-# 12 tools of about 1,000 tokens each: fewer than 40, and more than a small model should carry.
+# 12 tools of about 1,000 tokens each: fewer than 50, and more than a small model should carry.
 HEAVY = [_tool("mcp-erp", f"heavy_{i:02}", f"Heavy {i}", "x" * 3_900) for i in range(12)]
 
 

@@ -11,11 +11,12 @@ from typing import Any
 
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.files import FILES_FETCH, FILES_PLUGIN_ID, FILES_SEND
+from src.plugins.follow_ups import SET_FOLLOW_UP
 from src.plugins.registry import RegisteredTool
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.graph.tool_offer import _more_tools, _plugin_name
-from src.runtime.prompt import COMPUTER, COMPUTER_RUN_TOOL, Teammate, _plugin_tools_line, roster
+from src.runtime.prompt import COMPUTER, COMPUTER_RUN_TOOL, FOLLOW_UPS, Teammate, _plugin_tools_line, roster
 from src.runtime.read_result import READ_RESULT_SPEC
 from src.runtime.skills import READ_SKILL_SPEC, SkillCard, skill_lines
 from src.runtime.tool_search import FIND_TOOLS, FIND_TOOLS_SPEC
@@ -74,7 +75,7 @@ def turn_tools(
     teammates: Sequence[Teammate] = (),
     more_teammates: int = 0,
 ) -> TurnToolsOut:
-    """What the agent is offered, and told about it. Up to 40 tools go as they are; of more, the core ones
+    """What the agent is offered, and told about it. Up to 50 tools go as they are; of more, the core ones
     and the bot's `most_used`, with the way to find the rest. `teammates`: whom it may hand tasks to."""
     offered = tool_search.tools_for_call(tools.tools(), core_plugins=CORE_PLUGIN_IDS, most_used=most_used, found=[])
     listed = [tool_out(tool) for tool in offered.tools]
@@ -91,6 +92,8 @@ def turn_tools(
         lines.append(FILES)
     if tools.get(COMPUTER_RUN_TOOL) is not None:
         lines += [CLOUD_COMPUTER, COMPUTER]
+    if tools.get(SET_FOLLOW_UP) is not None:
+        lines.append(FOLLOW_UPS)
     if tools.get(HANDOFF_TOOL) is not None:
         lines += [HAND_OFF, *roster(list(teammates), more_teammates)]
     if offered.on_demand:

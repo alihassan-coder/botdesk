@@ -42,6 +42,45 @@ describe("a chat's live updates", () => {
     expect(chat.threads[0]).toBe(thread);
   });
 
+  it("setting a follow-up shows its card instead of a step, and follow_up_updated says how it is now", () => {
+    const step = { toolExecutionId: "x1", tool: "follow-ups.set" };
+    const followUp = {
+      id: "f1", botId: "b1", threadId: "t1", requesterId: "u1", title: "Check whether Sara replied", instructions: "Look for her reply.",
+      dueAt: "2026-11-15T09:00:00Z", status: "waiting" as const, reason: null, until: null, quietTimes: 0, cameBackAt: null, createdAt: "2026-11-12T09:00:00Z",
+    };
+    const set = play(
+      started,
+      event({ kind: "tool_started", data: { ...step, risk: "write-internal", args: { title: "Check whether Sara replied" } } }),
+      event({ kind: "follow_up_updated", runId: null, data: { followUp } }),
+      event({ kind: "tool_finished", data: { ...step, status: "succeeded", result: { id: "f1" }, error: null } }),
+      delta("See you Thursday."),
+    );
+    expect(only(set).parts).toEqual([{ type: "follow-up", followUpId: "f1" }, { type: "text", text: "See you Thursday." }]);
+    expect(set.followUps).toMatchObject([{ id: "f1", status: "waiting" }]);
+
+    const cancelled = applyRunEvent(set, event({ kind: "follow_up_updated", runId: null, data: { followUp: { ...followUp, status: "cancelled" } } }));
+    expect(cancelled.followUps).toMatchObject([{ id: "f1", status: "cancelled" }]);
+
+    const refused = play(started, event({ kind: "tool_finished", data: { ...step, status: "failed", result: null, error: "At least 5 minutes ahead." } }));
+    expect(only(refused).parts).toMatchObject([{ type: "tool-call", status: "failed" }, { type: "text", text: "" }]);
+  });
+
+  it("a check that found nothing new leaves no message, and the chat's row is as before", () => {
+    const answer = apiMessage("m0", "It's $42 today.", { type: "bot", id: "b1" }, "2026-11-12T08:00:00Z");
+    const trigger = apiMessage("m5", "Follow-up: Watch the price", { type: "system", id: null }, "2026-11-12T09:00:00Z");
+    const quiet = play(
+      event({ kind: "message_saved", runId: null, data: { message: answer } }),
+      event({ kind: "message_saved", runId: null, data: { message: trigger } }),
+      started,
+      event({ kind: "tool_started", data: { toolExecutionId: "x1", tool: "web.read", risk: "read", args: {} } }),
+      event({ kind: "run_quiet", data: { messageId: "m5" } }),
+      event({ kind: "run_finished", data: { status: "succeeded" } }),
+    );
+    expect(quiet.messages.map((m) => m.id)).toEqual(["m0"]);
+    expect(quiet.runs).toEqual([]);
+    expect(quiet.threads[0]).toMatchObject({ lastMessagePreview: "It's $42 today.", lastMessageAt: "2026-11-12T08:00:00Z" });
+  });
+
   it("message_read marks a message the working bot took; its own run stops counting as waiting", () => {
     const mine = toMessage(apiMessage("m9", "Use the new date", { type: "user", id: "u1" }, "2026-11-12T09:00:03Z"));
     const chat: ChatSlice = { ...start, messages: [mine], runs: [{ id: "r1", threadId: "t1" }, { id: "r2", threadId: "t1" }] };
@@ -391,6 +430,20 @@ const apiRun = (patch: Partial<ApiRun> = {}): ApiRun => ({
   ...patch,
 });
 const empty: ChatSlice = { ...start, runs: [] };
+
+describe("a long task that goes on by itself (ADR 0054)", () => {
+  it("run_round says which round it is in, and its end takes that away", () => {
+    const later = play(started, delta("Two done. "), event({ kind: "run_round", data: { round: 2, of: 4 } }));
+    expect(later.runs[0].round).toEqual({ number: 2, of: 4 });
+    expect(only(later)).toMatchObject({ status: "streaming" });
+    expect(applyRunEvent(later, cancelled).runs).toEqual([]);
+  });
+
+  it("a chat opened in the middle of it knows the round too; the first round is nothing to mention", () => {
+    expect(withActiveRuns(empty, "t1", [apiRun({ round: 3, rounds: 4 })]).runs[0].round).toEqual({ number: 3, of: 4 });
+    expect(withActiveRuns(empty, "t1", [apiRun({ round: 1, rounds: 4 })]).runs[0].round).toBeUndefined();
+  });
+});
 
 describe("withActiveRuns (the chat's runs that haven't finished, when it opens)", () => {
   it("a running bot shows thinking", () => {

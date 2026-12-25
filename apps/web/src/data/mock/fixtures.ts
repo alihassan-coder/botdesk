@@ -30,6 +30,7 @@ import type {
   UsageDay,
   User,
 } from "../types";
+import * as followUpsDemo from "./follow-ups-demo";
 import * as helpersDemo from "./helpers-demo";
 import * as waitingDemo from "./waiting-demo";
 
@@ -273,6 +274,10 @@ export const messages: Message[] = [
   { id: "m11", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(20), parts: [{ type: "approval", approvalId: "a_1" }] },
   { id: "m12", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(18), parts: [{ type: "approval", approvalId: "a_2" }] },
   { id: "m13", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(17), parts: [{ type: "question", question: "Should I auto-archive vendor cold emails from now on?", options: ["Yes, always", "Ask me each time", "No"] }] },
+  { id: "m14", threadId: "t_inbox", author: { type: "bot", id: "b_inbox" }, createdAt: ago(16), parts: [
+    followUpsDemo.part("fu_vicky"),
+    { type: "text", text: "Vicky hasn't answered about the renewal yet. I'll look again in three days, and draft a reminder for you if she still hasn't." },
+  ] },
 
   // Launch crew group
   { id: "m20", threadId: "t_launch", author: { type: "user", id: "u_sara" }, createdAt: ago(55), mentions: [{ type: "bot", id: "b_bugs" }], parts: [{ type: "text", text: "@bugs can you check the signup flow? Two users said the verify email never arrived." }] },
@@ -282,7 +287,10 @@ export const messages: Message[] = [
     { type: "approval", approvalId: "a_3" },
   ], mentions: [{ type: "user", id: "u_me" }] },
   { id: "m22", threadId: "t_launch", author: { type: "bot", id: "b_chief" }, createdAt: ago(50), parts: [{ type: "text", text: "While that's blocked, @sales: hold the launch-announcement sequence until signup is confirmed working." }], mentions: [{ type: "bot", id: "b_sales" }] },
-  { id: "m23", threadId: "t_launch", author: { type: "bot", id: "b_sales" }, createdAt: ago(48), parts: [{ type: "text", text: "Paused. 120 launch emails held in drafts." }] },
+  { id: "m23", threadId: "t_launch", author: { type: "bot", id: "b_sales" }, createdAt: ago(48), parts: [
+    followUpsDemo.part("fu_launch"),
+    { type: "text", text: "Paused. 120 launch emails held in drafts. I'll ask again tomorrow whether they can go out." },
+  ] },
 
   // Sales
   { id: "m28", threadId: "t_sales", author: { type: "user", id: "u_me" }, createdAt: ago(60 * 27), parts: [{ type: "text", text: "How did the pilot do, month by month? Put it in a sheet I can send to the board." }] },
@@ -307,6 +315,7 @@ export const messages: Message[] = [
   { id: "m49", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(60 * 30 - 2), parts: [
     { type: "helpers", id: "mock-helpers-1", helpers: helpersDemo.helpers },
     { type: "text", text: helpersDemo.answer },
+    followUpsDemo.part("fu_price"),
   ] },
   { id: "m50", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(400), parts: [
     { type: "work-log", title: "Expense report", items: [
@@ -378,6 +387,9 @@ export const botToolPlugins: BotToolPlugin[] = [
     ],
   },
 ];
+
+/** Built when a screen asks: when they're due counts from now. */
+export const demoFollowUps = followUpsDemo.followUps;
 
 export const routines: Routine[] = [
   { id: "r_1", botId: "b_chief", name: "Overnight outbound", description: "Pull hot accounts, queue openers, send the top 10 after approval.", schedule: "Every Monday at 11 PM", source: "chat", steps: ["Collect priority threads from Inbox Manager", "Ask Sales Outbound for openers", "Skip anyone contacted in the last 30 days", "Ask for approval, then send the top 10"], enabled: true },

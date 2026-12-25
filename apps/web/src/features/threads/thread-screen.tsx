@@ -55,10 +55,11 @@ export function ThreadScreen({ threadId }: { threadId: string }) {
       {paneOpen && <DetailsPane thread={thread} width={paneWidth} onResize={setPaneWidth} />}
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-        {/* The tab bar leaves room for the sheet's close button. */}
+        {/* The tab bar leaves room for the sheet's close button. The height is set on the side, or the sheet's own
+            "as tall as it needs" wins and a long panel's tabs end up above the screen. */}
         <SheetContent
           side={isPhone ? "bottom" : "right"}
-          className={`p-0 [&_[data-slot=tabs-list]]:mr-12 ${isPhone ? "h-[85svh] rounded-t-2xl" : "w-[360px]"}`}
+          className={`p-0 [&_[data-slot=tabs-list]]:mr-12 ${isPhone ? "data-[side=bottom]:h-[85svh] rounded-t-2xl" : "w-[360px]"}`}
         >
           <SheetTitle className="sr-only">Details for {thread.title}</SheetTitle>
           <DetailsContent thread={thread} />

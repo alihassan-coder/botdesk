@@ -109,6 +109,31 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: "routines", path: "/routines" },
+  {
+    name: "follow-ups",
+    path: "/routines",
+    first: async (page) => {
+      await page.getByRole("heading", { name: "Follow-ups" }).evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    },
+  },
+  {
+    name: "bot-follow-ups",
+    path: "/chat/t_expense",
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("tab", { name: "Routines" }).click();
+    },
+  },
+  {
+    name: "edit-bot-limits",
+    path: "/chat/t_inbox",
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+      const choice = page.getByRole("combobox", { name: "When a long task reaches its limit" });
+      await choice.evaluate((select) => select.scrollIntoView({ block: "center" }));
+    },
+  },
   { name: "new-routine", path: "/routines/new" },
   { name: "apps", path: "/apps" },
   { name: "skills", path: "/skills" },

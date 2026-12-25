@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { actions, useCurrentUser, useOrg, type NewBotInput } from "@/data/store";
 import type { Bot } from "@/data/types";
+import { CarryOnChoice } from "./carry-on-choice";
 import { ColorPicker } from "./color-picker";
 import { ComputerChoice } from "./computer-choice";
 import { ModelPicker } from "./model-picker";
@@ -54,7 +55,7 @@ export function EditBotDialog({ bot }: { bot: Bot }) {
 function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
   const [draft, setDraft] = useState<Editable>(() => ({
     name: bot.name, role: bot.role, description: bot.description, avatarColor: bot.avatarColor, instructions: bot.instructions,
-    modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled, checksEnabled: bot.checksEnabled ?? true,
+    modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled, checksEnabled: bot.checksEnabled ?? true, carriesOn: bot.carriesOn ?? true,
     maxSteps: bot.maxSteps ?? 0, maxMinutes: bot.maxMinutes ?? 0,
     computer: bot.computer,
   }));
@@ -151,10 +152,11 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
               onChange={(n) => update("maxMinutes", n)} />
           </div>
           <FieldDescription id="edit-bot-limits-hint">
-            How far one task may go before it stops and offers Continue. Empty: the server&apos;s limits.
+            A task that reaches a limit you set here stops and offers Continue. Empty: the server&apos;s limits.
             {!canChangeBudget && " Only owners and admins can change them."}
           </FieldDescription>
         </FieldSet>
+        <CarryOnChoice value={draft.carriesOn ?? true} onChange={(on) => update("carriesOn", on)} hasOwnLimits={!!draft.maxSteps || !!draft.maxMinutes} />
         <Field orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="edit-bot-memory">Memory</FieldLabel>

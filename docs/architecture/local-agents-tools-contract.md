@@ -37,7 +37,7 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 ```
 
 - The tools are the run's toolset now (`runtime.toolset.load`): bindings, connections, the requester's rules. Nothing is offered that the bot couldn't use with an API model.
-- Up to 40 tools go as they are, unless the apps' are big ([ADR 0049](../adr/0049-on-demand-tools-by-size.md)). With more, the list holds the core tools, the most used, and two more: `find_tools {query}` (finds tools and returns their names, descriptions and input schemas) and `use_tool {name, arguments}` (calls one). They use `runtime.tool_search` like on-demand tools (ADR 0024).
+- Up to 50 tools go as they are, unless the apps' are big ([ADR 0049](../adr/0049-on-demand-tools-by-size.md)). With more, the list holds the core tools, the most used, and two more: `find_tools {query}` (finds tools and returns their names, descriptions and input schemas) and `use_tool {name, arguments}` (calls one). They use `runtime.tool_search` like on-demand tools (ADR 0024).
 - `read_skill {name, file?}` is there when the bot has skills (ADR 0025).
 - `read_result {result, start?, find?}` reads on in a long answer that was cut; the note in that answer says how.
 - `team__handoff` is there when the bot may hand off: see "Teammates".

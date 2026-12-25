@@ -7,6 +7,10 @@ from dataclasses import dataclass
 # are only so many; each one after that asks a person. Addresses a person wrote in the chat don't count.
 GIVEN_ADDRESS_LIMIT = 20
 
+# How often a run goes through its limits before somebody has to press Continue: once, and at most three more
+# times by itself (ADR 0054, `services/round_service.py`).
+ROUNDS = 4
+
 
 @dataclass(frozen=True)
 class RunLimits:

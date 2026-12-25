@@ -15,6 +15,7 @@ from src.api.v1.routes import (
     connectors,
     desktops,
     files,
+    follow_ups,
     health,
     invitations,
     mcp_servers,
@@ -60,6 +61,7 @@ api_router.include_router(connectors.router)
 api_router.include_router(files.router)
 api_router.include_router(oauth.router)
 api_router.include_router(routines.router)
+api_router.include_router(follow_ups.router)
 api_router.include_router(memories.router)
 api_router.include_router(skills.router)
 api_router.include_router(usage.router)

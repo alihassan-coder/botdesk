@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from src.models.run import RunStatus
+from src.runtime.limits import ROUNDS
 from src.schemas.common import ApiModel
 from src.schemas.desktop import LocalTurnView
 
@@ -25,6 +26,9 @@ class RunOut(ApiModel):
     steps_used: int
     max_steps: int
     max_seconds: int
+    # Built (ADR 0054): at a limit with its plan unfinished it goes on by itself, `round` of `rounds`.
+    round: int = 1
+    rounds: int = ROUNDS
     error: str | None
     # Why it failed, when the web offers a way on ("limit", "budget", "local_agent_unavailable"…). As the
     # `run_failed` event's `code`.

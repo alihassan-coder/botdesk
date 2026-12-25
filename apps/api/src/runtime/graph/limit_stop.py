@@ -13,7 +13,7 @@ TOOLS_OFF = "Your tools are off now"
 WRAP_UP_NOTE = (
     "[BotDesk] {reason} " + TOOLS_OFF + ". Answer the people in this chat with what you have: what you did and "
     "found, and what isn't done yet. Don't present unfinished work as finished, and don't promise to go on by "
-    "yourself: they can press Continue."
+    "yourself: they can press Continue. (A follow-up you set is a promise BotDesk keeps: say when it is.)"
 )
 
 STILL_CALLING_NOTE = (

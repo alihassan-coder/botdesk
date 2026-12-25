@@ -1,9 +1,9 @@
 import { isWaitReason } from "@/lib/local-waits";
-import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, FollowUp, HandoffPart, Invitation, LocalTurn, McpServer, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiFollowUp, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -54,7 +54,7 @@ export function toBot({ createdAt, computer = "browser", ...bot }: ApiBot): Bot 
 /** The fields of a bot the API stores, ready to send. Anything else (computer, status…) stays behind. */
 export function toApiBot(bot: Partial<Bot>): Partial<ApiBotInput> {
   const fields: Partial<ApiBotInput> = {};
-  for (const key of ["name", "role", "description", "instructions", "avatarColor", "modelId", "backupModelId", "securityLevel", "memoryEnabled", "checksEnabled", "computer", "maxSteps", "maxMinutes"] as const) {
+  for (const key of ["name", "role", "description", "instructions", "avatarColor", "modelId", "backupModelId", "securityLevel", "memoryEnabled", "checksEnabled", "carriesOn", "computer", "maxSteps", "maxMinutes"] as const) {
     if (bot[key] !== undefined) Object.assign(fields, { [key]: bot[key] });
   }
   if (bot.monthlyBudgetUsd !== undefined) fields.monthlyBudgetUsd = Math.round(bot.monthlyBudgetUsd);
@@ -73,7 +73,7 @@ export function toThread({ id, kind, title, botId, leadBotId, createdBy, partici
 
 /* The part types the web app can show. Bots may send others later; those are left out until it can. */
 const KNOWN_PARTS = new Set<MessagePart["type"]>([
-  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "file", "handoff", "slash-command", "receipt", "helpers",
+  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "follow-up", "file", "handoff", "slash-command", "receipt", "helpers",
 ]);
 
 export function toMessage({ id, threadId, author, parts, status, createdAt }: ApiMessage): Message {
@@ -356,6 +356,15 @@ export function toRoutine(r: ApiRoutine): Routine {
     ...(r.createdBy ? { createdBy: r.createdBy } : {}),
     ...(r.disabledReason ? { disabledReason: r.disabledReason } : {}),
     ...(r.instructions === null ? { instructionsHidden: true } : {}),
+  };
+}
+
+export function toFollowUp({ id, botId, threadId, requesterId, title, instructions, dueAt, status, reason, until, quietTimes, cameBackAt, createdAt }: ApiFollowUp): FollowUp {
+  return {
+    id, botId, threadId, requesterId, title, instructions, status, quietTimes, dueAt: asUtc(dueAt), createdAt: asUtc(createdAt),
+    ...(reason ? { reason } : {}),
+    ...(until ? { until: asUtc(until) } : {}),
+    ...(cameBackAt ? { cameBackAt: asUtc(cameBackAt) } : {}),
   };
 }
 

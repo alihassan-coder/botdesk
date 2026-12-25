@@ -196,7 +196,7 @@ class PlatformTools:
                 names = ", ".join(p.name for p in listed.plugins)
                 raise ToolFailed(f"@{handle} has no app called {tool}. Its apps: {names}.")
             change = BotToolChange(plugin_id=plugin.plugin_id, enabled=on, connection_id=plugin.connection_id)
-            await bot_controller.set_tools(db, access, bot.id, BotToolsIn(plugins=[change]), runs.registry, runs.mcp)
+            await bot_controller.set_tools(db, access, runs, bot.id, BotToolsIn(plugins=[change]))
         return {"bot": bot.name, "app": plugin.name, "on": on}
 
     @_plain_errors

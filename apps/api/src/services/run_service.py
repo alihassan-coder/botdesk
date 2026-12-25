@@ -43,7 +43,7 @@ from src.models.routine import Routine, RoutineRun
 from src.models.run import ACTIVE_STATUSES, PAUSED_STATUSES
 from src.models.task import OPEN_TASK_STATUSES
 from src.runtime.policy import LEVELS, strictest_level
-from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt, undone_text
+from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, follow_up_text, handoff_prompt, undone_text
 from src.schemas.desktop import LocalTurnView
 from src.schemas.run import RunOut
 from src.services import approval_service, made_files, push_service, slash_command_service
@@ -407,7 +407,22 @@ def trigger_prompt(parts: list[dict[str, Any]]) -> str | None:
     )
 
 
+# A follow-up that came due (ADR 0054) is a system message (people see "Follow-up: {title}") whose `follow-up-run`
+# part holds the bot's own note; the run it starts reads that as BotDesk's words, never as a person's.
+FOLLOW_UP_RUN_PART = "follow-up-run"
+
+
+def follow_up_prompt(parts: list[dict[str, Any]]) -> str | None:
+    """What the model reads for a follow-up's trigger message, or None if it isn't one."""
+    part = next((p for p in parts if p.get("type") == FOLLOW_UP_RUN_PART), None)
+    if part is None:
+        return None
+    return follow_up_text(*(str(part.get(key) or "") for key in ("title", "instructions", "standing")))
+
+
 def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: bool = True) -> ChatLine:
+    if (note := follow_up_prompt(line.parts) if line.author_type == "system" else None) is not None:
+        return ChatLine(from_this_bot=False, author_type="system", author="", text=note, message_id=line.id)
     if line.author_type == "system":  # a run's own trigger (a routine's or a trigger's), or what a person undid
         text = routine_prompt(line.parts) or trigger_prompt(line.parts) or undone_text(text_of(line.parts))
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
@@ -853,6 +868,7 @@ async def save_reply(
     saved = await db.get(Message, run.reply_message_id) if run.reply_message_id else None
     if saved is not None and not _stopped_there(saved):
         return SavedReply(message=saved, runs=[], notice=None)
+    run.quiet = False  # it has something to say after all
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
     made = await made_files.cards(db, run)

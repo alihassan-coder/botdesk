@@ -437,13 +437,13 @@ async def answer_to(db: AsyncSession, approval_id: uuid.UUID) -> dict[str, Any] 
 def resume_answer(status: str | None, note: str | None = None) -> dict[str, Any] | None:
     """What a paused run continues with, from its approval's status: `{"approved", "message"}`.
     None while nobody has decided. Expired counts as no; so does an approval that's gone. `note`: what
-    the person who denied it said was wrong, so the bot can put it right."""
+    the person who denied it said was wrong, so the bot can put it right; or why it expired early."""
     if status == "pending":
         return None
     if status in ("approved", "edited"):
         return {"approved": True, "message": None}
     if status != "denied":
-        return {"approved": False, "message": EXPIRED_MESSAGE}
+        return {"approved": False, "message": f"{EXPIRED_MESSAGE} {note}" if note else EXPIRED_MESSAGE}
     return {"approved": False, "message": f"{DENIED_MESSAGE} They said: {note}" if note else DENIED_MESSAGE}
 
 
@@ -519,13 +519,13 @@ async def take_reminder(db: AsyncSession, approval_id: uuid.UUID) -> Reminder | 
     )
 
 
-async def expire(db: AsyncSession, approval_id: uuid.UUID) -> bool:
-    """Nobody answered in time: pending → expired, and its tool call is denied. False if someone
-    decided it first. The caller commits."""
+async def expire(db: AsyncSession, approval_id: uuid.UUID, *, why: str | None = None) -> bool:
+    """Nobody answered in time: pending → expired, and its tool call is denied. `why`: what closed it early, for
+    people and the bot. False if someone decided it first. The caller commits."""
     approval = await db.get(Approval, approval_id)
     if approval is None or approval.status != "pending":
         return False
-    return await _settle(db, approval, status="expired", user_id=None, final_args=None)
+    return await _settle(db, approval, status="expired", user_id=None, final_args=None, note=why)
 
 
 async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]:

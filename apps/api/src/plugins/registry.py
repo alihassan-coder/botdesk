@@ -11,11 +11,12 @@ from typing import Any
 
 from botdesk_plugin_sdk import PluginManifest, ToolSpec, validate_manifest
 
-from src.plugins import browser, computer, files, platform, team, web, workshop
+from src.plugins import browser, computer, files, follow_ups, platform, team, web, workshop
 from src.plugins.browser import BrowserAccess
 from src.plugins.computer import ComputerAccess
 from src.plugins.core import CORE_PLUGIN_IDS
 from src.plugins.files import FileAccess
+from src.plugins.follow_ups import FollowUpAccess
 from src.plugins.loader import installed_plugins, load_plugins
 from src.plugins.platform import PlatformAccess
 from src.plugins.web import WebAccess
@@ -107,6 +108,7 @@ def build_registry(
     computer_access: ComputerAccess | None = None,
     platform_access: PlatformAccess | None = None,
     web_access: WebAccess | None = None,
+    follow_up_access: FollowUpAccess | None = None,
     workshop_access: WorkshopAccess | None = None,
 ) -> ToolRegistry:
     """The registry for the allowlisted plugins, found through their entry points.
@@ -116,7 +118,7 @@ def build_registry(
     stops startup with a clear message instead of quietly running without the plugin.
 
     The core plugins (Team, ADR 0014; Files and Browser, ADR 0017; Computer, ADR 0020; Platform,
-    ADR 0029; Web, ADR 0038) are always registered first. Their ids are reserved: naming one in
+    ADR 0029; Web, ADR 0038; Follow-ups, ADR 0054) are always registered first. Their ids are reserved: naming one in
     `PLUGINS`, or installing a package that claims one, stops startup. Each `*_access` is what that
     plugin's tools do; without it (a registry built only to read manifests) they fail when called.
     """
@@ -130,6 +132,7 @@ def build_registry(
     registry.register(computer.manifest(computer_access))
     registry.register(platform.manifest(platform_access))
     registry.register(web.manifest(web_access))
+    registry.register(follow_ups.manifest(follow_up_access))
     registry.register(workshop.manifest(workshop_access))
     for manifest in load_plugins(plugin_ids):
         registry.register(manifest)

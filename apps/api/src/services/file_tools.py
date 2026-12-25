@@ -77,8 +77,8 @@ class FileTools:
                 return {**entry, PICTURE: str(file.id), "note": seen}
             kind = file_service.content_type_of(file.path, file.content_type)
             if not document_text.is_readable(kind):
-                seen = "This isn't a text file, a PDF or an Office file, so its content can't be shown as text."
-                return {**entry, "note": seen}
+                closed = "This isn't a text file, a PDF or an Office file, so its content can't be shown as text."
+                return {**entry, "note": closed}
             data = await _call(file_service.load(db, file, settings=self._settings, vault=self._vault))
         document = await document_text.text_of(data, kind)
         text = document.text if document else ""

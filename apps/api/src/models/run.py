@@ -57,6 +57,12 @@ class Run(IdMixin, CreatedAtMixin, Base):
     # and how far this run is from a person: 0 for a person's message, the parent's hop + 1 after.
     parent_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
     hop: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    # The follow-up it came back for (ADR 0054). `use_alter`: the two tables point at each other.
+    follow_up_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("follow_ups.id", ondelete="SET NULL", use_alter=True, name="fk_runs_follow_up_id_follow_ups")
+    )
+    # It came back and found nothing new: it wrote no message, only its follow-up moved on.
+    quiet: Mapped[bool] = mapped_column(default=False, server_default=false())
     # The member this run acts for (slice 5.2): who wrote the message that started its chain, or
     # who set up the routine. A member's own connection serves only that member's runs.
     requester_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -72,6 +78,12 @@ class Run(IdMixin, CreatedAtMixin, Base):
     max_steps: Mapped[int] = mapped_column(Integer)
     max_seconds: Mapped[int] = mapped_column(Integer)
     steps_used: Mapped[int] = mapped_column(Integer, default=0)
+    # Carrying on by itself at a limit (ADR 0054 §2): which round of its limits it is in, and how long it has
+    # worked in all (`max_seconds` counts each stretch anew). `round_progress`: how much it had got done when this
+    # round began (`round_service`).
+    round: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    round_progress: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    worked_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     # Set once a tool returned outside text (an email, a web page): from then on risky calls ask.
     tainted: Mapped[bool] = mapped_column(default=False)
     # A local agent read its member's computer in this run, or in one whose work reached this one (a task, a

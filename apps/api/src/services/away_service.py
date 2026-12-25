@@ -60,7 +60,7 @@ from src.schemas.away import (
 from src.services import approval_service, slash_command_service, undo_marks
 from src.services.approval_service import ApprovalView
 from src.services.away_actions import Call, Did, Ended, Problem, describe, describe_problems, succeeded
-from src.services.run_service import ROUTINE_RUN_PART, TRIGGER_EVENT_PART
+from src.services.run_service import FOLLOW_UP_RUN_PART, ROUTINE_RUN_PART, TRIGGER_EVENT_PART
 from src.services.thread_service import FILE_PART, text_of
 from src.services.undo_marks import Mark
 
@@ -223,6 +223,8 @@ class Finished:
         source = "bot"
         if ROUTINE_RUN_PART in kinds:
             source = "routine"
+        elif FOLLOW_UP_RUN_PART in kinds:
+            source = "follow-up"
         elif TRIGGER_EVENT_PART in kinds:
             source = "trigger"
         elif self.author_type in ("user", None):  # None: the message has been deleted since
@@ -255,6 +257,7 @@ async def _finished_runs(
             Run.finished_at > since,
             Run.finished_at <= now,
             Run.status.in_(("succeeded", "failed")),  # cancelled: a person stopped it, so they know
+            Run.quiet.is_(False),  # it came back and found nothing new (ADR 0054)
         )
         .order_by(Run.finished_at.desc(), Run.id)
         .limit(RUNS_READ)
@@ -394,6 +397,9 @@ def _title(run: Finished, tasks: list[AwayTask]) -> str:
     routine = next((part for part in run.parts if part.get("type") == ROUTINE_RUN_PART), None)
     if routine is not None:
         return _one_line(str(routine.get("name") or "A routine"), TITLE_LENGTH)
+    came_back = next((part for part in run.parts if part.get("type") == FOLLOW_UP_RUN_PART), None)
+    if came_back is not None:
+        return _one_line(str(came_back.get("title") or "A follow-up"), TITLE_LENGTH)
     handed = next((part for part in run.parts if part.get("type") == "handoff" and _for(part, run)), None)
     if handed is not None:
         return _one_line(str(handed.get("task") or ""), TITLE_LENGTH) or UNTITLED

@@ -253,6 +253,7 @@ def _same_work(run: Run, settings: Settings) -> Run:
         # What started it doesn't get cleaner by trying again: a webhook's words, or what it read before.
         tainted=run.tainted,
         has_read=run.has_read,
+        follow_up_id=run.follow_up_id,
         status="queued",
         max_steps=settings.run_max_steps,
         max_seconds=settings.run_max_seconds,

@@ -29,6 +29,7 @@ export function AwayItemRow({ item }: { item: AwayItem }) {
           {byWhom.length > 1 ? `${byWhom.slice(0, -1).join(", ")} with ${byWhom.at(-1)}` : byWhom[0]}
           {item.source === "routine" && ", on a routine"}
           {item.source === "trigger" && ", on a trigger"}
+          {item.source === "follow-up" && ", on a follow-up"}
         </p>
         {item.reason && (
           <p className="text-sm wrap-anywhere">

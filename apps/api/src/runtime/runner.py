@@ -34,7 +34,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, cast
 
@@ -64,7 +64,8 @@ from src.runtime.checking.second_opinion import second_opinion
 from src.runtime.event_bus import EventBus
 from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
 from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
-from src.runtime.limits import RunLimits, time_limit_message
+from src.runtime.graph.rounds import NEXT_ROUND, may_go_on
+from src.runtime.limits import ROUNDS, RunLimits, time_limit_message
 from src.runtime.memory import MemoryService, NoMemory
 from src.runtime.reporter import RunReporter
 from src.runtime.summarizer import summarize_job
@@ -72,23 +73,27 @@ from src.runtime.tool_access import ToolAccessProvider
 from src.runtime.tool_pipeline import NeedsAttention
 from src.services import (
     approval_service,
+    follow_up_service,
     history_service,
     local_turn_core,
     local_turn_service,
     local_turn_waits,
     push_notices,
     push_service,
+    round_service,
     run_event_service,
     run_service,
     task_service,
     tool_execution_service,
 )
 from src.services.browser_tools import BrowserTools
+from src.services.code_work import CodeWork
 from src.services.computer_service import Computers
 from src.services.computer_tools import ComputerTools
 from src.services.credential_vault import CredentialVault
 from src.services.desktop_service import BotInChat
 from src.services.file_tools import FileTools
+from src.services.follow_up_tools import FollowUpTools
 from src.services.mcp_server_service import McpRuntime
 from src.services.model_catalog import ModelCatalog
 from src.services.oauth_flow import OAuth
@@ -104,6 +109,7 @@ logger = logging.getLogger(__name__)
 RUN_BOT = "run_bot"  # the job that moves one run forward (src/jobs/tasks.py)
 SETTLE_LOCAL_TURN = "settle_local_turn"  # the job that moves on a local turn without an agent (ADR 0040)
 RECONCILE_BATCH = 100  # parents `reconcile_tasks` looks at per pass
+PAUSED_FOR_A_ROUND = "next_round"  # an outcome that is never saved: the runner goes straight on
 KEEP_ANSWER_SECONDS = 20.0  # to save an answer that was already written when its run ended
 SOMETHING_WENT_WRONG = "Something went wrong while replying. Try again."
 
@@ -148,6 +154,8 @@ class Outcome:
     approval_id: str | None = None  # when waiting_approval: the approval it waits for
     task_ids: tuple[str, ...] = ()  # when waiting_handoff: the tasks it waits for
     local_turn_id: str | None = None  # when waiting_desktop: the local turn it waits for
+    next_round: int | None = None  # it isn't over: at its limit, it goes on by itself with this round
+    worked: float = 0.0  # how many seconds the stretch took
 
 
 class RunManager:
@@ -181,9 +189,13 @@ class RunManager:
         # Bots on the web (ADR 0038). main.py points its `transport` at the app's outbound network (tests).
         self.pictures = Pictures(sessionmaker, settings, vault)
         self.web = WebTools(sessionmaker, settings, vault, secrets, lambda: self.tool_access)
+        # Tasks worked out with code at an AI company (ADR 0053). main.py points its `transport` like the others'.
+        self.code = CodeWork(sessionmaker, settings, secrets, self.files)
         # Notifications on people's phones (ADR 0048). main.py points its `transport` at the app's outbound
         # network (tests); without it, through the guard against private addresses.
         self.push = PushSender(settings)
+        # Bots that come back by themselves (ADR 0054).
+        self.follow_ups = FollowUpTools(sessionmaker, lambda: self.registry, self.bus)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
         self.tracing = Tracers(sessionmaker, vault)
         computer_access = ComputerTools(self.computers, sessionmaker, settings, vault)
@@ -198,7 +210,8 @@ class RunManager:
             computer_access=computer_access,
             platform_access=PlatformTools(sessionmaker, lambda: self, vault),
             web_access=self.web,
-            workshop_access=WorkshopTools(self.files),
+            follow_up_access=self.follow_ups,
+            workshop_access=WorkshopTools(self.files, self.code),
         )
         # What tools may reach: their plugin's hosts, with its connection's credential (ADR 0010).
         # Tests set `tool_access.transport` to answer tools' requests without a network.
@@ -292,8 +305,11 @@ class RunManager:
         self, *, org_id: uuid.UUID, user_id: uuid.UUID, thread_id: uuid.UUID | None = None
     ) -> None:
         """Someone isn't in this chat any more (None: in the organization), and that's saved: what works there on
-        their computer, on their plan, stops, and what waits for an approval only they could have given. The rest
-        goes on: it's the chat's, and the people in it can stop it."""
+        their computer, on their plan, stops, and what waits for an approval only they could have given. No bot
+        comes back for them (ADR 0054). The rest goes on: it's the chat's, and the people in it can stop it."""
+        await self.cancel_follow_ups(
+            org_id=org_id, requester_id=user_id, thread_id=thread_id, reason=follow_up_service.PERSON_LEFT
+        )
         async with self.sessionmaker() as db:
             going = await local_turn_core.open_turns_of(db, org_id=org_id, user_id=user_id, thread_id=thread_id)
             going += await approval_service.runs_nobody_can_decide(
@@ -301,6 +317,25 @@ class RunManager:
             )
         for run_id in dict.fromkeys(going):
             await self.stop_as_left(run_id)
+
+    async def cancel_follow_ups(
+        self,
+        *,
+        org_id: uuid.UUID,
+        reason: str,
+        bot_id: uuid.UUID | None = None,
+        requester_id: uuid.UUID | None = None,
+        thread_id: uuid.UUID | None = None,
+    ) -> None:
+        """Nothing brings this bot back (there), or any bot for this person, and the cards say why. Once the change
+        that ends them is saved."""
+        async with self.sessionmaker() as db:
+            chats = await follow_up_service.cancel_all(
+                db, org_id=org_id, reason=reason, bot_id=bot_id, requester_id=requester_id, thread_id=thread_id
+            )
+            await db.commit()
+        for chat in chats:
+            self.bus.announce(chat)
 
     async def stop_as_left(self, run_id: uuid.UUID) -> None:
         """Whoever asked for this run isn't in its chat any more: it stops, and the chat says why."""
@@ -345,6 +380,7 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, run.id)  # its desktop app is told to stop
+                await follow_up_service.show_unanswered(db, run.id)
                 await self._settle_parked_parent(db, run.id)
                 if waited_for_desktop:
                     await self._start_queued_behind(db, run)
@@ -659,9 +695,54 @@ class RunManager:
         or fixed (ADR 0041) is saved whatever happened since: the run did its work."""
         deps = self._deps(ticket, reporter)
         outcome = await self._run_graph(ticket, deps, graph_input)
+        while outcome.next_round:
+            begun = await self._begin_round(ticket, reporter, outcome)
+            if begun is None:
+                outcome = Outcome("cancelled")
+                break
+            ticket, deps = begun, self._deps(begun, reporter)
+            # Paused in `next_round`, or cut off by the clock in the middle of a step, which it does again.
+            graph_input = Command(resume=True) if outcome.status == PAUSED_FOR_A_ROUND else None
+            outcome = await self._run_graph(ticket, deps, graph_input)
         if outcome.status in ("failed", "cancelled") and await self._keep_answer(ticket, deps, outcome):
             return Outcome("cancelled") if outcome.status == "cancelled" else Outcome("succeeded")
         return outcome
+
+    async def _begin_round(self, ticket: RunTicket, reporter: RunReporter, outcome: Outcome) -> RunTicket | None:
+        """As many steps and as much time again (ADR 0054), and the chat says so. None: someone pressed Stop."""
+        assert outcome.next_round is not None
+        try:
+            state = (await self._graph.aget_state(self._config(ticket))).values
+            async with self.sessionmaker() as db:
+                await run_event_service.lock_chat(db, ticket.thread_id)
+                run = await round_service.begin(
+                    db,
+                    ticket.id,
+                    outcome.next_round,
+                    self.registry,
+                    plan=state.get("plan", []),
+                    worked_for=outcome.worked,
+                    settings=self.settings,
+                )
+                if run is None:
+                    return None
+                reporter.add(db, "run_round", {"round": run.round, "of": ROUNDS})
+                begun = replace(ticket, max_steps=run.max_steps)
+                await db.commit()
+        except asyncio.CancelledError:
+            if await self._stop_was_requested(ticket.id):
+                return None
+            raise
+        reporter.announce()
+        return begun
+
+    async def _after_time_ran_out(self, ticket: RunTicket, deps: RunDeps) -> int | None:
+        """The round a run cut off by the clock goes on with. None: it stops, or it had its answer written."""
+        snapshot = await self._graph.aget_state(self._config(ticket))
+        state = cast(RunState, snapshot.values)
+        if not snapshot.next or await answer_to_keep(state, deps, snapshot.next) is not None:
+            return None
+        return await may_go_on(deps, state)
 
     async def _keep_answer(self, ticket: RunTicket, deps: RunDeps, outcome: Outcome) -> bool:
         """Save the answer a run had when it failed or was stopped after writing it. False: it had none."""
@@ -683,6 +764,11 @@ class RunManager:
         return True
 
     async def _run_graph(self, ticket: RunTicket, deps: RunDeps, graph_input: Any) -> Outcome:
+        """One stretch of the run, and how long it took."""
+        outcome = await self._until_it_stops(ticket, deps, graph_input)
+        return replace(outcome, worked=time.monotonic() - deps.started_at)
+
+    async def _until_it_stops(self, ticket: RunTicket, deps: RunDeps, graph_input: Any) -> Outcome:
         """Run the graph (from the start, or on from a pause) until it ends or pauses."""
         try:
             # The time limit counts working time only: waiting for a person doesn't use it up.
@@ -710,7 +796,8 @@ class RunManager:
             # out): a person checks, as after a restart, instead of the run just failing.
             if half_done := await self._unknown_outcome(ticket.id):
                 return Outcome("needs_attention", f"{time_limit_message(ticket.max_seconds)} {half_done}")
-            return Outcome("failed", time_limit_message(ticket.max_seconds), code="limit")
+            again = await self._after_time_ran_out(ticket, deps)
+            return Outcome("failed", time_limit_message(ticket.max_seconds), code="limit", next_round=again)
         except GraphRecursionError:
             # Only a graph looping by mistake gets here (`recursion_limit` follows the step limit): a limit stop.
             logger.error("Run %s hit LangGraph's recursion limit", ticket.id)
@@ -726,6 +813,8 @@ class RunManager:
             paused_on = result.interrupts[0].value
             if "limit" in paused_on:  # its answer is saved: done, unless someone presses Continue
                 return Outcome("succeeded", code="limit")
+            if NEXT_ROUND in paused_on:
+                return Outcome(PAUSED_FOR_A_ROUND, next_round=paused_on[NEXT_ROUND])
             if "taskIds" in paused_on:
                 return Outcome("waiting_handoff", task_ids=tuple(str(task_id) for task_id in paused_on["taskIds"]))
             if "localTurnId" in paused_on:
@@ -740,6 +829,7 @@ class RunManager:
         aftermath = task_service.Aftermath()
         ended = False
         async with self.sessionmaker() as db:
+            await round_service.add_worked(db, ticket.id, outcome.worked)
             if outcome.status == "waiting_handoff":
                 # The UPDATE takes the run's row lock, so a task ending at this moment either sees
                 # the run paused (and resumes it) or leaves it to `resume_if_ready` here.
@@ -788,6 +878,7 @@ class RunManager:
                 for parent in aftermath.resume:
                     await self.resume(db, parent)
                 await local_turn_service.run_ended(db, ticket.id)  # a turn still open is cancelled
+                await follow_up_service.show_unanswered(db, ticket.id)
                 await self._settle_parked_parent(db, ticket.id)
             await db.commit()
         reporter.announce()

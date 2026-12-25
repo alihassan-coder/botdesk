@@ -84,13 +84,18 @@ export class Browsers {
 
   /** Beside the profiles stands whose they are. Without that, or with another name, they're cleared. `use`: there will be some now. */
   private onlyMine(use = false): Promise<void> {
-    const cleared = this.clearing.then(async () => {
+    return this.inLine(async () => {
       const [note, mine] = [join(this.options.folder, WHOSE), JSON.stringify({ desktopId: this.owner })];
       if (this.kept() && (await readFile(note, "utf8").catch(() => null)) !== mine) await this.clear();
       if (!use) return;
       await mkdir(this.options.folder, { recursive: true });
       await writeFile(note, mine);
     });
+  }
+
+  /** A browser that wants to start meanwhile waits for it. */
+  private inLine(clears: () => Promise<void>): Promise<void> {
+    const cleared = this.clearing.then(clears);
     this.clearing = cleared.catch(() => undefined);
     return cleared;
   }
@@ -141,7 +146,7 @@ export class Browsers {
   /** Closes the browsers and takes away all they kept: sign-ins, history, cookies. */
   async forget(): Promise<void> {
     await this.closeAll();
-    await this.clear();
+    await this.inLine(() => this.clear());
   }
 
   async closeAll(): Promise<void> {
@@ -229,8 +234,7 @@ export class Browsers {
       else if (method === "Browser.downloadProgress") {
         if (params.state !== "inProgress") void this.downloaded(open, downloads, String(params.guid), params.state === "completed");
         else if (Math.max(Number(params.totalBytes), Number(params.receivedBytes)) > this.maxDownload) this.stop(open, String(params.guid), (name) => `The file "${name}" is more than is kept here (${sizeOf(this.maxDownload)}), so the download was stopped.`);
-      }
-      else if (method === "closed") clearTimeout(open.idle);
+      } else if (method === "closed") clearTimeout(open.idle);
     });
     // Under a name of Chrome's own first: what the site calls a file doesn't decide where it lands.
     await chrome.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads, eventsEnabled: true });

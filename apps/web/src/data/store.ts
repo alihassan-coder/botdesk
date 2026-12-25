@@ -23,7 +23,7 @@
  * around without an account; it never calls the API.
  * Screens can't tell the difference: they use the hooks and actions below either way.
  */
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { fileNameOf, freePath, previewOf } from "@/lib/attachments";
 import { makeHandle } from "@/lib/handle";
 import { parseMentions } from "@/lib/mentions";
@@ -41,14 +41,14 @@ import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubsc
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
-import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
+import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, upsertFollowUp, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals } from "./api/run-events";
 import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
@@ -58,7 +58,7 @@ import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org,
-  DefaultModel, Desktop, DesktopList, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  DefaultModel, Desktop, DesktopList, FollowUp, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings,
   FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
 } from "./types";
@@ -173,6 +173,10 @@ interface State {
   mcpServers: McpServerList;
   /** Each bot's Tools tab (which plugins it uses, through which account), by bot id. */
   botTools: Record<string, BotTools>;
+  /** The follow-ups you've seen or have waiting (ADR 0054). A chat's own load as it opens, all waiting ones for the lists. */
+  followUps: FollowUp[];
+  /** The chats whose follow-ups were asked for and answered. */
+  followUpsLoaded: ReadonlySet<string>;
   routines: typeof mock.routines;
   /** API only: true while the org's routines are on their way. */
   routinesLoading: boolean;
@@ -266,6 +270,8 @@ function seed(): State {
     accounts: { status: "ready", items: mock.accountConnections },
     mcpServers: { status: "ready", items: [] },
     botTools: {},
+    followUpsLoaded: new Set(),
+    followUps: [], // MOCK: their times count from now, so they're filled in when a screen asks (`loadFollowUps`)
     routines: mock.routines,
     routinesLoading: false,
     // MOCK: the demo's providers, and the ready tools on Ali's PC ("On your computer").
@@ -327,6 +333,8 @@ function apiSeed(): State {
     dailyEmail: null,
     push: null,
     botTrust: {},
+    followUps: [],
+    followUpsLoaded: new Set(),
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -565,6 +573,8 @@ function enterOrg(org: Membership) {
     modelProblems: [],
     defaultModel: null,
     modelsLoading: true,
+    followUps: [],
+    followUpsLoaded: new Set(),
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -1528,6 +1538,7 @@ const chatActions = {
    * chat's messages and follows its live updates. The mock has everything already.
    */
   openThread(threadId: string): () => void {
+    void followUpActions.loadFollowUps(threadId);
     if (isDemoMode()) startWaitingDemo(threadId);
     if (isDemoMode() || !state.threads.some((t) => t.id === threadId)) return () => {};
     const orgId = state.org.id;
@@ -3630,6 +3641,69 @@ const computerActions = {
   },
 };
 
+/* ---------- Follow-ups (ADR 0054) ----------
+ * One time at which a bot comes back to a chat by itself. Bots set them; people see them as a card in the
+ * chat and in a list beside Routines, and can cancel one. The chat's stream says when one changes.
+ */
+
+/** Those in `threadId` as they are now, or without it every waiting one. The rest of what's known stays. */
+async function loadFollowUps(orgId: string, threadId?: string) {
+  const listed = await (threadId ? followUpApi.inChat(orgId, threadId) : followUpApi.waiting(orgId)).catch(() => null);
+  const isListedAgain = (f: FollowUp) => listed && (threadId ? f.threadId === threadId : f.status === "waiting");
+  set((st) => (st.org.id !== orgId ? st : {
+    ...st,
+    followUps: [...st.followUps.filter((f) => !isListedAgain(f)), ...(listed ?? []).map(toFollowUp)],
+    followUpsLoaded: threadId ? new Set([...st.followUpsLoaded, threadId]) : st.followUpsLoaded,
+  }));
+}
+
+const changeFollowUp = (followUp: FollowUp) => set((st) => ({ ...st, followUps: upsertFollowUp(st.followUps, followUp) }));
+
+const followUpActions = {
+  /** What a chat's cards show, or (without a chat) every waiting one. */
+  loadFollowUps(threadId?: string): Promise<void> {
+    if (!isDemoMode()) return state.org.id ? loadFollowUps(state.org.id, threadId) : Promise.resolve();
+    if (state.followUps.length === 0) set((st) => ({ ...st, followUps: mock.demoFollowUps(Date.now()) }));
+    return Promise.resolve();
+  },
+
+  /** The bot doesn't come back for this any more. Anyone in the chat may. */
+  async cancelFollowUp(followUpId: string): Promise<ActionResult> {
+    const before = state.followUps.find((f) => f.id === followUpId);
+    if (isDemoMode()) {
+      if (before) changeFollowUp({ ...before, status: "cancelled" });
+      return { ok: true };
+    }
+    const orgId = state.org.id;
+    try {
+      const cancelled = toFollowUp(await followUpApi.cancel(orgId, followUpId));
+      if (state.org.id === orgId) changeFollowUp(cancelled);
+      return { ok: true };
+    } catch (error) {
+      void loadFollowUps(orgId, before?.threadId); // it may have come back meanwhile
+      return failure(error);
+    }
+  },
+
+  /** The bot comes back now instead of waiting. Only the person it's for. */
+  async runFollowUpNow(followUpId: string): Promise<ActionResult> {
+    const before = state.followUps.find((f) => f.id === followUpId);
+    if (isDemoMode()) {
+      if (before) changeFollowUp({ ...before, status: "came_back", cameBackAt: now() });
+      return { ok: true };
+    }
+    const orgId = state.org.id;
+    try {
+      await followUpApi.runNow(orgId, followUpId);
+      await loadFollowUps(orgId, before?.threadId);
+      return { ok: true };
+    } catch (error) {
+      void loadFollowUps(orgId, before?.threadId);
+      return failure(error);
+    }
+  },
+};
+
 /* ---------- Routines ----------
  * On the API a routine runs on its schedule in its creator's DM with the bot; the API says it was
  * created there ("Created a routine" card). MOCK: saved here, and the bot confirms in its chat.
@@ -4276,6 +4350,7 @@ export const actions = {
     set((st) => ({ ...st, bots: st.bots.map((b) => (b.id === botId ? { ...b, ...patch } : b)) }));
   },
 
+  ...followUpActions,
   ...routineActions,
 
   /* ---------- Memory ----------
@@ -4468,6 +4543,7 @@ export const actions = {
         messages: st.messages.filter((m) => kept.has(m.threadId)),
         runs: st.runs.filter((r) => kept.has(r.threadId) && r.botId !== botId),
         approvals: st.approvals.filter((a) => a.botId !== botId),
+        followUps: st.followUps.filter((f) => f.botId !== botId),
         // On the API its routines stay, switched off, saying why (the demo just drops them).
         routines: isDemoMode()
           ? st.routines.filter((r) => r.botId !== botId)
@@ -5699,6 +5775,19 @@ export const useSkills = () => useStore(useCallback((s: State) => s.skills, []))
 export const useBotWebhooks = (botId: string) => useStore(useCallback((s: State) => s.webhooks[botId] as WebhookList | undefined, [botId]));
 export const useRoutine = (routineId?: string) =>
   useStore(useCallback((s: State) => s.routines.find((r) => r.id === routineId), [routineId]));
+export const useFollowUp = (followUpId: string) =>
+  useStore(useCallback((s: State) => s.followUps.find((f) => f.id === followUpId), [followUpId]));
+/** Its chat has loaded without it: it went with its bot, or the API is from before follow-ups. */
+export const useIsFollowUpGone = (followUpId: string, threadId: string) =>
+  useStore(useCallback((s: State) => s.followUpsLoaded.has(threadId) && !s.followUps.some((f) => f.id === followUpId), [followUpId, threadId]));
+/** The waiting ones, soonest first: every chat's, or one bot's. */
+export function useWaitingFollowUps(botId?: string): FollowUp[] {
+  const all = useStore(useCallback((s: State) => s.followUps, []));
+  return useMemo(
+    () => all.filter((f) => f.status === "waiting" && (!botId || f.botId === botId)).toSorted((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt)),
+    [all, botId],
+  );
+}
 /** API only: true while the org's routines are on their way. */
 export const useRoutinesLoading = () => useStore(useCallback((s: State) => s.routinesLoading, []));
 export const useUsage = () => useStore(useCallback((s: State) => s.usage, []));

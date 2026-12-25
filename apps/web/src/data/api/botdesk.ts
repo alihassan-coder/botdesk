@@ -49,6 +49,7 @@ import {
   type ApiProviderTest,
   type ApiRetentionDays,
   type ApiRole,
+  type ApiFollowUp,
   type ApiRoutine,
   type ApiRoutineInput,
   type ApiFoundSkill,
@@ -480,6 +481,16 @@ export const memoryApi = {
     apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/memories/${memoryId}`, { method: "DELETE" }),
   /** Owners and admins only: the bot forgets everything, from every chat. */
   forgetAll: (orgId: string, botId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/bots/${botId}/memories`, { method: "DELETE" }),
+};
+
+/** Follow-ups (ADR 0054): the times at which bots come back by themselves, in the chats you're in. */
+export const followUpApi = {
+  inChat: (orgId: string, threadId: string) => apiFetch<ApiFollowUp[]>(`/api/v1/orgs/${orgId}/follow-ups?threadId=${threadId}`),
+  waiting: (orgId: string) => apiFetch<ApiFollowUp[]>(`/api/v1/orgs/${orgId}/follow-ups?waiting=true`),
+  cancel: (orgId: string, followUpId: string) =>
+    apiFetch<ApiFollowUp>(`/api/v1/orgs/${orgId}/follow-ups/${followUpId}/cancel`, { method: "POST" }),
+  runNow: (orgId: string, followUpId: string) =>
+    apiFetch<{ runId: string; threadId: string }>(`/api/v1/orgs/${orgId}/follow-ups/${followUpId}/run-now`, { method: "POST" }),
 };
 
 /** Routines: a bot repeats a task on a schedule, in its creator's DM. */

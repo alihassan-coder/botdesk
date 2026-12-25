@@ -238,6 +238,12 @@ export interface RoutineCreatedPart {
   name: string;
 }
 
+/** The bot set a follow-up here (ADR 0054). The card shows it as it is now, from `useFollowUp`. */
+export interface FollowUpPart {
+  type: "follow-up";
+  followUpId: ID;
+}
+
 /**
  * A file in a message: one a person attached (uploaded to Files first, then sent by id) or one a
  * bot shared. It lives in a bot's folder, or the shared one without `botId`. `useFileUrl` says where it opens.
@@ -308,6 +314,7 @@ export type MessagePart =
   | ToolCallPart
   | QuestionPart
   | RoutineCreatedPart
+  | FollowUpPart
   | FilePart
   | HandoffPart
   | SlashCommandPart
@@ -876,6 +883,30 @@ export interface Routine {
   disabledReason?: string;
   /** True when the API doesn't show you what it does (someone else's, and you're a member). */
   instructionsHidden?: boolean;
+}
+
+/** One time at which a bot comes back to a chat by itself (ADR 0054). The bot sets it; people see it and can cancel it. */
+export interface FollowUp {
+  id: ID;
+  botId: ID;
+  threadId: ID;
+  /** Whom it's for: only they may run it now. */
+  requesterId: ID;
+  /** "Check whether Sara replied" */
+  title: string;
+  /** What the bot will do then, in its own words. */
+  instructions: string;
+  dueAt: ISODate;
+  /** "missed": it couldn't start (`reason`), and nobody is coming back for it unless someone runs it. */
+  status: "waiting" | "came_back" | "cancelled" | "missed";
+  /** Why it was missed, or cancelled when nobody pressed Cancel. */
+  reason?: string;
+  /** When the bot stops coming back for this. */
+  until?: ISODate;
+  /** How often it checked and found nothing new, without a message. */
+  quietTimes: number;
+  cameBackAt?: ISODate;
+  createdAt: ISODate;
 }
 
 /** A model a bot can use, from a connected provider's live list. */
@@ -1570,7 +1601,7 @@ export interface AwayAction extends Undoable {
 export interface AwayItem {
   id: ID;
   outcome: "done" | "answered" | "failed" | "skipped";
-  source: "you" | "routine" | "trigger" | "bot";
+  source: "you" | "routine" | "trigger" | "bot" | "follow-up";
   title: string;
   /** Missing once its bot was removed. */
   botId?: ID;

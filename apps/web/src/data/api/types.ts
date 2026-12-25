@@ -484,6 +484,10 @@ export type ApiRunEvent = {
   | { kind: "local_turn_updated"; data: { runId: string; botId: string; turn: ApiLocalTurn } }
   /** What the bot does by itself changed, or it asks (ADR 0041). Only where to look: who sees a question depends on who asks. */
   | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
+  /** A follow-up was set, ran, was cancelled or missed (ADR 0054). */
+  | { kind: "follow_up_updated"; data: { followUp: ApiFollowUp } }
+  /** The bot checked something and found nothing new: `messageId`, the line that said it came back, is gone. */
+  | { kind: "run_quiet"; data: { messageId: string | null } }
 );
 
 /**
@@ -495,6 +499,7 @@ const EVERY_KIND: Record<ApiRunEvent["kind"], true> = {
   tool_started: true, tool_finished: true, approval_requested: true, approval_opinion: true, approval_decided: true,
   run_resumed: true, run_needs_attention: true, task_updated: true, run_waiting_handoff: true, thread_updated: true,
   message_read: true, plan_updated: true, helpers_updated: true, local_turn_updated: true, trust_updated: true,
+  follow_up_updated: true, run_quiet: true,
 };
 export const RUN_EVENT_KINDS = Object.keys(EVERY_KIND) as ApiRunEvent["kind"][];
 
@@ -789,6 +794,23 @@ export interface ApiRoutine {
   createdAt: string;
 }
 
+/** GET /orgs/{id}/follow-ups (ADR 0054). */
+export interface ApiFollowUp {
+  id: string;
+  botId: string;
+  threadId: string;
+  requesterId: string;
+  title: string;
+  instructions: string;
+  dueAt: string;
+  status: "waiting" | "came_back" | "cancelled" | "missed";
+  reason: string | null;
+  until: string | null;
+  quietTimes: number;
+  cameBackAt: string | null;
+  createdAt: string;
+}
+
 export interface ApiRoutineInput {
   botId: string;
   name: string;
@@ -934,7 +956,7 @@ export interface ApiUndoAnswer {
 export interface ApiAwayItem {
   id: string;
   outcome: "done" | "answered" | "failed" | "skipped";
-  source: "you" | "routine" | "trigger" | "bot";
+  source: "you" | "routine" | "trigger" | "bot" | "follow-up";
   title: string;
   botId: string | null;
   helperBotIds: string[];

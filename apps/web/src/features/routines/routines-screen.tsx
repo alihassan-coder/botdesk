@@ -5,11 +5,12 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsDemo, useRoutines, useRoutinesLoading } from "@/data/store";
+import { WaitingFollowUps } from "@/features/follow-ups/waiting-follow-ups";
 import { PageHeader } from "@/features/shell/page-header";
 import { RoutineCard } from "./routine-card";
 import { useFreshRoutines } from "./use-fresh-routines";
 
-/** /routines — jobs your bots repeat on a schedule. Switch them on and off, run them now, see how they went. */
+/** /routines — jobs your bots repeat on a schedule. Switch them on and off, run them now, see how they went. The follow-ups that wait are below them. */
 export function RoutinesScreen() {
   useFreshRoutines();
   const routines = useRoutines();
@@ -46,6 +47,7 @@ export function RoutinesScreen() {
           ) : (
             routines.map((r) => <RoutineCard key={r.id} routine={r} />)
           )}
+          <WaitingFollowUps />
         </div>
       </div>
     </div>

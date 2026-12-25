@@ -1,8 +1,8 @@
-import { REPLY_ERROR_CODES, type Approval, type Helper, type HelpersPart, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type ReplyWait, type Thread, type ToolCallPart } from "../types";
+import { REPLY_ERROR_CODES, type Approval, type FollowUp, type Helper, type HelpersPart, type LocalTurn, type Message, type MessagePart, type ReplyErrorCode, type ReplyWait, type Thread, type ToolCallPart } from "../types";
 import { addWait, isTurnOpen, notedWait, waitOf } from "@/lib/local-waits";
 import { newerTaskChange, taskRank, withTaskChange, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import { staysInside } from "@/lib/tool-words";
-import { asUtc, toApproval, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
+import { asUtc, toApproval, toFollowUp, toLocalTurn, toMessage, toPart, toTaskChange, toThread } from "./map";
 import type { ApiApproval, ApiRun, ApiRunEvent } from "./types";
 
 /**
@@ -33,6 +33,10 @@ import type { ApiApproval, ApiRun, ApiRunEvent } from "./types";
  * another, and resumes (`run_resumed` with `after: "tasks"`) to write its final answer as a new
  * message. A card never moves backwards, and the newest state of every Task is remembered
  * (`taskChanges`), so a card that arrives after its update still shows it.
+ *
+ * Follow-ups (ADR 0054): `follow-ups.set` shows as its card, not as a tool line, and `follow_up_updated`
+ * says how each is now. A bot that came back, looked and found nothing new ends with `run_quiet`: the line
+ * that said it came back and its unfinished reply go, and only the card remembers the check.
  *
  * A finished answer may be checked before it's saved (ADR 0041): `reply_check` says so, and with
  * "fixing" the bot writes its answer again, so the words so far go.
@@ -93,6 +97,7 @@ export interface ChatSlice {
   endedRunIds?: string[];
   /** The newest state heard for each handed-off Task, by task id. */
   taskChanges?: Record<string, TaskChange>;
+  followUps?: FollowUp[];
 }
 
 /** How many ended run ids to remember: enough for any replay after a reconnect. */
@@ -193,6 +198,8 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
 
     case "tool_finished": {
       const { toolExecutionId, tool, status, result, error } = event.data;
+      const followUpId = tool === SET_FOLLOW_UP && status === "succeeded" ? idIn(result) : undefined;
+      if (followUpId) return withRunCard(withoutStep(chat, event.runId, toolExecutionId), event, run?.botId, { type: "follow-up", followUpId });
       // The arguments came with its start: keep them on the finished line.
       const args = event.runId ? toolLineOf(chat, event.runId, toolExecutionId)?.args : undefined;
       const line: ToolCallPart = {
@@ -271,6 +278,17 @@ function reduce(chat: ChatSlice, event: ApiRunEvent): ChatSlice {
       const isAnsweredTogether = index < chat.messages.findIndex((m) => m.id === run?.triggerMessageId);
       if (index === -1 || isAnsweredTogether) return chat;
       return { ...chat, messages: chat.messages.map((m) => (m.id === messageId ? { ...m, readWhileWorking: true } : m)) };
+    }
+
+    case "follow_up_updated":
+      return { ...chat, followUps: upsertFollowUp(chat.followUps ?? [], toFollowUp(event.data.followUp)) };
+
+    case "run_quiet": {
+      if (!event.runId) return chat;
+      const gone = new Set([event.data.messageId, typingId(event.runId), run?.messageId]);
+      const messages = chat.messages.filter((m) => !gone.has(m.id));
+      const threads = event.data.messageId ? withLastPreview(chat.threads, messages, event.threadId) : chat.threads;
+      return { ...chat, messages, threads, runs: chat.runs.filter((r) => r.id !== event.runId), endedRunIds: ended(chat, event.runId) };
     }
 
     case "local_turn_updated": {
@@ -486,6 +504,31 @@ export function withPreview(threads: Thread[], message: Message): Thread[] {
   );
 }
 
+/** The chat's row goes back to its newest message that's left. */
+function withLastPreview(threads: Thread[], messages: Message[], threadId: string): Thread[] {
+  const last = messages.findLast((m) => m.threadId === threadId && m.status !== "streaming" && wordsOf(m) !== "");
+  if (!last) return threads;
+  return threads.map((t) => (t.id === threadId ? { ...t, lastMessageAt: last.createdAt, lastMessagePreview: wordsOf(last) } : t));
+}
+
+const SET_FOLLOW_UP = "follow-ups.set";
+
+const idIn = (result: unknown) => {
+  const id = typeof result === "object" && result !== null && "id" in result ? result.id : undefined;
+  return typeof id === "string" ? id : undefined;
+};
+
+/** Without the line of this step: its card stands for it. */
+function withoutStep(chat: ChatSlice, runId: string | null, toolExecutionId: string): ChatSlice {
+  const reply = runId ? replyOf(chat, runId) : undefined;
+  const isStep = (part: MessagePart) => part.type === "tool-call" && part.toolExecutionId === toolExecutionId;
+  return { ...chat, messages: chat.messages.map((m) => (m === reply ? { ...m, parts: m.parts.filter((p) => !isStep(p)) } : m)) };
+}
+
+export function upsertFollowUp(followUps: FollowUp[], followUp: FollowUp): FollowUp[] {
+  return followUps.some((f) => f.id === followUp.id) ? followUps.map((f) => (f.id === followUp.id ? followUp : f)) : [...followUps, followUp];
+}
+
 /** The run has ended: it stops being active, and its reply stops typing. */
 function endRun(chat: ChatSlice, runId: string): ChatSlice {
   const run = chat.runs.find((r) => r.id === runId);
@@ -565,7 +608,7 @@ function replyOf(chat: ChatSlice, runId: string): Message | undefined {
   return chat.messages.find((m) => (messageId !== undefined && m.id === messageId) || m.id === typingId(runId));
 }
 
-const hasCards = (message: Message) => message.parts.some((p) => p.type === "approval" || p.type === "tool-call" || p.type === "helpers");
+const hasCards = (message: Message) => message.parts.some((p) => p.type === "approval" || p.type === "tool-call" || p.type === "helpers" || p.type === "follow-up");
 
 /**
  * Puts a card (an approval, or a tool line) into the run's reply. A run we hadn't heard of
@@ -602,6 +645,7 @@ function sameCard(a: MessagePart, b: MessagePart) {
   if (a.type === "approval" && b.type === "approval") return a.approvalId === b.approvalId;
   if (a.type === "tool-call" && b.type === "tool-call") return a.toolExecutionId === b.toolExecutionId;
   if (a.type === "helpers" && b.type === "helpers") return a.id === b.id;
+  if (a.type === "follow-up" && b.type === "follow-up") return a.followUpId === b.followUpId;
   if (a.type === "work-log" && b.type === "work-log") return true; // a reply has one plan
   return false;
 }

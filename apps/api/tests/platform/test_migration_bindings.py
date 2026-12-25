@@ -3,6 +3,7 @@ bot keeps every plugin in PLUGINS, through the connection 5.1 chose automaticall
 person's message started act for that person. Run with Alembic on a scratch SQLite file, from the
 revision before it, then down again."""
 
+import contextlib
 import os
 import sqlite3
 import subprocess
@@ -135,6 +136,22 @@ def test_upgrade_switches_the_web_on_for_every_bot_that_has_no_web_binding(tmp_p
     assert bindings() == {(scout, "files", 1), (scout, "web", 1), (off, "web", 0)}
     _alembic(database, "downgrade", "7c3e9a1f5d20")
     assert bindings() == {(scout, "files", 1)}
+
+
+def test_the_app_a_call_is_tied_to_comes_in_a_step_after_the_apps(tmp_path: Path) -> None:
+    """A database that already has the apps' table gets the column too (ADR 0060)."""
+    database = tmp_path / "scratch.db"
+
+    def columns(table: str) -> set[str]:
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+
+    _alembic(database, "upgrade", "2c7d9e5a1b68")
+    assert "encrypted_key" in columns("own_apis") and "tied_to" not in columns("tool_executions")
+    _alembic(database, "upgrade", "3f8a6c1d7b42")
+    assert "tied_to" in columns("tool_executions")
+    _alembic(database, "downgrade", "2c7d9e5a1b68")
+    assert "tied_to" not in columns("tool_executions")
 
 
 def test_upgrade_switches_make_files_on_for_every_bot_that_has_no_such_binding(tmp_path: Path) -> None:

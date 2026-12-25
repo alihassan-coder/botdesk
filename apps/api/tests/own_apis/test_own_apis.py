@@ -1,9 +1,12 @@
 """Apps connected by their API (ADR 0060), end to end on SQLite against a pretend shop. Ali (owner) connects it and
 switches it on for Scout; Scout looks up, reads by itself, and asks before it changes anything."""
 
+import asyncio
 import base64
 import gzip
 import json
+import threading
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -16,7 +19,9 @@ import pytest
 from sqlalchemy import select
 
 from src.mcp.client import McpNetwork
-from src.models import ApprovalRule, BotTool, OwnApi, Run
+from src.models import ApprovalRule, BotTool, OwnApi, Run, ToolExecution
+from src.own_apis import calls
+from src.own_apis.description import Description
 from src.runtime import tool_pipeline, toolset, trust
 from src.runtime.approval_rules import Kind
 from src.runtime.reporter import RunReporter
@@ -24,6 +29,7 @@ from src.runtime.runner import RunManager
 from src.runtime.tool_pipeline import ExecuteDeps, NeedsAttention, ToolCallRequest
 from src.services import away_actions, org_plugins, own_api_service
 from src.services.tool_execution_service import RunRef
+from tests.apps.test_authorised_http import Wire
 from tests.apps.test_oauth import Team, acme
 from tests.own_apis.test_descriptions import SHOP
 
@@ -126,9 +132,10 @@ async def call(
     level: Any = "ask-before-acting",
     tainted: bool = False,
     meanwhile: Callable[[], Awaitable[Any]] | None = None,
+    edited: dict[str, Any] | None = None,
 ) -> Called:
     """One tool call the way a run makes it. Ali says yes to whatever it asks. `meanwhile`: what happens while the
-    question waits."""
+    question waits. `edited`: what Ali makes of it first."""
     runs: RunManager = team.app.state.runs
     tools = await tools_of(team, run)
     request = ToolCallRequest(f"c-{uuid.uuid4().hex[:6]}", tool, args)
@@ -144,8 +151,10 @@ async def call(
         if meanwhile is not None:
             await meanwhile()
             tools = await tools_of(team, run)
-        decided = await team.client.post(f"{path}/decide", json={"decision": "approve"})
+        answer = {"decision": "approve", **({"editedArgs": edited} if edited else {})}
+        decided = await team.client.post(f"{path}/decide", json=answer)
         assert decided.status_code == 200, decided.text
+        card = decided.json()
     reporter = RunReporter(runs.sessionmaker, runs.bus, run.org_id, run.thread_id, run.run_id)
     deps = ExecuteDeps(runs.sessionmaker, tools, reporter, run, timeout_seconds=5, access=runs.tool_access)
     try:
@@ -286,6 +295,16 @@ async def test_an_admin_tries_it_first(
     assert tried.json()["outcome"] == outcome and tried.json()["status"] == status
     assert says in tried.json()["message"] and KEY not in tried.text
     assert (await team.client.get(f"{team.org}/own-apis")).json() == []  # saves nothing
+
+
+async def test_trying_it_says_when_its_answers_cant_be_read(world: tuple[Team, Shop]) -> None:
+    team, shop = world
+    for status, outcome, says in ((200, "error", "packed (br)"), (401, "key_refused", "didn't accept the key (401)")):
+        shop.answers["GET /v1/orders"] = lambda _asked, status=status: httpx.Response(
+            status, headers={"content-encoding": "br"}, stream=Wire(b"x")
+        )
+        tried = (await team.client.post(f"{team.org}/own-apis/test", json=shop_api(path="/orders"))).json()
+        assert (tried["outcome"], tried["status"]) == (outcome, status) and says in tried["message"]
 
 
 async def test_nobody_answers(world: tuple[Team, Shop]) -> None:
@@ -455,12 +474,70 @@ async def test_the_key_never_follows_where_another_place_sends_us(world: tuple[T
     assert len(there) == 2 and not [request for request in there if "authorization" in request.headers]
 
 
-async def test_a_packed_description_isnt_opened(world: tuple[Team, Shop]) -> None:
+async def test_where_a_page_was_in_the_end_says_where_its_links_lead_and_whether_the_key_goes_along(
+    world: tuple[Team, Shop],
+) -> None:
     team, shop = world
-    shop.says("GET /openapi.json", content=gzip.compress(b"{}"), headers={"content-encoding": "gzip"})
-    api = await connect(team, docsUrl="https://docs.acme.dev/openapi.json")
-    assert (api["docsKind"], api["docsProblem"]) == ("none", "It's sent packed, which BotDesk doesn't open.")
-    assert shop.asked[-1].headers["accept-encoding"] == "identity"
+    # The API's own address sends us to another place, whose page names two addresses.
+    shop.says("GET /v1/guide", 302, headers={"location": "https://docs.example/v2/guide/"})
+    names = f"urls: ['openapi.json', '{BASE}/orders/7/openapi.json']"
+    shop.says("GET /v2/guide/", html=f"<script>ui({{{names}}})</script>")
+    shop.says("GET /v1/orders/7/openapi.json", json=SHOP)
+
+    api = await connect(team, docsUrl=f"{BASE}/guide")
+
+    asked = [(str(request.url), "authorization" in request.headers) for request in shop.asked]
+    around = [
+        (f"{BASE}/guide", True),
+        ("https://docs.example/v2/guide/", False),
+        ("https://docs.example/v2/guide/openapi.json", False),
+        (f"{BASE}/orders/7/openapi.json", False),
+    ]
+    assert asked == around and api["docsKind"] == "description"
+    # Reading it again goes the same way round, without the key once more.
+    assert api["docsUrl"] == f"{BASE}/guide"
+    shop.asked.clear()
+    assert (await team.client.post(f"{team.org}/own-apis/{api['id']}/refresh")).json()["operationCount"] == 4
+    assert [(str(request.url), "authorization" in request.headers) for request in shop.asked] == around
+
+
+async def test_a_packed_description_is_opened_up_to_its_limit(world: tuple[Team, Shop]) -> None:
+    team, shop = world
+    there = {"docsUrl": "https://docs.acme.dev/openapi.json"}
+
+    def answers(encoding: str, content: bytes) -> None:
+        packed = {"content-encoding": encoding}
+        shop.answers["GET /openapi.json"] = lambda _asked: httpx.Response(200, headers=packed, stream=Wire(content))
+
+    answers("gzip", gzip.compress(json.dumps(SHOP).encode()))
+    assert (await connect(team, name="One", **there))["operationCount"] == 4
+    assert shop.asked[-1].headers["accept-encoding"] == "gzip"
+    answers("utf-8", json.dumps(SHOP).encode())
+    assert (await connect(team, name="Two", **there))["operationCount"] == 4
+    answers("gzip", gzip.compress(bytes(20_000_000)))
+    assert (await connect(team, name="Three", **there))["docsProblem"] == "It's larger than 12 MB."
+    answers("br", b"x")
+    refused = (await connect(team, name="Four", **there))["docsProblem"]
+    assert refused == "What it answered is packed (br) in a way BotDesk doesn't open."
+
+
+async def test_two_descriptions_are_read_at_once_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
+    lock, now, most = threading.Lock(), 0, 0
+
+    def slowly(_content: bytes, **_: Any) -> Description:
+        nonlocal now, most
+        with lock:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.05)
+        with lock:
+            now -= 1
+        return Description("", [], 0)
+
+    monkeypatch.setattr(calls, "read", slowly)
+    place = calls.Place("Shop", BASE)
+    await asyncio.gather(*(calls._read(b"", place, time.monotonic() + 5) for _ in range(7)))
+    assert (most, now) == (2, 0)
 
 
 async def test_removing_it_takes_it_from_every_bot(world: tuple[Team, Shop]) -> None:
@@ -536,6 +613,75 @@ async def test_a_change_asks_and_shows_what_it_sends(world: tuple[Team, Shop]) -
 
 
 @pytest.mark.parametrize(
+    ("args", "risk"),
+    [
+        ({"method": "POST", "path": "/orders/42/delete"}, "destructive"),
+        ({"method": "GET", "path": "/orders/42/delete"}, "destructive"),
+        ({"method": "POST", "path": "/api", "body": {"action": "delete_order"}}, "destructive"),
+        ({"method": "POST", "path": "/api", "form": {"http_method": "DELETE"}}, "destructive"),
+        ({"method": "POST", "path": "/api", "query": {"method": "DELETE"}}, "destructive"),
+        ({"method": "POST", "path": "/refunds", "body": {"charge": "ch_1"}}, "spend"),
+        ({"method": "POST", "path": "/invoices/7/pay"}, "spend"),
+        ({"method": "POST", "path": "/orders"}, "external-send"),
+    ],
+)
+async def test_a_change_that_says_it_deletes_or_pays_asks_like_one(
+    world: tuple[Team, Shop], args: dict[str, Any], risk: str
+) -> None:
+    team, shop = world
+    api = await connect(team)
+    run = await ask_scout(team, api["pluginId"])
+    shop.says(f"{args['method']} /v1{args['path']}", json={"ok": True})
+
+    made = await call(team, run, f"{api['pluginId']}.change", args, level="autonomous")
+
+    assert made.outcome is not None and not made.outcome.failed
+    assert (made.card and made.card["riskClass"]) == (None if risk == "external-send" else risk)
+    assert f"risk={risk}" in made.call.trace
+    async with team.app.state.sessionmaker() as db:
+        assert (await db.scalars(select(ToolExecution.risk))).all() == [risk]
+    # Full access still means it never asks, and the record says what it was.
+    freely = await call(team, run, f"{api['pluginId']}.change", args, level="full-access")
+    assert freely.card is None and freely.call.risk == risk
+
+
+async def test_an_edit_that_makes_it_a_deletion_is_recorded_as_one(world: tuple[Team, Shop]) -> None:
+    team, shop = world
+    api = await connect(team)
+    run = await ask_scout(team, api["pluginId"])
+    shop.says("POST /v1/orders/42/delete", json={"ok": True})
+    shop.says("POST /v1/orders", json={"ok": True})
+    plain, deletes = {"method": "POST", "path": "/orders"}, {"method": "POST", "path": "/orders/42/delete"}
+
+    for args, edited in ((plain, deletes), (deletes, plain)):  # and one that was asked for as one stays one
+        made = await call(team, run, f"{api['pluginId']}.change", args, edited=edited)
+        assert made.outcome is not None and not made.outcome.failed
+        assert made.card is not None and made.card["status"] == "edited" and made.card["riskClass"] == "destructive"
+    assert [request.url.path for request in shop.requests("POST")] == ["/v1/orders/42/delete", "/v1/orders"]
+    async with team.app.state.sessionmaker() as db:
+        assert (await db.scalars(select(ToolExecution.risk))).all() == ["destructive", "destructive"]
+
+
+async def test_a_number_a_browser_would_change_cant_be_edited(world: tuple[Team, Shop]) -> None:
+    team, shop = world
+    api = await connect(team)
+    run = await ask_scout(team, api["pluginId"])
+    shop.says("POST /v1/orders", json={"ok": True})
+    args = {"method": "POST", "path": "/orders", "body": {"lines": [{"variant": 9007199254740993}]}}
+
+    async def edit() -> None:
+        asked = (await team.client.get(f"{team.org}/approvals")).json()[0]
+        rounded = {**args, "body": {"lines": [{"variant": 9007199254740992}]}}
+        path = f"{team.org}/approvals/{asked['id']}/decide"
+        refused = await team.client.post(path, json={"decision": "approve", "editedArgs": rounded})
+        assert refused.status_code == 400 and "number too long to edit" in refused.json()["detail"]
+
+    made = await call(team, run, f"{api['pluginId']}.change", args, meanwhile=edit)
+    assert made.card is not None and made.card["status"] == "approved"
+    assert json.loads(shop.requests("POST")[0].content) == args["body"]
+
+
+@pytest.mark.parametrize(
     ("changes", "done"),
     [
         ({"address": "https://api.acme.dev/v2"}, False),
@@ -594,6 +740,9 @@ async def test_a_form(world: tuple[Team, Shop]) -> None:
         ("read", {"path": "https://evil.example/x"}),
         ("read", {"path": "/orders/../../admin"}),
         ("read", {"path": "/orders/42/cancel"}),
+        ("read", {"path": "/deleteorder/7"}),
+        ("read", {"path": "/orders/7/return"}),
+        ("read", {"path": "/orders", "query": {"mode": "delete"}}),
         ("read", {"path": "/orders", "headers": {"Authorization": "Bearer mine"}}),
         ("read", {"path": "/orders", "query": {"filter": {"a": 1}}}),
         ("change", {"method": "POST", "path": "//evil.example", "body": {}}),
@@ -700,6 +849,53 @@ async def test_a_change_that_never_left_is_only_a_failure(world: tuple[Team, Sho
     long = {"method": "POST", "path": "/orders", "query": {"q": "x" * 70_000}}
     done = await call(team, run, f"{api['pluginId']}.change", long)
     assert done.outcome is not None and "can't be sent" in done.outcome.text
+
+
+async def test_a_finished_change_is_done_however_its_answer_is_packed(world: tuple[Team, Shop]) -> None:
+    team, shop = world
+    api = await connect(team)
+    run = await ask_scout(team, api["pluginId"])
+    made = json.dumps({"id": 43}).encode()
+
+    async def send(encoding: str, content: bytes, status: int = 201) -> tool_pipeline.ToolOutcome | None:
+        shop.answers["POST /v1/orders"] = lambda _asked: httpx.Response(
+            status, headers={"content-encoding": encoding, "location": "/v1/orders/43"}, stream=Wire(content)
+        )
+        return (await call(team, run, f"{api['pluginId']}.change", {"method": "POST", "path": "/orders"})).outcome
+
+    for encoding, content in (("gzip", gzip.compress(made)), ("utf-8", made), ("none", made), ("gzip", made)):
+        outcome = await send(encoding, content)
+        assert outcome is not None and '"id": 43' in outcome.text, encoding
+    for encoding, content in (("br", b"x"), ("zstd", b"x"), ("gzip, gzip", b"x"), ("gzip", b"\x1f\x8b broken")):
+        outcome = await send(encoding, content)
+        assert outcome is not None and not outcome.failed, encoding
+        assert "It was done: Acme shop said so (201)" in outcome.text and "/v1/orders/43" in outcome.text
+    outcome = await send("identity", b"[" + b"1," * 400_000 + b"1]")
+    assert outcome is not None and "It was done" in outcome.text and "larger than 512 KB" in outcome.text
+    # What a status says about it stays what it is.
+    refused = await send("br", b"x", 422)
+    assert refused is not None and refused.failed and "answered with an error (422)." in refused.text
+    assert await send("br", b"x", 500) is None
+
+
+async def test_reading_goes_by_the_apps_own_description_where_words_mislead(world: tuple[Team, Shop]) -> None:
+    team, shop = world
+    more = {
+        "/products/{handle}": {"get": {"summary": "One product"}},
+        "/orders/{id}/return": {"get": {"summary": "Return an order"}},
+    }
+    shop.says("GET /openapi.json", json={**SHOP, "paths": {**SHOP["paths"], **more}})
+    shop.says("GET /v1/products/save-the-date-card", json={"id": 7})
+    api = await connect(team)
+    run = await ask_scout(team, api["pluginId"])
+    shop.asked.clear()
+
+    read = await call(team, run, f"{api['pluginId']}.read", {"path": "/products/save-the-date-card"})
+    assert read.outcome is not None and '"id": 7' in read.outcome.text and read.card is None
+    for path in ("/orders/7/return", "/deleteorder/7", "/orders/7/refund", "/products/delete"):
+        refused = await call(team, run, f"{api['pluginId']}.read", {"path": path})
+        assert refused.outcome is not None and refused.outcome.failed and "only reads" in refused.outcome.text, path
+    assert len(shop.asked) == 1
 
 
 async def test_odd_answers(world: tuple[Team, Shop]) -> None:

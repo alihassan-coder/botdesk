@@ -282,6 +282,17 @@ async def test_a_tool_can_confirm_what_it_did() -> None:
         await confirm_call(api_key_plugin(), "whoami", {}, {})
 
 
+def test_a_call_can_be_riskier_than_its_tool_but_never_less() -> None:
+    risks: list[Any] = ["spend", "write-external", "read"]
+    tool = whoami_tool(risk="external-send", risk_of=lambda _args: risks.pop(0))
+    assert manifest_problems(api_key_plugin(tools=(tool,))) == []
+    assert [tool.risk_with(NoArgs()) for _ in range(3)] == ["spend", "external-send", "external-send"]
+    assert whoami_tool().risk_with(NoArgs()) == "read"
+
+    problems = manifest_problems(api_key_plugin(tools=(whoami_tool(risk_of=lambda _args: "spend"),)))
+    assert problems == ["tool 'whoami': risk_of needs a tool that changes something outside BotDesk, not read"]
+
+
 def test_a_confirm_that_would_block_the_server_is_refused() -> None:
     def blocking(_args: NoArgs, _result: ToolResult, _ctx: ToolContext) -> Confirmation:
         return Confirmation(True, "Fine.")

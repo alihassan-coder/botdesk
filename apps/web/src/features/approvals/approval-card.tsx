@@ -8,6 +8,7 @@ import { actions, useApproval, useBot } from "@/data/store";
 import type { Approval, RememberRule } from "@/data/types";
 import { useNow } from "@/hooks/use-now";
 import { explainReason, expiryLabel } from "@/lib/approval-text";
+import { holdsNumberTooLong } from "@/lib/args-form";
 import { PartCard } from "@/features/messages/part-card";
 import { AlwaysAllow } from "./always-allow";
 import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
@@ -30,7 +31,8 @@ import { SecondOpinion } from "./second-opinion";
  * form) moves to the decision line once.
  *
  * A tool on a member's computer asking (ADR 0033: `approval.desktop`) says which computer and tool,
- * and offers only Approve or Deny: its call can't be edited or always allowed.
+ * and offers only Approve or Deny: its call can't be edited or always allowed. Nor can one be edited that holds a
+ * number longer than a browser keeps: saving any edit would change it.
  */
 export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const approval = useApproval(approvalId);
@@ -77,6 +79,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const onDesktop = approval.desktop;
   const alwaysAllow = approval.alwaysAllow;
   const saving = alwaysAllow !== undefined && remember !== null;
+  const tooLongToEdit = !onDesktop && holdsNumberTooLong(approval.args);
+  const canEdit = !onDesktop && !tooLongToEdit;
 
   async function decide(decision: "approve" | "deny", note?: string) {
     setDeciding(decision);
@@ -159,7 +163,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
               <Button size="sm" className="max-sm:h-11" onClick={() => decide("approve")} disabled={deciding !== null}>
                 {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
               </Button>
-              {!onDesktop && (
+              {canEdit && (
                 <Button ref={editButton} size="sm" variant="outline" className="max-sm:h-11" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
                   Edit
                 </Button>
@@ -168,6 +172,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
               <Button ref={denyButton} size="sm" variant="ghost" className="max-sm:h-11" onClick={() => (onDesktop ? void decide("deny") : setIsDenying(true))} disabled={deciding !== null}>
                 {deciding === "deny" && <Spinner />} Deny
               </Button>
+              {tooLongToEdit && <p className="basis-full text-xs text-muted-foreground">It holds a number too long to edit here: it would change. Approve or deny it as it is.</p>}
             </div>
           )}
         </>

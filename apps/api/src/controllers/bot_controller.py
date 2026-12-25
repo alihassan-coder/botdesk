@@ -201,6 +201,8 @@ async def set_tools(
     """Switching Follow-ups off cancels those the bot had set: nothing may bring it back (ADR 0054)."""
     bot = await bot_service.get_bot(db, access.org.id, bot_id)
     mcp = runs.mcp
+    # An admin giving an app its first key at this moment takes it from every bot: one after the other.
+    await org_plugins.hold(db, access.org.id, [change.plugin_id for change in body.plugins])
     registry = await org_plugins.org_registry(db, runs.registry, access.org.id, mcp)
     actor = Actor(org_id=access.org.id, user_id=access.user.id, role=access.role)
     servers = await org_plugins.tools_tab(db, access.org.id) if mcp is not None else {}

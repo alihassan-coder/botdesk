@@ -139,10 +139,19 @@ export function fieldErrorsFrom(message: string, fields: ArgField[]): FieldError
   return errors;
 }
 
+/** A number longer than JavaScript keeps (over 15 digits) is already another one here: sent back in an edit, it would
+ * change what the bot does (an order's id, for example). The API refuses such an edit too. */
+export function holdsNumberTooLong(value: unknown): boolean {
+  if (typeof value === "number") return Math.abs(value) > Number.MAX_SAFE_INTEGER;
+  return isStructured(value) && Object.values(value).some(holdsNumberTooLong);
+}
+
 /** The preview rows for a set of arguments, as the API makes them. */
 export function previewFromArgs(args: Record<string, unknown>): { label: string; value: string }[] {
   return Object.entries(args).map(([key, value]) => ({ label: humanize(key), value: typeof value === "string" ? value : isStructured(value) ? JSON.stringify(value) : String(value) }));
 }
+
+const TOO_LONG = "It holds a number too long to send as you wrote it. Use at most 15 digits.";
 
 const isStructured = (value: unknown): value is object => typeof value === "object" && value !== null;
 const isEmpty = (value: unknown) => isStructured(value) && Object.keys(value).length === 0;
@@ -198,6 +207,7 @@ function checkText(field: ArgField, text: string): string | undefined {
     const n = Number(text);
     if (!Number.isFinite(n)) return "Enter a number.";
     if (field.integer && !Number.isInteger(n)) return "Enter a whole number.";
+    if (holdsNumberTooLong(n)) return TOO_LONG;
     if (field.minimum !== undefined && n < field.minimum) return `Use ${field.minimum} or more.`;
     if (field.maximum !== undefined && n > field.maximum) return `Use ${field.maximum} or less.`;
     return undefined;
@@ -219,7 +229,7 @@ function checkJson(takes: NonNullable<ArgField["json"]>, text: string): string |
   if (is === "plain" || (takes !== "any" && is !== takes)) {
     return takes === "array" ? "Write a list, like [1, 2]." : takes === "object" ? 'Write names and values, like {"status": "open"}.' : 'Write names and values, like {"status": "open"}, or a list, like [1, 2].';
   }
-  return undefined;
+  return holdsNumberTooLong(value) ? TOO_LONG : undefined;
 }
 
 const sentence = (text: string) => {

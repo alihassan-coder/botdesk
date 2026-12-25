@@ -10,6 +10,7 @@ import yaml
 MAX_NESTING = 100
 MAX_PARTS = 500_000
 MAX_MERGED = 100_000  # entries that `<<` copies, in all
+EVERY = 1000  # parts between two looks at the time
 MAX_NUMBER = 40  # characters; a longer number or date stays text
 
 _MERGE = "tag:yaml.org,2002:merge"
@@ -19,9 +20,22 @@ _Safe: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # the C one is ten t
 
 
 class _Loader(_Safe):  # type: ignore[misc]
-    merged = 0
+    def __init__(self, content: bytes, still: Callable[[], None]) -> None:
+        super().__init__(content)
+        self._still = still
+        self._done = self.merged = 0
+
+    def _another(self) -> None:
+        self._done += 1
+        if self._done % EVERY == 0:
+            self._still()
+
+    def construct_object(self, node: Any, deep: bool = False) -> Any:
+        self._another()
+        return super().construct_object(node, deep=deep)
 
     def resolve(self, kind: Any, value: Any, implicit: Any) -> Any:
+        self._another()
         if kind is yaml.ScalarNode and len(value) > MAX_NUMBER:
             return _TEXT
         return super().resolve(kind, value, implicit)
@@ -41,6 +55,7 @@ class _Loader(_Safe):  # type: ignore[misc]
         for merge in merges:
             sources = merge.value if isinstance(merge, yaml.SequenceNode) else [merge]
             for source in reversed(sources):
+                self._another()
                 if not isinstance(source, yaml.MappingNode):
                     raise yaml.YAMLError("only a mapping can be merged")
                 self.flatten_mapping(source)
@@ -61,10 +76,14 @@ def load(content: bytes, *, still: Callable[[], None] = lambda: None) -> Any:
             depth += 1
         elif isinstance(part, yaml.CollectionEndEvent):
             depth -= 1
-        if count % 1000 == 0:
+        if count % EVERY == 0:
             still()
         if depth > MAX_NESTING or count > MAX_PARTS:
             raise yaml.YAMLError("it's too deep or too long")
         if getattr(part, "tag", None):  # `!!int`, `!!set`: no description needs them
             raise yaml.YAMLError("it names its own types")
-    return yaml.load(content, Loader=_Loader)  # noqa: S506 - a safe loader, see above
+    loader = _Loader(content, still)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()

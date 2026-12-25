@@ -12,6 +12,7 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 from urllib.parse import urljoin
@@ -24,7 +25,7 @@ from src.own_apis import address
 from src.own_apis.address import Pairs
 from src.own_apis.description import MAX_JSON, Description, NotADescription, named_in, read
 from src.own_apis.key import Key
-from src.plugins.authorised_http import AuthorisedHttp, Redirected, packed_as
+from src.plugins.authorised_http import AuthorisedHttp, CantUnpack, Redirected, Unread, unpacked
 
 MAX_ANSWER = 512 * 1024  # a bot reads on in a long answer (`read_result`); more than this it asks for in parts
 MAX_REFUSAL = 2000  # characters of an API's own words about what went wrong
@@ -40,6 +41,7 @@ KEY_REFUSED = (
 )
 MOVED = "{name} says this is somewhere else ({status}){where}. Nothing was changed."
 ANSWERED = "{name} answered with an error ({status})."
+DONE_UNREAD = "It was done: {name} said so ({status}). What else it said can't be shown. {why}"
 
 
 class MayHaveHappened(Exception):
@@ -70,6 +72,7 @@ async def ask(
     """`changes`: the call may change something, whatever its method says."""
     key = place.open_key()
     client = _client(place, http, key)
+    unread: Unread | None = None
     try:
         response = await client.request(
             method,
@@ -87,6 +90,8 @@ async def ask(
         raise NotDone(
             MOVED.format(name=place.name, status=moved.status, where=where), retry=Retry.other_arguments("path")
         ) from moved
+    except Unread as error:
+        response, unread = error.answered, error
     except HttpError as error:
         if client.may_have_changed_something:
             raise MayHaveHappened(str(error)) from error
@@ -95,8 +100,16 @@ async def ask(
         raise MayHaveHappened(ANSWERED.format(name=place.name, status=response.status_code))
     if response.status_code >= 400:
         raise NotDone(_refusal(place, response, key), retry=response.retry)
+    if unread is not None and not changes:
+        raise NotDone(str(unread), retry=unread.retry) from unread
     said = {name: tidy(key.blank(value)) for name in _TELLING if (value := response.headers.get(name))}
-    return {"status": response.status_code, **({"headers": said} if said else {}), "answer": _answer(response, key)}
+    # A finished change is done, whatever its answer looks like: in doubt, a person would have to go and see.
+    answer = (
+        _answer(response, key)
+        if unread is None
+        else DONE_UNREAD.format(name=place.name, status=response.status_code, why=unread)
+    )
+    return {"status": response.status_code, **({"headers": said} if said else {}), "answer": answer}
 
 
 Outcome = Literal["answered", "key_refused", "error", "no_answer"]
@@ -115,6 +128,10 @@ async def try_it(place: Place, http: httpx.AsyncClient, path: str) -> tuple[Outc
         )
     except Redirected as moved:
         return "answered", moved.status, f"It answered, and says this is somewhere else ({moved.status})."
+    except Unread as error:
+        response = error.answered
+        if response.status_code < 400:
+            return "error", response.status_code, str(error)
     except HttpError as error:
         return "no_answer", None, str(error)
     status = response.status_code
@@ -188,6 +205,8 @@ def tidy(value: Any) -> Any:
 MAX_HOPS = 4
 MAX_PAGE = 2 * 1024 * 1024
 DOCS_SECONDS = 40.0
+# Reading one keeps a processor busy for seconds: two at once at most, the others wait their turn.
+_READERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="api-description")
 # Where servers put their description when nobody says otherwise (FastAPI, Spring, ASP.NET, Swagger UI).
 USUAL_PLACES = ("/openapi.json", "/swagger.json", "/v3/api-docs", "/swagger/v1/swagger.json")
 
@@ -198,6 +217,13 @@ class Docs:
 
     url: str
     description: Description | None = None
+
+
+@dataclass(frozen=True)
+class _Page:
+    content: bytes
+    url: str  # where it was in the end
+    at_home: bool  # nobody but the API itself sent us there
 
 
 class DocsUnread(Exception):
@@ -214,19 +240,22 @@ async def read_docs(place: Place, http: httpx.AsyncClient, url: str) -> Docs:
     until = time.monotonic() + DOCS_SECONDS
     try:
         async with asyncio.timeout(DOCS_SECONDS):
-            content = await _fetch(place, http, url)
+            page = await _fetch(place, http, url)
             try:
-                return Docs(url, await _read(content, place, until))
+                return Docs(url, await _read(page.content, place, until))
             except NotADescription as not_one:
-                if not content.lstrip()[:1] == b"<":
+                if not page.content.lstrip()[:1] == b"<":
                     raise DocsUnread(str(not_one)) from not_one
-            own = address.same_place(url, place.base)
-            for name in named_in(content[:MAX_PAGE].decode("utf-8", errors="replace")):
-                there = urljoin(url, name)
+            for name in named_in(page.content[:MAX_PAGE].decode("utf-8", errors="replace")):
+                there = urljoin(page.url, name)
                 try:
-                    return Docs(there, await _read(await _fetch(place, http, there, with_key=own), place, until))
+                    named = await _fetch(place, http, there, with_key=page.at_home)
+                    found = await _read(named.content, place, until)
                 except (DocsUnread, NotADescription):
                     continue
+                # Kept for reading it again: from there, the key would go to an address that only another place names.
+                led_home = address.same_place(there, place.base) and not page.at_home
+                return Docs(url if led_home else there, found)
             return Docs(url)
     except TimeoutError as error:
         raise DocsUnread("It took too long to answer.") from error
@@ -241,7 +270,7 @@ async def find_docs(place: Place, http: httpx.AsyncClient) -> Docs | None:
         async with asyncio.timeout(DOCS_SECONDS):
             for url in places:  # one at a time: it's somebody's server
                 try:
-                    return Docs(url, await _read(await _fetch(place, http, url), place, until))
+                    return Docs(url, await _read((await _fetch(place, http, url)).content, place, until))
                 except NobodyThere:
                     return None
                 except (DocsUnread, NotADescription):
@@ -252,18 +281,18 @@ async def find_docs(place: Place, http: httpx.AsyncClient) -> Docs | None:
 
 
 async def _read(content: bytes, place: Place, until: float) -> Description:
-    """In a thread, which nobody can stop from outside: `until` makes it stop itself. Cleaned like any answer: it's
-    kept, and bots read it."""
+    """In a thread, which nobody can stop from outside: `until` makes it stop itself, and counts while it waits for
+    its turn. Cleaned like any answer: it's kept, and bots read it."""
     key = place.open_key()
 
     def work() -> Description:
         found = read(content, base=place.base, until=until)
         return replace(found, title=tidy(key.blank(found.title)), operations=tidy(key.blank_all(found.operations)))
 
-    return await asyncio.to_thread(work)
+    return await asyncio.get_running_loop().run_in_executor(_READERS, work)
 
 
-async def _fetch(place: Place, http: httpx.AsyncClient, url: str, *, with_key: bool = True) -> bytes:
+async def _fetch(place: Place, http: httpx.AsyncClient, url: str, *, with_key: bool = True) -> _Page:
     """What's at `url`, a few redirects on. The key goes along only to the API's own address, and only as long as
     nobody else sent us there: another server could name an address that does something."""
     key = place.open_key()
@@ -271,7 +300,7 @@ async def _fetch(place: Place, http: httpx.AsyncClient, url: str, *, with_key: b
         try:
             address.base_address(url.partition("?")[0].partition("#")[0])
             with_key = with_key and address.same_place(url, place.base)
-            headers = {"User-Agent": AGENT, "Accept": "application/json, */*;q=0.8", "Accept-Encoding": "identity"}
+            headers = {"User-Agent": AGENT, "Accept": "application/json, */*;q=0.8", "Accept-Encoding": "gzip"}
             asked = httpx.URL(url)
             if with_key:
                 headers |= key.auth_headers()
@@ -282,14 +311,14 @@ async def _fetch(place: Place, http: httpx.AsyncClient, url: str, *, with_key: b
                     continue
                 if response.status_code != 200:
                     raise DocsUnread(f"It answered {response.status_code}.")
-                if packed_as(response):  # a few hundred bytes can unpack to gigabytes
-                    raise DocsUnread("It's sent packed, which BotDesk doesn't open.")
                 content = bytearray()
-                async for chunk in response.aiter_bytes():
+                async for chunk in unpacked(response):
                     content += chunk
                     if len(content) > MAX_JSON:
                         raise DocsUnread(f"It's larger than {MAX_JSON // 1024 // 1024} MB.")
-                return bytes(content)
+                return _Page(bytes(content), url, with_key)
+        except CantUnpack as error:
+            raise DocsUnread(f"What it answered {error}.") from error
         except (httpx.HTTPError, httpx.InvalidURL, address.BadAddress, UnsafeUrl, ValueError) as error:
             raise NobodyThere("Nothing answered there.") from error
     raise DocsUnread("It keeps sending us elsewhere.")

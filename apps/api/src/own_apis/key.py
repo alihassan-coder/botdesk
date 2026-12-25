@@ -55,20 +55,25 @@ class Key:
         if isinstance(value, list):
             return [self.blank_all(each) for each in value]
         # A key of digits only may come back as a number.
-        return BLANK if self.kind != "none" and len(self.secret) >= SHORTEST and str(value) == self.secret else value
+        return BLANK if self.kind != "none" and len(self._hidden) >= SHORTEST and str(value) == self._hidden else value
+
+    @property
+    def _hidden(self) -> str:
+        """What nobody may see. Some APIs take their key as the user name, without a password; any other user name is
+        no secret, and answers hold it for good reasons (a customer's email address)."""
+        return self.secret or (self.name if self.kind == "basic" else "")
 
     def _pair(self) -> str:
         return base64.b64encode(f"{self.name}:{self.secret}".encode()).decode()
 
     def _forms(self) -> set[str]:
-        plain = self.secret
+        plain = self._hidden
         forms = {plain, quote(plain, safe=""), quote_plus(plain), json.dumps(plain)[1:-1]}
         # "Bearer sk-…" given as a header's whole value: the key itself comes back without its first word.
         forms |= {part for part in plain.split() if len(part) >= 2 * SHORTEST}
         if self.kind == "basic":
             pair = self._pair()
-            # Some APIs take the key as the user name.
-            forms |= {self.name, quote(self.name, safe=""), pair, pair.rstrip("="), quote(pair, safe="")}
+            forms |= {pair, pair.rstrip("="), quote(pair, safe="")}
         return {form for form in forms if len(form) >= SHORTEST}
 
 

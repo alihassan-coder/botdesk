@@ -1,9 +1,11 @@
 """An organization's own API as bot tools (ADR 0060): the plugin `api-<short id>` with
 
 - `look_up` (read): finds what the API can do in its own description. Only when there is one;
-- `read` (read): GET, by itself. It opens no address that says it changes something;
+- `read` (read): GET, by itself. It opens no address that says it changes something, unless the app's description
+  lists it as something to read;
 - `change` (external-send): POST, PUT or PATCH. Nobody can say beforehand what one does, so it asks like sending
-  something out does, and nothing is always allowed;
+  something out does, and nothing is always allowed. One whose words say it deletes something or moves money counts
+  as `destructive` or `spend` (`risk_of`);
 - `delete` (destructive): always asks (but at Full access).
 
 A wrong path or header is turned down while the arguments are checked, before anybody is asked about it. What the
@@ -16,12 +18,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar, Literal
 
 import httpx
-from botdesk_plugin_sdk import NotDone, PluginManifest, Retry, ToolContext, ToolSpec
+from botdesk_plugin_sdk import NotDone, PluginManifest, Retry, RiskClass, ToolContext, ToolSpec
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.core.secrets import SecretUnreadable
 from src.models import OwnApi
-from src.own_apis import address, calls, key
+from src.own_apis import address, calls, key, wording
 from src.own_apis.address import Pairs
 from src.own_apis.calls import Place
 from src.own_apis.description import Operation, search
@@ -35,6 +37,10 @@ MAX_PAIRS = 500  # names and values, a list's each counted
 UNREADABLE = (
     "{name}'s saved key can't be read any more (did SECRET_KEY change?). An owner or admin can give it again in "
     "Connect apps."
+)
+ACTS = (
+    '"{word}" sounds like something that changes things, and this tool only reads. Use the change tool with method '
+    "GET, or the delete tool."
 )
 NOT_SENDABLE = "It holds half of a character, or a number that isn't one. No app can read that."
 Reads = Callable[[], Awaitable[list[Operation]]]
@@ -82,9 +88,13 @@ class _Asks(BaseModel):
 
 
 class ReadArgs(_Asks):
+    described: ClassVar[bool] = False  # then whether the path reads is looked up when it runs (`read`)
+
     @model_validator(mode="after")
     def only_reads(self) -> "ReadArgs":
-        address.refuse_acting(self.path, pairs(self.query))
+        word = wording.acting_value(pairs(self.query)) or (None if self.described else wording.acting(self.path))
+        if word is not None:
+            raise ValueError(ACTS.format(word=word[:100]))
         return self
 
 
@@ -172,11 +182,15 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
         "key_header": "Authorization" if api.key_kind in ("bearer", "basic") else _name(api, "header"),
         "key_param": _name(api, "query"),
     }
+    described = api.docs_kind == "description"
 
-    def args[Args: BaseModel](kind: type[Args]) -> type[Args]:
-        return type(kind.__name__, (kind,), {**taken, "__module__": __name__})
+    def args[Args: BaseModel](kind: type[Args], **more: Any) -> type[Args]:
+        return type(kind.__name__, (kind,), {**taken, **more, "__module__": __name__})
 
     async def read(asked: Any, _ctx: ToolContext) -> dict[str, Any]:
+        word = wording.acting(asked.path)
+        if word is not None and not wording.listed_to_read(await operations(), asked.path):
+            raise NotDone(ACTS.format(word=word[:100]), retry=Retry.other_arguments("path"))
         async with runtime.http(_HTTP_TIMEOUT) as http:
             return await calls.ask(place, http, "GET", asked.path, query=pairs(asked.query), headers=asked.headers)
 
@@ -220,7 +234,7 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
                 f"Read something from {name}, an app of this organization, by a GET to {place.base} plus your path. "
                 f"It changes nothing. {how}{about}"
             ),
-            args_model=args(ReadArgs),
+            args_model=args(ReadArgs, described=described),
             risk="read",
             handler=read,
             idempotent=True,
@@ -236,6 +250,7 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
             ),
             args_model=args(ChangeArgs),
             risk="external-send",
+            risk_of=_risk_at(place),
             handler=change,
             untrusted_output=True,
             summarize=lambda asked: f"{_DOES[asked.method]} {asked.path} in {name} ({host})",
@@ -256,7 +271,7 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
             done=lambda asked: f"Deleted {asked.path} in {name}",
         ),
     ]
-    if api.docs_kind == "description":
+    if described:
         tools.insert(
             0,
             ToolSpec(
@@ -282,6 +297,16 @@ def manifest(api: OwnApi, runtime: McpRuntime, operations: Reads) -> PluginManif
         description=f"An app of this organization, at {host}.",
         tools=tuple(tools),
     )
+
+
+def _risk_at(place: Place) -> Callable[[ChangeArgs], RiskClass]:
+    base = httpx.URL(place.base).path
+
+    def risk_of(asked: ChangeArgs) -> RiskClass:
+        said = [*pairs(asked.query), *pairs(asked.form), *wording.names_and_values(asked.body)]
+        return wording.risk_of(asked.path, said, base=base)
+
+    return risk_of
 
 
 def version_of(api: OwnApi) -> str:

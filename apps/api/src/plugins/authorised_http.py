@@ -10,7 +10,7 @@ ADR 0010 §8. A tool never sees a token; this client:
 - connects through `GuardedTransport` (core/url_guard.py) with private addresses always refused,
   so an allowed name that resolves to 10.0.0.1 or 169.254.169.254 is never reached;
 - reads at most `max_bytes` of a response, counted as it's unpacked: a few hundred bytes of gzip can hold
-  gigabytes. It asks for gzip and opens nothing else. Gives up after `timeout_seconds`;
+  gigabytes. It asks for gzip and opens nothing else (`unpacked`). Gives up after `timeout_seconds`;
 - logs method, host, path and status only: never headers, query strings or bodies;
 - remembers whether a request that can change something (any method but GET, HEAD and OPTIONS)
   may have reached the other app: `may_have_changed_something`. The tool pipeline reads it when a
@@ -18,8 +18,8 @@ ADR 0010 §8. A tool never sees a token; this client:
   request counts from the moment it is sent, and stops counting only when it certainly had no
   effect: no connection could be made, or the answer was a 4xx refusal.
 
-An organization's own API (ADR 0060) is an app nobody looked at (`vetted=False`): it's asked for plain answers and a
-packed one is refused, and its paths, which can hold a key, aren't logged.
+An organization's own API (ADR 0060) is an app nobody looked at (`vetted=False`): its paths, which can hold a key,
+aren't logged.
 
 Every refusal is an SDK `HttpError` whose message is safe for the model and for people.
 """
@@ -54,6 +54,10 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Failures that mean the request never left: no connection was made.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 _UNPACKED_AT_ONCE = 64 * 1024
+# How an answer can be packed. Some servers write another thing there (`utf-8`, `none`, `binary`), which says nothing.
+_CODINGS = frozenset({"gzip", "x-gzip", "deflate", "compress", "x-compress", "br", "zstd", "dcb", "dcz"})
+_GZIP = (["gzip"], ["x-gzip"])
+_GZIP_STARTS = b"\x1f\x8b"
 
 
 class Authorises(Protocol):
@@ -79,10 +83,23 @@ class CantBeSent(HttpError, NotDone):
     retry = Retry.other_arguments()
 
 
-class Packed(HttpError):
-    """The answer came packed in a way BotDesk doesn't open."""
+class Unread(HttpError):
+    """It answered, and what it said can't be read. `answered`: its status and headers, which tell whether it did
+    what it was asked."""
 
     retry = Retry.never()
+
+    def __init__(self, message: str, *, answered: HttpResponse) -> None:
+        super().__init__(message)
+        self.answered = answered
+
+
+class TooLarge(Unread, ResponseTooLarge):
+    retry = ResponseTooLarge.retry
+
+
+class CantUnpack(Exception):
+    """It's packed in a way BotDesk doesn't open, or broken. The message goes behind "Its answer"."""
 
 
 class RebaseHosts(httpx.AsyncBaseTransport):
@@ -170,7 +187,7 @@ class AuthorisedHttp:
         """`acts`: it may change something although its method says it only reads."""
         target = self._allowed(url)
         merged = {name: value for name, value in (headers or {}).items() if name.lower() != "accept-encoding"}
-        merged["Accept-Encoding"] = "gzip" if self._vetted else "identity"
+        merged["Accept-Encoding"] = "gzip"
         if self._open_credential is not None:
             auth = self._auth_headers()
             taken = {name.lower() for name in auth}
@@ -209,7 +226,7 @@ class AuthorisedHttp:
                         status=response.status_code,
                         path=_path_here(target, response.headers.get("location", "")),
                     )
-                content = await self._read_capped(response, target.host)
+                content = await self._read_capped(response, target)
             finally:
                 await response.aclose()
         except UnsafeUrl as error:  # refused before connecting
@@ -225,12 +242,7 @@ class AuthorisedHttp:
         self.used = True
         path = target.path if self._vetted else ""
         logger.info("Tool request %s %s%s → %s", method.upper(), target.host, path, response.status_code)
-        return HttpResponse(
-            status_code=response.status_code,
-            headers={key.lower(): value for key, value in response.headers.items()},
-            content=content,
-            url=str(target.copy_with(query=None)),
-        )
+        return _answered(response, target, content)
 
     def _allowed(self, url: str) -> httpx.URL:
         try:
@@ -254,45 +266,65 @@ class AuthorisedHttp:
                 raise NotConnected(str(error)) from error
         return self._credential.auth_headers()
 
-    async def _read_capped(self, response: httpx.Response, host: str) -> bytes:
-        too_large = ResponseTooLarge(f"{host}'s answer is larger than {self._max_bytes // 1024} KB, the limit.")
+    async def _read_capped(self, response: httpx.Response, target: httpx.URL) -> bytes:
+        host, answered = target.host, _answered(response, target, b"")
+        too_large = TooLarge(
+            f"{host}'s answer is larger than {self._max_bytes // 1024} KB, the limit.", answered=answered
+        )
         declared = response.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > self._max_bytes:
             raise too_large
         chunks: list[bytes] = []
         size = 0
-        async for chunk in self._pieces(response, host):
-            size += len(chunk)
-            if size > self._max_bytes:
-                raise too_large
-            chunks.append(chunk)
+        try:
+            async for chunk in unpacked(response):
+                size += len(chunk)
+                if size > self._max_bytes:
+                    raise too_large
+                chunks.append(chunk)
+        except CantUnpack as error:
+            raise Unread(f"{host}'s answer {error}.", answered=answered) from error
         return b"".join(chunks)
 
-    async def _pieces(self, response: httpx.Response, host: str) -> AsyncIterator[bytes]:
-        """The answer's content in small pieces, unpacked, so the reader stops at its limit: httpx would unpack
-        each piece whole."""
-        packed = packed_as(response)
-        if not packed:
-            async for chunk in response.aiter_bytes():
-                yield chunk
-            return
-        unpack = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)  # gzip
-        async for chunk in response.aiter_raw():
-            if not self._vetted or packed not in (["gzip"], ["x-gzip"]):
-                raise Packed(f"{host} sent its answer packed ({', '.join(packed)[:60]}), which BotDesk doesn't open.")
-            try:
-                while chunk and not unpack.eof:
-                    yield unpack.decompress(chunk, _UNPACKED_AT_ONCE)
-                    chunk = unpack.unconsumed_tail
-            except zlib.error as error:
-                raise httpx.DecodingError(str(error)) from error
-        yield unpack.flush()
 
-
-def packed_as(response: httpx.Response) -> list[str]:
-    """What an answer is packed with, innermost first. Empty: it's plain."""
+async def unpacked(response: httpx.Response) -> AsyncIterator[bytes]:
+    """An answer's content in small pieces, opened when it's gzip, so whoever reads it stops at their limit: httpx
+    would open each piece whole. `CantUnpack` when it's packed otherwise."""
     names = (name.strip().lower() for name in response.headers.get("content-encoding", "").split(","))
-    return [name for name in names if name and name != "identity"]
+    packed = [name for name in names if name in _CODINGS]
+    if not packed:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+        return
+    opening = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    start, is_gzip = b"", None
+    async for chunk in response.aiter_raw():
+        if packed not in _GZIP:
+            raise CantUnpack(f"is packed ({', '.join(packed)[:60]}) in a way BotDesk doesn't open")
+        if is_gzip is None:
+            start += chunk
+            if len(start) < len(_GZIP_STARTS):
+                continue
+            chunk, is_gzip = start, start.startswith(_GZIP_STARTS)
+        if not is_gzip:  # it only says so
+            yield chunk
+            continue
+        try:
+            while chunk and not opening.eof:
+                yield opening.decompress(chunk, _UNPACKED_AT_ONCE)
+                chunk = opening.unconsumed_tail
+        except zlib.error as error:
+            raise CantUnpack("is broken: it can't be unpacked") from error
+    yield opening.flush() if is_gzip else b"" if is_gzip is False else start
+
+
+def _answered(response: httpx.Response, target: httpx.URL, content: bytes) -> HttpResponse:
+    return HttpResponse(
+        status_code=response.status_code,
+        headers={key.lower(): value for key, value in response.headers.items()},
+        content=content,
+        url=str(target.copy_with(query=None)),
+    )
 
 
 def _path_here(target: httpx.URL, location: str) -> str | None:

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from botdesk_plugin_sdk.auth import ConnectionInfo
 from botdesk_plugin_sdk.http import HttpClient, NoHttp
-from botdesk_plugin_sdk.risk import Egress, RiskClass
+from botdesk_plugin_sdk.risk import RISK_CLASSES, Egress, RiskClass
 
 ToolResult = dict[str, Any]
 """What a handler returns: a JSON-friendly dict (str keys; str, number, bool, None, list or
@@ -151,6 +151,16 @@ class ToolSpec:
     # runs after the bot has read outside text, so never one that could hide, lose or send something (archiving
     # an email), nor one where a few harmless calls say nothing about the next (a click on a website).
     earnable: bool = False
+    # For a tool that does more with some arguments than with others (a request whose path may say `/refunds`):
+    # what this call is. BotDesk goes by the stricter of this and `risk`, so it can't make a call look harmless.
+    # Declare the least such a call can be as `risk`, from "write-external" up. It gets checked arguments, decides
+    # by them alone, and never raises.
+    risk_of: Callable[[Any], RiskClass] | None = None
+
+    def risk_with(self, args: BaseModel) -> RiskClass:
+        """What a call with these arguments is: never less than the tool's own risk."""
+        found = self.risk_of(args) if self.risk_of else self.risk
+        return max(self.risk, found, key=RISK_CLASSES.index)
 
     def summary(self, args: BaseModel) -> str:
         return self.summarize(args) if self.summarize else self.title

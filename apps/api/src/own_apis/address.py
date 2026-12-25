@@ -3,7 +3,6 @@ scheme, host, port and base path with that path behind it, and nothing in the pa
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from itertools import pairwise
 from urllib.parse import unquote
 
 import httpx
@@ -23,10 +22,6 @@ PATH_ONLY = "Give only the path, and put what comes after ? into query."
 PATH_LEADS_OUT = "That path leads out of {base}. Give the path itself, without . or .. in it."
 PATH_ODD = "That path has a character no address holds. Percent-encode it, like %20 for a space."
 TOO_LONG = "That's too long for an address."
-ACTS = (
-    '"{word}" sounds like something that changes things, and this tool only reads. Use the change tool with method '
-    "GET, or the delete tool."
-)
 TURNS = (
     "{name} turns a request into another one. Leave it out, and use the tool and the method for what you mean to do."
 )
@@ -45,47 +40,8 @@ _TAKEN = frozenset(
     }
 )
 _TAKEN_STARTS = ("proxy-", "x-forwarded-", "sec-")
-# Names by which many servers let a request say it's really another one (`_method=DELETE`), as `_as_read` writes them.
+# Names by which many servers let a request say it's really another one (`_method=DELETE`), as `as_read` writes them.
 _TURNS = re.compile(r"_+(http_?)?method(_?override)?|(x_)?(http_?)?method_?override|x_(http_?)?method")
-# Words in a step of a path that say the address does something. Some APIs act on a plain GET (`/sendMessage`,
-# `/users/3/delete`): `read` never asks a person, so it doesn't open these. A word too many costs one question.
-_ACTS = frozenset(
-    {
-        *("send", "create", "add", "insert", "update", "edit", "put", "patch", "save", "write", "submit"),
-        *("delete", "remove", "destroy", "purge", "clear", "reset", "revoke", "cancel", "pay", "buy", "reserve"),
-        *("approve", "accept", "confirm", "reject", "decline", "grant", "publish", "unpublish", "execute"),
-        *("enable", "disable", "activate", "deactivate", "restart", "subscribe", "unsubscribe", "logout", "merge"),
-        *("void", "capture", "forward", "resend", "ban", "unban", "kick", "mark", "unmark", "assign", "unassign"),
-        *("shutdown", "reboot", "terminate", "kill", "suspend", "wipe", "erase", "drop", "truncate", "flush"),
-        *("rename", "replace", "overwrite", "upsert", "restore", "revert", "rollback", "undo", "trash", "expire"),
-        *("invalidate", "regenerate", "rotate", "install", "uninstall", "deploy", "undeploy", "upgrade", "downgrade"),
-        *("attach", "detach", "unlink", "unlock", "unblock", "mute", "unmute", "unpin", "unfollow", "unlike"),
-        *("unarchive", "reopen", "redeem", "withdraw", "fulfill", "finalize", "promote", "demote", "notify"),
-        *("broadcast", "apply", "toggle", "increment", "decrement", "signout", "logoff", "exec", "eval", "retry"),
-    }
-)
-# These name things as often (`/order/12`, `/post/7`): they count with more behind them (`postMessage`), where an
-# address names what to do (`chat.archive`, `orders/7:close`), and alone at its end behind one thing's number
-# (`/orders/7/refund`).
-_ACTS_OR_THINGS = frozenset(
-    {
-        *("post", "set", "new", "close", "archive", "charge", "refund", "transfer", "payout", "purchase"),
-        *("checkout", "order", "book", "invite", "share", "start", "stop", "run", "trigger", "register"),
-        *("login", "signup", "move", "upload", "import", "block", "follow", "like", "vote", "release", "copy"),
-        *("clone", "duplicate", "pin", "reply", "lock", "link", "sync", "process", "pause", "resume", "join"),
-        *("leave", "deposit", "claim", "complete", "finish", "ship", "call"),
-    }
-)
-# Names in a query whose value says what to do: `?action=delete_order`, `?method=flickr.photos.delete`.
-_SAYS_WHAT = frozenset(
-    {
-        *("action", "method", "cmd", "op", "command", "operation", "do", "act", "func", "function", "task"),
-        *("http_method", "httpmethod"),
-    }
-)
-_NUMBER = re.compile(r"[0-9a-fA-F-]{16,}")  # `3add…`: letters that only look like a word
-_VERSION = re.compile(r"v\d.*|\d+\.\d.*|\d{4}-\d\d.*", re.I)  # `/v1/checkout` isn't the checkout of number v1
-_TOKENS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
 
 
 class BadAddress(ValueError):
@@ -163,49 +119,13 @@ def _has_dots(path: str) -> bool:
 def refuse_turning(names: Iterable[str]) -> None:
     """No request says it's really another one, whatever it says there: which tool it is decides who is asked."""
     for name in names:
-        if _TURNS.fullmatch(_as_read(name)):
+        if _TURNS.fullmatch(as_read(name)):
             raise BadAddress(TURNS.format(name=name.strip()[:64]))
 
 
-def _as_read(name: str) -> str:
+def as_read(name: str) -> str:
     """A name as servers may read it: PHP takes `.method`, ` _method` and `_method[0]` all for `_method`."""
     return re.sub(r"[.\s-]", "_", re.split(r"[\x00\[]", name, maxsplit=1)[0].strip()).lower()
-
-
-def refuse_acting(path: str, query: Pairs) -> None:
-    """`read` never asks a person, so it doesn't open an address that says it changes something."""
-    steps = _decoded(path).strip("/").split("/")
-    for step in steps:
-        if _acts(step):
-            raise BadAddress(ACTS.format(word=step[:100]))
-    before, last = steps[-2] if len(steps) > 1 else "", steps[-1]
-    if last.lower() in _ACTS_OR_THINGS and re.search(r"\d", before) and not _VERSION.fullmatch(before):
-        raise BadAddress(ACTS.format(word=last))
-    for name, value in query:
-        if _as_read(name).strip("_") in _SAYS_WHAT and (_acts(value) or _ACTS_OR_THINGS.intersection(_words(value))):
-            raise BadAddress(ACTS.format(word=f"{name}={value}"[:100]))
-
-
-def _decoded(path: str) -> str:
-    for _ in range(4):
-        path = unquote(path)
-    return path
-
-
-def _words(text: str) -> list[str]:
-    """The words of `batch-delete`, `deleteUser` or `log_out`, and each two of them as one (`logout`)."""
-    words = [word.lower() for word in _TOKENS.findall(text)]
-    return words + [one + other for one, other in pairwise(words)]
-
-
-def _acts(step: str) -> bool:
-    if _NUMBER.fullmatch(step):
-        return False
-    for position, part in enumerate(re.split(r"[.:;,]", step)):
-        words = _words(part)
-        if _ACTS.intersection(words) or (words and words[0] in _ACTS_OR_THINGS and (position > 0 or len(words) > 1)):
-            return True
-    return False
 
 
 def key_header(name: str) -> str:
@@ -218,11 +138,11 @@ def key_header(name: str) -> str:
 
 
 def _is_taken(name: str) -> bool:
-    low = _header_as_read(name)
+    low = _headeras_read(name)
     return low in _TAKEN or low.startswith(_TAKEN_STARTS) or bool(_TURNS.fullmatch(low.replace("-", "_")))
 
 
-def _header_as_read(name: str) -> str:
+def _headeras_read(name: str) -> str:
     """Many servers can't tell `X_Real_IP` or `X.Real.IP` from `X-Real-IP`."""
     return re.sub(r"[^a-z0-9]", "-", name.lower())
 
@@ -235,6 +155,6 @@ def checked_headers(headers: Mapping[str, str], *, own: str | None = None) -> di
         plain = value.isascii() and value.isprintable() and len(value) <= MAX_ADDRESS
         if not _HEADER_NAME.fullmatch(name) or not plain:
             raise BadAddress(HEADER_ODD.format(name=name[:64] or "That"))
-        if _is_taken(name) or (own and _header_as_read(name) == _header_as_read(own)):
+        if _is_taken(name) or (own and _headeras_read(name) == _headeras_read(own)):
             raise BadAddress(HEADER_TAKEN.format(name=name))
     return dict(headers)

@@ -12,9 +12,9 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
-from botdesk_plugin_sdk import show_hidden
+from botdesk_plugin_sdk import RISK_CLASSES, RiskClass, show_hidden
 from pydantic import ValidationError
 from sqlalchemy import Select, and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,6 +64,8 @@ LOCAL_AS_IT_IS = "What a local agent asks can't be changed: approve or deny it."
 NOT_YOUR_COMPUTER = "Only the member whose computer this runs on can decide it."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 NOTE_NEEDS_DENY = "Say what was wrong with Deny."
+TOO_LONG_TO_EDIT = "It holds a number too long to edit here: it would change. Approve or deny it as it is."
+MAX_WHOLE_NUMBER = 2**53 - 1  # the longest that every browser keeps exactly
 # What the paused run is told when it carries on (the model reads these).
 DENIED_MESSAGE = "A person denied this action, so it wasn't done. Don't try it again without asking."
 EXPIRED_MESSAGE = "Nobody approved this action in time, so it wasn't done."
@@ -173,17 +175,35 @@ def summarize(tool: RegisteredTool, args: dict[str, Any]) -> str:
     return tool.spec.summary(tool.spec.args_model.model_validate(args))
 
 
-def _checked_args(registry: ToolRegistry, tool_name: str, edited: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """The edited arguments, validated, and the summary they give."""
-    tool = registry.get(tool_name)
+@dataclass(frozen=True)
+class _Edited:
+    args: dict[str, Any]
+    summary: str
+    risk: RiskClass  # what is recorded: never less than what was asked for
+
+
+def _checked_args(registry: ToolRegistry, approval: Approval, edited: dict[str, Any]) -> _Edited:
+    """The edited arguments, validated, and what the card and the record say of them."""
+    if _holds_a_number_too_long(approval.args):
+        raise BadRequest(TOO_LONG_TO_EDIT)
+    tool = registry.get(approval.tool_name)
     if tool is None:
         raise Conflict(TOOL_GONE)
     try:
-        args = tool.spec.args_model.model_validate(edited).model_dump(mode="json")
+        checked = tool.spec.args_model.model_validate(edited)
     except ValidationError as error:
         problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'args'}: {e['msg']}" for e in error.errors())
         raise BadRequest(f"Those changes don't fit this action: {problems}") from error
-    return args, summarize(tool, args)
+    args = checked.model_dump(mode="json")
+    risk = max(cast("RiskClass", approval.risk), tool.spec.risk_with(checked), key=RISK_CLASSES.index)
+    return _Edited(args, summarize(tool, args), risk)
+
+
+def _holds_a_number_too_long(value: Any) -> bool:
+    """One that a browser can't keep as it is: an edit would send another number back (`lib/args-form.ts`)."""
+    if isinstance(value, dict | list):
+        return any(_holds_a_number_too_long(each) for each in (value.values() if isinstance(value, dict) else value))
+    return isinstance(value, int | float) and abs(value) > MAX_WHOLE_NUMBER
 
 
 async def decide(
@@ -221,9 +241,10 @@ async def decide(
             raise Conflict(ALREADY_DECIDED)
         return Decided(view=await view_by_id(db, approval.id), expired=True)
 
-    final_args, summary = approval.args, approval.summary
+    final_args, summary, risk = approval.args, approval.summary, approval.risk
     if approve and edited_args is not None:
-        final_args, summary = _checked_args(registry, approval.tool_name, edited_args)
+        edited = _checked_args(registry, approval, edited_args)
+        final_args, summary, risk = edited.args, edited.summary, edited.risk
     command_prefix: str | None = None
     if remember is not None and agents_own:
         local_command = approval_rule_service.local_command(approval)
@@ -242,6 +263,7 @@ async def decide(
         user_id=user.id,
         final_args=final_args if approve else None,
         summary=summary if status == "edited" else None,
+        risk=risk if status == "edited" else None,
         note=note,
     )
     if not settled:
@@ -393,14 +415,17 @@ async def _settle(
     user_id: uuid.UUID | None,
     final_args: dict[str, Any] | None,
     summary: str | None = None,
+    risk: str | None = None,
     note: str | None = None,
 ) -> bool:
     """The atomic part: pending → `status`, and the tool call becomes ready to run (with the
-    approved arguments) or denied. An edit also replaces the summary, so the card describes
-    what runs. False if someone else decided first."""
+    approved arguments) or denied. An edit also replaces the summary and may raise the risk, so the card and the
+    records describe what runs. False if someone else decided first."""
     values: dict[str, Any] = {"status": status, "decided_by": user_id, "decided_at": utcnow(), "final_args": final_args}
     if summary is not None:
         values["summary"] = summary
+    if risk is not None:
+        values["risk"] = risk
     if note is not None:
         values["note"] = note
     won = await db.execute(
@@ -411,11 +436,13 @@ async def _settle(
     )
     if won.first() is None:
         return False
-    await _settle_tool_call(db, approval.tool_execution_id, final_args)
+    await _settle_tool_call(db, approval.tool_execution_id, final_args, risk)
     return True
 
 
-async def _settle_tool_call(db: AsyncSession, execution_id: uuid.UUID, approved_args: dict[str, Any] | None) -> None:
+async def _settle_tool_call(
+    db: AsyncSession, execution_id: uuid.UUID, approved_args: dict[str, Any] | None, risk: str | None
+) -> None:
     waiting = (ToolExecution.id == execution_id, ToolExecution.status == "waiting_approval")
     if approved_args is None:
         await db.execute(
@@ -425,7 +452,12 @@ async def _settle_tool_call(db: AsyncSession, execution_id: uuid.UUID, approved_
     await db.execute(
         update(ToolExecution)
         .where(*waiting)
-        .values(status="ready", args=approved_args, args_hash=args_hash(approved_args))
+        .values(
+            status="ready",
+            args=approved_args,
+            args_hash=args_hash(approved_args),
+            **({"risk": risk} if risk is not None else {}),
+        )
     )
 
 

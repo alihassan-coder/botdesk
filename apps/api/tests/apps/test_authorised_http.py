@@ -16,7 +16,7 @@ import pytest
 from botdesk_plugin_sdk import ApiKeyAuth, HostNotAllowed, HttpError, NotConnected, NotDone, ResponseTooLarge
 
 from src.core.url_guard import GuardedTransport
-from src.plugins.authorised_http import AuthorisedHttp, guarded_client
+from src.plugins.authorised_http import AuthorisedHttp, Unread, guarded_client
 from src.services.credential_vault import Credential, CredentialUnavailable, api_key_secret
 
 KEY = "sk-live-TOPSECRET-000000000000000042"
@@ -138,31 +138,59 @@ async def test_a_packed_answer_is_opened_a_little_at_a_time() -> None:
         finally:
             tracemalloc.stop()
 
-    broken, _ = http_for(packed("gzip", b"not gzip at all"))
-    with pytest.raises(HttpError, match="Couldn't reach"):
+    broken, _ = http_for(packed("gzip", small[:12] + b"no more of it"))
+    with pytest.raises(HttpError, match="can't be unpacked"):
         await broken.request("GET", f"https://{HOST}/v1")
     nothing, _ = http_for(packed("br", status=204))
     assert (await nothing.request("GET", f"https://{HOST}/v1")).content == b""
 
 
-async def test_an_app_nobody_looked_at_is_asked_for_plain_answers_and_its_paths_arent_logged(
+@pytest.mark.parametrize("vetted", [True, False])
+@pytest.mark.parametrize(
+    ("encoding", "pieces"),
+    [
+        *((name, (b'{"id"', b": 7}")) for name in ("utf-8", "none", "binary", "UTF-8, identity", "")),
+        *(("gzip", pieces) for pieces in ((b'{"id": 7}',), (b"{", b'"id": 7}'))),  # it only says so
+        ("X-Gzip", (gzip.compress(b'{"id": 7}'),)),
+        ("utf-8, gzip", (gzip.compress(b'{"id": 7}'),)),
+    ],
+)
+async def test_a_finished_change_isnt_in_doubt_for_how_its_answer_is_labelled(
+    vetted: bool, encoding: str, pieces: tuple[bytes, ...]
+) -> None:
+    client = guarded_client(5, httpx.MockTransport(packed(encoding, *pieces, status=201)))
+    http = AuthorisedHttp(client=client, egress=(HOST,), vetted=vetted)
+    assert (await http.request("POST", f"https://{HOST}/v1")).json() == {"id": 7}
+
+
+async def test_an_answer_that_cant_be_read_still_says_what_became_of_the_request() -> None:
+    twice = gzip.compress(gzip.compress(b"{}"))
+    for encoding, content in (("br", b"x"), ("zstd", b"x"), ("gzip, gzip", twice), ("gzip", b"\x1f\x8bbroken")):
+        http, _ = http_for(packed(encoding, content, status=201))
+        with pytest.raises(Unread) as unread:
+            await http.request("POST", f"https://{HOST}/v1")
+        assert (unread.value.answered.status_code, unread.value.answered.content) == (201, b"")
+    large, _ = http_for(lambda _request: httpx.Response(201, content=b"x" * 5000))
+    with pytest.raises(ResponseTooLarge) as too_large:
+        await large.request("POST", f"https://{HOST}/v1")
+    assert isinstance(too_large.value, Unread) and too_large.value.answered.status_code == 201
+
+
+async def test_the_paths_of_an_app_nobody_looked_at_arent_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO, logger="src.plugins.authorised_http")
     seen: list[httpx.Request] = []
-    answers = iter([ok, packed("gzip", gzip.compress(b"{}"))])
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return next(answers)(request)
+        return ok(request)
 
     client = guarded_client(5, httpx.MockTransport(handler))
     http = AuthorisedHttp(client=client, egress=(HOST,), vetted=False)
     await http.request("GET", f"https://{HOST}/bot{KEY}/me", headers={"accept-encoding": "br"})
-    assert seen[0].headers["accept-encoding"] == "identity"
+    assert seen[0].headers["accept-encoding"] == "gzip"
     assert HOST in caplog.text and KEY not in caplog.text
-    with pytest.raises(HttpError, match="packed"):
-        await http.request("GET", f"https://{HOST}/v1")
 
 
 async def test_a_slow_answer_times_out() -> None:

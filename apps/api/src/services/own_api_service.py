@@ -12,6 +12,7 @@ and port it was given for: another one needs the key again. The network is only 
 import logging
 import secrets
 import uuid
+from collections.abc import Collection
 from dataclasses import replace
 
 from botdesk_plugin_sdk import NotDone, PluginError, PluginManifest, validate_manifest
@@ -33,6 +34,7 @@ from src.schemas.own_api import OwnApiIn, OwnApiTestIn, OwnApiTestOut
 from src.services import own_api_tools
 from src.services.connection_service import Actor
 from src.services.mcp_server_service import McpRuntime, ToolsTabEntry
+from src.services.own_api_tools import is_own_api
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,15 @@ async def get_api(db: AsyncSession, org_id: uuid.UUID, api_id: uuid.UUID, *, for
     if api is None:
         raise NotFound(NOT_FOUND)
     return api
+
+
+async def hold(db: AsyncSession, org_id: uuid.UUID, plugin_ids: Collection[str]) -> None:
+    """Until this transaction ends, nobody changes or removes these: what is decided by their key stays true. Lock
+    order: an app's row first (several in the order of their ids), then the bots' `bot_tools`."""
+    short_ids = [each.removeprefix(own_api_tools.PLUGIN_PREFIX) for each in plugin_ids if is_own_api(each)]
+    if short_ids:
+        theirs = select(OwnApi).where(OwnApi.org_id == org_id, OwnApi.short_id.in_(short_ids)).order_by(OwnApi.id)
+        (await db.scalars(theirs.with_for_update(read=True).execution_options(populate_existing=True))).all()
 
 
 async def plugins(db: AsyncSession, org_id: uuid.UUID, runtime: McpRuntime) -> list[PluginManifest]:
@@ -184,7 +195,7 @@ async def refresh(db: AsyncSession, runtime: McpRuntime, actor: Actor, api_id: u
 async def remove(db: AsyncSession, actor: Actor, api_id: uuid.UUID) -> None:
     """Every bot loses it, and the key is gone for good."""
     _require_admin(actor)
-    api = await get_api(db, actor.org_id, api_id)
+    api = await get_api(db, actor.org_id, api_id, for_update=True)
     await _take_from_bots(db, api)
     _audit(db, actor, "own_api.removed", api)
     await db.delete(api)

@@ -167,13 +167,15 @@ def prepare(
         return PreparedCall(request, None, request.name, request.args, "read", "invalid", "unknown tool", unknown)
     connection = (connections or {}).get(tool.plugin_id)
     try:
-        args = tool.spec.args_model.model_validate(request.args).model_dump(mode="json")
+        checked = tool.spec.args_model.model_validate(request.args)
     except ValidationError as error:
         problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'args'}: {e['msg']}" for e in error.errors())
         wrong = f"The arguments for {tool.name} are wrong: {problems}. Fix them and try again."
         return PreparedCall(
             request, tool, tool.name, request.args, tool.spec.risk, "invalid", "invalid args", wrong, connection
         )
+    args = checked.model_dump(mode="json")
+    risk = tool.spec.risk_with(checked)  # what this call is: never less than its tool
     could_leak = has_read and carries_out(tool.spec.risk, tool.spec.egress)
     tainted = tainted or could_leak
     opens_any = tainted and tool.spec.egress == "open" and tool.spec.risk == "read"
@@ -184,7 +186,7 @@ def prepare(
     )
     policy = decide(
         level,
-        tool.spec.risk,
+        risk,
         tainted=tainted,
         egress=tool.spec.egress,
         address=given.source if given else None,

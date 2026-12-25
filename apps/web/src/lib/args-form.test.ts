@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArgsSchema } from "@/data/types";
-import { fieldErrorsFrom, formFields, initialValues, previewFromArgs, readValues } from "./args-form";
+import { fieldErrorsFrom, formFields, holdsNumberTooLong, initialValues, previewFromArgs, readValues } from "./args-form";
 
 /* The schema pydantic gives the demo plugin's EmailArgs, plus a few other kinds of field. */
 const emailSchema: ArgsSchema = {
@@ -173,6 +173,8 @@ describe("objects and lists", () => {
     expect(errors.body).toBe("This isn't complete JSON. Check its quotes, commas and brackets.");
     expect(errors.query).toBe('Write names and values, like {"status": "open"}.');
     expect(errors.headers).toBe('Write names and values, like {"status": "open"}.');
+    // Parsed, it would already be another number.
+    expect(readValues(fields, { ...values, body: '{"id": 9007199254740993}' }, order).errors.body).toMatch(/number too long/);
   });
 
   it("knows one without a schema by its value, and leaves plain values alone", () => {
@@ -182,6 +184,13 @@ describe("objects and lists", () => {
     expect(formFields(either, { to: "sara@acme.dev" })[0].json).toBeUndefined();
     expect(formFields(either, { to: ["sara@acme.dev"] })[0].json).toBe("any");
   });
+});
+
+it("finds a number too long to send back unchanged, however deep it is", () => {
+  const parsed = (json: string) => holdsNumberTooLong(JSON.parse(json));
+  expect(parsed('{"body": {"lines": [{"variant": 9007199254740993}]}}')).toBe(true);
+  expect(parsed('{"id": -12345678901234567890}')).toBe(true);
+  expect(parsed('{"id": 9007199254740991, "price": 12.5, "text": "9007199254740993", "none": null}')).toBe(false);
 });
 
 it("previewFromArgs labels rows the way the API does", () => {

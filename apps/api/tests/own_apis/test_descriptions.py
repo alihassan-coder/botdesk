@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from src.own_apis import plain_yaml
 from src.own_apis.description import MAX_OPERATIONS, NotADescription, named_in, read, search
 
 BASE = "https://api.acme.dev/v1"
@@ -281,6 +282,23 @@ def test_it_stops_by_itself_when_the_time_is_up(yaml: bool) -> None:
     with pytest.raises(NotADescription, match="too long"):
         read(content.encode(), base=BASE, until=started)
     assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("looks", [2, 5, 9])
+def test_yaml_looks_at_the_time_while_it_builds_what_it_read_too(looks: int) -> None:
+    """Five looks while it goes through the parts, four while it puts them together, four while it fills them in."""
+    seen = 0
+
+    def still() -> None:
+        nonlocal seen
+        seen += 1
+        if seen > looks:
+            raise TimeoutError
+
+    parts = 4 * plain_yaml.EVERY
+    with pytest.raises(TimeoutError):
+        plain_yaml.load(b"[" + b"a," * parts + b"]", still=still)
+    assert seen == looks + 1
 
 
 def test_yaml_that_holds_itself_or_grows_without_end() -> None:

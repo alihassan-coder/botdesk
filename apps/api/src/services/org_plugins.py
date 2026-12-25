@@ -3,9 +3,11 @@ Tools tab, approvals and rules all get them here, so a third kind needs to be kn
 
     registry = await org_registry(db, registry, org_id, runtime)   # the loaded plugins + this organization's
     if belongs_to_an_org(plugin_id): ...                           # whether a plugin id is one of those
+    await hold(db, org_id, plugin_ids)                             # before deciding who may switch them on
 """
 
 import uuid
+from collections.abc import Collection
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +29,12 @@ async def org_registry(
         return registry
     added = await mcp_server_service.plugins(db, org_id, runtime) + await own_api_service.plugins(db, org_id, runtime)
     return registry.extended(added) if added else registry
+
+
+async def hold(db: AsyncSession, org_id: uuid.UUID, plugin_ids: Collection[str]) -> None:
+    """Until this transaction ends, an own API among these keeps the key it has. Before anything else is read of
+    them or locked."""
+    await own_api_service.hold(db, org_id, plugin_ids)
 
 
 async def tools_tab(db: AsyncSession, org_id: uuid.UUID) -> dict[str, ToolsTabEntry]:

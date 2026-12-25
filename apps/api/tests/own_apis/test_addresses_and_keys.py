@@ -10,7 +10,6 @@ from src.own_apis.address import (
     base_address,
     checked_headers,
     key_header,
-    refuse_acting,
     refuse_turning,
     target,
 )
@@ -65,70 +64,6 @@ def test_a_path_stands_behind_the_address(path: str) -> None:
 def test_no_path_leads_out_of_it(path: str) -> None:
     with pytest.raises(BadAddress):
         target(BASE, path)
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        *(
-            "/orders",
-            "/orders/7",
-            "/order/7",
-            "/posts/3",
-            "/post/3",
-            "/archive",
-            "/addresses",
-            "/settings",
-            "/newsletter",
-        ),
-        *("/refunds", "/payments", "/me", "/users.list", "/books", "/runs/9/steps", "/creatives", "/updates", "/sets"),
-        *("/v1/checkout", "/2.0/order/12", "/2026-01/order", "/captures/7", "/orders/canceled", "/a;b=1/c"),
-        "/orders/3add4b5c-0000-4add-9000-aaaaaaaaaaaa",  # not the word "add"
-    ],
-)
-def test_reading_opens_what_names_a_thing(path: str) -> None:
-    refuse_acting(path, [])
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        *("/bot/sendMessage", "/users/3/delete", "/chat.postMessage", "/orders/7:cancel", "/orders/7/refund-now"),
-        *("/create_order", "/channels.archive", "/deleteUser", "/subscribe", "/orders/7/approve", "/%64elete"),
-        *("/orders/batch-delete", "/orders/7/do_cancel", "/orders/7/mark-as-paid", "/orders/7;delete", "/logOut"),
-        *(
-            "/orders/7/void",
-            "/orders/7/capture",
-            "/forwardMessage",
-            "/banChatMember",
-            "/orders/7/refund",
-            "/%2564elete",
-        ),
-    ],
-)
-def test_reading_opens_nothing_that_says_it_acts(path: str) -> None:
-    with pytest.raises(BadAddress, match="only reads"):
-        refuse_acting(path, [])
-
-
-@pytest.mark.parametrize(
-    ("name", "value", "acts"),
-    [
-        ("action", "delete_order", True),
-        ("method", "flickr.photos.delete", True),
-        ("Method", "POST", True),
-        ("cmd", "archive", True),
-        ("op", "bulk_post", True),
-        ("method", "flickr.photos.search", False),
-        ("action", "query", False),
-        ("status", "cancel", False),  # what to look for, not what to do
-    ],
-)
-def test_a_query_can_say_what_to_do_too(name: str, value: str, acts: bool) -> None:
-    if not acts:
-        return refuse_acting("/api", [(name, value)])
-    with pytest.raises(BadAddress, match="only reads"):
-        refuse_acting("/api", [(name, value)])
 
 
 @pytest.mark.parametrize(
@@ -213,6 +148,10 @@ def test_an_answer_never_shows_the_key(key: Key) -> None:
 
 def test_a_key_that_is_a_number_a_user_name_or_has_a_word_before_it() -> None:
     assert Key("query", "k", "9876543210").blank_all({"k": 9876543210}) == {"k": "[key]"}
-    assert "real-user" not in Key("basic", "test-real-user-1234", "x").blank("hello test-real-user-1234")
+    # A user name is the key when there's no password. With one it's no secret: answers name the customer they are of.
+    assert Key("basic", "test-real-user-1234").blank("hello test-real-user-1234") == "hello [key]"
+    assert Key("basic", "9876543210").blank_all([9876543210, 7]) == ["[key]", 7]
+    named = Key("basic", "anna@acme.dev", SECRET).blank(f"anna@acme.dev, anna%40acme.dev, {SECRET}")
+    assert named == "anna@acme.dev, anna%40acme.dev, [key]"
     assert "not-real" not in Key("header", "Authorization", f"Token {SECRET}").blank(f"bad token {SECRET}")
     assert Key("bearer", secret="abc").blank("abc of cooking") == "abc of cooking"  # too short to be told from a word

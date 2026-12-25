@@ -101,3 +101,18 @@ def test_wide_and_deep_tables_still_fit() -> None:
     assert len(wide.pages) >= 1
     with pytest.raises(CantMake, match="too much text for a page"):
         _make("| A |\n|---|\n| " + "word " * 2_000 + "|")
+
+
+@pytest.mark.parametrize(("columns", "letters"), [(8, 1_400), (12, 700), (2, 1_400), (18, 100)])
+def test_a_wide_table_with_long_cells_goes_on_over_the_page(columns: int, letters: int) -> None:
+    long = " ".join(["word"] * (letters // 5))
+    head, line = "|" + "H|" * columns, "|" + "---|" * columns
+    pdf, _ = _make(f"{head}\n{line}\n|{'|'.join([long] * columns)}|\n|{'|'.join(['end'] * columns)}|\n\nAfter it.")
+    text = _text(pdf)
+    assert text.count("word") == columns * (letters // 5) and "After it." in text
+
+
+def test_a_table_wider_than_any_page_is_refused_in_words() -> None:
+    row = "|" + "a|" * 40
+    with pytest.raises(CantMake, match=r"40 columns doesn't fit.*\.xlsx"):
+        _make(f"{row}\n|{'---|' * 40}\n{row}")

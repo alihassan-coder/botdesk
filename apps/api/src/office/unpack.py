@@ -102,7 +102,7 @@ class Unpacked:
     def related(self, part: str) -> dict[str, tuple[str, str]]:
         """What this part points at: {its id: (the kind's last word, the other part)}."""
         folder, name = posixpath.split(part)
-        found = {}
+        found: dict[str, tuple[str, str]] = {}
         for event, tag, about in self.events(f"{folder}/_rels/{name}.rels"):
             if len(found) >= _MOST_RELATED:
                 break

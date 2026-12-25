@@ -35,7 +35,9 @@ def columns_of(headings: Sequence[str], body: Sequence[Sequence[Cell]], wanted: 
                 f"There's no column “{missing[0]}” in {where} for the chart. Its columns: {', '.join(headings)}.",
                 "chart_columns",
             )
-        amounts = [at for at in chosen if at in amounts]
+        if words := [headings[at] for at in chosen if at not in amounts]:
+            raise CantMake(f"“{words[0]}” holds no numbers, so the chart in {where} can't draw it.", "chart_columns")
+        amounts = chosen
     else:
         amounts = _alike(headings, lines, [at for at in amounts if at > 0] or amounts)
     if not lines or not amounts:

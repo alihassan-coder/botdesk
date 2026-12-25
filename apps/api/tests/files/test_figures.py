@@ -55,7 +55,7 @@ def test_a_share_among_amounts_is_no_amount() -> None:
 
 
 def test_typed_shares_say_what_their_formulas_are() -> None:
-    rows = [["Region", "Share", "Price"], ["North", "12.5%", "$10"], ["South", "7.5%", "$20"]]
+    rows: list[list[Any]] = [["Region", "Share", "Price"], ["North", "12.5%", "$10"], ["South", "7.5%", "$20"]]
     assert _shown([*rows, ["Both", "=SUM(B2:B3)", "=B2*C3"]], "B4") == "20.0%"
     assert _shown([*rows, ["Both", "=SUM(B2:B3)", "=B2*C3"]], "C4") == "$2.50"
     assert _shown([*rows, ["Both", "=B2/B3*100", 1]], "B4") == "166.67"
@@ -78,6 +78,7 @@ def test_typed_shares_say_what_their_formulas_are() -> None:
     ],
 )
 def test_only_days_reckoned_from_a_day_are_shown_as_one(formula: str, shown: str) -> None:
+    rows: list[list[Any]]
     rows = [["Due", "Amount", "Days", "Result"], ["2026-12-25", "$1,200", 7, formula], ["2027-01-01", "$50", 9, 1]]
     assert _shown(rows, "D2") == shown
     rows = [["Due"], ["2026-12-25"], ["=A2+30"], ["=A3+30"]]

@@ -119,7 +119,8 @@ class _Words:
 def _workbook(book: Unpacked, out: _Out, found: OfficeText) -> None:
     main = _main_part(book, "xl/workbook.xml")
     related = book.related(main)
-    sheets, since_1904 = [], False
+    sheets: list[tuple[str, str, str]] = []
+    since_1904 = False
     for event, tag, about in book.events(main):
         if event == "start" and tag == "workbookPr":
             since_1904 = about.get("date1904") in ("1", "true")

@@ -14,7 +14,7 @@ from botdesk_plugin_sdk import Confirmation, ToolContext, ToolResult, UndoResult
 from src.core.errors import AppError
 from src.office import KINDS, PDF, PPTX, XLSX, CantMake, docx, markdown, pdf, pictures, pptx, xlsx
 from src.office.figures import figures_of
-from src.office.markdown import Heading, Picture, Table, Words, plain
+from src.office.markdown import Block, Code, Heading, Item, Paragraph, Picture, Quote, Rule, Table, Words, plain
 from src.office.pictures import Ready
 from src.plugins.files import written
 from src.plugins.workshop import RunArgs, SheetArgs, SlideArgs, WriteArgs
@@ -38,6 +38,7 @@ class WorkshopTools:
 
     async def write(self, ctx: ToolContext, args: WriteArgs) -> ToolResult:
         path, kind = _what_to_make(args)
+        _refuse_what_has_no_place(args, kind)
         if kind == XLSX:
             made = await asyncio.to_thread(xlsx.make, _sheets(args))
             data, notes = made.data, made.notes
@@ -80,7 +81,8 @@ class WorkshopTools:
             ctx, [each.picture for each in slides if each.picture], "slides", shared=args.shared
         )
         title = next((plain(each.title) for each in slides if each.title), title)
-        return await asyncio.to_thread(pptx.make, slides, ready, title=title), notes
+        data, more = await asyncio.to_thread(pptx.make, slides, ready, title=title)
+        return data, [*notes, *more]
 
     async def _pictures(
         self, ctx: ToolContext, sources: Sequence[str], argument: str, *, shared: bool
@@ -180,6 +182,20 @@ def _what_to_make(args: WriteArgs) -> tuple[str, str]:
     return path, kind
 
 
+def _refuse_what_has_no_place(args: WriteArgs, kind: str) -> None:
+    """Rather than a file without it."""
+    if args.slides and kind != PPTX:
+        where = "`sheets`" if kind == XLSX else "`text`, as Markdown"
+        raise CantMake(f"`slides` only go in a .pptx file. For this one, give everything in {where}.", "slides", "path")
+    if args.text.strip() and args.sheets and kind == XLSX:
+        raise CantMake(
+            "A workbook takes only `sheets`: put what's in `text` in cells of a sheet, or make a .docx with both.",
+            "text",
+        )
+    if args.text.strip() and args.slides:
+        raise CantMake("Give the slides in `slides` or in `text`, not both.", "text", "slides")
+
+
 def _as_seen(sheet: SheetArgs) -> Table:
     """The rows as a workbook would show them: a document can't work a formula out."""
     where = f"“{sheet.name}”" if sheet.name else "the table"
@@ -212,13 +228,40 @@ def _sheets(args: WriteArgs) -> list[xlsx.Sheet]:
 
 def _tables_in(text: str) -> list[SheetArgs]:
     """A workbook asked for with a Markdown table, or with CSV."""
-    found, heading = [], ""
-    for block in markdown.blocks_of(text):
-        if isinstance(block, Heading):
-            heading = plain(block.words)
-        elif isinstance(block, Table):
+    blocks = markdown.blocks_of(text)
+    if not any(isinstance(block, Table) for block in blocks):
+        is_csv = "," in text.partition("\n")[0] and "\n" in text.strip()
+        return [SheetArgs.model_validate({"rows": text})] if is_csv else []
+    found: list[SheetArgs] = []
+    heading = ""
+    for block in blocks:
+        if isinstance(block, Table):
             found.append(SheetArgs(name=heading[:100], rows=[[plain(cell) for cell in row] for row in block.rows]))
             heading = ""
-    if not found and "," in text.partition("\n")[0] and "\n" in text.strip():
-        found.append(SheetArgs.model_validate({"rows": text}))
+        elif isinstance(block, Heading) and not heading:
+            heading = plain(block.words)
+        elif not isinstance(block, Rule):
+            raise _not_in_a_table(heading or _start_of(block))
+    if heading:
+        raise _not_in_a_table(heading)
     return found
+
+
+def _start_of(block: Block) -> str:
+    match block:
+        case Code(text):
+            return text
+        case Picture(source, caption):
+            return caption or source
+        case Heading() | Paragraph() | Item() | Quote():
+            return plain(block.words)
+    return ""
+
+
+def _not_in_a_table(words: str) -> CantMake:
+    return CantMake(
+        f"A workbook made from `text` holds only its tables, and “{words[:60]}” isn't in one. Give `sheets` instead, "
+        "with every word that should be in it as a cell, or make a .docx.",
+        "sheets",
+        "path",
+    )

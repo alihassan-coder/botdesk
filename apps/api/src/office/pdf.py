@@ -16,7 +16,7 @@ from xml.sax.saxutils import escape, quoteattr
 from reportlab.lib.colors import HexColor
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.fonts import addMapping
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
@@ -25,6 +25,7 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.pdfgen.textobject import PDFTextObject
 from reportlab.platypus import Flowable, HRFlowable, Image, Paragraph, SimpleDocTemplate
 from reportlab.platypus import Table as Grid
+from reportlab.platypus.doctemplate import LayoutError
 
 from src.office import CantMake
 from src.office.look import INK, LINK, QUIET, RULE, SHADE, SOFT
@@ -46,8 +47,9 @@ from src.office.pictures import Ready
 
 _FONT = Path(__file__).parent / "fonts" / "Geist-Regular.ttf"
 _OURS, _OURS_BOLD, _EVERYONES = "BotDeskGeist", "BotDeskGeist-Bold", "Helvetica"
-_MARGIN = 2.3 * cm
-_WIDTH = A4[0] - 2 * _MARGIN - 12  # a frame keeps 6 free on each side
+_MARGIN, _ABOVE = 2.3 * cm, 2 * cm
+_FREE = 12  # a frame keeps 6 free on each side
+_MOST_UPRIGHT, _MOST_COLUMNS = 10, 24  # more columns turn the pages; more than those are too narrow for a word
 _HEADINGS = {1: (22, 0, 12), 2: (15, 16, 6), 3: (12.5, 12, 4), 4: (11, 10, 3), 5: (11, 8, 3), 6: (11, 8, 3)}
 _LONGEST_CELL = 1_500  # letters: a row can't be taller than a page
 # Signs without letters of their own in either font, in letters that say the same.
@@ -68,23 +70,45 @@ def make(blocks: Sequence[Block], pictures: Mapping[str, Ready], *, title: str) 
     words = title + "".join(_words_in(block) for block in blocks)
     letters = _Letters(words)
     out = io.BytesIO()
+    columns = max((_columns(block) for block in blocks if isinstance(block, Table)), default=0)
+    if columns > _MOST_COLUMNS:
+        raise CantMake(
+            f"A table of {columns} columns doesn't fit on a page: {_MOST_COLUMNS} do. Make it a workbook (.xlsx), or "
+            "leave some of them out.",
+            "path",
+            "text",
+        )
+    size = landscape(A4) if columns > _MOST_UPRIGHT else A4
     page = SimpleDocTemplate(
         out,
-        pagesize=A4,
+        pagesize=size,
         leftMargin=_MARGIN,
         rightMargin=_MARGIN,
-        topMargin=2 * cm,
-        bottomMargin=2 * cm,
+        topMargin=_ABOVE,
+        bottomMargin=_ABOVE,
         title=letters.fitting(title)[:250],
         author="",
         invariant=1,  # the same bytes for the same words
     )
-    drawing = _Drawing(letters, pictures)
+    drawing = _Drawing(letters, pictures, size[0] - 2 * _MARGIN - _FREE, size[1] - 2 * _ABOVE - _FREE)
     for block in blocks:
         drawing.add(block)
-    page.build(drawing.story, onFirstPage=_numbered(letters), onLaterPages=_numbered(letters), canvasmaker=_Canvas)
+    numbered = _numbered(letters)
+    try:
+        page.build(drawing.story, onFirstPage=numbered, onLaterPages=numbered, canvasmaker=_Canvas)
+    except LayoutError:
+        raise CantMake(
+            "Something in it is too tall for a page, most likely the headings of a table. Make them shorter, or make "
+            "it a Word document (.docx).",
+            "text",
+            "path",
+        ) from None
     lost = "".join(sorted(letters.lost))
     return out.getvalue(), [f"Left out, because no PDF font here has them: {lost[:60]}"] if lost else []
+
+
+def _columns(table: Table) -> int:
+    return max(map(len, table.rows), default=0)
 
 
 def _words_in(block: Block) -> str:
@@ -221,7 +245,7 @@ def _numbered(letters: _Letters) -> Any:
         canvas.saveState()
         canvas.setFont(letters.font, 9)
         canvas.setFillColor(HexColor(f"#{SOFT}"))
-        canvas.drawCentredString(A4[0] / 2, 1.1 * cm, str(page.page))
+        canvas.drawCentredString(page.pagesize[0] / 2, 1.1 * cm, str(page.page))
         canvas.restoreState()
 
     return draw
@@ -267,8 +291,9 @@ class _Beside(Flowable):  # type: ignore[misc]
 
 
 class _Drawing:
-    def __init__(self, letters: _Letters, pictures: Mapping[str, Ready]) -> None:
+    def __init__(self, letters: _Letters, pictures: Mapping[str, Ready], width: float, height: float) -> None:
         self.story: list[Flowable] = []
+        self._width, self._height = width, height  # what there is on a page
         self._letters, self._pictures = letters, pictures
         self._base = ParagraphStyle(
             "words",
@@ -332,10 +357,11 @@ class _Drawing:
         self.story.append(Paragraph("<br/>".join(lines), style))
 
     def _table(self, block: Table) -> None:
-        width = max(map(len, block.rows), default=0)
+        width = _columns(block)
         if not width:
             return
         size = 9.5 if width <= 5 else 8.5 if width <= 8 else 7
+        beside = 5 if width <= _MOST_UPRIGHT else 3
         sides = {"right": TA_RIGHT, "center": TA_CENTER}
         styles = [
             self._style(fontSize=size, leading=size * 1.35, spaceBefore=0, spaceAfter=0, alignment=sides.get(side, 0))
@@ -353,14 +379,17 @@ class _Drawing:
                 ]
             )
         rule = HexColor(f"#{RULE}")
-        grid = Grid(cells, colWidths=_widths(block, width, size), repeatRows=1, hAlign="LEFT")
+        grid = Grid(
+            cells, colWidths=_widths(block, width, size, self._width), repeatRows=1, splitInRow=1, hAlign="LEFT"
+        )
         grid.setStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), HexColor(f"#{SHADE}")),
                 ("LINEBELOW", (0, 0), (-1, -1), 0.5, rule),
                 ("LINEABOVE", (0, 0), (-1, 0), 0.5, rule),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                *((f"{side}PADDING", (0, 0), (-1, -1), 5) for side in ("TOP", "BOTTOM", "LEFT", "RIGHT")),
+                *((f"{side}PADDING", (0, 0), (-1, -1), 5) for side in ("TOP", "BOTTOM")),
+                *((f"{side}PADDING", (0, 0), (-1, -1), beside) for side in ("LEFT", "RIGHT")),
             ]
         )
         grid.spaceBefore, grid.spaceAfter = 4, 14  # not spacers: at the end they'd make a page of their own
@@ -369,7 +398,8 @@ class _Drawing:
     def _picture(self, picture: Ready | None, caption: str) -> None:
         if picture is None:
             return
-        fits = min(0.75, _WIDTH / picture.width, 17 * cm / picture.height)  # of a point: 96 dots an inch
+        tall = min(17 * cm, self._height - 40)  # with its caption
+        fits = min(0.75, self._width / picture.width, tall / picture.height)  # of a point: 96 dots an inch
         shown = Image(io.BytesIO(picture.data), picture.width * fits, picture.height * fits)
         shown.spaceBefore, shown.spaceAfter = 6, 4 if caption else 14
         self.story.append(shown)
@@ -385,7 +415,7 @@ class _Drawing:
             self.story.append(Paragraph(escape(self._letters.fitting(caption)), style))
 
 
-def _widths(block: Table, width: int, size: float) -> list[float]:
+def _widths(block: Table, width: int, size: float, room: float) -> list[float]:
     """Room for each column by what's in it: its longest word fits, and long texts share what's left."""
     longest, whole = [0.0] * width, [0.0] * width
     for row in block.rows:
@@ -396,10 +426,10 @@ def _widths(block: Table, width: int, size: float) -> list[float]:
     letter = size * 0.6
     least = [min(words * letter, 150) + 12 for words in longest]
     wanted = [max(low, letters * letter + 12) for low, letters in zip(least, whole, strict=True)]
-    if sum(wanted) <= _WIDTH:
-        spare = _WIDTH - sum(wanted)
+    if sum(wanted) <= room:
+        spare = room - sum(wanted)
         return [each + spare * each / sum(wanted) for each in wanted]
-    if sum(least) >= _WIDTH:
-        return [_WIDTH * each / sum(least) for each in least]
-    share = (_WIDTH - sum(least)) / (sum(wanted) - sum(least))
+    if sum(least) >= room:
+        return [room * each / sum(least) for each in least]
+    share = (room - sum(least)) / (sum(wanted) - sum(least))
     return [low + (high - low) * share for low, high in zip(least, wanted, strict=True)]

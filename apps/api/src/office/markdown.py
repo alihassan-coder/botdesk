@@ -1,7 +1,7 @@
 """Markdown as a list of simple blocks: what `docx`, `pdf` and `pptx` draw, each in its own way.
 
 markdown-it reads it (CommonMark, with tables and strikethrough). HTML is never kept as HTML: a `<br>` breaks the
-line, any other tag goes and its words stay."""
+line, any other tag goes and its words stay. What only looks like a tag, as in "Dear <name>", stays as it's written."""
 
 import re
 from collections.abc import Sequence
@@ -10,11 +10,20 @@ from dataclasses import dataclass, field, replace
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
+from src.office import writable
 from src.office.cells import cell_of
 
 _READER = MarkdownIt("commonmark").enable(["table", "strikethrough"])
 _BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
-_TAG = re.compile(r"</?[A-Za-z!][^>]*>")
+_TAG = re.compile(r"<!--.*?-->|</?([A-Za-z][A-Za-z0-9]*)[^<>]*>|<![A-Za-z][^<>]*>", re.DOTALL)
+_HTML = frozenset(
+    """
+    a abbr article aside b big blockquote body button center cite code col colgroup dd del details div dl dt em
+    figcaption figure font footer form h1 h2 h3 h4 h5 h6 head header hr html i iframe img input ins kbd label li
+    link main mark meta nav ol p pre q s samp script section small span strike strong style sub summary sup svg
+    table tbody td tfoot th thead title tr tt u ul var video wbr br
+    """.split()  # noqa: SIM905 - easier to read
+)
 _LINKS = ("https://", "http://", "mailto:")
 MAX_DEPTH = 4  # of lists inside lists; deeper ones are drawn at this depth
 
@@ -90,7 +99,7 @@ def plain(words: Sequence[Words]) -> str:
 
 def blocks_of(text: str) -> list[Block]:
     reading = _Reading()
-    for token in _READER.parse(text.replace("\r\n", "\n")):
+    for token in _READER.parse(writable(text.replace("\r\n", "\n"))):
         reading.take(token)
     return reading.blocks
 
@@ -145,7 +154,7 @@ class _Reading:
             case "fence" | "code_block":
                 self.blocks.append(Code(token.content.rstrip("\n")))
             case "html_block":
-                if words := _TAG.sub("", _BREAK.sub("\n", token.content)).strip():
+                if words := _without_tags(_BREAK.sub("\n", token.content)).strip():
                     self.blocks.append(Paragraph((Words(words),)))
             case "hr":
                 self.blocks.append(Rule())
@@ -177,6 +186,10 @@ class _Reading:
         return Quote(words) if self.quotes else Paragraph(words)
 
 
+def _without_tags(html: str) -> str:
+    return _TAG.sub(lambda tag: tag[0] if tag[1] and tag[1].lower() not in _HTML else "", html)
+
+
 def _side(style: str) -> str:
     return next((side for side in ("right", "center") if side in style), "left")
 
@@ -189,7 +202,7 @@ def _inline(tokens: Sequence[Token]) -> tuple[Line, list[Block]]:
     for token in tokens:
         match token.type:
             case "text":
-                words.append(replace(now, text=token.content))
+                words.append(replace(now, text=writable(token.content)))  # it may have been written as &#12;
             case "code_inline":
                 words.append(replace(now, text=token.content, code=True))
             case "softbreak":
@@ -199,6 +212,8 @@ def _inline(tokens: Sequence[Token]) -> tuple[Line, list[Block]]:
             case "html_inline":
                 if _BREAK.fullmatch(token.content):
                     words.append(replace(now, text="\n"))
+                elif kept := _without_tags(token.content):
+                    words.append(replace(now, text=kept))
             case "strong_open" | "strong_close":
                 now = replace(now, bold=token.nesting > 0)
             case "em_open" | "em_close":

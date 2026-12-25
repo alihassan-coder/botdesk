@@ -8,7 +8,7 @@ import { cut } from "./agents/adapter";
 import { isSessionId } from "./checks";
 import { HeldWords } from "./hidden-token";
 import { DesktopApiError } from "./server-api";
-import { STEP_KINDS, type StepKind, type TurnEvent } from "./types";
+import { BROWSE_STEPS, STEP_KINDS, type TurnEvent } from "./types";
 
 export interface BatchTiming {
   batchMs: number;
@@ -46,7 +46,7 @@ export function sanitizeEvent(event: TurnEvent): TurnEvent[] {
     case "status":
       return event.text.trim() ? [{ type: "status", text: cut(event.text.trim(), 200) }] : [];
     case "step": {
-      const kind: StepKind = (STEP_KINDS as readonly string[]).includes(event.kind) ? event.kind : "other";
+      const kind = [...STEP_KINDS, ...BROWSE_STEPS].includes(event.kind) ? event.kind : "other";
       const step: TurnEvent = { type: "step", id: cut(event.id || "step", 120), title: cut(event.title.trim() || "Tool", 200), kind, status: event.status };
       return [event.detail ? { ...step, detail: cut(event.detail, 2_000) } : step];
     }

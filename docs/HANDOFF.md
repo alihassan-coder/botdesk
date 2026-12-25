@@ -10,7 +10,7 @@ Read this first if you are picking up the work. Delete it when its list is done 
 - **Undo for files is live since 2026-12-23** (`main` 8a6625d). It waited one release, because a review showed three ways it could lose a person's words (ADR 0051).
 - **Release 4 is live since 2026-12-23, 16:09** (`main` d59915c): bots that work while your laptop is closed, on a computer of your own that's always on ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md)). The command people run is attached to the desktop release **0.4.0** (tag `desktop-v0.4.0`), and the website offers it by itself while the newest release holds it.
 - **Release 5, "bots that finish the job", was built on 2026-12-25** (section 6). The owner's words that day: make bots much more powerful. The desktop app that goes with it is **0.5.0**.
-- **The live server's API has been down since 2026-12-24, 17:58 UTC** ([issue 22](https://github.com/alihassan-coder/botdesk/issues/22) closes by itself when it's back). The database is the likely cause: Neon refuses connections to the project of the test database and the old site with "exceeded the quota". The live database's own message wasn't seen. Neon's free plan has 100 CU-hours a month for each project, and a worker keeps the database awake: about 17 days at the smallest size. Release 5 brings four migrations, so its merge waits until the database answers.
+- **The live server's API has been down since 2026-12-24, 17:58 UTC** ([issue 22](https://github.com/alihassan-coder/botdesk/issues/22) closes by itself when it's back). The database is the likely cause: Neon refuses connections to the project of the test database and the old site with "exceeded the quota". The live database's own message wasn't seen. Neon's free plan has 100 CU-hours a month for each project, and a worker keeps the database awake: about 17 days at the smallest size. **Release 5 is in `main` but not live:** its deploy stops by itself while the database doesn't answer ("Check the database answers" in `deploy.yml`), with nothing changed. **When the database is back:** Actions → Deploy → Run workflow on `main`, look at the live site, then push the tag `desktop-v0.5.0`.
 - What comes next is in section 8.
 - **The Mac test of that command has its own workflow** ("The command on macOS"), because GitHub sometimes has no Mac free and CI must be green to deploy. Look at it before a desktop release.
 - **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
@@ -97,10 +97,12 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 | Files to and from your computer | A bot in your own Claude Code, Codex or OpenCode puts what it made into the chat, and opens what you attach. Needs the desktop app 0.5.0 | [ADR 0057](adr/0057-files-between-your-computer-and-the-chat.md) |
 | Fewer questions | "Always allow" for one command on one computer | [ADR 0056](adr/0056-always-allow-on-your-own-computer.md) |
 | Reading on | A long answer of a tool is kept, and the bot reads the rest of it instead of asking again | `runtime/read_result.py` |
+| Any app with an API | An admin connects an app by its address, key and description; its bots read and change things there, and ask before deleting or paying on Autonomous | [ADR 0060](adr/0060-connect-any-app-that-has-an-api.md) |
+| A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`): its second review found that a yes to one item can act on another. The seven things to fix are at the end of the decision | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md) |
 | More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
 
-- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`. They add columns, a table, and the two new core plugins to every bot there is.
-- **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server.
+- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`. They add columns, two tables, and the two new core plugins to every bot there is.
+- **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server, a real app through "Connect any API".
 
 ## 7. Working on this
 
@@ -113,6 +115,8 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 - Waiting on the owner: Claude logo and Anthropic's Commercial Terms; a database that stays up all month (the live one is probably out of its free hours since 2026-12-24), then a host for the worker, whose free memory on Vercel lasts about 17 days a month; an AI key for the scored jobs.
 
 ## 8. What could come next
+
+0. **First:** the live database, the deploy and the desktop app 0.5.0 (section 1). Then the seven fixes of the browser (ADR 0058), a third review, and the switch.
 
 1. **One real try of everything nobody has tried for real,** with the owner: Undo in a real Gmail account, approvals on a real phone, a real plan that reaches its limit, `botdesk` on a real computer that's always on. The lists are in sections 1, 2 and 5 and in ADR 0052 ("Known").
 2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.

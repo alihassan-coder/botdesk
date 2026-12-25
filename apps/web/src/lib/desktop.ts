@@ -33,6 +33,8 @@ interface LocalAgentsBridge {
   unlink(): Promise<unknown>;
   chooseFolder(): Promise<unknown>;
   openFolder(): Promise<void>;
+  /** Since 0.5.0; from then on the state can say `browserKept`. */
+  forgetSites?(): Promise<unknown>;
   onChange(listener: (state: unknown) => void): () => void;
 }
 
@@ -123,6 +125,8 @@ export const localAgents = {
     const b = localAgentsBridge();
     if (b) await b.openFolder().catch(rethrowPlain);
   },
+  /** Sign the bots' own browser out of every site. */
+  forgetSites: () => callForState((b) => b.forgetSites?.() ?? b.getState()),
   onChange(listener: (state: LocalAgentsState) => void): () => void {
     const b = localAgentsBridge();
     if (!b) return () => {};
@@ -225,6 +229,7 @@ export function toLocalAgentsState(value: unknown): LocalAgentsState {
     activeTurns: turns.map((t) => ({ id: t.id as string, botName: text(t.botName), agent: text(t.agent), startedAt: text(t.startedAt) })),
     // Only an explicit false says the link won't outlive the app.
     secureStorage: raw.secureStorage !== false,
+    browserKept: raw.browserKept === true,
   };
 }
 

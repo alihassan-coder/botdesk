@@ -154,6 +154,12 @@ describe("toApproval", () => {
     });
   });
 
+  it("keeps what a bot filled in on a page, and nothing where it filled in nothing", () => {
+    const filled = [{ label: "Message", value: "See you at 9.\nAli" }];
+    expect(toApproval({ ...api, filled })).toMatchObject({ filled });
+    expect(toApproval({ ...api, filled: [] })).not.toHaveProperty("filled");
+  });
+
   it("a waiting approval has no decision fields", () => {
     const pending = toApproval({ ...api, status: "pending", decidedAt: null, decidedBy: null, finalArgs: null });
     expect(pending).not.toHaveProperty("decidedBy");

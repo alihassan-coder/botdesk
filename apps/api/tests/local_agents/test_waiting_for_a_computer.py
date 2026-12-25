@@ -29,6 +29,7 @@ from tests.local_agents.waiting import (
     view,
     working,
 )
+from tests.support.jobs import jobs_held
 
 GOES_QUIET = timedelta(seconds=125)
 
@@ -362,7 +363,8 @@ async def test_an_agent_that_is_cut_off_again_and_again_is_given_up(desk: Desk) 
         await db.commit()
     await app_closed(desk, run_id)
 
-    await desk.take(running=[])
+    async with jobs_held(desk.app.state.runs):
+        await desk.take(running=[])
     await desk.idle()
 
     assert (await desk.run(run_id)).error == "Claude Code on Ali's PC was cut off 9 times before it could finish."

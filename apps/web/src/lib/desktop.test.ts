@@ -165,7 +165,8 @@ describe("the desktop app's local agents and updates", () => {
       agents: [{ id: "codex", name: "Codex", status: "signed_out" }, { id: "some-new-tool", name: "New", status: "ready" }],
     });
     const state = await localAgents.getState();
-    expect(state).toMatchObject({ appVersion: "", connection: "off", folder: "", detecting: false, secureStorage: true, activeTurns: [] });
+    expect(state).toMatchObject({ appVersion: "", connection: "off", folder: "", detecting: false, secureStorage: true, browserKept: false, activeTurns: [] });
+    await expect(localAgents.forgetSites()).resolves.toMatchObject({ browserKept: false }); // an app from before bots had a browser
     expect(state?.agents).toEqual([
       { id: "codex", name: "Codex", version: null, status: "signed_out", detail: null, signInCommand: null, usesApiKey: false, models: [] },
     ]);

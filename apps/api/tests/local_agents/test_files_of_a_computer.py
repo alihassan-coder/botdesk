@@ -101,6 +101,7 @@ async def test_a_file_changed_before_it_is_sent_again_is_sent_as_it_is_now(desk:
     [
         ("Read from-botdesk/plan.pdf", None, True),
         ("Read a file", "C:\\work\\from-botdesk\\plan.pdf", True),
+        ("Read from-the-web/shop.example.com-1a2b3c.png", None, True),  # what the browser saved (ADR 0058)
         ("Read notes.md", None, False),
     ],
 )

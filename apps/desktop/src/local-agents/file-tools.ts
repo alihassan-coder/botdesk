@@ -75,13 +75,18 @@ export async function readForSending(folder: string, args: Record<string, unknow
 }
 
 /** Writes a copy that came from BotDesk into the working folder, next to what's there. Answers its path in that folder. */
-export async function keepFetched(folder: string, path: string, data: Uint8Array): Promise<string> {
-  const to = join(folder, FETCHED);
+export function keepFetched(folder: string, path: string, data: Uint8Array): Promise<string> {
+  return keepCopy(folder, FETCHED, path.split("/").at(-1) ?? "", data);
+}
+
+/** The same for anything that came from outside, in the folder `into` of the working folder. */
+export async function keepCopy(folder: string, into: string, called: string, data: Uint8Array): Promise<string> {
+  const to = join(folder, into);
   await mkdir(to, { recursive: true });
   // A link there (an agent's, or one in a project someone cloned) would put the copy wherever it leads: out of the
   // working folder, or among an AI tool's settings. Nobody was asked about that.
-  if (relative(await realpath(folder), await realpath(to)).toLowerCase() !== FETCHED) throw new Error(`${FETCHED} is a link to another folder.`);
-  const name = safeName(path.split("/").at(-1) ?? "");
+  if (relative(await realpath(folder), await realpath(to)).toLowerCase() !== into) throw new Error(`${into} is a link to another folder.`);
+  const name = safeName(called);
   const ending = extname(name);
   const start = name.slice(0, name.length - ending.length);
   for (let copy = 1; copy <= MAX_COPIES; copy++) {
@@ -89,13 +94,13 @@ export async function keepFetched(folder: string, path: string, data: Uint8Array
     if (await isLink(join(to, as))) continue; // even one that leads nowhere yet: writing would make that file
     try {
       await writeFile(join(to, as), data, { flag: "wx" });
-      return `${FETCHED}/${as}`;
+      return `${into}/${as}`;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if ((await readFile(join(to, as)).catch(() => null))?.equals(data)) return `${FETCHED}/${as}`; // fetched before
+      if ((await readFile(join(to, as)).catch(() => null))?.equals(data)) return `${into}/${as}`; // fetched before
     }
   }
-  throw new Error(`There are already ${MAX_COPIES} files called ${name} in ${FETCHED}.`);
+  throw new Error(`There are already ${MAX_COPIES} files called ${name} in ${into}.`);
 }
 
 /** "1.5 MB", "12 KB". */

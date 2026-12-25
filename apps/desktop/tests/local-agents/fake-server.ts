@@ -5,7 +5,7 @@ import type { BotFileTools, BotTool, BotToolAnswer, BotToolCall, DetectedAgent, 
 export const TOKEN = "bdd_" + "f".repeat(43);
 
 /** An answer as the server sends it: `park` only when it asks for that. */
-type Answer<T> = T extends { park: boolean } ? Omit<T, "park"> & { park?: boolean } : T;
+type Answer<T> = T extends { park: boolean } ? Omit<T, "park" | "mayLeaveSite"> & { park?: boolean; mayLeaveSite?: boolean } : T;
 
 /**
  * The desktop routes of the BotDesk API, in memory: queue turns, then see what the app reported,
@@ -29,7 +29,7 @@ export class FakeDesktopServer {
   /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
   permission: (ask: PermissionAsk, call: number) => Answer<PermissionAnswer> | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
   /** The bot's tools for every turn; null is a server from before them (404). */
-  tools: { tools: BotTool[]; instructions: string; fileTools?: BotFileTools | null } | null = null;
+  tools: { tools: BotTool[]; instructions: string; fileTools?: BotFileTools | null; browser?: boolean } | null = null;
   /** The files computers sent, as they came. */
   readonly sentFiles: { callId: string; path: string; data: Buffer }[] = [];
   /** Answers a file a computer sent. */

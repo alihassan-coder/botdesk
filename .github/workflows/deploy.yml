@@ -74,6 +74,15 @@ jobs:
           uv sync --frozen --all-packages
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
+      # Without its database the new code can't work, and a failed migration prints the database's address
+      # into this public log. So look first, and stop with nothing changed.
+      - name: Check the database answers
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.migrate == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+        run: python apps/api/scripts/database_answers.py
+
       # Before the new code: migrations only ever add, or come with code that no longer needs what
       # they remove (apps/api/AGENTS.md), so the running server keeps working on the new schema.
       - name: Migrate the database

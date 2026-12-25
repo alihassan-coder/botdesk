@@ -141,9 +141,10 @@ export function toApproval(a: ApiApproval): Approval {
     ...(a.decidedAt ? { decidedAt: asUtc(a.decidedAt) } : {}),
     ...(a.decidedBy ? { decidedBy: a.decidedBy.id, decidedByName: a.decidedBy.name } : {}),
     ...(a.alwaysAllow
-      ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}), ...(a.alwaysAllow.exact ? { exact: true } : {}) } }
+      ? { alwaysAllow: { stillAsksWhenTainted: a.alwaysAllow.stillAsksWhenTainted, ...(a.alwaysAllow.commandPrefix ? { commandPrefix: a.alwaysAllow.commandPrefix } : {}), ...(a.alwaysAllow.exact ? { exact: true } : {}), ...(a.alwaysAllow.site ? { site: a.alwaysAllow.site } : {}) } }
       : {}),
     ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
+    ...(a.filled?.length ? { filled: a.filled } : {}),
     ...(a.note ? { note: a.note } : {}),
     ...(a.record ? { record: toApprovalRecord(a.record) } : {}),
     ...(a.promotion ? { promotion: toPromotion(a.promotion) } : {}),

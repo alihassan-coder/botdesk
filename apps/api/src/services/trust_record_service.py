@@ -307,14 +307,14 @@ def _by_itself(view: RuleView, history: History, viewer: _Viewer, *, may_remove:
         state="by-itself",
         tool=rule.tool_name,
         title=approval_rule_service.title_of(rule, viewer.registry),
-        command_prefix=rule.command_prefix,
+        command_prefix=approval_rule_service.command_of(rule),
         exact=approval_rule_service.is_exact(rule),
         account_label=view.account_label or view.desktop_name,
         since=rule.created_at,
         rule_id=rule.id,
         saved_by=view.creator,
         can_remove=may_remove,
-        still_asks_when_tainted=rule.desktop_id is not None
+        still_asks_when_tainted=approval_rule_service.asks_after_outside_text(rule)
         or (tool is not None and approval_rules.still_asks_when_tainted(tool)),
         counts=_counts(history, kind),
     )

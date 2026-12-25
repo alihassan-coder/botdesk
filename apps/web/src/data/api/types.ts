@@ -347,13 +347,15 @@ export interface ApiApproval {
   /** JSON Schema of the tool's arguments; null if the tool is gone. */
   argsSchema: Record<string, unknown> | null;
   preview: { label: string; value: string }[];
+  /** What a bot filled in on a page, before something final there (ADR 0058). Older APIs leave it out. */
+  filled?: { label: string; value: string }[];
   status: ApiApprovalStatus;
   requestedAt: string;
   expiresAt: string;
   decidedAt: string | null;
   decidedBy: { id: string; name: string } | null;
   /** What "Always allow" would save (ADR 0026); null when no rule may cover this call. Older APIs leave it out. */
-  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean; exact?: boolean } | null;
+  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean; exact?: boolean; site?: string | null } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
   /** What the person who denied it said was wrong. */

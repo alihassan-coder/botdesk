@@ -131,6 +131,7 @@ async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> Tu
         max_bytes = await storage_service.largest_file(db, run.org_id, deps.settings)
     out = local_tools.turn_tools(tools, most_used=most_used, skills=skills, teammates=teammates, more_teammates=more)
     out.file_tools = local_tools.file_tools(with_files, max_bytes)
+    out.browser = deps.settings.browser_on_own_computers
     return out
 
 

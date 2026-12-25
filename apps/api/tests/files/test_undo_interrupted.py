@@ -206,16 +206,28 @@ async def test_a_save_that_fails_costs_no_older_version(away: Away, monkeypatch:
 # Cut off halfway
 
 
+async def _cut_off_at(reached: asyncio.Event, work: Any) -> None:
+    """As a call's time limit does it, but only once `work` is where it waits. A limit on the clock comes earlier on
+    a slow computer, in the middle of a query, and the in-memory database goes with its connection."""
+    going = asyncio.ensure_future(work)
+    async with asyncio.timeout(20):
+        await reached.wait()
+    going.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await going
+
+
 async def _cut_off(monkeypatch: pytest.MonkeyPatch, work: Any) -> None:
     """It takes too long after the storage was written to, and before that was recorded."""
+    reached = asyncio.Event()
 
     async def slow(*_: Any) -> None:
+        reached.set()
         await asyncio.sleep(60)
 
-    with monkeypatch.context() as patch, pytest.raises(TimeoutError):
+    with monkeypatch.context() as patch:
         patch.setattr(file_history, "make_room", slow)
-        async with asyncio.timeout(0.5):
-            await work
+        await _cut_off_at(reached, work)
 
 
 async def test_a_save_that_is_cut_off(away: Away, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,11 +248,14 @@ async def test_an_undo_that_is_cut_off(away: Away, monkeypatch: pytest.MonkeyPat
     assert await away.desk.text("plan.md") == ALIS
 
 
-def _slow_after(real: Callable[..., Awaitable[Any]], *, times: int) -> Callable[..., Awaitable[Any]]:
+def _slow_after(
+    real: Callable[..., Awaitable[Any]], reached: asyncio.Event, *, times: int
+) -> Callable[..., Awaitable[Any]]:
     left = [None] * times
 
     async def slow(*args: Any, **named: Any) -> Any:
         if not left:
+            reached.set()
             await asyncio.sleep(60)
         left.pop()
         return await real(*args, **named)
@@ -249,10 +264,10 @@ def _slow_after(real: Callable[..., Awaitable[Any]], *, times: int) -> Callable[
 
 
 async def test_cut_off_before_anything_was_written_over(away: Away, monkeypatch: pytest.MonkeyPatch) -> None:
-    with monkeypatch.context() as patch, pytest.raises(TimeoutError):
-        patch.setattr(file_service, "find_by_path", _slow_after(file_service.find_by_path, times=1))
-        async with asyncio.timeout(0.5):  # the copy is made and listed, and it looks again
-            await away.save()
+    reached = asyncio.Event()
+    with monkeypatch.context() as patch:
+        patch.setattr(file_service, "find_by_path", _slow_after(file_service.find_by_path, reached, times=1))
+        await _cut_off_at(reached, away.save())  # the copy is made and listed, and it looks again
     assert await away.desk.kept() == await away.desk.bytes_kept() == 0
     assert await away.desk.text("plan.md") == ALIS
 

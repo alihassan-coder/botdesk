@@ -6,16 +6,18 @@ import json
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, TypeAdapter, field_validator, model_validator
 
 from src.models.bot import SecurityLevel
 from src.models.desktop import LOCAL_MODEL_PATTERN, LocalAgentStatus, LocalTurnState, WaitingReason
+from src.schemas.approval import PreviewLine
 from src.schemas.common import ApiModel
 
 Platform = Literal["win32", "darwin", "linux"]
 INPUT_MAX_BYTES = 20 * 1024  # a permission question's tool input, as JSON
+_FILLED = TypeAdapter(list[PreviewLine])
 ARGUMENTS_MAX_BYTES = 200 * 1024  # a tool call's arguments, as JSON
 _MODEL_ID = re.compile(LOCAL_MODEL_PATTERN)
 _SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")  # what the app accepts as `resumeSessionId`
@@ -210,7 +212,23 @@ class EventsOut(ApiModel):
     stop: bool  # the run was stopped or the turn cancelled: cancel the agent, then finish as cancelled
 
 
-PermissionKind = Literal["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"]
+# The last four only the app itself asks, for the bot's browser on this computer (ADR 0058): an address the agent
+# wrote or a search, what's there by itself, using a site, and what can't be taken back.
+PermissionKind = Literal[
+    "read",
+    "edit",
+    "delete",
+    "move",
+    "search",
+    "execute",
+    "think",
+    "fetch",
+    "other",
+    "browse",
+    "browse-read",
+    "browse-use",
+    "browse-final",
+]
 
 
 class PermissionAsk(ApiModel):
@@ -228,6 +246,14 @@ class PermissionAsk(ApiModel):
             raise ValueError("The tool's input can be at most 20 KB.")
         return value
 
+    @model_validator(mode="after")
+    def readable_fields(self) -> Self:
+        """What a bot filled in on a page before something final (ADR 0058) is shown to a person whole, so it has to
+        be fields with their values."""
+        if self.kind in ("browse", "browse-read", "browse-use", "browse-final"):
+            _FILLED.validate_python(self.input.get("filled", []))
+        return self
+
 
 class PermissionAnswer(ApiModel):
     decision: Literal["allow", "deny", "pending"]
@@ -235,6 +261,9 @@ class PermissionAnswer(ApiModel):
     message: str | None = None
     # While pending: this takes long, so better end the agent and go on once it's decided (ADR 0040).
     park: bool = False
+    # With "allow", in the bot's browser (ADR 0058): the step may lead to other sites. Not when nobody was asked about
+    # this very step and the run has read outside text: a page chose where it leads.
+    may_leave_site: bool = False
 
 
 # BotDesk's tools in a local turn (ADR 0036, docs/architecture/local-agents-tools-contract.md)
@@ -263,6 +292,8 @@ class TurnToolsOut(ApiModel):
     instructions: str  # what the agent is told about them; "" with no tools
     # Apart from `tools`, as an app from before them can't do them. Null: the bot has no Files.
     file_tools: TurnFileToolsOut | None = None
+    # This server knows what the app asks about its bots' browser (ADR 0058): an app that has one may offer it.
+    browser: bool = False
 
 
 class FileFetchIn(ApiModel):

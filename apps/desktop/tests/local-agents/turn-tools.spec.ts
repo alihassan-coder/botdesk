@@ -5,6 +5,7 @@ import type { AgentAdapter } from "../../src/local-agents/agents/adapter";
 import { createAgentAdapters } from "../../src/local-agents/agents/registry";
 import { Runner } from "../../src/local-agents/runner";
 import { createDesktopApi } from "../../src/local-agents/server-api";
+import type { Browsers } from "../../src/local-agents/browser/browsers";
 import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
 import { FakeDesktopServer, TOKEN } from "./fake-server";
 import { FILE_TOOLS, fakeEnv, localTurn, QUICK, READ_CALENDAR, recorder, SEND_EMAIL, tempFolder } from "./helpers";
@@ -42,7 +43,7 @@ interface FakeCall {
   cancelAfterMs?: number;
 }
 
-function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapters: Map<AgentId, AgentAdapter> = createAgentAdapters({ timeouts: QUICK })) {
+function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapters: Map<AgentId, AgentAdapter> = createAgentAdapters({ timeouts: QUICK }), browsers?: Pick<Browsers, "available" | "call">) {
   runner = new Runner({
     api: createDesktopApi({ link: { desktopId: "desk-1", token: TOKEN, apiOrigin: server.url }, fetch }), token: TOKEN,
     adapters,
@@ -58,6 +59,7 @@ function startRunner(calls: FakeCall[], env: Record<string, string> = {}, adapte
     appVersion: "0.2.1",
     agents: () => AGENTS,
     folderFor: async () => folder.dir,
+    browsers,
     onChange: () => undefined,
     onUnauthorized: () => undefined,
     timing: { pollWaitSeconds: 1, permissionWaitSeconds: 1, batchMs: 20, heartbeatMs: 500, backoffMinMs: 20, backoffMaxMs: 40, stopGraceMs: 3_000, permissionErrorsMax: 3 },
@@ -340,4 +342,47 @@ test("a server that refuses plans gets the step the plan is on, in every turn", 
     expect(server.events(id)).toEqual([{ type: "status", text: "Fix the bug" }]);
   }
   expect(server.refusedBatches).toBe(2); // each turn finds out: the server may have been updated in between
+});
+
+/** A browser that asks to click "Add to cart", and does when that's allowed. */
+const shop: Pick<Browsers, "available" | "call"> = {
+  available: () => true,
+  call: async (place, ask, name, args) => {
+    expect([place, name, args]).toEqual([{ botId: expect.any(String), threadId: expect.any(String), folder: folder.dir }, "browser__click", { ref: 4, what: "Add to cart" }]);
+    const { allowed, why } = await ask({ kind: "use", site: "shop.example.com", title: 'Click the "Add to cart" button', address: "https://shop.example.com/shoes" });
+    return allowed ? { text: "In the cart", isError: false } : { text: why ?? "No", isError: true };
+  },
+};
+const CLICK = { name: "browser__click", arguments: { ref: 4, what: "Add to cart" } };
+
+test("a click in the bot's browser is asked about, waits for the person, and is a step of the turn", async () => {
+  server.tools!.browser = true;
+  startRunner([CLICK], {}, undefined, shop);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded", reply: "In the cart" });
+
+  const [{ ask }] = server.asks.get("t-1")!;
+  expect(ask).toMatchObject({ tool: "browser", kind: "browse-use", title: 'Click the "Add to cart" button', input: { site: "shop.example.com", address: "https://shop.example.com/shoes" } });
+  const steps = server.events("t-1").filter((event) => event.type === "step");
+  expect(steps).toEqual([
+    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "browse-use", status: "running" },
+    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "browse-use", status: "succeeded" },
+  ]);
+  expect(server.toolCalls.size).toBe(0);
+});
+
+test("a no reaches the agent in the person's words, and nothing is shown as done", async () => {
+  server.tools!.browser = true;
+  server.permission = () => ({ decision: "deny", approvalId: null, message: "Denied by Ali." });
+  startRunner([CLICK], {}, undefined, shop);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: expect.stringContaining("Denied by Ali.") });
+  expect(server.events("t-1").filter((event) => event.type === "step")).toEqual([]);
+});
+
+test("the browser is offered only where the server knows it and the computer has one", async () => {
+  startRunner([CLICK], {}, undefined, shop);
+  server.addTurn(localTurn({ id: "older-server" }));
+  await finished("older-server").toMatchObject({ status: "failed" }); // the agent has no such tool
+  expect(server.asks.size).toBe(0);
 });

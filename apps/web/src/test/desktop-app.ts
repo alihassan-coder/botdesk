@@ -28,7 +28,7 @@ export const antigravity: LocalAgent = {
 
 export const unlinkedComputer: LocalAgentsState = {
   computerName: "ALI-PC", platform: "win32", appVersion: "0.2.0", linked: false, desktopId: null, connection: "off",
-  folder: "C:\\Users\\ali\\BotDesk", detecting: false, agents: [claudeCode, codex, opencode, antigravity], activeTurns: [], secureStorage: true,
+  folder: "C:\\Users\\ali\\BotDesk", detecting: false, agents: [claudeCode, codex, opencode, antigravity], activeTurns: [], secureStorage: true, browserKept: false,
 };
 
 export const idleUpdate: AppUpdate = {
@@ -42,7 +42,7 @@ export interface FakeDesktopApp {
   emitUpdate(update: AppUpdate): void;
   readonly localAgents: {
     getState: ReturnType<typeof vi.fn>; detect: ReturnType<typeof vi.fn>; link: ReturnType<typeof vi.fn>; unlink: ReturnType<typeof vi.fn>;
-    chooseFolder: ReturnType<typeof vi.fn>; openFolder: ReturnType<typeof vi.fn>; onChange: ReturnType<typeof vi.fn>;
+    chooseFolder: ReturnType<typeof vi.fn>; openFolder: ReturnType<typeof vi.fn>; forgetSites: ReturnType<typeof vi.fn>; onChange: ReturnType<typeof vi.fn>;
   };
   readonly updates: { getState: ReturnType<typeof vi.fn>; check: ReturnType<typeof vi.fn>; install: ReturnType<typeof vi.fn>; onChange: ReturnType<typeof vi.fn> };
 }
@@ -60,6 +60,7 @@ export function useFakeDesktopApp(): FakeDesktopApp {
     unlink: vi.fn(async () => (state = { ...state, linked: false, desktopId: null, connection: "off" })),
     chooseFolder: vi.fn(async () => state),
     openFolder: vi.fn(async () => {}),
+    forgetSites: vi.fn(async () => (state = { ...state, browserKept: false })),
     onChange: vi.fn((listener: (s: LocalAgentsState) => void) => {
       stateListeners.add(listener);
       return () => stateListeners.delete(listener);

@@ -24,11 +24,13 @@ class AlwaysAllowOffer(ApiModel):
     """What "Always allow" on this card would save (ADR 0026): the whole tool, or the commands
     that start with `commandPrefix` (a narrow suggestion people can change). With
     `stillAsksWhenTainted`, a run that read outside content still asks. `exact`: that command to the letter, for
-    one a local agent runs on its member's computer (ADR 0056); there nothing about it can be changed."""
+    one a local agent runs on its member's computer (ADR 0056); there nothing about it can be changed. `site`: all
+    but what can't be taken back, on this site in the bot's browser there (ADR 0058)."""
 
     command_prefix: str | None
     still_asks_when_tainted: bool
     exact: bool = False
+    site: str | None = None
 
 
 class ApprovalDesktop(ApiModel):
@@ -113,6 +115,8 @@ class ApprovalOut(ApiModel):
     final_args: dict[str, Any] | None
     args_schema: dict[str, Any] | None
     preview: list[PreviewLine]
+    # In the bot's browser (ADR 0058): what it filled in that goes along with the step, whole.
+    filled: list[PreviewLine] = Field(default_factory=list)
     status: ApprovalStatus
     requested_at: datetime
     expires_at: datetime

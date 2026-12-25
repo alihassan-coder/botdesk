@@ -302,9 +302,14 @@ async def test_a_command_can_be_always_allowed_and_then_runs_without_asking(desk
     saved = await _say_yes_always(desk, turn)
 
     assert saved.status_code == 200, saved.text
-    assert saved.json()["alwaysAllow"] == {"commandPrefix": "npm test", "stillAsksWhenTainted": True, "exact": False}
+    assert saved.json()["alwaysAllow"] == {
+        "commandPrefix": "npm test",
+        "stillAsksWhenTainted": True,
+        "exact": False,
+        "site": None,
+    }
     again = (await desk.post(turn["id"], "permissions", _run_it("second", "npm test src/other.test.ts"))).json()
-    assert again == {"decision": "allow", "approvalId": None, "message": None, "park": False}
+    assert again == {"decision": "allow", "approvalId": None, "message": None, "park": False, "mayLeaveSite": False}
     for request_id, command in (("third", "npm test && rm -rf ~"), ("fourth", "npm run build"), ("fifth", "npm testx")):
         other = await desk.post(turn["id"], "permissions", _run_it(request_id, command))
         assert other.json()["decision"] == "pending", command
@@ -368,7 +373,7 @@ async def test_a_rule_is_for_one_computer_and_goes_with_it(desk: Desk) -> None:
     async with desk.db() as db:
         rule = (await db.scalars(select(ApprovalRule))).one()
         assert str(rule.desktop_id) == desk.desktop["id"]
-        elsewhere = await approval_rule_service.for_command(db, rule.bot_id, uuid.uuid4(), rule.tool_name, "npm test")
+        elsewhere = await approval_rule_service.on_computer(db, rule.bot_id, uuid.uuid4(), rule.tool_name, "npm test")
         assert elsewhere is None
 
     assert (await desk.client.delete(f"/api/v1/desktops/{desk.desktop['id']}")).status_code == 204

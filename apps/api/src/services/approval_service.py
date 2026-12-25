@@ -247,7 +247,7 @@ async def decide(
         final_args, summary, risk = edited.args, edited.summary, edited.risk
     command_prefix: str | None = None
     if remember is not None and agents_own:
-        local_command = approval_rule_service.local_command(approval)
+        covered = approval_rule_service.coverable(approval)
     elif remember is not None:
         tool = registry.get(approval.tool_name)
         if tool is None:
@@ -272,7 +272,7 @@ async def decide(
         await approval_rule_service.denied_on_computer(db, approval)
     if remember is not None and agents_own:
         await approval_rule_service.save_for_computer(
-            db, approval, user_id=user.id, command=local_command, wanted=remember.command_prefix
+            db, approval, user_id=user.id, covered=covered, wanted=remember.command_prefix
         )
     elif remember is not None:
         await approval_rule_service.save(
@@ -571,6 +571,15 @@ async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]
     ]
 
 
+# Of a question about the bot's browser: what only the app and the policy go by, and what the card shows by itself.
+_NOT_IN_PREVIEW = frozenset({"step", "document", "link", "filled"})
+
+
+def _filled(approval: Approval) -> list[PreviewLine]:
+    fields = approval.args.get("filled", []) if local_rules.is_in_its_browser(approval.tool_name) else []
+    return [PreviewLine(label=show_hidden(field["label"]), value=show_hidden(field["value"])) for field in fields]
+
+
 def _preview(args: dict[str, Any]) -> list[PreviewLine]:
     return [
         PreviewLine(
@@ -597,6 +606,9 @@ def approval_out(
     # A local agent's own tools are never BotDesk's (a plugin can't lend them a schema or a rule).
     agents_own = _is_agents_own(approval)
     tool = None if agents_own else registry.get(approval.tool_name)
+    asked = approval.final_args or approval.args
+    if local_rules.is_in_its_browser(approval.tool_name):
+        asked = {name: value for name, value in asked.items() if name not in _NOT_IN_PREVIEW}
     return ApprovalOut(
         id=approval.id,
         run_id=approval.run_id,
@@ -614,7 +626,8 @@ def approval_out(
         args=approval.args,
         final_args=approval.final_args,
         args_schema=tool.args_schema() if tool else None,
-        preview=_preview(approval.final_args or approval.args),
+        preview=_preview(asked),
+        filled=_filled(approval),
         status=approval.status,
         requested_at=approval.created_at,
         expires_at=approval.expires_at,
@@ -646,7 +659,10 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
 
 
 def _on_their_computer(approval: Approval) -> AlwaysAllowOffer | None:
-    """The same for a command a local agent asks about (ADR 0056). Those always ask in a tainted run."""
+    """The same for what a local agent asks about: a command (ADR 0056), which always asks in a tainted run, or a
+    site (ADR 0058)."""
+    if site := local_rules.site_of(approval.tool_name, approval.args):
+        return AlwaysAllowOffer(command_prefix=None, still_asks_when_tainted=False, site=site)
     command = local_rules.command_of(approval.tool_name, approval.args)
     if command is None:
         return None

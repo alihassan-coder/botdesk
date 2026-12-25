@@ -1181,7 +1181,7 @@ async function checkLeftChats() {
 }
 
 /** Tools that add or remove a bot's files: when one finishes, the Files lists on screen catch up. */
-const FILE_CHANGING_TOOLS = new Set(["files.save", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
+const FILE_CHANGING_TOOLS = new Set(["files.save", "files.send", "files.edit", "files.delete", "browser.download", "browser.screenshot"]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {
   if (event.kind === "message_saved" && isBeforeLoaded(event.threadId, event.data.message)) return;

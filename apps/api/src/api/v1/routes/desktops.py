@@ -4,7 +4,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
-from src.api.deps import ClientIp, CurrentUser, Db, Limiter, Runs
+from src.api.bodies import read_body
+from src.api.deps import AppSettings, ClientIp, CurrentUser, Db, Limiter, Runs
 from src.controllers import desktop_controller
 from src.core.errors import TooManyRequests
 from src.core.rate_limit import Limit
@@ -19,6 +20,7 @@ from src.schemas.desktop import (
     DesktopRename,
     EventsIn,
     EventsOut,
+    FileFetchIn,
     LinkCodeOut,
     LocalTurnOut,
     PermissionAnswer,
@@ -178,6 +180,37 @@ async def call_tool(
     """The agent calls one of BotDesk's tools: `done` with its answer, or `pending` while a person decides or
     it still runs (ask again with the same `callId`: it never runs twice)."""
     return await desktop_controller.call_tool(db, runs, desktop, turn_id, body, wait=wait)
+
+
+@desktop_router.post("/turns/{turn_id}/files")
+async def send_file(
+    turn_id: uuid.UUID,
+    call_id: Annotated[str, Query(alias="callId", min_length=1, max_length=100)],
+    path: Annotated[str, Query(min_length=1, max_length=300)],
+    desktop: ThisDesktop,
+    request: Request,
+    db: Db,
+    runs: Runs,
+    settings: AppSettings,
+) -> ToolCallAnswer:
+    """A file from the computer, as the request's body: it goes into the bot's Files and shows under its reply
+    (ADR 0057). Answers as a tool call does; the same `callId` is the same call. 413 when it's too big."""
+    data = await read_body(request, settings.file_max_mb * 1024 * 1024, "That file is too big for this BotDesk server.")
+    return await desktop_controller.send_file(db, runs, desktop, turn_id, call_id=call_id, path=path, data=data)
+
+
+@desktop_router.post(
+    "/turns/{turn_id}/files/fetch",
+    response_model=ToolCallAnswer,
+    responses={200: {"content": {"application/octet-stream": {}}, "description": "The file, or why not (JSON)"}},
+)
+async def fetch_file(
+    turn_id: uuid.UUID, body: FileFetchIn, desktop: ThisDesktop, db: Db, runs: Runs
+) -> ToolCallAnswer | Response:
+    """A file of the bot's, or a shared one, for the computer: always as `application/octet-stream`, whatever its
+    type. JSON is the answer of a call that failed: there's no such file."""
+    answer = await desktop_controller.fetch_file(db, runs, desktop, turn_id, body)
+    return Response(answer, media_type="application/octet-stream") if isinstance(answer, bytes) else answer
 
 
 @desktop_router.post("/turns/{turn_id}/tool-calls/{call_id:path}/withdraw", status_code=status.HTTP_204_NO_CONTENT)

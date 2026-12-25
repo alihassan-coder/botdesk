@@ -135,3 +135,28 @@ def test_upgrade_switches_the_web_on_for_every_bot_that_has_no_web_binding(tmp_p
     assert bindings() == {(scout, "files", 1), (scout, "web", 1), (off, "web", 0)}
     _alembic(database, "downgrade", "7c3e9a1f5d20")
     assert bindings() == {(scout, "files", 1)}
+
+
+def test_upgrade_switches_make_files_on_for_every_bot_that_has_no_such_binding(tmp_path: Path) -> None:
+    """ADR 0053: bots made before the plugin get it too, one that has it switched off keeps it off."""
+    database = tmp_path / "botdesk.db"
+    _alembic(database, "upgrade", "b7c2e5f81a94")
+    db = sqlite3.connect(database)
+    user = _insert(db, "users", email="ali@acme.dev")
+    org = _insert(db, "organizations")
+    scout = _insert(db, "bots", org_id=org, created_by=user, handle="scout")
+    off = _insert(db, "bots", org_id=org, created_by=user, handle="off")
+    _insert(db, "bot_tools", org_id=org, bot_id=off, plugin_id="workshop", enabled=0)
+    db.commit()
+    db.close()
+
+    def bindings() -> set[tuple[str, str, int]]:
+        db = sqlite3.connect(database)
+        found = set(db.execute("SELECT bot_id, plugin_id, enabled FROM bot_tools"))
+        db.close()
+        return found
+
+    _alembic(database, "upgrade", "9e4b7f2c6d13")
+    assert bindings() == {(scout, "workshop", 1), (off, "workshop", 0)}
+    _alembic(database, "downgrade", "b7c2e5f81a94")
+    assert bindings() == set()

@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentAdapter } from "../../src/local-agents/agents/adapter";
 import { createAgentAdapters } from "../../src/local-agents/agents/registry";
 import { Runner } from "../../src/local-agents/runner";
 import { createDesktopApi } from "../../src/local-agents/server-api";
 import type { AgentId, DetectedAgent, LocalTurn } from "../../src/local-agents/types";
 import { FakeDesktopServer, TOKEN } from "./fake-server";
-import { fakeEnv, localTurn, QUICK, READ_CALENDAR, recorder, SEND_EMAIL, tempFolder } from "./helpers";
+import { FILE_TOOLS, fakeEnv, localTurn, QUICK, READ_CALENDAR, recorder, SEND_EMAIL, tempFolder } from "./helpers";
 
 /*
  * The bot's tools in a whole local turn: the fake Claude Code, Codex and Copilot call them through the
@@ -103,6 +105,56 @@ test("a call the agent cancels is withdrawn, and the turn goes on", async () => 
   await finished("t-1").toMatchObject({ status: "succeeded", reply: "Standup at 10." });
   const [first] = server.toolCalls.get("t-1")!;
   expect(server.withdrawnCalls.get("t-1")).toEqual([first.call.callId]);
+});
+
+for (const id of ["claude-code", "codex", "copilot", "opencode"] as const) {
+  test(`${id}: gets a file people attached, and sends one it made, with no question and no step of its own`, async () => {
+    const made = Buffer.from([0x50, 0x4b, 0, 0xff, 0x0a]);
+    server.tools!.fileTools = FILE_TOOLS;
+    server.files.set("plan.pdf", Buffer.from([0x25, 0x50, 0, 0xfe]));
+    writeFileSync(join(folder.dir, "march.xlsx"), made);
+    startRunner([{ name: "files__fetch", arguments: { path: "plan.pdf" } }, { name: "files__send", arguments: { path: "march.xlsx" } }]);
+    server.addTurn(localTurn({ id: "t-1", agent: id }));
+    await finished("t-1").toMatchObject({ status: "succeeded", reply: "march.xlsx is in the chat." });
+
+    expect([...readFileSync(join(folder.dir, "from-botdesk", "plan.pdf"))]).toEqual([0x25, 0x50, 0, 0xfe]);
+    expect(server.sentFiles).toEqual([{ callId: expect.any(String), path: "march.xlsx", data: made }]);
+    expect(server.toolCalls.size).toBe(0); // not as ordinary calls
+    expect(server.asks.size).toBe(0);
+    expect(server.events("t-1").filter((event) => event.type === "step")).toEqual([]);
+  });
+}
+
+test("a file that may not leave the computer never reaches the server, and the agent hears why", async () => {
+  server.tools!.fileTools = FILE_TOOLS;
+  writeFileSync(join(folder.dir, ".env"), "KEY=1");
+  startRunner([{ name: "files__send", arguments: { path: ".env" } }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: expect.stringContaining("BotDesk doesn't send it") });
+  expect(server.sentFiles).toEqual([]);
+});
+
+test("a server in trouble gets the same file again; one that finds it too big says so once", async () => {
+  server.tools!.fileTools = FILE_TOOLS;
+  writeFileSync(join(folder.dir, "march.xlsx"), "sheet");
+  server.sendFile = (path, times) => (times === 1 ? { status: 503, detail: "Busy" } : { status: "done", text: `${path} is in the chat.`, isError: false });
+  startRunner([{ name: "files__send", arguments: { path: "march.xlsx" } }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: "march.xlsx is in the chat." });
+  expect(new Set(server.sentFiles.map((file) => file.callId)).size).toBe(1);
+
+  server.sendFile = () => ({ status: 413, detail: "Request Entity Too Large" });
+  server.addTurn(localTurn({ id: "t-2" }));
+  await finished("t-2").toMatchObject({ reply: "That file is too big for this BotDesk server." });
+  expect(server.sentFiles).toHaveLength(3);
+});
+
+test("a file that isn't there makes no copy", async () => {
+  server.tools!.fileTools = FILE_TOOLS;
+  startRunner([{ name: "files__fetch", arguments: { path: "nothing.pdf" } }]);
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ reply: "There's no file called that in your folder." });
+  expect(existsSync(join(folder.dir, "from-botdesk"))).toBe(false);
 });
 
 const RECORD = "[BotDesk] Already done in this turn, don't repeat: gmail__send_email to sara@example.com: succeeded.";

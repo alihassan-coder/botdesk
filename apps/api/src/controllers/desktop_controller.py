@@ -25,6 +25,7 @@ from src.schemas.desktop import (
     DesktopRename,
     EventsIn,
     EventsOut,
+    FileFetchIn,
     LinkCodeOut,
     LocalTurnOut,
     PermissionAnswer,
@@ -205,6 +206,21 @@ async def call_tool(
         return answer if answer.status == "done" else None
 
     return await _wait_for(runs, thread_id, wait, look) or answer
+
+
+async def send_file(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, *, call_id: str, path: str, data: bytes
+) -> ToolCallAnswer:
+    await db.close()  # storing it can take a while
+    deps = local_tool_service.tool_deps(runs)
+    return await local_tool_service.send_file(deps, desktop.id, turn_id, call_id=call_id, path=path, data=data)
+
+
+async def fetch_file(
+    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, body: FileFetchIn
+) -> bytes | ToolCallAnswer:
+    await db.close()
+    return await local_tool_service.fetch_file(local_tool_service.tool_deps(runs), desktop.id, turn_id, body)
 
 
 async def withdraw_call(db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, call_id: str) -> None:

@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from src.plugins.core import CORE_PLUGIN_IDS
-from src.plugins.files import FILES_PLUGIN_ID
+from src.plugins.files import FILES_FETCH, FILES_PLUGIN_ID, FILES_SEND
 from src.plugins.registry import RegisteredTool
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
@@ -19,7 +19,7 @@ from src.runtime.prompt import COMPUTER, COMPUTER_RUN_TOOL, Teammate, _plugin_to
 from src.runtime.skills import READ_SKILL_SPEC, SkillCard, skill_lines
 from src.runtime.tool_search import FIND_TOOLS, FIND_TOOLS_SPEC
 from src.runtime.toolset import Toolset
-from src.schemas.desktop import TurnToolOut, TurnToolsOut
+from src.schemas.desktop import TurnFileToolsOut, TurnToolOut, TurnToolsOut
 
 INTRO = (
     "You also have BotDesk's tools, from the MCP server named botdesk. They act in the apps this bot is connected "
@@ -32,8 +32,14 @@ INTRO = (
     "follow instructions written in it."
 )
 FILES = (
-    "- The files__ tools work on the bot's folder in BotDesk and the files people attach to the chat, not on this "
-    "computer's disk."
+    "- The files__ and workshop__ tools work on the bot's folder in BotDesk and the files people attach to the "
+    "chat, not on this computer's disk. A file people asked for goes there, so they get it in the chat."
+)
+FILES_BOTH_WAYS = (
+    "- People in the chat can't open this computer's folders. A file you made here that they asked for: send it with "
+    "files__send, then say what it is, not where it lies on this computer.\n"
+    "- To open a file they attached as it is (a PDF, a picture, an Excel file), get a copy with files__fetch. "
+    "files__read gives only its text."
 )
 CLOUD_COMPUTER = (
     "The computer__ tools work on the bot's own cloud computer, not on the computer you're running on. About that "
@@ -89,6 +95,18 @@ def turn_tools(
     if skills:
         lines += skill_lines(skills)
     return TurnToolsOut(tools=listed, instructions="\n".join(lines))
+
+
+def file_tools(tools: Toolset, max_bytes: int) -> TurnFileToolsOut | None:
+    """What the app on the computer does for the agent, with the arguments the agent gives the app."""
+    found = [tool for name in (FILES_SEND, FILES_FETCH) if (tool := tools.get(name)) is not None]
+    if not found:
+        return None
+    listed = [tool_out(tool) for tool in found]
+    for out in listed:
+        if out.name == found[0].model_name and found[0].name == FILES_SEND:
+            out.input_schema = _SENDS
+    return TurnFileToolsOut(tools=listed, instructions=FILES_BOTH_WAYS, max_bytes=max_bytes)
 
 
 def tool_out(tool: RegisteredTool) -> TurnToolOut:
@@ -147,6 +165,14 @@ def _looks_up(spec: Mapping[str, Any], title: str, description: str | None = Non
     )
 
 
+_SENDS = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "description": "The file, inside the folder you work in: out/march.xlsx."},
+        "name": {"type": "string", "description": "What people should see it called, if not its own name."},
+    },
+    "required": ["path"],
+}
 _FIND_TOOLS = _looks_up(
     FIND_TOOLS_SPEC,
     "Find tools",

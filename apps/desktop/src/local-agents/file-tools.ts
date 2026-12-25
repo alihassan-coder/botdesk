@@ -1,0 +1,116 @@
+/*
+ * The half of `files__send` and `files__fetch` that happens on this computer (ADR 0057): reading the file the
+ * agent wants to give the people in the chat, and writing the copy of one they attached.
+ *
+ * The agent decides by itself what to send, so what may leave is narrow: one file at a time, from the folder it
+ * works in (where a link leads counts, not where it stands), never one that looks like it holds keys or passwords,
+ * and never one with this computer's own token in it. What comes in never replaces anything.
+ */
+import { mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { touchesToolSettings } from "./tool-settings";
+
+export const SEND_FILE = "files__send";
+export const FETCH_FILE = "files__fetch";
+/** Where copies go, inside the bot's working folder. */
+export const FETCHED = "from-botdesk";
+
+const MB = 1024 * 1024;
+const NAME_MAX = 120;
+const MAX_COPIES = 99;
+/** Files people keep keys and passwords in, by name. A sample (`.env.example`) is meant to be shared. */
+const SECRET = /^(?:\.env(?!\.(?:example|sample|template)$)(?:\..*)?|\.npmrc|\.netrc|_netrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|\.dockercfg|credentials(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk))$/i;
+const SECRET_FOLDER = /^\.(?:ssh|aws|azure|gnupg|kube|docker)$/i;
+/** Names Windows keeps for devices, whatever comes after the dot. */
+const RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
+
+export type Outgoing = { name: string; data: Buffer } | { problem: string };
+
+/** The file at `path`, as the agent gave it, ready to be sent; or why it isn't, in a sentence for the agent. */
+export async function readForSending(folder: string, args: Record<string, unknown>, { maxBytes, token }: { maxBytes: number; token: string | null }): Promise<Outgoing> {
+  const path = typeof args.path === "string" ? args.path.trim() : "";
+  if (!path) return { problem: "Say which file: path is where it is, inside the folder you work in." };
+  let real: string;
+  let inside: string;
+  try {
+    real = await realpath(resolve(folder, path));
+    inside = relative(await realpath(folder), real);
+  } catch {
+    return { problem: `There's no file at ${path} in the folder you work in.` };
+  }
+  if (!isInside(inside)) return { problem: "Only a file inside the folder you work in can be sent." };
+  if (looksSecret(inside) || touchesToolSettings(inside)) return { problem: `${basename(real)} looks like a file with keys, passwords or an AI tool's settings, so BotDesk doesn't send it. Tell the person where it is instead.` };
+  let data: Buffer;
+  try {
+    const file = await open(real, "r");
+    try {
+      const about = await file.stat();
+      if (!about.isFile()) return { problem: "That's a folder. Send the files in it one by one, or put them in a zip first." };
+      if (about.size > maxBytes) return { problem: `It's ${sizeOf(about.size)}, and a file can be at most ${sizeOf(maxBytes)}. Make it smaller, or tell the person where it is on this computer.` };
+      data = await file.readFile();
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return { problem: `${basename(real)} couldn't be read.` };
+  }
+  if (data.length > maxBytes) return { problem: `It got bigger than ${sizeOf(maxBytes)} while it was read.` };
+  if (token && data.includes(token)) return { problem: "It holds this computer's own BotDesk key, so it isn't sent." };
+  return { name: nameFor(typeof args.name === "string" ? args.name : "", basename(real)), data };
+}
+
+/** Writes a copy that came from BotDesk into the working folder, next to what's there. Answers its path in that folder. */
+export async function keepFetched(folder: string, path: string, data: Uint8Array): Promise<string> {
+  const to = join(folder, FETCHED);
+  await mkdir(to, { recursive: true });
+  // An agent could have put a link there: the copy would land wherever it leads, and nobody was asked about that.
+  if (!isInside(relative(await realpath(folder), await realpath(to)))) throw new Error(`${FETCHED} leads out of the working folder.`);
+  const name = safeName(path.split("/").at(-1) ?? "");
+  const ending = extname(name);
+  const start = name.slice(0, name.length - ending.length);
+  for (let copy = 1; copy <= MAX_COPIES; copy++) {
+    const as = copy === 1 ? name : `${start} (${copy})${ending}`;
+    try {
+      await writeFile(join(to, as), data, { flag: "wx" });
+      return `${FETCHED}/${as}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((await readFile(join(to, as)).catch(() => null))?.equals(data)) return `${FETCHED}/${as}`; // fetched before
+    }
+  }
+  throw new Error(`There are already ${MAX_COPIES} files called ${name} in ${FETCHED}.`);
+}
+
+/** "1.5 MB", "12 KB". */
+export function sizeOf(bytes: number): string {
+  if (bytes >= MB) return `${Number((bytes / MB).toFixed(1))} MB`;
+  return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`;
+}
+
+function isInside(fromFolder: string): boolean {
+  return fromFolder !== "" && !isAbsolute(fromFolder) && fromFolder.split(sep)[0] !== "..";
+}
+
+function looksSecret(inside: string): boolean {
+  const parts = inside.split(sep);
+  return SECRET.test(parts.at(-1) ?? "") || parts.slice(0, -1).some((part) => SECRET_FOLDER.test(part));
+}
+
+/** What the agent wants it called, with the file's own ending: people open it by that. */
+function nameFor(wanted: string, own: string): string {
+  const name = wanted.trim() ? safeName(wanted.trim().split(/[\\/]/).at(-1) ?? "") : own;
+  const ending = extname(own);
+  return ending && extname(name).toLowerCase() !== ending.toLowerCase() ? `${name}${ending}` : name;
+}
+
+/** A name every system can save a file under. */
+export function safeName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  let safe = name.replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/[. ]+$/, "").trimStart();
+  if (safe.length > NAME_MAX) {
+    const ending = extname(safe).slice(0, 20);
+    safe = safe.slice(0, NAME_MAX - ending.length) + ending;
+  }
+  if (!safe || /^\.+$/.test(safe)) safe = "file";
+  return RESERVED.test(safe) ? `_${safe}` : safe;
+}

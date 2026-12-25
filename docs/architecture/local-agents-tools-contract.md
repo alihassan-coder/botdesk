@@ -71,6 +71,13 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - *Built:* a call that started and whose end nobody knows is told to the agent as such, and is kept as `unknown` when the turn ends: never `failed`, never run again.
 - *Built:* when a turn fails and the backup model takes over, that model is told what the agent already did with these tools, so nothing is done twice.
 
+### Files ([ADR 0057](../adr/0057-files-between-your-computer-and-the-chat.md))
+
+`GET …/tools` also answers `"fileTools": {"tools": [...], "instructions": "...", "maxBytes": 4194304} | null`: `files__send {path, name?}` and `files__fetch {path, shared?}`, in the shape of `tools`. The app offers them with the rest, adds the paragraph to the instructions, and never passes them to `tool-calls`. Null when the bot has no Files.
+
+- `POST /desktop/turns/{id}/files?callId=…&path=march.xlsx`, the file as the raw body (`application/octet-stream`). Answers like `tool-calls`; the same `callId` is the same call. 413 when it's too big. `path` is the name in the bot's folder: the app reads the agent's `path` in the working folder and checks what may leave (`file-tools.ts`).
+- `POST /desktop/turns/{id}/files/fetch` with `{"path", "shared"}`: the file as `application/octet-stream`, whatever its type. A call that failed answers JSON like `tool-calls`, with `isError`. Each ask is a call of its own.
+
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
 
 `204`. The agent stopped waiting: an approval nobody answered expires at once. A call that is running or done stays as it is. Safe to repeat. *Built:* a `callId` may hold slashes (URL-encoded or not).

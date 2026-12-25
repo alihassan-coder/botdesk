@@ -81,6 +81,13 @@ def _database_file_mb(settings: Settings) -> int:
     return min(settings.database_file_max_mb, settings.file_max_mb)
 
 
+async def largest_file(db: AsyncSession, org_id: uuid.UUID, settings: Settings) -> int:
+    """How many bytes one file of this organization may have."""
+    row = await find(db, org_id)
+    built_in = not settings.local_files and (row is None or row.provider == LOCAL)
+    return (_database_file_mb(settings) if built_in else settings.file_max_mb) * MB
+
+
 def view_of(
     row: ComputerProvider | None, settings: Settings, built_in_bytes: int, *, server_full: bool = False
 ) -> StorageOut:

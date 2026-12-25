@@ -9,6 +9,8 @@ describe("what a bot did, in a person's words", () => {
     expect(stepWords(step("web.search", { query: "best CRM" }))).toBe("Searched the web for “best CRM”");
     expect(stepWords(step("web.read", { url: "https://www.example.com/pricing?ref=1" }))).toBe("Read example.com");
     expect(stepWords(step("files.save", { path: "reports/march.csv" }))).toBe("Saved march.csv");
+    expect(stepWords(step("files.send", { path: "march.xlsx" }))).toBe("Sent march.xlsx");
+    expect(stepWords(step("files.fetch"))).toBe("Got a file onto the computer");
   });
 
   it("still reads well when it isn't known what the call was about (a reply saved before this)", () => {

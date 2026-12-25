@@ -46,7 +46,7 @@ from src.runtime.policy import LEVELS, strictest_level
 from src.runtime.prompt import ROSTER_LIMIT, TaskBrief, Teammate, handoff_prompt, undone_text
 from src.schemas.desktop import LocalTurnView
 from src.schemas.run import RunOut
-from src.services import approval_service, push_service, slash_command_service
+from src.services import approval_service, made_files, push_service, slash_command_service
 from src.services.mention_routing import BotAuthor, ChatBots, Reply, route
 from src.services.run_event_service import add_event
 from src.services.thread_service import FILE_PART, FRESH_START, message_out, text_of, text_part
@@ -411,11 +411,12 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: b
     if line.author_type == "system":  # a run's own trigger (a routine's or a trigger's), or what a person undid
         text = routine_prompt(line.parts) or trigger_prompt(line.parts) or undone_text(text_of(line.parts))
         return ChatLine(from_this_bot=False, author_type="user", author="", text=text, message_id=line.id)
+    from_this_bot = line.author_type == "bot" and line.author_id == bot_id
     return ChatLine(
         message_id=line.id,
         from_person=line.author_type == "user",
         work=line.work,
-        from_this_bot=line.author_type == "bot" and line.author_id == bot_id,
+        from_this_bot=from_this_bot,
         author_type=line.author_type,
         author=_label(line.user_name, line.user_handle) or _label(line.bot_name, line.bot_handle),
         text="\n".join(
@@ -424,7 +425,8 @@ def _line(line: Any, *, bot_id: uuid.UUID, handles: dict[str, str], memory_on: b
                 [
                     # Sent with a slash command: the command's instruction instead of the bare "/name".
                     slash_command_service.instruction_of(line.parts, memory_on=memory_on) or text_of(line.parts),
-                    *_file_lines(line.parts, bot_id),
+                    # Its own files are in `work`: a line here would teach it to write such lines itself.
+                    *([] if from_this_bot else _file_lines(line.parts, bot_id)),
                     *_handoff_lines(line.parts, handles),
                 ],
             )
@@ -833,7 +835,7 @@ async def save_reply(
     start_mentioned: bool = True,
 ) -> SavedReply:
     """The bot's reply becomes a message in the chat (`extra_parts`, such as approval cards and
-    tool lines, go before the text; `work`: the digest of what its tools did), with its
+    tool lines, go before the text, and the files it made after it; `work`: the digest of what its tools did), with its
     `message_saved` event. Bots the reply @mentions get queued runs one hop on (ADR 0009); past the
     hop limit, a system message says the chain stopped instead. The caller commits, then starts `runs`.
     `receipt` (ADR 0041) goes below the text and is kept on the run too. `start_mentioned` False (someone
@@ -853,7 +855,8 @@ async def save_reply(
         return SavedReply(message=saved, runs=[], notice=None)
     thread = await db.get(Thread, run.thread_id)
     assert thread is not None  # a run's chat is removed with it
-    parts = [*(extra_parts or []), text_part(text), *([receipt] if receipt else [])]
+    made = await made_files.cards(db, run)
+    parts = [*(extra_parts or []), text_part(text), *made, *([receipt] if receipt else [])]
     if limit_stop:
         # Only the person it works for may continue it, so the web offers it to them alone.
         who = {"requesterId": str(run.requester_id)} if run.requester_id else {}

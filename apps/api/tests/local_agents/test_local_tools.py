@@ -95,7 +95,7 @@ async def test_a_bot_with_no_tools_gets_none_and_no_words_about_them(desk: Desk)
 
     listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
 
-    assert listed.json() == {"tools": [], "instructions": ""}
+    assert listed.json() == {"tools": [], "instructions": "", "fileTools": None}
 
 
 async def test_browser_tools_are_left_out_when_the_worker_is_another_process(desk: Desk) -> None:

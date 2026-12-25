@@ -388,6 +388,8 @@ async def fire_on_schedule(db: AsyncSession, routine_id: uuid.UUID, *, now: date
     if reason := await _over_budget(db, routine, now) or held_up:
         db.add(RoutineRun(routine_id=routine.id, run_id=None, started_at=now, status="skipped", reason=reason))
         return Fired(run=None, skipped=reason)
+    if gives_way:  # before the chat is locked: the order in which a person's decision takes the two
+        await db.execute(select(Approval.id).where(Approval.id.in_(gives_way)).with_for_update())
     run = await _start(db, routine, now=now, settings=settings)
     return Fired(run=run, thread_id=run.thread_id, gives_way=gives_way)
 

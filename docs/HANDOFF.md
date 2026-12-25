@@ -1,4 +1,4 @@
-# Handoff: where the work stands (2026-12-23)
+# Handoff: where the work stands (2026-12-25)
 
 Read this first if you are picking up the work. Delete it when its list is done and [ROADMAP.md](ROADMAP.md) is up to date.
 
@@ -9,7 +9,8 @@ Read this first if you are picking up the work. Delete it when its list is done 
 - **Release 3 is live since 2026-12-23, 14:55** (`main` 74e2caa, section 5), and so is the **desktop app 0.3.0** (tag `desktop-v0.3.0`), which goes with releases 2 and 3.
 - **Undo for files is live since 2026-12-23** (`main` 8a6625d). It waited one release, because a review showed three ways it could lose a person's words (ADR 0051).
 - **Release 4 is live since 2026-12-23, 16:09** (`main` d59915c): bots that work while your laptop is closed, on a computer of your own that's always on ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md)). The command people run is attached to the desktop release **0.4.0** (tag `desktop-v0.4.0`), and the website offers it by itself while the newest release holds it.
-- **Nothing is waiting to be merged.** What comes next is for the owner to choose; the suggestions are in section 7.
+- **Release 5, "bots that finish the job", was built on 2026-12-25** (section 6). The owner's words that day: make bots much more powerful. The desktop app that goes with it is **0.5.0**.
+- What comes next is in section 8.
 - **The Mac test of that command has its own workflow** ("The command on macOS"), because GitHub sometimes has no Mac free and CI must be green to deploy. Look at it before a desktop release.
 - **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
@@ -86,7 +87,21 @@ The `ng/*` branches are the history behind release 1 (`ng/join` holds all of it)
 
 Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backend](backend/README.md#local-turns-wait-and-carry-on-adr-0040)): not tried yet with a real Claude Code or Codex: a limit reached for real, a computer that sleeps in the middle, an agent ended while it waits for an answer.
 
-## 6. Working on this
+## 6. Release 5: bots that finish the job
+
+| Part | What it gives | Read |
+|---|---|---|
+| Real files | Word, Excel, PowerPoint and PDF files, made on our server with any model, and read when people send them; work done with code at Anthropic or OpenAI | [ADR 0053](adr/0053-bots-make-real-files.md) |
+| Coming back | Follow-ups ("I'll check on Thursday"), watches that stay quiet, and long tasks that go on by themselves for up to three more rounds | [ADR 0054](adr/0054-bots-that-come-back-and-carry-on.md) |
+| Files to and from your computer | A bot in your own Claude Code, Codex or OpenCode puts what it made into the chat, and opens what you attach. Needs the desktop app 0.5.0 | [ADR 0057](adr/0057-files-between-your-computer-and-the-chat.md) |
+| Fewer questions | "Always allow" for one command on one computer | [ADR 0056](adr/0056-always-allow-on-your-own-computer.md) |
+| Reading on | A long answer of a tool is kept, and the bot reads the rest of it instead of asking again | `runtime/read_result.py` |
+| More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
+
+- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`. They add columns, a table, and the two new core plugins to every bot there is.
+- **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server.
+
+## 7. Working on this
 
 - The owner isn't a developer: plain words and short progress reports.
 - Never run the API or migrations with the `DATABASE_URL` in `apps/api/.env`: it is a live database. Use `TEST_DATABASE_URL`; Postgres tests empty it, so run one at a time.
@@ -96,10 +111,11 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 - **A red "Desktop app" run whose Mac job has no steps** means that GitHub had no Mac free within 15 minutes, not that something is broken. The release stays a draft; "Re-run failed jobs" finishes it.
 - Waiting on the owner: Claude logo and Anthropic's Commercial Terms; hosting that stays up, needed before about 18 January 2027; an AI key for the scored jobs.
 
-## 7. What could come next
+## 8. What could come next
 
 1. **One real try of everything nobody has tried for real,** with the owner: Undo in a real Gmail account, approvals on a real phone, a real plan that reaches its limit, `botdesk` on a real computer that's always on. The lists are in sections 1, 2 and 5 and in ADR 0052 ("Known").
 2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.
-3. **Hosting that stays up,** before about 18 January 2027 (section 6).
+3. **Hosting that stays up,** before about 18 January 2027 (section 7).
 4. **First real users,** and the scored jobs (`apps/api/evals`) with a real model.
-5. **Smaller:** a bot's time limit starts again after each pause, though the step limit counts the whole run; a person isn't told when a computer is linked to their account; "Put it back" for a file after an undo.
+5. **More power:** a bot in Telegram or Slack; reading back what it did in more apps than Gmail, for the receipt; what a job will cost, before it starts; a cheap model first and a strong one when a check fails.
+6. **Smaller:** a bot's time limit starts again after each pause, though the step limit counts the whole run; a person isn't told when a computer is linked to their account; "Put it back" for a file after an undo.

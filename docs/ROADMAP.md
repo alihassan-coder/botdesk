@@ -195,6 +195,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [ ] Nothing gets lost: a local turn that meets a plan's limit, a sleeping computer or an open question waits and carries on ([ADR 0040](adr/0040-local-turns-wait-and-resume.md)). Built and released (desktop app 0.3.0); left: one try each with a real plan that runs out
 - [x] Bots work while your laptop is closed: the same local agents on a computer of your own that's always on, linked with one command ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md), [how to](always-on-computer.md)). People can use it from the desktop release 0.4.0 on
 - [ ] Always-on computers, later: a Windows service, a Docker image, an update by one word
+- [x] A bot on your own computer puts files into the chat and opens the ones you attach ([ADR 0057](adr/0057-files-between-your-computer-and-the-chat.md)); "Always allow" for one command on one computer ([ADR 0056](adr/0056-always-allow-on-your-own-computer.md))
 - [ ] Local agents, later: a folder per bot chosen in the app
 - [ ] Desktop (released for Windows, macOS and Linux since 0.1.0): code signing, and app sign-ins (Connections) in the normal browser (ADR 0031 §6)
 - [x] "While you were away": Home opens with what your bots really did (from their tools' records), what needs you and what didn't work; a finished job becomes a routine in one click; the same as a daily email, off by default

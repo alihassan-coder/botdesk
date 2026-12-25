@@ -49,7 +49,7 @@ from src.plugins.computer import COMPUTER_PLUGIN_ID
 from src.plugins.registry import RegisteredTool
 from src.plugins.web import CALL_TIMEOUT_SECONDS as WEB_CALL_TIMEOUT_SECONDS
 from src.plugins.web import WEB_PLUGIN_ID
-from src.plugins.workshop import RUN_TIMEOUT_SECONDS, WORKSHOP_PLUGIN_ID, WORKSHOP_RUN, WRITE_TIMEOUT_SECONDS
+from src.plugins.workshop import RUN_TIMEOUT_SECONDS, WORKSHOP_PLUGIN_ID, WORKSHOP_RUNS, WRITE_TIMEOUT_SECONDS
 from src.runtime import approval_rules
 from src.runtime.addresses import GivenAddresses, opening
 from src.runtime.approval_rules import RuleRow
@@ -516,7 +516,7 @@ def time_limit(tool: RegisteredTool, default: float) -> float:
     if tool.plugin_id == WEB_PLUGIN_ID:
         return WEB_CALL_TIMEOUT_SECONDS
     if tool.plugin_id == WORKSHOP_PLUGIN_ID:
-        return RUN_TIMEOUT_SECONDS if tool.name == WORKSHOP_RUN else WRITE_TIMEOUT_SECONDS
+        return RUN_TIMEOUT_SECONDS if tool.name in WORKSHOP_RUNS else WRITE_TIMEOUT_SECONDS
     return default
 
 

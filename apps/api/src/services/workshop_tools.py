@@ -33,8 +33,8 @@ class WorkshopTools:
         self._files = files
         self._code = code
 
-    async def run(self, ctx: ToolContext, args: RunArgs) -> ToolResult:
-        return await self._code.run(ctx, args)
+    async def run(self, ctx: ToolContext, args: RunArgs, company: str = "") -> ToolResult:
+        return await self._code.run(ctx, args, company)
 
     async def write(self, ctx: ToolContext, args: WriteArgs) -> ToolResult:
         path, kind = _what_to_make(args)

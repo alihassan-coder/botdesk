@@ -1192,7 +1192,7 @@ async function checkLeftChats() {
 
 /** Tools that add or remove a bot's files: when one finishes, the Files lists on screen catch up. */
 const FILE_CHANGING_TOOLS = new Set([
-  "files.save", "files.send", "files.edit", "files.delete", "workshop.write", "workshop.run", "browser.download", "browser.screenshot",
+  "files.save", "files.send", "files.edit", "files.delete", "workshop.write", "workshop.run", "workshop.run_at_anthropic", "workshop.run_at_openai", "browser.download", "browser.screenshot",
 ]);
 
 function onRunEvent(orgId: string, event: ApiRunEvent) {

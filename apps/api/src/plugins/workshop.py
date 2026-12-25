@@ -4,8 +4,11 @@
 BotDesk's own server: no code, no other company, the same on every model. The file goes into the bot's folder as
 `files.save` would put it there: versions kept, read back, with Undo; and it's shown in the chat with the bot's reply.
 
-`workshop.run` works something out with code, in the sandbox of the AI company whose key the organization added
-(`services/code_work.py`): for what takes more than laying out words. It's only offered when there's such a key.
+`workshop.run` works something out with code, in the sandbox of the bot's own AI company (`services/code_work.py`): for
+what takes more than laying out words. When that company has none and the organization has a key of another that does,
+the bot gets `workshop.run_at_openai` (or `_anthropic`) instead: the same, but the files go to a company the bot
+doesn't work with, so it counts as sending something out. A tool's risk is fixed, so that takes a tool of its own;
+`code_work.offered` says which of them a run gets.
 
 What they take is forgiving on purpose (rows as CSV, as objects or as JSON text; a table in `text`): a small model
 gets one of those wrong often, and what it meant is clear. What isn't clear, or has no place in the file, is refused
@@ -30,15 +33,24 @@ from src.plugins.files import MAX_SAVE_CHARS, changed
 WORKSHOP_PLUGIN_ID = "workshop"
 WORKSHOP_WRITE = "workshop.write"
 WORKSHOP_RUN = "workshop.run"
+COMPANIES = {"anthropic": "Anthropic", "openai": "OpenAI"}  # that run code in a sandbox (`model_providers/sandboxes`)
 WRITE_TIMEOUT_SECONDS = 90.0  # a big workbook, on a busy server
 RUN_TIMEOUT_SECONDS = 600.0  # another model works, runs code and looks at what came of it: minutes, not seconds
 
 Value = str | int | float | bool | None
 
 
+def run_at(company: str) -> str:
+    """The tool that runs code at a company that isn't the bot's own."""
+    return f"{WORKSHOP_RUN}_at_{company}"
+
+
+WORKSHOP_RUNS = (WORKSHOP_RUN, *(run_at(company) for company in COMPANIES))
+
+
 class WorkshopAccess(Protocol):
     async def write(self, ctx: ToolContext, args: "WriteArgs") -> ToolResult: ...
-    async def run(self, ctx: ToolContext, args: "RunArgs") -> ToolResult: ...
+    async def run(self, ctx: ToolContext, args: "RunArgs", company: str = "") -> ToolResult: ...
     async def confirm(self, ctx: ToolContext, result: ToolResult) -> Confirmation:
         """Whether what `result` says was made is in storage, and opens."""
         ...
@@ -349,6 +361,14 @@ class RunArgs(BaseModel):
     shared: bool = Field(default=False, description="True: keep what it makes in the shared folder.")
 
 
+_USES = (
+    "For sums and statistics over big files, charts as pictures, changing, combining or converting files, or a file "
+    "that needs more than workshop.write can. It takes a few minutes and costs more, so make plain documents, tables "
+    "and slides with workshop.write. It has no internet. Files it makes are kept in your folder and stand with your "
+    "reply."
+)
+
+
 class _Unavailable:
     async def _refuse(self, *_: Any, **__: Any) -> Any:
         raise RuntimeError("Files can't be made here.")
@@ -364,6 +384,32 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
 
     async def run(args: RunArgs, ctx: ToolContext) -> ToolResult:
         return await workshop.run(ctx, args)
+
+    def at_another_company(company: str, name: str) -> ToolSpec:
+        async def run_there(args: RunArgs, ctx: ToolContext) -> ToolResult:
+            return await workshop.run(ctx, args, company)
+
+        def asks(args: RunArgs) -> str:
+            sent = ", ".join(args.files) or "this task"
+            return f"Send {sent} to {name} and work it out there with code: {args.task[:120]}"
+
+        return ToolSpec(
+            name=run_at(company).removeprefix(f"{WORKSHOP_PLUGIN_ID}."),
+            title=f"Work it out with code at {name}",
+            description=(
+                f"Have something worked out by running code in a sandbox at {name}. That isn't the AI company you work "
+                f"with, so the task and the files go to another company, and a person may be asked first. {_USES}"
+            ),
+            args_model=RunArgs,
+            risk="external-send",
+            handler=run_there,
+            untrusted_output=True,
+            summarize=asks,
+            confirm=confirm,
+            undo=undo,
+            changed=changed,
+            done=lambda args: f"{', '.join(args.make) or 'It'} worked out with code at {name}",
+        )
 
     async def confirm(_args: BaseModel, result: ToolResult, ctx: ToolContext) -> Confirmation:
         return await workshop.confirm(ctx, result)
@@ -403,11 +449,8 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
                 name="run",
                 title="Work it out with code",
                 description=(
-                    "Have something worked out by running code, in a sandbox at the AI company of this bot: sums and "
-                    "statistics over big files, charts as pictures, changing, combining or converting files, or a "
-                    "file that needs more than workshop.write can. It takes a few minutes and costs more, so make "
-                    "plain documents, tables and slides with workshop.write. It has no internet, and the files you "
-                    "give go to that company. Files it makes are kept in your folder and stand with your reply."
+                    "Have something worked out by running code, in a sandbox at the AI company you work with, where "
+                    f"the files you give go. {_USES}"
                 ),
                 args_model=RunArgs,
                 risk="write-internal",
@@ -419,6 +462,7 @@ def manifest(access: WorkshopAccess | None = None) -> PluginManifest:
                 changed=changed,
                 done=lambda args: f"{', '.join(args.make)} made with code" if args.make else "Worked out with code",
             ),
+            *(at_another_company(company, name) for company, name in COMPANIES.items()),
         ),
         auth=None,
     )

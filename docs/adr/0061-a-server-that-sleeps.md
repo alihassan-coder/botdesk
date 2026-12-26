@@ -1,6 +1,6 @@
 # ADR 0061: A server that sleeps
 
-Status: proposed, 2026-12-26. Not built. Builds on [ADR 0032](0032-public-server-on-vercel.md) (the public server), [ADR 0013](0013-the-job-queue-lands.md) (the job queue), [ADR 0004](0004-agent-runtime-and-safety.md) (unknown outcomes) and [ADR 0040](0040-local-turns-wait-and-resume.md) (local turns wait). The facts, with their sources, are in [a server that sleeps](../research/a-server-that-sleeps.md).
+Status: accepted, 2026-12-26, with the four changes under [What was decided on top](#what-was-decided-on-top). Not built yet. Builds on [ADR 0032](0032-public-server-on-vercel.md) (the public server), [ADR 0013](0013-the-job-queue-lands.md) (the job queue), [ADR 0004](0004-agent-runtime-and-safety.md) (unknown outcomes) and [ADR 0040](0040-local-turns-wait-and-resume.md) (local turns wait). The facts, with their sources, are in [a server that sleeps](../research/a-server-that-sleeps.md).
 
 ## Context
 
@@ -184,6 +184,13 @@ On Vercel, after the release: the measurements of step 0 again; a routine at nig
 2. Set `WORKER_SLEEPS=false` and deploy, or it goes back to sleep.
 
 The table `worker_state` can stay. Alarms still on their way find the worker awake. Pages and desktop apps follow what the server tells them.
+
+## What was decided on top
+
+1. **Steps 1 and 2 are built before step 0 is measured,** because the database is out of its hours until its next period and the parts are the same whatever the measurement says. Nothing of step 2 is on until `WORKER_SLEEPS=true`, and that is set only after step 0 on the live server.
+2. **A server whose database doesn't answer says so within 5 seconds.** Today each request hangs for 30 and holds the API's memory, the strictest of the three budgets, all that time. After one failure, requests are refused at once with 503 `database_unavailable` and a plain sentence; one of them asks the database again every 10 seconds. The page says "BotDesk's database isn't answering. Your work is saved." instead of an error.
+3. **Mail is checked every hour while the server sleeps.** It's a setting, `MAIL_CHECK_MINUTES_ASLEEP=60`.
+4. **Step 3 begins with the pages.** They're the same for every server and need no beta feature. The desktop app's doorbell comes after step 0, with whichever of its two ways was measured to work.
 
 ## What we need from the owner
 

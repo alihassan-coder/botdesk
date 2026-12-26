@@ -63,6 +63,7 @@ async def answer(
             text=body.text,
             for_everyone=body.for_everyone,
             replaces=[(seen.id, seen.text) for seen in body.replaces],
+            keep_both=body.keep_both,
             drop=body.drop,
         )
     return await _changed(db, runs, lesson, person)

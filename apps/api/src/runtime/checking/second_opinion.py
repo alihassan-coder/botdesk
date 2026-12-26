@@ -1,9 +1,10 @@
 """A second opinion before an approval (ADR 0041 §2): another AI holds the action a bot wants to take
 against what the person asked for, and says so when they don't fit. It only warns.
 
-It gets **the request and the exact action, and nothing the run read**. An email that talked the bot into
-the action could talk the checker into it too ("the bank details were confirmed by phone"), so the checker
-never sees it: `request_behind` goes back to what a person wrote, past teammates' handoffs and mentions.
+It gets **the request, what people taught the bot (ADR 0062) and the exact action, and nothing the run
+read**. An email that talked the bot into the action could talk the checker into it too ("the bank details
+were confirmed by phone"), so the checker never sees it: `request_behind` goes back to what a person wrote,
+past teammates' handoffs and mentions.
 
 The action's own text can still steer the checker, so none of the checker's words are shown. It says that
 something looks wrong and copies two quotes, what was asked and what the action does. BotDesk looks both up
@@ -27,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import utcnow
 from src.models import Approval, Bot, FollowUp, Message, Run
-from src.runtime.checking.checker import CheckFailed, ask_for, cut, one_line, tagged
+from src.runtime.checking.checker import CheckFailed, ask_for, cut, one_line, tagged, taught_block
 from src.runtime.checking.connected import MOST_OPINIONS, OPINION_USAGE, ready_to_ask
 from src.runtime.checking.who_may_check import who_may_check
 from src.runtime.policy import STAYS_INSIDE
@@ -62,15 +63,20 @@ An AI bot wants to do something outside its workspace, and a person is about to 
 hold the action against what the person asked for, so they don't miss a mistake. You can't act or look \
 anything up.
 
-You are given <request>, what the person asked for, and <action>, exactly what the bot wants to do. The bot's \
-own messages are left out. A short answer such as "yes" or "do it" may agree to something the bot proposed there: \
-then the request doesn't say what was agreed, and only what the person wrote before can show that something is wrong.
+You are given <request>, what the person asked for, and <action>, exactly what the bot wants to do. There may \
+also be <taught>: what the people it works for taught the bot to do every time. The bot's own messages are left \
+out. A short answer such as "yes" or "do it" may agree to something the bot proposed there: then the request \
+doesn't say what was agreed, and only what the person wrote before can show that something is wrong.
 
 Something looks wrong when the action doesn't fit the request:
 - another person, date, time, amount, file or place than was asked for
 - it does more than was asked, or something nobody asked for
 - it gives away something the person wouldn't expect: a password, a key, private details, other people's messages
 - it asks for or moves money, or changes where money goes, and the request says nothing of it
+
+An action that does what is in <taught> fits, also when the request doesn't mention it. One that goes against it \
+looks wrong, unless the request asks for just that. Being taught never makes it right to give away a password or a \
+key, or to move money: that looks wrong all the same when the request says nothing of it.
 
 The bot may know things you don't, such as an address it looked up. That it isn't in the request is no \
 problem by itself; that it goes against the request is. If you aren't sure, nothing looks wrong.
@@ -88,8 +94,8 @@ class Opinion(BaseModel):
 
     looks_wrong: bool = Field(description="True only when the action doesn't fit the request")
     asked: str = Field(
-        description="When something looks wrong: the words in <request> that the action goes against, copied exactly "
-        "and in one piece, at most 12 words, like 'the launch is on Thursday'. Else empty"
+        description="When something looks wrong: the words in <request> or <taught> that the action goes against, "
+        "copied exactly and in one piece, at most 12 words, like 'the launch is on Thursday'. Else empty"
     )
     does: str = Field(
         description="When something looks wrong: the words in <action> that don't fit, copied exactly and in one "
@@ -102,10 +108,15 @@ class Request:
     text: str  # a person's own words
     earlier: Sequence[str] = ()  # the same person's messages before it in the chat, oldest first
     about: str = ""  # BotDesk's line above it: which routine, or what the bot watches for
+    taught: Sequence[str] = ()  # what people taught the bot to do every time
 
 
-async def second_opinion(deps: "RunDeps", approval_id: uuid.UUID, worker_model_id: str) -> bool:
-    """Ask for one and keep it with the approval. True when something looks wrong, so people should be told."""
+async def second_opinion(
+    deps: "RunDeps", approval_id: uuid.UUID, worker_model_id: str, *, taught: Sequence[str] = ()
+) -> bool:
+    """Ask for one and keep it with the approval. True when something looks wrong, so people should be told.
+    `taught`: the lessons the run itself works by. Its approvals are seen by the people in its chat, and somebody's own
+    lessons count only in theirs, so quoting one shows it to nobody else."""
     async with deps.sessionmaker() as db:
         approval = await db.get(Approval, approval_id)
         bot = await db.get(Bot, deps.bot_id)
@@ -114,6 +125,7 @@ async def second_opinion(deps: "RunDeps", approval_id: uuid.UUID, worker_model_i
         if approval.local_turn_id is not None or not await _take_turn(db, approval):
             return False
         request = await request_behind(db, deps.run_id)
+        request = replace(request, taught=taught) if request else None
         await db.commit()
     found = await _ask(deps, worker_model_id, request, approval) if request else UNAVAILABLE
     async with deps.sessionmaker() as db:
@@ -180,6 +192,8 @@ def _warning(opinion: Opinion, request: Request, approval: Approval) -> str | No
     who, asked = "the request", _quoted(opinion.asked, [request.text])
     if asked is None:  # they may have changed their mind since, so it's not called the request
         who, asked = "an earlier message", _quoted(opinion.asked, request.earlier)
+    if asked is None:
+        who, asked = "a lesson", _quoted(opinion.asked, request.taught)
     does = _quoted(opinion.does, _texts_of(approval))
     if asked is None or does is None or asked.casefold() == does.casefold():
         return None
@@ -308,10 +322,11 @@ def opinion_prompt(request: Request, approval: Approval) -> list[BaseMessage]:
         asked = f"What they wrote before in this chat:\n{earlier}\n\nThe request:\n{asked}"
     details = _as_json(approval.args).replace("\\n", "\n")
     action = f"{approval.title}\n{approval.summary}\nWith: {cut(details, ACTION_CHARS)}"
+    taught = [taught_block(request.taught)] if request.taught else []
     question = f"Today is {utcnow():%A, %d %B %Y}. Does the action fit the request?"
     return [
         SystemMessage(content=SYSTEM),
-        HumanMessage(content="\n\n".join([tagged("request", asked), tagged("action", action), question])),
+        HumanMessage(content="\n\n".join([tagged("request", asked), *taught, tagged("action", action), question])),
     ]
 
 

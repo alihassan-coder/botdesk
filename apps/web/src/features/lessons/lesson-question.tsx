@@ -23,12 +23,15 @@ interface LessonQuestionProps {
 export function LessonQuestion({ lesson, botName, taughtBy, sending, isFull, takesFocus, onAnswer }: LessonQuestionProps) {
   const [draft, setDraft] = useState<string>();
   const [forEveryone, setForEveryone] = useState(lesson.forEveryone && lesson.canTeachEveryone);
+  /** It only looks like the opposite of one that's kept: they say different things, so both count. */
+  const [keepBoth, setKeepBoth] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const backToEdit = useRef(false);
   const isEditing = draft !== undefined;
   const words = draft?.trim();
   const busy = sending !== null;
+  const rivals = takesPlaceOf(lesson, forEveryone);
 
   useEffect(() => {
     if (isEditing || !backToEdit.current) return;
@@ -54,12 +57,19 @@ export function LessonQuestion({ lesson, botName, taughtBy, sending, isFull, tak
         <blockquote className="mt-2 rounded-xl bg-muted/60 p-3 text-[15px] leading-snug text-pretty wrap-anywhere">{lesson.text}</blockquote>
       )}
       <p className="mt-2 text-xs text-muted-foreground">{whatHappened(lesson, taughtBy)}</p>
-      {takesPlaceOf(lesson, forEveryone).map((each) => <Beside key={each.id} lesson={each} before="It takes the place of:" isGone />)}
+      <div aria-live="polite">
+        {rivals.map((each) => <Beside key={each.id} lesson={each} before={keepBoth ? "This one stays too:" : "It takes the place of:"} isGone={!keepBoth} />)}
+      </div>
+      {rivals.length > 0 && (
+        <Button size="xs" variant="outline" className="mt-2 max-sm:h-11 max-sm:px-3" disabled={busy || isFull} onClick={() => setKeepBoth(!keepBoth)}>
+          {keepBoth ? "Replace it" : rivals.length > 1 ? "Keep them all" : "Keep both"}
+        </Button>
+      )}
       {staysBeside(lesson, forEveryone).map((each) => <Beside key={each.id} lesson={each} before="Everyone taught it:" after="In your own chats, yours counts instead." />)}
       <LessonScope botName={botName} forEveryone={forEveryone} canTeachEveryone={lesson.canTeachEveryone} onChange={setForEveryone} disabled={busy || isFull} />
       {!isFull && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" className="max-sm:h-11" disabled={busy || words === ""} onClick={() => onAnswer(yesTo(lesson, { text: words || lesson.text, forEveryone }))}>
+          <Button size="sm" className="max-sm:h-11" disabled={busy || words === ""} onClick={() => onAnswer(yesTo(lesson, { text: words || lesson.text, forEveryone, keepBoth }))}>
             {sending === "yes" ? <Spinner /> : <Check />} Yes, remember
           </Button>
           {isEditing ? (

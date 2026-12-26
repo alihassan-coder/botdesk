@@ -979,7 +979,6 @@ export interface FollowUp {
   createdAt: ISODate;
 }
 
-/** One sentence a bot works by because a person corrected it, or asks to (ADR 0062), as you may see it. */
 /** A lesson the bot works by, as another one that says the opposite shows it. */
 export interface KeptLesson {
   id: ID;
@@ -987,6 +986,7 @@ export interface KeptLesson {
   forEveryone: boolean;
 }
 
+/** One sentence a bot works by because a person corrected it, or asks to (ADR 0062), as you may see it. */
 export interface Lesson {
   id: ID;
   botId: ID;
@@ -1047,10 +1047,10 @@ export interface BotLessonsLoad {
   page?: BotLessons;
 }
 
-/** The person's answer: keep it (these words, for whom, which ones it replaces as they read them, and what they
- * chose to make room), or keep nothing. */
+/** The person's answer: keep it (these words, for whom, which ones it replaces as they read them, or both of them,
+ * and what they chose to make room), or keep nothing. */
 export type LessonAnswer =
-  | { answer: "remember"; text: string; forEveryone: boolean; replaces: Pick<KeptLesson, "id" | "text">[]; drop?: ID[] }
+  | { answer: "remember"; text: string; forEveryone: boolean; replaces: Pick<KeptLesson, "id" | "text">[]; keepBoth?: true; drop?: ID[] }
   | { answer: "just-once" };
 
 /** You asked a bot for the same thing at the same time a few days running, so it offers to do it by itself (ADR 0065). */

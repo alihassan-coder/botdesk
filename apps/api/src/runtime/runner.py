@@ -64,6 +64,7 @@ from src.runtime.checking.second_opinion import second_opinion
 from src.runtime.event_bus import EventBus
 from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
 from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
+from src.runtime.graph.context import _taught as taught_in
 from src.runtime.graph.rounds import NEXT_ROUND, may_go_on
 from src.runtime.lesson_writer import suggest_job
 from src.runtime.limits import ROUNDS, RunLimits, time_limit_message
@@ -907,7 +908,9 @@ class RunManager:
         """Another AI holds the action against the request while people already see the approval (ADR 0041).
         They hear about it only when something looks wrong."""
         state = (await self._graph.aget_state(self._config(ticket))).values
-        if not await second_opinion(self._deps(ticket, reporter), approval_id, state.get("model_id", "")):
+        kept = taught_in(cast(RunState, state))
+        taught, model_id = [*kept.everyone, *kept.own], state.get("model_id", "")
+        if not await second_opinion(self._deps(ticket, reporter), approval_id, model_id, taught=taught):
             return
         async with self.sessionmaker() as db:
             view = await approval_service.view_by_id(db, approval_id)

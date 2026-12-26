@@ -100,6 +100,15 @@ export const SCREENS: Screen[] = [
     },
   },
   {
+    name: "lesson-keep-both",
+    path: "/chat/t_sales",
+    first: async (page) => {
+      const card = page.getByRole("group", { name: /^Lesson: Offer at most/ });
+      await card.getByRole("button", { name: "Keep both" }).click();
+      await card.evaluate((each) => each.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
     name: "lesson-edit",
     path: "/chat/t_sales",
     first: async (page) => {

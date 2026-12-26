@@ -11,6 +11,7 @@ from src.runtime.lessons import Taught
 from src.runtime.local_prompt import TurnContext, turn_instructions
 from src.runtime.prompt import TAUGHT, TAUGHT_BY_THEM, system_text
 from tests.checking.test_check_step import Office, office
+from tests.checking.test_second_opinion import FRIDAY
 from tests.lessons.conftest import DISCOUNT
 from tests.local_agents.conftest import Desk, desk
 
@@ -125,3 +126,16 @@ async def test_an_agent_on_a_computer_works_by_them_and_passes_new_ones_on(desk:
         assert run is not None
         (lesson,) = [each for each in await db.scalars(select(Lesson)) if each.run_id == run_id]
     assert (lesson.said, lesson.taught_by) == ("from now on always run the tests first", run.requester_id)
+
+
+async def test_who_gives_a_second_opinion_on_an_approval_knows_them(office: Office) -> None:
+    """Else doing as it was taught looks like something nobody asked for, and going against it like nothing at all."""
+    await kept(office, "Sign as The Acme team.")
+    await kept(office, "Never say Friday, say the date.", own=True)
+    office.worker.script = [FRIDAY, "Sent."]
+    office.checker.answers = [{"looks_wrong": True, "asked": "Never say Friday", "does": "It's on Friday"}]
+    await office.run("Tell Sara when the launch is")
+    (asked,) = office.checker.prompts
+    assert "<taught>\n- Sign as The Acme team.\n- Never say Friday, say the date.\n</taught>" in asked
+    (approval,) = (await office.client.get(f"{office.org}/approvals")).json()
+    assert approval["secondOpinion"]["sentence"] == "a lesson says “Never say Friday”, but this says “It's on Friday”"

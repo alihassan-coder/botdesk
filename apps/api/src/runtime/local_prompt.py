@@ -8,8 +8,8 @@ When the turn continues the agent's session, it gets only the messages after the
 (it has read the rest already).
 
 Its instructions go to the agent separately: what any bot is told, from the same words as `runtime.prompt`.
-Who it is and where its answer goes, the bot's own instructions, what it remembers, the chat's summary, the
-task a teammate handed it, and today's date.
+Who it is and where its answer goes, the bot's own instructions, what people taught it, what it remembers,
+the chat's summary, the task a teammate handed it, and today's date.
 """
 
 import re
@@ -17,15 +17,19 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from src.runtime.lessons import NOTHING_TAUGHT, Taught
 from src.runtime.prompt import (
     MEMORIES_INTRO,
     SUMMARY_CLOSE,
     SUMMARY_INTRO,
     SUMMARY_OPEN,
+    TAUGHT,
+    TAUGHT_BY_THEM,
     TaskBrief,
     memory_line,
     now_text,
     task_line,
+    taught_lines,
 )
 
 PROMPT_CHARS = 100_000
@@ -77,16 +81,18 @@ class TurnContext:
     memories: Sequence[str] = ()
     summary: str | None = None  # of the chat's older messages
     task: TaskBrief | None = None  # handed over by a teammate
+    taught: Taught = NOTHING_TAUGHT  # by the people who corrected the bot (ADR 0062)
 
 
 def turn_instructions(
     *, name: str, handle: str, person: str, instructions: str, context: TurnContext | None = None
 ) -> str:
     """What the agent is told before the chat. When it's too long, the summary and the memories are cut,
-    never the bot's own instructions. The date is added when the turn is taken (`dated`)."""
+    never the bot's own instructions or what people taught it. The date is added when the turn is taken (`dated`)."""
     context = context or TurnContext()
     who = WHO.format(name=name, handle=handle, person=person)
-    own = instructions.strip()
+    lessons = taught_lines(TAUGHT, context.taught.everyone) + taught_lines(TAUGHT_BY_THEM, context.taught.own)
+    own = "\n".join([instructions.strip(), *lessons]).strip()
     task = task_line(context.task) if context.task else ""
     room = INSTRUCTIONS_CHARS - _DATE_ROOM - _length([who, own, task])
     memories = _memories(context.memories, room // 2)

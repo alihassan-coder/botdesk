@@ -1,5 +1,5 @@
 """Tools answered inside the graph, not by the tool pipeline: they change nothing and need no
-approval (find_tools, read_skill, read_result, update_plan)."""
+approval (find_tools, read_skill, read_result, update_plan, suggest_lesson)."""
 
 from langchain_core.messages import (
     ToolMessage,
@@ -13,6 +13,7 @@ from src.runtime.graph.context import _skill_cards, _toolset
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_offer import _matching_names
+from src.runtime.lesson_tool import TELL_LESSON, pass_on
 from src.runtime.plans import UPDATE_PLAN, plan_part, plan_steps, updated_text
 from src.runtime.skills import READ_SKILL, not_found_text, read_text
 from src.services import (
@@ -91,3 +92,14 @@ async def update_plan(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
     answer = ToolMessage(content=content, tool_call_id=first["id"], name=UPDATE_PLAN)
     changes["turns"] = [*state.get("turns", []), message_to_dict(answer)]
     return changes
+
+
+async def suggest_lesson(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
+    """`suggest_lesson` (ADR 0062): a person told the bot how to work from now on. Kept until the run ends; then
+    BotDesk asks them. Only words they really wrote are taken."""
+    first, *rest = state["pending_calls"]
+    async with runtime.context.sessionmaker() as db:
+        content, _ = await pass_on(db, runtime.context.run_id, first.get("args") or {})
+        await db.commit()
+    answer = ToolMessage(content=content, tool_call_id=first["id"], name=TELL_LESSON)
+    return {"pending_calls": rest, "turns": [*state.get("turns", []), message_to_dict(answer)]}

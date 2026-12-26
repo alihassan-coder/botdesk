@@ -15,6 +15,7 @@ from src.models.file_blob import FileBlob
 from src.models.file_version import FileVersion
 from src.models.follow_up import FollowUp
 from src.models.invitation import Invitation
+from src.models.lesson import Lesson
 from src.models.mcp_server import McpServer
 from src.models.memory_key import MemoryKey
 from src.models.oauth_flow import OAuthFlow
@@ -53,6 +54,7 @@ __all__ = [
     "FileVersion",
     "FollowUp",
     "Invitation",
+    "Lesson",
     "LocalTurn",
     "McpServer",
     "Membership",

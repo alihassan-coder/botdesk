@@ -75,6 +75,9 @@ class RunState(TypedDict, total=False):
     # Skills (ADR 0025; missing in older checkpoints: none): the bot's skills when the run started,
     # {"name", "description"}, as its system prompt lists them. `read_skill` reads them fresh.
     skills: list[dict[str, str]]
+    # What people taught the bot (ADR 0062; missing in older checkpoints: nothing), as it was when the run started:
+    # {"everyone": […], "own": […]}, the sentences. One taught meanwhile counts from the next run on.
+    taught: dict[str, list[str]]
     # The backup model (missing in older checkpoints: none): answers when `model_id`'s provider can't
     # serve us, then becomes `model_id` for the rest of the run, and this is emptied.
     backup_model_id: str

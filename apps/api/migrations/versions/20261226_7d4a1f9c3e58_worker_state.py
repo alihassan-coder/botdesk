@@ -1,7 +1,7 @@
 """A worker that is switched on only for work (ADR 0061): whether it's awake.
 
 Revision ID: 7d4a1f9c3e58
-Revises: 3f8a6c1d7b42
+Revises: 7d2c5e9b1a43
 Create Date: 2026-12-26 12:00:00
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "7d4a1f9c3e58"
-down_revision: str | Sequence[str] | None = "3f8a6c1d7b42"
+down_revision: str | Sequence[str] | None = "7d2c5e9b1a43"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

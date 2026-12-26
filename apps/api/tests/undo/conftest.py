@@ -147,7 +147,9 @@ class Desk:
             await db.commit()
 
     async def undo(self, *ids: str) -> httpx.Response:
-        return await self.team.client.post(f"{self.org}/actions/undo", json={"actionIds": list(ids)})
+        answered = await self.team.client.post(f"{self.org}/actions/undo", json={"actionIds": list(ids)})
+        await self.team.app.state.runs.wait_until_idle()  # it may look for a lesson (ADR 0062) on the one connection
+        return answered
 
     async def undone(self, *ids: str) -> dict[str, Any]:
         response = await self.undo(*ids)

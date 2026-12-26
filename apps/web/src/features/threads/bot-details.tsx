@@ -19,6 +19,7 @@ import { BotCloudComputer } from "@/features/computer/bot-cloud-computer";
 import { BotFiles } from "@/features/files/bot-files";
 import { FollowUpCard } from "@/features/follow-ups/follow-up-card";
 import { useFreshFollowUps } from "@/features/follow-ups/waiting-follow-ups";
+import { BotLessons } from "@/features/lessons/bot-lessons";
 import { BotWaits } from "@/features/local-turns/bot-waits";
 import { BotMemories } from "@/features/memory/bot-memories";
 import { RemoveBotButton } from "@/features/bots/remove-bot-button";
@@ -84,6 +85,7 @@ function Profile({ bot }: { bot: Bot }) {
       </dl>
       <BudgetThisMonth bot={bot} />
       <BotTrust bot={bot} />
+      <BotLessons bot={bot} />
     </div>
   );
 }

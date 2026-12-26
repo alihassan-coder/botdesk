@@ -18,7 +18,7 @@ from langgraph.types import interrupt
 
 from src.models import Run
 from src.models.desktop import OPEN_TURN_STATES, parse_local_agent_model
-from src.runtime.graph.context import _task_brief
+from src.runtime.graph.context import _task_brief, _taught
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import LocalAgentUnavailable, RunError, RunStopped
 from src.runtime.graph.state import RunState
@@ -47,7 +47,10 @@ async def desktop_turn(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
                 history=_lines(state),
                 reply_message_id=uuid.UUID(message_id),
                 context=TurnContext(
-                    memories=state.get("memories", []), summary=state.get("summary"), task=_task_brief(state)
+                    memories=state.get("memories", []),
+                    summary=state.get("summary"),
+                    task=_task_brief(state),
+                    taught=_taught(state),
                 ),
             )
             await db.commit()

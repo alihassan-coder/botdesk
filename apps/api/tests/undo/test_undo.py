@@ -40,7 +40,7 @@ async def test_a_draft_is_undone_from_its_receipt(office: Office) -> None:
     assert row["undo"] == {"actionIds": [row["actionId"]], "removes": []} and row["undone"] is None
     assert row["actionIds"] == [row["actionId"]]
 
-    answered = await office.client.post(f"{office.org}/actions/undo", json=row["undo"])
+    answered = await office.undo(row["undo"])
     assert answered.status_code == 200, answered.text
     answer = answered.json()
     assert answer["results"] == [
@@ -83,7 +83,7 @@ async def test_a_saved_file_is_undone_too(office: Office) -> None:
     await office.run()
     _, receipt = await office.last()
     (row,) = [row for row in receipt["rows"] if row["undo"]]
-    answer = (await office.client.post(f"{office.org}/actions/undo", json=row["undo"])).json()
+    answer = (await office.undo(row["undo"])).json()
     assert answer["results"][0]["detail"] == "The file is back the way it was."
     (file,) = (await office.client.get(f"{office.org}/files", params={"botId": office.bot_id})).json()
     assert (await office.client.get(f"{office.org}/files/{file['id']}/content")).text == "Ship on Friday."

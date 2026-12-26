@@ -48,6 +48,7 @@ async def get_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> BotOut
 
 BUDGET_ADMINS_ONLY = "Only owners and admins can change budgets."
 LIMITS_ADMINS_ONLY = "Only owners and admins can change a bot's limits per task."
+INSTRUCTIONS_NOT_YOURS = "You can't change this bot's instructions."
 FULL_ACCESS_ADMINS_ONLY = "Only owners and admins can give a bot Full access."
 DEFAULT_BOT_BUDGET_USD: int = BotIn.model_fields["monthly_budget_usd"].default
 
@@ -99,6 +100,8 @@ async def update_bot(
     ):
         raise Forbidden(LIMITS_ADMINS_ONLY)
     _require_may_give(access, body.security_level, bot.security_level)
+    if body.instructions not in (None, bot.instructions) and not bot_service.may_instruct(access.role):
+        raise Forbidden(INSTRUCTIONS_NOT_YOURS)
     if body.model_id and body.model_id != bot.model_id:  # a model picked earlier stays valid
         await provider_service.require_usable_model(
             db, access.org.id, body.model_id, settings, member_id=access.user.id

@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, WakesFirst, origin_of
+from src.api.middleware import UNSAFE_METHODS, BodySizeLimit, OriginCheck, ServerTrouble, WakesFirst, origin_of
 from src.api.v1.router import api_router
 from src.core import breaker
 from src.core.access_log import quiet_http_clients, redact_access_log
@@ -161,7 +161,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
         """The database can't be reached: said in plain words, at once. Its other errors stay a 500."""
         if not isinstance(error.orig, breaker.NotAnswering):
             raise error
-        return await app_error(request, DatabaseUnavailable())
+        return await app_error(request, DatabaseUnavailable(changes=request.method in UNSAFE_METHODS))
 
     app.include_router(api_router)
     return app

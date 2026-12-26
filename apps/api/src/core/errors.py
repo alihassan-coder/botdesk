@@ -51,10 +51,15 @@ class Unavailable(AppError):
 
 
 class DatabaseUnavailable(Unavailable):
-    """No connection to the database can be made (`core.breaker`). The web shows its own notice for the code."""
+    """No connection to the database can be made (`core.breaker`). The web shows its own notice for the code.
+    `changes`: the request was to change something, and nobody knows whether that was saved before."""
 
-    def __init__(self) -> None:
-        message = "BotDesk's database isn't answering right now. Try again in a minute."
+    def __init__(self, *, changes: bool) -> None:
+        message = (
+            "BotDesk's database stopped answering. Check whether this was saved before you try again."
+            if changes
+            else "BotDesk's database isn't answering right now. Try again in a minute."
+        )
         super().__init__(message, code="database_unavailable")
 
 

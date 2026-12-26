@@ -106,6 +106,10 @@ export class Chrome {
     return chrome;
   }
 
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+
   on(listener: (event: CdpEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

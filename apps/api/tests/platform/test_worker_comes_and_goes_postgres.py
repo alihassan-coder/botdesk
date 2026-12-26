@@ -41,11 +41,27 @@ class Host:
         self.settings = settings
         self.vercel = FakeVercel()
         self.vercel.before = self._hear
+        self.vercel.rings = self._ring
+        self.web: httpx.AsyncClient | None = None  # the web service's way to the API
         self.chance = random.Random(61)  # noqa: S311 - not a secret
         self.wanted = 0
         self.starts = 0
         self._workers: list[asyncio.Task[None]] = []
         self._ending: list[asyncio.Task[None]] = []
+        self._ringing: list[asyncio.Task[None]] = []
+
+    def _ring(self, alarm: dict[str, Any]) -> None:
+        """Only an alarm that rings at once: the others are for minutes from now."""
+        if "mark" in alarm:
+            self._ringing.append(asyncio.create_task(self._receive(alarm)))
+
+    async def _receive(self, alarm: dict[str, Any]) -> None:
+        """`apps/web/src/app/queues/wake-worker`."""
+        await asyncio.sleep(self.chance.random() * 0.2)
+        await self._hear("1")
+        assert self.web is not None
+        answer = await self.web.post("/api/v1/health/worker/alarm", json={"mark": alarm["mark"]})
+        assert answer.status_code == 204, answer.text
 
     async def _hear(self, what: str) -> None:
         if what == "0":
@@ -93,9 +109,9 @@ class Host:
             await engine.dispose()
 
     async def close(self) -> None:
-        for task in [*self._ending, *self._workers]:
+        for task in (tasks := [*self._ringing, *self._ending, *self._workers]):
             task.cancel()
-        await asyncio.gather(*self._ending, *self._workers, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @pytest.fixture
@@ -118,6 +134,7 @@ async def _server(tmp_path: Path, **changes: Any) -> AsyncIterator[tuple[FastAPI
     host = Host(settings)
     app = create_app(settings, outbound=host.vercel.transport)
     async with app.router.lifespan_context(app), await _client_for(app) as client:
+        host.web = client
         try:
             yield app, client, host
         finally:

@@ -51,6 +51,21 @@ async def test_an_alarm_is_a_message_that_comes_later(tmp_path: Path) -> None:
     assert alarm["vqs-deployment-id"] == "dpl_test"
 
 
+async def test_a_rehearsal_is_an_alarm_that_rings_now_with_a_mark(tmp_path: Path) -> None:
+    fake = FakeVercel()
+    now = utcnow()
+    vercel = Vercel(_settings(tmp_path), fake.transport)
+    await vercel.set_alarm(now, mark="dpl_test:some-mark")
+    await vercel.set_alarm(now)
+
+    rehearsal, alarm = fake.alarms
+    assert (rehearsal["mark"], rehearsal["vqs-delay-seconds"]) == ("dpl_test:some-mark", "0")
+    assert "mark" not in alarm
+    # Two with one key are one message: neither may take the other's place, nor another version's.
+    assert rehearsal["vqs-idempotency-key"] == f"rehearse-dpl_test-{now:%Y%m%d%H%M}"
+    assert "some-mark" not in rehearsal["vqs-idempotency-key"]
+
+
 @pytest.mark.parametrize("trouble", ["refused", "unreachable"])
 async def test_the_token_is_in_no_error_and_no_log(
     trouble: str, tmp_path: Path, caplog: pytest.LogCaptureFixture

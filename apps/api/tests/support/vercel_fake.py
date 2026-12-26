@@ -19,6 +19,7 @@ class FakeVercel:
         self.alarms: list[dict[str, Any]] = []
         self.refuses: set[str] = set()  # "1", "0" or "alarm": answered with 500
         self.before: Callable[[str], Awaitable[None]] | None = None  # runs while a request waits for its answer
+        self.rings: Callable[[dict[str, Any]], None] | None = None  # hears each alarm: what the web service does
         self.transport = httpx.MockTransport(self._handle)
 
     async def _handle(self, request: httpx.Request) -> httpx.Response:
@@ -42,6 +43,8 @@ class FakeVercel:
             return httpx.Response(500, json={"error": {"message": "Something is wrong here."}})
         if what == "alarm":
             self.alarms.append({**body, **dict(request.headers)})
+            if self.rings is not None:
+                self.rings(body)
             return httpx.Response(201, json={"messageId": "msg_1"})
         return httpx.Response(200, json={"ok": True})
 

@@ -1,8 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, status
 from sqlalchemy import text
 
 from src.api.deps import Db, Runs
 from src.core.errors import Unavailable
+from src.schemas.health import AlarmIn
 
 router = APIRouter(tags=["health"])
 
@@ -28,3 +29,7 @@ async def worker_health(runs: Runs) -> dict[str, str]:
     if not await runs.queue.worker_running():
         raise Unavailable("No worker is running, so bots can't reply.", code="worker_stopped")
     return {"status": "ok"}
+
+
+@router.post("/health/worker/alarm", status_code=status.HTTP_204_NO_CONTENT)
+async def alarm_came_back(runs: Runs, body: AlarmIn) -> None: ...

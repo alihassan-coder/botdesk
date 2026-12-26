@@ -27,6 +27,7 @@ from src.jobs.sleep import Sleeper
 from src.jobs.waking import WakingQueue, locked_state
 from src.main import create_app
 from src.models import Routine, User, WorkerState
+from src.schemas.health import AlarmIn
 from tests.conftest import _client_for, _empty_database, pg_settings, postgres_url
 from tests.runs.test_runs_postgres import _bot_chat, _send
 from tests.support.vercel_fake import FakeVercel, it_sleeps
@@ -68,7 +69,8 @@ class Server:
             await db.execute(text("INSERT INTO procrastinate_workers DEFAULT VALUES"))
             await db.commit()
         long_ago = utcnow() - timedelta(minutes=10)
-        await self.set(state="awake", since=long_ago, waker_seen_at=long_ago, asked_at=None, problem=None)
+        may_sleep = {"waker_seen_at": long_ago, "rehearsed_by": "dpl_test", "rehearsal": None}
+        await self.set(state="awake", since=long_ago, asked_at=None, problem=None, **may_sleep)
 
     async def jobs(self) -> list[str]:
         async with self.sleeper.env.sessionmaker() as db:
@@ -211,6 +213,19 @@ async def test_twenty_at_once_wake_it_once(server: Server) -> None:
     assert (await server.row()).state == "waking"
 
 
+async def test_whoever_couldnt_even_look_says_so(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(waking, "PATIENCE_SECONDS", 0.3)
+    async with server.sleeper.env.sessionmaker() as db:
+        await locked_state(db)  # somebody else keeps the row, as a database without a free connection would
+        await server.api.defer(Job("work", {"name": "x"}))
+    assert (server.vercel.asked, await server.jobs()) == ([], ["todo"])
+    assert not await server.api.worker_running()
+
+    await server.api.defer(Job("work", {"name": "y"}))
+    assert server.vercel.asked == [1]
+    assert await server.api.worker_running()
+
+
 async def test_what_is_not_saved_wakes_nobody(server: Server) -> None:
     async with server.sessions() as db:
         await server.api.defer(Job("work", {"name": "x"}), db=db)
@@ -265,6 +280,26 @@ async def test_when_vercel_says_no_bots_are_paused_until_it_says_yes(server: Ser
     assert await server.api.worker_running()
 
 
+async def test_only_a_call_that_worked_shows_that_it_can_be_woken(server: Server) -> None:
+    """The worker is there anyway. Before it may sleep, somebody must have shown that they could switch it on."""
+    await server.the_worker_is_there()
+    await server.set(waker_seen_at=None)
+    server.vercel.refuses = {"1"}
+    await server.api.defer(Job("work", {"name": "x"}))
+    assert (await server.row()).waker_seen_at is None
+    assert await server.api.worker_running()  # it's there, so nobody is told that bots are paused
+
+    server.vercel.refuses = set()
+    server.vercel.asked.clear()
+    await server.api.defer(Job("work", {"name": "y"}))
+    assert server.vercel.asked == []  # not with every message
+    server.api.waker._showed_at = float("-inf")
+    await server.api.defer(Job("work", {"name": "z"}))
+    row = await server.row()
+    assert (server.vercel.asked, row.state) == ([1], "awake")
+    assert row.waker_seen_at is not None
+
+
 async def test_an_open_page_asks_again_when_a_job_waits(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
     await server.api.queue.defer(Job("work", {"name": "x"}))  # the API died before it could wake anybody
     await server.api.nudge()
@@ -293,6 +328,25 @@ async def test_a_sleeping_worker_is_healthy_and_a_job_nobody_does_is_not(server:
     assert not await server.api.worker_running()
 
 
+async def test_whoever_asks_after_the_worker_has_a_lost_wake_repaired(server: Server) -> None:
+    """No page is open, so only the watcher (scripts/watch-server.sh) asks."""
+    await server.api.queue.defer(Job("work", {"name": "x"}))  # the API died before it could wake anybody
+    async with server.sessions() as db:
+        await db.execute(text("UPDATE procrastinate_events SET at = now() - interval '121 seconds'"))
+        await db.commit()
+    server.vercel.refuses = {"1"}
+    assert not await server.api.worker_running()
+    tried = len(server.vercel.asked)
+    assert tried > 0
+    server.vercel.refuses = set()
+    assert not await server.api.worker_running()
+    assert len(server.vercel.asked) == tried  # once a minute at most, however often it's asked
+    server.api._repaired_at = float("-inf")
+    await server.api.worker_running()
+    assert len(server.vercel.asked) == tried + 1
+    assert (await server.row()).state == "waking"
+
+
 # Falling asleep
 
 
@@ -313,6 +367,61 @@ async def test_a_job_for_later_is_an_alarm_too_and_none_is_further_than_a_day(se
     alarm = (await server.row()).alarm_at
     assert alarm is not None
     assert timedelta(hours=23, minutes=58) < alarm - utcnow() <= timedelta(days=1)
+
+
+# The rehearsal: a new version may sleep once an alarm of its own has really rung
+
+
+async def _health(server: Server) -> dict[str, str]:
+    return await health.worker_health(cast(Any, SimpleNamespace(queue=server.api)))
+
+
+async def test_a_new_version_sleeps_only_once_its_alarm_came_back(
+    server: Server, caplog: pytest.LogCaptureFixture
+) -> None:
+    await server.the_worker_is_there()
+    await server.set(rehearsed_by="dpl_before")
+    with caplog.at_level(logging.INFO):
+        await server.sleeper.rehearse()
+        await server.sleeper.rehearse()  # one is on its way
+        assert not await server.sleeper.fall_asleep()
+    (alarm,) = server.vercel.alarms
+    assert alarm["vqs-delay-seconds"] == "0"
+    assert "stays on" in caplog.text
+    assert "stays on" in (await _health(server))["staysOn"]
+    for shown in (caplog.text, str(await _health(server))):
+        assert alarm["mark"] not in shown  # whoever knows it could say that the alarm rang
+
+    runs = cast(Any, SimpleNamespace(queue=server.api))
+    for wrong in ("", "dpl_test:guessed", "dpl_before:guessed", "é"):
+        await health.alarm_came_back(runs, AlarmIn(mark=wrong))
+        assert not await server.sleeper.fall_asleep()
+    await health.alarm_came_back(runs, AlarmIn(mark=alarm["mark"]))
+    assert await _health(server) == {"status": "ok"}
+    assert await server.sleeper.fall_asleep()
+    await health.alarm_came_back(runs, AlarmIn(mark=alarm["mark"]))  # Vercel may deliver a message twice
+
+    await server.the_worker_is_there()
+    server.sleeper._rehearses_at = float("-inf")
+    await server.sleeper.rehearse()
+    assert len(server.vercel.alarms) == 1  # once for each version
+
+
+async def test_an_alarm_that_never_comes_back_keeps_it_awake_and_is_sent_again(server: Server) -> None:
+    await server.the_worker_is_there()
+    await server.set(rehearsed_by=None)
+    server.vercel.refuses = {"alarm"}
+    await server.sleeper.rehearse()
+    assert "Vercel answered 500." in (await _health(server))["staysOn"]
+    assert not await server.sleeper.fall_asleep()
+
+    server.vercel.refuses = set()
+    for _ in range(2):
+        server.sleeper._rehearses_at = float("-inf")
+        await server.sleeper.rehearse()
+    assert len(server.vercel.alarms) == 2
+    assert len({alarm["mark"] for alarm in server.vercel.alarms}) == 1  # whichever arrives will do
+    assert "Vercel answered" not in (await _health(server))["staysOn"]
 
 
 @pytest.mark.parametrize(
@@ -350,6 +459,29 @@ async def test_when_a_step_fails_it_stays_awake(server: Server, refuses: str, as
     assert server.vercel.asked == asked  # it may have heard the 0, so it's told that the worker stays
     assert (await server.row()).state == "awake"
     assert server.worker._begin.is_set()
+
+
+async def test_a_deployment_while_it_asks_for_none_leaves_one(server: Server) -> None:
+    """The old process is told to end in that very moment, and what it asked for would hold for the next version."""
+    await server.the_worker_is_there()
+    asking = asyncio.Event()
+
+    async def slowly(what: str) -> None:
+        if what == "0":
+            asking.set()
+            await asyncio.sleep(60)
+
+    server.vercel.before = slowly
+    falling = asyncio.create_task(server.sleeper.fall_asleep())
+    try:
+        async with asyncio.timeout(10):
+            await asking.wait()
+    finally:
+        falling.cancel()
+        await asyncio.gather(falling, return_exceptions=True)
+    assert falling.cancelled()
+    assert server.vercel.asked == [0, 1]
+    assert (await server.row()).state == "awake"
 
 
 @asynccontextmanager
@@ -424,6 +556,21 @@ async def test_a_request_that_needs_the_worker_wakes_it_before_the_answer(tmp_pa
         renamed = await client.patch(f"{org}/routines/{made.json()['id']}", json={"name": "The news"})
         assert renamed.status_code == 200, renamed.text
         assert vercel.asked == []
+
+
+async def test_more_requests_at_once_than_connections_wake_it_too(tmp_path: Path) -> None:
+    """Each holds a connection while it waits for the worker to be asked for, which takes one more."""
+    vercel = FakeVercel()
+    async with _api(vercel, **it_sleeps(tmp_path)) as (app, client):
+        _org, thread = await _bot_chat(client)
+        await app.state.runs.queue.waker.close()
+        async with app.state.runs.sessionmaker() as db:
+            await db.execute(update(WorkerState).values(state="asleep"))
+            await db.commit()
+        vercel.asked.clear()
+        async with asyncio.timeout(waking.PATIENCE_SECONDS / 2):
+            await asyncio.gather(*(_send(client, thread, f"Hi Scout, {n}") for n in range(16)))
+        assert vercel.asked == [1]
 
 
 async def test_a_request_is_answered_when_vercel_is_not(tmp_path: Path) -> None:

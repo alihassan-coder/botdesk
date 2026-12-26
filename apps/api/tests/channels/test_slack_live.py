@@ -141,37 +141,46 @@ async def test_removing_it_closes_the_line(tmp_path: Path) -> None:
         await until(lambda: office.slack.lines[-1].closed)
 
 
-async def looks(office: SlackOffice, began: asyncio.Event) -> None:
-    """Something the listener asks the database, on a busy machine."""
-    async with office.db() as db:
-        await db.execute(text("SELECT 1"))
-        began.set()
-        await db.execute(SLOW)
+async def is_busy(line: AppLine, office: SlackOffice) -> None:
+    """The listener has asked the database something and waits for the answer, on a slow machine."""
+    began = asyncio.Event()
+
+    async def looks() -> None:
+        async with office.db() as db:
+            await db.execute(text("SELECT 1"))
+            began.set()
+            await db.execute(SLOW)
+
+    line._later(looks())
+    await began.wait()
+    await asyncio.sleep(0.05)
 
 
 async def test_the_server_ends_while_slack_is_being_removed(tmp_path: Path, app_lines: list[AppLine]) -> None:
     """`live_office` says what is left. A connection that was still closing was: the test after it waited for ever."""
     async with live_office(tmp_path) as office:
-        app_lines[-1]._later(looks(office, began := asyncio.Event()))
-        await began.wait()
+        await is_busy(app_lines[-1], office)
         assert (await office.client.delete(f"{office.org}/slack")).status_code == 204
         await until(lambda: office.slack.lines[-1].closed)
 
 
 async def test_a_line_that_is_stopped_begins_nothing(tmp_path: Path, app_lines: list[AppLine]) -> None:
     async with live_office(tmp_path) as office:
-        line = app_lines[-1]
-        line._later(looks(office, began := asyncio.Event()))
-        await began.wait()
+        line, later = app_lines[-1], asyncio.Event()
+
+        async def something_new() -> None:
+            later.set()
+
+        await is_busy(line, office)
         stopping = asyncio.create_task(line.stop())
         await asyncio.sleep(0.01)
-        line._later(looks(office, later := asyncio.Event()))
+        line._later(something_new())
         stopping.cancel()
         with pytest.raises(asyncio.CancelledError):
             await stopping
         assert not line._tasks
         assert line.ended
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.01)
         assert not later.is_set()
 
 

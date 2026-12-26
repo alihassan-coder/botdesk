@@ -10,8 +10,8 @@ from sqlalchemy import text
 from src.core.database import create_engine, create_sessionmaker
 from src.core.tasks import until_ended
 
-# About half a second in the database, and no table is locked meanwhile.
-SLOW = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000000) SELECT max(i) FROM n")
+# About a second in the database, and no table is locked meanwhile.
+SLOW = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000000) SELECT max(i) FROM n")
 
 
 async def test_whoever_waits_is_cancelled_only_once_they_have_ended() -> None:

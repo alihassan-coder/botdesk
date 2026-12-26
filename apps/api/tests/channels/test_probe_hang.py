@@ -118,7 +118,7 @@ def rounds(url: str, times: int) -> dict[str, int]:
     for time in range(times):
         found["rounds"] += 1
         try:
-            asyncio.run(once(time % 8, 3.0 if time % 10 == 9 else 0.0))
+            asyncio.run(once(time % 8, 8.0 if time % 10 == 9 else 0.0))
         except AssertionError:
             found["hung"] += 1
     return found

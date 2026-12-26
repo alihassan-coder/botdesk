@@ -167,9 +167,7 @@ async def withdraw_permission(
     body: PermissionWithdraw | None = None,
 ) -> None:
     """The agent stopped waiting for this question: if nobody has answered it, it expires now. Safe to repeat."""
-    await desktop_controller.withdraw_permission(
-        db, runs, desktop, turn_id, request_id, body or PermissionWithdraw()
-    )
+    await desktop_controller.withdraw_permission(db, runs, desktop, turn_id, request_id, body or PermissionWithdraw())
 
 
 @desktop_router.get("/turns/{turn_id}/tools")

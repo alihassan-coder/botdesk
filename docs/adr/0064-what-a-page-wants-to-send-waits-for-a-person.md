@@ -93,6 +93,8 @@ The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways ou
 - **A card shows what is sent, not what the site makes of it.** `id: 1041` may be another invoice than the person thinks. The picture and the words around the button help.
 - **After the person pressed something themself,** that tab may send until the bot's next step, but for what was refused before.
 - **In a tab the person opened themself** nothing is held but what was refused before, to the letter. We don't watch their mouse there, so what they do in it while a card waits doesn't end that card.
+- **While the person has a tab, its page can write into a field as if they did** (`execCommand`), and a later card covers those words as theirs. Who gets it, how much and what it is are shown all the same.
+- **Within three seconds of the bot's press** what the page sends counts as the bot's, so the person's own click just then may be refused.
 - **Who, how much and what** are found by the names of the fields. A site that calls them something else has them further down on the card.
 - **A new way to send in a later Chrome** goes past us until somebody finds it. The list in point 14 is to be gone through again with each big version, and other browsers built on Chromium weren't tried.
 - **A site's shared worker** can't tell which tab asked it. While the bot works, what it sends counts as the bot's.
@@ -100,4 +102,4 @@ The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways ou
 - **A page that notices** that its line is watched can refuse to work.
 - **Only the app's own browser is held.** What an agent does with a command, or with a browser it starts itself, asks as a command does.
 - **On Codex and others an agent's reading isn't always asked about,** so for them point 13 only holds where they ask. A program the person runs could read the folder, as with their own Chrome's.
-- **Not tried yet:** real sites, a person's real mouse beside the bot, and macOS.
+- **Not tried yet:** real sites, a person's real mouse beside the bot, a computer that sleeps while a card waits, Claude Code with the browser's folder closed to it, and macOS. The network going while a card waits was: the bot hears that nothing was sent.

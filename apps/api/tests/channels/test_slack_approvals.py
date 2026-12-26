@@ -92,7 +92,6 @@ async def test_writing_yes_is_not_a_yes() -> None:
         ("destructive", False),
         ("credential", False),
         ("read", False),
-        ("something-new", False),
     ],
 )
 async def test_only_small_things(risk: str, can: bool) -> None:

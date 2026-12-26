@@ -249,6 +249,7 @@ async def test_a_removed_app_stops_and_settings_say_so() -> None:
 async def test_a_lost_wake_up_is_caught_within_a_minute() -> None:
     async with slack_office() as office:
         chat, _ = await a_chat(office)
+        await office.catch_up()
         async with office.db() as db:
             assert await outbox.due(db, utcnow()) == []
             assert await outbox.next_due(db, utcnow()) is None

@@ -242,6 +242,7 @@ class AppLine:
         assert self._channel is not None
         async with self._read_back:
             began, since = utcnow(), self._heard - OVERLAP
+            everything = everything or not self._all_well  # what couldn't be read or saved may be anywhere
             if everything:
                 await self._load_conversations()
             for place, used in list(self._recent.items()):
@@ -270,7 +271,7 @@ class AppLine:
                     ChannelChat.last_used_at > utcnow() - THREADS_FROM,
                 )
             )
-            for chat_id, thread_id, used in rows.tuples():
+            for chat_id, thread_id, used in rows:
                 self._recent.setdefault((chat_id, thread_id), as_utc(used))
                 self._recent[(chat_id, None)] = max(self._recent.get((chat_id, None), as_utc(used)), as_utc(used))
 

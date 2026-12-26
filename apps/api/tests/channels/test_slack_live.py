@@ -115,11 +115,13 @@ async def test_a_key_that_stopped_working_is_said_in_settings(tmp_path: Path, an
         assert (await app_out(office))["state"] == "on"
 
 
-async def test_one_that_was_broken_is_tried_again_at_the_next_start() -> None:
-    async with slack_office() as office:
+async def test_one_that_was_broken_is_tried_again_at_the_next_start(tmp_path: Path) -> None:
+    async with live_office(tmp_path) as office:
         async with office.db() as db:
             await db.execute(update(ChannelApp).values(state="broken", last_error=channel_service.REMOVED_THERE))
             await db.commit()
+        office.runs.channels.changed.set()
+        await until(lambda: all(line.closed for line in office.slack.lines))
         listening = asyncio.create_task(listener.Listener(office.runs, office.door).run())
         try:
             for _ in range(100):

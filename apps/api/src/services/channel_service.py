@@ -256,6 +256,13 @@ async def claim(db: AsyncSession, app: ChannelApp, code: str, sender: Sender) ->
     return Claim(row.id, user) if user else None
 
 
+async def someone_elses_code(db: AsyncSession, app: ChannelApp, code_id: uuid.UUID, sender: Sender) -> bool:
+    row = await db.scalar(
+        select(ChannelLinkCode).where(ChannelLinkCode.id == code_id, ChannelLinkCode.channel_app_id == app.id)
+    )
+    return row is not None and row.claimed_by != sender.user_id
+
+
 async def refuse_code(db: AsyncSession, app: ChannelApp, code_id: uuid.UUID, sender: Sender) -> None:
     """No, pressed by whoever sent it: the code is used up."""
     await db.execute(

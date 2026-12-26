@@ -542,6 +542,8 @@ class Inbox:
         code_id, app_id = _uuid(pressed.value), app.id
         if code_id is None or pressed.sender.foreign:
             return
+        if await channel_service.someone_elses_code(db, app, code_id, pressed.sender):
+            return
         where = Address(pressed.chat_id, pressed.thread_id)
         if pressed.action == "no":
             await channel_service.refuse_code(db, app, code_id, pressed.sender)

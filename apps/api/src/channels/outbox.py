@@ -680,7 +680,7 @@ class Pump:
                 .group_by(ChannelChat.thread_id, ChannelChat.id, ChannelChat.external_chat_id)
             )
             linked: set[uuid.UUID] = set()
-            for thread_id, chat_id, conversation, newest in rows.tuples().all():
+            for thread_id, chat_id, conversation, newest in rows.all():
                 linked.add(thread_id)
                 if newest and newest > self._seen.get(thread_id, 0):
                     self._seen[thread_id] = newest

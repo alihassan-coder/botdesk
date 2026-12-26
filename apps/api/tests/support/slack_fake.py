@@ -60,8 +60,8 @@ class FakeFile:
             "size": len(self.data),
             "mode": "hosted",
             "is_external": False,
-            "url_private": f"{FILES}/files-pri/{self.id}/{self.name}",
-            "url_private_download": f"{FILES}/files-pri/{self.id}/download/{self.name}",
+            "url_private": f"{FILES}/files-pri/{self.id}/{self.id.lower()}",
+            "url_private_download": f"{FILES}/files-pri/{self.id}/download/{self.id.lower()}",
             **self.extra,
         }
 

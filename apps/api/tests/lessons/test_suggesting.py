@@ -126,9 +126,8 @@ async def test_an_undo_does_too(office: Office) -> None:
     _, receipt = await office.last()
     (row,) = [row for row in receipt["rows"] if row["undo"]]
     office.checker.answers = [says("Don't save drafts, show the text in the chat.")]
-    undone = await office.client.post(f"{office.org}/actions/undo", json=row["undo"])
+    undone = await office.undo(row["undo"])
     assert undone.status_code == 200, undone.text
-    await office.app.state.runs.wait_until_idle()
     (card,) = await cards(office)
     assert (card["signal"], card["status"]) == ("undone", "suggested")
 
@@ -149,8 +148,7 @@ async def test_after_outside_text_an_undo_alone_asks_nobody(office: Office) -> N
     await change(office, Run, run.id, has_read=True)
     _, receipt = await office.last()
     (row,) = [row for row in receipt["rows"] if row["undo"]]
-    await office.client.post(f"{office.org}/actions/undo", json=row["undo"])
-    await office.app.state.runs.wait_until_idle()
+    await office.undo(row["undo"])
     assert office.checker.prompts == [] and await cards(office) == []
 
 

@@ -151,6 +151,13 @@ class Office:
         assert run is not None
         return run
 
+    async def undo(self, offer: dict[str, Any]) -> httpx.Response:
+        """Press Undo. It may set BotDesk thinking about a lesson (ADR 0062), which shares the test's one connection:
+        so what comes next waits for that."""
+        answered = await self.client.post(f"{self.org}/actions/undo", json=offer)
+        await self.app.state.runs.wait_until_idle()
+        return answered
+
     async def stop(self, run_id: uuid.UUID) -> Run:
         assert (await self.client.post(f"{self.org}/runs/{run_id}/cancel")).status_code in (200, 202, 204)
         await self.app.state.runs.wait_until_idle()

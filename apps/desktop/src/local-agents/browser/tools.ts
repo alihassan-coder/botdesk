@@ -19,7 +19,6 @@ export { BrowserProblem } from "./driver";
 export type { AskToBrowse, BrowseAnswer, BrowseAsk, BrowseKind, BrowserDriver, Reach } from "./driver";
 
 const PREFIX = "browser__";
-export const ASK_PERSON = `${PREFIX}ask_person`;
 const REF = { type: "integer", minimum: 1, description: "The element's number in the page's list, like 3 for [3]." };
 const WHAT = "as it reads on the page, like the \"Add to cart\" button. A person who approves it sees this.";
 

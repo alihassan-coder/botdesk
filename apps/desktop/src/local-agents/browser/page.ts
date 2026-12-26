@@ -97,11 +97,6 @@ export interface Notice {
   buttons: { ref: number; label: string }[];
 }
 
-/** A piece of text without its numbers. (The page's scripts use it as it's written here.) */
-export function ticking(text: string): string {
-  return text.replace(/\d(?:[\d:.,]*\d)?/g, "…");
-}
-
 export const isWebAddress = (url: string): boolean => /^https?:$/.test(protocolOf(url));
 
 /** Names that only mean something in a network of one's own. "box" is one everybody can register, so routers by their whole name. */

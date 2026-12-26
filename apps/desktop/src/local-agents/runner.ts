@@ -15,7 +15,7 @@ import { checkTurnModel, isSessionId } from "./checks";
 import { EventBatch } from "./event-batch";
 import { keepFetched, readForSending, SEND_FILE, sizeOf } from "./file-tools";
 import { DesktopApiError, MalformedTurnError, type DesktopApi } from "./server-api";
-import { guardToolSettings } from "./tool-settings";
+import { guardToolSettings, readsBrowsers } from "./tool-settings";
 import { TurnWaits } from "./turn-waits";
 import {
   isAgentId,
@@ -431,6 +431,7 @@ export class Runner {
 
   /** Asks the server until it decides: it answers "pending" while a person hasn't. A stopped turn answers deny at once. */
   private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal, waiting?: () => void): Promise<PermissionDecision> {
+    if (!ask.kind.startsWith("site-") && readsBrowsers(ask)) return { decision: "deny", message: "That's where the bots' browser keeps the person's sign-ins, and nobody may read or change it. Use your browser tools instead." };
     const question = sanitizeAsk(guardToolSettings(ask));
     const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
       const { decision, message, park, mayLeaveSite } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);

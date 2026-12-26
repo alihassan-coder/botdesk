@@ -3,7 +3,7 @@
  * the page can't change what they do, nor see what they keep (the numbers, what the bot filled in). It can change what's
  * on it, so an element is looked at again right before anything is done with it.
  */
-import { MAX_ELEMENTS, ticking, type Found } from "./page";
+import { MAX_ELEMENTS, type Found } from "./page";
 
 const INTERACTIVE = [
   "a[href]",
@@ -23,9 +23,8 @@ const ROWS = "tr, li, article, dialog, details, [role=row], [role=listitem], [ro
 /** Of a row's words, what's looked at. */
 const ROW_CHARS = 2_000;
 const DESCRIBE = `
-  /** The elements by their numbers in the last list, and the row each was seen in. */
+  /** The elements by their numbers in the last list. */
   const numbers = (globalThis.botdeskNumbers ??= new Map());
-  const rows = (globalThis.botdeskRows ??= new WeakMap());
   const numbered = (ref) => numbers.get(ref)?.isConnected ? numbers.get(ref) : null;
   // A form's own methods can be hidden by a field called "closest", so they aren't asked for on the form itself.
   const attr = (el, name) => Element.prototype.getAttribute.call(el, name) || '';
@@ -158,16 +157,7 @@ const DESCRIBE = `
     return (two >>> 0).toString(36) + '-' + (one >>> 0).toString(36);
   };
   const aboutOf = (el) => digest(JSON.stringify([describe(el, 0), marksOf(el)]));
-  const isStill = (el, { about, row }) => Boolean(el) && aboutOf(el) === about && inItsRow(el, row);
-  const ticking = ${ticking.toString()};
-  /** Still in the row it was seen in: under the mouse a row may show more, or less, but no other words. */
-  const inItsRow = (el, said) => {
-    const row = rows.get(el);
-    const words = (these) => these.join(' ').split(' ').filter(Boolean);
-    const then = words(said), now = words(row && row.isConnected && holds(row, el) ? pieces(row, ${ROW_CHARS}, el) : []);
-    const fits = (word, other) => word === other || ticking(word) === other;
-    return then.length === 0 || (now.length > 0 && (now.every((word) => then.some((other) => fits(word, other))) || then.every((other) => now.some((word) => fits(word, other)))));
-  };
+  const isStill = (el, about) => Boolean(el) && aboutOf(el) === about;
   /** What a press at this point would hit instead of the element; '' when it's the element. */
   const between = (el, x, y) => {
     const top = document.elementFromPoint(x, y);
@@ -210,7 +200,6 @@ export const inspect = (ref: number): string => `(() => {
   const paying = /check-?out|payment|\\bpay\\b|billing|kasse|paiement|\\bpago\\b/i.test(location.pathname) || document.querySelector('[autocomplete*="cc-"]') !== null;
   const twins = twinsOf(el, [...document.querySelectorAll(${JSON.stringify(INTERACTIVE)})]);
   const row = rowOf(el, twins);
-  rows.set(el, row);
   return {
     options: optionsOf(el), ticked: isTicked(el) ? valueOf(el) === 'Yes' : null,
     element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying, names, about: aboutOf(el),
@@ -242,8 +231,6 @@ export const boxes = (ref: number): string => `(() => {
   return found;
 })()`;
 
-const seen = ({ about, row, isListed }: Found): string => JSON.stringify({ about, row: isListed ? row : row.map(ticking) });
-
 /**
  * Stands between a press and the page, until `DISARM`: the press goes through only when it lands on the element that was
  * looked at, as it was then. Checked when the mouse goes down, before anything on the page hears of it.
@@ -251,7 +238,7 @@ const seen = ({ about, row, isListed }: Found): string => JSON.stringify({ about
 export const arm = (what: Found): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
-  const isSame = () => isStill(el, ${seen(what)}) && !between(el, ${what.x}, ${what.y});
+  const isSame = () => isStill(el, ${JSON.stringify(what.about)}) && !between(el, ${what.x}, ${what.y});
   if (!isSame()) return false;
   const isOn = (target) => holds(el, target) || [...(el.labels || [])].some((label) => holds(label, target));
   const guard = { began: false, isOther: false };
@@ -285,7 +272,7 @@ export const DISARM = `(() => {
 export const focusField = (what: Found, text: string): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
-  if (!isStill(el, ${seen(what)})) return '';
+  if (!isStill(el, ${JSON.stringify(what.about)})) return '';
   el.focus();
   if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)});
@@ -322,7 +309,7 @@ export const QUIET = `new Promise((resolve) => {
 export const pickOption = (what: Found, option: string): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
-  if (!isStill(el, ${seen(what)}) || el.tagName !== 'SELECT') return false;
+  if (!isStill(el, ${JSON.stringify(what.about)}) || el.tagName !== 'SELECT') return false;
   const plain = (text) => text.replace(/\\s+/g, ' ').trim().toLowerCase();
   const found = [...el.options].find((each) => !each.disabled && plain(each.label || each.text) === plain(${JSON.stringify(option)}));
   if (!found) return false;

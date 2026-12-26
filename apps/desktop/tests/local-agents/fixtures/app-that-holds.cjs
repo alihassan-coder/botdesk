@@ -6,12 +6,15 @@ const { Chrome } = require("../../../dist/local-agents/browser/chrome.js");
 
 async function main([program, profile, address]) {
   const chrome = await Chrome.start(program, profile, { headless: true });
-  chrome.on(({ method, params }) => {
-    if (method !== "Fetch.requestPaused") return;
-    if (params.request.method === "GET") void chrome.send("Fetch.continueRequest", { requestId: params.requestId });
-    else process.stdout.write("held\n");
+  chrome.onNew({
+    takesTab: () => false,
+    meets: () => undefined,
+    claims: () => 1,
+    takesRequest: (paused) => {
+      if (paused.request.method === "GET") void chrome.goes(paused);
+      else process.stdout.write("held\n");
+    },
   });
-  await chrome.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
   process.stdout.write(`browser ${chrome.pid}\n`);
   const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });

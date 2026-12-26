@@ -183,7 +183,7 @@ test.describe("a Claude Code turn", () => {
   test("its tools that only work while its own window is open are off", async () => {
     await adapter.runTurn({ turn: localTurn(), folder: folder.dir, version: "2.1.357", env: fakeEnv(claude, { FAKE_RECORD: record.file }) }, fakeIO().io);
     const { args } = record.lines()[0] as { args: string[] };
-    expect(args.slice(args.indexOf("--disallowedTools")).slice(0, 2)).toEqual(["--disallowedTools", "AskUserQuestion,ScheduleWakeup,CronCreate"]);
+    expect(args.slice(args.indexOf("--disallowedTools")).slice(0, 2)).toEqual(["--disallowedTools", "AskUserQuestion,ScheduleWakeup,CronCreate,Read(//**/bots-browsers/**),Edit(//**/bots-browsers/**)"]);
   });
 
   test("its to-do list is the bot's plan, whole each time; a sub-agent's list isn't", async () => {

@@ -12,6 +12,7 @@ import { startMcpServer, type McpEndpoint } from "../mcp-server";
 import { PERMISSION_SERVER, PERMISSION_TOOL, permissionEndpoint, type PermissionResult } from "../permission-mcp";
 import { readLines } from "../process/lines";
 import type { Exit, RunningProcess } from "../process/spawn";
+import { BROWSERS_FOLDER } from "../tool-settings";
 import type { AgentModel, PlanLimit, PlanStep, StepKind, TurnEvent, Usage } from "../types";
 import {
   agentResult,
@@ -164,6 +165,8 @@ const TOOL_SEARCH = "ToolSearch";
  * bot asks in its reply), and wake-ups and reminders that end with the program, right after its answer.
  */
 const TOOLS_OFF = ["AskUserQuestion", "ScheduleWakeup", "CronCreate"];
+/** Also when it doesn't ask before it reads: where the bots' browser keeps the person's sign-ins (ADR 0064). */
+const PLACES_OFF = ["Read", "Edit"].map((what) => `${what}(//**/${BROWSERS_FOLDER}/**)`);
 
 function readTodos(input: unknown): PlanStep[] {
   if (!isRecord(input) || !Array.isArray(input.todos)) return [];
@@ -220,7 +223,7 @@ async function runTurn({ turn, folder, env, version }: TurnInput, io: TurnIO, ex
       args.push("--permission-prompt-tool", `mcp__${PERMISSION_SERVER}__${PERMISSION_TOOL}`, "--mcp-config", mcpConfig, "--strict-mcp-config");
       // BotDesk's own policy decides the bot's tools, so Claude Code doesn't ask about them a second time.
       if (io.tools) args.push("--allowedTools", `mcp__${TOOLS_SERVER}`);
-      args.push("--disallowedTools", TOOLS_OFF.join(","));
+      args.push("--disallowedTools", [...TOOLS_OFF, ...PLACES_OFF].join(","));
       // No user, project or local settings files: their allow rules and hooks would act without asking BotDesk,
       // and the agent could write one into its own folder for its next turn. Sign-in isn't a setting: it still works.
       args.push("--setting-sources", "");

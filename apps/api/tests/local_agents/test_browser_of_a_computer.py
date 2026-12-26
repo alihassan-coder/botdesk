@@ -83,8 +83,8 @@ async def test_switching_it_off_stops_it_at_once_also_what_was_agreed_to(desk: D
 
 
 async def test_the_servers_owner_can_stop_it_for_every_bot(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Off until what its second review found is fixed (ADR 0058)."""
-    assert Settings.model_fields["browser_on_own_computers"].default is False
+    """On by default since what its second review found is closed: each bot has a switch of its own (ADR 0058)."""
+    assert Settings.model_fields["browser_on_own_computers"].default is True
     turn = await working(desk)
     runs = desk.app.state.runs
     monkeypatch.setattr(runs, "settings", runs.settings.model_copy(update={"browser_on_own_computers": False}))

@@ -1,22 +1,23 @@
 /*
- * When does this page stop asking the server things by itself (ADR 0061)? Once nobody has touched it for two
- * minutes and no bot has worked where it looks. Every question keeps the server and its database awake, and on a
- * free one those hours are counted. Whatever a person does brings it all back at once: a touch, a key, coming
- * back to the tab or the window, opening a chat, sending a message, a notification that arrives.
+ * When does this page stop asking the server things by itself (ADR 0061)? Only where the server sleeps while
+ * nobody needs it (`workerSleeps`), and there once nobody has touched the page for two minutes and no bot has worked
+ * where it looks. Every question keeps the server and its database awake, and those hours are counted. Whatever a
+ * person does brings it all back at once: a touch, a key, coming back to the tab or the window, opening a chat,
+ * sending a message, a notification that arrives. On every other server a page is never quiet.
  */
 export const QUIET_AFTER_MS = 2 * 60_000;
 /** Work we haven't heard anything from for this long is over, or stuck: no tool may take longer. */
 export const WORK_IS_HEARD_WITHIN_MS = 20 * 60_000;
 
 let stirredAt = Date.now(); // opening the page is using it
-let isWorkGoingOn = () => false;
+let store = { workerSleeps: () => false, isWorkGoingOn: () => false };
 let somebodyWasTold = false;
 const whenStirred = new Set<() => void>();
 
 /** Whether to leave the server alone. Whoever asks and hears yes is called back when it's over (`onStirred`). */
 export function isQuiet(): boolean {
   const silence = Date.now() - stirredAt;
-  const quiet = silence >= QUIET_AFTER_MS && (silence >= WORK_IS_HEARD_WITHIN_MS || !isWorkGoingOn());
+  const quiet = store.workerSleeps() && silence >= QUIET_AFTER_MS && (silence >= WORK_IS_HEARD_WITHIN_MS || !store.isWorkGoingOn());
   somebodyWasTold ||= quiet;
   return quiet;
 }
@@ -47,9 +48,9 @@ export function askEvery(ms: number, ask: () => void): () => void {
   };
 }
 
-/** The store says whether a bot is at work where this page looks: then it isn't quiet, untouched or not. */
-export function quietUnless(workGoesOn: () => boolean): void {
-  isWorkGoingOn = workGoesOn;
+/** The store knows whether the server sleeps, and whether a bot is at work where this page looks. */
+export function quietDependsOn(knows: typeof store): void {
+  store = knows;
 }
 
 if (typeof window !== "undefined") window.addEventListener("focus", stir);

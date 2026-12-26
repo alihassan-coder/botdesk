@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
 import { CirclePause } from "lucide-react";
 import { actions, useIsWaitingToStart } from "@/data/store";
-import { askEvery } from "@/lib/quiet";
+import { isQuiet } from "@/lib/quiet";
 import { WakingLine } from "./waking-line";
 
-/**
- * A reply normally starts within a second, after the one being written, or once the server's worker is up.
- * Waiting this long, we ask the server why.
- */
-const FIRST_CHECK_MS = 20_000;
+/** A reply normally starts within a second, or after the one being written. Waiting this long, we ask the server why. */
+const FIRST_CHECK_MS = 15_000;
 const NEXT_CHECK_MS = 60_000;
 
 /**
@@ -25,19 +22,18 @@ function WaitingToStart({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     let left = false;
-    let stop = () => {};
+    let timer = setTimeout(check, FIRST_CHECK_MS);
     async function check() {
-      const answer = await actions.areBotsPaused();
-      if (!left) setPaused(answer);
+      if (!isQuiet()) {
+        const answer = await actions.areBotsPaused();
+        if (left) return;
+        setPaused(answer);
+      }
+      timer = setTimeout(check, NEXT_CHECK_MS);
     }
-    const first = setTimeout(() => {
-      void check();
-      stop = askEvery(NEXT_CHECK_MS, () => void check());
-    }, FIRST_CHECK_MS);
     return () => {
       left = true;
-      clearTimeout(first);
-      stop();
+      clearTimeout(timer);
     };
   }, []);
 

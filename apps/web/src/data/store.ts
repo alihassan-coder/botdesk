@@ -48,7 +48,7 @@ import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, 
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
-import { askEvery, isQuiet, onStirred, quietUnless, stir } from "@/lib/quiet";
+import { askEvery, isQuiet, onStirred, quietDependsOn, stir } from "@/lib/quiet";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, upsertFollowUp, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals, type WorkRound } from "./api/run-events";
 import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
@@ -1189,9 +1189,9 @@ const movesOnItsOwn = (run: ActiveRun) => run.status !== "waiting_approval" && r
 
 const isWaitingRun = (run: ActiveRun) => run.status === "waiting_desktop" && waitOf(run.localTurn) !== undefined;
 
-/** A bot is busy with it now: not one that waits, for a person, a limit, its teammates or its turn. */
-const isAtWork = (run: ActiveRun) => !run.queued && run.status !== "waiting_handoff" && movesOnItsOwn(run) && !isWaitingRun(run);
-quietUnless(() => state.runs.some(isAtWork));
+/** A bot is busy with it now, or about to be: not one that waits, for a person, a limit or its teammates. */
+const isAtWork = (run: ActiveRun) => run.status !== "waiting_handoff" && movesOnItsOwn(run) && !isWaitingRun(run);
+quietDependsOn({ workerSleeps: () => state.workerSleeps, isWorkGoingOn: () => state.runs.some(isAtWork) });
 
 /** Whether it's time to look at a chat you left again: a while after the last look when all its runs only wait. */
 function isCheckDue(threadId: string) {
@@ -1612,8 +1612,8 @@ const chatActions = {
   },
   /**
    * Call when a chat opens; call what it returns when it closes. On the API this loads the
-   * chat's messages and follows its live updates, as long as somebody is there or a bot works
-   * (`lib/quiet.ts`); after that it catches up as if it opened again. The mock has everything already.
+   * chat's messages and follows its live updates. On a server that sleeps it stops while nobody is
+   * there (`lib/quiet.ts`), and then catches up as if it opened again. The mock has everything already.
    */
   openThread(threadId: string): () => void {
     void followUpActions.loadFollowUps(threadId);
@@ -1639,7 +1639,7 @@ const chatActions = {
       if (closed || state.org.id !== orgId) return;
       replayedUpTo.set(threadId, active?.lastEventId ?? 0); // without the list, the stream starts from now
       stopFollowing = followChat(orgId, threadId, active?.replayFrom);
-      stopCheckingWhileAway(threadId); // a message sent before the stream was back
+      if (cameBack) stopCheckingWhileAway(threadId); // a message sent before the stream was back
       const isLoaded = await loadMessages(orgId, threadId, active, { cameBack: hasLoaded });
       hasLoaded ||= isLoaded;
       isBehind = cameBack && !(active && isLoaded);
@@ -1950,9 +1950,10 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
     if (state.org.id === orgId) checkWhileAway(threadId);
   } catch (error) {
     const reason = failure(error).error;
+    const isUnsure = error instanceof ApiError && error.code === DATABASE_UNAVAILABLE; // it may have been saved before that
     set((st) => ({
       ...st,
-      messages: st.messages.map((m) => (m.id === local.id ? { ...m, status: "error" as const, error: `Not sent. ${reason}` } : m)),
+      messages: st.messages.map((m) => (m.id === local.id ? { ...m, status: "error" as const, error: isUnsure ? reason : `Not sent. ${reason}` } : m)),
     }));
   }
 }
@@ -5622,8 +5623,6 @@ export const useAuthStatus = () => useStore(useCallback((s: State) => s.authStat
 export const useIsGuest = () => useStore(useCallback((s: State) => s.guest, []));
 /** True while the server's database doesn't answer, so nothing can be read or saved. Never in the demo. */
 export const useDatabaseAway = () => useStore(useCallback((s: State) => s.databaseAway && !s.guest, []));
-/** The server's worker is only there for work (ADR 0061), so what a page asks by itself would keep it awake. */
-export const useWorkerSleeps = () => useStore(useCallback((s: State) => s.workerSleeps, []));
 
 /*
  * The sign-up mode, asked once per page load (it only changes when the server restarts). Kept
@@ -5736,14 +5735,9 @@ export const useLatestThreadId = () => useStore(useCallback((s: State) => [...s.
 /** API only: whether this chat's messages have arrived. Undefined in the mock, which has them all. */
 export const useThreadLoad = (threadId: string) => useStore(useCallback((s: State) => s.threadLoads[threadId], [threadId]));
 
-/** True while a message of yours in this chat waits for its reply to start: for a moment, or behind a reply being written. */
+/** True while a message in this chat waits for its reply to start: for a moment, or behind a reply being written. */
 export const useIsWaitingToStart = (threadId: string) =>
-  useStore(
-    useCallback(
-      (s: State) => s.runs.some((r) => r.threadId === threadId && r.queued && (r.requesterId ?? s.currentUserId) === s.currentUserId),
-      [threadId],
-    ),
-  );
+  useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId && r.queued), [threadId]));
 
 /** True while a message in this chat waits for the server's worker, and not behind a reply (ADR 0061). */
 export const useIsWaitingForWorker = (threadId: string) =>

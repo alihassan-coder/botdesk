@@ -32,6 +32,6 @@ Somebody writes "Summarise yesterday's new emails" to their bot every morning at
 - It misses more than it finds: "my mails, please" and "anything new in the inbox?" are two requests here. That's the side to be wrong on.
 - Two names in small letters that are a typo apart ("marina", "martina") count as one, and working days are Monday to Friday everywhere. The words and the days are on the card.
 - One more query after each answer in a person's own chat with a bot, and two small ones when there's a rhythm.
-- Slack chats are left out for now: they have no card to answer.
+- Once a chat can begin in Slack (ADR 0063), it gets no offers: there's no card to answer there.
 - With a worker that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)), the yes wakes it like any new routine, and it sets its alarm anew.
 - Migration `a3f6d8b20c71`: the table `offers`. A row goes with its person, bot or organization, and when the person leaves.

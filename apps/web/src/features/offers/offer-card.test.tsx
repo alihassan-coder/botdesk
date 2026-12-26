@@ -120,6 +120,16 @@ describe("on the API", () => {
     expect(press("Yes")).toBeEnabled();
   });
 
+  it("no thanks, when you said yes on your phone: the card shows that", async () => {
+    api.routes[ANSWER] = { status: 409, body: { detail: "You already said yes to this. Its routine is under Routines." } };
+    const { user } = renderUI(<MessageItem message={card("t1", "o1")} isGroup={false} />);
+    const no = await screen.findByRole("button", { name: "No thanks" });
+    api.routes[IN_CHAT] = { status: 200, body: [yes] };
+    await user.click(no);
+    expect(await screen.findByText("Scout does this by itself now.")).toBeInTheDocument();
+    expect(screen.queryByText(/You already said yes/)).not.toBeInTheDocument();
+  });
+
   it("changed first: the routine goes along with the yes", async () => {
     api.routes[ANSWER] = { status: 200, body: yes };
     const { user } = renderUI(<RoutineFromOfferScreen offerId="o1" threadId="t1" />);

@@ -74,7 +74,7 @@ export function RoutineForm({ routine, prefill, offer, backTo = "/routines" }: {
     };
     setSaving(true);
     const result = routine ? await actions.updateRoutine(routine.id, input)
-      : offer ? await actions.answerOffer(offer.id, "yes", input)
+      : offer ? await actions.answerOffer(offer.id, "yes", { changed: input })
       : await actions.createRoutine(input);
     setSaving(false);
     if (!result.ok) return void toast.error(result.error);

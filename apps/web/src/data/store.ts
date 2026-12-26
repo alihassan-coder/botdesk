@@ -4092,8 +4092,9 @@ const offerActions = {
     return loadOnce(`offers:${orgId}:${threadId}`, 2_000, () => fetchChatOffers(orgId, threadId));
   },
 
-  /** Your answer. A yes makes a routine, as the card said or as you `changed` it first; it also takes back a no. */
-  async answerOffer(offerId: string, answer: "yes" | "no", changed?: NewRoutineInput): Promise<ActionResult> {
+  /** Your answer. A yes makes a routine, as the card said or as you `changed` it first; it also takes back a no.
+   * `threadId`: the chat whose card it was given on. */
+  async answerOffer(offerId: string, answer: "yes" | "no", { changed, threadId }: { changed?: NewRoutineInput; threadId?: string } = {}): Promise<ActionResult> {
     const orgId = state.org.id;
     const offer = state.offers.find((each) => each.id === offerId);
     if (!offer) return { ok: false, error: "This offer isn't there any more." };
@@ -4111,6 +4112,7 @@ const offerActions = {
       putOffers(orgId, [answered]);
       return { ok: true };
     } catch (error) {
+      if (threadId) await fetchChatOffers(orgId, threadId); // you may have answered it on another device meanwhile
       return failure(error);
     }
   },

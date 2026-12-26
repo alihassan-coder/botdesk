@@ -38,7 +38,7 @@ export function OfferCard({ offer, threadId }: { offer: Offer; threadId: ID }) {
     setSending(said);
     setProblem(undefined);
     answeredHere.current = true;
-    const result = await actions.answerOffer(offer.id, said);
+    const result = await actions.answerOffer(offer.id, said, { threadId });
     setSending(null);
     if (result.ok) return;
     answeredHere.current = false;
@@ -69,7 +69,7 @@ export function OfferCard({ offer, threadId }: { offer: Offer; threadId: ID }) {
             {offerOutcome(offer, botName, routine)}
           </p>
         )}
-        {problem && <p className="mt-2 text-[13px] text-pretty text-destructive">{problem}</p>}
+        {problem && offer.status !== "accepted" && <p className="mt-2 text-[13px] text-pretty text-destructive">{problem}</p>}
       </div>
       <Answers offer={offer} threadId={threadId} sending={sending} onAnswer={(said) => void answer(said)} />
     </PartCard>

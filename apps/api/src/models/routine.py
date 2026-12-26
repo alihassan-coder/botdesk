@@ -32,6 +32,8 @@ class Routine(IdMixin, CreatedAtMixin, Base):
     disabled_reason: Mapped[str | None] = mapped_column(Text)
     last_run_at: Mapped[datetime | None]
     next_run_at: Mapped[datetime | None]  # empty while switched off
+    # The chat its runs post in, when it was asked for from a messaging app (ADR 0063). Empty: the creator's DM.
+    thread_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("threads.id", ondelete="SET NULL"), index=True)
 
 
 class RoutineRun(IdMixin, Base):

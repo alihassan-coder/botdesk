@@ -11,9 +11,11 @@ describe("the away report's headline", () => {
   });
 
   it("counts only the approvals still waiting", () => {
-    expect(awayCounts(awayReport, approvals).needsYou).toBe(3);
+    const waiting = awayReport.approvalIds.length;
+    expect(waiting).toBeGreaterThan(1);
+    expect(awayCounts(awayReport, approvals).needsYou).toBe(waiting);
     const decided = approvals.map((a) => (a.id === "a_1" ? { ...a, status: "approved" as const } : a));
-    expect(awayCounts(awayReport, decided).needsYou).toBe(2);
+    expect(awayCounts(awayReport, decided).needsYou).toBe(waiting - 1);
   });
 
   it("takes little room when there were only answers, and none when nothing happened", () => {

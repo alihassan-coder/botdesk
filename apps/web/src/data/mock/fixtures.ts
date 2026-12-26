@@ -146,6 +146,7 @@ export const threads: Thread[] = [
   { id: "t_talent", kind: "dm", title: "Talent Scout", botId: "b_talent", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_talent" }], lastMessageAt: ago(290), lastMessagePreview: waitingDemo.question, unread: 0 },
   { id: "t_expense", kind: "dm", title: "Expense Manager", botId: "b_expense", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_expense" }], lastMessageAt: ago(400), lastMessagePreview: "Report filed. 9 receipts, nothing odd.", unread: 0 },
   { id: "t_bugs", kind: "dm", title: "Bug Fixer", botId: "b_bugs", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_bugs" }], lastMessageAt: ago(600), lastMessagePreview: "Staging login expired. Can you take over?", unread: 0 },
+  { id: "t_slack", kind: "dm", beganIn: "slack", title: "What did we pay for the Lisbon trip?", botId: "b_expense", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_expense" }], lastMessageAt: ago(700), lastMessagePreview: "$2,140 in all: flights $1,180, the hotel $840, taxis $120.", unread: 0 },
 ];
 
 /* The same schema the API sends for an email tool, so the demo's Edit form matches the real one. */
@@ -328,6 +329,9 @@ export const messages: Message[] = [
     ] },
     { type: "approval", approvalId: "a_4" },
   ] },
+  // Asked from Slack
+  { id: "m55", threadId: "t_slack", author: { type: "user", id: "u_me" }, createdAt: ago(702), parts: [{ type: "text", text: "What did we pay for the Lisbon trip?" }] },
+  { id: "m56", threadId: "t_slack", author: { type: "bot", id: "b_expense" }, createdAt: ago(700), parts: [{ type: "text", text: "$2,140 in all: flights $1,180, the hotel $840, taxis $120." }] },
   // Bugs
   { id: "m60", threadId: "t_bugs", author: { type: "bot", id: "b_bugs" }, createdAt: ago(600), parts: [
     { type: "text", text: "Staging login expired. Can you take over?" },

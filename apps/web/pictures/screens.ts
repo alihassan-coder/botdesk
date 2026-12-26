@@ -12,7 +12,7 @@ export type Screen = {
   first?: (page: Page, look: string) => Promise<void>;
 };
 
-const settings = ["you", "team", "models", "local-agents", "memory", "computers", "security", "usage", "notifications"];
+const settings = ["you", "team", "models", "local-agents", "memory", "computers", "security", "usage", "notifications", "slack", "team/slack"];
 
 export const SCREENS: Screen[] = [
   {
@@ -186,5 +186,5 @@ export const SCREENS: Screen[] = [
       await page.getByRole("dialog").getByLabel("Command to run on the other computer").waitFor();
     },
   },
-  ...settings.map((name) => ({ name: `settings-${name}`, path: `/settings/${name}`, whole: true as const })),
+  ...settings.map((name) => ({ name: `settings-${name.replace("/", "-")}`, path: `/settings/${name}`, whole: true as const })),
 ];

@@ -30,7 +30,7 @@ describe("lessons, on the API", () => {
     expect(asked(IN_CHAT)).toBe(1);
     expect(state().lessons).toEqual([{
       id: "l1", botId: "b1", status: "suggested", text: "Offer at most 10% off.", signal: "edited", about: "Send an email", forEveryone: false, taughtBy: "u1",
-      threadId: "t1", createdAt: at, didntStick: false, replaces: { everyone: [], own: [] }, canAnswer: true, canChange: true, canTeachEveryone: true,
+      createdAt: at, didntStick: false, replaces: { everyone: [], own: [] }, canAnswer: true, canChange: true, canTeachEveryone: true,
     }]);
   });
 
@@ -71,7 +71,7 @@ describe("lessons, on the API", () => {
     await actions.loadLessons("t1");
     api.routes["POST /api/v1/orgs/o1/lessons/l1/answer"] = { status: 409, body: { detail: "It has changed.", code: "lessons_changed" } };
     api.routes[IN_CHAT] = { status: 200, body: [against("Offer 20%.")] };
-    await expect(actions.answerLesson("l1", yes)).resolves.toEqual({ ok: false, error: "It has changed." });
+    await expect(actions.answerLesson("l1", yes, "t1")).resolves.toEqual({ ok: false, error: "It has changed." });
     expect(state().lessons[0].replaces.own[0].text).toBe("Offer 20%.");
   });
 

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { actions, useBot, useCurrentUser, useUser, type LessonResult } from "@/data/store";
-import type { Lesson, LessonAnswer } from "@/data/types";
+import type { ID, Lesson, LessonAnswer } from "@/data/types";
 import { PartCard } from "@/features/messages/part-card";
 import { lessonOutcome, personName, yesTo } from "@/lib/lesson-text";
 import { LessonQuestion } from "./lesson-question";
@@ -22,7 +22,7 @@ type Remember = Extract<LessonAnswer, { answer: "remember" }>;
  * room, the same card asks what may make way. Answering moves focus to the line that says what happens now, and
  * changing your mind asks the whole question again: for whom, and what it takes the place of, may have changed.
  */
-export function LessonCard({ lesson }: { lesson: Lesson }) {
+export function LessonCard({ lesson, threadId }: { lesson: Lesson; threadId: ID }) {
   const me = useCurrentUser().id;
   const botName = useBot(lesson.botId)?.name ?? "This bot";
   const taughtBy = personName(lesson.taughtBy, me, useUser(lesson.taughtBy)?.name);
@@ -57,7 +57,7 @@ export function LessonCard({ lesson }: { lesson: Lesson }) {
       changedHere.current = true;
       return setAskedAgain(false); // as it was
     }
-    const result = await change(said.answer === "remember" ? "yes" : "no", () => actions.answerLesson(lesson.id, said));
+    const result = await change(said.answer === "remember" ? "yes" : "no", () => actions.answerLesson(lesson.id, said, threadId));
     if (result.ok) {
       setRefused(undefined);
       setAskedAgain(false);
@@ -70,7 +70,7 @@ export function LessonCard({ lesson }: { lesson: Lesson }) {
   }
 
   async function takeBack() {
-    const result = await change("no", () => actions.removeLesson(lesson.id));
+    const result = await change("no", () => actions.removeLesson(lesson.id, threadId));
     if (!result.ok) toast.error(result.error);
   }
 

@@ -10,7 +10,7 @@ export function LessonPart({ part, threadId }: { part: LessonPartData; threadId:
   const lesson = useLesson(lessonId);
   const isGone = useIsLessonGone(lessonId, threadId);
   useEffect(() => void actions.loadLessons(threadId), [threadId, lessonId]);
-  if (lesson) return <LessonCard lesson={lesson} />;
+  if (lesson) return <LessonCard lesson={lesson} threadId={threadId} />;
   if (isGone) return null;
   return <Skeleton className="h-40 w-full max-w-[560px] rounded-2xl" aria-label="Loading what the bot asks" />;
 }

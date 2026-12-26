@@ -375,14 +375,13 @@ export function toFollowUp({ id, botId, threadId, requesterId, title, instructio
 }
 
 /** A lesson as you may see it (ADR 0062). */
-export function toLesson({ id, botId, status, text, signal, about, forEveryone, taughtBy, createdAt, answeredAt, changedBy, changedAt, didntStick, replaces, threadId, canAnswer, canChange, canTeachEveryone }: ApiLesson): Lesson {
+export function toLesson({ id, botId, status, text, signal, about, forEveryone, taughtBy, createdAt, answeredAt, changedBy, changedAt, didntStick, replaces, canAnswer, canChange, canTeachEveryone }: ApiLesson): Lesson {
   return {
     id, botId, status, text, signal, about, forEveryone, didntStick, replaces, canAnswer, canChange, canTeachEveryone, createdAt: asUtc(createdAt),
     ...(taughtBy ? { taughtBy } : {}),
     ...(answeredAt ? { answeredAt: asUtc(answeredAt) } : {}),
     ...(changedBy ? { changedBy } : {}),
     ...(changedAt ? { changedAt: asUtc(changedAt) } : {}),
-    ...(threadId ? { threadId } : {}),
   };
 }
 

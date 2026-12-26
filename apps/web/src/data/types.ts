@@ -997,8 +997,6 @@ export interface Lesson {
   changedAt?: ISODate;
   /** The bot was corrected for this again since. */
   didntStick: boolean;
-  /** The chat it was asked in, when it was you who corrected the bot. */
-  threadId?: ID;
   /** What a yes takes the place of, when it's for everyone and when it's for your own chats. Nothing for one that's kept. */
   replaces: { everyone: KeptLesson[]; own: KeptLesson[] };
   canAnswer: boolean;

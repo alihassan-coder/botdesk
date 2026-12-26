@@ -3767,10 +3767,10 @@ async function lessonsChanged(orgId: string, botId: string, threadId?: string) {
   ]);
 }
 
-/** One change of a lesson: in the demo here, on the API there, and the bot's page after it. */
-async function changeLesson(lessonId: string, inDemo: (all: Lesson[], me: string, at: string) => Lesson[], onApi: (orgId: string) => Promise<ApiLesson>): Promise<LessonResult> {
+/** One change of a lesson: in the demo here, on the API there, and the bot's page after it. `threadId`: the chat whose card it was made on. */
+async function changeLesson(lessonId: string, inDemo: (all: Lesson[], me: string, at: string) => Lesson[], onApi: (orgId: string) => Promise<ApiLesson>, threadId?: string): Promise<LessonResult> {
   const find = () => state.lessons.find((lesson) => lesson.id === lessonId);
-  const { botId, threadId } = find() ?? {};
+  const botId = find()?.botId;
   const orgId = state.org.id;
   if (isDemoMode()) {
     set((st) => ({ ...st, lessons: inDemo(st.lessons, st.currentUserId, now()) }));
@@ -3820,15 +3820,15 @@ const lessonActions = {
   },
 
   /** Your answer on the card: keep it from the bot's next task on, or not. "remember" also puts back what was removed. */
-  answerLesson: (lessonId: string, answer: LessonAnswer): Promise<LessonResult> =>
-    changeLesson(lessonId, (all, me, at) => mockLessons.answered(all, lessonId, answer, me, at), (orgId) => lessonApi.answer(orgId, lessonId, answer)),
+  answerLesson: (lessonId: string, answer: LessonAnswer, threadId?: string): Promise<LessonResult> =>
+    changeLesson(lessonId, (all, me, at) => mockLessons.answered(all, lessonId, answer, me, at), (orgId) => lessonApi.answer(orgId, lessonId, answer), threadId),
 
   rewordLesson: (lessonId: string, text: string): Promise<LessonResult> =>
     changeLesson(lessonId, (all, me, at) => mockLessons.reworded(all, lessonId, text, me, at), (orgId) => lessonApi.reword(orgId, lessonId, text)),
 
   /** The bot stops working this way. It can be put back for a while. */
-  removeLesson: (lessonId: string): Promise<LessonResult> =>
-    changeLesson(lessonId, (all, me, at) => mockLessons.removed(all, lessonId, me, at), (orgId) => lessonApi.remove(orgId, lessonId)),
+  removeLesson: (lessonId: string, threadId?: string): Promise<LessonResult> =>
+    changeLesson(lessonId, (all, me, at) => mockLessons.removed(all, lessonId, me, at), (orgId) => lessonApi.remove(orgId, lessonId), threadId),
 };
 
 /* ---------- Routines ----------

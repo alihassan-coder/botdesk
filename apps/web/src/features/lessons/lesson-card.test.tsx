@@ -7,6 +7,7 @@ import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { yesTo } from "@/lib/lesson-text";
 import { renderUI } from "@/test/render";
 import { LessonCard } from "./lesson-card";
+import { LessonPart } from "./lesson-part";
 
 /* The card where a bot asks whether to always do it your way (ADR 0062). */
 
@@ -45,7 +46,7 @@ describe("in the demo", () => {
 
   it("putting back the one it replaced says what goes for it, and does only that", async () => {
     await actions.answerLesson("l_discount", yesTo(lesson() as Lesson));
-    const { user } = renderUI(<LessonCard lesson={lesson("l_yearly") as Lesson} />);
+    const { user } = renderUI(<LessonCard lesson={lesson("l_yearly") as Lesson} threadId="t_sales" />);
     await user.click(press(/^Put it back/));
     const question = screen.getByText("This brings back “Offer up to 15% off when they pay for the year.” and removes “Offer at most 10% off, also when they pay for the year.”");
     expect(question).toHaveFocus();
@@ -100,7 +101,7 @@ describe("in the demo", () => {
 
   it("changing your mind in a group says whose chats it's for before you say yes", async () => {
     const inGroup = { ...(lesson() as Lesson), status: "declined" as const, forEveryone: true };
-    const { user } = renderUI(<LessonCard lesson={inGroup} />);
+    const { user } = renderUI(<LessonCard lesson={inGroup} threadId="t_sales" />);
     await user.click(press("Change my answer"));
     expect(screen.getByRole("combobox", { name: "Where it counts" })).toHaveTextContent("Everyone's chats with Sales Outbound");
     expect(screen.getByText("It works this way for your whole team, in groups too.")).toBeInTheDocument();
@@ -112,19 +113,19 @@ describe("for others", () => {
   const base = { ...(state().lessons[0] as Lesson), id: "x", taughtBy: "u_sara", status: "suggested" as const, canAnswer: false, canChange: false };
 
   it("a teammate reads who was asked, and gets no buttons", () => {
-    renderUI(<LessonCard lesson={{ ...base, text: "Be brief." }} />);
+    renderUI(<LessonCard lesson={{ ...base, text: "Be brief." }} threadId="t_sales" />);
     expect(screen.getByText(/^Sales Outbound asked Sara .*whether to always do it like this\.$/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("who may not teach it for everyone is told so instead of choosing", () => {
-    renderUI(<LessonCard lesson={{ ...base, text: "Be brief.", taughtBy: "u_me", canAnswer: true, canTeachEveryone: false, forEveryone: true }} />);
+    renderUI(<LessonCard lesson={{ ...base, text: "Be brief.", taughtBy: "u_me", canAnswer: true, canTeachEveryone: false, forEveryone: true }} threadId="t_sales" />);
     expect(screen.getByText(/^Only in your own chats with Sales Outbound, not in groups\./)).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
   it("what somebody keeps for their own chats stays theirs", () => {
-    renderUI(<LessonCard lesson={{ ...base, status: "kept", text: "", forEveryone: false }} />);
+    renderUI(<LessonCard lesson={{ ...base, status: "kept", text: "", forEveryone: false }} threadId="t_sales" />);
     expect(screen.getByText(/ keeps what Sales Outbound learned from this for their own chats\.$/)).toBeInTheDocument();
   });
 });
@@ -142,7 +143,7 @@ describe("when a yes can't be done as it stands, on the API", () => {
   const ANSWER = "POST /api/v1/orgs/o1/lessons/l1/answer";
   const Card = () => {
     const shown = useLesson("l1");
-    return shown ? <LessonCard lesson={shown} /> : null;
+    return shown ? <LessonCard lesson={shown} threadId="t1" /> : null;
   };
 
   it("the one it replaces was reworded meanwhile: the card shows its new words, and your next yes is to those", async () => {
@@ -162,6 +163,22 @@ describe("when a yes can't be done as it stands, on the API", () => {
       [{ id: "l0", text: "Offer 15%." }],
       [{ id: "l0", text: "Offer 20%." }],
     ]));
+  });
+
+  it("a teammate's card in a group catches up too, though only who taught it is told where that was", async () => {
+    const gone = (text: string) => ({
+      ...one, status: "removed", forEveryone: true, taughtBy: "u2", threadId: null, answeredAt: at, changedBy: "u2", changedAt: at, canAnswer: false,
+      replaces: { everyone: [{ id: "l0", text, forEveryone: true }], own: [] },
+    });
+    await signInOnApi();
+    api.routes[IN_CHAT] = { status: 200, body: [gone("Offer 15%.")] };
+    const { user } = renderUI(<LessonPart part={{ type: "lesson", lessonId: "l1" }} threadId="t1" />);
+    await user.click(await screen.findByRole("button", { name: /^Put it back for everyone/ }));
+    expect(screen.getByText(/ and removes “Offer 15%\.”$/)).toBeInTheDocument();
+    api.routes[ANSWER] = { status: 409, body: { detail: "The lesson this takes the place of has changed.", code: "lessons_changed" } };
+    api.routes[IN_CHAT] = { status: 200, body: [gone("Offer 20%.")] };
+    await user.click(press("Put it back for everyone"));
+    expect(await screen.findByText(/ and removes “Offer 20%\.”$/)).toBeInTheDocument();
   });
 
   it("it asks what it can forget, and sends the yes again with that", async () => {

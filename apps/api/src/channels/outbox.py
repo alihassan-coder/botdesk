@@ -133,7 +133,7 @@ class Outbox:
     async def bring_up_to_date(self, chat_id: uuid.UUID, *, again: uuid.UUID | None = None) -> None:
         """The job. Safe to run twice, and to be killed at any point."""
         async with self._runs.sessionmaker() as db:
-            there = await self._open(db, chat_id)
+            there = await self._open(db, chat_id, now=again is not None)
             if there is None:
                 return
             chat = there.chat
@@ -166,7 +166,8 @@ class Outbox:
                 await self._runs.queue.defer(job, db=db)
             await db.commit()
 
-    async def _open(self, db: AsyncSession, chat_id: uuid.UUID) -> There | None:
+    async def _open(self, db: AsyncSession, chat_id: uuid.UUID, *, now: bool) -> There | None:
+        """`now`: somebody just pressed something there, so it doesn't matter that it's resting after trouble."""
         found = await db.execute(
             select(ChannelChat, ChannelApp, ChannelAccount, Thread, User)
             .join(ChannelApp, ChannelApp.id == ChannelChat.channel_app_id)
@@ -179,7 +180,8 @@ class Outbox:
         if row is None:
             return None
         chat, app, account, thread, user = row
-        if app.state != "on" or (chat.try_at and as_utc(chat.try_at) > utcnow() + timedelta(seconds=0.5)):
+        resting = chat.try_at is not None and as_utc(chat.try_at) > utcnow() + timedelta(seconds=0.5)
+        if app.state != "on" or (resting and not now):
             return None
         member = await organization_service.org_and_role(db, org_id=thread.org_id, user_id=user.id)
         if member is None:  # nothing goes to somebody who left
@@ -404,7 +406,7 @@ class Outbox:
             .limit(1)
         )
         found = self._runs.registry.get(tool) if tool else None
-        return found.title if found else ""
+        return found.spec.title if found else ""
 
     async def _next_part(self, db: AsyncSession, chat_id: uuid.UUID, subject: Subject, subject_id: uuid.UUID) -> int:
         """A run that went on after a yes gets a line of its own: the one before was taken away."""
@@ -418,6 +420,7 @@ class Outbox:
         return 0 if last is None else last + 1
 
     async def _take_away(self, there: There, line: ChannelDelivery) -> None:
+        await there.db.commit()  # nothing stays open while Slack is asked
         their_id = line.external_message_id or await there.channel.find(there.address, line.mark, _before(line))
         if their_id:
             await there.channel.take_away(there.address, their_id)
@@ -529,6 +532,7 @@ class Outbox:
 
     async def _look(self, there: There, row: ChannelDelivery, mark: str | None = None) -> str | None:
         """An earlier try may have worked. When even looking fails for an hour, it counts as not there."""
+        await there.db.commit()  # nothing stays open while Slack is asked
         try:
             return await there.channel.find(there.address, mark or row.mark, _before(row))
         except (Gone, Wait):

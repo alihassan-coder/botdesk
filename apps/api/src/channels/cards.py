@@ -7,6 +7,7 @@ Who may decide, and that it's decided once, is the web's own `approval_controlle
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -31,6 +32,8 @@ CHANGED = "This changed. Please look again."
 OPEN = "Open in BotDesk"
 ONLY_THERE = "Please look at this one in BotDesk."
 READ_OUTSIDE = "{bot} read something from outside BotDesk before asking for this."
+ITS_LEVEL = "Asked because {bot} is set to “{level}”."
+_TRACE = re.compile(r"level=(.+?) · risk=")
 
 
 def fits(asked: ApprovalOut, lines: Sequence[str]) -> bool:
@@ -67,9 +70,7 @@ async def build(
     lines = [f"{line.label}: {line.value}" for line in asked.preview]
     if account := await _account(db, approval_id):
         lines.insert(0, f"Account: {account}")
-    about = [asked.reason] if asked.reason else []
-    if asked.tainted:
-        about.append(READ_OUTSIDE.format(bot=name))
+    about = [_why(asked, name)] if asked.reason or asked.tainted else []
     if asked.second_opinion:
         about.append(f"{asked.second_opinion.checker} checked this: {asked.second_opinion.sentence}")
     if asked.status != "pending":
@@ -84,6 +85,14 @@ async def build(
     url = f"{runs.settings.web_app_url.rstrip('/')}/approvals/{approval_id}"
     buttons += [Button("Deny", "deny", value, look="danger"), Button(OPEN, url=url)]
     return Card(card.title, card.lines, buttons)
+
+
+def _why(asked: ApprovalOut, bot: str) -> str:
+    """The policy's trace as a sentence, like the web's `explainReason`. What we can't read is shown as it is."""
+    if asked.tainted:
+        return READ_OUTSIDE.format(bot=bot)
+    found = _TRACE.search(asked.reason)
+    return ITS_LEVEL.format(bot=bot, level=found.group(1)) if found else asked.reason
 
 
 def _hash(card: Card, can_approve: bool) -> str:

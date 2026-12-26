@@ -159,6 +159,7 @@ class FakeSlack:
         self.clock: Callable[[], float] = time.monotonic  # what the calls a minute are counted by
         self._called_at: defaultdict[str, deque[float]] = defaultdict(deque)
         self._last_ts = 0
+        self._given: set[int] = set()
         self._tickets: set[str] = set()
 
     # What people do
@@ -243,6 +244,9 @@ class FakeSlack:
         if ago == 0:
             micro = max(micro, self._last_ts + 1)
             self._last_ts = micro
+        while micro in self._given:  # two in one microsecond: a message is known by it
+            micro += 1
+        self._given.add(micro)
         return f"{micro // 1_000_000}.{micro % 1_000_000:06d}"
 
     # What is in it

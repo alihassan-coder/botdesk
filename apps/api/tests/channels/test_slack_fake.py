@@ -2,6 +2,7 @@
 that takes everything proves nothing."""
 
 import json
+import time
 from typing import Any
 
 import httpx
@@ -61,6 +62,14 @@ def table(rows: int, columns: int, cell: str = "x") -> str:
 )
 def test_what_it_refuses(said: Json, why: str | None) -> None:
     assert refusal(said) == why
+
+
+def test_no_two_messages_have_one_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The listener knows a message by it. Sixty written in one go had two in the same microsecond now and then."""
+    monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
+    slack = FakeSlack()
+    said = [slack.says("U0SARA", "Hi", ago=ago, deliver=False)["ts"] for ago in (0, 1200, 1200, 0, 1200)]
+    assert len(set(said)) == 5
 
 
 async def test_it_counts_the_calls_a_minute() -> None:

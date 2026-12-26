@@ -124,6 +124,21 @@ def rounds(url: str, times: int) -> dict[str, int]:
     return found
 
 
+def test_the_mechanism_alone_of_equal_ids() -> None:
+    """How often did the pretend Slack give two messages one id, when they're written an hour ago in one go?"""
+    from tests.support.slack_fake import FakeSlack
+
+    before = after = 0
+    for _ in range(3000):
+        slack, ids = FakeSlack(), []
+        for number in range(60):
+            ids.append(int((clock.time() - 1200) * 1_000_000))
+            slack.says("U0SARA", f"Reply {number}", thread="1.0", ago=1200, deliver=False)
+        before += len(set(ids)) < 60
+        after += len({each["ts"] for each in slack.conversations["D0SARA"]}) < 60
+    probe.write("summary", f"of 3000 times sixty messages, two had one id: {before} before, {after} now")
+
+
 @pytest.mark.parametrize("part", range(4))
 def test_the_mechanism_alone(tmp_path: Path, part: int) -> None:
     probe.SECONDS = 1.0

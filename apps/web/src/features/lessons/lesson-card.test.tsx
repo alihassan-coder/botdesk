@@ -129,7 +129,7 @@ describe("for others", () => {
   });
 });
 
-describe("when the bot has no room, on the API", () => {
+describe("when a yes can't be done as it stands, on the API", () => {
   const api = withFakeApi();
   const at = "2026-12-20T09:00:00Z";
   const one = {
@@ -138,15 +138,35 @@ describe("when the bot has no room, on the API", () => {
   };
   const old = { ...one, id: "l0", status: "kept", text: "Sign as Zara.", canAnswer: false };
   const everyones = { ...old, id: "l9", text: "Be brief.", forEveryone: true };
+  const IN_CHAT = "GET /api/v1/orgs/o1/lessons?threadId=t1";
   const ANSWER = "POST /api/v1/orgs/o1/lessons/l1/answer";
   const Card = () => {
     const shown = useLesson("l1");
     return shown ? <LessonCard lesson={shown} /> : null;
   };
 
+  it("the one it replaces was reworded meanwhile: the card shows its new words, and your next yes is to those", async () => {
+    const against = (text: string) => ({ ...one, replaces: { everyone: [], own: [{ id: "l0", text, forEveryone: false }] } });
+    await signInOnApi();
+    api.routes[IN_CHAT] = { status: 200, body: [against("Offer 15%.")] };
+    await actions.loadLessons("t1");
+    const { user } = renderUI(<Card />);
+    api.routes[ANSWER] = { status: 409, body: { detail: "The lesson this takes the place of has changed.", code: "lessons_changed" } };
+    api.routes[IN_CHAT] = { status: 200, body: [against("Offer 20%.")] };
+    await user.click(press("Yes, remember"));
+    expect(await screen.findByText("Offer 20%.")).toBeInTheDocument();
+    expect(screen.queryByText("Offer 15%.")).not.toBeInTheDocument();
+    await waitFor(() => expect(press("Yes, remember")).toBeEnabled());
+    await user.click(press("Yes, remember"));
+    await waitFor(() => expect(api.sent.filter(({ key }) => key === ANSWER).map(({ body }) => (body as { replaces: unknown }).replaces)).toEqual([
+      [{ id: "l0", text: "Offer 15%." }],
+      [{ id: "l0", text: "Offer 20%." }],
+    ]));
+  });
+
   it("it asks what it can forget, and sends the yes again with that", async () => {
     await signInOnApi();
-    api.routes["GET /api/v1/orgs/o1/lessons?threadId=t1"] = { status: 200, body: [one] };
+    api.routes[IN_CHAT] = { status: 200, body: [one] };
     api.routes["GET /api/v1/orgs/o1/bots/b1/lessons"] = { status: 200, body: { kept: [everyones, old], gone: [], room: { everyone: { lessons: 1, mostLessons: 12, characters: 9, mostCharacters: 1200 }, own: { lessons: 8, mostLessons: 8, characters: 90, mostCharacters: 800 } }, before: null, now: null } };
     api.routes[ANSWER] = { status: 409, body: { detail: "This bot has no room for another lesson. Choose one it can drop.", code: "lessons_full" } };
     await actions.loadLessons("t1");

@@ -61,8 +61,12 @@ export function LessonCard({ lesson }: { lesson: Lesson }) {
     if (result.ok) {
       setRefused(undefined);
       setAskedAgain(false);
-    } else if (result.isFull && said.answer === "remember" && !said.drop) setRefused(said);
-    else toast.error(result.error);
+    } else if (result.isFull && said.answer === "remember" && !said.drop) {
+      setRefused(said);
+    } else {
+      setRefused(undefined); // what that yes was to may have changed: read it again
+      toast.error(result.error);
+    }
   }
 
   async function takeBack() {

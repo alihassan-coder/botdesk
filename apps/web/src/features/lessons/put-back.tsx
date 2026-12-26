@@ -26,8 +26,8 @@ export function PutBack({ lesson, label, busy, onPutBack, className }: PutBackPr
     wasAsking.current = isAsking;
   }, [isAsking]);
 
-  if (!isAsking) {
-    const isPlain = takesPlaceOf(lesson, lesson.forEveryone).length === 0;
+  const isPlain = takesPlaceOf(lesson, lesson.forEveryone).length === 0; // it can become so while it asks
+  if (!isAsking || isPlain) {
     return (
       <Button ref={button} size="sm" variant="outline" className={cn("max-sm:h-11", className)} disabled={busy} aria-label={`${label}: ${lesson.text}`} onClick={() => (isPlain ? onPutBack() : setIsAsking(true))}>
         {busy && <Spinner />} {label}

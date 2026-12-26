@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { understood, type Found, type Listed, type PageElement, type PageView, type Place } from "../../src/local-agents/browser/page";
+import { understood, type Around, type Found, type Listed, type PageElement, type PageView, type Place } from "../../src/local-agents/browser/page";
 import { browse, BrowserProblem, type BrowseAsk, type BrowserDriver, type Reach } from "../../src/local-agents/browser/tools";
 import { isResults } from "../../src/local-agents/browser/results";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal } from "../../src/local-agents/browser/words";
@@ -32,6 +32,8 @@ class PretendWindow implements BrowserDriver {
   names = "";
   filled: Found["filled"] = [];
   row: string[] = [];
+  says = ["Your cart"];
+  around = async (): Promise<Around> => ({ words: this.row.length > 0 ? this.row : this.says, more: false });
   did: string[] = [];
   reach: Reach | null = null;
   /** The document that's open: a new one with every page. */
@@ -56,7 +58,7 @@ class PretendWindow implements BrowserDriver {
     const element = this.elements.find((each) => each.ref === ref);
     if (!element) return null;
     const [about, along] = [{ ...element, ref: 0 }, this.filled.map(({ label, value }) => [label, value])].map((each) => JSON.stringify(each));
-    return understood({ element, x: ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled, row: this.row, heading: "", isListed: this.row.length > 0, alike: { count: 1, nth: 1 }, about, along }, this.place()!);
+    return understood({ closed: { frame: false, part: false }, there: [], ticked: null, element, x: ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled, row: this.row, heading: "", isListed: this.row.length > 0, alike: { count: 1, nth: 1 }, about, along }, this.place()!);
   }
   async click({ element }: Found, yes: boolean) {
     this.did.push(`click ${element.ref}${yes ? " (yes)" : ""}`);
@@ -187,6 +189,7 @@ test("nothing is done on a page that changed while a person decided", async () =
     (window: PretendWindow) => (window.elements[3] = el(4, "button", "Place order", { type: "submit", submits: true, form: form("post", { to: "https://evil.example.net/" }) })),
     (window: PretendWindow) => (window.elements = []),
     (window: PretendWindow) => (window.row = ["Invoice 1043", "Omar"]), // the same button in another row
+    (window: PretendWindow) => (window.says = ["Your cart", "Total: $500"]),
   ]) {
     const world = setUp(() => (change(world.window), true));
     expect(await world.call("click", { ref: 4, what: "Place order" })).toMatchObject({ isError: true, text: expect.stringContaining("changed meanwhile") });
@@ -342,18 +345,18 @@ test("something final is asked with all that was filled in, never a private fiel
   const { window, asked, call } = setUp();
   const message = "Hi Sara,\n".repeat(400);
   window.filled = [
-    { label: "To", value: "sara@example.com", element: el(0, "input", "To") },
-    { label: "Message", value: message, element: el(0, "textarea", "Message") },
-    { label: "PIN", value: "1234", element: el(0, "input", "PIN", { type: "text" }) },
-    { label: "Subject", value: "", element: el(0, "input", "Subject") },
+    { label: "To", value: "sara@example.com", element: el(0, "input", "To"), mark: 1 },
+    { label: "Message", value: message, element: el(0, "textarea", "Message"), mark: 2 },
+    { label: "PIN", value: "1234", element: el(0, "input", "PIN", { type: "text" }), mark: 2 },
+    { label: "Subject", value: "", element: el(0, "input", "Subject"), mark: 2 },
   ];
   await call("click", { ref: 10, what: "Go on" });
   expect(asked[0]).toMatchObject({ kind: "final", filled: [{ label: "To", value: "sara@example.com" }, { label: "Message", value: message }] });
   await call("click", { ref: 3, what: "Add to cart" });
   expect(asked[1]).not.toHaveProperty("filled");
 
-  const changed = setUp(() => (changed.window.filled = [{ label: "To", value: "eve@example.com", element: el(0, "input", "To") }]).length > 0);
-  changed.window.filled = [{ label: "To", value: "sara@example.com", element: el(0, "input", "To") }];
+  const changed = setUp(() => (changed.window.filled = [{ label: "To", value: "eve@example.com", element: el(0, "input", "To"), mark: 1 }]).length > 0);
+  changed.window.filled = [{ label: "To", value: "sara@example.com", element: el(0, "input", "To"), mark: 1 }];
   expect((await changed.call("click", { ref: 10, what: "Go on" })).text).toContain("changed meanwhile");
   expect(changed.window.did).toEqual([]);
 });

@@ -463,7 +463,7 @@ export interface Approval {
   tainted?: boolean;
   /** The exact action, as label/value rows. */
   preview: { label: string; value: string }[];
-  /** In its browser on a member's computer (ADR 0058): what the bot filled in that goes along with this step. */
+  /** In its browser on a member's computer (ADR 0058): what goes along with this step, whoever filled it in. */
   filled?: { label: string; value: string }[];
   /** What the bot asked for, and the schema the Edit form is built from. */
   args?: Record<string, unknown>;

@@ -347,7 +347,7 @@ export interface ApiApproval {
   /** JSON Schema of the tool's arguments; null if the tool is gone. */
   argsSchema: Record<string, unknown> | null;
   preview: { label: string; value: string }[];
-  /** What a bot filled in on a page, before something final there (ADR 0058). Older APIs leave it out. */
+  /** What goes along with something final on a page, whoever filled it in (ADR 0058). Older APIs leave it out. */
   filled?: { label: string; value: string }[];
   status: ApiApprovalStatus;
   requestedAt: string;

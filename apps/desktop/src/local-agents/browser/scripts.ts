@@ -3,7 +3,7 @@
  * the page can't change what they do, nor see what they keep (the numbers, what the bot filled in). It can change what's
  * on it, so an element is looked at again right before anything is done with it.
  */
-import { MAX_ELEMENTS, type Found } from "./page";
+import { MAX_ELEMENTS, ticking, type Found } from "./page";
 
 const INTERACTIVE = [
   "a[href]",
@@ -20,8 +20,14 @@ const INTERACTIVE = [
 const CONTROLS = "button, select, input, textarea, option, datalist, script, style, noscript, template, [role=button], [role=menu], [role=listbox], [contenteditable=''], [contenteditable=true]";
 /** One of many that are alike, or a box of its own. */
 const ROWS = "tr, li, article, dialog, details, [role=row], [role=listitem], [role=article], [role=option], [role=treeitem], [role=dialog], [role=alertdialog]";
+/** A box over the page that wants an answer. */
+const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]";
 /** Of a row's words, what's looked at. */
 const ROW_CHARS = 2_000;
+/** Of what a page says about a final step, what's shown on the card. */
+const AROUND_CHARS = 1_500;
+/** What can hold something that's sent. */
+const FIELDS = "input, textarea, select, [contenteditable], [role=checkbox], [role=radio], [role=switch], [role=combobox], [role=textbox]";
 
 const DESCRIBE = `
   /** The elements by their numbers in the last list, and the row each was seen in. */
@@ -90,29 +96,72 @@ const DESCRIBE = `
       editable: el.isContentEditable,
     };
   };
-  /** The fields the bot filled in, remembered in the scripts' own world: the page can't see or change that. */
-  const kept = (globalThis.botdeskFilled ??= new Set());
+  /** The fields the bot filled in, each with a mark of its own, remembered in the scripts' own world: the page can't see or change that. */
+  const kept = (globalThis.botdeskFilled ??= new Map());
+  const keep = (el) => {
+    if (!kept.has(el)) kept.set(el, globalThis.botdeskMarks = (globalThis.botdeskMarks || 0) + 1);
+    return kept.get(el);
+  };
   const isTicked = (el) => ['checkbox', 'radio'].includes(el.type) || ['checkbox', 'radio', 'switch'].includes(attr(el, 'role'));
   const valueOf = (el) => {
     if (el.tagName === 'SELECT') return [...el.selectedOptions].map((option) => tidy(option.label || option.text)).join(', ');
     if (isTicked(el)) return (el.checked ?? attr(el, 'aria-checked') === 'true') ? 'Yes' : 'No';
     return (el.value ?? el.innerText).toWellFormed();
   };
-  /** What goes along when this is pressed. */
-  const filledFor = (el) => {
-    const fields = [...document.querySelectorAll('input, textarea, select, [contenteditable], [role=checkbox], [role=radio], [role=switch]')];
-    for (const field of [...kept]) {
+  /** What only the person themself fills in: it stays in the page. */
+  const isSecret = (el) => el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(attr(el, 'autocomplete').toLowerCase());
+  /** A name for what only the site's programs read, and what looks like that. */
+  const TECHNICAL = /csrf|xsrf|token|nonce|captcha|viewstate|eventvalidation|session|signature_hash|fingerprint|tracking|timestamp|utf8|(^|[_-])(ts|time|sid|hash|hmac|state|ref|gclid|utm)([_-]|$)/i;
+  const saysSomething = (value) => /\\p{L}{2,}\\W+\\p{L}{2,}/u.test(value) || /\\S@\\S+\\.\\S/.test(value);
+  /** A value nobody sees on the page, but a person would want to know of: words, or an amount. */
+  const matters = (name, value) => saysSomething(value) || (!TECHNICAL.test(name) && (/^\\p{L}{3,30}$/u.test(value) ? !/^(true|false|yes|null|none|undefined|on|off)$/i.test(value) : /amount|price|total|sum|quantity|qty|recipient|account|phone|email|betrag|montant|importe|bel(ø|o)p/i.test(name)));
+  /** All fields that go along when this is used: those of its form; outside one those of the box it's in, or of the page. */
+  const fieldsFor = (el) => {
+    const fields = [...document.querySelectorAll(${JSON.stringify(FIELDS)})].filter((field) => !(field.tagName === 'INPUT' && ['submit', 'button', 'reset', 'image'].includes(field.type)));
+    for (const [field, mark] of [...kept]) {
       if (field.isConnected) continue;
       kept.delete(field);
       // The page drew it anew: what's called the same now stands for it.
-      for (const again of fields) if (again.tagName === field.tagName && labelOf(again) === labelOf(field)) kept.add(again);
+      for (const again of fields) if (again.tagName === field.tagName && labelOf(again) === labelOf(field)) kept.set(again, mark);
     }
     const own = pressed(el);
     const form = own ? own.form : formOf(el);
-    return fields.filter((field) => kept.has(field) && field !== el && (!form || !formOf(field) || formOf(field) === form)).map((field) => ({ label: cut(labelOf(field) || tidy(attr(field, 'name')) || 'Text', 80), value: valueOf(field), element: describe(field, 0) }));
+    const box = !form && around(el, ${JSON.stringify(DIALOGS)});
+    return fields.filter((field) => {
+      if (field === el || (is(field, '[contenteditable]') && !field.isContentEditable) || (field.isContentEditable && above(field) && above(field).isContentEditable)) return false;
+      if (form ? formOf(field) === form || (kept.has(field) && !formOf(field)) : !box || holds(box, field)) return true;
+      return kept.has(field) && !form;
+    });
+  };
+  const holdsValue = (field, value) => {
+    if (kept.has(field)) return value !== '' && !(field.type === 'radio' && value === 'No');
+    if (isTicked(field)) return value === 'Yes';
+    if (field.tagName === 'SELECT') return tidy(value) !== '' && field.value !== '';
+    return tidy(value) !== '';
+  };
+  /** What goes along when this is pressed, whoever filled it in: each field with what's in it. */
+  const filledFor = (el) => {
+    const form = pressed(el) ? pressed(el).form : formOf(el);
+    const all = fieldsFor(el).map((field) => ({ field, value: valueOf(field), isHidden: field.type === 'hidden' || (!shown(field) && ![...(field.labels || [])].some(shown)) }))
+      .filter(({ field, value, isHidden }) => holdsValue(field, value) && !(isHidden && !kept.has(field) && !matters(attr(field, 'name') || attr(field, 'id'), value)) && !(!form && isSearchBox(field) && !kept.has(field)));
+    const seen = all.filter(({ isHidden }) => !isHidden).map(({ value }) => tidy(value));
+    return all.filter(({ field, value, isHidden }) => !isHidden || kept.has(field) || !seen.includes(tidy(value))).map(({ field, value }) => {
+      const name = apart(attr(field, 'name') || attr(field, 'id')).trim();
+      return { label: cut(labelOf(field) || (field.tagName !== 'BUTTON' && name && name[0].toUpperCase() + name.slice(1)) || 'Text', 80), value: isSecret(field) ? '' : value, element: describe(field, 0), mark: kept.get(field) || 0 };
+    });
+  };
+  /** Whether something goes along that the scripts can't read: another page's window, or a part that a page keeps to itself. */
+  const isClosed = (el) => {
+    const form = pressed(el) ? pressed(el).form : formOf(el);
+    const part = form || around(el, ${JSON.stringify(DIALOGS)}) || document.body;
+    const isBig = (each) => { const box = each.getBoundingClientRect(); return box.width >= 30 && box.height >= 15 && shown(each); };
+    return {
+      frame: within(part, 'iframe, frame, embed, object').some(isBig),
+      part: within(part, '*').some((each) => each.tagName.includes('-') && isBig(each) && (each.shadowRoot ? each.shadowRoot.querySelector('input, textarea, select, [contenteditable]') : each.childNodes.length === 0)),
+    };
   };
   /** What's written in a part of the page, but for what's on its buttons and in its fields: a piece for each block or cell. */
-  const pieces = (part, most, except) => {
+  const pieces = (part, most, except, isLeftOut = () => false) => {
     const found = [];
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     let size = 0, before = null;
@@ -122,7 +171,7 @@ const DESCRIBE = `
       const holder = isText ? above(node) : node;
       if (!words || !holder || holds(except, node)) continue;
       const control = around(holder, ${JSON.stringify(CONTROLS)});
-      if ((control && control !== part && holds(part, control)) || !holder.checkVisibility({ visibilityProperty: true })) continue;
+      if ((control && control !== part && holds(part, control)) || !holder.checkVisibility({ visibilityProperty: true }) || isLeftOut(holder)) continue;
       let block = holder;
       while (block !== part && ['inline', 'contents'].includes(getComputedStyle(block).display)) block = above(block);
       if (block === before) found[found.length - 1] += ' ' + words;
@@ -133,10 +182,13 @@ const DESCRIBE = `
     return found;
   };
   const reads = (el) => tidy([labelOf(el), ...written(el)].join(' ')).toLowerCase();
-  /** The others among these that read the same: only what's around them tells them apart. */
+  /** What the page's own programs tell it by. */
+  const marksOf = (el) => [...el.attributes].filter(({ name }) => /^(value|name|onclick|formaction|data-([\\w-]+-)?(id|key|uuid))$/.test(name)).map(({ name, value }) => name + '=' + value).sort();
+  /** The others among these that read the same: only what's around them tells them apart. Two that send one form in one way are the same thing twice. */
   const twinsOf = (el, all) => {
     const mine = reads(el);
-    return mine ? all.filter((each) => each !== el && !holds(each, el) && !holds(el, each) && reads(each) === mine && shown(each)) : [];
+    const isAgain = (each) => pressed(el) && pressed(each) && pressed(el).form === pressed(each).form && String(marksOf(el)) === String(marksOf(each));
+    return mine ? all.filter((each) => each !== el && !holds(each, el) && !holds(el, each) && reads(each) === mine && shown(each) && !isAgain(each)) : [];
   };
   /** The row, card or dialog it stands in: as much around it as is only about this one, and says something. */
   const rowOf = (el, twins) => {
@@ -173,15 +225,17 @@ const DESCRIBE = `
     return (two >>> 0).toString(36) + '-' + (one >>> 0).toString(36);
   };
   /** The element, and what goes along when it's used: when either is another one, so is what would be done. */
-  const aboutOf = (el) => digest(JSON.stringify(describe(el, 0)));
-  const alongOf = (el) => digest(JSON.stringify(filledFor(el).map(({ label, value }) => [label, value])));
+  const aboutOf = (el) => digest(JSON.stringify([describe(el, 0), marksOf(el)]));
+  const alongOf = (el) => digest(JSON.stringify(fieldsFor(el).map((field) => [field, attr(field, 'name') || attr(field, 'id'), valueOf(field)]).filter(([field, name, value]) => holdsValue(field, value) && (field.type !== 'hidden' || !TECHNICAL.test(name) || saysSomething(value))).map(([field, name, value]) => [labelOf(field), name, value])));
   const isStill = (el, { about, along, row }) => Boolean(el) && aboutOf(el) === about && alongOf(el) === along && inItsRow(el, row);
+  const ticking = ${ticking.toString()};
   /** Still in the row it was seen in: under the mouse a row may show more, or less, but no other words. */
   const inItsRow = (el, said) => {
     const row = rows.get(el);
     const words = (these) => these.join(' ').split(' ').filter(Boolean);
     const then = words(said), now = words(row && row.isConnected && holds(row, el) ? pieces(row, ${ROW_CHARS}, el) : []);
-    return then.length === 0 || (now.length > 0 && (now.every((word) => then.includes(word)) || then.every((word) => now.includes(word))));
+    const fits = (word, other) => word === other || ticking(word) === other;
+    return then.length === 0 || (now.length > 0 && (now.every((word) => then.some((other) => fits(word, other))) || then.every((other) => now.some((word) => fits(word, other)))));
   };
   /** What a press at this point would hit instead of the element; '' when it's the element. */
   const between = (el, x, y) => {
@@ -230,24 +284,58 @@ export const inspect = (ref: number): string => `(() => {
   const said = (part, its) => part ? pieces(part, ${ROW_CHARS}, its) : [];
   const mine = JSON.stringify(said(row, el));
   const alike = [el, ...twins.filter((twin, at) => JSON.stringify(said(theirs[at], twin)) === mine)].sort((one, other) => one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+  const fields = filledFor(el);
   return {
-    element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying, names, filled: filledFor(el), about: aboutOf(el), along: alongOf(el),
+    closed: isClosed(el), ticked: isTicked(el) ? valueOf(el) === 'Yes' : null, there: [...kept].filter(([field]) => field.isConnected).map(([field, mark]) => ({ mark, isEmpty: valueOf(field) === '' })),
+    element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying, names, filled: fields, about: aboutOf(el), along: alongOf(el),
     row: said(row, el), heading: headingOf(el, theirs), isListed: twins.length > 0 || Boolean(row && is(row, ${JSON.stringify(ROWS)})), alike: { count: alike.length, nth: alike.indexOf(el) + 1 },
   };
 })()`;
 
-const seen = ({ about, along, row }: Found): string => JSON.stringify({ about, along, row });
+/**
+ * What the page says about a step that's final, in pieces: its row, card or dialog, or as much around it as fits on a
+ * card, without what's in its fields. `more`: there's more of it.
+ */
+export const surroundings = (ref: number): string => `(() => {
+  ${DESCRIBE}
+  const el = numbered(${Math.trunc(ref)});
+  if (!el) return null;
+  const said = (part) => pieces(part, ${AROUND_CHARS} * 2, el, (holder) => {
+    const label = around(holder, 'label');
+    const foot = around(holder, 'nav, footer, [role=navigation], [role=contentinfo], [role=banner]');
+    return Boolean((label && label.control) || (foot && foot !== part && holds(part, foot)));
+  });
+  const size = (words) => words.join('').length;
+  const twins = twinsOf(el, [...document.querySelectorAll(${JSON.stringify(INTERACTIVE)})]);
+  const row = rowOf(el, twins);
+  let words = [];
+  if (row && (twins.length > 0 || is(row, ${JSON.stringify(ROWS)}))) words = pieces(row, ${AROUND_CHARS} * 2, el);
+  else {
+    const root = around(el, ${JSON.stringify(DIALOGS)}) || around(el, 'main, [role=main]') || document.body;
+    for (let part = el; part && part !== above(root); part = above(part)) {
+      const more = said(part);
+      if (words.length > 0 && size(more) > ${AROUND_CHARS}) break;
+      words = more;
+    }
+  }
+  const all = size(words);
+  const shortened = [];
+  for (let left = ${AROUND_CHARS}; words.length > 0 && left > 0; left -= shortened.at(-1).length) shortened.push(cut(words.shift(), left));
+  return { words: shortened, more: all > ${AROUND_CHARS} };
+})()`;
+
+const seen = ({ about, along, row, isListed }: Found): string => JSON.stringify({ about, along, row: isListed ? row : row.map(ticking) });
 
 /**
  * Stands between a press and the page, until `disarm`: the press goes through only when it lands on the element that was
- * agreed to, as it was then. Checked when the mouse goes down, before anything on the page hears of it. False when it
- * isn't that one any more already.
+ * agreed to, as it was then. Checked when the mouse goes down, before anything on the page hears of it. Null when it
+ * isn't that one any more already; else the mark a tick box is remembered by.
  */
 export const arm = (what: Found): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
   const isSame = () => isStill(el, ${seen(what)}) && !between(el, ${what.x}, ${what.y});
-  if (!isSame()) return false;
+  if (!isSame()) return { mark: null };
   const isOn = (target) => holds(el, target) || [...(el.labels || [])].some((label) => holds(label, target));
   const guard = { began: false, isOther: false };
   const on = (event) => {
@@ -261,8 +349,7 @@ export const arm = (what: Found): string => `(() => {
   const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
   for (const type of types) addEventListener(type, on, { capture: true });
   globalThis.botdeskGuard = { guard, off: () => types.forEach((type) => removeEventListener(type, on, { capture: true })) };
-  if (isTicked(el)) kept.add(el);
-  return true;
+  return { mark: isTicked(el) ? keep(el) : 0 };
 })()`;
 
 /** Lets the mouse go again, and answers whether the press was kept from the page. */
@@ -281,19 +368,19 @@ export const DISARM = `(() => {
 export const focusField = (what: Found, text: string): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
-  if (!isStill(el, ${seen(what)})) return '';
-  kept.add(el);
+  if (!isStill(el, ${seen(what)})) return { state: '', mark: 0 };
+  const mark = keep(el);
   if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) {
     el.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)});
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    return 'filled';
+    return { state: 'filled', mark };
   }
   el.focus();
   if (typeof el.select === 'function') el.select();
   else getSelection().selectAllChildren(el);
-  return holds(el, document.activeElement) ? 'ready' : '';
+  return { state: holds(el, document.activeElement) ? 'ready' : '', mark };
 })()`;
 
 /** Whether Enter would still go to this field, and its form to where it went when it was looked at, with the same in it. */
@@ -318,15 +405,15 @@ export const QUIET = `new Promise((resolve) => {
 export const pickOption = (what: Found, option: string): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
-  if (!isStill(el, ${seen(what)}) || el.tagName !== 'SELECT') return { picked: false, options: null };
+  if (!isStill(el, ${seen(what)}) || el.tagName !== 'SELECT') return { picked: false, options: null, mark: 0 };
   const plain = (text) => text.replace(/\\s+/g, ' ').trim().toLowerCase();
   const found = [...el.options].find((each) => !each.disabled && plain(each.label || each.text) === plain(${JSON.stringify(option)}));
-  if (!found) return { picked: false, options: [...el.options].slice(0, 40).map((each) => (each.label || each.text).trim().slice(0, 80)) };
-  kept.add(el);
+  if (!found) return { picked: false, options: [...el.options].slice(0, 40).map((each) => (each.label || each.text).trim().slice(0, 80)), mark: 0 };
+  const mark = keep(el);
   el.value = found.value;
   found.selected = true;
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
-  return { picked: true, options: [] };
+  return { picked: true, options: [], mark };
 })()`;
 

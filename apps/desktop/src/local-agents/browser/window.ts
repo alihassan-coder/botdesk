@@ -12,8 +12,8 @@
 import { randomBytes } from "node:crypto";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab } from "./chrome";
-import { isInside, isSameSite, isWebAddress, samePlace, siteOf, understood, type Found, type Inspected, type Listed, type PageView, type Place } from "./page";
-import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT } from "./scripts";
+import { isInside, isSameSite, isSearchBox, isWebAddress, samePlace, siteOf, ticking, understood, type Around, type Found, type Inspected, type Listed, type PageView, type Place } from "./page";
+import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT, surroundings } from "./scripts";
 import { BrowserProblem, type BrowserDriver, type Reach } from "./tools";
 
 /** Where pictures and downloads go, inside the bot's working folder. */
@@ -25,6 +25,8 @@ const AFTER_ACTION_MS = 200;
 /** How long a new tab may take to begin loading something. */
 const BEGIN_MS = 300;
 const PICTURE_MS = 2_500;
+/** Long enough to see a clock go on. */
+const TICK_MS = 1_100;
 /** How long after something was done a file can still come of it, and how many. */
 const FILE_MS = 60_000;
 const MAX_FILES = 20;
@@ -67,6 +69,17 @@ interface Sheet {
   readonly led: Map<string, string>;
 }
 
+/** What the bot filled in somewhere, kept until it was sent: a later page may only say "Confirm". */
+interface Entered {
+  site: string;
+  label: string;
+  value: string;
+  document: string;
+  mark: number;
+  /** It was on the card of a final step that was done. */
+  isSent: boolean;
+}
+
 /** What a page asks for while something is done on it waits here. Until it's let go, the page answers nothing. */
 interface Held {
   readonly go: (() => void)[];
@@ -98,6 +111,9 @@ export class Tab implements BrowserDriver {
   private acted = { at: 0, document: "", by: "press" as "address" | "press", files: 0 };
   /** Requests for another page, held back while something is pressed or typed. */
   private held: Held | null = null;
+  /** What the bot filled in, on each site, the oldest first. */
+  private entered: Entered[] = [];
+  private request = "";
   /** A new tab is on its way, or being taken over. */
   private moving: Promise<unknown> = Promise.resolve();
   private readonly off: (() => void)[];
@@ -187,7 +203,40 @@ export class Tab implements BrowserDriver {
   async inspect(ref: number): Promise<Found | null> {
     const place = this.place();
     const found = (await this.look(inspect(ref))) as Inspected | null;
-    return found && place && samePlace(place, this.place()) ? understood(found, place) : null;
+    if (!found || !place || !samePlace(place, this.place())) return null;
+    // What was sent from a box that's empty again, like a chat's, is done with.
+    const there = ({ document, mark }: Entered) => (document === place.document ? found.there.find((each) => each.mark === mark) : undefined);
+    this.entered = this.entered.filter((each) => !(each.isSent && there(each)?.isEmpty));
+    const isShown = (one: Entered) => there(one)?.isEmpty === false || found.filled.some(({ label, value }) => label === one.label && value === one.value);
+    const earlier = this.entered.filter((each) => isSameSite(each.site, siteOf(place.address)) && !isShown(each));
+    return { ...understood(found, place), earlier: earlier.map(({ label, value, isSent }) => ({ label, value: isSent && value.length > 200 ? `${value.slice(0, 200)}…` : value })) };
+  }
+
+  async around(ref: number, again = false): Promise<Around | null> {
+    const look = async () => (await this.look(surroundings(ref))) as Around | null;
+    const first = await look();
+    if (again || !first) return first;
+    await wait(TICK_MS);
+    const then = await look();
+    if (then?.words.length !== first.words.length) return then;
+    return { ...then, words: then.words.map((words, at) => (words !== first.words[at] && ticking(words) === ticking(first.words[at]) ? ticking(words) : words)) };
+  }
+
+  /** What the bot does now is for this request. What was sent for one before has nothing to do with it. */
+  begins(request: string): void {
+    if (request !== this.request) this.entered = this.entered.filter(({ isSent }) => !isSent);
+    this.request = request;
+  }
+
+  private enters({ element, place }: Found, mark: number, value: string): void {
+    if (!mark || isSearchBox(element)) return;
+    this.entered = this.entered.filter((each) => each.document !== place.document || each.mark !== mark);
+    if (value) this.entered.push({ site: siteOf(place.address), label: element.name, value, document: place.document, mark, isSent: false });
+  }
+
+  /** A person agreed to something final on this site, and it was done: what was on that card went along. */
+  private sends(place: Place): void {
+    this.entered = this.entered.map((each) => (isSameSite(each.site, siteOf(place.address)) ? { ...each, isSent: true } : each));
   }
 
   /** Runs a script on the page, in the scripts' own world. */
@@ -211,7 +260,8 @@ export class Tab implements BrowserDriver {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       if (await this.isFrame(look, send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
       // The mouse alone can change a page, and so can a moment: only what's still the same under it gets the press.
-      if (!(await look(arm(what)))) throw new BrowserProblem(CHANGED);
+      const { mark } = (await look(arm(what))) as { mark: number | null };
+      if (mark === null) throw new BrowserProblem(CHANGED);
       this.yes = yes;
       this.acts("press");
       const at = { x, y, button: "left", clickCount: 1 };
@@ -219,6 +269,8 @@ export class Tab implements BrowserDriver {
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
       // No answer: the page went on, so it got the press.
       if ((await Promise.race([this.run(this.sheet, DISARM).catch(() => false), left])) === true) throw new BrowserProblem(CHANGED);
+      if (what.ticked !== null) this.enters(what, mark, what.ticked && what.element.type !== "radio" ? "No" : "Yes");
+      if (yes) this.sends(what.place);
     });
   }
 
@@ -229,27 +281,31 @@ export class Tab implements BrowserDriver {
         await send("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...event, ...(typed ? { text: typed } : {}) });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       };
-      const field = await look(focusField(what, text));
-      if (!field) throw new BrowserProblem(CHANGED);
-      if (field === "ready") {
+      const { state, mark } = (await look(focusField(what, text))) as { state: string; mark: number };
+      if (!state) throw new BrowserProblem(CHANGED);
+      if (state === "ready") {
         if (text) await send("Input.insertText", { text });
         else await press("Delete", 46);
       }
+      this.enters(what, mark, text);
       if (!enter) return;
       if (!(await look(isFocused(what)))) throw new BrowserProblem("The page went on to something else while this was typed, so Enter wasn't pressed. Read it again.");
       this.yes = yes;
       this.acts("press");
       await press("Enter", 13, "\r");
+      if (yes) this.sends(what.place);
     });
   }
 
   async pick(what: Found, option: string, yes: boolean): Promise<string[] | null> {
-    let answer = { picked: false, options: null as string[] | null };
+    let answer = { picked: false, options: null as string[] | null, mark: 0 };
     await this.steady(what.place, async (look) => {
       this.yes = yes;
       this.acts("press");
       answer = (await look(pickOption(what, option))) as typeof answer;
       if (!answer.picked && !answer.options) throw new BrowserProblem(CHANGED);
+      if (answer.picked) this.enters(what, answer.mark, option);
+      if (answer.picked && yes) this.sends(what.place);
     });
     return answer.picked ? null : answer.options;
   }

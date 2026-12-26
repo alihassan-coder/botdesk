@@ -7,7 +7,7 @@
  * sending, deleting…). It never types passwords, cards or codes, and what a person said yes to is looked at once more
  * right before it's done, because the page can change while they decide.
  */
-import { isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSame, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, siteOf, type Filled, type Found, type Listed, type PageView, type Place } from "./page";
+import { isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSame, isSameAround, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, siteOf, type Around, type Found, type Listed, type PageView, type Place } from "./page";
 import { isResults } from "./results";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal, soundsLikeExpiry } from "./words";
 import type { BotTool, BotToolResult } from "../types";
@@ -35,6 +35,8 @@ export interface BrowserDriver {
   list(): Promise<Listed[]>;
   /** Looks closely at the element with this number, and brings it into view; null when it's gone. */
   inspect(ref: number): Promise<Found | null>;
+  /** What the page says around it. `again`: only a quick look, to compare; else it takes a moment, to see which numbers go on. */
+  around(ref: number, again?: boolean): Promise<Around | null>;
   /**
    * These do nothing unless the page and the element are still what was looked at. `yes`: it was asked as final and
    * allowed, so a "Are you sure?" of the page is answered with yes; else with no.
@@ -78,8 +80,11 @@ export interface BrowseAsk {
   document?: string;
   /** Where the link stands that's followed: on a page, or among a search engine's results. */
   link?: "page" | "results";
-  /** What the bot filled in that goes along with it. */
+  /** All that goes along with it, whoever filled it in. */
   filled?: { label: string; value: string }[];
+  /** What the page says around it. Named as the card calls it, like what isn't shown. */
+  on_the_page?: string;
+  not_shown?: string;
 }
 
 export interface BrowseAnswer {
@@ -208,11 +213,12 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   if (!Number.isInteger(ref) || ref < 1) throw new BrowserProblem("ref is the number of an element in the page's list.");
   const seen = await find(driver, ref);
   const el = seen.element;
-  const where = whereOf(seen);
   /** Asks, and makes sure it's still the same thing on the same page when the answer comes. */
   const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>) => {
-    await allowed({ site, address, document: place.document, ...(where && !question.link ? { where } : {}), ...question });
-    const again = await refind(driver, seen);
+    const around = question.kind === "final" && !isLink(el) ? await driver.around(ref) : null;
+    const where = whereOf(seen, around);
+    await allowed({ site, address, document: place.document, ...(where && question.kind !== "read" ? { where } : {}), ...(question.kind === "final" && !isLink(el) ? alongWith(seen, around) : {}), ...question });
+    const again = await refind(driver, seen, around);
     if (!again) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
     return again;
   };
@@ -226,7 +232,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     const inwards = isInside(el.href) && to !== site;
     const link = isResults(address) ? "results" : "page";
     const kind = acts ? "final" : to !== site && (inwards || link === "page") ? "open" : "read";
-    const at = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, where: undefined, ...(kind === "read" ? { link } : {}) });
+    const at = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, ...(kind === "read" ? { link } : {}) });
     return pageText(await driver.follow(at.element.href, at.place));
   };
   /** A form can lead to another site than the page it's on: then that's the one it's about. */
@@ -252,7 +258,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
       const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(`${el.name} · ${el.words}`) || (el.submits && !onlySearches(el));
-      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}${inRow(seen)}`, ...(el.submits ? { site: formTo() } : {}), ...(final ? { filled: shown(seen.filled) } : {}) }), final);
+      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}${inRow(seen)}`, ...(el.submits ? { site: formTo() } : {}) }), final);
     }
     case "type": {
       if (isPrivate(el) || (seen.paying && isField(el) && soundsLikeExpiry(`${el.name} · ${el.hints}`))) throw new BrowserProblem(PRIVATE);
@@ -267,7 +273,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       if (!isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a dropdown.`);
       named(text("field"));
       const final = soundsFinal(text("option"));
-      const at = await agreed({ kind: final ? "final" : "use", title: `Choose "${text("option").slice(0, 80)}" in "${el.name}"`, ...(final ? { filled: shown(seen.filled) } : {}) });
+      const at = await agreed({ kind: final ? "final" : "use", title: `Choose "${text("option").slice(0, 80)}" in "${el.name}"` });
       const options = await driver.pick(at, text("option"), final);
       if (options) throw new BrowserProblem(`It has no option "${text("option").slice(0, 80)}". It has: ${options.join(", ") || "none"}.`);
       return pageText(await driver.settled());
@@ -281,7 +287,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     // Enter in a search whose form leads into the person's own network from a page out there: nobody searches like that.
     const inwards = enter && formTo() !== site && isInside(el.form!.to);
     const asks = inwards ? "final" : kind;
-    const at = await agreed({ kind: asks, title, text: words, ...(enter ? { site: formTo() } : {}), ...(asks === "final" ? { filled: shown(seen.filled) } : {}) });
+    const at = await agreed({ kind: asks, title, text: words, ...(enter ? { site: formTo() } : {}) });
     await driver.type(at, words, enter, asks === "final");
     return pageText(await driver.settled());
   }
@@ -293,14 +299,23 @@ const cut = (text: string, most: number): string => (text.length > most ? `${tex
 const inRow = ({ row, isListed }: Found): string => (isListed && row.length > 0 ? `, in: ${cut(row.join(", "), 80)}` : "");
 
 /** Where it stands on the page, for the card: "Invoice 1042, Sara Khan, under “Invoices”". */
-function whereOf({ row, heading, alike }: Found): string {
-  const place = [cut(row.join(", "), 300), heading && !row.includes(heading) ? `under “${heading}”` : ""].filter(Boolean).join(", ");
+function whereOf({ row, heading, alike, isListed }: Found, around: Around | null): string {
+  // Of a final step the card has more than this, unless it's about one row or dialog.
+  const words = around ? (isListed ? around.words : []) : row;
+  const place = [cut(words.join(", "), around ? 1_500 : 300), heading && ![...row, ...(around?.words ?? [])].includes(heading) ? `under “${heading}”` : ""].filter(Boolean).join(", ");
   const twins = alike.count > 1 ? `${alike.count} on this page read just the same. This is number ${alike.nth} from the top.` : "";
   return [place, twins].filter(Boolean).join("\n");
 }
 
-/** What a person sees of what the bot filled in. */
-const shown = (filled: Filled[]): { label: string; value: string }[] => filled.map(({ label, value }) => ({ label, value }));
+/** What a person sees with a final step: all that goes along, what the page says about it, and what of that isn't here. */
+function alongWith({ filled, earlier, notShown, isListed }: Found, around: Around | null): Pick<BrowseAsk, "filled" | "on_the_page" | "not_shown"> {
+  const missing = [...notShown, ...(around?.more ? ["more text around it"] : [])];
+  return {
+    filled: [...filled.map(({ label, value }) => ({ label, value })), ...earlier.map(({ label, value }) => ({ label: `${label} (filled in earlier)`, value }))],
+    ...(around && !isListed && around.words.length > 0 ? { on_the_page: around.words.join("\n") } : {}),
+    ...(missing.length > 0 ? { not_shown: `There's more than this card can show: ${missing.join(", ")}.` } : {}),
+  };
+}
 
 const IN_THE_WAY: Record<Exclude<Found["blocked"], "">, (ref: number) => string> = {
   covered: (ref) => `[${ref}] is behind something else on the page, like a cookie notice. Close that first.`,
@@ -318,13 +333,14 @@ async function find(driver: BrowserDriver, ref: number): Promise<Found> {
  * The same element, after a person took their time: under its number, or, on a page that was drawn anew, the only one
  * that's the same in all, its row included.
  */
-async function refind(driver: BrowserDriver, seen: Found): Promise<Found | null> {
+async function refind(driver: BrowserDriver, seen: Found, around: Around | null): Promise<Found | null> {
+  const isIt = async (found: Found | null): Promise<boolean> => found !== null && isSame(seen, found, around !== null) && (!around || isSameAround(around, await driver.around(found.element.ref, true)));
+  const kept = (found: Found | null) => (found && around && seen.isListed ? { ...found, row: around.words } : found);
   const found = await driver.inspect(seen.element.ref);
-  if (found && isSame(seen, found)) return found;
+  if (await isIt(found)) return kept(found);
   const again: number[] = [];
   for (const { ref } of (await driver.list()).filter(({ tag, name }) => tag === seen.element.tag && name === seen.element.name)) {
-    const other = await driver.inspect(ref);
-    if (other && isSame(seen, other)) again.push(ref);
+    if (await isIt(await driver.inspect(ref))) again.push(ref);
   }
-  return again.length === 1 ? driver.inspect(again[0]) : null;
+  return again.length === 1 ? kept(await driver.inspect(again[0])) : null;
 }

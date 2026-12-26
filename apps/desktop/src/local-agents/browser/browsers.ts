@@ -38,6 +38,8 @@ export interface Place {
   threadId: string;
   /** The bot's working folder. */
   folder: string;
+  /** The turn it's for: what the bot fills in belongs to one. */
+  turnId?: string;
 }
 
 interface Download {
@@ -166,6 +168,7 @@ export class Browsers {
       return now;
     };
     let agreed: Reach | null = null;
+    tab()?.begins(place.turnId ?? "");
     return {
       place: () => tab()?.place() ?? null,
       keepTo: (reach) => {
@@ -185,6 +188,7 @@ export class Browsers {
       view: () => there().view(),
       list: () => there().list(),
       inspect: (ref) => there().inspect(ref),
+      around: (ref, again) => there().around(ref, again),
       click: (what, yes) => there().click(what, yes),
       type: (what, text, enter, yes) => there().type(what, text, enter, yes),
       pick: (what, option, yes) => there().pick(what, option, yes),

@@ -98,7 +98,7 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 | Fewer questions | "Always allow" for one command on one computer | [ADR 0056](adr/0056-always-allow-on-your-own-computer.md) |
 | Reading on | A long answer of a tool is kept, and the bot reads the rest of it instead of asking again | `runtime/read_result.py` |
 | Any app with an API | An admin connects an app by its address, key and description; its bots read and change things there, and ask before deleting or paying on Autonomous | [ADR 0060](adr/0060-connect-any-app-that-has-an-api.md) |
-| A browser on your own computer | What its second review found is closed, each with a test; what stays open is at the end of the decision. Off for each bot until its switch is on (migration `7a2e9c4b5d18`), and for the whole server with `BROWSER_ON_OWN_COMPUTERS=false`. Needs a third review and the desktop app 0.5.0 | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md) |
+| A browser on your own computer | What its second review found is closed, each with a test; what stays open is at the end of the decision. Off for each bot until its switch is on (migration `7a2e9c4b5d18`), and for the whole server while `BROWSER_ON_OWN_COMPUTERS` is off, as it is by default. Needs a third review and the desktop app 0.5.0 | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md) |
 | More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
 
 - **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`. They add columns, two tables, and the two new core plugins to every bot there is.

@@ -58,6 +58,7 @@ TEST_SETTINGS = Settings(
     browser_profiles_dir=tempfile.mkdtemp(prefix="botdesk-browsers-"),
     local_browser_channel="chrome",
     allow_private_browser_urls=True,
+    browser_on_own_computers=True,  # off on a real server for now (test_browser_of_a_computer.py)
     _env_file=None,
 )
 

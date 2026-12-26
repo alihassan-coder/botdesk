@@ -1,6 +1,6 @@
 # ADR 0058: A bot uses websites in a browser on your own computer
 
-**Status:** accepted; off for each bot until someone switches it on; a server's owner stops it for all with `BROWSER_ON_OWN_COMPUTERS=false` · 2026-12-25, changed 2026-12-26 after its second review (see the end) · builds on [ADR 0017](0017-files-browser-and-computer.md), [ADR 0036](0036-local-agents-use-botdesk-tools.md) and [ADR 0056](0056-always-allow-on-your-own-computer.md); changes ADR 0041 (Found in review: clicks on websites) for this browser only
+**Status:** accepted; off for each bot until someone switches it on, and for a whole server until its owner sets `BROWSER_ON_OWN_COMPUTERS=true` · 2026-12-25, changed 2026-12-26 after its second review (see the end) · builds on [ADR 0017](0017-files-browser-and-computer.md), [ADR 0036](0036-local-agents-use-botdesk-tools.md) and [ADR 0056](0056-always-allow-on-your-own-computer.md); changes ADR 0041 (Found in review: clicks on websites) for this browser only
 
 ## Context
 

@@ -47,7 +47,7 @@ describe("in the demo", () => {
     await actions.answerLesson("l_discount", yesTo(lesson() as Lesson));
     const { user } = renderUI(<LessonCard lesson={lesson("l_yearly") as Lesson} />);
     await user.click(press(/^Put it back/));
-    const question = screen.getByText("This brings back “Offer up to 15% off when they pay for the year.” and removes “Offer at most 10% off, also when they pay for the year.”.");
+    const question = screen.getByText("This brings back “Offer up to 15% off when they pay for the year.” and removes “Offer at most 10% off, also when they pay for the year.”");
     expect(question).toHaveFocus();
     await user.click(press("Leave it"));
     expect(press(/^Put it back/)).toHaveFocus();

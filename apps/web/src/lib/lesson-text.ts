@@ -50,9 +50,9 @@ export function yesTo(lesson: Lesson, { text = lesson.text, forEveryone = lesson
 
 const quoted = (lessons: KeptLesson[]) => lessons.map(({ text }) => `“${text}”`).join(" and ");
 
-/** Said before one is put back that another took the place of. */
+/** Said before one is put back that another took the place of. A lesson that ends in a full stop ends the sentence. */
 export const whatPuttingBackDoes = (lesson: Lesson) =>
-  `This brings back “${lesson.text}” and removes ${quoted(takesPlaceOf(lesson, lesson.forEveryone))}.`;
+  `This brings back “${lesson.text}” and removes ${quoted(takesPlaceOf(lesson, lesson.forEveryone))}.`.replace(/([.!?]”)\.$/, "$1");
 
 const often = ({ corrected, actions }: LessonPeriod) => `${corrected} of ${actions}`;
 

@@ -34,6 +34,12 @@ async def get_bot(db: AsyncSession, org_id: uuid.UUID, bot_id: uuid.UUID) -> Bot
     return bot
 
 
+def may_instruct(role: str) -> bool:
+    """Who may change what a bot does for everyone: its instructions, and what it was taught (ADR 0062). Every
+    member may today; narrowing it here narrows both."""
+    return role in ("owner", "admin", "member")
+
+
 async def _taken_handles(
     db: AsyncSession, org_id: uuid.UUID, name: str, *, except_bot: uuid.UUID | None = None
 ) -> set[str]:

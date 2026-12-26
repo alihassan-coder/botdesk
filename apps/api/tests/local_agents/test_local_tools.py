@@ -97,7 +97,13 @@ async def test_a_bot_with_no_tools_gets_none_and_no_words_about_them(desk: Desk)
     listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
 
     # `browserHolds`: the app's own one (ADR 0064), which is no tool of BotDesk's.
-    nothing = {"tools": [], "instructions": "", "fileTools": None, "browser": False, "browserHolds": False}
+    nothing: dict[str, Any] = {
+        "tools": [],
+        "instructions": "",
+        "fileTools": None,
+        "browser": False,
+        "browserHolds": False,
+    }
     assert listed.json() == nothing
 
 

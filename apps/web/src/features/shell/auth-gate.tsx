@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { actions, useAuthStatus, useDatabaseAway } from "@/data/store";
 import { isDesktop } from "@/lib/desktop";
 import { isInstalled } from "@/lib/push";
-import { DATABASE_AWAY, WORK_IS_SAVED } from "./database-notice";
+import { DATABASE_AWAY, SAVED_IS_SAFE } from "./database-notice";
 import { BotdeskMark } from "./logo";
 import { useApprovalsPolling } from "./use-approvals-polling";
 import { useChatListPolling } from "./use-chat-list-polling";
@@ -43,7 +43,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         <div role="status" className="flex h-svh flex-col items-center justify-center gap-3 px-6 text-center">
           <BotdeskMark className="size-9 text-muted-foreground/50" />
           <p className="font-medium">{DATABASE_AWAY}</p>
-          <p className="max-w-sm text-sm text-balance text-muted-foreground">{WORK_IS_SAVED}</p>
+          <p className="max-w-sm text-sm text-balance text-muted-foreground">{SAVED_IS_SAFE}</p>
         </div>
       )}
       {!signedIn && !databaseAway && (

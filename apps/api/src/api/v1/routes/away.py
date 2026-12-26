@@ -1,6 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, status
 
 from src.api.deps import AppSettings, Db, Emails, Limiter, OrgAccess, Runs
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import away_controller
 from src.schemas.away import AwayReportOut, DailyEmailIn, DailyEmailOut, SeenIn
 
@@ -15,6 +16,7 @@ async def report(access: OrgAccess, db: Db, runs: Runs, settings: AppSettings) -
 
 
 @router.post("/seen", status_code=status.HTTP_204_NO_CONTENT)
+@keeps_nothing
 async def seen(body: SeenIn, access: OrgAccess, db: Db) -> None:
     """You saw the report made at `until`: the next one starts there. With `done`, this one is put away now;
     without it, it stays for an hour, so a reload shows it again."""

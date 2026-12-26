@@ -1,10 +1,11 @@
 """A database that doesn't answer is said so at once (ADR 0061), instead of every request waiting for it.
 
 `Breaker.connect` makes each new connection of the app's engine (`core.database.create_engine`). It gives up
-after `CONNECT_SECONDS`. After two failures in a row it refuses the next ones at once, and lets one of them ask
-the database again a little later. **Only a connection that can't be made counts:** a slow query, a full pool or
-an error in a statement never do. Connections that are already open are used as always, and any success ends it:
-a new connection, or a statement on an open one.
+after `CONNECT_SECONDS`. After two failures in a row (the second begun after the first was over: one hiccup hits
+all that are being opened) it refuses the next ones at once, and lets one of them ask the database again a little
+later. **Only a connection that can't be made counts:** a slow query, a full pool or an error in a statement never
+do. Connections that are already open are used as always, and any success ends it: a new connection, or a statement
+on an open one.
 
 Jobs are never refused (`keep_trying`): nobody watches them, and what a run wrote is lost when it can't be saved.
 """
@@ -53,6 +54,7 @@ class Breaker:
         self._failures = 0  # since the last success
         self._ask_again_at: float | None = None  # None: nobody is refused
         self._answered_at = -math.inf
+        self._failed_at = -math.inf
 
     @property
     def refusing(self) -> bool:
@@ -88,6 +90,9 @@ class Breaker:
     def _failed(self, asked_at: float, error: Exception) -> None:
         if self._answered_at > asked_at:
             return  # it answered someone else meanwhile, so it's there
+        if self._failed_at > asked_at:
+            return  # opened together with one that failed: the same failure
+        self._failed_at = self._clock()
         self._failures += 1
         if self._failures < FAILURES_IN_A_ROW:
             return

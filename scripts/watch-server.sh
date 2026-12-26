@@ -26,7 +26,7 @@ check() {
     *$'\n200' | *$'\n404') ;; # 404: a server from before this route, whose /health asked the database
     *) echo database; return ;;
   esac
-  answer=$(curl -sS -m 20 -w '\n%{http_code}' "$SERVER_URL/api/v1/health/worker" 2>/dev/null || true)
+  answer=$(curl -sS -m 40 -w '\n%{http_code}' "$SERVER_URL/api/v1/health/worker" 2>/dev/null || true)
   case "$answer" in
     *'"worker_stopped"'*) echo worker ;;
     *$'\n200' | *$'\n404') echo ok ;; # 404: a server from before this route

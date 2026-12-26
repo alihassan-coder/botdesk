@@ -1,6 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Request, Response, status
 
 from src.api.deps import AppSettings, ClientIp, CurrentUser, Db, Emails, Limiter, session_token
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import auth_controller
 from src.schemas.auth import (
     AuthOptionsOut,
@@ -33,6 +34,7 @@ async def sign_up(
 
 
 @router.post("/sign-in")
+@keeps_nothing
 async def sign_in(
     body: SignInIn, response: Response, db: Db, settings: AppSettings, limiter: Limiter, ip: ClientIp
 ) -> MeOut:
@@ -41,6 +43,7 @@ async def sign_in(
 
 
 @router.post("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
+@keeps_nothing
 async def sign_out(request: Request, response: Response, db: Db, settings: AppSettings) -> None:
     await auth_controller.sign_out(db, settings, response, session_token(request))
 
@@ -52,6 +55,7 @@ async def me(user: CurrentUser, db: Db, settings: AppSettings) -> MeOut:
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+@keeps_nothing
 async def forgot_password(
     body: ForgotPasswordIn,
     db: Db,

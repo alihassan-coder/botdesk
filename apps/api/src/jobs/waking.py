@@ -40,10 +40,12 @@ NOTICED_EVERY = timedelta(seconds=30)  # "a person was here" is written this oft
 SHOWS_ITSELF_EVERY = 60.0  # seconds: how often an API that never woke the worker tries it on one that's there
 NUDGE_AFTER_SECONDS = 10.0  # a page that's open asks again when a job waited this long
 STOPPED_AFTER_SECONDS = 120.0  # and after this long bots are paused
-REPAIRS_EVERY = 60.0  # seconds: then whoever asks after the worker has it asked for again
+REPAIRS_EVERY = 60.0  # seconds: whoever asks after a worker that is missed has it asked for again
 
 ALARM_IS_NOT_BACK = "The worker stays on until a test alarm has come back through Vercel's queue."
 NEVER_ASKED_FOR = "The worker stays on until this API has asked Vercel for it once."
+# The check after a deploy fails by these words (`.github/workflows/deploy.yml`).
+WHAT_TO_DO = 'Check VERCEL_WORKER_TOKEN, or press "Clear scaling overrides" for the worker in Vercel.'
 
 _HEARTBEAT = text(
     "SELECT EXISTS (SELECT 1 FROM procrastinate_workers WHERE last_heartbeat > now() - make_interval(secs => :seconds))"
@@ -81,18 +83,20 @@ class Waker:
         self._showed_at = float("-inf")
         self._going: set[asyncio.Task[None]] = set()  # asyncio keeps only weak references
 
-    async def wake(self, *, for_a_person: bool = True) -> None:
-        """Called after the commit of what the worker is needed for. Never fails: the work is saved, and an open page
-        (`WakingQueue.nudge`), the next message or the next alarm asks again."""
+    async def wake(self, *, for_a_person: bool = True) -> bool:
+        """Called after the commit of what the worker is needed for. Whether it's there or on its way. Never fails: the
+        work is saved, and an open page (`WakingQueue.nudge`), the next message or the next alarm asks again."""
         try:
             async with asyncio.timeout(PATIENCE_SECONDS), self.sessionmaker() as db:
-                await self._wake(db, for_a_person=for_a_person)
+                comes = await self._wake(db, for_a_person=for_a_person)
             self.couldnt_look = False
+            return comes
         except Exception:
             self.couldnt_look = True
             logger.exception("Couldn't see whether the worker is awake.")
+            return False
 
-    async def _wake(self, db: AsyncSession, *, for_a_person: bool) -> None:
+    async def _wake(self, db: AsyncSession, *, for_a_person: bool) -> bool:
         row, now = await locked_state(db), utcnow()
         if for_a_person and (row.asked_at is None or now - row.asked_at >= NOTICED_EVERY):
             row.asked_at = now
@@ -104,6 +108,7 @@ class Waker:
                 if not there:
                     row.state, row.since = "waking", now
         await db.commit()
+        return there or row.problem is None
 
     def _shows_itself(self, row: WorkerState) -> bool:
         """The worker is there, but until somebody has asked Vercel for one with success it never sleeps."""
@@ -213,6 +218,7 @@ class WakingQueue:
         self.queue = queue
         self.waker = waker
         self.sessionmaker = sessionmaker
+        self.version = waker.vercel.settings.vercel_deployment_id
         self._timed = [task.name for task in queue.registry.periodic]
         self._nudged_at = float("-inf")
         self._repaired_at = float("-inf")
@@ -237,32 +243,34 @@ class WakingQueue:
 
     async def worker_running(self) -> bool:
         """A worker that sleeps is fine. Bots are paused when it couldn't be woken, or when work has waited for two
-        minutes and nobody came. Then it's asked for again: without an open page nobody else would."""
+        minutes and nobody came. Then it's asked for again: without an open page nobody else would. So is one for a
+        version that hasn't rehearsed yet, which the check after a deploy finds out."""
         async with self.sessionmaker() as db:
             if await db.scalar(_HEARTBEAT, {"seconds": GONE_AFTER.total_seconds()}):
                 return True
             row = await db.get(WorkerState, THE_ROW)
             is_lost = await self._somebody_waits(db, STOPPED_AFTER_SECONDS)
-            failed = (row is not None and row.problem is not None) or (
-                self.waker.couldnt_look and await self._somebody_waits(db, 0)
-            )
-        if is_lost and time.monotonic() - self._repaired_at >= REPAIRS_EVERY:
+        failed, is_new = self._failed(row), row is None or row.rehearsed_by != self.version
+        if (is_lost or failed or is_new) and time.monotonic() - self._repaired_at >= REPAIRS_EVERY:
             self._repaired_at = time.monotonic()
-            await self.waker.wake(for_a_person=False)
+            failed = not await self.waker.wake(for_a_person=False)
         return not (is_lost or failed)
+
+    def _failed(self, row: WorkerState | None) -> bool:
+        """The last wake didn't work. Perhaps no job waits for it: it may have been for a routine that's due soon."""
+        return self.waker.couldnt_look or (row is not None and row.problem is not None)
 
     async def came_back(self, mark: str) -> None:
         """The alarm with this mark went through Vercel's queue and the web service, which switched the worker on with
         it. So from now on its version may sleep. Vercel may deliver it twice, and any other mark does nothing."""
-        version = self.waker.vercel.settings.vercel_deployment_id
-        if not mark.startswith(f"{version}:"):
+        if not mark.startswith(f"{self.version}:"):
             return  # nobody's: the database isn't asked
         async with self.sessionmaker() as db:
             sent = await db.scalar(select(WorkerState.rehearsal).where(WorkerState.id == THE_ROW))
             if sent is None or not secrets.compare_digest(sent.encode(), mark.encode()):
                 return  # and a stranger can't have the row locked
             row = await locked_state(db)
-            row.rehearsed_by, row.rehearsal, row.rehearsal_problem = version, None, None
+            row.rehearsed_by, row.rehearsal, row.rehearsal_problem = self.version, None, None
             await db.commit()
         logger.info("The worker's test alarm came back: it may sleep from now on.")
 
@@ -272,7 +280,7 @@ class WakingQueue:
             row = await db.get(WorkerState, THE_ROW)
         if row is None or row.state == "asleep":
             return None
-        if row.rehearsed_by != self.waker.vercel.settings.vercel_deployment_id:
+        if row.rehearsed_by != self.version:
             return " ".join(filter(None, [ALARM_IS_NOT_BACK, row.rehearsal_problem]))
         return NEVER_ASKED_FOR if row.waker_seen_at is None else None
 
@@ -282,8 +290,10 @@ class WakingQueue:
             return  # another open page just asked
         self._nudged_at = now
         async with self.sessionmaker() as db:
-            waits = await self._somebody_waits(db, NUDGE_AFTER_SECONDS)
-        if waits:
+            is_missed = self._failed(await db.get(WorkerState, THE_ROW)) or await self._somebody_waits(
+                db, NUDGE_AFTER_SECONDS
+            )
+        if is_missed:
             await self.waker.wake(for_a_person=False)
 
     async def _somebody_waits(self, db: AsyncSession, seconds: float) -> bool:

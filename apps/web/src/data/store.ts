@@ -1667,6 +1667,7 @@ const chatActions = {
       stopFollowing?.();
       stopFollowing = null;
       void followUpActions.loadFollowUps(threadId);
+      if (state.lessonsLoaded.has(threadId)) void fetchChatLessons(orgId, threadId); // answered on another device
       await load(true).finally(() => (isCatchingUp = false));
     };
     const opening = load(false);

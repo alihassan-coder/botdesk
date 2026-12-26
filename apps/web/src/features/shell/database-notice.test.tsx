@@ -7,7 +7,7 @@ import { DatabaseNotice } from "./database-notice";
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 
-const AWAY = { status: 503, body: { detail: "BotDesk's database isn't answering right now. Try again in a minute.", code: "database_unavailable" } };
+const AWAY = { status: 503, body: { detail: "BotDesk's database isn't answering. Try again in a moment.", code: "database_unavailable" } };
 const ME = "GET /api/v1/auth/me";
 const CHATS = "GET /api/v1/orgs/o1/threads";
 

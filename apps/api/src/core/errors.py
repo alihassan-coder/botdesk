@@ -58,7 +58,7 @@ class DatabaseUnavailable(Unavailable):
         message = (
             "BotDesk's database stopped answering. Check whether this was saved before you try again."
             if changes
-            else "BotDesk's database isn't answering right now. Try again in a minute."
+            else "BotDesk's database isn't answering. Try again in a moment."
         )
         super().__init__(message, code="database_unavailable")
 

@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, status
 
 from src.api.deps import Db, OrgAccess, Outbound
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import skill_controller
 from src.schemas.skill import (
     BotSkillsIn,
@@ -41,6 +42,7 @@ async def search_skills_sh(
 
 
 @router.post("/skills/preview")
+@keeps_nothing
 async def preview_skills_sh(body: SkillPreviewIn, access: OrgAccess, db: Db, outbound: Outbound) -> SkillPreviewOut:
     """Every file of a skills.sh skill, before it's imported (owners and admins)."""
     return await skill_controller.preview_skills_sh(db, access, body.ref, outbound)

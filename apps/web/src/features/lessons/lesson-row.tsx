@@ -6,13 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { actions, useCurrentUser, useUser } from "@/data/store";
 import type { Lesson } from "@/data/types";
-import { forWhom, personName } from "@/lib/lesson-text";
+import { forWhom, personName, takesPlaceOf, yesTo } from "@/lib/lesson-text";
 import { LessonWords } from "./lesson-words";
+import { PutBack } from "./put-back";
 
 const TOUCH = "min-h-11 min-w-11 sm:min-h-0 sm:min-w-0";
 
-async function putBack(lessonId: string) {
-  const result = await actions.answerLesson(lessonId, { answer: "remember" });
+async function putBack(lesson: Lesson) {
+  const result = await actions.answerLesson(lesson.id, yesTo(lesson));
   if (!result.ok) toast.error(result.error);
 }
 
@@ -47,7 +48,10 @@ export function LessonRow({ lesson, onRemoved }: { lesson: Lesson; onRemoved: ()
       const result = await actions.removeLesson(lesson.id);
       if (!result.ok) return void toast.error(result.error);
       onRemoved();
-      toast.success("Removed", { action: { label: "Put back", onClick: () => void putBack(lesson.id) } });
+      const gone = result.lesson;
+      // When another lesson would make way for it, the list below says so first.
+      const isPlain = gone && takesPlaceOf(gone, gone.forEveryone).length === 0;
+      toast.success("Removed", isPlain ? { action: { label: "Put back", onClick: () => void putBack(gone) } } : undefined);
     });
 
   if (isEditing) {
@@ -106,18 +110,14 @@ export function GoneRow({ lesson }: { lesson: Lesson }) {
   const me = useCurrentUser().id;
   const changedBy = personName(lesson.changedBy, me, useUser(lesson.changedBy)?.name);
   return (
-    <li className="flex items-center gap-2 p-3">
-      <div className="min-w-0 flex-1 text-muted-foreground">
+    <li className="flex flex-wrap items-center gap-2 p-3">
+      <div className="min-w-40 flex-1 text-muted-foreground">
         <p className="text-pretty wrap-anywhere">{lesson.text}</p>
         <p className="mt-0.5 text-xs">
-          {lesson.status === "replaced" ? "A newer one replaced it" : `${changedBy} removed it`} {lesson.changedAt && <Day iso={lesson.changedAt} prefix="on" />}
+          {lesson.status === "replaced" ? "Another one took its place" : `${changedBy} removed it`} {lesson.changedAt && <Day iso={lesson.changedAt} prefix="on" />}. It was {forWhom(lesson)}.
         </p>
       </div>
-      {lesson.canChange && (
-        <Button variant="outline" size="sm" className="shrink-0 max-sm:h-11" disabled={busy} aria-label={`Put back: ${lesson.text}`} onClick={() => startBusy(() => putBack(lesson.id))}>
-          {busy && <Spinner />} Put back
-        </Button>
-      )}
+      {lesson.canChange && <PutBack lesson={lesson} label="Put back" busy={busy} onPutBack={() => startBusy(() => putBack(lesson))} />}
     </li>
   );
 }

@@ -4,6 +4,7 @@ import { actions, getStoreSnapshot as state, useLesson } from "@/data/store";
 import type { Lesson, Message } from "@/data/types";
 import { MessageItem } from "@/features/threads/message-item";
 import { signInOnApi, withFakeApi } from "@/test/fake-api";
+import { yesTo } from "@/lib/lesson-text";
 import { renderUI } from "@/test/render";
 import { LessonCard } from "./lesson-card";
 
@@ -38,8 +39,23 @@ describe("in the demo", () => {
 
     await user.click(press("Take it back"));
     expect(await screen.findByText(/^You removed this/)).toHaveFocus();
-    await user.click(press("Put it back"));
+    await user.click(press(/^Put it back/)); // nothing stands in its place, so nothing to ask
     expect(await screen.findByText(/^Remembered/)).toBeInTheDocument();
+  });
+
+  it("putting back the one it replaced says what goes for it, and does only that", async () => {
+    await actions.answerLesson("l_discount", yesTo(lesson() as Lesson));
+    const { user } = renderUI(<LessonCard lesson={lesson("l_yearly") as Lesson} />);
+    await user.click(press(/^Put it back/));
+    const question = screen.getByText("This brings back “Offer up to 15% off when they pay for the year.” and removes “Offer at most 10% off, also when they pay for the year.”.");
+    expect(question).toHaveFocus();
+    await user.click(press("Leave it"));
+    expect(press(/^Put it back/)).toHaveFocus();
+    expect(lesson()?.status).toBe("kept");
+    await user.click(press(/^Put it back/));
+    await user.click(press("Put it back"));
+    await waitFor(() => expect(lesson("l_yearly")?.status).toBe("kept"));
+    expect(lesson()?.status).toBe("replaced");
   });
 
   it("your words and your choice of whose chats go along with the yes, all by keyboard", async () => {
@@ -73,8 +89,21 @@ describe("in the demo", () => {
     await user.click(press("Just this once"));
     expect(await screen.findByText("Just this once. Sales Outbound won't bring this up again.")).toHaveFocus();
     expect(lesson("l_yearly")?.status).toBe("kept");
-    await user.click(press("Remember it after all"));
+    await user.click(press("Change my answer"));
+    expect(screen.getByRole("heading", { name: "Should I always do it like this?" })).toHaveFocus();
+    await user.click(press("Just this once")); // or not
+    expect(screen.getByText(/^Just this once\./)).toHaveFocus();
+    await user.click(press("Change my answer"));
+    await user.click(press("Yes, remember"));
     expect(await screen.findByText(/^Remembered/)).toBeInTheDocument();
+  });
+
+  it("changing your mind in a group says whose chats it's for before you say yes", async () => {
+    const inGroup = { ...(lesson() as Lesson), status: "declined" as const, forEveryone: true };
+    const { user } = renderUI(<LessonCard lesson={inGroup} />);
+    await user.click(press("Change my answer"));
+    expect(screen.getByRole("combobox", { name: "Where it counts" })).toHaveTextContent("Everyone's chats with Sales Outbound");
+    expect(screen.getByText("It works this way for your whole team, in groups too.")).toBeInTheDocument();
   });
 });
 
@@ -105,10 +134,10 @@ describe("when the bot has no room, on the API", () => {
   const at = "2026-12-20T09:00:00Z";
   const one = {
     id: "l1", botId: "b1", status: "suggested", text: "Offer at most 10% off.", signal: "edited", about: "Send an email", forEveryone: false, taughtBy: "u1", threadId: "t1",
-    createdAt: at, answeredAt: null, changedBy: null, changedAt: null, didntStick: false, replaces: null, canAnswer: true, canChange: true, canTeachEveryone: true,
+    createdAt: at, answeredAt: null, changedBy: null, changedAt: null, didntStick: false, replaces: { everyone: [], own: [] }, canAnswer: true, canChange: true, canTeachEveryone: true,
   };
   const old = { ...one, id: "l0", status: "kept", text: "Sign as Zara.", canAnswer: false };
-  const everyones = { ...old, id: "l9", text: "Be brief.", forEveryone: true, canChange: false };
+  const everyones = { ...old, id: "l9", text: "Be brief.", forEveryone: true };
   const ANSWER = "POST /api/v1/orgs/o1/lessons/l1/answer";
   const Card = () => {
     const shown = useLesson("l1");
@@ -118,16 +147,16 @@ describe("when the bot has no room, on the API", () => {
   it("it asks what it can forget, and sends the yes again with that", async () => {
     await signInOnApi();
     api.routes["GET /api/v1/orgs/o1/lessons?threadId=t1"] = { status: 200, body: [one] };
-    api.routes["GET /api/v1/orgs/o1/bots/b1/lessons"] = { status: 200, body: { kept: [everyones, old], gone: [], room: { lessons: 20, mostLessons: 20, characters: 900, mostCharacters: 2000 }, before: null, now: null } };
+    api.routes["GET /api/v1/orgs/o1/bots/b1/lessons"] = { status: 200, body: { kept: [everyones, old], gone: [], room: { everyone: { lessons: 1, mostLessons: 12, characters: 9, mostCharacters: 1200 }, own: { lessons: 8, mostLessons: 8, characters: 90, mostCharacters: 800 } }, before: null, now: null } };
     api.routes[ANSWER] = { status: 409, body: { detail: "This bot has no room for another lesson. Choose one it can drop.", code: "lessons_full" } };
     await actions.loadLessons("t1");
     const { user } = renderUI(<Card />);
     await user.click(press("Yes, remember"));
 
-    const room = within(await screen.findByRole("group", { name: "Scout has no room for another lesson. What can it forget?" }));
+    const room = within(await screen.findByRole("group", { name: "Scout has no room for another lesson for your own chats. What can it forget?" }));
     expect(room.getByText(/^Scout has no room/)).toHaveFocus();
     const choices = await room.findAllByRole("checkbox");
-    expect(choices).toHaveLength(1); // only what you may change
+    expect(choices).toHaveLength(1); // everyone's has its own room
     expect(room.getByRole("button", { name: "Forget it and remember this" })).toBeDisabled();
     await user.click(room.getByRole("checkbox", { name: "Sign as Zara." }));
 
@@ -135,8 +164,8 @@ describe("when the bot has no room, on the API", () => {
     await user.click(room.getByRole("button", { name: "Forget it and remember this" }));
     expect(await screen.findByText("Remembered. Scout works this way from its next task on, in your own chats.")).toHaveFocus();
     await waitFor(() => expect(api.sent.filter(({ key }) => key === ANSWER).map(({ body }) => body)).toEqual([
-      { answer: "remember", forEveryone: false },
-      { answer: "remember", forEveryone: false, drop: ["l0"] },
+      { answer: "remember", text: "Offer at most 10% off.", forEveryone: false, replaces: [] },
+      { answer: "remember", text: "Offer at most 10% off.", forEveryone: false, replaces: [], drop: ["l0"] },
     ]));
   });
 });

@@ -1,4 +1,4 @@
-import type { BotLessons, ID, Lesson, LessonPeriod } from "@/data/types";
+import type { BotLessons, ID, KeptLesson, Lesson, LessonAnswer, LessonPeriod, LessonRoom } from "@/data/types";
 
 /** The words for what people taught a bot (ADR 0062). Pure. `who`: "You", or a teammate's name. */
 
@@ -32,15 +32,27 @@ export function lessonOutcome(lesson: Lesson, botName: string, people: { taughtB
     case "removed":
       return `${people.changedBy} removed this. ${botName} doesn't work by it any more.`;
     case "replaced":
-      return "A newer lesson took its place.";
+      return "Another lesson took its place.";
   }
 }
 
-/** The kept one it says the opposite of. Your own never takes away everyone's: in your chats, yours counts. */
-export function whatItReplaces(replaces: NonNullable<Lesson["replaces"]>, forEveryone: boolean): { before: string; after: string } {
-  if (replaces.forEveryone && !forEveryone) return { before: "Everyone taught it:", after: "In your own chats, yours counts instead." };
-  return { before: "It takes the place of:", after: "" };
+/** The kept ones a yes takes away. */
+export const takesPlaceOf = ({ replaces }: Pick<Lesson, "replaces">, forEveryone: boolean): KeptLesson[] => (forEveryone ? replaces.everyone : replaces.own);
+
+/** Your own never takes away everyone's: that one stays, and in your chats yours counts. */
+export const staysBeside = ({ replaces }: Pick<Lesson, "replaces">, forEveryone: boolean): KeptLesson[] =>
+  forEveryone ? [] : replaces.everyone.filter((each) => each.forEveryone);
+
+/** A yes to exactly what you read: the sentence, for whom, and the ones it takes the place of. */
+export function yesTo(lesson: Lesson, { text = lesson.text, forEveryone = lesson.forEveryone } = {}): Extract<LessonAnswer, { answer: "remember" }> {
+  return { answer: "remember", text, forEveryone, replaces: takesPlaceOf(lesson, forEveryone).map(({ id, text }) => ({ id, text })) };
 }
+
+const quoted = (lessons: KeptLesson[]) => lessons.map(({ text }) => `“${text}”`).join(" and ");
+
+/** Said before one is put back that another took the place of. */
+export const whatPuttingBackDoes = (lesson: Lesson) =>
+  `This brings back “${lesson.text}” and removes ${quoted(takesPlaceOf(lesson, lesson.forEveryone))}.`;
 
 const often = ({ corrected, actions }: LessonPeriod) => `${corrected} of ${actions}`;
 
@@ -53,10 +65,13 @@ export function correctionsLine({ before, now }: Pick<BotLessons, "before" | "no
 }
 
 /** Said once a bot is close to full: before that, how much it holds is nobody's concern. */
-export function roomLine({ lessons, mostLessons, characters, mostCharacters }: BotLessons["room"]): string | undefined {
+export const roomLines = ({ everyone, own }: BotLessons["room"]): string[] =>
+  [roomLine(everyone, "for everyone"), roomLine(own, "for your own chats")].filter((line) => line !== undefined);
+
+function roomLine({ lessons, mostLessons, characters, mostCharacters }: LessonRoom, whose: string): string | undefined {
   if (lessons < mostLessons * 0.8 && characters < mostCharacters * 0.8) return undefined;
-  if (lessons >= mostLessons || characters >= mostCharacters) return "It's full. Remove one before you teach it another.";
-  return `Nearly full: ${lessons} of ${mostLessons} lessons. Short ones leave more room.`;
+  if (lessons >= mostLessons || characters >= mostCharacters) return `No room for more lessons ${whose}. Remove one of those before you teach it another.`;
+  return `Nearly full: ${lessons} of ${mostLessons} lessons ${whose}. Short ones leave more room.`;
 }
 
 /** How a person is named here: you, a teammate, or somebody who left. */

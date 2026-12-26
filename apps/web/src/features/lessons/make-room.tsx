@@ -9,18 +9,20 @@ import type { ID } from "@/data/types";
 interface MakeRoomProps {
   botId: ID;
   botName: string;
+  /** Whose room is full: only a lesson of the same kind makes way. */
+  forEveryone: boolean;
   sending: boolean;
   onDrop: (lessonIds: ID[]) => void;
   onBack: () => void;
 }
 
 /** The bot holds as many lessons as it can work by: you choose which one it forgets for the new one. */
-export function MakeRoom({ botId, botName, sending, onDrop, onBack }: MakeRoomProps) {
+export function MakeRoom({ botId, botName, forEveryone, sending, onDrop, onBack }: MakeRoomProps) {
   const id = useId();
   const load = useBotLessons(botId);
   const [chosen, setChosen] = useState<ID[]>([]);
   const heading = useRef<HTMLParagraphElement>(null);
-  const kept = load?.page?.kept.filter((lesson) => lesson.canChange);
+  const kept = load?.page?.kept.filter((lesson) => lesson.canChange && lesson.forEveryone === forEveryone);
 
   useEffect(() => {
     void actions.loadBotLessons(botId);
@@ -32,11 +34,10 @@ export function MakeRoom({ botId, botName, sending, onDrop, onBack }: MakeRoomPr
   return (
     <div role="group" aria-labelledby={id} className="mt-3 border-t pt-3">
       <p id={id} ref={heading} tabIndex={-1} className="rounded-sm text-[13px] text-pretty outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
-        {botName} has no room for another lesson. What can it forget?
+        {botName} has no room for another lesson {forEveryone ? "for everyone" : "for your own chats"}. What can it forget?
       </p>
       {load?.error && !kept && <p role="alert" className="mt-2 text-xs text-destructive">{load.error}</p>}
       {!kept && !load?.error && <Skeleton className="mt-2 h-24 rounded-xl" aria-label="Loading what it was taught" />}
-      {kept?.length === 0 && <p className="mt-2 text-xs text-pretty text-muted-foreground">Everything it holds was taught for everyone. Only somebody who may change its instructions can make room.</p>}
       {kept && kept.length > 0 && (
         <ul className="mt-2 max-h-64 divide-y overflow-y-auto rounded-xl border">
           {kept.map((lesson) => (

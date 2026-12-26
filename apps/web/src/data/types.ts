@@ -969,6 +969,13 @@ export interface FollowUp {
 }
 
 /** One sentence a bot works by because a person corrected it, or asks to (ADR 0062), as you may see it. */
+/** A lesson the bot works by, as another one that says the opposite shows it. */
+export interface KeptLesson {
+  id: ID;
+  text: string;
+  forEveryone: boolean;
+}
+
 export interface Lesson {
   id: ID;
   botId: ID;
@@ -990,8 +997,10 @@ export interface Lesson {
   changedAt?: ISODate;
   /** The bot was corrected for this again since. */
   didntStick: boolean;
-  /** The kept one it says the opposite of. */
-  replaces?: { id: ID; text: string; forEveryone: boolean };
+  /** The chat it was asked in, when it was you who corrected the bot. */
+  threadId?: ID;
+  /** What a yes takes the place of, when it's for everyone and when it's for your own chats. Nothing for one that's kept. */
+  replaces: { everyone: KeptLesson[]; own: KeptLesson[] };
   canAnswer: boolean;
   /** You may reword it, remove it and put it back. */
   canChange: boolean;
@@ -1004,12 +1013,20 @@ export interface LessonPeriod {
   corrected: number;
 }
 
+export interface LessonRoom {
+  lessons: number;
+  mostLessons: number;
+  characters: number;
+  mostCharacters: number;
+}
+
 /** What a bot was taught for everyone, and by you for your own chats. */
 export interface BotLessons {
   kept: Lesson[];
   /** Removed or replaced in the last 30 days: each can be put back. */
   gone: Lesson[];
-  room: { lessons: number; mostLessons: number; characters: number; mostCharacters: number };
+  /** Two rooms, so that neither takes from the other. */
+  room: { everyone: LessonRoom; own: LessonRoom };
   /** Its first month, once this is another one. Neither says anything before 10 actions. */
   before?: LessonPeriod;
   now?: LessonPeriod;
@@ -1021,8 +1038,11 @@ export interface BotLessonsLoad {
   page?: BotLessons;
 }
 
-/** The person's answer: keep it (in their words, for whom, and what makes way), or keep nothing. */
-export type LessonAnswer = { answer: "remember"; text?: string; forEveryone?: boolean; drop?: ID[] } | { answer: "just-once" };
+/** The person's answer: keep it (these words, for whom, which ones it replaces as they read them, and what they
+ * chose to make room), or keep nothing. */
+export type LessonAnswer =
+  | { answer: "remember"; text: string; forEveryone: boolean; replaces: Pick<KeptLesson, "id" | "text">[]; drop?: ID[] }
+  | { answer: "just-once" };
 
 /** A model a bot can use, from a connected provider's live list. */
 export interface Model {

@@ -16,6 +16,7 @@ export function LessonWords({ value, onChange, onCancel, disabled, className }: 
   return (
     <Textarea
       autoFocus
+      data-keeps-escape // it leaves the edit here, not the sheet around it
       aria-label="What the bot should do"
       value={value}
       maxLength={MOST_CHARS}

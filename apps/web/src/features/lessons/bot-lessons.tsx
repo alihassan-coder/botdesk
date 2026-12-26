@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { actions, useBotLessons } from "@/data/store";
 import type { Bot, Lesson } from "@/data/types";
-import { correctionsLine, roomLine } from "@/lib/lesson-text";
+import { correctionsLine, roomLines } from "@/lib/lesson-text";
 import { GoneRow, LessonRow } from "./lesson-row";
 
 /**
@@ -17,7 +17,6 @@ export function BotLessons({ bot }: { bot: Bot }) {
   useEffect(() => void actions.loadBotLessons(bot.id), [bot.id]);
   const page = load?.page;
   const corrections = page && correctionsLine(page);
-  const room = page && roomLine(page.room);
 
   return (
     <section aria-labelledby={headingId} aria-busy={load?.loading} className="flex flex-col gap-2 text-sm">
@@ -37,7 +36,7 @@ export function BotLessons({ bot }: { bot: Bot }) {
           {page.kept.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} onRemoved={() => heading.current?.focus()} />)}
         </ul>
       )}
-      {room && <p className="text-xs text-pretty text-muted-foreground">{room}</p>}
+      {page && roomLines(page.room).map((line) => <p key={line} className="text-xs text-pretty text-muted-foreground">{line}</p>)}
       {page && page.gone.length > 0 && <Gone lessons={page.gone} />}
     </section>
   );

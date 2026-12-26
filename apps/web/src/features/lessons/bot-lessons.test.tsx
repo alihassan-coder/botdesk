@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { actions, getStoreSnapshot as state } from "@/data/store";
 import type { Bot } from "@/data/types";
+import { yesTo } from "@/lib/lesson-text";
 import { renderUI } from "@/test/render";
 import { BotLessons } from "./bot-lessons";
 
@@ -45,6 +46,19 @@ describe("what a bot was taught", () => {
     await user.click(section().getByRole("button", { name: "Removed lately (2)" }));
     await user.click(section().getByRole("button", { name: "Put back: Keep a first email under 90 words." }));
     await waitFor(() => expect(sentences()).toHaveLength(3));
+  });
+
+  it("putting back a replaced one says which one goes, and swaps them", async () => {
+    const asked = state().lessons.find((each) => each.id === "l_discount");
+    if (asked) await actions.answerLesson(asked.id, yesTo(asked));
+    const { user } = renderUI(<BotLessons bot={bot("b_sales")} />);
+    await user.click(await section().findByRole("button", { name: "Removed lately (2)" }));
+    expect(section().getByText(/^Another one took its place .*It was for your own chats\.$/)).toBeInTheDocument();
+    await user.click(section().getByRole("button", { name: /^Put back: Offer up to 15%/ }));
+    expect(section().getByText(/^This brings back “Offer up to 15% .* and removes “Offer at most 10% /)).toHaveFocus();
+    await user.click(section().getByRole("button", { name: "Put back" }));
+    await waitFor(() => expect(sentences().at(-1)).toHaveTextContent("Offer up to 15% off"));
+    expect(sentences()).toHaveLength(3);
   });
 
   it("a bot nobody corrected says how it learns, and shows no numbers", async () => {

@@ -864,7 +864,7 @@ export interface ApiLesson {
   changedBy: string | null;
   changedAt: string | null;
   didntStick: boolean;
-  replaces: { id: string; text: string; forEveryone: boolean } | null;
+  replaces: Record<"everyone" | "own", { id: string; text: string; forEveryone: boolean }[]>;
   canAnswer: boolean;
   canChange: boolean;
   canTeachEveryone: boolean;
@@ -881,7 +881,7 @@ interface ApiLessonPeriod {
 export interface ApiBotLessons {
   kept: ApiLesson[];
   gone: ApiLesson[];
-  room: { lessons: number; mostLessons: number; characters: number; mostCharacters: number };
+  room: Record<"everyone" | "own", { lessons: number; mostLessons: number; characters: number; mostCharacters: number }>;
   before: ApiLessonPeriod | null;
   now: ApiLessonPeriod | null;
 }

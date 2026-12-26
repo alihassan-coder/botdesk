@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Lesson } from "@/data/types";
-import { correctionsLine, lessonOutcome, roomLine, whatHappened, whatItReplaces } from "./lesson-text";
+import { correctionsLine, lessonOutcome, roomLines, staysBeside, takesPlaceOf, whatHappened, whatPuttingBackDoes, yesTo } from "./lesson-text";
 
 const lesson = (patch: Partial<Lesson> = {}): Lesson => ({
   id: "l1", botId: "b1", status: "kept", text: "Offer at most 10% off.", signal: "edited", about: "Send an email", forEveryone: false,
-  createdAt: "2026-12-20T09:00:00Z", didntStick: false, canAnswer: false, canChange: true, canTeachEveryone: true, ...patch,
+  createdAt: "2026-12-20T09:00:00Z", didntStick: false, canAnswer: false, canChange: true, canTeachEveryone: true, replaces: { everyone: [], own: [] }, ...patch,
 });
 const people = { taughtBy: "Sara", changedBy: "You" };
 
@@ -29,10 +29,18 @@ describe("a lesson in words", () => {
   });
 
   it("your own never replaces everyone's", () => {
-    const old = { id: "l0", text: "Offer 15%.", forEveryone: true };
-    expect(whatItReplaces(old, true).before).toBe("It takes the place of:");
-    expect(whatItReplaces(old, false).after).toBe("In your own chats, yours counts instead.");
-    expect(whatItReplaces({ ...old, forEveryone: false }, false).after).toBe("");
+    const everyones = { id: "l0", text: "Offer 15%.", forEveryone: true };
+    const asked = lesson({ status: "suggested", replaces: { everyone: [everyones], own: [] } });
+    expect([takesPlaceOf(asked, true), staysBeside(asked, true)]).toEqual([[everyones], []]);
+    expect([takesPlaceOf(asked, false), staysBeside(asked, false)]).toEqual([[], [everyones]]);
+  });
+
+  it("a yes says which words were read, its own and the ones it replaces", () => {
+    const old = { id: "l0", text: "Offer 15%.", forEveryone: false };
+    const asked = lesson({ status: "suggested", replaces: { everyone: [], own: [old] } });
+    expect(yesTo(asked)).toEqual({ answer: "remember", text: "Offer at most 10% off.", forEveryone: false, replaces: [{ id: "l0", text: "Offer 15%." }] });
+    expect(yesTo(asked, { text: "Mine.", forEveryone: true })).toEqual({ answer: "remember", text: "Mine.", forEveryone: true, replaces: [] });
+    expect(whatPuttingBackDoes(asked)).toBe("This brings back “Offer at most 10% off.” and removes “Offer 15%.”.");
   });
 
   it("counts only what was worth counting", () => {
@@ -43,9 +51,10 @@ describe("a lesson in words", () => {
   });
 
   it("mentions the room only when it's running out", () => {
-    const room = { lessons: 4, mostLessons: 20, characters: 400, mostCharacters: 2000 };
-    expect(roomLine(room)).toBeUndefined();
-    expect(roomLine({ ...room, characters: 1700 })).toBe("Nearly full: 4 of 20 lessons. Short ones leave more room.");
-    expect(roomLine({ ...room, lessons: 20 })).toBe("It's full. Remove one before you teach it another.");
+    const everyone = { lessons: 4, mostLessons: 12, characters: 400, mostCharacters: 1200 };
+    const own = { lessons: 2, mostLessons: 8, characters: 100, mostCharacters: 800 };
+    expect(roomLines({ everyone, own })).toEqual([]);
+    expect(roomLines({ everyone: { ...everyone, characters: 1000 }, own })).toEqual(["Nearly full: 4 of 12 lessons for everyone. Short ones leave more room."]);
+    expect(roomLines({ everyone, own: { ...own, lessons: 8 } })).toEqual(["No room for more lessons for your own chats. Remove one of those before you teach it another."]);
   });
 });

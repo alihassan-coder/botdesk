@@ -3735,8 +3735,8 @@ const followUpActions = {
  * lists them. What you may see and do is yours, so the API is asked again instead of trusting an event.
  */
 
-/** Its bot has no room: one that's kept has to make way first. */
-export type LessonResult = { ok: true } | { ok: false; error: string; isFull?: true };
+/** `lesson`: as it is now. `isFull`: its bot has no room, so one that's kept has to make way first. */
+export type LessonResult = { ok: true; lesson?: Lesson } | { ok: false; error: string; isFull?: true };
 
 const LESSONS_FULL = "lessons_full"; // the API's code
 
@@ -3769,21 +3769,23 @@ async function lessonsChanged(orgId: string, botId: string, threadId?: string) {
 
 /** One change of a lesson: in the demo here, on the API there, and the bot's page after it. */
 async function changeLesson(lessonId: string, inDemo: (all: Lesson[], me: string, at: string) => Lesson[], onApi: (orgId: string) => Promise<ApiLesson>): Promise<LessonResult> {
-  const botId = state.lessons.find((lesson) => lesson.id === lessonId)?.botId;
+  const find = () => state.lessons.find((lesson) => lesson.id === lessonId);
+  const { botId, threadId } = find() ?? {};
   const orgId = state.org.id;
   if (isDemoMode()) {
     set((st) => ({ ...st, lessons: inDemo(st.lessons, st.currentUserId, now()) }));
     if (botId && state.botLessons[botId]) void lessonActions.loadBotLessons(botId);
-    return { ok: true };
+    return { ok: true, lesson: find() };
   }
   try {
     const changed = toLesson(await onApi(orgId));
     putLessons(orgId, [changed]);
     void lessonsChanged(orgId, changed.botId);
-    return { ok: true };
+    return { ok: true, lesson: changed };
   } catch (error) {
     if (error instanceof ApiError && error.code === LESSONS_FULL) return { ...failure(error), isFull: true };
-    if (botId) void lessonsChanged(orgId, botId); // somebody may have changed it meanwhile
+    // Somebody may have changed it, or the one it replaces, meanwhile: the card shows how it stands before you answer again.
+    if (botId) await lessonsChanged(orgId, botId, threadId);
     return failure(error);
   }
 }

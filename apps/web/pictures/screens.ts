@@ -128,6 +128,19 @@ export const SCREENS: Screen[] = [
       await page.getByRole("heading", { name: "What it was taught" }).evaluate((heading) => heading.scrollIntoView({ block: "start" }));
     },
   },
+  {
+    name: "lesson-put-back",
+    path: "/chat/t_sales",
+    first: async (page, look) => {
+      const card = page.getByRole("group", { name: /^Lesson: Offer at most/ });
+      await card.getByRole("button", { name: "Yes, remember" }).click();
+      await card.getByText(/^Remembered/).waitFor();
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: /^Removed lately/ }).click();
+      await page.getByRole("button", { name: /^Put back: Offer up to 15%/ }).click();
+      await page.getByText(/^This brings back/).evaluate((line) => line.scrollIntoView({ block: "center" }));
+    },
+  },
   { name: "new-bot", path: "/bots/new" },
   { name: "marketplace", path: "/marketplace" },
   { name: "approvals", path: "/approvals" },

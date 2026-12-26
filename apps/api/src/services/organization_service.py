@@ -15,7 +15,7 @@ from src.models import Membership, Organization, User
 from src.models.bot import SecurityLevel
 from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, LEVEL_NAMES, looser_than, strictest_level
 from src.schemas.organization import MemberOut, OrgOut
-from src.services import provider_service, thread_service
+from src.services import channel_service, provider_service, thread_service
 
 SLUG_TAKEN = "That address is taken. Try another."
 SLUG_ROOM = 56  # a slug made from a name: short enough for "-NN" within the column's 64
@@ -246,6 +246,7 @@ async def remove_member(
             raise Conflict("An organization needs at least one owner. Make someone else owner first.")
     await db.delete(membership)
     keys = await provider_service.delete_member_keys(db, org_id, user_id)
+    await channel_service.forget_member(db, org_id, user_id)  # Slack doesn't let them in either (ADR 0063)
     # They leave its groups too (their open chats stop: `thread_service.can_follow`).
     groups = await thread_service.leave_groups(db, org_id=org_id, user_id=user_id)
     return MemberRemoved(keys=keys, groups=groups)

@@ -13,7 +13,7 @@ import asyncio
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from psycopg import AsyncConnection
@@ -30,9 +30,12 @@ RECONNECT_SECONDS = (1.0, 30.0)  # first and longest wait before connecting agai
 class EventBus:
     def __init__(self) -> None:
         self._listeners: defaultdict[uuid.UUID, set[asyncio.Event]] = defaultdict(set)
+        self._hears_all: set[Callable[[uuid.UUID], None]] = set()
 
     def announce(self, thread_id: uuid.UUID) -> None:
         """Call after committing new events for this thread."""
+        for hear in self._hears_all:
+            hear(thread_id)
         for wake_up in self._listeners.get(thread_id, ()):
             wake_up.set()
 
@@ -41,6 +44,15 @@ class EventBus:
         for listeners in self._listeners.values():
             for wake_up in listeners:
                 wake_up.set()
+
+    @contextmanager
+    def hear_all(self, hear: Callable[[uuid.UUID], None]) -> Iterator[None]:
+        """`hear` is told about every chat's new events (Slack's outbox, ADR 0063). It must not wait or raise."""
+        self._hears_all.add(hear)
+        try:
+            yield
+        finally:
+            self._hears_all.discard(hear)
 
     @contextmanager
     def listen(self, thread_id: uuid.UUID) -> Iterator[asyncio.Event]:

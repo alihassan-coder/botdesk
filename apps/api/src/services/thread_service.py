@@ -88,7 +88,8 @@ def message_out(message: Message, *, gone: Collection[str] = ()) -> MessageOut:
 async def thread_outs(db: AsyncSession, threads: list[Thread], *, user_id: uuid.UUID | None = None) -> list[ThreadOut]:
     """Threads as the API shows them. Up to four queries in total, however many threads: everyone
     in them, each thread's last message, the names of the DMs' bots, and (for `user_id`) their
-    unread counts. A DM is titled with its bot's current name, so renaming a bot renames its chats."""
+    unread counts. A DM is titled with its bot's current name, so renaming a bot renames its chats; one that
+    began in Slack keeps its own title."""
     if not threads:
         return []
     ids = [thread.id for thread in threads]
@@ -101,7 +102,7 @@ async def thread_outs(db: AsyncSession, threads: list[Thread], *, user_id: uuid.
     ):
         participants[thread_id].append(ParticipantOut.model_validate({"type": kind, "id": participant_id}))
     previews = await _last_message_previews(db, ids)
-    dm_bots = {thread.bot_id for thread in threads if thread.kind == "dm" and thread.bot_id}
+    dm_bots = {thread.bot_id for thread in threads if thread.kind == "dm" and thread.bot_id and not thread.began_in}
     bot_names: dict[uuid.UUID | None, str] = {}
     if dm_bots:
         bot_names = {
@@ -114,6 +115,7 @@ async def thread_outs(db: AsyncSession, threads: list[Thread], *, user_id: uuid.
                 "kind": thread.kind,
                 "title": bot_names.get(thread.bot_id, thread.title) if thread.bot_id else thread.title,
                 "bot_id": thread.bot_id,
+                "began_in": thread.began_in,
                 "lead_bot_id": thread.lead_bot_id,
                 "created_by": thread.created_by,
                 "participants": participants[thread.id],
@@ -239,7 +241,7 @@ async def _check_in_org(db: AsyncSession, org_id: uuid.UUID, *, users: set[uuid.
 
 
 async def open_dm(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, bot_id: uuid.UUID) -> Thread:
-    """Your DM with a bot: the existing one, or a new one."""
+    """Your DM with a bot: the existing one, or a new one. Not one of those that began in Slack."""
     bot = await db.get(Bot, bot_id)
     if bot is None or bot.org_id != org_id:
         raise NotFound("Bot not found.")
@@ -249,6 +251,7 @@ async def open_dm(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, bo
         .where(
             Thread.kind == "dm",
             Thread.bot_id == bot_id,
+            Thread.began_in.is_(None),
             ThreadParticipant.participant_type == "user",
             ThreadParticipant.participant_id == user_id,
         )
@@ -259,6 +262,17 @@ async def open_dm(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, bo
     db.add(thread)
     await db.flush()
     _add_participants(db, thread, users={user_id}, bots={bot.id})
+    return thread
+
+
+async def begin_dm(db: AsyncSession, *, user_id: uuid.UUID, bot: Bot, title: str, began_in: str) -> Thread:
+    """A chat of its own with a bot, for a conversation that began in a messaging app (ADR 0063). It stands beside
+    the DM that opens from the bot, and keeps its title."""
+    thread = Thread(org_id=bot.org_id, kind="dm", title=title, bot_id=bot.id, created_by=user_id, began_in=began_in)
+    db.add(thread)
+    await db.flush()
+    _add_participants(db, thread, users={user_id}, bots={bot.id})
+    await db.flush()
     return thread
 
 

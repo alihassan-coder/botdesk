@@ -50,6 +50,10 @@ _WORKER_ALIVE: LiteralString = """
     SELECT EXISTS (SELECT 1 FROM procrastinate_workers
                     WHERE last_heartbeat > now() - make_interval(secs => %(seconds)s)) AS alive
 """
+_WORKERS: LiteralString = """
+    SELECT count(*) AS alive FROM procrastinate_workers
+     WHERE last_heartbeat > now() - make_interval(secs => %(seconds)s)
+"""
 _BUSY: LiteralString = """
     SELECT count(*) AS busy FROM procrastinate_jobs
      WHERE status IN ('todo', 'doing') AND NOT task_name = ANY(%(periodic)s)
@@ -169,6 +173,10 @@ class ProcrastinateQueue:
     async def worker_running(self) -> bool:
         row = await self.app.connector.execute_query_one_async(_WORKER_ALIVE, seconds=STALLED_WORKER_SECONDS)
         return bool(row["alive"])
+
+    async def workers(self) -> int:
+        row = await self.app.connector.execute_query_one_async(_WORKERS, seconds=STALLED_WORKER_SECONDS)
+        return max(1, int(row["alive"]))
 
     async def wait_until_idle(self) -> None:
         periodic = [task.name for task in self.registry.periodic]

@@ -41,6 +41,10 @@ class SlackReads:
             case _:
                 return None
 
+    def for_another_app(self, envelope: Envelope, *, own_user_id: str) -> bool:
+        meant_for = [each for each in envelope.body.get("authorizations") or [] if isinstance(each, Mapping)]
+        return bool(meant_for) and all(each.get("user_id") != own_user_id for each in meant_for)
+
 
 def _said(event: Mapping[str, Any], body: Mapping[str, Any], team_id: str, own_user_id: str) -> Said | None:
     user, chat, ts = event.get("user"), event.get("channel"), event.get("ts")

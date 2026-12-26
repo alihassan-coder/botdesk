@@ -13,7 +13,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from src.channels.base import ChannelError, Gone, Refused, Wait
@@ -52,6 +52,8 @@ Connect = Callable[[str], Awaitable[Line]]
 class Hello:
     app_id: str
     lines: int  # how many this app has open right now, wherever
+    # Nothing was open before it, so something may have been missed. False: the line before was still there.
+    after_a_gap: bool = True
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,8 @@ class SlackLine:
         old: tuple[Line, asyncio.Task[None]] | None = None
         try:
             while True:
-                line, hello = await self._open(old[1] if old else None)
+                line, hello = await self._open()
+                hello = replace(hello, after_a_gap=old is None or old[1].done())
                 self._renew.clear()
                 reading = asyncio.create_task(self._read(line), name="slack line")
                 if old:
@@ -143,7 +146,7 @@ class SlackLine:
                 old[1].cancel()
                 await self._close(*old)
 
-    async def _open(self, still_reading: asyncio.Task[None] | None) -> tuple[Line, Hello]:
+    async def _open(self) -> tuple[Line, Hello]:
         """Tries until it works. The line before goes on delivering meanwhile."""
         tries = 0
         while True:

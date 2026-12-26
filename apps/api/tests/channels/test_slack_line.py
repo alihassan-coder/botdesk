@@ -89,7 +89,7 @@ async def test_a_restart_leaves_no_gap() -> None:
         await until(lambda: old.closed)
         slack.deliver("events_api", {"n": 2})
         await until(lambda: len(heard.deliveries) == 2)
-        assert heard.hellos[-1] == Hello("A1", 2)
+        assert heard.hellos == [Hello("A0BOTDESK", 1), Hello("A1", 2, after_a_gap=False)]
 
 
 async def test_silence_opens_a_new_line_before_the_old_one_closes() -> None:
@@ -105,6 +105,7 @@ async def test_a_broken_line_is_replaced() -> None:
         await until(lambda: heard.hellos)
         slack.lines[0].cut()
         await until(lambda: len(heard.hellos) == 2)
+        assert heard.hellos[1].after_a_gap
         slack.says("U0SARA", "Still there?")
         await until(lambda: heard.deliveries)
 

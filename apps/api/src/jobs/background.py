@@ -18,6 +18,9 @@ from typing import Literal
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.channels.inbox import Inbox
+from src.channels.listener import Listener
+from src.channels.outbox import Pump
 from src.core.config import Settings
 from src.core.database import is_in_memory
 from src.core.secrets import SecretBox
@@ -82,6 +85,8 @@ async def background(
                 if runs_here:
                     queue.bind(env)
                     await runs.recover_after_restart()
+                if runs_here:  # Slack: a line for each organization's app, and what wakes its outbox (ADR 0063)
+                    tasks += _channels(runs)
                 if role == "api" and runs_here:
                     worker = queue.run_worker(env, concurrency=settings.worker_concurrency)
                     tasks.append(asyncio.create_task(worker, name="job worker"))
@@ -95,6 +100,13 @@ async def background(
                 await runs.close()
     finally:
         await queue.close()
+
+
+def _channels(runs: RunManager) -> list[asyncio.Task[None]]:
+    return [
+        asyncio.create_task(Listener(runs, Inbox(runs)).run(), name="slack listener"),
+        asyncio.create_task(Pump(runs).run(), name="slack pump"),
+    ]
 
 
 @asynccontextmanager
@@ -122,9 +134,14 @@ async def _in_process(
         await runs.recover_after_restart()
         # Not on an in-memory database (tests): it has a single connection, which a timer firing
         # mid-test would share with the test's own transaction.
-        await queue.start(env, periodic=not is_in_memory(settings.sqlalchemy_url))
+        alone = is_in_memory(settings.sqlalchemy_url)
+        await queue.start(env, periodic=not alone)
+        slack = [] if alone else _channels(runs)
         try:
             yield env
         finally:
+            for task in slack:
+                task.cancel()
+            await asyncio.gather(*slack, return_exceptions=True)
             await queue.close()
             await runs.close()

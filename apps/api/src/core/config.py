@@ -190,6 +190,10 @@ class Settings(BaseSettings):
     google_oauth_base_url: str = ""
     gmail_api_base_url: str = ""
 
+    # Slack's own address (ADR 0063). Organizations bring their Slack app's keys in Settings, so there is nothing to
+    # set here; a test server can point it at a pretend Slack.
+    slack_api_url: str = "https://slack.com/api"
+
     session_cookie_name: str = "botdesk_session"
     session_days: int = 30
     invitation_days: int = 7

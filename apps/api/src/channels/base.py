@@ -215,3 +215,7 @@ class Reads(Protocol):
     def read(self, envelope: Envelope, *, team_id: str, own_user_id: str) -> Incoming | None:
         """What's in it, or None for everything we don't handle: edits, other apps, other places."""
         ...
+
+    def for_another_app(self, envelope: Envelope, *, own_user_id: str) -> bool:
+        """The delivery says it's meant for an app that isn't the one whose key answers: the keys were mixed up."""
+        ...

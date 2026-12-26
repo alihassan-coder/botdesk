@@ -30,6 +30,7 @@ DEVELOPMENT_SECRET = "botdesk-development-only-secret-do-not-use-in-production" 
 # HKDF purposes. Never change one: everything saved under it would stop decrypting.
 KEY_PURPOSE = b"botdesk:provider-keys:v1"  # model provider keys (the default)
 CONNECTIONS_PURPOSE = b"botdesk:connections:v1"  # connections' credentials (services/credential_vault.py)
+CHANNELS_PURPOSE = b"botdesk:channels:v1"  # the keys of organizations' Slack apps (channels/hub.py)
 MIN_SECRET_LENGTH = 32
 GENERATE_HINT = 'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
 

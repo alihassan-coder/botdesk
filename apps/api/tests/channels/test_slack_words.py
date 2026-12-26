@@ -141,14 +141,15 @@ def test_the_app_was_removed() -> None:
 
 def test_broken_deliveries_are_nothing() -> None:
     slack = FakeSlack()
-    for kind, payload in [
+    deliveries: list[tuple[str, dict[str, Any]]] = [
         ("events_api", {}),
         ("events_api", {"event": "x"}),
         ("events_api", {"event": {"type": "message"}}),
         ("interactive", {"type": "view_submission"}),
         ("interactive", {"type": "block_actions", "actions": [{}], "user": {}}),
         ("slash_commands", {"command": "/x"}),
-    ]:
+    ]
+    for kind, payload in deliveries:
         assert read(slack, slack.deliver(kind, payload)) is None
 
 

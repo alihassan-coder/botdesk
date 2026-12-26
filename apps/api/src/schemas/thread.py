@@ -20,6 +20,8 @@ class ThreadOut(ApiModel):
     kind: ThreadKind
     title: str
     bot_id: uuid.UUID | None
+    # "slack" for a DM that began there (ADR 0063): one of several with its bot, with a title of its own.
+    began_in: str | None = None
     # Groups: the bot that answers a message that mentions no bot (ADR 0009). Always empty for a DM.
     lead_bot_id: uuid.UUID | None
     # Who started the chat (null if their account is gone). A group's creator may change its lead.

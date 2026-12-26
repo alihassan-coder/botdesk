@@ -29,7 +29,7 @@ def test_one_slack_person_is_one_member_and_down_again_the_chats_stay(tmp_path: 
     _alembic(database, "upgrade", BEFORE)
     db = sqlite3.connect(database)
     org = _insert(db, "organizations", name="Acme", slug="acme")
-    sara, omar = (_insert(db, "users", email=f"{name}@acme.dev") for name in ("sara", "omar"))
+    sara, omar = (_insert(db, "users", email=f"{name}@acme.dev", handle=name) for name in ("sara", "omar"))
     thread = _insert(db, "threads", org_id=org, kind="dm", title="Ada", created_by=sara)
     db.commit()
     db.close()

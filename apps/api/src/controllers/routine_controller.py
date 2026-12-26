@@ -29,9 +29,11 @@ async def _one(db: AsyncSession, access: Access, routine: Routine) -> RoutineOut
     return out
 
 
-async def create_routine(db: AsyncSession, access: Access, runs: RunManager, body: RoutineIn) -> RoutineOut:
+async def create_routine(
+    db: AsyncSession, access: Access, runs: RunManager, body: RoutineIn, *, asked_in: uuid.UUID | None = None
+) -> RoutineOut:
     routine = await routine_service.create_routine(
-        db, org_id=access.org.id, user_id=access.user.id, data=body, now=utcnow()
+        db, org_id=access.org.id, user_id=access.user.id, data=body, now=utcnow(), asked_in=asked_in
     )
     thread = await routine_service.announce_created(db, routine)
     await db.commit()

@@ -23,9 +23,20 @@ from src.core import security
 from src.core.database import utcnow
 from src.core.errors import BadRequest, Conflict, NotFound, Unavailable
 from src.jobs.queue import Job
-from src.models import Bot, BotTool, ChannelAccount, ChannelApp, ChannelChat, ChannelLinkCode, Membership, User
+from src.models import (
+    Bot,
+    BotTool,
+    ChannelAccount,
+    ChannelApp,
+    ChannelChat,
+    ChannelLinkCode,
+    Membership,
+    Thread,
+    User,
+)
 from src.models.connection import AuditEntry
 from src.plugins.platform import PLATFORM_PLUGIN_ID
+from src.services import thread_service
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +396,32 @@ async def is_in_slack(db: AsyncSession, thread_id: uuid.UUID, user_id: uuid.UUID
         .where(ChannelChat.thread_id == thread_id, ChannelAccount.user_id == user_id, ChannelApp.state == "on")
     )
     return found is not None
+
+
+async def begin_beside(
+    db: AsyncSession, thread_id: uuid.UUID, *, user_id: uuid.UUID, bot: Bot, title: str
+) -> Thread | None:
+    """A chat for work that was set up in this one, when this one began in a messaging app: what comes of it arrives
+    there too, in a thread of its own that begins with the bot's first words. None: that's not such a chat."""
+    here = await db.scalar(
+        select(ChannelChat)
+        .join(ChannelAccount, ChannelAccount.id == ChannelChat.account_id)
+        .where(ChannelChat.thread_id == thread_id, ChannelAccount.user_id == user_id)
+    )
+    app = await db.get(ChannelApp, here.channel_app_id) if here else None
+    if here is None or app is None:
+        return None
+    thread = await thread_service.begin_dm(db, user_id=user_id, bot=bot, title=title, began_in=app.kind)
+    db.add(
+        ChannelChat(
+            channel_app_id=app.id,
+            account_id=here.account_id,
+            thread_id=thread.id,
+            external_chat_id=here.external_chat_id,
+        )
+    )
+    await db.flush()
+    return thread
 
 
 def new_mark() -> str:

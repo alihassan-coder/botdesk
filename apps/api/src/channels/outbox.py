@@ -382,7 +382,7 @@ class Outbox:
         elif mine.state == "sent" and (since := (now - as_utc(mine.updated_at)).total_seconds()) < WORKING_CHANGES:
             return WORKING_CHANGES - since
         bot = await db.get(Bot, run.bot_id)
-        if bot is None:
+        if bot is None or chat.external_thread_id is None:  # a thread begins with what a bot says, which stays
             return None
         doing = await self._doing(db, run.id)
         line_text = f"{bot.name} is working" + (f": {doing}" if doing else "")

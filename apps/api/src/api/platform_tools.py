@@ -208,7 +208,8 @@ class PlatformTools:
             access = await self._access(db, ctx)
             bot = await self._someone_else(db, access, ctx, handle)  # never a schedule for itself
             body = RoutineIn(bot_id=bot.id, name=name, instructions=instructions, cron=cron, timezone=timezone)
-            routine = await routine_controller.create_routine(db, access, runs, body)
+            asked_in = await db.scalar(select(Run.thread_id).where(Run.id == ctx.run_id))
+            routine = await routine_controller.create_routine(db, access, runs, body, asked_in=asked_in)
         return {
             "created": {
                 "name": routine.name,

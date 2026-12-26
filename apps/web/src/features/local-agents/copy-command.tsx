@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 
 /** Copies the command, the one thing to do in its dialog, so it's a button with a word on it. */
-export function CopyCommand({ command }: { command: string }) {
+export function CopyCommand({ command, label = "Copy command" }: { command: string; label?: string }) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -18,13 +18,13 @@ export function CopyCommand({ command }: { command: string }) {
       await navigator.clipboard.writeText(command);
       setCopied(true);
     } catch {
-      toast.error("Couldn't copy it. Select the command and copy it yourself.");
+      toast.error("Couldn't copy it. Select it and copy it yourself.");
     }
   };
   return (
     <Button size="sm" onClick={() => void copy()}>
       {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-      <span aria-live="polite">{copied ? "Copied" : "Copy command"}</span>
+      <span aria-live="polite">{copied ? "Copied" : label}</span>
     </Button>
   );
 }

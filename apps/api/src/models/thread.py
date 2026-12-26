@@ -26,6 +26,9 @@ class Thread(IdMixin, CreatedAtMixin, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # Groups: the bot that answers a member's message that mentions no bot (ADR 0009). Optional.
     lead_bot_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bots.id", ondelete="SET NULL"))
+    # The messaging app it was started from ("slack", ADR 0063). Such a DM is one of many with its bot, and has a
+    # title of its own; the DM people open from the bot itself has none.
+    began_in: Mapped[str | None] = mapped_column(String(20), default=None)
     last_message_at: Mapped[datetime] = mapped_column(default=utcnow)
     # A running summary of the messages older than what a run reads (ADR 0019): it covers every
     # message up to the one at `summary_through` with id `summary_through_id` (ties on the time go

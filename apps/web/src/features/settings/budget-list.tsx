@@ -3,6 +3,7 @@ import { CircleAlert, TriangleAlert } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { budgetOrder, budgetUse, type BudgetLevel } from "@/lib/budget";
+import { directChat } from "@/lib/direct-chat";
 import { formatUsd } from "@/lib/format";
 import { useThreads } from "@/data/store";
 import type { Bot } from "@/data/types";
@@ -22,7 +23,7 @@ export function BudgetList({ bots }: { bots: Bot[] }) {
     <ul className="flex flex-col divide-y rounded-2xl border">
       {sorted.map((bot) => {
         const use = budgetUse(bot.spentThisMonthUsd, bot.monthlyBudgetUsd);
-        const thread = threads.find((t) => t.kind === "dm" && t.botId === bot.id);
+        const thread = directChat(threads, bot.id);
         return (
           <li key={bot.id} className="flex items-center gap-3 p-3">
             <BotAvatar name={bot.name} color={bot.avatarColor} size="sm" />

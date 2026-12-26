@@ -189,6 +189,7 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 summarize=lambda args: f"Create a note: {args.title}",
                 confirm=confirm_note,
                 done=lambda args: f"Note created: {args.title}",
+                approve_in_chat=True,
             ),
             ToolSpec(
                 name="draft_email",
@@ -202,6 +203,7 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 undo=undo_draft,
                 done=lambda args: f"Draft saved for {args.to}",
                 earnable=True,
+                approve_in_chat=True,
             ),
             ToolSpec(
                 name="send_email",
@@ -213,6 +215,7 @@ def demo_plugin(state: DemoState | None = None) -> PluginManifest:
                 summarize=email_summary("Send"),
                 confirm=confirm_sent,
                 done=lambda args: f"Email sent to {args.to}",
+                approve_in_chat=True,
             ),
             ToolSpec(
                 name="read_inbox",

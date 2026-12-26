@@ -7,7 +7,7 @@ import { SidebarSection } from "./sidebar-section";
 import { ThreadRow } from "./thread-row";
 
 /**
- * All conversations, in three sections: Pinned, Bots (your DMs) and Groups. Each folds with a click
+ * All conversations, in sections: Pinned, Bots (your DMs), Groups, and what you began in Slack. Each folds with a click
  * on its header, like VS Code's side bar; a search shows every section. Used by the sidebar and
  * by the phone home screen.
  *
@@ -38,8 +38,9 @@ function ThreadSections({ query, onNavigate }: { query: string; onNavigate?: () 
   return (
     <div className="flex flex-col gap-3">
       <Section id="pinned" title="Pinned" threads={matches.filter((t) => t.pinned)} searching={searching} onNavigate={onNavigate} />
-      <Section id="bots" title="Bots" threads={matches.filter((t) => !t.pinned && t.kind === "dm")} searching={searching} onNavigate={onNavigate} />
+      <Section id="bots" title="Bots" threads={matches.filter((t) => !t.pinned && t.kind === "dm" && !t.beganIn)} searching={searching} onNavigate={onNavigate} />
       <Section id="groups" title="Groups" threads={matches.filter((t) => !t.pinned && t.kind === "group")} searching={searching} onNavigate={onNavigate} />
+      <Section id="slack" title="From Slack" threads={matches.filter((t) => !t.pinned && t.beganIn === "slack")} searching={searching} onNavigate={onNavigate} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 """The bot's browser window beside an approval (ADR 0064). A new table: the version running meanwhile isn't affected.
 
 Revision ID: 5c8e1b7f4a29
-Revises: 7d4a1f9c3e58
+Revises: c4a7e1d93f58
 Create Date: 2026-12-26 18:00:00
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "5c8e1b7f4a29"
-down_revision: str | Sequence[str] | None = "7d4a1f9c3e58"
+down_revision: str | Sequence[str] | None = "c4a7e1d93f58"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

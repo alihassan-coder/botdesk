@@ -2,10 +2,11 @@
 
 One checklist for the whole app, so you can check every feature yourself before a release. Tick each box as you go. The automated tests (`pnpm check`) already cover the logic. This list checks what only a person can see: does it look right, does it feel right, and does it work against the real API.
 
-Allow about 2 hours for everything, plus about 30 minutes for the Google setup (once). The two longest parts have their own guides:
+Allow about 2 hours for everything, plus about 30 minutes for the Google setup (once). The longest parts have their own guides:
 
 - [Gmail](gmail.md): read, organise, draft and send email, and react to new email
 - [MCP servers](mcp.md): add a server, review its tools, sign in
+- [Slack](slack.md): make the app, connect yourself, write to bots and approve from there
 - [Cloud computers](computers.md): a bot's own Orgo computer, commands with approval, the live screen, previews, idle stop
 
 Before a release, also run [the real jobs](real-jobs.md) with a real model: they test what the bot does, not what the screens look like.

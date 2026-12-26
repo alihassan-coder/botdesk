@@ -101,7 +101,7 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 | A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`), and stays so: its third review ordered for $512.50 after a card that said $51.25 (the end of the decision). Rebuilt on `next/browser-holds` (migration `5c8e1b7f4a29`, a new table for pictures): what a page wants to send is held until a person has seen it, and a yes sends just that. It needs its own review and a try on real sites. The switch per bot (migration `7a2e9c4b5d18`) shows only where the server's is on | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md), [ADR 0064](adr/0064-what-a-page-wants-to-send-waits-for-a-person.md) |
 | More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
 
-- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`, `7d2c5e9b1a43`, `7a2e9c4b5d18`, `7d4a1f9c3e58`. They add columns, four tables, and the two new core plugins to every bot there is.
+- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`, `7d2c5e9b1a43`, `7a2e9c4b5d18`, `7d4a1f9c3e58`, `c4a7e1d93f58`, `5c8e1b7f4a29`. They add columns, eleven tables, and the two new core plugins to every bot there is.
 - **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server, a real app through "Connect any API".
 
 ## 7. Working on this
@@ -122,5 +122,5 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.
 3. **Hosting that stays up** (section 7). First measure and switch on the server that sleeps ([ADR 0061](adr/0061-a-server-that-sleeps.md)), then build its second half, the desktop app's doorbell: until then, an app left open all day uses up the API's free month. Beyond three to five small teams: Neon's paid Launch plan.
 4. **First real users,** and the scored jobs (`apps/api/evals`) with a real model.
-5. **More power:** a bot in Telegram or Slack; reading back what it did in more apps than Gmail, for the receipt; what a job will cost, before it starts; a cheap model first and a strong one when a check fails.
+5. **More power:** Slack in channels, then Telegram (private conversations in Slack are built, [ADR 0063](adr/0063-talk-to-bots-from-slack.md), and need [one session with a real Slack](testing/slack.md)); reading back what it did in more apps than Gmail, for the receipt; what a job will cost, before it starts; a cheap model first and a strong one when a check fails.
 6. **Smaller:** a bot's time limit starts again after each pause, though the step limit counts the whole run; a person isn't told when a computer is linked to their account; "Put it back" for a file after an undo.

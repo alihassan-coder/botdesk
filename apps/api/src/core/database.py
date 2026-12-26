@@ -1,5 +1,7 @@
 """Database setup: the model base class, the engine, and one session per request."""
 
+import asyncio
+import sqlite3
 import time
 import uuid
 import weakref
@@ -7,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
+import aiosqlite
 from fastapi import Request
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
 from sqlalchemy import JSON, DateTime, Dialect, MetaData, TypeDecorator, event
@@ -85,6 +88,21 @@ def _enforce_sqlite_foreign_keys(engine: AsyncEngine) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+
+
+class _StopsOnce(aiosqlite.Connection):
+    """aiosqlite does everything in one thread, which ends at the first `stop`, and its `close` calls `stop` too. When
+    SQLAlchemy stopped the connection meanwhile (whoever closed it was cancelled), nobody was left to answer the second
+    one: `close` waited for ever, and so did a process that waits for its tasks before it ends."""
+
+    def stop(self) -> asyncio.Future[Any] | None:
+        return super().stop() if self._running else None
+
+
+def _connect_sqlite(database: str, **options: Any) -> aiosqlite.Connection:
+    connection = _StopsOnce(lambda: sqlite3.connect(database, **options), iter_chunk_size=64)
+    connection._thread.daemon = True  # as SQLAlchemy has it for a connection of its own making
+    return connection
 
 
 def postgres_connect_args(url: str) -> dict[str, Any]:
@@ -184,12 +202,13 @@ def create_engine(
         _ping_after_idle(engine, idle_ping_seconds, breaker)
         _tell_of_answers(engine, breaker)
         return engine
-    in_memory = is_in_memory(url)
     # In memory: one shared connection, so the test database lives for the whole app.
-    options: dict[str, Any] = (
-        {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}} if in_memory else {}
+    shared = is_in_memory(url)
+    engine = create_async_engine(
+        url,
+        connect_args={"async_creator_fn": _connect_sqlite, **({"check_same_thread": False} if shared else {})},
+        **({"poolclass": StaticPool} if shared else {}),
     )
-    engine = create_async_engine(url, **options)
     _enforce_sqlite_foreign_keys(engine)
     return engine
 

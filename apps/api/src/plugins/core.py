@@ -26,5 +26,8 @@ CORE_PLUGIN_IDS = frozenset(
         WORKSHOP_PLUGIN_ID,
     }
 )
+# What BotDesk itself ships and looks after. Only these may say that one of their tools can be approved in a
+# messaging app (`ToolSpec.approve_in_chat`, ADR 0063): whatever else an operator installs is approved in BotDesk.
+OWN_PLUGIN_IDS = CORE_PLUGIN_IDS | {"brave-search", "demo", "gmail"}
 # Core plugins a new bot never gets by itself: someone switches them on (or a template has them).
 OPT_IN_PLUGIN_IDS = frozenset({PLATFORM_PLUGIN_ID})

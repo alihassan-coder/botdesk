@@ -44,7 +44,7 @@ class Settings(BaseSettings):
 
     # Only on Vercel (ADR 0061): the worker is switched on when there's work, and off again when there's none, so
     # that neither it nor the database uses up its free hours. Needs WORKER_MODE=separate and VERCEL_WORKER_TOKEN.
-    # Off, the worker is always on.
+    # Off, the worker is always on. Slack needs one that is (ADR 0063).
     worker_sleeps: bool = False
     # A Vercel access token for this one project, to switch the worker on and off.
     vercel_worker_token: SecretStr = SecretStr("")
@@ -206,6 +206,10 @@ class Settings(BaseSettings):
     # and Gmail API calls, to a fake server instead ("http://127.0.0.1:9100").
     google_oauth_base_url: str = ""
     gmail_api_base_url: str = ""
+
+    # Slack's own address (ADR 0063). Organizations bring their Slack app's keys in Settings, so there is nothing to
+    # set here; a test server can point it at a pretend Slack.
+    slack_api_url: str = "https://slack.com/api"
 
     session_cookie_name: str = "botdesk_session"
     session_days: int = 30

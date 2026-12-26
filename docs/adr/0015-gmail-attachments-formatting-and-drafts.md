@@ -24,3 +24,14 @@ The owner asked for the Gmail extras: read attachments, send formatted mail, and
 ## Update 2026-11-18: the `send_draft` card shows the text
 
 §3 left the body off the card, so a person approved a send without seeing what it says. Now `gmail.list_drafts` returns each draft's whole text (the plain-text part, or the HTML as text, quoted mail included) and its attachments' names, and `gmail.send_draft` carries both, so the card shows them like a `send` card does. At send time the draft must also have the same text (line breaks and spacing aside) and the same attachment names, or nothing is sent. A draft too long to show on a card (over 20 000 characters) can't be sent by a bot. The trade-off above no longer holds: the card shows what is sent. When a draft has both plain text and HTML the card shows the plain text, so the HTML must say the same words in the same order and hide nothing; a draft with another kind of part (a calendar invite) or with characters that don't show isn't sent by a bot either.
+
+## Update 2026-12-26: what else a draft can hold
+
+A review found drafts that passed as the one on the card and weren't. BotDesk didn't write them: a person did, or another program. Such a draft isn't sent, from the web app or anywhere else, and the bot is told what differs from the card:
+
+- its From, Sender, Reply-To or the address for receipts is another one than the connected account's (a second address you send as counts as another one too: the card names only the account);
+- its HTML loads something when the mail is opened (a picture from the internet, also from a style), or has a picture written into it. A picture that came along as an attachment is fine: the card names it;
+- one of its links leads to an address that doesn't stand in the text on the card, whole;
+- it has something only some mail programs show (`<noscript>`, a part for Outlook, words in a style or in place of a picture, a form).
+
+The person can still send it from Gmail. `gmail.list_drafts` says the same of such a draft beforehand, so a bot needn't ask for a yes that leads nowhere. And `gmail.send_draft` can't be approved from Slack any more ([ADR 0063](0063-talk-to-bots-from-slack.md)).

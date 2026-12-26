@@ -90,6 +90,11 @@ const SECTIONS: LegalSection[] = [
             <strong>The apps you connect</strong>, such as Gmail, receive what your bots send or do there.
           </li>
           <li>
+            <strong>Slack</strong>, if you write to your bots from there, keeps the messages, files and approvals of those
+            conversations under your organization&rsquo;s agreement with it. We keep your Slack name and account id to know
+            it&rsquo;s you, until you disconnect.
+          </li>
+          <li>
             <strong>Websites your bots open</strong> see our server&rsquo;s address, as from any visitor.
           </li>
         </ul>

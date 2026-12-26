@@ -14,7 +14,7 @@ from src.core.errors import BadRequest, Conflict, Forbidden, Unauthorized
 from src.core.handles import NAME_TRIES, handle_prefix, make_handle
 from src.core.time_zones import time_zone
 from src.models import PasswordResetToken, Session, User
-from src.services import desktop_service, invitation_service, organization_service
+from src.services import channel_service, desktop_service, invitation_service, organization_service
 
 WRONG_CREDENTIALS = "That email and password don't match."
 EMAIL_TAKEN = "An account with this email already exists. Sign in instead."
@@ -142,6 +142,7 @@ async def change_password(
         other_sessions = other_sessions.where(Session.token_hash != security.hash_token(keep_token))
     await db.execute(other_sessions)
     await desktop_service.forget_link_code(db, user.id)
+    await channel_service.forget_codes(db, user.id)
 
 
 async def request_password_reset(db: AsyncSession, *, email: str, minutes: int) -> tuple[User, str] | None:
@@ -191,3 +192,4 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> None
     user.password_hash = await security.hash_password_async(password)
     await db.execute(delete(Session).where(Session.user_id == user.id))
     await desktop_service.forget_link_code(db, user.id)  # someone else may have made it
+    await channel_service.forget_everywhere(db, user.id)  # or have connected a Slack of their own

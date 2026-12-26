@@ -7,14 +7,15 @@ carries the wake-ups: every transaction that saves events for a chat sends
 `NOTIFY botdesk_run_events, '<chat id>'` (`run_event_service`), and `listen_to_postgres` passes
 them on to this process's bus. Streams also re-check the table every few seconds, in case a
 notification is lost while the listening connection reconnects. That connection is there only while
-somebody listens: a server that nobody looks at leaves its database alone (ADR 0061).
+somebody listens (a stream, or Slack's outbox where an organization uses it): a server that nobody looks
+at leaves its database alone (ADR 0061).
 """
 
 import asyncio
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from psycopg import AsyncConnection
@@ -31,6 +32,7 @@ RECONNECT_SECONDS = (1.0, 30.0)  # first and longest wait before connecting agai
 class EventBus:
     def __init__(self) -> None:
         self._listeners: defaultdict[uuid.UUID, set[asyncio.Event]] = defaultdict(set)
+        self._hears_all: dict[Callable[[uuid.UUID], None], Callable[[], None]] = {}
         self._somebody_listens = asyncio.Event()
 
     @property
@@ -41,16 +43,36 @@ class EventBus:
         """Wait for the first listener; returns at once while there is one."""
         await self._somebody_listens.wait()
 
+    def _one_left(self) -> None:
+        if not self._listeners and not self._hears_all:
+            self._somebody_listens.clear()
+
     def announce(self, thread_id: uuid.UUID) -> None:
         """Call after committing new events for this thread."""
+        for hear in self._hears_all:
+            hear(thread_id)
         for wake_up in self._listeners.get(thread_id, ()):
             wake_up.set()
 
     def announce_all(self) -> None:
         """Wake every stream (after notifications may have been missed)."""
+        for missed in self._hears_all.values():
+            missed()
         for listeners in self._listeners.values():
             for wake_up in listeners:
                 wake_up.set()
+
+    @contextmanager
+    def hear_all(self, hear: Callable[[uuid.UUID], None], missed: Callable[[], None]) -> Iterator[None]:
+        """`hear` is told about every chat's new events (Slack's outbox, ADR 0063), and `missed` when some may have
+        gone by unheard. Neither may wait or raise."""
+        self._hears_all[hear] = missed
+        self._somebody_listens.set()
+        try:
+            yield
+        finally:
+            self._hears_all.pop(hear, None)
+            self._one_left()
 
     @contextmanager
     def listen(self, thread_id: uuid.UUID) -> Iterator[asyncio.Event]:
@@ -64,8 +86,7 @@ class EventBus:
             self._listeners[thread_id].discard(wake_up)
             if not self._listeners[thread_id]:
                 del self._listeners[thread_id]
-            if not self._listeners:
-                self._somebody_listens.clear()
+            self._one_left()
 
 
 async def listen_to_postgres(url: str, bus: EventBus, *, ping_seconds: float = PING_SECONDS) -> None:

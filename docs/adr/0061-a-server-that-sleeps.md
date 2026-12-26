@@ -53,7 +53,7 @@ If any step fails, it stays awake and tries again a minute later. That costs hou
 - The other questions a page asks on its own (approvals, chat list, "is the worker there?") follow the same rule, also in the desktop app's hidden window.
 - **The desktop app gets a doorbell.** Today it waits at the server's door all day. On the sleeping server it asks "did it ring?" every 30 seconds, and the answer comes from a Queue topic of that computer, without the database. Only when it rang, or when its own window sent something, does it come in and ask for work as today, for two minutes. Ringing wakes a laptop's bot within 30 seconds.
 - A server that's always on says "wait at the door" and everything stays as it is.
-- The API holds no database connection when nobody needs one: pools shrink to nothing, and the live-events connection exists only while a stream is open.
+- The API asks the database nothing when nobody needs it, and its live-events connection exists only while a stream is open. (*Corrected while building, 2026-12-26:* a connection that lies idle in a pool isn't renewed by itself, and doesn't keep the database awake. So the pools stay as they are, except that a process without a worker opens none for the queue at its start.)
 
 ### Health and "Bots are paused"
 

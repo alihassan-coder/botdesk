@@ -8,7 +8,7 @@
 
 - **There are three monthly budgets, not one**, and today's server breaks all three: the database (400 hours at the smallest size), the worker (420 hours at 1 GiB) and the API's memory (180 hours). The database ran out first.
 - **Nothing in the plans forbids a server that sleeps.** Neon sleeps by itself after five quiet minutes. A Vercel daemon can be set to 0 and back to 1 instance with one API call. A delayed Queue message is a precise enough alarm clock, free, up to seven days ahead.
-- **An idle database connection doesn't keep Neon awake, an idle `LISTEN` neither.** Queries and new connections do. BotDesk makes those all day: every 10 seconds, every minute, and every 4 minutes when it renews its connections.
+- **An idle database connection doesn't keep Neon awake, an idle `LISTEN` neither.** Queries and new connections do. BotDesk makes those all day: every 10 seconds and every minute.
 - **A Vercel function on the free plan stops after 300 seconds.** Some of BotDesk's tools run for 600. A worker made of short function calls would have to cut runs in the middle.
 - **The strictest budget is the API's memory, because going over it pauses the whole site**, not just the bots. One laptop with the desktop app open for ten hours a day uses 600 of the 360 GB-hours.
 - **GitHub's clock can't wake a server.** Our own half-hourly check really ran every four to eight hours.
@@ -31,7 +31,7 @@
 
 **What Neon's own watcher looks at.** Every half second it compares the databases' total active time and number of sessions with the last look, then the time each client's state last changed. Any client that isn't `idle` counts as active now. So do logical replication and a running autovacuum. An idle connection keeps its old state time, whatever it listens to, so it doesn't count. The public copy of this file last changed in July 2025, and the public repository was last updated in August 2026: what runs in Neon's cloud today may differ, so this has to be seen once on the real database.
 
-**What keeps ours awake.** The worker asks for jobs every 10 seconds and writes a heartbeat every 10 seconds. Eight tasks run every minute. The connection pools in `runtime/runner.py`, `runtime/memory.py` and `jobs/postgres.py` hold at least one connection and renew it every 240 seconds, also when nothing happens. The live-events connection asks `SELECT 1` every 60 seconds. An open chat reads the database every 5 seconds, and a desktop app every 3.
+**What keeps ours awake.** The worker asks for jobs every 10 seconds and writes a heartbeat every 10 seconds. Eight tasks run every minute. The connection pools in `runtime/runner.py`, `runtime/memory.py` and `jobs/postgres.py` hold at least one connection. (*Corrected 2026-12-26:* they don't renew it while nothing happens. psycopg_pool 3.3.3 looks at a connection's age only when it's given back, so an idle pool asks nothing.) The live-events connection asks `SELECT 1` every 60 seconds. An open chat reads the database every 5 seconds, and a desktop app every 3.
 
 ## Vercel, Hobby plan
 

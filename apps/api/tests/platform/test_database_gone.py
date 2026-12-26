@@ -50,8 +50,11 @@ def _refuse() -> None:
     raise OperationalError("connection refused")
 
 
-def _there() -> str:
-    return "a connection"
+A_CONNECTION: Any = "a connection"
+
+
+def _there() -> Any:
+    return A_CONNECTION
 
 
 @pytest.fixture
@@ -81,10 +84,10 @@ async def test_after_a_failure_the_next_ones_are_refused_and_one_asks_again(db: 
     asking = asyncio.Event()
     told = asyncio.Event()
 
-    async def undecided() -> str:
+    async def undecided() -> Any:
         asking.set()
         await told.wait()
-        return "a connection"
+        return A_CONNECTION
 
     db.answer = lambda: undecided()
     asker = asyncio.create_task(breaker.connect())
@@ -94,9 +97,9 @@ async def test_after_a_failure_the_next_ones_are_refused_and_one_asks_again(db: 
     assert db.knocks == 2
 
     told.set()  # it answers: over at once, for everyone
-    assert await asker == "a connection"
+    assert await asker == A_CONNECTION
     db.answer = _there
-    assert await breaker.connect() == "a connection"
+    assert await breaker.connect() == A_CONNECTION
 
 
 async def test_a_database_that_refuses_at_once_is_asked_again_a_second_later(db: Database) -> None:
@@ -107,7 +110,7 @@ async def test_a_database_that_refuses_at_once_is_asked_again_a_second_later(db:
 
     clock.now += 1  # a restart of a database next door is over in seconds, and nobody waited long to learn it
     db.answer = _there
-    assert await breaker.connect() == "a connection"
+    assert await breaker.connect() == A_CONNECTION
 
 
 async def test_one_connection_that_fails_while_others_get_through_is_no_outage(db: Database) -> None:
@@ -142,7 +145,7 @@ async def test_a_job_is_never_refused(db: Database) -> None:
 
     db.answer = _there
     with keep_trying():
-        assert await breaker.connect() == "a connection"
+        assert await breaker.connect() == A_CONNECTION
     assert not breaker.refusing
 
 
@@ -194,8 +197,10 @@ def impatient(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_the_api_starts_and_says_that_the_database_is_silent(impatient: None) -> None:
     async with _app_without_a_database() as (client, _):
+        assert (await client.get("/api/v1/health")).status_code == 200  # the API itself is there
         client.cookies.set("botdesk_session", "someone")
-        for path in ("/api/v1/health", "/api/v1/auth/me", "/api/v1/orgs/7d1e5c9a-3b60-4f8c-9a6e-93b7c91f4e2a/threads"):
+        chats = "/api/v1/orgs/7d1e5c9a-3b60-4f8c-9a6e-93b7c91f4e2a/threads"
+        for path in ("/api/v1/health/database", "/api/v1/auth/me", chats):
             response = await client.get(path)
             assert response.status_code == 503, path
             assert response.json()["code"] == "database_unavailable"
@@ -220,7 +225,7 @@ async def test_who_isnt_signed_in_is_told_that_without_the_database(impatient: N
     async with _app_without_a_database() as (client, knocks):
         before = len(knocks)
         assert (await client.get("/api/v1/auth/me")).status_code == 401
-        assert len(knocks) - before <= 1  # the live-events listener keeps trying by itself
+        assert len(knocks) == before
 
 
 async def test_the_worker_check_doesnt_hang_either(impatient: None, monkeypatch: pytest.MonkeyPatch) -> None:

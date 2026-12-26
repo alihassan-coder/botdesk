@@ -115,7 +115,7 @@ jobs:
         if: steps.setup.outputs.ready == 'true'
         run: |
           for attempt in $(seq 1 20); do
-            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-team.vercel.app/api/v1/health)
+            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-team.vercel.app/api/v1/health/database)
             desktop=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://botdesk-team.vercel.app/api/v1/desktop/turns/00000000-0000-0000-0000-000000000000/permissions/x/withdraw)
             echo "attempt $attempt: health $health, desktop route $desktop"
             if [ "$health" = 200 ] && [ "$desktop" = 401 ]; then live=yes; break; fi

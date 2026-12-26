@@ -1,11 +1,13 @@
-# Watch the public server (scripts/watch-server.sh): every half hour, is the site answering and is its
-# worker running? If not, an issue is opened and assigned to the owner, which emails them; it closes
-# by itself when the server is back. GitHub pauses schedules after 60 days without a commit here.
+# Watch the public server (scripts/watch-server.sh): four times a day, is the site answering, is its
+# database, and can its bots reply? If not, an issue is opened and assigned to the owner, which emails
+# them; it closes by itself when the server is back. Not more often: each look wakes the database, whose
+# hours are counted (ADR 0061), and GitHub ran a half-hourly one only every four to eight hours anyway.
+# GitHub pauses schedules after 60 days without a commit here.
 name: Watch the server
 
 on:
   schedule:
-    - cron: "7,37 * * * *"
+    - cron: "7 1,7,13,19 * * *"
   workflow_dispatch:
 
 concurrency:

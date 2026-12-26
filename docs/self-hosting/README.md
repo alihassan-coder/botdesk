@@ -214,7 +214,7 @@ Any Postgres 15+ works if the `vector` extension (pgvector) is available; [Neon]
 | A reply stopped half way after a restart | It carries on once the API (or worker) is back, usually within seconds; after a crash, within two minutes. If the run shows *needs attention*, a tool call may have half run: check, then Stop. |
 | Web image build is killed | Not enough memory for `next build`. Give Docker 3 GB or more, or add swap. |
 
-Health checks you can run yourself: `curl http://localhost:8000/api/v1/health` (API and database), `curl http://localhost:8000/api/v1/health/worker` (bots can reply) and `docker compose -f deploy/docker-compose.yml ps`.
+Health checks you can run yourself: `curl http://localhost:8000/api/v1/health` (the API), `curl http://localhost:8000/api/v1/health/database` (the API and its database), `curl http://localhost:8000/api/v1/health/worker` (bots can reply) and `docker compose -f deploy/docker-compose.yml ps`.
 
 ## Local development database
 

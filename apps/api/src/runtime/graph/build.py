@@ -38,7 +38,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from src.runtime.graph.check_step import CHECK_NODE, check_answer
 from src.runtime.graph.context import load_context, recall
-from src.runtime.graph.core_tools import find_tools, read_result, read_skill, update_plan
+from src.runtime.graph.core_tools import find_tools, read_result, read_skill, suggest_lesson, update_plan
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.desktop_turn import desktop_turn
 from src.runtime.graph.handoffs import hand_off, save_progress, wait_for_tasks
@@ -87,6 +87,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_node("read_skill", read_skill)  # skills (ADR 0025)
     graph.add_node("read_result", read_result)  # the rest of a long tool result
     graph.add_node("update_plan", update_plan)  # visible plans
+    graph.add_node("suggest_lesson", suggest_lesson)  # a person's "from now on…" (ADR 0062)
     graph.add_node("run_reads", run_reads)  # reads asked for together run at the same time
     graph.add_node("desktop_turn", desktop_turn)  # local agents (ADR 0033)
     graph.add_node("stopped_at_limit", stopped_at_limit)  # answered at its limit: waits for Continue
@@ -116,6 +117,7 @@ def build_graph(checkpointer: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Ru
     graph.add_conditional_edges("read_skill", after_call)
     graph.add_conditional_edges("read_result", after_call)
     graph.add_conditional_edges("update_plan", after_call)
+    graph.add_conditional_edges("suggest_lesson", after_call)
     graph.add_conditional_edges("run_reads", after_reads)
     graph.add_conditional_edges(CHECK_NODE, after_check)
     graph.add_conditional_edges("end_quietly", after_quiet)

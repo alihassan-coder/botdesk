@@ -1,5 +1,5 @@
 import type { PushAddress } from "@/lib/push";
-import type { BrowserInput, ComputerInput, Delivery, MySlack, PushKinds, PushSettings, SlackKeys, SlackTeam, TracingInput } from "../types";
+import type { BrowserInput, ComputerInput, Delivery, LessonAnswer, MySlack, PushKinds, PushSettings, SlackKeys, SlackTeam, TracingInput } from "../types";
 import { ApiError, apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
@@ -52,7 +52,9 @@ import {
   type ApiProviderTest,
   type ApiRetentionDays,
   type ApiRole,
+  type ApiBotLessons,
   type ApiFollowUp,
+  type ApiLesson,
   type ApiRoutine,
   type ApiRoutineInput,
   type ApiFoundSkill,
@@ -509,6 +511,17 @@ export const followUpApi = {
     apiFetch<ApiFollowUp>(`/api/v1/orgs/${orgId}/follow-ups/${followUpId}/cancel`, { method: "POST" }),
   runNow: (orgId: string, followUpId: string) =>
     apiFetch<{ runId: string; threadId: string }>(`/api/v1/orgs/${orgId}/follow-ups/${followUpId}/run-now`, { method: "POST" }),
+};
+
+/** Lessons (ADR 0062): what people taught bots by correcting them. */
+export const lessonApi = {
+  inChat: (orgId: string, threadId: string) => apiFetch<ApiLesson[]>(`/api/v1/orgs/${orgId}/lessons?threadId=${threadId}`),
+  ofBot: (orgId: string, botId: string) => apiFetch<ApiBotLessons>(`/api/v1/orgs/${orgId}/bots/${botId}/lessons`),
+  answer: (orgId: string, lessonId: string, body: LessonAnswer) =>
+    apiFetch<ApiLesson>(`/api/v1/orgs/${orgId}/lessons/${lessonId}/answer`, { method: "POST", body }),
+  reword: (orgId: string, lessonId: string, text: string) =>
+    apiFetch<ApiLesson>(`/api/v1/orgs/${orgId}/lessons/${lessonId}`, { method: "PATCH", body: { text } }),
+  remove: (orgId: string, lessonId: string) => apiFetch<ApiLesson>(`/api/v1/orgs/${orgId}/lessons/${lessonId}`, { method: "DELETE" }),
 };
 
 /** Routines: a bot repeats a task on a schedule, in its creator's DM. */

@@ -144,7 +144,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
       ) : isPending ? (
         <>
           <PreviewFields approval={approval} />
-          <FilledIn fields={approval.filled} botName={botName} />
+          <FilledIn fields={approval.filled} />
           <ApprovalRecord approval={approval} />
           {alwaysAllow && !isDenying && (
             <AlwaysAllow
@@ -218,13 +218,13 @@ function PreviewFields({ approval }: { approval: Approval }) {
   );
 }
 
-/** What goes along with a final step in the bot's browser (ADR 0058), as it filled it in: whole, so "Send" shows the message. */
-function FilledIn({ fields, botName }: { fields: Approval["filled"]; botName: string }) {
+/** What goes along with a final step in the bot's browser (ADR 0058), whoever filled it in: whole, so "Send" shows the message. */
+function FilledIn({ fields }: { fields: Approval["filled"] }) {
   const captionId = useId();
   if (!fields) return null;
   return (
     <div role="group" aria-labelledby={captionId} className="mt-3">
-      <p id={captionId} className="text-xs text-muted-foreground">What {botName} filled in</p>
+      <p id={captionId} className="text-xs text-muted-foreground">What goes along with it</p>
       <PreviewRows preview={fields} className="mt-1" />
     </div>
   );

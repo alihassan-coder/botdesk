@@ -98,10 +98,10 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 | Fewer questions | "Always allow" for one command on one computer | [ADR 0056](adr/0056-always-allow-on-your-own-computer.md) |
 | Reading on | A long answer of a tool is kept, and the bot reads the rest of it instead of asking again | `runtime/read_result.py` |
 | Any app with an API | An admin connects an app by its address, key and description; its bots read and change things there, and ask before deleting or paying on Autonomous | [ADR 0060](adr/0060-connect-any-app-that-has-an-api.md) |
-| A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`): its second review found that a yes to one item can act on another. The seven things to fix are at the end of the decision | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md) |
+| A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`), and stays so: its third review ordered for $512.50 after a card that said $51.25 (the end of the decision). Being rebuilt on `next/browser-holds`: what a page wants to send is held until a person has seen it. The switch per bot (migration `7a2e9c4b5d18`) shows only where the server's is on | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md) |
 | More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
 
-- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`. They add columns, two tables, and the two new core plugins to every bot there is.
+- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`, `7d2c5e9b1a43`, `7a2e9c4b5d18`. They add columns, three tables, and the two new core plugins to every bot there is.
 - **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server, a real app through "Connect any API".
 
 ## 7. Working on this
@@ -116,7 +116,7 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 
 ## 8. What could come next
 
-0. **First:** the live database, the deploy and the desktop app 0.5.0 (section 1). Then the seven fixes of the browser (ADR 0058), a third review, and the switch.
+0. **First:** the live database, the deploy and the desktop app 0.5.0 (section 1). The app 0.5.0 goes out only from a `main` that has the merge of `next/browser-safe`: the browser in it before that has faults this one doesn't. Then the browser that holds what's sent (`next/browser-holds`), its review, and only then the switch.
 
 1. **One real try of everything nobody has tried for real,** with the owner: Undo in a real Gmail account, approvals on a real phone, a real plan that reaches its limit, `botdesk` on a real computer that's always on. The lists are in sections 1, 2 and 5 and in ADR 0052 ("Known").
 2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.

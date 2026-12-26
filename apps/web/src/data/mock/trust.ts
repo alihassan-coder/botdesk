@@ -35,6 +35,12 @@ export const trust: Record<string, Start> = {
       { approvalId: "a_old_2", threadId: "t_inbox", title: "Archive an email thread", summary: "Three newsletters from this week.", status: "approved", by: ALI, decidedAt: ago(60 * 28) },
     ],
   },
+  // Its emails get corrected now and then (ADR 0062: `lessons-demo.ts` counts the same ones), so it still asks.
+  b_sales: {
+    kinds: [kind({ state: "on-its-way", title: "Send an email", approvalsNeeded: 5, daysNeeded: 2 })],
+    counts: { approved: 31, edited: 4, denied: 1, expired: 0 },
+    latest: [],
+  },
 };
 
 const ORDER: ActionKind["state"][] = ["by-itself", "asks-again", "on-its-way", "always-asks"];

@@ -118,13 +118,16 @@ test("a form that doesn't say how it's sent is final, by its button and by Enter
   await tab.close();
 });
 
-test("a page's own question gets a yes only when a person agreed to something final", async () => {
+test("a page's own question gets a yes only when a person agreed to something final, and read that question", async () => {
   let agreed = false;
-  const { tab, call, ref } = await start("/", (ask) => ask.kind !== "final" || agreed);
+  const { tab, call, ref, asked } = await start("/", (ask) => ask.kind !== "final" || agreed);
   expect((await call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true })).isError).toBe(true);
   expect((await call("read")).text).toContain("Empty");
   agreed = true;
-  const paid = await call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true });
+  const pay = async () => call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true });
+  expect((await pay()).text).toContain('The page asked: "Really pay 40?" It got a no'); // the card said nothing of 40
+  const paid = await pay();
+  expect(asked.findLast(({ kind }) => kind === "final")!.the_page_asks).toBe("Really pay 40?");
   expect(paid.text).toContain("Paid");
   expect(paid.text).toContain('The page asked: "Really pay 40?" It got a yes');
   await tab.close();

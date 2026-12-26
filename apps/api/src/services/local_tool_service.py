@@ -36,7 +36,7 @@ from src.plugins.files import FILES_FETCH, FILES_SEND, carrying
 from src.plugins.registry import ToolRegistry
 from src.plugins.team import HANDOFF_TOOL, HandoffArgs, is_team_tool
 from src.plugins.web import WEB_HELPERS
-from src.runtime import local_tools, read_result, tool_pipeline, tool_search, toolset
+from src.runtime import lesson_tool, local_tools, read_result, tool_pipeline, tool_search, toolset
 from src.runtime.event_bus import EventBus
 from src.runtime.graph.handoffs import handoff_result
 from src.runtime.policy import looser_than
@@ -129,9 +129,10 @@ async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> Tu
         teammates, more = await run_service.teammates_of(db, org_id=run.org_id, bot_id=run.bot_id)
         with_files = await _toolset(deps, db, run, moves_files=True)
         max_bytes = await storage_service.largest_file(db, run.org_id, deps.settings)
+        browser = await local_turn_service.may_browse(db, run.bot_id, deps.settings)
     out = local_tools.turn_tools(tools, most_used=most_used, skills=skills, teammates=teammates, more_teammates=more)
     out.file_tools = local_tools.file_tools(with_files, max_bytes)
-    out.browser = deps.settings.browser_on_own_computers
+    out.browser = browser
     return out
 
 
@@ -245,6 +246,9 @@ class _Asked:
             return await self._read_skill(arguments)
         if name == read_result.READ_RESULT:
             text, failed = await read_result.read(self.db, self.run.id, await self._tools(), arguments)
+            return _done(text, failed=failed)
+        if name == lesson_tool.TELL_LESSON:
+            text, failed = await lesson_tool.pass_on(self.db, self.run.id, arguments)
             return _done(text, failed=failed)
         tool_call_id = local_turn_service.botdesk_call_id(body.call_id)
         before = await local_turn_record.told_before(self.db, self.turn, tool_call_id)

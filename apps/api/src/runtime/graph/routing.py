@@ -11,6 +11,7 @@ from src.runtime import tool_search
 from src.runtime.graph.correcting import is_correcting
 from src.runtime.graph.rounds import NEXT_ROUND
 from src.runtime.graph.state import RunState
+from src.runtime.lesson_tool import TELL_LESSON
 from src.runtime.plans import UPDATE_PLAN
 from src.runtime.read_result import READ_RESULT
 from src.runtime.skills import READ_SKILL
@@ -18,7 +19,10 @@ from src.runtime.skills import READ_SKILL
 
 def _next_call(
     state: RunState,
-) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "prepare_call", "run_reads"] | None:
+) -> (
+    Literal["find_tools", "read_skill", "read_result", "update_plan", "suggest_lesson", "prepare_call", "run_reads"]
+    | None
+):
     """Where the next pending tool call goes: `find_tools` and `read_skill` are answered by their own nodes
     (`read_skill` only for a bot with skills: for any other bot it's a tool it doesn't have). Two or more
     tool calls in a row go to `run_reads` first, which runs the reads among them at the same time.
@@ -36,7 +40,7 @@ def _next_call(
 
 def _route_of(
     call: dict[str, Any], state: RunState
-) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "prepare_call"]:
+) -> Literal["find_tools", "read_skill", "read_result", "update_plan", "suggest_lesson", "prepare_call"]:
     name = call["name"]
     if name == tool_search.FIND_TOOLS:
         return "find_tools"
@@ -46,6 +50,8 @@ def _route_of(
         return "read_result"
     if name == UPDATE_PLAN:
         return "update_plan"
+    if name == TELL_LESSON:
+        return "suggest_lesson"
     return "prepare_call"
 
 
@@ -68,6 +74,7 @@ def after_model(
     "read_skill",
     "read_result",
     "update_plan",
+    "suggest_lesson",
     "prepare_call",
     "run_reads",
     "call_model",
@@ -101,6 +108,7 @@ AfterCall = Literal[
     "read_skill",
     "read_result",
     "update_plan",
+    "suggest_lesson",
     "prepare_call",
     "run_reads",
     "save_progress",

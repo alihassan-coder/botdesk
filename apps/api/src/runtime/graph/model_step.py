@@ -24,11 +24,13 @@ from src.runtime.chat_model import ModelPrice
 from src.runtime.compaction import compact
 from src.runtime.graph.context import (
     FROM_PERSON,
+    _a_person_asked,
     _history_lines,
     _models_now,
     _or_default,
     _skill_cards,
     _task_brief,
+    _taught,
     _teammates,
     _toolset,
     _trigger_text,
@@ -42,6 +44,7 @@ from src.runtime.graph.pictures import PICTURE_CHARS, pictures_for
 from src.runtime.graph.rounds import may_go_on
 from src.runtime.graph.state import RunState
 from src.runtime.graph.tool_offer import _matching_names, _more_tools, _offered
+from src.runtime.lesson_tool import TELL_LESSON
 from src.runtime.limits import limit_reached
 from src.runtime.plans import UPDATE_PLAN
 from src.runtime.prompt import (
@@ -67,7 +70,7 @@ STEP_SEPARATOR = "\n\n"  # between the text of two model steps in one reply
 # Steps that only plan or look something up (their calls are all among these) don't use the run's step
 # limit, up to FREE_STEPS of them per run: a bot that keeps its plan up to date gets as many working
 # steps as one that doesn't, and one that only plans still stops. `steps_used` still counts every step.
-FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL, READ_RESULT})
+FREE_TOOLS = frozenset({UPDATE_PLAN, tool_search.FIND_TOOLS, READ_SKILL, READ_RESULT, TELL_LESSON})
 
 FREE_STEPS = 10
 
@@ -126,6 +129,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         summary=state.get("summary"),
         more_tools=_more_tools(tools_of_run) if offered.on_demand else None,
         skills=_skill_cards(state),
+        taught=_taught(state),
         today=today,
     )
     # From here on the run only adds to what it sent before (`runtime/prompt.py`).
@@ -156,6 +160,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         with_find_tools=offered.on_demand,
         with_read_skill=bool(state.get("skills")),
         with_read_result=True,
+        with_lesson=_a_person_asked(state),
         message_id=message_id,
         separator=STEP_SEPARATOR if earlier else "",
         remaining_usd=remaining_usd,

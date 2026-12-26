@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import Access
 from src.core.config import Settings
-from src.core.errors import Forbidden
+from src.core.errors import BadRequest, Forbidden
 from src.models import Bot, BotTool, File, FileVersion
 from src.models.bot import SecurityLevel
 from src.plugins.follow_ups import FOLLOW_UPS_PLUGIN_ID
@@ -38,17 +38,22 @@ from src.services.model_catalog import ModelCatalog
 from src.storage import database
 
 
-async def list_bots(db: AsyncSession, access: Access) -> list[BotOut]:
-    return [BotOut.model_validate(bot) for bot in await bot_service.list_bots(db, access.org.id)]
+async def list_bots(db: AsyncSession, access: Access, settings: Settings) -> list[BotOut]:
+    return [bot_service.out(bot, settings) for bot in await bot_service.list_bots(db, access.org.id)]
 
 
-async def get_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> BotOut:
-    return BotOut.model_validate(await bot_service.get_bot(db, access.org.id, bot_id))
+async def get_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID, settings: Settings) -> BotOut:
+    return bot_service.out(await bot_service.get_bot(db, access.org.id, bot_id), settings)
 
 
 BUDGET_ADMINS_ONLY = "Only owners and admins can change budgets."
 LIMITS_ADMINS_ONLY = "Only owners and admins can change a bot's limits per task."
+INSTRUCTIONS_NOT_YOURS = "You can't change this bot's instructions."
 FULL_ACCESS_ADMINS_ONLY = "Only owners and admins can give a bot Full access."
+BROWSER_NOT_YOURS = (
+    "Only owners, admins and the bot's creator can let it use websites in a browser on the computer it works on."
+)
+BROWSER_NOT_HERE = "This BotDesk server lets no bot use websites on a member's computer."
 DEFAULT_BOT_BUDGET_USD: int = BotIn.model_fields["monthly_budget_usd"].default
 
 
@@ -61,6 +66,17 @@ def _require_may_give(access: Access, level: SecurityLevel | None, current: str 
     back unchanged) or lowering it is anyone's who may edit the bot."""
     if level and level != current and looser_than(level, HIGHEST_WITHOUT_A_PERSON) and not _is_admin(access):
         raise Forbidden(FULL_ACCESS_ADMINS_ONLY)
+
+
+def _require_may_open_browser(access: Access, bot: Bot, settings: Settings, on: bool | None) -> None:
+    """Letting it use websites on the computer it works on (ADR 0058) takes the right to choose the bot's own
+    account in an app: it can come to work with signed-in sites there. Keeping or ending it is anyone's."""
+    if not on or bot.browser_on_computer:
+        return
+    if not settings.browser_on_own_computers:
+        raise BadRequest(BROWSER_NOT_HERE)
+    if not (_is_admin(access) or bot.created_by == access.user.id):
+        raise Forbidden(BROWSER_NOT_YOURS)
 
 
 async def create_bot(
@@ -80,7 +96,7 @@ async def create_bot(
     plugins = binding_service.for_new_bots(registry.plugins(), with_pretend=settings.demo_tools_by_default)
     bot = await bot_service.create_bot(db, org=access.org, created_by=access.user.id, data=body, plugins=plugins)
     await db.commit()
-    return BotOut.model_validate(bot)
+    return bot_service.out(bot, settings)
 
 
 async def update_bot(
@@ -99,6 +115,9 @@ async def update_bot(
     ):
         raise Forbidden(LIMITS_ADMINS_ONLY)
     _require_may_give(access, body.security_level, bot.security_level)
+    _require_may_open_browser(access, bot, settings, body.browser_on_computer)
+    if body.instructions not in (None, bot.instructions) and not bot_service.may_instruct(access.role):
+        raise Forbidden(INSTRUCTIONS_NOT_YOURS)
     if body.model_id and body.model_id != bot.model_id:  # a model picked earlier stays valid
         await provider_service.require_usable_model(
             db, access.org.id, body.model_id, settings, member_id=access.user.id
@@ -111,7 +130,7 @@ async def update_bot(
     await db.commit()
     if was_cloud and bot.computer != "cloud":
         await runs.computers.stop_soon(access.org.id, bot.id)
-    return BotOut.model_validate(bot)
+    return bot_service.out(bot, settings)
 
 
 async def delete_bot(

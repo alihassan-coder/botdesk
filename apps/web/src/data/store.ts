@@ -42,24 +42,25 @@ import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubsc
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slackApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, lessonApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slackApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError } from "./api/client";
 import { messageCache } from "./message-cache";
-import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotLessons, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toLesson, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, upsertFollowUp, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals, type WorkRound } from "./api/run-events";
-import type { ApiCheckers, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
+import type { ApiCheckers, ApiLesson, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
 import * as chiefDemo from "./mock/chief-demo";
 import * as helpersDemo from "./mock/helpers-demo";
 import * as mock from "./mock/fixtures";
+import * as mockLessons from "./mock/lessons-demo";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
-  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org, OwnApi, OwnApiInput, OwnApiList, OwnApiTest,
-  DefaultModel, Desktop, DesktopList, FollowUp, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotLessonsLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org, OwnApi, OwnApiInput, OwnApiList, OwnApiTest,
+  DefaultModel, Desktop, DesktopList, FollowUp, Lesson, LessonAnswer, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings, MySlack, SlackCode, SlackKeys, SlackTeam,
   FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
 } from "./types";
@@ -68,7 +69,7 @@ import type {
 export type NewBotInput = Pick<
   Bot,
   "name" | "role" | "description" | "avatarColor" | "modelId" | "securityLevel" | "computerMode" | "instructions" | "monthlyBudgetUsd"
-> & Partial<Pick<Bot, "memoryEnabled" | "checksEnabled" | "carriesOn" | "computer" | "backupModelId" | "maxSteps" | "maxMinutes">>;
+> & Partial<Pick<Bot, "memoryEnabled" | "checksEnabled" | "carriesOn" | "computer" | "browserOnComputer" | "backupModelId" | "maxSteps" | "maxMinutes">>;
 
 /** What you pick to start a group chat. You're in it anyway, so leave yourself out of `userIds`. */
 export interface NewGroupInput {
@@ -184,6 +185,12 @@ interface State {
   followUps: FollowUp[];
   /** The chats whose follow-ups were asked for and answered. */
   followUpsLoaded: ReadonlySet<string>;
+  /** What people taught the bots, as far as you've seen it on a card or a bot's page (ADR 0062). */
+  lessons: Lesson[];
+  /** The chats whose lessons were asked for and answered. */
+  lessonsLoaded: ReadonlySet<string>;
+  /** What each bot was taught and whether it helps, by bot id, once its page asked for it. */
+  botLessons: Record<string, BotLessonsLoad>;
   routines: typeof mock.routines;
   /** API only: true while the org's routines are on their way. */
   routinesLoading: boolean;
@@ -282,6 +289,9 @@ function seed(): State {
     botTools: {},
     followUpsLoaded: new Set(),
     followUps: [], // MOCK: their times count from now, so they're filled in when a screen asks (`loadFollowUps`)
+    lessons: mockLessons.lessons,
+    lessonsLoaded: new Set(),
+    botLessons: {},
     routines: mock.routines,
     routinesLoading: false,
     // MOCK: the demo's providers, and the ready tools on Ali's PC ("On your computer").
@@ -347,6 +357,9 @@ function apiSeed(): State {
     botTrust: {},
     followUps: [],
     followUpsLoaded: new Set(),
+    lessons: [],
+    lessonsLoaded: new Set(),
+    botLessons: {},
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -590,6 +603,9 @@ function enterOrg(org: Membership) {
     modelsLoading: true,
     followUps: [],
     followUpsLoaded: new Set(),
+    lessons: [],
+    lessonsLoaded: new Set(),
+    botLessons: {},
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -1234,6 +1250,7 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
   if (event.kind === "approval_requested" || event.kind === "approval_decided") void approvalActions.refreshPendingApprovals({ force: true });
   // Heard live only: opening the chat brought its approvals as they are now.
   if (event.kind === "trust_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void trustChanged(orgId, event.data);
+  if (event.kind === "lesson_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void lessonsChanged(orgId, event.data.botId, event.threadId);
 }
 
 /* ---------- Unread counts ----------
@@ -3809,6 +3826,107 @@ const followUpActions = {
   },
 };
 
+/* ---------- Lessons (ADR 0062) ----------
+ * One sentence a bot works by because somebody corrected it and said yes. The chat's card asks, the bot's page
+ * lists them. What you may see and do is yours, so the API is asked again instead of trusting an event.
+ */
+
+/** `lesson`: as it is now. `isFull`: its bot has no room, so one that's kept has to make way first. */
+export type LessonResult = { ok: true; lesson?: Lesson } | { ok: false; error: string; isFull?: true };
+
+const LESSONS_FULL = "lessons_full"; // the API's code
+
+function putLessons(orgId: string, changed: Lesson[], loaded?: { threadId: string }) {
+  const ids = new Set(changed.map((lesson) => lesson.id));
+  set((st) => (st.org.id !== orgId ? st : {
+    ...st,
+    lessons: [...st.lessons.filter((lesson) => !ids.has(lesson.id)), ...changed],
+    lessonsLoaded: loaded ? new Set([...st.lessonsLoaded, loaded.threadId]) : st.lessonsLoaded,
+  }));
+}
+
+function setBotLessons(orgId: string, botId: string, load: BotLessonsLoad) {
+  set((st) => (st.org.id === orgId ? { ...st, botLessons: { ...st.botLessons, [botId]: load } } : st));
+}
+
+async function fetchChatLessons(orgId: string, threadId: string) {
+  const listed = await lessonApi.inChat(orgId, threadId).catch(() => null);
+  if (listed) putLessons(orgId, listed.map(toLesson), { threadId });
+}
+
+/** A lesson changed: what shows it catches up, others it replaced included. */
+async function lessonsChanged(orgId: string, botId: string, threadId?: string) {
+  forgetLoad(`lessons:${orgId}`);
+  await Promise.all([
+    threadId ? fetchChatLessons(orgId, threadId) : undefined,
+    state.botLessons[botId] ? lessonActions.loadBotLessons(botId) : undefined,
+  ]);
+}
+
+/** One change of a lesson: in the demo here, on the API there, and the bot's page after it. `threadId`: the chat whose card it was made on. */
+async function changeLesson(lessonId: string, inDemo: (all: Lesson[], me: string, at: string) => Lesson[], onApi: (orgId: string) => Promise<ApiLesson>, threadId?: string): Promise<LessonResult> {
+  const find = () => state.lessons.find((lesson) => lesson.id === lessonId);
+  const botId = find()?.botId;
+  const orgId = state.org.id;
+  if (isDemoMode()) {
+    set((st) => ({ ...st, lessons: inDemo(st.lessons, st.currentUserId, now()) }));
+    if (botId && state.botLessons[botId]) void lessonActions.loadBotLessons(botId);
+    return { ok: true, lesson: find() };
+  }
+  try {
+    const changed = toLesson(await onApi(orgId));
+    putLessons(orgId, [changed]);
+    void lessonsChanged(orgId, changed.botId);
+    return { ok: true, lesson: changed };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === LESSONS_FULL) return { ...failure(error), isFull: true };
+    // Somebody may have changed it, or the one it replaces, meanwhile: the card shows how it stands before you answer again.
+    if (botId) await lessonsChanged(orgId, botId, threadId);
+    return failure(error);
+  }
+}
+
+const lessonActions = {
+  /** What a chat's lesson cards show. Each card asks as it appears; one request serves them all. */
+  loadLessons(threadId: string): Promise<void> {
+    const orgId = state.org.id;
+    if (isDemoMode() || !orgId) return Promise.resolve();
+    return loadOnce(`lessons:${orgId}:${threadId}`, 2_000, () => fetchChatLessons(orgId, threadId));
+  },
+
+  /** What a bot was taught, for its details, and how often it's corrected. */
+  async loadBotLessons(botId: string): Promise<ActionResult> {
+    const orgId = state.org.id;
+    if (isDemoMode()) {
+      setBotLessons(orgId, botId, { loading: false, page: mockLessons.page(state.lessons, botId) });
+      return { ok: true };
+    }
+    const before = state.botLessons[botId]?.page;
+    setBotLessons(orgId, botId, { loading: true, page: before });
+    try {
+      const page = toBotLessons(await lessonApi.ofBot(orgId, botId));
+      setBotLessons(orgId, botId, { loading: false, page });
+      putLessons(orgId, [...page.kept, ...page.gone]); // their cards may be on screen
+      return { ok: true };
+    } catch (error) {
+      const result = failure(error);
+      setBotLessons(orgId, botId, { loading: false, page: before, error: result.error });
+      return result;
+    }
+  },
+
+  /** Your answer on the card: keep it from the bot's next task on, or not. "remember" also puts back what was removed. */
+  answerLesson: (lessonId: string, answer: LessonAnswer, threadId?: string): Promise<LessonResult> =>
+    changeLesson(lessonId, (all, me, at) => mockLessons.answered(all, lessonId, answer, me, at), (orgId) => lessonApi.answer(orgId, lessonId, answer), threadId),
+
+  rewordLesson: (lessonId: string, text: string): Promise<LessonResult> =>
+    changeLesson(lessonId, (all, me, at) => mockLessons.reworded(all, lessonId, text, me, at), (orgId) => lessonApi.reword(orgId, lessonId, text)),
+
+  /** The bot stops working this way. It can be put back for a while. */
+  removeLesson: (lessonId: string, threadId?: string): Promise<LessonResult> =>
+    changeLesson(lessonId, (all, me, at) => mockLessons.removed(all, lessonId, me, at), (orgId) => lessonApi.remove(orgId, lessonId), threadId),
+};
+
 /* ---------- Routines ----------
  * On the API a routine runs on its schedule in its creator's DM with the bot; the API says it was
  * created there ("Created a routine" card). MOCK: saved here, and the bot confirms in its chat.
@@ -4457,6 +4575,7 @@ export const actions = {
   },
 
   ...followUpActions,
+  ...lessonActions,
   ...routineActions,
 
   /* ---------- Memory ----------
@@ -4650,6 +4769,7 @@ export const actions = {
         runs: st.runs.filter((r) => kept.has(r.threadId) && r.botId !== botId),
         approvals: st.approvals.filter((a) => a.botId !== botId),
         followUps: st.followUps.filter((f) => f.botId !== botId),
+        lessons: st.lessons.filter((lesson) => lesson.botId !== botId),
         // On the API its routines stay, switched off, saying why (the demo just drops them).
         routines: isDemoMode()
           ? st.routines.filter((r) => r.botId !== botId)
@@ -5059,7 +5179,7 @@ function createMockBot(input: NewBotInput) {
     ...st,
     bots: [
       ...st.bots,
-      { memoryEnabled: true, checksEnabled: true, carriesOn: true, computer: "browser", ...input, id: botId, handle, status: "idle", statusText: "Just hired", connectionIds: [], createdAt: now(), spentThisMonthUsd: 0 },
+      { memoryEnabled: true, checksEnabled: true, carriesOn: true, computer: "browser", browserOnComputer: false, createdBy: st.currentUserId, ...input, id: botId, handle, status: "idle", statusText: "Just hired", connectionIds: [], createdAt: now(), spentThisMonthUsd: 0 },
     ],
     threads: [
       {
@@ -5999,6 +6119,13 @@ export function useWaitingFollowUps(botId?: string): FollowUp[] {
     [all, botId],
   );
 }
+export const useLesson = (lessonId: string) =>
+  useStore(useCallback((s: State) => s.lessons.find((lesson) => lesson.id === lessonId), [lessonId]));
+/** Its chat's lessons came without it: it went with the person who was asked. */
+export const useIsLessonGone = (lessonId: string, threadId: string) =>
+  useStore(useCallback((s: State) => s.lessonsLoaded.has(threadId) && !s.lessons.some((lesson) => lesson.id === lessonId), [lessonId, threadId]));
+/** What a bot was taught; undefined until `loadBotLessons` asks for it. */
+export const useBotLessons = (botId: string) => useStore(useCallback((s: State) => s.botLessons[botId] as BotLessonsLoad | undefined, [botId]));
 /** API only: true while the org's routines are on their way. */
 export const useRoutinesLoading = () => useStore(useCallback((s: State) => s.routinesLoading, []));
 export const useUsage = () => useStore(useCallback((s: State) => s.usage, []));

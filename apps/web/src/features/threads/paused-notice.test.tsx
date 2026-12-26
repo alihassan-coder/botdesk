@@ -25,7 +25,7 @@ describe("a message no worker picks up", () => {
   beforeEach(() => vi.stubGlobal("EventSource", QuietEventSource));
   afterEach(() => vi.useRealTimers());
 
-  async function openChatWith(...runs: ReturnType<typeof run>[]) {
+  async function openChatWith(...runs: (ReturnType<typeof run> & { requesterId?: string })[]) {
     api.routes["GET /api/v1/orgs/o1/threads/t1/runs?active=true"] = { status: 200, body: { runs, lastEventId: 0, replayFrom: 0 } };
     api.routes["GET /api/v1/orgs/o1/threads/t1/messages?limit=50"] = {
       status: 200,

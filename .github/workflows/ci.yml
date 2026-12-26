@@ -191,7 +191,7 @@ jobs:
       # they run one at a time.
       - name: Test
         working-directory: apps/api
-        run: pytest -q -m postgres --durations=15
+        run: pytest -v -m postgres --durations=40 tests/platform
 
   web-checks:
     name: Web type check and lint

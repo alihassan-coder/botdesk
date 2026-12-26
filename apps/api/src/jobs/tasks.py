@@ -38,7 +38,8 @@
 
 To add a job (routines, Gmail polling…), declare it on `JOBS` in a module this one imports, then
 defer it with `queue.defer(Job("name", {...}))`, or give it a `cron` to run on a schedule. See the
-backend guide, "Background jobs".
+backend guide, "Background jobs". One that runs more than once a day also says when it's needed next
+(`next_due`), because a server may switch its worker off until then (ADR 0061).
 """
 
 import asyncio
@@ -55,7 +56,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import as_utc, utcnow
 from src.emails.templates import approval_reminder_email
 from src.jobs.queue import JobEnv, JobRegistry
-from src.models import Bot, Membership, Organization, Run, Task, User
+from src.models import (
+    Approval,
+    Bot,
+    BotComputer,
+    FollowUp,
+    LocalTurn,
+    Membership,
+    Organization,
+    Routine,
+    Run,
+    Task,
+    TriggerSubscription,
+    User,
+)
 from src.runtime import summarizer
 from src.runtime.chat_model import describe_model_error
 from src.runtime.runner import RUN_BOT, SETTLE_LOCAL_TURN, run_job
@@ -100,7 +114,11 @@ async def run_bot(env: JobEnv, run_id: str, thread_id: str) -> None:
         await env.queue.defer(replace(job, run_at=utcnow() + TURN_RETRY))
 
 
-@JOBS.task("expire_approvals", cron="* * * * *")
+async def _next_expiry(_env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await approval_service.next_expiry(db, after)
+
+
+@JOBS.task("expire_approvals", cron="* * * * *", next_due=_next_expiry, watches=(Approval.expires_at,))
 async def expire_approvals(env: JobEnv, timestamp: int) -> None:
     """Each overdue approval in its own short transaction: expired, its `approval_decided` event,
     and the job that resumes its run (the run reads "expired" and carries on told no)."""
@@ -148,7 +166,12 @@ async def _give_way(env: JobEnv, approval_id: uuid.UUID) -> None:
         env.runs.bus.announce(thread_id)
 
 
-@JOBS.task("remind_approvals", cron="*/5 * * * *")
+async def _next_reminder(env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    hours = env.settings.approval_reminder_hours
+    return await approval_service.next_reminder(db, after, hours=hours) if hours > 0 and env.emails else None
+
+
+@JOBS.task("remind_approvals", cron="*/5 * * * *", next_due=_next_reminder, watches=(Approval.created_at,))
 async def remind_approvals(env: JobEnv, timestamp: int) -> None:
     """Approvals still waiting `APPROVAL_REMINDER_HOURS` after they were asked: one email each, to the
     person the run acts for (else the owners and admins). Each is marked reminded in its own short
@@ -232,7 +255,16 @@ async def prune_push_notices(env: JobEnv, timestamp: int) -> None:
         await db.commit()
 
 
-@JOBS.task("send_away_emails", cron="*/10 * * * *")
+async def _next_away_email(env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await away_service.next_email(db, after) if env.emails and env.settings.sends_real_email else None
+
+
+@JOBS.task(
+    "send_away_emails",
+    cron="*/10 * * * *",
+    next_due=_next_away_email,
+    watches=(Membership.daily_email_minute, Membership.daily_email_address),
+)
 async def send_away_emails(env: JobEnv, timestamp: int) -> None:
     """Each member's daily email on its own: one that fails is logged and the others still go. Marked as
     taken care of before it's sent, so two workers never send the same one; a failed one isn't sent again,
@@ -279,14 +311,29 @@ async def _away_message(env: JobEnv, db: AsyncSession, member: Membership, now: 
     return away_email.message(report, mail, env.settings)
 
 
-@JOBS.task("recover_runs", cron="* * * * *")
+async def _nothing_planned(_env: JobEnv, _db: AsyncSession, _after: datetime) -> datetime | None:
+    """It puts right what went wrong while a worker was there, and looked since then: the worker sleeps after a quiet
+    minute at the earliest."""
+    return None
+
+
+@JOBS.task("recover_runs", cron="* * * * *", next_due=_nothing_planned)
 async def recover_runs(env: JobEnv, timestamp: int) -> None:
     await env.runs.reconcile_tasks()
     if env.settings.uses_postgres:  # on SQLite no job is lost while the process runs
         await env.runs.pick_up_stuck_runs()
 
 
-@JOBS.task("expire_local_turns", cron="* * * * *")
+async def _next_local_turn(env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await local_turn_waits.next_due(db, env.settings, after)
+
+
+@JOBS.task(
+    "expire_local_turns",
+    cron="* * * * *",
+    next_due=_next_local_turn,
+    watches=(LocalTurn.state, LocalTurn.waiting_reason, LocalTurn.waiting_since, LocalTurn.resume_at),
+)
 async def expire_local_turns(env: JobEnv, timestamp: int) -> None:
     """Each local turn that may have to move on in its own short transaction: what changed with its event, and
     the job that resumes its run if it ended. One that fails is logged and left for the next minute."""
@@ -317,7 +364,11 @@ async def settle_local_turn(env: JobEnv, turn_id: str) -> None:
     await local_tool_service.settle(local_tool_service.tool_deps(env.runs), uuid.UUID(turn_id))
 
 
-@JOBS.task("expire_tasks", cron="* * * * *")
+async def _next_deadline(_env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await task_service.next_deadline(db, after)
+
+
+@JOBS.task("expire_tasks", cron="* * * * *", next_due=_next_deadline, watches=(Task.deadline_at,))
 async def expire_tasks(env: JobEnv, timestamp: int) -> None:
     """Each overdue task in its own short transaction: failed as timed out (card and event), and
     its parent's job when that was its last open task. Then its child is stopped; the child's own
@@ -337,7 +388,11 @@ async def expire_tasks(env: JobEnv, timestamp: int) -> None:
             await env.runs.stop(child_id)
 
 
-@JOBS.task("fire_routines", cron="* * * * *")
+async def _next_routine(_env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await routine_service.next_start(db, after)
+
+
+@JOBS.task("fire_routines", cron="* * * * *", next_due=_next_routine, watches=(Routine.next_run_at,))
 async def fire_routines(env: JobEnv, timestamp: int) -> None:
     """Each due routine in its own short transaction: its trigger message, its run and the run's
     job together. `timestamp` is the minute this job is for, so a late job fires what was due
@@ -365,7 +420,11 @@ async def fire_routines(env: JobEnv, timestamp: int) -> None:
             await _give_way(env, approval_id)
 
 
-@JOBS.task("fire_follow_ups", cron="* * * * *")
+async def _next_follow_up(_env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await follow_up_service.next_due(db, after)
+
+
+@JOBS.task("fire_follow_ups", cron="* * * * *", next_due=_next_follow_up, watches=(FollowUp.due_at,))
 async def fire_follow_ups(env: JobEnv, timestamp: int) -> None:
     """Each due follow-up in its own short transaction, like the routines: two workers, or a late job run twice,
     start it once (it stops waiting in the transaction that starts its run)."""
@@ -386,7 +445,14 @@ async def fire_follow_ups(env: JobEnv, timestamp: int) -> None:
             env.runs.bus.announce(fired.thread_id)
 
 
-@JOBS.task("poll_triggers", cron="* * * * *")
+async def _next_poll(env: JobEnv, db: AsyncSession, _after: datetime) -> datetime | None:
+    """An hour after the worker fell asleep, whoever's mail it is: one wake for all of them."""
+    if not await trigger_service.any_on(db):
+        return None
+    return utcnow() + timedelta(minutes=env.settings.mail_check_minutes_asleep)
+
+
+@JOBS.task("poll_triggers", cron="* * * * *", next_due=_next_poll, watches=(TriggerSubscription.id,))
 async def poll_triggers(env: JobEnv, timestamp: int) -> None:
     """Each subscription on its own: one whose account needs reconnecting, or whose app said no,
     keeps its cursor and says why (`problem`); the others carry on."""
@@ -466,7 +532,11 @@ async def prune_messages(env: JobEnv, timestamp: int) -> None:
             log.exception("Organization %s: old messages weren't deleted; the others carry on.", org_id)
 
 
-@JOBS.task("stop_idle_computers", cron="* * * * *")
+async def _next_idle_stop(env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    return await env.runs.computers.next_idle_stop(db, after)
+
+
+@JOBS.task("stop_idle_computers", cron="* * * * *", next_due=_next_idle_stop, watches=(BotComputer.status,))
 async def stop_idle_computers(env: JobEnv, timestamp: int) -> None:
     """Each idle computer on its own: one Orgo refuses to stop (or to delete) is tried again next minute."""
     stopped = await env.runs.computers.stop_idle(datetime.fromtimestamp(timestamp, UTC))

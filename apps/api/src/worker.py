@@ -1,7 +1,8 @@
 """The job worker as its own process, for WORKER_MODE=separate on Postgres (ADR 0013):
 `python -m src.worker` from apps/api (`pnpm worker` does the same). It runs bot runs, approval
 expiry and every other job, and stops cleanly on Ctrl+C or SIGTERM (running jobs get a few
-seconds, then go back in the queue). Run the API with WORKER_MODE=separate next to it.
+seconds, then go back in the queue). Run the API with WORKER_MODE=separate next to it. On Vercel, with
+WORKER_SLEEPS, it's there only while there's work (`jobs/sleep.py`, ADR 0061).
 """
 
 import asyncio
@@ -16,6 +17,7 @@ from src.core.secrets import build_secret_box
 from src.core.url_guard import GuardedTransport
 from src.jobs.background import background
 from src.jobs.postgres import ProcrastinateQueue
+from src.jobs.sleep import sleeping
 from src.runtime.memory import build_memory
 from src.services.credential_vault import CredentialVault
 from src.services.email_service import build_email_sender
@@ -55,7 +57,8 @@ async def main() -> None:
             ) as env,
         ):
             assert isinstance(env.queue, ProcrastinateQueue)  # `background` refuses SQLite for a worker
-            await env.queue.run_worker(env, concurrency=settings.worker_concurrency, own_signals=True)
+            async with sleeping(env, env.queue):
+                await env.queue.run_worker(env, concurrency=settings.worker_concurrency, own_signals=True)
     finally:
         await engine.dispose()
 

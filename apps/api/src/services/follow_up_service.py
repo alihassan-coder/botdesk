@@ -220,6 +220,12 @@ async def due(db: AsyncSession, now: datetime) -> list[uuid.UUID]:
     return list(await db.scalars(query.order_by(FollowUp.due_at, FollowUp.id)))
 
 
+async def next_due(db: AsyncSession, after: datetime) -> datetime | None:
+    """When the next follow-up is `due`, later than `after`."""
+    query = select(func.min(FollowUp.due_at)).where(FollowUp.status == "waiting", FollowUp.due_at > after)
+    return await db.scalar(query)
+
+
 @dataclass(frozen=True)
 class Fired:
     run: Run | None = None  # the queued run to start before the commit; None if nothing started

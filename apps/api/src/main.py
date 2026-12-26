@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
+from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, WakesFirst, origin_of
 from src.api.v1.router import api_router
 from src.core import breaker
 from src.core.access_log import quiet_http_clients, redact_access_log
@@ -89,6 +89,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
                 secrets,
                 app.state.models,
                 emails=lambda: app.state.email,  # read when a job sends: a test's outbox applies
+                outbound=outbound,
             ) as jobs:
                 app.state.runs = jobs.runs
                 # Bots' cloud computers call Orgo through the same network as other services.
@@ -125,6 +126,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     app.state.limiter = RateLimiter()
 
     # Middleware added first runs last. These sit inside CORS, so the web app can read their answers.
+    if settings.worker_sleeps:
+        app.add_middleware(WakesFirst)
     app.add_middleware(ServerTrouble)
     app.add_middleware(BodySizeLimit, max_bytes=settings.max_request_bytes)
     # Changes a browser sends only from the web app or the API's own pages (its docs): CSRF.

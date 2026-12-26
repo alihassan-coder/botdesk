@@ -276,6 +276,37 @@ async def due(db: AsyncSession, settings: Settings, now: datetime) -> list[uuid.
     return list(await db.scalars(query))
 
 
+async def next_due(db: AsyncSession, settings: Settings, after: datetime) -> datetime | None:
+    """When the clock next moves an open turn on (`due`), later than `after`. What moves one by other means (an
+    answer, a computer that comes back) is a job or a change of the turn, which wakes the worker by itself."""
+    turns = await db.execute(select(LocalTurn, _HAS_BACKUP).where(LocalTurn.state.in_(OPEN_TURN_STATES)))
+    moments = [moment for turn, has_backup in turns for moment in _moments(turn, has_backup, settings)]
+    return min((moment for moment in moments if moment > after), default=None)
+
+
+def _moments(turn: LocalTurn, has_backup: bool, settings: Settings) -> list[datetime]:
+    """Every time at which the clock may move this turn on: the same as in `due`."""
+    offline = timedelta(hours=settings.local_turn_offline_hours)
+    not_taken = timedelta(seconds=settings.local_turn_wait_seconds)
+    moments: list[datetime | None] = []
+    if turn.state == "queued":
+        if turn.waiting_reason is None or has_backup:
+            moments.append((turn.resume_at or turn.created_at) + not_taken)
+        moments.append(turn.waiting_since and turn.waiting_since + offline)
+    elif turn.state == "working":
+        heard = turn.last_event_at or turn.started_at
+        moments.append(heard and heard + timedelta(seconds=settings.local_turn_lost_seconds))
+        if turn.started_at is not None:
+            moments.append(turn.started_at + core.most_work(settings) - timedelta(seconds=turn.worked_seconds))
+    elif turn.state == "interrupted" and turn.waiting_since is not None:
+        moments.append(turn.waiting_since + (not_taken if has_backup else offline))
+    elif turn.state == "waiting_limit" and turn.resume_at is not None:
+        asked = turn.waiting_since if turn.waiting_reason == "ask" else None
+        gives_up = asked and asked + timedelta(hours=settings.approval_expiry_hours)
+        moments.append(max(turn.resume_at, gives_up) if gives_up else turn.resume_at)
+    return [moment for moment in moments if moment is not None]
+
+
 async def move_on(db: AsyncSession, turn_id: uuid.UUID, settings: Settings, now: datetime) -> Moved:
     """One turn of `due`, looked at again under its locks: it starts or stops waiting, or ends."""
     found = await core.locked(db, turn_id)

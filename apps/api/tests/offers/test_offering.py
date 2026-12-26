@@ -136,6 +136,15 @@ async def test_one_of_them_may_be_in_a_conversation(asking: Asking) -> None:
     assert await asking.offered(WED, THU, FRI)
 
 
+@pytest.mark.parametrize(("drafts", "offers"), [(["23", "24", "25"], False), (["23", "24"], True)])
+async def test_the_words_have_to_have_worked_alone_once(asking: Asking, drafts: list[str], offers: bool) -> None:
+    """They had it write a draft an hour before, each time: "Send our newsletter" is about that one."""
+    for day in drafts:
+        await asking.asked(f"2026-12-{day} 08:00", text=f"Write a short newsletter about offer number {day}")
+    offer = await asking.offered(WED, THU, FRI, text="Send our newsletter to all customers")
+    assert (offer is not None) is offers
+
+
 @pytest.mark.parametrize("kind", ["routine-run", "follow-up-run", "trigger-event"])
 @pytest.mark.parametrize("day", ["23", "24", "25"])
 async def test_not_when_the_bot_wrote_by_itself_before_one_of_them(asking: Asking, kind: str, day: str) -> None:

@@ -25,6 +25,7 @@ LOOKS_BACK = timedelta(days=35)
 MOST_MESSAGES = 300
 QUIET_BEFORE = timedelta(minutes=30)  # nobody wrote for so long: their message began something new
 LEAST_BEGINNINGS = 2
+ALONE = timedelta(hours=8)  # and for so long: no draft from this morning that their message could be about
 # A message as the database keeps it, where one character may take twelve: a longer one is no short request.
 MOST_KEPT = 12 * MOST_CHARACTERS + 100
 
@@ -64,7 +65,7 @@ async def habit(
     if seen is None:
         return None
     times = [each.at.astimezone(UTC) for each in seen.times]
-    if await _beginnings(db, thread_id, times) < LEAST_BEGINNINGS or await _it_wrote_by_itself(db, thread_id, times):
+    if not await _worked_alone(db, thread_id, times) or await _it_wrote_by_itself(db, thread_id, times):
         return None
     runs = await _all_runs(db, [row.id for row in alike if as_utc(row.created_at) >= times[0]])
     if await _any_refused(db, runs):
@@ -147,16 +148,18 @@ def _went_well(row: Any) -> bool:
     return row.status == "succeeded" and row.error_code is None  # else it stopped at a limit, with what it had
 
 
-async def _beginnings(db: AsyncSession, thread_id: uuid.UUID, times: Sequence[datetime]) -> int:
-    """How many of these messages began something new, rather than being one more word in a conversation."""
-    just_before = [and_(Message.created_at >= at - QUIET_BEFORE, Message.created_at < at) for at in times]
+async def _worked_alone(db: AsyncSession, thread_id: uuid.UUID, times: Sequence[datetime]) -> bool:
+    """Whether most of these messages began something new, rather than being one more word in a conversation, and one
+    of them came after hours of silence: that time the words did it with nothing above them."""
+    just_before = [and_(Message.created_at > at - ALONE, Message.created_at < at) for at in times]
     said = await db.scalars(
         select(Message.created_at).where(
             Message.thread_id == thread_id, Message.author_type != "system", or_(*just_before)
         )
     )
     moments = [as_utc(each) for each in said]
-    return sum(not any(at - QUIET_BEFORE <= each < at for each in moments) for at in times)
+    silences = [min((at - each for each in moments if each < at), default=ALONE) for at in times]
+    return sum(each > QUIET_BEFORE for each in silences) >= LEAST_BEGINNINGS and max(silences) >= ALONE
 
 
 async def _it_wrote_by_itself(db: AsyncSession, thread_id: uuid.UUID, times: Sequence[datetime]) -> bool:

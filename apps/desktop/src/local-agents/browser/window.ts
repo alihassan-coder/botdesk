@@ -27,7 +27,7 @@ const LOAD_MS = 20_000;
 const AFTER_ACTION_MS = 200;
 /** How long a new tab may take to begin loading something. */
 const BEGIN_MS = 300;
-const PICTURE_MS = 2_500;
+const PICTURE_MS = 5_000;
 /** How wide a picture is at most: enough to read, and small enough to send. */
 const PICTURE_WIDTH = 1_280;
 /** How long after a press what a page sends still comes of it. After that it's the page's own idea. */
@@ -297,7 +297,7 @@ export class Tab implements BrowserDriver, Taker {
       await does(this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }));
       if (await this.isFrame(look, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
       if ((await look(arm(what))) !== true) throw new BrowserProblem(CHANGED);
-      await this.shoots(what);
+      if (press) await this.shoots(what);
       begins(press);
       const at = { x, y, button: "left", clickCount: 1 };
       await does(this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at }));
@@ -333,7 +333,7 @@ export class Tab implements BrowserDriver, Taker {
 
   async pick(what: Found, option: string, press: Step | null): Promise<void> {
     await this.steady(what.place, async ({ begins, does }) => {
-      await this.shoots(what);
+      if (press) await this.shoots(what);
       begins(press);
       if ((await does(this.run(this.sheet, pickOption(what, option)))) === false) throw new NothingDone(CHANGED);
     });
@@ -377,13 +377,17 @@ export class Tab implements BrowserDriver, Taker {
     if (this.sheet.unreachable) throw new BrowserProblem(reasonFor(String(await this.look("document.body.innerText"))) ?? "That page couldn't be opened: the website didn't answer.");
   }
 
-  /** What `act` answers; nothing when the page wants to send something meanwhile: it may stand still for that. */
+  private stops(): void {
+    for (const tell of [...this.whenHeld]) tell();
+  }
+
+  /** What `act` answers; nothing when the page wants to send something meanwhile, or to leave: it may stand still for that. */
   private async untilHeld<Answer>(act: Promise<Answer>): Promise<Answer | undefined> {
     act.catch(() => undefined);
     let stop = () => {};
     const held = new Promise<undefined>((resolve) => this.whenHeld.add((stop = () => resolve(undefined))));
     try {
-      return this.held.length > 0 ? undefined : await Promise.race([act, held]);
+      return this.held.length > 0 || this.going?.length ? undefined : await Promise.race([act, held]);
     } finally {
       this.whenHeld.delete(stop);
     }
@@ -422,8 +426,8 @@ export class Tab implements BrowserDriver, Taker {
         return { ...sending, through: this.press?.isFinal || this.asks || isReading(request) ? null : throughOf(request, sending, this.wrote) };
       });
       const { shot } = this;
-      const { title = "Go on with the page", words = "" } = this.press ?? {};
-      const waiting: Waiting = { title, words, address: this.sheet.url, sends, asks: this.asks, picture: shot && drawn(shot.png, shot.width, shot) };
+      const { title = "Go on with the page", words = "", where = "" } = this.press ?? {};
+      const waiting: Waiting = { title, words, where, address: this.sheet.url, sends, asks: this.asks, picture: shot && drawn(shot.png, shot.width, shot) };
       this.shown = { waiting, paused };
       return waiting;
     }
@@ -491,14 +495,13 @@ export class Tab implements BrowserDriver, Taker {
     const from = this.went.get(before);
     if (from && isSameSite(siteOf(from), siteOf(request.url))) {
       this.went.set(paused.id, request.url);
-      if (!isReading(request)) return void this.chrome.goes(paused);
+      return isPage ? this.leaves(sheet, paused) : void this.chrome.goes(paused);
     }
     const moment: Moment = { isPersons: this.persons, isFree: !sheet.used, press: this.press && Date.now() - this.press.at < PRESS_MS ? this.press : null };
     switch (fateOf({ request, isPage, type, page: sheet.url }, moment)) {
       case "waits":
         this.held.push(paused);
-        for (const tell of [...this.whenHeld]) tell();
-        return;
+        return this.stops();
       case "goes":
         if (isPage) return this.leaves(sheet, paused);
         if (isReading(request) || isSameSite(siteOf(request.url), siteOf(sheet.url))) return void this.chrome.goes(paused);
@@ -521,11 +524,14 @@ export class Tab implements BrowserDriver, Taker {
   }
 
   private async shoot(ref: number): Promise<Shot> {
-    const { width, height, left, top, dense, outline, covers } = (await this.run(this.sheet, areas(ref))) as { width: number; height: number; left: number; top: number; dense: number; outline: Box | null; covers: Box[] };
+    const { width, height, left, top, dense, outline, covers } = (await this.run(this.sheet, areas(ref, this.theirs()))) as { width: number; height: number; left: number; top: number; dense: number; outline: Box | null; covers: Box[] };
     const clip = { x: left, y: top, width, height, scale: Math.min(1, PICTURE_WIDTH / width) / dense };
-    const take = (timeoutMs?: number) => this.send("Page.captureScreenshot", { format: "png", clip }, timeoutMs);
-    // A tab that isn't in front draws nothing by itself: Chrome often leaves the first try waiting for that, never the second.
-    const { data } = await take(PICTURE_MS).catch(() => take());
+    const take = () => this.send("Page.captureScreenshot", { format: "png", clip }, PICTURE_MS);
+    // A tab that isn't in front draws nothing by itself, and Chrome waits for that: a second try makes it draw. The first
+    // one's picture is taken then: the second's can be half done.
+    const second = wait(AFTER_ACTION_MS).then(take);
+    second.catch(() => undefined);
+    const { data } = await take().catch(() => second);
     return { png: Buffer.from(String(data), "base64"), width, outline, covers };
   }
 
@@ -552,8 +558,12 @@ export class Tab implements BrowserDriver, Taker {
   }
 
   hides(text: string): string {
-    const typed = [...this.typed.values()].map((each) => each.trim()).filter((each) => each.length > 2).sort((one, other) => other.length - one.length);
-    return typed.reduce((left, each) => left.replaceAll(each, "[typed by the person]"), text);
+    return this.theirs().reduce((left, each) => left.replaceAll(each, "[typed by the person]"), text);
+  }
+
+  /** What they typed that can be told from other words, the longest first. */
+  private theirs(): string[] {
+    return [...this.typed.values()].map((each) => each.trim()).filter((each) => each.length > 2).sort((one, other) => other.length - one.length);
   }
 
   /** The scripts in a page tell what a person does in it. The bot's own mouse and keys look the same there, so while it acts nothing counts. */
@@ -617,8 +627,8 @@ export class Tab implements BrowserDriver, Taker {
       const { executionContextId } = await this.chrome.send("Page.createIsolatedWorld", { frameId: sheet.frame, worldName: WORLD }, sheet.session);
       sheet.world = Number(executionContextId);
     }
-    const { result, exceptionDetails } = (await this.chrome.send("Runtime.evaluate", { expression: script, contextId: sheet.world, returnByValue: true, awaitPromise: true }, sheet.session)) as { result?: { value?: unknown }; exceptionDetails?: { text?: string } };
-    if (exceptionDetails) throw new Error(exceptionDetails.text ?? "The script failed.");
+    const { result, exceptionDetails } = (await this.chrome.send("Runtime.evaluate", { expression: script, contextId: sheet.world, returnByValue: true, awaitPromise: true }, sheet.session)) as { result?: { value?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text ?? "The script failed.");
     return result?.value ?? null;
   }
 
@@ -786,6 +796,7 @@ export class Tab implements BrowserDriver, Taker {
     const go = () => void this.judge(sheet, paused);
     if (!this.going || paused.frame !== sheet.frame) return go();
     this.going.push(go);
+    this.stops();
   }
 
   /** It goes out, or it doesn't, and the bot hears where that would have led. */

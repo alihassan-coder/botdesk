@@ -116,7 +116,7 @@ test("a page that leaves when its field is used doesn't get the words into anoth
   await open(`${EVIL}/leaves-on-focus`);
   expect(await use("type", "Your name", { text: "Ali", enter: true })).toMatchObject({ isError: true, text: expect.stringContaining("changed") });
   await settle();
-  expect((await call("read")).text).toContain("Title: Bank");
+  expect((await call("read")).text).toContain("Title: Offers"); // typing leads nowhere
   expect(reached("/pressed")).toEqual([]); // nor Enter
   await tab.close();
 });
@@ -208,7 +208,7 @@ test("a link is followed from its page: the site there sees that, and keeps back
 /** Does `change` to the page while the card waits, then says yes. */
 async function whileWaiting(change: string): Promise<{ isError: boolean; text: string }> {
   const { tab, open, use } = await start(async (ask) => {
-    if (ask.kind === "use") {
+    if (ask.title.startsWith("Click")) {
       await tab.look(change);
       await settle(400);
     }

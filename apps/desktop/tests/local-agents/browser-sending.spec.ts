@@ -44,7 +44,10 @@ test("passwords, cards and codes are covered whoever filled them in, and what th
   for (const field of ["password", "userPassword", "otp", "cvv", "refresh_token", "cardNumber", "iban"]) expect(lines(json({ [field]: "test-not-real-1234" })), field).toEqual([expect.stringMatching(/: private$/)]);
   expect(lines(json({ whatever: card, code: "123456", postcode: "10115" }))).toEqual(["whatever: private", "code: private", "postcode: 10115"]);
   expect(lines(json({ answer: "Khan", memo: "Dear Khan, hello", city: "Lahore" }), ["Khan"])).toEqual(["answer: typed", "memo: typed", "city: Lahore"]);
-  expect(sendingOf(request(null, "", { url: "https://shop.example.com/x?token=abc&id=4&who=Khan" }), ["Khan"]).address).toBe("https://shop.example.com/x?token=covered&id=4&who=covered");
+  expect(sendingOf(request(null, "", { url: "https://shop.example.com/of/Khan/x?token=abc&id=4&who=Khan" }), ["Khan"])).toMatchObject({
+    address: "https://shop.example.com/of/covered/x",
+    fields: [{ label: "token", covered: "private" }, { label: "id", value: "4" }, { label: "who", covered: "typed" }],
+  });
 });
 
 test("a method that's dressed up as another", () => {

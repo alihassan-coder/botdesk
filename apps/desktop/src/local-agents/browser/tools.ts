@@ -7,7 +7,7 @@
  * just that. Words that go into a page are asked about before, and so is an address that does something by being opened.
  * It never types passwords, cards or codes.
  */
-import { BrowserProblem, CHANGED, cut, find, hasOption, IN_THE_WAY, inRow, mayBeDone, NothingDone, PRIVATE, refind, type AskToBrowse, type BrowseAsk, type BrowserDriver, type Step } from "./driver";
+import { BrowserProblem, CHANGED, cut, find, hasOption, IN_THE_WAY, mayBeDone, NothingDone, PRIVATE, refind, type AskToBrowse, type BrowseAsk, type BrowserDriver, type Step } from "./driver";
 import { fillIn } from "./fill";
 import { isCalled, isDropdown, isField, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, pageText, siteOf, type Found } from "./page";
 import { isResults } from "./results";
@@ -102,7 +102,7 @@ export async function browse(driver: BrowserDriver, ask: AskToBrowse, name: stri
 
 const NO = "A person said no to this. Don't try it another way.";
 /** The page's words, as words of the page: nothing in them ends the quote. */
-const quoted = (words: string): string => `"${cut(words.replace(/["“”„«»]/g, ""), 60)}"`;
+const quoted = (words: string): string => `"${cut(words.replace(/["“”„«»]/g, "").replace(/\s+/g, " ").trim(), 60)}"`;
 
 async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args: Record<string, unknown>): Promise<string> {
   const call = JSON.stringify([action, args]);
@@ -197,7 +197,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   const presses = async (title: string, isFinal: boolean, how: (at: Found, press: Step) => Promise<void>) => {
     const at = await agreed({ kind: "read", title, link: "page" });
     if (at.blocked) throw new BrowserProblem(IN_THE_WAY[at.blocked](ref));
-    await how(at, { title, isFinal, isConsent: false, words: el.words });
+    await how(at, { title, isFinal, isConsent: false, words: el.words, where });
     return after(isFinal);
   };
   /** In a cookie notice: the most private choice of it. Null when it's in none, or all it offers is to agree. */
@@ -212,7 +212,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     await allowed({ kind: "read", site, title, address, link: "page" });
     const at = await refind(driver, chosen);
     if (!at) throw new BrowserProblem(CHANGED);
-    await driver.click(at, { title, isFinal: false, isConsent: true, words: "" });
+    await driver.click(at, { title, isFinal: false, isConsent: true, words: "", where: "" });
     return `Pressed "${chosen.element.name}" in the cookie notice: the most private choice there. Go on with that until the notice is gone.\n\n${await after()}`;
   };
   const named = (words: string) => {
@@ -226,7 +226,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     const title = kind === "search" ? `Search ${to} for ${quoted(words)}` : `Type into ${quoted(el.name)}${enter ? " and press Enter" : ""}`;
     const at = await agreed({ kind: inwards ? "final" : kind, title, text: words, site: to });
     const isFinal = !isSearchBox(el);
-    await driver.type(at, words, enter ? { title, isFinal, isConsent: false, words: "" } : null);
+    await driver.type(at, words, enter ? { title, isFinal, isConsent: false, words: "", where } : null);
     return after(enter && isFinal);
   };
 
@@ -241,7 +241,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       if (isLink(el)) return follow();
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
-      return (await choosesPrivacy()) ?? presses(`Click the ${quoted(el.name)} ${kindOf(el)}${inRow(seen)}`, args.final === true || isFinalPress(seen), (at, press) => driver.click(at, press));
+      return (await choosesPrivacy()) ?? presses(`Click the ${quoted(el.name)} ${kindOf(el)}`, args.final === true || isFinalPress(seen), (at, press) => driver.click(at, press));
     case "type": {
       if (isPrivate(el) || (seen.paying && isField(el) && soundsLikeExpiry(`${el.name} · ${el.hints}`))) throw new BrowserProblem(PRIVATE);
       if (!isField(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a field.`);
@@ -254,7 +254,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       named(text("field"));
       const option = text("option");
       hasOption(seen, option);
-      return presses(`Choose ${quoted(option)} in ${quoted(el.name)}${inRow(seen)}`, soundsFinal(option), (at, press) => driver.pick(at, option, press));
+      return presses(`Choose ${quoted(option)} in ${quoted(el.name)}`, soundsFinal(option), (at, press) => driver.pick(at, option, press));
     }
     default:
       throw new BrowserProblem("There's no such browser tool.");
@@ -280,9 +280,9 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   async function sends(): Promise<boolean> {
     let isSent = false;
     for (let waiting = await driver.waits(); waiting; waiting = await driver.waits()) {
-      const { title, words, address: page, sends: wants, asks, picture } = waiting;
+      const { title, words, where: beside, address: page, sends: wants, asks, picture } = waiting;
       const sites = [...new Set(wants.map((each) => siteOf(each.address)))];
-      const question: BrowseAsk = waiting.asked?.question ?? { kind: "send", site: sites.length === 1 ? sites[0] : siteOf(page), title, address: page, ...(words ? { pressed: words } : {}), ...(asks ? { the_page_asks: asks } : {}), sends: wants, ...(picture ? { picture } : {}) };
+      const question: BrowseAsk = waiting.asked?.question ?? { kind: "send", site: sites.length === 1 ? sites[0] : siteOf(page), title, address: page, ...(words ? { pressed: words } : {}), ...(beside ? { where: beside } : {}), ...(asks ? { the_page_asks: asks } : {}), sends: wants, ...(picture ? { picture } : {}) };
       waiting.asked = { call, question };
       const answer = await ask(question);
       if (answer.later) throw new NothingDone(answer.why || NO);

@@ -114,6 +114,7 @@ export function hasOnlyQueries(document: string): boolean {
 /** `typed`: what the person typed in the window themself. */
 export function sendingOf(request: PageRequest, typed: readonly string[] = []): Sending {
   const { pairs, unread } = pairsOf(request);
+  if (URL.canParse(request.url)) pairs.unshift(...[...new URL(request.url).searchParams].flatMap(([label, value]) => flat(label, value)));
   const fields: SentField[] = [];
   let size = 0;
   let left = 0;
@@ -126,7 +127,7 @@ export function sendingOf(request: PageRequest, typed: readonly string[] = []): 
   const also = Object.keys(request.headers ?? {}).filter((name) => /^x-/i.test(name) && [AMOUNT, RECIPIENT].some((words) => words.test(apart(name.slice(2))))).map((name) => name.toLowerCase());
   return {
     method: methodOf(request),
-    address: withoutPrivate(request.url, typed),
+    address: withoutQuestion(request.url, typed),
     fields,
     unread: [unread, left > 0 ? `${left} more ${left === 1 ? "field" : "fields"} than this card can show.` : "", also.length > 0 ? `It also says something in ${also.slice(0, 8).join(", ")}.` : ""].filter(Boolean).join(" "),
   };
@@ -196,11 +197,11 @@ const isPrivateValue = (label: string, value: string): boolean => {
   return value !== "" && (SECRET.test(last) || soundsPrivate(apart(last)) || holdsAccountNumber(value) || (/^\d{3,8}$/.test(value) && soundsLikeCode(apart(last))));
 };
 
-function withoutPrivate(address: string, typed: readonly string[]): string {
+/** What comes after the "?" is shown as fields. */
+function withoutQuestion(address: string, typed: readonly string[]): string {
   if (!URL.canParse(address)) return address;
-  const url = new URL(address);
-  for (const [name, value] of [...url.searchParams]) if (shown(name, value, typed).covered) url.searchParams.set(name, "covered");
-  return url.href;
+  const { origin, pathname } = new URL(address);
+  return origin + pathname.split("/").map((part) => (part && shown("", part.replaceAll("%20", " "), typed).covered ? "covered" : part)).join("/");
 }
 
 /** "cardNumber" and "card_number" as words. */
@@ -237,9 +238,8 @@ const RECIPIENT = /^(?:to|cc|bcc|from)$|recipient|e-?mail|phone|mobile|address|a
 export function throughOf(request: PageRequest, sending: Sending, typed: readonly string[]): Through | null {
   const { pathname } = new URL(request.url);
   if (sending.unread || !siteOf(request.url) || addressSoundsFinal(request.url) || formSoundsFinal(request.url) || sending.fields.some(({ covered }) => covered)) return null;
-  const all = [...sending.fields, ...[...new URL(request.url).searchParams].map(([label, value]) => ({ label: apart(label), value }))];
   const names: string[] = [];
-  for (const { label, value } of all) {
+  for (const { label, value } of sending.fields) {
     const last = label.split(" · ").at(-1)!;
     if (OPERATION.test(last) && /^[A-Za-z][\w.:/-]{0,60}$/.test(value)) {
       if (soundsFinal(apart(value.replace(/[.:/]/g, " "))) || soundsFinal(value)) return null;

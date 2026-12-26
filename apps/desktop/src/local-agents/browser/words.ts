@@ -125,12 +125,12 @@ const ACCEPTING = [
 ];
 const KNOWN = only("ok|okay|got it|understood|i understand|verstanden|compris|entendido|capito|begrepen|rozumiem|anladım|понятно|わかりました|了解|知道了|확인|حسن[اً]?|ٹھیک ہے|ठीक है");
 export const soundsLikeCookies = (text: string): boolean => says(text, ...COOKIES);
-/** Whether it's a button of the kind a cookie notice has, whatever it agrees to. "Delete my data" may stand in one, and isn't. */
-export const soundsLikeConsent = (label: string): boolean => says(label, ...ACCEPTING, ...ONLY_NEEDED, ...CHOOSING, ...SAVING) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label);
 /**
- * Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all, or that
- * saves what's ticked: "Confirm" and "Save" can stand on anything.
+ * Whether it's a button of the kind a cookie notice has, whatever it agrees to. "Delete my data" may stand in one, and
+ * isn't; nor is one that saves what's ticked: "Confirm" and "Save" can stand on anything.
  */
+export const soundsLikeConsent = (label: string): boolean => !says(label, ...SAVING) && (says(label, ...ACCEPTING, ...ONLY_NEEDED, ...CHOOSING) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label));
+/** Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all, or that saves. */
 export function mostPrivateChoice(labels: string[]): number {
   const first = (is: (label: string) => boolean) => labels.findIndex(is);
   const choices = [

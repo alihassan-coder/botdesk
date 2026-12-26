@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { program, settle, Sites } from "./browser-site";
 
 /*
- * While the person has the bot's window (ADR 0058), with a real Chrome: they go where they like in it. The page doesn't:
+ * While the person has the bot's window (ADR 0058, 0064), with a real Chrome: they go where they like in it. The page doesn't:
  * nothing it does leads into their own network, whoever is looking.
  */
 
@@ -40,11 +40,13 @@ async function handedOver() {
 }
 
 test("a page that moves by itself doesn't get into the person's network, also while they have the window", async () => {
-  const { page, title, call, close } = await handedOver();
+  const { tab, page, title, call, close } = await handedOver();
   for (const does of ["location = router + '/router'", "location = '/to-router'", "window.open(router + '/router')", "window.open(router + '/router', '_blank', 'noopener')", "const tab = window.open('about:blank'); setTimeout(() => tab.location = router + '/router', 100)", "const link = document.createElement('a'); link.href = router + '/router'; document.body.append(link); link.click()"]) {
     await page(does);
     expect(await title(), does).toBe("Sign in");
   }
+  expect(await call("read")).toEqual({ isError: true, text: expect.stringContaining("The person has the browser window now") });
+  tab.begins("their next message");
   expect((await call("read")).text).toContain("in the person's own network");
   await close();
 });

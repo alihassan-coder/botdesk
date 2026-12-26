@@ -3,13 +3,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import { Chrome, findBrowser } from "../../src/local-agents/browser/chrome";
 import { browse, type BrowseAnswer, type BrowseAsk } from "../../src/local-agents/browser/tools";
 import { Tab } from "../../src/local-agents/browser/window";
 
 /*
  * Websites of a test, and a real Chrome that opens them (ADR 0058). Every name under example.com, example.org and
- * example.net is this computer, as if it were out on the internet; `inside` is the person's own network.
+ * example.net is this computer, as if it were out on the internet, and so is a firm that keeps what was chosen in cookie
+ * notices; `inside` is the person's own network.
  */
 
 /** `null`: the site hangs up without an answer. */
@@ -48,7 +50,7 @@ export class Sites {
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
     this.port = (this.server.address() as AddressInfo).port;
     this.folder = await mkdtemp(join(tmpdir(), "botdesk-sites-"));
-    const args = [`--host-resolver-rules=${["com", "org", "net"].map((end) => `MAP *.example.${end} 127.0.0.1`).join(", ")}`];
+    const args = [`--host-resolver-rules=${["*.example.com", "*.example.org", "*.example.net", "*.cookiebot.com"].map((site) => `MAP ${site} 127.0.0.1`).join(", ")}`];
     this.chrome = await Chrome.start(program!, join(this.folder, "profile"), { headless: true, args });
   }
 
@@ -80,9 +82,19 @@ export class Sites {
     /** What was asked, but for reading and pressing. */
     const questions = () => asked.filter(({ kind }) => kind !== "read");
     /** What the last card said would be sent, a line for each field, after the address: "POST /order", "total: 51.25". */
-    const card = () => (asked.findLast(({ kind }) => kind === "send")?.sends ?? []).flatMap(({ method, address, fields, unread }) => [`${method} ${new URL(address).pathname}${new URL(address).search}`, ...fields.map(({ label, value, covered }) => `${label}: ${covered ? `(${covered})` : value}`), ...(unread ? [unread] : [])]);
+    const card = () => (asked.findLast(({ kind }) => kind === "send")?.sends ?? []).flatMap(({ method, address, fields, unread }) => [`${method} ${new URL(address).pathname}`, ...fields.map(({ label, value, covered }) => `${label}: ${covered ? `(${covered})` : value}`), ...(unread ? [unread] : [])]);
     return { tab, first, call, refs, use, asked, questions, card, close: () => tab.close() };
   }
+}
+
+/** The colours of a card's picture. It's one BotDesk drew on: each row is written as it is, or as what's added to the one above. */
+export function coloursOf(png: Buffer): { width: number; height: number; at: (x: number, y: number) => number[] } {
+  const [width, height, each] = [png.readUInt32BE(16), png.readUInt32BE(20), png[25] === 6 ? 4 : 3];
+  const at = png.indexOf("IDAT") + 4;
+  const rows = inflateSync(png.subarray(at, at + png.readUInt32BE(at - 8)));
+  const long = width * each + 1;
+  for (let y = 1; y < height; y++) if (rows[y * long] === 2) for (let x = 1; x < long; x++) rows[y * long + x] += rows[(y - 1) * long + x];
+  return { width, height, at: (x, y) => [...rows.subarray(y * long + 1 + x * each, y * long + 4 + x * each)] };
 }
 
 export const settle = (ms = 600) => new Promise((resolve) => setTimeout(resolve, ms));

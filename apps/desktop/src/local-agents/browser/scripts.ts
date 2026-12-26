@@ -361,17 +361,26 @@ export const WATCH = `(() => {
 
 /**
  * For a picture of the page: how wide it is, where the element with this number is, and what's covered: what the person
- * typed, passwords, cards and codes, and windows of other sites, which nobody can look into.
+ * `typed`, wherever the page shows it, passwords, cards and codes, and windows of other sites, which nobody can look into.
  */
-export const areas = (ref: number): string => `(() => {
+export const areas = (ref: number, typed: string[]): string => `(() => {
   ${DESCRIBE}
   const boxOf = (el) => { const { x, y, width, height } = el.getBoundingClientRect(); return { x, y, width, height }; };
   const isOwn = (el) => el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(attr(el, 'autocomplete').toLowerCase());
   const isOther = (frame) => { try { return !frame.contentDocument; } catch { return true; } };
-  const own = [...document.querySelectorAll('input')].filter((el) => el.value && isOwn(el));
-  const typed = [...(globalThis.botdeskTyped || new Map()).keys()].filter((el) => el.isConnected);
+  const theirs = ${JSON.stringify(typed)};
+  const isTheirs = (text) => theirs.some((each) => text.includes(each));
+  const own = [...document.querySelectorAll('input, textarea')].filter((el) => el.value && (isOwn(el) || isTheirs(el.value)));
+  const fields = [...(globalThis.botdeskTyped || new Map()).keys()].filter((el) => el.isConnected);
+  const said = [];
+  if (theirs.length > 0) for (const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT); walker.nextNode();) {
+    if (!isTheirs(walker.currentNode.data)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(walker.currentNode);
+    said.push(...range.getClientRects());
+  }
   const frames = [...document.querySelectorAll('iframe, frame, embed, object')].filter(isOther);
   const el = numbered(${Math.trunc(ref)});
-  const pressed = el && shown(el) ? el : el && [...(el.labels || [])].find(shown);
-  return { width: innerWidth, height: innerHeight, left: scrollX, top: scrollY, dense: devicePixelRatio, outline: pressed ? boxOf(pressed) : null, covers: [...own, ...typed, ...frames].filter(shown).map(boxOf) };
+  const used = el && shown(el) ? el : el && [...(el.labels || [])].find(shown);
+  return { width: innerWidth, height: innerHeight, left: scrollX, top: scrollY, dense: devicePixelRatio, outline: used ? boxOf(used) : null, covers: [...[...own, ...fields, ...frames].filter(shown).map(boxOf), ...said.map(({ x, y, width, height }) => ({ x, y, width, height }))] };
 })()`;

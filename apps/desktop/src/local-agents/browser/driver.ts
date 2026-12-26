@@ -22,12 +22,13 @@ export interface Reach {
 export interface Step extends Press {
   /** For people, in BotDesk's words: 'Click the "Place order" button'. */
   title: string;
-  /** All that's written on it. */
+  /** All that's written on it, and around it in its row, card or dialog: the page's words. */
   words: string;
+  where: string;
 }
 
 /** What a page wants to send, and won't until a person has seen it. */
-export interface Waiting extends Pick<Step, "title" | "words"> {
+export interface Waiting extends Pick<Step, "title" | "words" | "where"> {
   /** The page it's from. */
   address: string;
   sends: (Sending & { through: Through | null })[];

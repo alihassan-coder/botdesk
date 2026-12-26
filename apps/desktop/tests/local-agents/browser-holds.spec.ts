@@ -110,10 +110,10 @@ test("letting someone in, signing in, making public: asked each time, also when 
     expect(asked.at(-1)!.sends![0].through).toBeNull();
     await close();
   }
-  for (const [words, address] of [["Join", "/authorize?app=7"], ["Clear all", "/do?x=4"]]) {
+  for (const [words, ...lines] of [["Join", "GET /authorize", "app: 7"], ["Clear all", "GET /do", "x: 4"]]) {
     const { use, card, close } = await sites.visit(at("/app"), ({ kind }) => kind !== "send");
     await use("click", words);
-    expect(card()).toEqual([`GET ${address}`]);
+    expect(card()).toEqual(lines);
     await close();
   }
   expect(sites.sent).toEqual([]);

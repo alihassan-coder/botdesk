@@ -158,6 +158,7 @@ export class Chrome {
     if (process.platform === "win32") return;
     const [, , , to, from] = this.child.stdio;
     const keeper = spawn("/bin/sh", ["-c", KEEPER, "botdesk-keeper", String(this.child.pid)], { stdio: ["pipe", "pipe", "ignore", to as Writable, from as Readable], detached: true });
+    (from as Readable).resume(); // Node stops reading what it hands on
     this.child.once("exit", () => keeper.stdin?.end());
     keeper.stdin?.on("error", () => undefined);
     await new Promise<void>((resolve, reject) => {

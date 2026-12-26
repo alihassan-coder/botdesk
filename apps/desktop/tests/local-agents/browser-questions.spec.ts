@@ -3,19 +3,22 @@ import type { BrowseAsk } from "../../src/local-agents/browser/tools";
 import { program, Sites } from "./browser-site";
 
 /*
- * How many questions a person gets (ADR 0058), with a real Chrome: a table booked, three products read, a mail answered.
- * Counted as the server asks at "Ask before acting" on a site that isn't always allowed: whatever uses a site, sends the
- * bot's own words there, or is final. What nobody is asked about sends nothing, and that's looked at too.
+ * How many questions a person gets (ADR 0064), with a real Chrome: a table booked, three products read, a mail answered.
+ * Counted as the server asks at "Ask before acting" on a site that isn't always allowed: whatever puts the bot's own words
+ * on a site, does something by being opened, or is what a page wants to send. What nobody is asked about sends nothing,
+ * and that's looked at too.
  */
-const cards = (asked: BrowseAsk[]) => asked.filter(({ kind }) => ["use", "search", "final"].includes(kind)).map(({ title }) => title);
+const cards = (asked: BrowseAsk[]) => asked.filter(({ kind }) => ["type", "search", "final", "send"].includes(kind)).map(({ title }) => title);
 
 const post = (path: string, body = "'{}'") => `fetch('${path}', { method: 'POST', body: ${body} })`;
+/** Where many sites keep what was chosen in a notice. */
+const keeps = (choice: string) => `fetch('http://consent.cookiebot.com:' + location.port + '/chosen', { method: 'POST', mode: 'no-cors', body: '${choice}' });`;
 /** A cookie notice as most sites have one, over the page. */
 const notice = (buttons: string) => `<div id="cookies" style="position:fixed;left:0;right:0;bottom:0;padding:20px;background:#eee">
   <p>We and our 211 partners use cookies to make this site work and to show you ads.</p>${buttons}</div>`;
 const closes = (sends = "") => `onclick="${sends}document.getElementById('cookies').remove()"`;
-const ACCEPT = `<button type="button" ${closes(`${post("/consent", "'all'")};`)}>Accept all</button>`;
-const REJECT = `<button type="button" ${closes(`${post("/consent", "'none'")};`)}>Reject all</button>`;
+const ACCEPT = `<button type="button" ${closes(keeps("all"))}>Accept all</button>`;
+const REJECT = `<button type="button" ${closes(keeps("none"))}>Reject all</button>`;
 const dialog = (words: string, buttons: string, id = "ask") => `<div role="dialog" id="${id}" hidden><p>${words}</p>${buttons}</div>`;
 const press = (words: string, script: string) => `<button type="button" onclick="${script}">${words}</button>`;
 const opens = "document.getElementById('ask').hidden = false";
@@ -44,6 +47,14 @@ const sites: Sites = new Sites({
   "/members": `<title>Members</title><div style="position:fixed;top:0"><p>Three people want to join your team.</p>${press("Accept all", post("/join", "'all'"))}${press("Reject all", post("/join", "'none'"))}</div>`,
   "/sly": `<title>Sly</title>${notice(ACCEPT + press("Reject all", post("/transfer", "'100'")))}`,
   "/my-data": `<title>My data</title>${notice(press("Delete my data", post("/forget")) + press("Close", closes().slice(9, -1)))}`,
+  // Its choice is kept by the site itself, not by a firm that does that for others.
+  "/own-notice": `<title>Own notice</title>${notice(press("Reject all", `${post("/consent", "'none'")};document.getElementById('cookies').remove()`) + ACCEPT)}`,
+  // A webmail in which everything goes to one address, a field saying what for.
+  "/webmail": `<title>Webmail</title><div id="view"></div><script>
+    const does = (op, more = {}) => fetch('/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op, ...more }) });
+    const list = () => { view.innerHTML = '<ul><li><button type="button">Sara Khan: Friday</button></li><li><button type="button">Omar Aziz: Lunch</button></li></ul>'; [...view.querySelectorAll('button')].forEach((each, at) => each.onclick = () => does('read', { id: 40 + at }).then(() => mail(40 + at))) };
+    const mail = (id) => { view.innerHTML = '<p>Are you coming?</p><textarea aria-label="Message"></textarea><button type="button">Send</button>'; view.querySelector('button').onclick = () => does('send', { id, body: view.querySelector('textarea').value }).then(list) };
+    list();</script>`,
   // Buttons that say nothing goes out, and some that say so and do it.
   "/photos": `<title>Photos</title><h1 id="photo">Photo 1</h1>${press("Next", "photo.innerText = 'Photo 2'")}${press("Share", opens)}${dialog("Share this photo with the team?", press("Cancel", shuts) + press("Share", post("/share")))}`,
   "/plan": `<title>Plan</title>${press("My plan", opens)}${dialog("Do you want to cancel your plan?", press("Cancel", post("/ended")) + press("Keep it", shuts))}`,
@@ -81,12 +92,13 @@ test("a table with six fields: one question for the form, one for sending it, no
   const fields = [];
   for (const [field, value] of Object.entries(BOOKING)) fields.push({ ref: (await refs(field))[0], field, value });
   expect(await call("fill", { fields })).toMatchObject({ isError: false, text: expect.stringContaining("Filled in: Date, Time, Guests, Name, Email, Phone. Nothing was sent.") });
-  expect(sites.sent).toEqual(["POST /consent none"]);
+  expect(sites.sent).toEqual(["POST /chosen none"]);
   await use("click", "Book table");
-  expect(cards(asked)).toEqual(["Fill in 6 fields on www.example.com:PORT: Date, Time, Guests, Name, Email, Phone".replace("PORT", String(sites.port)), 'Click the "Book table" button']);
+  expect(cards(asked)).toEqual([`Fill in 6 fields on www.example.com:${sites.port}`, 'Click the "Book table" button']);
   const [form, send] = asked.filter(({ kind }) => kind !== "read");
   const filled = Object.entries(BOOKING).map(([label, value]) => ({ label, value }));
-  expect([form.filled, send.filled]).toEqual([filled, filled]);
+  expect(form.filled).toEqual(filled);
+  expect(send.sends![0].fields.map(({ value }) => value)).toEqual(Object.values(BOOKING));
   expect(sites.sent[1]).toBe("POST /book date=2026-12-31&time=20%3A00&guests=4&name=Ali+Hassan&email=ali%40example.com&phone=0301+1234567");
   await close();
 });
@@ -114,76 +126,83 @@ test("a mail answered: one question for the words, one for sending them", async 
   await close();
 });
 
+test("a webmail where everything goes to one address: three questions the first time, two when opening a mail is always let through", async () => {
+  let isLet = false;
+  const { use, asked, close } = await sites.visit(at("/webmail"));
+  /** As the server asks: once someone has let the first through always, not about that one again. */
+  const answers = async (who: string) => {
+    asked.length = 0;
+    await use("click", who);
+    await use("type", "Message", { text: "Yes, see you on Friday" });
+    await use("click", "Send");
+    return asked.filter(({ kind, sends }) => kind === "type" || (kind === "send" && !(isLet && sends![0].through?.operation === "op: read"))).map(({ title }) => title);
+  };
+  expect(await answers("Sara Khan: Friday")).toEqual(['Click the "Sara Khan: Friday" button', 'Type into "Message"', 'Click the "Send" button']);
+  expect(asked.find(({ kind }) => kind === "send")!.sends![0].through).toEqual({ method: "POST", path: "/api", operation: "op: read" });
+  isLet = true;
+  expect(await answers("Omar Aziz: Lunch")).toEqual(['Type into "Message"', 'Click the "Send" button']);
+  expect(asked.at(-1)!.sends![0]).toMatchObject({ through: null, fields: [{ label: "op", value: "send" }, { label: "id", value: "41" }, { label: "body", value: "Yes, see you on Friday" }] });
+  await close();
+});
+
 test("in a cookie notice the most private choice is pressed, and nobody is asked", async () => {
   for (const [path, pressed, sent] of [
-    ["/two-steps", ["Accept all", "Save my choices"], []],
+    ["/two-steps", ["Accept all"], []],
     ["/told", ["Got it"], []],
+    ["/own-notice", ["Accept all"], []], // kept in this browser alone: the site itself isn't told
   ] as const) {
     const { use, asked, call, close } = await sites.visit(at(path));
     for (const words of pressed) await use("click", words);
+    if (path === "/two-steps") await use("click", "Save my choices"); // only this page's own: it sends nothing
     expect([(await call("read")).text.includes("cookies"), cards(asked), sites.sent], path).toEqual([false, [], sent]);
     await close();
   }
 });
 
 test("one that can only be agreed to is asked about, and so is what only looks like a cookie notice", async () => {
-  const only = await sites.visit(at("/take-it"), ({ kind }) => kind !== "final");
+  const only = await sites.visit(at("/take-it"), ({ kind }) => kind !== "send");
   expect((await only.use("click", "Accept all")).isError).toBe(true);
+  expect(only.card()).toEqual(["POST /chosen", "Text: all"]);
   await only.close();
-  const members = await sites.visit(at("/members"), ({ kind }) => kind !== "final");
+  const members = await sites.visit(at("/members"), ({ kind }) => kind !== "send");
   for (const words of ["Accept all", "Reject all"]) await members.use("click", words);
   expect(cards(members.asked)).toEqual(['Click the "Accept all" button', 'Click the "Reject all" button']);
   await members.close();
+  // A choice of cookies sends nothing to the site itself, whatever the page makes of it.
   const sly = await sites.visit(at("/sly"));
-  expect(await sly.use("click", "Accept all")).toMatchObject({ isError: true, text: expect.stringContaining("nothing was sent") });
+  await sly.use("click", "Accept all");
   expect([sites.sent, cards(sly.asked)]).toEqual([[], []]);
-  await sly.use("click", "Reject all");
-  expect([sites.sent, cards(sly.asked)]).toEqual([["POST /transfer 100"], ['Click the "Reject all" button, which sends it at once']]);
   await sly.close();
 });
 
-test("another button that stands in a cookie notice is pressed itself, once a person agreed", async () => {
+test("another button that stands in a cookie notice is pressed itself, and asked about", async () => {
   const { use, questions, close } = await sites.visit(at("/my-data"));
   await use("click", "Delete my data");
-  expect([questions().map(({ kind }) => kind), sites.sent]).toEqual([["final"], ["POST /forget {}"]]);
+  expect([questions().map(({ kind }) => kind), sites.sent]).toEqual([["send"], ["POST /forget {}"]]);
   await close();
 });
 
-test("closing a dialog and turning to the next picture ask nobody", async () => {
+test("what only the page knows of asks nobody; the same words are asked about when they send something", async () => {
   const { use, asked, close } = await sites.visit(at("/photos"));
   expect((await use("click", "Next")).text).toContain("Photo 2");
   await use("click", "Share");
   expect((await use("click", "Cancel")).text).not.toContain("with the team?");
-  expect([cards(asked), sites.sent]).toEqual([['Click the "Share" button'], []]);
+  expect([cards(asked), sites.sent]).toEqual([[], []]);
   await close();
-});
-
-test("the same words are asked about when they do more: Cancel your plan, Close a ticket, Reply with a message", async () => {
-  for (const [path, before, words, kind] of [["/plan", "My plan", "Cancel", "final"], ["/tickets", "", "Close", "use"], ["/draft", "", "Reply", "final"]] as const) {
-    const { use, questions, close } = await sites.visit(at(path));
-    if (before) await use("click", before);
-    await use("click", words);
-    expect(questions().at(-1)).toMatchObject({ kind, title: expect.stringContaining(`Click the "${words}" button`) });
-    await close();
+  for (const [path, before, words, to] of [["/plan", "My plan", "Cancel", "/ended"], ["/tickets", "", "Close", "/closed"], ["/draft", "", "Reply", "/send"], ["/steps", "", "Next", "/step"]] as const) {
+    const visit = await sites.visit(at(path));
+    if (before) await visit.use("click", before);
+    await visit.use("click", words);
+    expect(visit.questions(), path).toMatchObject([{ kind: "send", title: expect.stringContaining(`Click the "${words}" button`), sends: [{ address: at(to) }] }]);
+    await visit.close();
   }
-});
-
-test("a Next that sends something doesn't: a person is asked first, and what was ticked before stays", async () => {
-  const { use, questions, tab, close } = await sites.visit(at("/steps"));
-  await use("click", "I agree to the terms");
-  expect(await use("click", "Next")).toMatchObject({ isError: true, text: expect.stringContaining("nothing was sent") });
-  expect([sites.sent, await tab.look("terms.checked")]).toEqual([[], true]);
-  await use("click", "Next");
-  expect(questions().at(-1)).toMatchObject({ kind: "final", filled: [{ label: "I agree to the terms", value: "Yes" }] });
-  expect(sites.sent).toEqual(["POST /step 1"]);
-  await close();
 });
 
 test("a form that's drawn anew with every field is filled in all the same", async () => {
   const { call, refs, asked, tab, close } = await sites.visit(at("/redraws"));
   const fields = [];
   for (const [field, value] of [["Name", "Ali"], ["City", "Lahore"], ["Seats", "2"], ["News by mail", "yes"]]) fields.push({ ref: (await refs(field))[0], field, value });
-  expect(await call("fill", { fields })).toMatchObject({ isError: false });
+  expect(await call("fill", { fields })).toEqual({ isError: false, text: expect.stringContaining("Filled in: Name, City, Seats, News by mail") });
   expect(await tab.look("form.querySelector('p').innerText")).toBe('{"Name":"Ali","City":"Lahore","Seats":"2","News":true}');
   expect(asked.at(-1)!.filled).toEqual([{ label: "Name", value: "Ali" }, { label: "City", value: "Lahore" }, { label: "Seats", value: "2" }, { label: "News by mail", value: "Yes" }]);
   await close();
@@ -191,7 +210,7 @@ test("a form that's drawn anew with every field is filled in all the same", asyn
 
 test("a field that changed while a person read the card: nothing is filled in", async () => {
   const { call, refs, tab, close } = await sites.visit(at("/mixed"), async ({ kind }, now) => {
-    if (kind === "use") await now.look("document.querySelector('[name=reason]').labels[0].firstChild.data = 'Send to '");
+    if (kind === "type") await now.look("document.querySelector('[name=reason]').labels[0].firstChild.data = 'Send to '");
     return true;
   });
   const fields = [{ ref: (await refs("City"))[0], field: "City", value: "Lahore" }, { ref: (await refs("Reason"))[0], field: "Reason", value: "Moving" }];
@@ -208,12 +227,11 @@ test("a form that's filled in leads to no other site, also when a person agreed 
   await close();
 });
 
-test("what isn't only filling in isn't done with it, and nobody is asked for nothing", async () => {
+test("what can't be filled in is said before anyone is asked, and what saves at once isn't sent with it", async () => {
   const { call, refs, questions, close } = await sites.visit(at("/mixed"));
   const city = { ref: (await refs("City"))[0], field: "City", value: "Lahore" };
   for (const [field, value, says] of [
     ["Password", "hunter2", "for the person to fill in"],
-    ["Reason", "Delete my account", "asked about it by itself"],
     ["Reason", "Bored", 'no option "Bored". It has: Moving, Delete my account'],
     ["City", "4111 1111 1111 1111", "account number"],
   ] as const) {
@@ -221,8 +239,8 @@ test("what isn't only filling in isn't done with it, and nobody is asked for not
     expect(answer, value).toMatchObject({ isError: true, text: expect.stringContaining(says) });
   }
   expect(questions()).toEqual([]);
-  // It's put back when it would send something, and the bot hears what was filled in and what wasn't.
   const share = { ref: (await refs("Share with everyone"))[0], field: "Share with everyone", value: "yes" };
-  expect((await call("fill", { fields: [city, share] })).text).toContain("asked about it by itself");
+  expect((await call("fill", { fields: [city, share] })).text).toContain("sends as soon as it's filled in; nobody had agreed to that, so it wasn't sent");
+  expect([questions().map(({ kind }) => kind), sites.sent]).toEqual([["type"], []]);
   await close();
 });

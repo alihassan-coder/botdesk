@@ -147,6 +147,7 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
             with_find_tools=call.with_find_tools,
             with_read_skill=call.with_read_skill,
             with_plan=call.with_plan,
+            with_read_result=call.with_read_result,
             with_lesson=call.with_lesson,
         )
     model = cap_output(offered, chat_model, cap)
@@ -292,10 +293,10 @@ def _with_tools(
     offered: list[RegisteredTool],
     *,
     with_find_tools: bool,
-    with_read_skill: bool = False,
-    with_plan: bool = True,
-    with_read_result: bool = False,
-    with_lesson: bool = False,
+    with_read_skill: bool,
+    with_plan: bool,
+    with_read_result: bool,
+    with_lesson: bool,
 ) -> Runnable[Any, Any]:
     """The model, told about the tools it may call: `read_skill` (skills) and `find_tools` (on-demand
     tools) first, so the start of the list stays the same as found tools join at its end (providers

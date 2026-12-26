@@ -326,6 +326,8 @@ export const pickOption = (what: Found, option: string): string => `(() => {
   const plain = (text) => text.replace(/\\s+/g, ' ').trim().toLowerCase();
   const found = [...el.options].find((each) => !each.disabled && plain(each.label || each.text) === plain(${JSON.stringify(option)}));
   if (!found) return false;
+  el.focus(); // as someone's hand does: the field before it hears that it's left, and can draw all of them anew
+  if (!el.isConnected) return false;
   found.selected = true;
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));

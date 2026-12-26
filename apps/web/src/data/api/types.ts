@@ -46,6 +46,8 @@ export type ApiRetentionDays = 30 | 90 | 180 | 365;
 export interface ApiMe {
   user: ApiUser;
   organizations: ApiOrg[];
+  /** The server's worker is only there for work (ADR 0061). Left out by an older API. */
+  workerSleeps?: boolean;
 }
 
 export interface ApiMember extends ApiUser {

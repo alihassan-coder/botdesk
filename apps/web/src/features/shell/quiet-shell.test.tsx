@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actions, getStoreSnapshot as state } from "@/data/store";
+import { actions } from "@/data/store";
 import { QUIET_AFTER_MS, stir } from "@/lib/quiet";
 import { apiMe, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { useApprovalsPolling } from "./use-approvals-polling";
@@ -9,7 +9,8 @@ import { useChatListPolling } from "./use-chat-list-polling";
 const desktop = vi.hoisted(() => ({ isIt: false }));
 vi.mock("@/lib/desktop", async (original) => ({ ...(await original<typeof import("@/lib/desktop")>()), isDesktop: () => desktop.isIt }));
 
-/* What every page asks by itself, and when it stops (ADR 0061). */
+/* What every page asks by itself, and when it stops on a server that sleeps (ADR 0061). On any other it never does:
+ * `always-on.test.tsx`. */
 
 const PENDING = "GET /api/v1/orgs/o1/approvals?status=pending";
 const CHATS = "GET /api/v1/orgs/o1/threads";
@@ -19,8 +20,8 @@ describe("a page nobody uses", () => {
   const asked = (key: string) => api.sent.filter((r) => r.key === key).length;
   const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
-  async function openPage({ workerSleeps = false } = {}) {
-    api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, workerSleeps } };
+  async function openPage() {
+    api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, workerSleeps: true } };
     api.routes[PENDING] = { status: 200, body: [] };
     await signInOnApi();
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] });
@@ -54,18 +55,9 @@ describe("a page nobody uses", () => {
     expect(asked(PENDING)).toBeGreaterThan(1); // its own rhythm again
   });
 
-  it("in the desktop app still asks for approvals: that's how you hear of them", async () => {
+  it("asks nothing in the desktop app either", async () => {
     desktop.isIt = true;
     await openPage();
-    await pass(10 * 60_000);
-    expect(asked(PENDING)).toBeGreaterThan(20);
-    expect(asked(CHATS)).toBe(0);
-  });
-
-  it("in the desktop app lets a server sleep that sleeps by itself", async () => {
-    desktop.isIt = true;
-    await openPage({ workerSleeps: true });
-    expect(state().workerSleeps).toBe(true);
     await pass(10 * 60_000);
     expect(api.sent).toEqual([]);
   });

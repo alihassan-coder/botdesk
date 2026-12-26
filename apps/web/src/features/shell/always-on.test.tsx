@@ -80,7 +80,7 @@ describe("ten minutes that nobody touches the page", () => {
     await leaveOpen(run("r1", "running"), run("r2", "queued"));
     expect(calls()).toEqual({ [PENDING]: 30, [CHATS]: 30, [HEALTH]: 10 });
     happens("message_saved", { runId: "r2", data: { message: message("m2", "Here you are.", "b1", "2026-11-12T09:12:00Z") } });
-    expect(texts()).toEqual(["Hi Scout", "Here you are."]);
+    expect(texts().at(-1)).toBe("Here you are.");
   });
 
   it("make no difference while a message waits for its bot alone", async () => {

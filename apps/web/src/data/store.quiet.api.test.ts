@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, getStoreSnapshot as state } from "@/data/store";
 import { QUIET_AFTER_MS, stir } from "@/lib/quiet";
-import { signInOnApi, withFakeApi } from "@/test/fake-api";
+import { apiMe, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { FakeEventSource } from "@/test/fake-event-source";
 
-/* A page nobody uses lets its server sleep (ADR 0061), and misses nothing when somebody is back. */
+/* A page nobody uses lets a server sleep that does (ADR 0061), and misses nothing when somebody is back. */
 
 const api = withFakeApi();
 const RUNS = "GET /api/v1/orgs/o1/threads/t1/runs?active=true";
@@ -45,6 +45,7 @@ beforeEach(async () => {
   page(message("m1", "Hi Scout", you));
   api.routes[APPROVALS] = { status: 200, body: [] };
   listed();
+  api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, workerSleeps: true } };
   await signInOnApi();
   vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] });
   stir();
@@ -82,6 +83,16 @@ describe("a chat left open", () => {
     stream().emit("run_finished", { runId: "r1", data: { status: "succeeded" } });
     await pass(UNTIL_CLOSED);
     expect(stream().closed).toBe(true);
+  });
+
+  it("is followed while your message waits its turn, so its answer shows", async () => {
+    const sent = message("m5", "Anything new?", you, "2026-11-12T11:00:00Z");
+    api.routes["POST /api/v1/orgs/o1/threads/t1/messages"] = { status: 201, body: { ...sent, runIds: ["r5"] } };
+    actions.sendMessage("t1", "Anything new?");
+    await pass(15 * 60_000);
+    expect(stream().closed).toBe(false);
+    stream().emit("message_saved", { runId: "r5", data: { message: message("m6", "Nothing.", scout, "2026-11-12T11:15:00Z") } });
+    expect(texts()).toEqual(["Hi Scout", "Anything new?", "Nothing."]);
   });
 
   it("isn't followed for a bot that waits for a person", async () => {

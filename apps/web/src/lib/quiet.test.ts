@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askEvery, isQuiet, onStirred, quietUnless, QUIET_AFTER_MS, stir, WORK_IS_HEARD_WITHIN_MS } from "./quiet";
+import { askEvery, isQuiet, onStirred, QUIET_AFTER_MS, quietDependsOn, stir, WORK_IS_HEARD_WITHIN_MS } from "./quiet";
 import "./in-use"; // hears what a person does
 
 describe("a page nobody uses", () => {
+  let workerSleeps = true;
   let working = false;
 
   beforeEach(() => {
     vi.useFakeTimers();
+    workerSleeps = true;
     working = false;
-    quietUnless(() => working);
+    quietDependsOn({ workerSleeps: () => workerSleeps, isWorkGoingOn: () => working });
     stir();
   });
   afterEach(() => vi.useRealTimers());
@@ -33,6 +35,18 @@ describe("a page nobody uses", () => {
     vi.advanceTimersByTime(QUIET_AFTER_MS);
     stir();
     expect(ask).toHaveBeenCalledTimes(before + 2);
+  });
+
+  it("goes on asking where the server's worker is always there", () => {
+    workerSleeps = false;
+    const ask = vi.fn();
+    const stop = askEvery(20_000, ask);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(isQuiet()).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(180);
+    stir();
+    expect(ask).toHaveBeenCalledTimes(180);
+    stop();
   });
 
   it.each(["pointerdown", "keydown", "wheel", "touchmove", "focus"])("is back with a %s", (sign) => {

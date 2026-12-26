@@ -4,7 +4,13 @@
   "services": {
     "web": {
       "root": "apps/web",
-      "framework": "nextjs"
+      "framework": "nextjs",
+      "bindings": [{ "type": "service", "service": "api", "format": "url", "env": "API_SERVICE_URL" }],
+      "functions": {
+        "src/app/queues/wake-worker/route.ts": {
+          "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "wake-worker", "retryAfterSeconds": 60 }]
+        }
+      }
     },
     "api": {
       "root": "./",
@@ -17,6 +23,9 @@
     { "source": "/api/(.*)", "destination": { "service": "api" } },
     { "source": "/(.*)", "destination": { "service": "web" } }
   ],
+  "schedules": {
+    "wake-worker": { "schedule": "55 3,9,15,21 * * *", "topic": "wake-worker" }
+  },
   "daemons": {
     "worker": {
       "root": "./",

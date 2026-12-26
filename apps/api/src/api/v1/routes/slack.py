@@ -21,9 +21,9 @@ async def save_slack_keys(body: SlackKeysIn, access: OrgAccess, db: Db, runs: Ru
 
 
 @router.patch("")
-async def change_slack(body: SlackAppIn, access: OrgAccess, db: Db) -> SlackOut:
+async def change_slack(body: SlackAppIn, access: OrgAccess, db: Db, runs: Runs) -> SlackOut:
     """Owners and admins: whether members may approve small things from Slack."""
-    return await channel_controller.change_app(db, access, body)
+    return await channel_controller.change_app(db, access, runs, body)
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
@@ -34,21 +34,21 @@ async def remove_slack(access: OrgAccess, db: Db, runs: Runs) -> None:
 
 
 @router.get("/me")
-async def my_slack(access: OrgAccess, db: Db) -> MySlackOut:
+async def my_slack(access: OrgAccess, db: Db, runs: Runs) -> MySlackOut:
     """Your own connection. Ask again every few seconds while a code is open: it changes once you said yes there."""
-    return await channel_controller.my_slack(db, access)
+    return await channel_controller.my_slack(db, access, runs)
 
 
 @router.post("/me/code", status_code=status.HTTP_201_CREATED)
-async def new_slack_code(access: OrgAccess, db: Db) -> SlackCodeOut:
+async def new_slack_code(access: OrgAccess, db: Db, runs: Runs) -> SlackCodeOut:
     """The line to send to the app in Slack. Works once, for ten minutes; the one before stops working."""
-    return await channel_controller.new_code(db, access)
+    return await channel_controller.new_code(db, access, runs)
 
 
 @router.patch("/me")
-async def change_my_slack(body: MySlackIn, access: OrgAccess, db: Db) -> MySlackOut:
+async def change_my_slack(body: MySlackIn, access: OrgAccess, db: Db, runs: Runs) -> MySlackOut:
     """Who answers you first there, and whether you may approve small things there."""
-    return await channel_controller.change_mine(db, access, body)
+    return await channel_controller.change_mine(db, access, runs, body)
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)

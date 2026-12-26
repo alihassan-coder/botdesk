@@ -7,11 +7,13 @@ import type { Thread } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { BOT_STATUS } from "@/features/bots/bot-status";
 import { WatchComputer } from "@/features/computer/watch-computer";
+import { useIsWaking } from "./use-is-waking";
 
 /** Top of a chat: back (phones), who you're talking to and what they're doing, details toggle. */
 export function ThreadHeader({ thread, onToggleDetails }: { thread: Thread; onToggleDetails: () => void }) {
   const bot = useBot(thread.botId);
   const memberCount = thread.participants.length;
+  const isWaking = useIsWaking(thread.id);
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-3 md:px-4">
@@ -26,7 +28,7 @@ export function ThreadHeader({ thread, onToggleDetails }: { thread: Thread; onTo
         <h1 className="truncate text-sm font-semibold">{thread.title}</h1>
         <p className="truncate text-xs text-muted-foreground">
           {thread.beganIn && bot && `${bot.name}, from Slack. `}
-          {bot ? (bot.statusText ?? BOT_STATUS[bot.status].label) : `${memberCount} members`}
+          {bot ? (isWaking ? "Waking up…" : (bot.statusText ?? BOT_STATUS[bot.status].label)) : `${memberCount} members`}
         </p>
       </div>
 

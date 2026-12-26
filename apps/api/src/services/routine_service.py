@@ -285,6 +285,11 @@ async def due(db: AsyncSession, now: datetime) -> list[uuid.UUID]:
     return list(rows)
 
 
+async def next_start(db: AsyncSession, after: datetime) -> datetime | None:
+    """When the next routine is `due`, later than `after`."""
+    return await db.scalar(select(func.min(Routine.next_run_at)).where(Routine.enabled, Routine.next_run_at > after))
+
+
 @dataclass(frozen=True)
 class Fired:
     run: Run | None  # the queued run to start after commit; None if nothing started

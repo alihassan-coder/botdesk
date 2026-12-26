@@ -410,21 +410,21 @@ async def test_the_listener_looks_when_told_and_every_ten_minutes(monkeypatch: p
         await asyncio.gather(listening, return_exceptions=True)
 
 
-async def test_a_worker_of_its_own_listens_to_the_api_once_somebody_uses_slack(monkeypatch: pytest.MonkeyPatch) -> None:
-    listens: list[str] = []
-
-    async def listen(url: str, _: object) -> None:
-        listens.append(url)
-
-    monkeypatch.setattr(background, "listen_to_postgres", listen)
+async def test_nobody_listens_to_other_processes_until_somebody_uses_slack() -> None:
+    """`listen_to_postgres` keeps a connection open while the bus is in use, and asks the database something on it
+    every minute."""
     async with slack_office(set_up=False) as office:
-        tasks = background._channels(office.runs, hears_others=False)
+        bus = office.runs.bus
+        tasks = background._channels(office.runs)
         try:
             await until(lambda: office.runs.channels.in_use is False)
             await asyncio.sleep(0.05)
-            assert listens == []
+            assert not bus.in_use
             office.runs.channels.looked(in_use=True)
-            await until(lambda: len(listens) == 1)
+            await until(lambda: bus.in_use)
+            with bus.listen(uuid.uuid4()):
+                pass
+            assert bus.in_use  # somebody closed a page, and Slack still listens
         finally:
             for task in tasks:
                 task.cancel()

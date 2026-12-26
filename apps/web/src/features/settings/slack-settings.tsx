@@ -19,13 +19,15 @@ export function SlackSettings() {
         <p role="alert" className="text-sm text-destructive">{problem}</p>
       ) : !mine ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : mine.unavailable && !mine.account ? (
+        <p className="text-sm text-muted-foreground">{mine.unavailable}</p>
       ) : mine.workspace === null ? (
         <NotSetUp />
       ) : (
         <div className="flex max-w-xl flex-col gap-6">
           {!mine.working && (
             <p role="alert" className="text-sm text-destructive">
-              Slack isn&apos;t working right now. An owner or admin sees why under <Link href="/settings/team/slack" className="underline underline-offset-4">Your team</Link>.
+              {mine.unavailable ?? <>Slack isn&apos;t working right now. An owner or admin sees why under <Link href="/settings/team/slack" className="underline underline-offset-4">Your team</Link>.</>}
             </p>
           )}
           {mine.account ? <SlackConnected mine={mine} account={mine.account} /> : <ConnectSlack workspace={mine.workspace} openUrl={mine.openUrl} />}

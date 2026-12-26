@@ -1,7 +1,7 @@
 """People talk to their bots from Slack (ADR 0063): the channel tables, and where a chat began.
 
 Revision ID: c4a7e1d93f58
-Revises: 7a2e9c4b5d18
+Revises: 7d4a1f9c3e58
 Create Date: 2026-12-26 10:00:00
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "c4a7e1d93f58"
-down_revision: str | Sequence[str] | None = "7a2e9c4b5d18"
+down_revision: str | Sequence[str] | None = "7d4a1f9c3e58"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

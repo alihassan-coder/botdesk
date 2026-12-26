@@ -83,6 +83,20 @@ describe("Settings → You → Slack (API)", () => {
     expect(await screen.findByRole("link", { name: "Set up Slack" })).toHaveAttribute("href", "/settings/team/slack");
   });
 
+  it("on a server that sleeps it says why, and you can still disconnect", async () => {
+    const unavailable = "Slack needs a server that's always on, and this one sleeps while there's nothing to do.";
+    api.routes[`GET ${MINE}`] = { status: 200, body: { ...mine, working: false, unavailable } };
+    const { unmount } = show();
+    expect(await screen.findByText(unavailable)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect my Slack" })).not.toBeInTheDocument();
+    unmount();
+
+    api.routes[`GET ${MINE}`] = { status: 200, body: { ...mine, working: false, unavailable, account } };
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+  });
+
   it("says when it couldn't be loaded, and when Slack has stopped working", async () => {
     api.routes[`GET ${MINE}`] = { status: 500, body: { detail: "The database is away." } };
     const { unmount } = show();

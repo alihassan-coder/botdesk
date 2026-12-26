@@ -58,10 +58,7 @@ NO_LINE = (
 )
 NOT_A_BOT_KEY = "This key isn't an app's bot key. Copy the Bot User OAuth Token."
 UNREACHABLE = "Slack didn't answer. Try again in a moment."
-SLEEPS = (
-    "Slack can't be used on this server yet: it sleeps while there's nothing to do, and then nobody would hear what "
-    "you write there."
-)
+SLEEPS = "Slack needs a server that's always on, and this one sleeps while there's nothing to do."
 OTHERS = "Another organization on this server already uses this Slack app. Make one of your own."
 DIFFERENT_APPS = "These two keys belong to different apps. Copy both from the same one."
 REMOVED_THERE = "Slack doesn't accept the app's keys any more. Install the app again and paste both keys."

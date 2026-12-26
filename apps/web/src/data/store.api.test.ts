@@ -1111,6 +1111,13 @@ describe("chats on the API", () => {
     await vi.waitFor(() => expect(state().messages.at(-1)).toMatchObject({ status: "error", error: "Not sent. Chat not found." }));
   });
 
+  it("a message isn't called unsent when the database stopped answering: it may have been saved", async () => {
+    const unsure = "BotDesk's database stopped answering. Check whether this was saved before you try again.";
+    routes["POST /api/v1/orgs/o1/threads/t1/messages"] = { status: 503, body: { detail: unsure, code: "database_unavailable" } };
+    actions.sendMessage("t1", "Anyone there?");
+    await vi.waitFor(() => expect(state().messages.at(-1)).toMatchObject({ status: "error", error: unsure }));
+  });
+
   it("stopReplies cancels the runs in progress in that chat", async () => {
     actions.openThread("t1");
     await vi.waitFor(() => expect(state().threadLoads.t1?.status).toBe("ready"));

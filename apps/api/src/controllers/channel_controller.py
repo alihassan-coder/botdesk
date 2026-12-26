@@ -28,7 +28,7 @@ async def get_slack(db: AsyncSession, access: Access, runs: RunManager) -> Slack
     app = await channel_service.app_of(db, access.org.id)
     return SlackOut(
         make_app_url=link(),
-        app=await _app_out(db, app) if app else None,
+        app=await _app_out(db, runs, app) if app else None,
         unavailable=channel_service.unavailable(runs.settings),
     )
 
@@ -42,18 +42,18 @@ async def save_keys(db: AsyncSession, access: Access, runs: RunManager, body: Sl
     org_id, user_id = access.org.id, access.user.id
     await db.rollback()  # nothing open while Slack is asked
     who = await channel_service.check(runs.channels, keys)
-    app = await channel_service.save_app(db, runs.channels, org_id=org_id, user_id=user_id, keys=keys, who=who)
+    await channel_service.save_app(db, runs.channels, org_id=org_id, user_id=user_id, keys=keys, who=who)
     await runs.queue.defer(channel_service.refresh_job(), db=db)
     await db.commit()
-    return SlackOut(make_app_url=link(), app=await _app_out(db, app))
+    return await get_slack(db, access, runs)
 
 
-async def change_app(db: AsyncSession, access: Access, body: SlackAppIn) -> SlackOut:
+async def change_app(db: AsyncSession, access: Access, runs: RunManager, body: SlackAppIn) -> SlackOut:
     access.require_admin()
     app = await channel_service.require_app(db, access.org.id)
     await channel_service.set_approvals(db, app, user_id=access.user.id, allowed=body.approvals)
     await db.commit()
-    return SlackOut(make_app_url=link(), app=await _app_out(db, app))
+    return await get_slack(db, access, runs)
 
 
 async def remove_app(db: AsyncSession, access: Access, runs: RunManager) -> None:
@@ -65,10 +65,19 @@ async def remove_app(db: AsyncSession, access: Access, runs: RunManager) -> None
     await channel_service.make_worthless(runs.channels, app)
 
 
-async def my_slack(db: AsyncSession, access: Access) -> MySlackOut:
+async def my_slack(db: AsyncSession, access: Access, runs: RunManager) -> MySlackOut:
     app = await channel_service.app_of(db, access.org.id)
+    unavailable = channel_service.unavailable(runs.settings)
     if app is None:
-        return MySlackOut(workspace=None, working=False, approvals=False, open_url=None, account=None, code_until=None)
+        return MySlackOut(
+            workspace=None,
+            working=False,
+            approvals=False,
+            open_url=None,
+            account=None,
+            code_until=None,
+            unavailable=unavailable,
+        )
     account = await channel_service.account_here(db, app.id, access.user.id)
     code = await channel_service.open_code(db, app.id, access.user.id)
     shown = None
@@ -83,29 +92,32 @@ async def my_slack(db: AsyncSession, access: Access) -> MySlackOut:
         )
     return MySlackOut(
         workspace=app.name,
-        working=app.state == "on",
+        working=app.state == "on" and unavailable is None,
         approvals=app.approvals,
         open_url=_open_url(app),
         account=shown,
         code_until=code.expires_at if code else None,
+        unavailable=unavailable,
     )
 
 
-async def new_code(db: AsyncSession, access: Access) -> SlackCodeOut:
+async def new_code(db: AsyncSession, access: Access, runs: RunManager) -> SlackCodeOut:
+    if why_not := channel_service.unavailable(runs.settings):
+        raise BadRequest(why_not)
     app = await channel_service.require_app(db, access.org.id)
     code, until = await channel_service.new_code(db, app, access.user.id)
     await db.commit()
     return SlackCodeOut(message=f"connect {code}", expires_at=until)
 
 
-async def change_mine(db: AsyncSession, access: Access, body: MySlackIn) -> MySlackOut:
+async def change_mine(db: AsyncSession, access: Access, runs: RunManager, body: MySlackIn) -> MySlackOut:
     account = await channel_service.require_account(db, access.org.id, access.user.id)
     if "first_bot_id" in body.model_fields_set:
         await channel_service.choose_first(db, access.org.id, account, body.first_bot_id)
     if body.may_approve is not None:
         account.may_approve = body.may_approve
     await db.commit()
-    return await my_slack(db, access)
+    return await my_slack(db, access, runs)
 
 
 async def disconnect(db: AsyncSession, access: Access) -> None:
@@ -115,12 +127,13 @@ async def disconnect(db: AsyncSession, access: Access) -> None:
     await db.commit()
 
 
-async def _app_out(db: AsyncSession, app: ChannelApp) -> SlackAppOut:
+async def _app_out(db: AsyncSession, runs: RunManager, app: ChannelApp) -> SlackAppOut:
+    unavailable = channel_service.unavailable(runs.settings)  # set up before this server slept
     return SlackAppOut(
         workspace=app.name,
         url=app.about.get("url", ""),
-        state="on" if app.state == "on" else "broken",
-        problem=app.last_error,
+        state="on" if app.state == "on" and unavailable is None else "broken",
+        problem=unavailable or app.last_error,
         shared=app.shared_since is not None,
         last_heard_at=app.last_heard_at,
         people=await channel_service.people(db, app.id),

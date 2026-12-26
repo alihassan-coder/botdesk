@@ -62,6 +62,9 @@ class LocalQueue:
     async def workers(self) -> int:
         return 1
 
+    async def nudge(self) -> None:
+        pass  # the worker is this process
+
     async def wait_until_idle(self) -> None:
         while self._tasks or (self._ready and self._started):
             await asyncio.gather(*self._tasks, return_exceptions=True)

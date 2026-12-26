@@ -621,15 +621,13 @@ async def due(db: AsyncSession, now: datetime) -> list[tuple[uuid.UUID, str]]:
     return [(chat_id, conversation) for chat_id, conversation in rows]
 
 
-async def next_due(db: AsyncSession, now: datetime) -> datetime | None:
-    """When `catch_up` next has something to do, for a server that sleeps in between. None: not until something
-    happens."""
-    if await due(db, now):
-        return now
+async def next_due(db: AsyncSession, after: datetime) -> datetime | None:
+    """When the next rest after trouble is over. What got lost while a worker was there (`_behind`) has no time of its
+    own, and throwing old rows away can wait."""
     soonest = await db.scalar(
         select(func.min(ChannelChat.try_at))
         .join(ChannelApp, ChannelApp.id == ChannelChat.channel_app_id)
-        .where(ChannelApp.state == "on")
+        .where(ChannelApp.state == "on", ChannelChat.try_at > after)
     )
     return as_utc(soonest) if soonest else None
 
@@ -676,8 +674,8 @@ class Pump:
         self._wake.set()
 
     async def run(self) -> None:
+        await self._runs.channels.used.wait()  # until then nobody has the bus open a connection for us
         with self._runs.bus.hear_all(self.hear, self.missed):
-            await self._runs.channels.used.wait()
             self.missed()  # whatever was left when this process started
             while True:
                 await self._wake.wait()

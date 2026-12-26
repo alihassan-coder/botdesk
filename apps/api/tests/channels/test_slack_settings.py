@@ -7,6 +7,7 @@ from sqlalchemy import select
 from src.channels.slack.manifest import link
 from src.jobs import background
 from src.models import AuditEntry, ChannelApp
+from src.services import channel_service
 from tests.conftest import TEST_SETTINGS, _client_for, sign_up
 from tests.support.slack_fake import APP_KEY, BOT_KEY, FakeSlack, app_key
 from tests.support.slack_office import KEYS, SlackOffice, slack_office
@@ -123,10 +124,23 @@ async def test_a_server_that_sleeps_says_so_before_anybody_makes_an_app() -> Non
     async with slack_office(settings, set_up=False) as office:
         assert background._channels(office.runs) == []
         found = (await office.client.get(f"{office.org}/slack")).json()
-        assert "sleeps" in found["unavailable"]
+        assert found["unavailable"].startswith("Slack needs a server that's always on")
+        assert (await office.client.get(f"{office.org}/slack/me")).json()["unavailable"] == found["unavailable"]
         response = await office.client.put(f"{office.org}/slack", json=KEYS)
         assert (response.status_code, response.json()["detail"]) == (400, found["unavailable"])
         assert office.slack.calls == []
+
+
+async def test_a_server_that_sleeps_from_now_on_says_that_slack_stopped() -> None:
+    async with slack_office() as office:
+        office.runs.settings = office.runs.settings.model_copy(update={"worker_sleeps": True})
+        app = (await office.client.get(f"{office.org}/slack")).json()["app"]
+        assert (app["state"], app["problem"]) == ("broken", channel_service.SLEEPS)
+        mine = (await office.client.get(f"{office.org}/slack/me")).json()
+        assert (mine["working"], mine["unavailable"]) == (False, channel_service.SLEEPS)
+        code = await office.client.post(f"{office.org}/slack/me/code")
+        assert (code.status_code, code.json()["detail"]) == (400, channel_service.SLEEPS)
+        assert (await office.client.delete(f"{office.org}/slack")).status_code == 204
 
 
 async def test_another_app_starts_from_nothing() -> None:

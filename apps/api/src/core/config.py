@@ -43,8 +43,20 @@ class Settings(BaseSettings):
     worker_concurrency: int = 10
 
     # Only on Vercel (ADR 0061): the worker is switched on when there's work, and off again when there's none, so
-    # that neither it nor the database uses up its free hours. Slack isn't available there yet (ADR 0063).
+    # that neither it nor the database uses up its free hours. Needs WORKER_MODE=separate and VERCEL_WORKER_TOKEN.
+    # Off, the worker is always on. Slack needs one that is (ADR 0063).
     worker_sleeps: bool = False
+    # A Vercel access token for this one project, to switch the worker on and off.
+    vercel_worker_token: SecretStr = SecretStr("")
+    # The project's team ("team_…"), where the token isn't limited to one.
+    vercel_team_id: str = ""
+    # How often apps are asked for new email while the worker sleeps (every minute while it's awake).
+    mail_check_minutes_asleep: int = Field(default=60, ge=15)
+    # Set by Vercel itself, for the worker (a Vercel daemon) and the API.
+    vercel_project_id: str = ""
+    vercel_region: str = ""
+    vercel_deployment_id: str = ""
+    vercel_oidc_token_file: str = ""
 
     # A separate, throwaway Postgres database for the Postgres tests. Never your dev database:
     # the tests wipe it. Empty = those tests are skipped.

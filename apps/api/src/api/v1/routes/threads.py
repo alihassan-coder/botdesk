@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from src.api.deps import Db, OrgAccess, Runs
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import thread_controller
 from src.schemas.run import ThreadRunsOut
 from src.schemas.thread import (
@@ -82,6 +83,7 @@ async def remove_participant(
 
 
 @router.post("/{thread_id}/read", status_code=status.HTTP_204_NO_CONTENT)
+@keeps_nothing
 async def mark_read(thread_id: uuid.UUID, access: OrgAccess, db: Db) -> None:
     """You've read this chat up to now: its unread count drops to 0. The web calls it when you
     open a chat, and again when messages arrive while you're looking at it."""

@@ -43,12 +43,13 @@ import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLo
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
 import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, lessonApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slackApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
-import { apiBaseUrl, ApiError } from "./api/client";
+import { apiBaseUrl, ApiError, DATABASE_UNAVAILABLE, onDatabaseHeard } from "./api/client";
 import { messageCache } from "./message-cache";
 import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotLessons, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toLesson, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
+import { askEvery, isQuiet, onStirred, quietDependsOn, stir } from "@/lib/quiet";
 import { type ActiveRun, applyRunEvent, continueStoppedRun, retryReply, typingId, unheardWaits, type UnheardWait, upsertApproval, upsertFollowUp, withActiveRuns, withKnownWait, withPreview, withTurn, withUnansweredRuns, withUnheardWaits, withWaitingApprovals, type WorkRound } from "./api/run-events";
 import type { ApiCheckers, ApiLesson, ApiMe, ApiMessage, ApiRunEvent, ApiThread, ApiThreadRuns, ApiTracing } from "./api/types";
 import { isTaskOpen, taskPreview, withTaskChangeIn, type TaskChange } from "@/lib/tasks";
@@ -137,6 +138,10 @@ interface State {
   authStatus: AuthStatus;
   /** Exploring the demo without an account. Nothing is saved, and the API is never called. */
   guest: boolean;
+  /** API only: true while the server's database doesn't answer (ADR 0061). Nothing is lost, and it's asked again by itself. */
+  databaseAway: boolean;
+  /** API only: the server's worker is only there for work (ADR 0061), so a message may first wait until it's up. */
+  workerSleeps: boolean;
   /** MOCK: email → password. Replaced by Better Auth on the API. */
   passwords: Record<string, string>;
   bots: Bot[];
@@ -261,6 +266,8 @@ function seed(): State {
     currentUserId: mock.currentUserId,
     authStatus: "unknown",
     guest: false,
+    databaseAway: false,
+    workerSleeps: false,
     passwords: mock.mockPasswords,
     bots: mock.bots,
     botsLoading: false,
@@ -553,7 +560,7 @@ function startApiSession(me: ApiMe) {
   const org = linked ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   if (linked && linked.id !== rememberedOrgId()) void messageCache.clear(); // another one's chats, as in `switchToOrg`
   const user = toUser(me.user, org?.role ?? "member");
-  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] }, push: null }));
+  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] }, push: null, workerSleeps: me.workerSleeps ?? false }));
   if (org) enterOrg(org);
   keepTimeZone(me);
 }
@@ -764,6 +771,28 @@ function leaveGuestMode() {
   rememberGuest(false);
 }
 
+/* ---------- A server without its database ----------
+ * Any answer can say that it's away, and any answer that needed it that it's back. Meanwhile this page asks by
+ * itself, because nothing else on it may.
+ */
+const DATABASE_RETRY_MS = 15_000;
+let stopAskingForDatabase = () => {};
+
+onDatabaseHeard((answers) => {
+  if (state.databaseAway === !answers) return;
+  set((st) => ({ ...st, databaseAway: !answers }));
+  stopAskingForDatabase();
+  if (!answers) stopAskingForDatabase = askEvery(DATABASE_RETRY_MS, askForDatabase);
+  else for (const catchUp of openChats.values()) catchUp(); // their streams ended with it
+});
+
+function askForDatabase() {
+  if (!state.databaseAway) return stopAskingForDatabase(); // you went to the demo meanwhile
+  if (document.visibilityState !== "visible") return;
+  if (state.authStatus === "unknown") void authActions.restoreSession();
+  else void authApi.me().catch(() => {}); // whatever it answers, `onDatabaseHeard` hears it
+}
+
 /* restoreSession can be asked for twice at once (auth gate + sign-in page); share one request. */
 let restoring: Promise<void> | null = null;
 
@@ -823,7 +852,11 @@ const authActions = {
     if (isDemoMode()) return mockAuth.restoreSession();
     restoring ??= authApi
       .me()
-      .then(startApiSession, signedOutOfApi) // an expired session included
+      .then(startApiSession, (error: unknown) => {
+        // Nobody can tell yet whether you're signed in: your chats stay on this device, and it's asked again.
+        if (error instanceof ApiError && error.code === DATABASE_UNAVAILABLE) return;
+        signedOutOfApi(); // an expired session included
+      })
       .finally(() => (restoring = null));
     return restoring;
   },
@@ -1104,6 +1137,10 @@ const PAGE_SIZE = 50;
 
 /** Close functions for the event streams of the chats that are open, by thread id. */
 const chatStreams = new Map<string, () => void>();
+/** For each open chat: hear what was missed, and follow it again. */
+const openChats = new Map<string, () => void>();
+/** How often an open chat looks whether it's time to stop following (`lib/quiet.ts`), or to try again. */
+const FOLLOW_CHECK_MS = 10_000;
 /**
  * When each chat was last marked read here, so a chat list asked for before that can't undo it.
  * Times are a counter, not the clock: two things in the same millisecond still have an order.
@@ -1139,7 +1176,11 @@ function dropThreads(st: State, ids: Set<string>): State {
 
 function followChat(orgId: string, threadId: string, after?: number): () => void {
   chatStreams.get(threadId)?.();
-  const close = threadApi.follow(orgId, threadId, (event) => onRunEvent(orgId, event), after);
+  const heard = (event: ApiRunEvent) => {
+    stir();
+    onRunEvent(orgId, event);
+  };
+  const close = threadApi.follow(orgId, threadId, heard, after);
   chatStreams.set(threadId, close);
   return () => {
     close();
@@ -1176,6 +1217,10 @@ const movesOnItsOwn = (run: ActiveRun) => run.status !== "waiting_approval" && r
 
 const isWaitingRun = (run: ActiveRun) => run.status === "waiting_desktop" && waitOf(run.localTurn) !== undefined;
 
+/** A bot is busy with it now, or about to be: not one that waits, for a person, a limit or its teammates. */
+const isAtWork = (run: ActiveRun) => run.status !== "waiting_handoff" && movesOnItsOwn(run) && !isWaitingRun(run);
+quietDependsOn({ workerSleeps: () => state.workerSleeps, isWorkGoingOn: () => state.runs.some(isAtWork) });
+
 /** Whether it's time to look at a chat you left again: a while after the last look when all its runs only wait. */
 function isCheckDue(threadId: string) {
   const runs = state.runs.filter((r) => r.threadId === threadId && movesOnItsOwn(r));
@@ -1201,7 +1246,7 @@ function stopCheckingWhileAway(threadId: string) {
 }
 
 async function checkLeftChats() {
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible" || isQuiet()) return;
   const orgId = state.org.id;
   let settled = false;
   await Promise.all(
@@ -1365,9 +1410,10 @@ const setThreadLoad = (threadId: string, load: ThreadLoad) =>
 /**
  * The newest page of messages, and the chat's approvals so their cards can show (a reply still
  * being written gets a stand-in, see withWaitingApprovals). `active` (null if that list failed)
- * sets this chat's runs. Messages that arrived on the stream meanwhile are kept.
+ * sets this chat's runs. Messages that arrived on the stream meanwhile are kept; when the chat was open
+ * all along (`cameBack`), so are the older ones you scrolled up to. Answers whether it worked.
  */
-async function loadMessages(orgId: string, threadId: string, active: ApiThreadRuns | null = null) {
+async function loadMessages(orgId: string, threadId: string, active: ApiThreadRuns | null = null, { cameBack = false } = {}): Promise<boolean> {
   const activeRuns = active?.runs ?? null;
   setThreadLoad(threadId, { status: "loading", hasOlder: state.threadLoads[threadId]?.hasOlder ?? false });
   try {
@@ -1384,14 +1430,18 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
       const kept = updated.map((m) => withKnownWait(m, st.messages.find((known) => known.id === m.id)?.waited));
       const page = withUnheardWaits(kept, st.messages, leftChatWaits.get(threadId) ?? []);
       const others = st.messages.filter((m) => m.threadId !== threadId);
-      const besidePage = st.messages.filter((m) => m.threadId === threadId && keepBesidePage(st, m, page));
+      // The page reaches back to a message that's here, so nothing is missing between it and the older ones.
+      const reachesBack = cameBack && page.length > 0 && st.messages.some((m) => m.id === page[0].id);
+      const isOlder = (m: Message) => reachesBack && Date.parse(m.createdAt) < Date.parse(page[0].createdAt);
+      const besidePage = st.messages.filter((m) => m.threadId === threadId && (isOlder(m) || keepBesidePage(st, m, page)));
+      const hasOlder = page.length === PAGE_SIZE && (!reachesBack || (st.threadLoads[threadId]?.hasOlder ?? true));
       const loaded = {
         ...st,
         // What only this page knows goes where it happened among the API's page (a failed reply's
         // notice), except a reply still being written: that one is now, so it stays last (the API
         // dates it when it's saved).
         messages: [...others, ...inTimeOrder([...page, ...besidePage.filter((m) => m.status !== "streaming")]), ...besidePage.filter((m) => m.status === "streaming")],
-        threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder: page.length === PAGE_SIZE } },
+        threadLoads: { ...st.threadLoads, [threadId]: { status: "ready" as const, hasOlder } },
       };
       const withCards = withWaitingApprovals(loaded, apiApprovals.map(toApproval), activeRuns ?? undefined);
       if (!active) return withRunStatus({ ...loaded, ...withCards });
@@ -1403,8 +1453,28 @@ async function loadMessages(orgId: string, threadId: string, active: ApiThreadRu
     shownFromCache.delete(threadId);
     leftChatWaits.delete(threadId);
     cacheMessages(orgId, threadId);
+    return true;
   } catch {
-    if (state.org.id === orgId) setThreadLoad(threadId, { status: "error", hasOlder: false });
+    if (state.org.id === orgId) setThreadLoad(threadId, { status: "error", hasOlder: cameBack && (state.threadLoads[threadId]?.hasOlder ?? false) });
+    return false;
+  }
+}
+
+/**
+ * This chat's runs as they are now, for a chat that was open but not followed for a while. The list has the
+ * last word on what the chat knew: a run that ended, or stopped to ask, isn't told again by the stream. A
+ * message sent while it was on its way may not be in it, so then it's asked for again.
+ */
+async function runsSinceQuiet(orgId: string, threadId: string): Promise<ApiThreadRuns | null> {
+  const known = () => state.runs.filter((r) => r.threadId === threadId).map((r) => r.id);
+  for (;;) {
+    const before = known();
+    const active = await threadApi.activeRuns(orgId, threadId).catch(() => null);
+    if (!active || state.org.id !== orgId) return active;
+    if (known().some((runId) => !before.includes(runId))) continue;
+    rememberWaits(threadId, active.runs);
+    set((st) => withRunStatus({ ...st, ...withActiveRuns(st, threadId, active.runs, active.lastEventId, { unfollowed: true }) }));
+    return active;
   }
 }
 
@@ -1571,7 +1641,8 @@ const chatActions = {
   },
   /**
    * Call when a chat opens; call what it returns when it closes. On the API this loads the
-   * chat's messages and follows its live updates. The mock has everything already.
+   * chat's messages and follows its live updates. On a server that sleeps it stops while nobody is
+   * there (`lib/quiet.ts`), and then catches up as if it opened again. The mock has everything already.
    */
   openThread(threadId: string): () => void {
     void followUpActions.loadFollowUps(threadId);
@@ -1584,21 +1655,49 @@ const chatActions = {
     // Opened for the first time since the page loaded: what this device kept, until the API answers.
     if (firstTime) void showCachedMessages(orgId, threadId);
     let closed = false;
-    let stopFollowing = () => {};
-    void (async () => {
+    let stopFollowing: (() => void) | null = null;
+    let isCatchingUp = false;
+    let hasLoaded = false;
+    let isBehind = false; // something may be missing: catch up again soon
+    const load = async (cameBack: boolean) => {
       // The chat's runs first. The stream starts at their `replayFrom`, just before the running
       // runs' first events, so it replays a reply's words and tool lines so far; the messages are
       // read after that, so nothing that happens in between is missed. If the list fails, the
       // stream starts from now, as a best effort.
-      const active = await threadApi.activeRuns(orgId, threadId).catch(() => null);
+      const active = cameBack ? await runsSinceQuiet(orgId, threadId) : await threadApi.activeRuns(orgId, threadId).catch(() => null);
       if (closed || state.org.id !== orgId) return;
       replayedUpTo.set(threadId, active?.lastEventId ?? 0); // without the list, the stream starts from now
       stopFollowing = followChat(orgId, threadId, active?.replayFrom);
-      await loadMessages(orgId, threadId, active);
-    })();
+      if (cameBack) stopCheckingWhileAway(threadId); // a message sent before the stream was back
+      const isLoaded = await loadMessages(orgId, threadId, active, { cameBack: hasLoaded });
+      hasLoaded ||= isLoaded;
+      isBehind = cameBack && !(active && isLoaded);
+    };
+    const catchUp = async () => {
+      if (closed || isCatchingUp || state.org.id !== orgId) return;
+      isCatchingUp = true;
+      stopFollowing?.();
+      stopFollowing = null;
+      void followUpActions.loadFollowUps(threadId);
+      if (state.lessonsLoaded.has(threadId)) void fetchChatLessons(orgId, threadId); // answered on another device
+      await load(true).finally(() => (isCatchingUp = false));
+    };
+    const opening = load(false);
+    const again = () => void opening.then(catchUp);
+    openChats.set(threadId, again);
+    const check = setInterval(() => {
+      if (isQuiet()) {
+        stopFollowing?.();
+        stopFollowing = null;
+      } else if (isBehind) void catchUp();
+    }, FOLLOW_CHECK_MS);
+    const stopHearing = onStirred(() => void opening.then(() => (stopFollowing ? undefined : catchUp())));
     return () => {
       closed = true;
-      stopFollowing();
+      clearInterval(check);
+      stopHearing();
+      if (openChats.get(threadId) === again) openChats.delete(threadId);
+      stopFollowing?.();
       // A bot still replying here: its reply still lands while you're elsewhere.
       if (state.org.id === orgId) checkWhileAway(threadId);
       // With what arrived while it was open, for next time.
@@ -1855,6 +1954,7 @@ async function saveGroup(save: () => Promise<ApiThread>): Promise<ActionResult> 
  * runs it started; the replies themselves arrive on the chat's event stream.
  */
 async function sendApiMessage(threadId: string, text: string, mentions: Participant[], attachments: BotFile[], delivery?: Delivery) {
+  stir(); // its answer comes on the stream
   const orgId = state.org.id;
   const local: Message = {
     id: `local-${id()}`, threadId, author: { type: "user", id: state.currentUserId },
@@ -1880,9 +1980,10 @@ async function sendApiMessage(threadId: string, text: string, mentions: Particip
     if (state.org.id === orgId) checkWhileAway(threadId);
   } catch (error) {
     const reason = failure(error).error;
+    const isUnsure = error instanceof ApiError && error.code === DATABASE_UNAVAILABLE; // it may have been saved before that
     set((st) => ({
       ...st,
-      messages: st.messages.map((m) => (m.id === local.id ? { ...m, status: "error" as const, error: `Not sent. ${reason}` } : m)),
+      messages: st.messages.map((m) => (m.id === local.id ? { ...m, status: "error" as const, error: isUnsure ? reason : `Not sent. ${reason}` } : m)),
     }));
   }
 }
@@ -5738,6 +5839,8 @@ export const useOrg = () => useStore(useCallback((s: State) => s.org, []));
 export const useOrgs = () => useStore(useCallback((s: State) => s.orgs, []));
 export const useAuthStatus = () => useStore(useCallback((s: State) => s.authStatus, []));
 export const useIsGuest = () => useStore(useCallback((s: State) => s.guest, []));
+/** True while the server's database doesn't answer, so nothing can be read or saved. Never in the demo. */
+export const useDatabaseAway = () => useStore(useCallback((s: State) => s.databaseAway && !s.guest, []));
 
 /*
  * The sign-up mode, asked once per page load (it only changes when the server restarts). Kept
@@ -5853,6 +5956,18 @@ export const useThreadLoad = (threadId: string) => useStore(useCallback((s: Stat
 /** True while a message in this chat waits for its reply to start: for a moment, or behind a reply being written. */
 export const useIsWaitingToStart = (threadId: string) =>
   useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId && r.queued), [threadId]));
+
+/** True while a message in this chat waits for the server's worker, and not behind a reply (ADR 0061). */
+export const useIsWaitingForWorker = (threadId: string) =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const runs = s.workerSleeps ? s.runs.filter((r) => r.threadId === threadId) : [];
+        return runs.some((r) => r.queued) && runs.every((r) => r.queued);
+      },
+      [threadId],
+    ),
+  );
 
 /** API only: whether this run is still going (or waits its turn, or for someone). */
 export const useIsRunGoing = (runId: string | undefined) =>

@@ -333,11 +333,9 @@ async def test_a_lost_wake_up_is_caught_by_the_clock() -> None:
         await office.catch_up()
         async with office.db() as db:
             assert await outbox.due(db, utcnow()) == []
-            assert await outbox.next_due(db, utcnow()) is None
         await office.bot_says(chat, "Hello?", catch_up=False)
         async with office.db() as db:
-            now = utcnow()
-            assert await outbox.next_due(db, now) == now
+            assert len(await outbox.due(db, utcnow())) == 1
         await outbox.catch_up(office.runs, utcnow())
         await office.idle()
         assert len(answers(office)) == 1
@@ -356,6 +354,7 @@ async def test_after_trouble_the_clock_knows_when_to_go_on(monkeypatch: pytest.M
             assert next_time is not None
             assert timedelta(minutes=59) < next_time - now <= timedelta(minutes=60)
             assert len(await outbox.due(db, now + timedelta(minutes=61))) == 1
+            assert await outbox.next_due(db, next_time) is None
 
 
 async def test_old_rows_go() -> None:

@@ -1866,6 +1866,8 @@ export interface MySlack {
   } | null;
   /** A code of yours is open until then. */
   codeUntil: ISODate | null;
+  /** Why this server can't have Slack at all, in one sentence. */
+  unavailable?: string | null;
 }
 
 export type SlackCode = { ok: true; message: string; expiresAt: ISODate } | { ok: false; error: string };

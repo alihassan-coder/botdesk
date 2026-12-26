@@ -45,9 +45,9 @@ Otherwise the card says what is asked, with *Open in BotDesk* and *Deny*. The bu
 
 **A routine set up from Slack reports in Slack.** The bot that makes it (the Manager) gives it a chat of its own (`routines.thread_id`), and that bot's first words begin a new thread there. Set up in BotDesk, it stays in BotDesk.
 
-**One timed job,** `catch_up_channels`, every ten minutes: chats that are behind, tries that are due, old rows. What is due and when it's next needed stand side by side in `channels/outbox.py` (`due`, `next_due`), for a server that sleeps in between. The same look happens when a process starts, and after the connection that brings it news was gone.
+**One timed job,** `catch_up_channels`, every ten minutes: chats that are behind, tries that are due, old rows. What is due and when it's next needed stand side by side in `channels/outbox.py` (`due`, `next_due`). The same look happens when a process starts, and after the connection that brings it news was gone.
 
-**Without Slack it costs nothing.** While no organization uses it, one query every ten minutes asks whether that's still so, and nothing else runs: no look at chats, no connection that listens. Saving an app tells the listener at once. Where the worker sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) nothing of Slack starts at all, and Settings says so before anyone makes an app.
+**Without Slack it costs nothing.** While no organization uses it, one query every ten minutes asks whether that's still so, and nothing else runs: no look at chats, and the outbox doesn't listen to the event bus, so no connection is kept open for it. Saving an app tells the listener at once. Where the worker sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) nothing of Slack starts at all: a line that's open, or an outbox that listens, would keep it awake for good. Settings says in one sentence that Slack needs a server that's always on, also for an app that was set up before; it can still be removed.
 
 ## Different from the design
 
@@ -69,9 +69,9 @@ A server that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) can't use Slack 
 
 A press needs no `response_url`: the card is changed by the same call as over a line.
 
-Until the mailbox works, a server that sleeps must not ask `outbox.next_due` when to wake up: `catch_up` does nothing there, so a chat that was due when it was switched over stays due, and would wake it again and again.
+Until the mailbox works, a server that sleeps isn't woken for Slack: `catch_up` does nothing there, so `catch_up_channels` names no next time (`_next_in_slack` in `jobs/tasks.py`). A chat that was due when it was switched over would otherwise wake it again and again.
 
-Left, once the queue of ADR 0061 is in `main`: two thin routes in the web app (one that Slack calls, one that the queue calls), a way to hand a letter to the API that proves where it comes from, and on such a server a field for the signing secret instead of the app key. **Unproven:** whether a real Slack gets its answer within 3 seconds there, whether its queue keeps the bytes as they are, and how long the first answer takes while the server wakes.
+Left: two thin routes in the web app (one that Slack calls, one that the queue calls), a way to hand a letter to the API that proves where it comes from, and on such a server a field for the signing secret instead of the app key. **Unproven:** whether a real Slack gets its answer within 3 seconds there, whether its queue keeps the bytes as they are, and how long the first answer takes while the server wakes.
 
 ## Why not
 

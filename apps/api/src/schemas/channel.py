@@ -29,7 +29,7 @@ class SlackAppOut(ApiModel):
     # broken: `problem` says in one sentence what a person has to do.
     state: Literal["on", "broken"]
     problem: str | None
-    # Another server seems to use the same keys, so some messages never get here.
+    # Another server seems to use the same keys: Slack gives each message to one of them, and both may answer.
     shared: bool
     last_heard_at: datetime | None
     people: int  # members who connected
@@ -63,6 +63,7 @@ class MySlackOut(ApiModel):
     open_url: str | None  # their conversation with the app
     account: MySlackAccountOut | None
     code_until: datetime | None  # a code of theirs is open until then
+    unavailable: str | None = None  # why this server can't have Slack at all, in one sentence
 
 
 class SlackCodeOut(ApiModel):

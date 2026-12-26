@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import ColumnElement, and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -763,7 +763,19 @@ class Computers:
                 logger.warning("Idle computer %s wasn't stopped: %s", row_id, error)
         return stopped
 
+    async def next_idle_stop(self, db: AsyncSession, after: datetime) -> datetime | None:
+        """When the next running computer has been idle for long enough, later than `after`."""
+        idle = timedelta(minutes=self.settings.computer_idle_minutes)
+        used = BotComputer.last_used_at
+        running = and_(BotComputer.remote_id != "", BotComputer.status == "running")
+        first = await db.scalar(select(func.min(used)).where(running, used > after - idle))
+        return first + idle if first is not None else None
+
     # Background work
+
+    @property
+    def has_background_work(self) -> bool:
+        return bool(self._background)
 
     def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(work)

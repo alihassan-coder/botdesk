@@ -1,6 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Request, Response, status
 
 from src.api.deps import AppSettings, ClientIp, CurrentUser, Db, Emails, Limiter, session_token
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import auth_controller
 from src.schemas.auth import (
     AuthOptionsOut,
@@ -33,6 +34,7 @@ async def sign_up(
 
 
 @router.post("/sign-in")
+@keeps_nothing
 async def sign_in(
     body: SignInIn, response: Response, db: Db, settings: AppSettings, limiter: Limiter, ip: ClientIp
 ) -> MeOut:
@@ -41,17 +43,19 @@ async def sign_in(
 
 
 @router.post("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
+@keeps_nothing
 async def sign_out(request: Request, response: Response, db: Db, settings: AppSettings) -> None:
     await auth_controller.sign_out(db, settings, response, session_token(request))
 
 
 @router.get("/me")
-async def me(user: CurrentUser, db: Db) -> MeOut:
+async def me(user: CurrentUser, db: Db, settings: AppSettings) -> MeOut:
     """Who is signed in. 401 if nobody is."""
-    return await auth_controller.me(db, user)
+    return await auth_controller.me(db, settings, user)
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+@keeps_nothing
 async def forgot_password(
     body: ForgotPasswordIn,
     db: Db,
@@ -72,9 +76,9 @@ async def reset_password(body: ResetPasswordIn, db: Db, limiter: Limiter, ip: Cl
 
 
 @router.patch("/me")
-async def update_profile(body: ProfileUpdate, user: CurrentUser, db: Db) -> MeOut:
+async def update_profile(body: ProfileUpdate, user: CurrentUser, db: Db, settings: AppSettings) -> MeOut:
     """Change your name or @handle (handles are unique), or your time zone (the web keeps it up to date)."""
-    return await auth_controller.update_profile(db, user, body)
+    return await auth_controller.update_profile(db, settings, user, body)
 
 
 @router.post("/change-password")

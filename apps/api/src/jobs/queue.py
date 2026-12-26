@@ -25,13 +25,16 @@ Tasks themselves are declared in a `JobRegistry` (see `jobs.tasks` and the backe
 "Background jobs").
 """
 
+import re
 import uuid
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from src.core.config import Settings
 
@@ -78,6 +81,11 @@ class JobQueue(Protocol):
         """How many workers are alive. Each holds its own line to Slack (ADR 0063)."""
         ...
 
+    async def nudge(self) -> None:
+        """Somebody watches a chat where nothing happens: if a job has waited for a while and no worker is
+        there, ask for one again. Does nothing where the worker is always on."""
+        ...
+
     async def wait_until_idle(self) -> None:
         """Wait until no job (other than periodic ones) is waiting or running. For tests."""
         ...
@@ -96,6 +104,9 @@ class JobEnv:
 
 
 Handler = Callable[..., Awaitable[None]]  # async def handler(env: JobEnv, **args) -> None
+# When a timed task has something to do next, later than the given moment. None: nothing is planned.
+NextDue = Callable[[JobEnv, AsyncSession, datetime], Awaitable[datetime | None]]
+_DAILY = re.compile(r"\d+ \d+ \* \* \*")
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,11 @@ class TaskDef:
     cron: str | None = None  # periodic: a cron line; the handler also gets `timestamp` (Unix seconds)
     # Put the job back when the worker shuts down while it runs (instead of dropping it).
     retry_after_shutdown: bool = False
+    next_due: NextDue | None = None
+
+    @property
+    def daily(self) -> bool:
+        return self.cron is not None and _DAILY.fullmatch(self.cron) is not None
 
 
 class JobRegistry:
@@ -115,18 +131,34 @@ class JobRegistry:
 
     @JOBS.task("gmail.poll", cron="*/2 * * * *")    # periodic: every 2 minutes, on one worker
     async def poll(env: JobEnv, timestamp: int) -> None: ...
+
+    A server may switch its worker off while there's nothing to do (ADR 0061). So a periodic task also says when it's
+    needed next (`next_due`), and which columns that goes by (`watches`): when the API changes one of them, the worker
+    is woken to look again. A task that runs once a day needs neither: it catches up when the worker wakes.
     """
 
     def __init__(self) -> None:
         self.tasks: dict[str, TaskDef] = {}
+        self.watched: defaultdict[type, set[str]] = defaultdict(set)
 
     def task(
-        self, name: str, *, cron: str | None = None, retry_after_shutdown: bool = False
+        self,
+        name: str,
+        *,
+        cron: str | None = None,
+        retry_after_shutdown: bool = False,
+        next_due: NextDue | None = None,
+        watches: tuple[InstrumentedAttribute[Any], ...] = (),
     ) -> Callable[[Handler], Handler]:
         def register(handler: Handler) -> Handler:
             if name in self.tasks:
                 raise ValueError(f"Two jobs are named {name!r}.")
-            self.tasks[name] = TaskDef(name, handler, cron, retry_after_shutdown)
+            task = TaskDef(name, handler, cron, retry_after_shutdown, next_due)
+            if cron and not task.daily and next_due is None:
+                raise ValueError(f"{name!r} must say when it's needed next (`next_due`): the worker may be asleep.")
+            self.tasks[name] = task
+            for column in watches:
+                self.watched[column.parent.mapper.class_].add(column.key)
             return handler
 
         return register

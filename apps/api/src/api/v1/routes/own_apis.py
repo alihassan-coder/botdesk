@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, status
 
 from src.api.deps import Db, OrgAccess, Runs
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import own_api_controller
 from src.schemas.own_api import OwnApiIn, OwnApiOut, OwnApiTestIn, OwnApiTestOut
 
@@ -23,6 +24,7 @@ async def add_own_api(body: OwnApiIn, access: OrgAccess, db: Db, runs: Runs) -> 
 
 
 @router.post("/test")
+@keeps_nothing
 async def try_own_api(body: OwnApiTestIn, access: OrgAccess, db: Db, runs: Runs) -> OwnApiTestOut:
     """Owners and admins: ask it once (a GET) before saving, and say what came of it. Saves nothing."""
     return await own_api_controller.try_api(db, access, body, runs.mcp)

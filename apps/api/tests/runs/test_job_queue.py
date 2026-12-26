@@ -162,6 +162,18 @@ def test_two_tasks_cannot_share_a_name() -> None:
         jobs.task("same")(one)
 
 
+def test_a_timed_task_says_when_it_is_needed_next() -> None:
+    """Or it would never run on a server whose worker sleeps until then (ADR 0061)."""
+    jobs = JobRegistry()
+
+    async def look(env: JobEnv, timestamp: int) -> None: ...
+
+    with pytest.raises(ValueError, match="'often' must say when it's needed next"):
+        jobs.task("often", cron="*/5 * * * *")(look)
+    jobs.task("daily", cron="40 3 * * *")(look)  # catches up when the worker wakes
+    assert [task.name for task in jobs.periodic] == ["daily"]
+
+
 async def test_closing_waits_until_a_running_job_let_go() -> None:
     """What a job still holds (a database connection) is gone before its owner closes it, or closing hangs."""
     jobs, started = JobRegistry(), asyncio.Event()

@@ -9,7 +9,7 @@ import pytest
 
 from tests.platform.test_migration_bindings import _alembic, _insert
 
-BEFORE, AFTER = "7a2e9c4b5d18", "c4a7e1d93f58"
+BEFORE, AFTER = "7d4a1f9c3e58", "c4a7e1d93f58"
 TABLES = {
     "channel_apps",
     "channel_accounts",

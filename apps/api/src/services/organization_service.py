@@ -15,7 +15,7 @@ from src.models import Membership, Organization, User
 from src.models.bot import SecurityLevel
 from src.runtime.policy import HIGHEST_WITHOUT_A_PERSON, LEVEL_NAMES, looser_than, strictest_level
 from src.schemas.organization import MemberOut, OrgOut
-from src.services import lesson_service, provider_service, thread_service
+from src.services import lesson_service, offer_service, provider_service, thread_service
 
 SLUG_TAKEN = "That address is taken. Try another."
 SLUG_ROOM = 56  # a slug made from a name: short enough for "-NN" within the column's 64
@@ -249,6 +249,7 @@ async def remove_member(
     # They leave its groups too (their open chats stop: `thread_service.can_follow`).
     groups = await thread_service.leave_groups(db, org_id=org_id, user_id=user_id)
     await lesson_service.member_left(db, org_id=org_id, user_id=user_id)
+    await offer_service.member_left(db, org_id=org_id, user_id=user_id)
     return MemberRemoved(keys=keys, groups=groups)
 
 

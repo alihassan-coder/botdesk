@@ -22,6 +22,7 @@ SAME = {
     "a letter too many": (EMAILS, "Summarrise yesterday's new emails"),
     "the key beside it": (EMAILS, "Summarise yesterfay's new emails"),
     "British and American": (EMAILS, "Summarize yesterday's new emails"),
+    "American, and mistyped": (EMAILS, "Sumarize yesterday's new emails"),
     "one of them or more": ("Check the new lead in HubSpot", "Check the new leads in HubSpot"),
     "from typed as form": ("List what came in from customers", "List what came in form customers"),
     "e-mail and email": ("Read my new e-mails first", "Read my new emails first"),

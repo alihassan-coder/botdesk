@@ -90,7 +90,6 @@ _AT_THE_END = tuple(
 _TWO_WORDS = ({"contact", "contract"}, {"country", "county"})
 _KEYS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
 _BESIDE = {pair for row in _KEYS for a, b in pairwise(row) for pair in (a + b, b + a)}
-_BESIDE |= {"sz", "zs"}  # beside each other, too, and "summarise" is "summarize"
 
 # A date that passes: a routine would go on naming it.
 _MONTHS = (
@@ -141,6 +140,14 @@ def stands_alone(text: str, *, called: Collection[str] = ()) -> bool:
     if _NAMES_A_DATE.search(plain) or _POINTS_BACK.search(plain):
         return False
     return sum(_counts_for(_bare(raw)) for raw in _said(text, called)) >= LEAST_WORDS
+
+
+def short_name(request: str, *, called: Collection[str] = (), limit: int = 60) -> str:
+    """What to call it: its first words, without the nice ones."""
+    said = " ".join(_said(request, called)).strip(_AROUND_WORDS)
+    if len(said) > limit:
+        said = said[:limit].rsplit(" ", 1)[0].rstrip(_AROUND_WORDS) + "\u2026"
+    return said[:1].upper() + said[1:]
 
 
 def mostly_in(request: str, text: str, *, called: Collection[str] = ()) -> bool:
@@ -211,6 +218,7 @@ def _is_a_slip(one: str, other: str) -> bool:
     """Two letters swapped, one left out, or the key beside it; or one of them and several ("email", "emails"). Never
     the first letter ("paid", "unpaid") nor the last, where names and forms differ ("simon", "simone"). A slip in a
     short word makes another word too easily."""
+    one, other = one.replace("z", "s"), other.replace("z", "s")  # "summarize" is "summarise"
     longer, ones, others = max(len(one), len(other)), one.removesuffix("s"), other.removesuffix("s")
     if ones == others:
         return longer > 4

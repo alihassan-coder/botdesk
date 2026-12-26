@@ -19,6 +19,7 @@ from src.models.lesson import Lesson
 from src.models.mcp_server import McpServer
 from src.models.memory_key import MemoryKey
 from src.models.oauth_flow import OAuthFlow
+from src.models.offer import Offer
 from src.models.organization import Membership, Organization
 from src.models.own_api import OwnApi
 from src.models.promotion import Promotion
@@ -61,6 +62,7 @@ __all__ = [
     "MemoryKey",
     "Message",
     "OAuthFlow",
+    "Offer",
     "Organization",
     "OwnApi",
     "PasswordResetToken",

@@ -39,6 +39,6 @@ People change a bot's email before it goes out, refuse an action and say why, or
 - A bot can still ignore a sentence in its prompt. "Didn't stick" and the numbers are there to show that, and a limit that must hold belongs in the bot's settings, not in a lesson.
 - Teaching for everyone changes the start of the bot's prompt, so its next task pays for it in full once (ADR 0050).
 - A bot that reads mail learns little from edits, and mostly from notes and from what people tell it. Better that than a lesson an email worded.
-- Two lessons that only look like rivals ("Answer customers in English", "Answer suppliers in German") are shown as if the second took the place of the first. Whoever wants both edits the new one to say both.
+- Two lessons that only look like rivals ("Keep emails under 100 words", "Keep reports under 100 words") are shown as if the second took the place of the first. Whoever wants both edits the new one to say both.
 - The three questions a day also cover "from now on…", so a fourth is answered with: put it in the instructions.
 - Migration `7d2c5e9b1a43`: the table `lessons`.

@@ -7,9 +7,11 @@ hear it counts for the same question asked again (`unheard_answer`)."""
 
 import json
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, exists, or_, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc
@@ -183,6 +185,18 @@ async def unfinished_calls(db: AsyncSession, turn: LocalTurn) -> list[ToolExecut
         .execution_options(populate_existing=True)
     )
     return list(calls)
+
+
+async def calls_going_on(db: AsyncSession, states: Collection[str]) -> list[datetime]:
+    """Since when each call to BotDesk's tools is being made for a turn in one of these states."""
+    calls = await db.scalars(
+        select(func.coalesce(ToolExecution.started_at, ToolExecution.created_at))
+        .join(LocalTurn, LocalTurn.run_id == ToolExecution.run_id)
+        .where(
+            LocalTurn.state.in_(states), _ITS_CALLS, ToolExecution.status == "started", ToolExecution.error.is_(None)
+        )
+    )
+    return [as_utc(since) for since in calls]
 
 
 # An agent that makes the same call, or asks the same question, again

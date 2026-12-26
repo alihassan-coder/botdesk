@@ -277,15 +277,18 @@ async def due(db: AsyncSession, settings: Settings, now: datetime) -> list[uuid.
 
 
 async def next_due(db: AsyncSession, settings: Settings, after: datetime) -> datetime | None:
-    """When the clock next moves an open turn on (`due`), later than `after`. What moves one by other means (an
+    """When the clock next moves an open turn on (`move_on`), later than `after`. What moves one by other means (an
     answer, a computer that comes back) is a job or a change of the turn, which wakes the worker by itself."""
     turns = await db.execute(select(LocalTurn, _HAS_BACKUP).where(LocalTurn.state.in_(OPEN_TURN_STATES)))
     moments = [moment for turn, has_backup in turns for moment in _moments(turn, has_backup, settings)]
+    # One that waits for a call goes on when its maker must have died (`_unfinished_calls`).
+    moments += [since + LONGEST_CALL for since in await record.calls_going_on(db, WITHOUT_AN_AGENT)]
     return min((moment for moment in moments if moment > after), default=None)
 
 
 def _moments(turn: LocalTurn, has_backup: bool, settings: Settings) -> list[datetime]:
-    """Every time at which the clock may move this turn on: the same as in `due`."""
+    """Every time at which the clock may move this turn on. Also one that then turns out to change nothing, as when
+    a backup model may not take over what already changed things: the later ones are here too."""
     offline = timedelta(hours=settings.local_turn_offline_hours)
     not_taken = timedelta(seconds=settings.local_turn_wait_seconds)
     moments: list[datetime | None] = []
@@ -299,7 +302,8 @@ def _moments(turn: LocalTurn, has_backup: bool, settings: Settings) -> list[date
         if turn.started_at is not None:
             moments.append(turn.started_at + core.most_work(settings) - timedelta(seconds=turn.worked_seconds))
     elif turn.state == "interrupted" and turn.waiting_since is not None:
-        moments.append(turn.waiting_since + (not_taken if has_backup else offline))
+        moments += [turn.waiting_since + not_taken] if has_backup else []
+        moments.append(turn.waiting_since + offline)
     elif turn.state == "waiting_limit" and turn.resume_at is not None:
         asked = turn.waiting_since if turn.waiting_reason == "ask" else None
         gives_up = asked and asked + timedelta(hours=settings.approval_expiry_hours)

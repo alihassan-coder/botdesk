@@ -5,7 +5,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { PageRequest } from "./sending";
@@ -48,6 +48,20 @@ export interface Taker {
 const ANSWER_MS = 20_000;
 const START_MS = 30_000;
 const CLOSE_MS = 5_000;
+/** How long after a tab closed something of it may still come. */
+const GONE_MS = 60_000;
+
+/**
+ * Chrome fetches pages ahead when a page asks for that (speculation rules), and those requests can't be held. It has no
+ * switch for it at its start: it's the setting "Preload pages", in the profile.
+ */
+async function loadsNothingAhead(profile: string): Promise<void> {
+  const file = join(profile, "Default", "Preferences");
+  await mkdir(join(profile, "Default"), { recursive: true });
+  const settings = await readFile(file, "utf8").then((text) => JSON.parse(text) as Record<string, Record<string, unknown>>).catch(() => ({}) as Record<string, Record<string, unknown>>);
+  if (settings.net?.network_prediction_options === 2) return;
+  await writeFile(file, JSON.stringify({ ...settings, net: { ...settings.net, network_prediction_options: 2 } }));
+}
 
 /** The browser to use, the most common first; null when there's none. */
 export function findBrowser(platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (path: string) => boolean = existsSync): string | null {
@@ -88,12 +102,20 @@ echo kept
 read -r _
 [ "$(ps -o lstart= -p "$1")" = "$began" ] && kill -9 "$1"`;
 
+/**
+ * What sends by itself, past everything that could hold it: Chrome's own requests aren't any page's. Found by letting a page
+ * try each while all it wanted to send was refused (Chrome 159). Reports of errors carry whatever address a page makes up.
+ */
+const OFF = "BackgroundFetch,PeriodicBackgroundSync,FetchLaterAPI,Reporting,NetworkErrorLogging,FedCm,WebIdentityDigitalCredentials,WebPayments,PrivateStateTokens";
+
 export class Chrome {
   private readonly pending = new Map<number, { resolve(result: Record<string, unknown>): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
   private readonly takers = new Set<Taker>();
   /** The tab each frame and each session is in. */
   private readonly frames = new Map<string, string>();
+  /** The same of frames that just went away: what a page sends as it closes comes after that. */
+  private readonly gone = new Map<string, string>();
   private readonly sessions = new Map<string, string>();
   private readonly sockets = new Sockets(
     (method, params, session) => this.send(method, params, session),
@@ -119,7 +141,7 @@ export class Chrome {
 
   /** `args`: more of Chrome's own, for tests. */
   static async start(program: string, profile: string, { headless = false, args: more = [] as string[] } = {}): Promise<Chrome> {
-    await mkdir(profile, { recursive: true });
+    await loadsNothingAhead(profile);
     const args = [
       "--remote-debugging-pipe",
       `--user-data-dir=${profile}`,
@@ -132,6 +154,7 @@ export class Chrome {
       "--disable-renderer-backgrounding",
       // Going back loads the page again, so that it's asked for like any other.
       "--disable-back-forward-cache",
+      `--disable-features=${OFF}`,
       ...(headless ? ["--headless=new"] : ["--start-minimized"]),
       ...more,
       "about:blank",
@@ -192,7 +215,14 @@ export class Chrome {
   }
 
   tabWith(frame: string): string {
-    return this.frames.get(frame) ?? "";
+    return this.frames.get(frame) ?? this.gone.get(frame) ?? "";
+  }
+
+  private leaves(frame: string): void {
+    const tab = this.frames.get(frame);
+    if (!tab || !this.frames.delete(frame)) return;
+    this.gone.set(frame, tab);
+    setTimeout(() => this.gone.delete(frame), GONE_MS).unref();
   }
 
   /** Sends it, just as it is. False when the page doesn't want it any more: then nothing was sent. */
@@ -269,8 +299,8 @@ export class Chrome {
     else if (method === "Target.detachedFromTarget") this.sessions.delete(String(params.sessionId));
     else if (method === "Page.frameAttached" && tab) this.frames.set(String(params.frameId), tab);
     // Moved into a process of its own, a window is still there.
-    else if (method === "Page.frameDetached" && tab && params.reason !== "swap") this.frames.delete(String(params.frameId));
-    else if (method === "Target.targetDestroyed") this.frames.forEach((its, frame) => its === params.targetId && this.frames.delete(frame));
+    else if (method === "Page.frameDetached" && tab && params.reason !== "swap") this.leaves(String(params.frameId));
+    else if (method === "Target.targetDestroyed") this.frames.forEach((its, frame) => its === params.targetId && this.leaves(frame));
     else if (method === "Runtime.consoleAPICalled") this.sockets.heard(params, session);
     else if (method === "Debugger.paused") this.sockets.began(session);
     else if (method === "Fetch.requestPaused") void this.paused(params as unknown as Parameters<Chrome["paused"]>[0]);
@@ -298,8 +328,8 @@ export class Chrome {
   private async paused({ requestId: id, frameId: frame, request, resourceType: type, redirectedRequestId: before = "" }: { requestId: string; frameId: string; request: PageRequest; resourceType: string; redirectedRequestId?: string }): Promise<void> {
     const isPage = type === "Document";
     // The word that there's a new window in a page can come after what it wants. A worker's own never comes.
-    for (let look = 0; look < 10 && !this.frames.has(frame) && (isPage || request.method !== "GET"); look++) await new Promise((resolve) => setTimeout(resolve, 20));
-    this.offers({ id, request, tab: this.frames.get(frame) ?? "", frame, isPage, type, before });
+    for (let look = 0; look < 10 && !this.tabWith(frame) && (isPage || request.method !== "GET"); look++) await new Promise((resolve) => setTimeout(resolve, 20));
+    this.offers({ id, request, tab: this.tabWith(frame), frame, isPage, type, before });
   }
 
   /** To the one it's most of. What isn't of the web stays in the browser, and what's nobody's is the person's own. */

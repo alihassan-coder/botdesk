@@ -47,8 +47,8 @@ export interface DesktopApi {
   nextTurn(waitSeconds: number, running: string[], signal?: AbortSignal): Promise<LocalTurn | null>;
   sendEvents(turnId: string, events: TurnEvent[]): Promise<{ stop: boolean }>;
   askPermission(turnId: string, ask: PermissionAsk, waitSeconds: number, signal?: AbortSignal): Promise<PermissionAnswer>;
-  /** The agent stopped waiting for this question: if nobody answered it, it expires on the server. */
-  withdrawPermission(turnId: string, requestId: string): Promise<void>;
+  /** The agent stopped waiting for this question: if nobody answered it, it expires on the server. `why`: what the card says. */
+  withdrawPermission(turnId: string, requestId: string, why?: "person-acted"): Promise<void>;
   /** The bot's tools for this turn. A server from before them answers 404. */
   listTools(turnId: string, signal?: AbortSignal): Promise<BotTools>;
   /** Makes a call, or asks how it's going: repeats with the same `callId` are the same call. */
@@ -144,8 +144,8 @@ export function createDesktopApi({ link, fetch }: { link: Link; fetch: Fetch }):
       const { data } = await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/permissions?wait=${seconds}`, { body: ask, signal, timeoutMs: seconds * 1000 + SLACK_MS });
       return parsePermissionAnswer(data);
     },
-    async withdrawPermission(turnId, requestId) {
-      await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/permissions/${encodeURIComponent(requestId)}/withdraw`, { body: {} });
+    async withdrawPermission(turnId, requestId, why) {
+      await call("POST", `/desktop/turns/${encodeURIComponent(turnId)}/permissions/${encodeURIComponent(requestId)}/withdraw`, { body: why ? { why } : {} });
     },
     async listTools(turnId, signal) {
       return parseTools((await call("GET", `/desktop/turns/${encodeURIComponent(turnId)}/tools`, { signal, timeoutMs: LIST_TOOLS_MS })).data);

@@ -103,7 +103,7 @@ class PretendWindow implements BrowserDriver {
   tell = (note: string) => void this.notes.push(note);
 }
 /** What a page wants to send. */
-const wants = (path: string, more: Partial<Waiting> = {}): Waiting => ({ title: `Click for ${path}`, words: "Go", where: "", address: SHOP, sends: [{ method: "POST", address: `https://shop.example.com${path}`, fields: [], unread: "", through: null }], asks: "", picture: null, ...more });
+const wants = (path: string, more: Partial<Waiting> = {}): Waiting => ({ title: `Click for ${path}`, words: "Go", where: "", address: SHOP, sends: [{ method: "POST", address: `https://shop.example.com${path}`, fields: [], unread: "", through: null }], asks: "", dropped: new AbortController().signal, picture: null, ...more });
 
 function setUp(answer: (ask: BrowseAsk) => boolean | BrowseAnswer | Promise<boolean | BrowseAnswer> = () => true) {
   const window = new PretendWindow();

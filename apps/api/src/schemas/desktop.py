@@ -273,6 +273,13 @@ class PermissionAsk(ApiModel):
         return self
 
 
+class PermissionWithdraw(ApiModel):
+    """`why`: `person-acted` when a person did something in the bot's browser window while its question waited there,
+    so what a yes would have sent is dropped (ADR 0064). None: the agent stopped waiting."""
+
+    why: Literal["person-acted"] | None = None
+
+
 class PermissionAnswer(ApiModel):
     decision: Literal["allow", "deny", "pending"]
     approval_id: uuid.UUID | None = None

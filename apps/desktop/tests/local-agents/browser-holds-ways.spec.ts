@@ -72,7 +72,7 @@ test("what's sent together is one card; what comes after it another", async () =
   await close();
 });
 
-test("a page the bot opened may load by POST until the bot has used it; in a new tab again", async () => {
+test("a page the bot opened may load by POST until the bot has used it; another site in a new tab still may", async () => {
   const { first, call, use, close } = await sites.visit(at("/loads"));
   expect(first.text).toContain("Your mails");
   expect((await call("open", { url: at("/loads") })).text).toContain("Your mails");
@@ -81,7 +81,7 @@ test("a page the bot opened may load by POST until the bot has used it; in a new
   const used = await call("open", { url: at("/loads") });
   expect(used.text).toContain("No answer");
   expect(used.text).toContain("tried to save or send something by itself; nothing was sent");
-  expect((await call("open", { url: at("/loads"), new_tab: true })).text).toContain("Your mails");
+  expect((await call("open", { url: at("/loads", "news.example.org"), new_tab: true })).text).toContain("Your mails");
   expect((await call("back")).text).toContain("No answer");
   await close();
 });

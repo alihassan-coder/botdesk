@@ -2,6 +2,7 @@
  * What a page wants to send, read from the request itself (ADR 0064): its method and address, and what's in it, in words
  * a person can read. A press can do anything; this is what it did. What can't be read is said, never left out. Pure.
  */
+import { createHash } from "node:crypto";
 import { siteOf } from "./page";
 import { MESSAGE } from "./sockets";
 import { addressSoundsFinal, formSoundsFinal, soundsFinal, soundsLikeCode, soundsPrivate, withoutAccountNumbers } from "./words";
@@ -64,6 +65,25 @@ export const isDisguised = (request: PageRequest): boolean => methodOf(request) 
 
 /** Two that are the same to the site: sent again, one stands for the other. */
 export const isSameRequest = (one: PageRequest, other: PageRequest): boolean => one.method === other.method && one.url === other.url && bodyOf(one) !== null && bodyOf(other)?.equals(bodyOf(one)!) === true;
+
+/** From which page or site it says it is; "" when it doesn't. */
+export const saidFrom = (request: PageRequest): string => [headerOf(request, "origin"), headerOf(request, "referer")].find((each) => URL.canParse(each)) ?? "";
+
+const hashOf = (what: unknown): string => createHash("sha256").update(JSON.stringify(what)).digest("base64");
+/** The request to the letter, as one short word. */
+export const exactly = (request: PageRequest): string => hashOf([request.method, request.url, request.postDataEntries ?? []]);
+
+/** A time, or a number of its own: a page that tries again may write another. */
+const MARK = /^(?:\d{10,}(?:\.\d+)?|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-][\d:]+)?|(?=[^\d]*\d)[\w+/=-]{16,}|0\.\d{6,})$/i;
+/** What it comes to, however a page marks it anew. */
+export function gistOf(request: PageRequest): string {
+  if (!URL.canParse(request.url)) return exactly(request);
+  const { origin, pathname, searchParams } = new URL(request.url);
+  const { pairs, unread } = pairsOf(request);
+  if (unread) return exactly(request);
+  const said = [...[...searchParams].map(([label, value]) => ({ label, value })), ...pairs].filter(({ value }) => !MARK.test(value)).map(({ label, value }) => `${label}=${value}`);
+  return hashOf([request.method, origin, pathname, said.sort()]);
+}
 
 /* ---------- What goes without asking ---------- */
 
@@ -256,7 +276,8 @@ function shown(label: string, value: string, typed: readonly string[], secrets: 
   if (value === "") return { label: name, value };
   const isAll = (words: readonly string[]) => words.some((each) => each.trim() !== "" && each.trim() === value.trim());
   if (isAll(secrets)) return { label: name, value: "", covered: "private" };
-  const left = withoutTyped(withoutAccountNumbers(value), secrets, "[covered]");
+  // In an amount, three digits of a code are a coincidence.
+  const left = withoutTyped(withoutAccountNumbers(value), secrets, "[covered]", matters(label) ? 6 : 3);
   // The number of an account has a name of its own, and its last four say which one it is.
   if (/^\[a card or account number ending in \w{4}\]$/.test(left)) return { label: name, value: left };
   if (isPrivateValue(label, value)) return { label: name, value: "", covered: "private" };
@@ -275,9 +296,9 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
  * The text without the words a person typed: also as an address or a page's source writes them, and whatever the case.
  * Words so short that they'd be found anywhere stay, and so do numbers a person counts with.
  */
-export function withoutTyped(text: string, typed: readonly string[], cover: string): string {
+export function withoutTyped(text: string, typed: readonly string[], cover: string, leastDigits = 5): string {
   const GAP = "\ufdd0"; // no letter of any script
-  const told = [...new Set(typed.map((each) => each.trim()))].filter((each) => (/^[\d\s.,]*$/.test(each) ? each.length > 4 : [...each].length > (UNSPACED.test(each) ? 1 : 2)));
+  const told = [...new Set(typed.map((each) => each.trim()))].filter((each) => (/^[\d\s.,]*$/.test(each) ? each.length >= leastDigits : [...each].length > (UNSPACED.test(each) ? 1 : 2)));
   let left = text;
   for (const each of told.sort((one, other) => other.length - one.length)) {
     left = left.replaceAll(each, (found, at: number) => (isWord(each) && (/[\p{L}\p{N}]$/u.test(left.slice(0, at)) || /^[\p{L}\p{N}]/u.test(left.slice(at + found.length))) ? found : GAP));

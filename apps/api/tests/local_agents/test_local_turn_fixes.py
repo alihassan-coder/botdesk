@@ -44,6 +44,20 @@ async def test_a_withdrawn_question_stops_waiting_for_a_person(desk: Desk) -> No
     assert again.json() == {**again.json(), "decision": "deny", "message": "Nobody answered in time."}
 
 
+async def test_the_card_says_when_the_person_did_something_in_the_window_meanwhile(desk: Desk) -> None:
+    _, turn = await _working(desk)
+    await desk.post(turn["id"], "permissions", _ask())
+
+    withdrawn = await desk.post(turn["id"], "permissions/req-1/withdraw", {"why": "person-acted"})
+
+    assert withdrawn.status_code == 204, withdrawn.text
+    approval = await _approval(desk)
+    assert approval.status == "expired"
+    assert approval.note == "You did something in the window meanwhile. The bot looks again."
+    [(_, decided)] = await desk.events((await desk.turns())[0].run_id, "approval_decided")
+    assert decided["approval"]["note"] == approval.note
+
+
 async def test_withdrawing_is_safe_to_repeat_and_never_undoes_a_decision(desk: Desk) -> None:
     _, turn = await _working(desk)
     await desk.post(turn["id"], "permissions", _ask())

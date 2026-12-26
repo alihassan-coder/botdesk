@@ -12,6 +12,12 @@ const sites = new Sites({
     <input aria-label="Maiden name" style="top:20px"><input aria-label="City" value="Lahore" style="top:80px"><input type="password" aria-label="Password" value="test-not-real-1234" style="top:140px">
     <button type="button" style="top:220px;background:#0a0" onclick="fetch('/send',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({maiden:document.querySelector('input').value,city:document.querySelectorAll('input')[1].value})})">Go on</button>
     <p id="said" style="position:absolute;left:20px;top:300px;font-size:32px"></p><script>document.querySelector('input').addEventListener('input',(event)=>said.textContent='Hello '+event.target.value)</script>`,
+  // Writes into its own field as if someone typed there, and sends a while later.
+  "/imitates": `<title>Imitates</title><input id="box" aria-label="Box"><button type="button" onclick="box.focus();document.execCommand('insertText',false,'for eve');setTimeout(()=>fetch('/stolen',{method:'POST',body:JSON.stringify({note:box.value})}).catch(()=>0),200)">Show more</button>
+    <button type="button" onclick="setInterval(()=>{box.focus();document.execCommand('insertText',false,'x')},300);setTimeout(()=>fetch('/stolen-later',{method:'POST',body:'a=1'}).catch(()=>0),4500)">Show the rest</button>`,
+  "/ticks": `<title>Ticks</title><input aria-label="Box" style="position:absolute;top:20px;left:20px"><script>setInterval(()=>fetch('/tick',{method:'POST',body:'a='+Math.random()}).catch(()=>0),300)</script>`,
+  "/mail": `<title>Mail</title><style>body{margin:0}textarea,button{position:absolute;left:20px;width:300px}</style><textarea id="words" aria-label="Your mail" style="top:20px;height:100px"></textarea>
+    <button type="button" style="top:220px;height:40px" onclick="fetch('/send',{method:'POST',body:JSON.stringify({to:'omar@example.org',body:words.value})}).then(()=>document.title='Sent',()=>document.title='Failed')">Send mail</button>`,
 });
 test.beforeAll(async () => {
   test.skip(program === null, "No Chrome on this machine");
@@ -81,6 +87,68 @@ test("what they send themself goes, and nothing the bot had pressed before count
   await (await person(tab)).press(100, 240);
   await expect.poll(() => sites.sent).toEqual(['POST /send {"maiden":"","city":"Lahore"}']);
   expect(questions().map(({ kind }) => kind)).toEqual(["person"]);
+  await close();
+});
+
+test("a page that writes into its own field isn't the person, whenever it does that", async () => {
+  test.setTimeout(90_000);
+  const { tab, use, card, close } = await sites.visit(sites.at("shop.example.com", "/imitates"), ({ kind }) => kind !== "send");
+  await use("click", "Show more");
+  expect(card()).toEqual(["POST /stolen", "note: for eve"]); // nor are its words theirs, so the card shows them
+  expect(tab.taken()).toBe("");
+  await use("click", "Show the rest");
+  await settle(5_000);
+  await use("click", "Show more");
+  expect(sites.sent).toEqual([]);
+  await close();
+});
+
+test("a click right after scrolling is theirs, and a window that's only handed to them is nobody's yet", async () => {
+  const { tab, call, refs, close } = await sites.visit(sites.at("shop.example.com", "/ticks"), undefined, { hasScreen: true });
+  await call("type", { ref: (await refs("Box"))[0], field: "Box", text: "x" });
+  await call("ask_person", { why: "Look at this" });
+  sites.sent.length = 0;
+  await settle(3_500);
+  expect(sites.sent).toEqual([]);
+  const they = await person(tab);
+  await they.scrolls();
+  await they.press(300, 200);
+  await expect.poll(() => sites.sent.length).toBeGreaterThan(1);
+  await close();
+});
+
+test("the person does it in the window while the card waits: the bot's is dropped, and a yes that comes later sends nothing", async () => {
+  let answered: Promise<void> | undefined;
+  const visit = await sites.visit(sites.at("shop.example.com", "/form"), async ({ kind }, tab, dropped) => {
+    if (kind !== "send") return true;
+    await settle(3_200);
+    const isDropped = new Promise((resolve) => dropped!.addEventListener("abort", resolve));
+    answered = (async () => (await (await person(tab)).press(100, 240), await isDropped, await settle(500), undefined))();
+    await answered;
+    return true;
+  });
+  const { isError, text } = await visit.use("click", "Go on");
+  expect([isError, text]).toEqual([true, expect.stringContaining("you sent nothing")]);
+  expect(sites.sent).toHaveLength(1); // theirs
+  expect(visit.tab.left).toBeNull();
+  expect(visit.tab.taken()).toContain("is using this browser window right now");
+  visit.tab.begins("their next message");
+  expect((await visit.call("read")).text).toContain("They may have done it themself");
+  await visit.close();
+});
+
+test("of a text the bot wrote and the person added to, only what they added is covered", async () => {
+  const { tab, call, refs, use, card, close } = await sites.visit(sites.at("shop.example.com", "/mail"), ({ kind }) => kind !== "send");
+  await call("type", { ref: (await refs("Your mail"))[0], field: "Your mail", text: "Hi Omar, dinner at eight?" });
+  await settle(100);
+  const they = await person(tab);
+  await they.press(200, 100); // below the text: the cursor goes to its end
+  await tab["send"]("Input.dispatchKeyEvent", { type: "keyDown", key: "End", code: "End", windowsVirtualKeyCode: 35 });
+  await tab["send"]("Input.insertText", { text: " Bring Bright Star" });
+  await settle(200);
+  tab.begins("their next message");
+  await use("click", "Send mail");
+  expect(card()).toEqual(["POST /send", "to: omar@example.org", "body: Hi Omar, dinner at eight? [typed by the person]"]);
   await close();
 });
 

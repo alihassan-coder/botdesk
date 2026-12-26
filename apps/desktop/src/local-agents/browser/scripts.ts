@@ -267,7 +267,7 @@ export const DISARM = `(() => {
 /**
  * Puts the cursor into a field, with all of what's in it selected, so that typing replaces it. A field for a date or
  * a time has parts of its own to type in, so it's filled in here: "filled". "" when it isn't the field that was looked at
- * any more, or can't be typed into. Until `typedInto`, what's typed is the bot's.
+ * any more, or can't be typed into.
  */
 export const focusField = (what: Found, text: string): string => `(() => {
   ${DESCRIBE}
@@ -283,7 +283,6 @@ export const focusField = (what: Found, text: string): string => `(() => {
   if (typeof el.select === 'function') el.select();
   else getSelection().selectAllChildren(el);
   if (!holds(el, document.activeElement)) return '';
-  globalThis.botdeskTypes = true;
   globalThis.botdeskTyped?.delete(el);
   return 'ready';
 })()`;
@@ -291,8 +290,8 @@ export const focusField = (what: Found, text: string): string => `(() => {
 /** The bot has typed. Answers whether the cursor is still in the field. */
 export const typedInto = ({ element }: Found): string => `(() => {
   ${DESCRIBE}
-  globalThis.botdeskTypes = false;
   const el = numbered(${element.ref});
+  if (el) globalThis.botdeskTyped?.delete(el);
   return Boolean(el) && holds(el, document.activeElement);
 })()`;
 
@@ -321,38 +320,75 @@ export const pickOption = (what: Found, option: string): string => `(() => {
   return true;
 })()`;
 
-/** What the app hears from the scripts: `{"here": …}`, or what the person typed into which field. */
+/** What the app hears from the scripts, each a `Told`. */
 export const TELL = "botdeskPerson";
 
+/** Something real happened in a page: a mouse or keys, the person's or the bot's own. By when it was, the app knows whose. */
+export interface Told {
+  at: number;
+  /** "pointermove", "wheel", "pointerdown" or "keydown"; "" for `field`. */
+  here: string;
+  /** It's a click, or a key that presses something. */
+  presses: boolean;
+  /** Something came into this field, and what that is: without what was in it before. Also when the page does that itself. */
+  field: string;
+  value: string;
+  /** A password, a card or a code. */
+  isSecret: boolean;
+}
+
 /**
- * In every page from its beginning: tells when a person is at the window, and remembers which fields they typed into, so
- * that nobody else sees what's in them. The bot's own mouse never moves by anything, it's only somewhere else.
+ * In every page from its beginning: tells of a person at the window, and what comes into which field, so that nobody else
+ * sees what they typed. Only what a real mouse and real keys did counts as somebody's; what a page does by itself may look
+ * just like typing (`execCommand`). The bot's own mouse never moves by anything, it's only somewhere else.
  */
 export const WATCH = `(() => {
   if (globalThis.botdeskTyped) return;
   const typed = (globalThis.botdeskTyped = new Map());
-  const tell = (what) => { try { globalThis.${TELL}(JSON.stringify(what)); } catch {} };
+  const tell = (what) => { try { globalThis.${TELL}(JSON.stringify({ at: Date.now(), here: '', presses: false, field: '', value: '', isSecret: false, ...what })); } catch {} };
   let told = 0;
   const here = (event) => {
-    if (!event.isTrusted || (event.type === 'pointermove' && !event.movementX && !event.movementY) || Date.now() - told < 500) return;
-    told = Date.now();
-    tell({ here: event.type });
+    if (!event.isTrusted) return;
+    if (event.type === 'keydown' && ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock'].includes(event.key)) return; // a window is changed so, too
+    const acts = event.type === 'pointerdown' || event.type === 'keydown';
+    if (!acts && ((event.type === 'pointermove' && !event.movementX && !event.movementY) || Date.now() - told < 500)) return;
+    if (!acts) told = Date.now();
+    tell({ here: event.type, presses: event.type === 'pointerdown' || event.key === 'Enter' || event.key === ' ' });
   };
   for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(type, here, { capture: true, passive: true });
-  addEventListener('input', (event) => {
-    if (!event.isTrusted || globalThis.botdeskTypes) return;
+
+  const valueOf = (el) => String(el.value ?? el.innerText ?? '');
+  const fieldOf = (event) => {
     const el = event.composedPath()[0];
-    if (!(el instanceof Element) || ['checkbox', 'radio'].includes(el.type) || el.tagName === 'SELECT') return;
-    if (!typed.has(el)) typed.set(el, Math.random().toString(36).slice(2));
-    tell({ field: typed.get(el), value: String(el.value ?? el.innerText).slice(0, 2000) });
+    return !(el instanceof Element) || ['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'image', 'range', 'color'].includes(el.type) || el.tagName === 'SELECT' ? null : el;
+  };
+  const before = (event) => {
+    const el = event.isTrusted && fieldOf(event);
+    if (el && !typed.has(el) && (el.isContentEditable || 'value' in el)) typed.set(el, { id: Math.random().toString(36).slice(2), was: valueOf(el), isSecret: false });
+  };
+  for (const type of ['focusin', 'pointerdown', 'keydown', 'beforeinput']) addEventListener(type, before, { capture: true, passive: true });
+  addEventListener('input', (event) => {
+    const el = event.isTrusted && fieldOf(event);
+    if (!el) return;
+    if (!typed.has(el)) typed.set(el, { id: Math.random().toString(36).slice(2), was: '', isSecret: false });
+    const field = typed.get(el);
+    const [was, now] = [field.was, valueOf(el)];
+    // What the site or the bot had put there isn't theirs: only what differs.
+    let from = 0;
+    while (from < was.length && from < now.length && was[from] === now[from]) from++;
+    let end = 0;
+    while (end < was.length - from && end < now.length - from && was.at(-1 - end) === now.at(-1 - end)) end++;
+    field.isSecret ||= el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(String(el.getAttribute('autocomplete')).toLowerCase());
+    tell({ field: field.id, value: now.slice(from, now.length - end).slice(0, 4000), isSecret: field.isSecret });
   }, { capture: true });
 })()`;
 
 /**
  * For a picture of the page: how wide it is, where the element with this number is, and what's covered: what the person
- * `typed`, wherever the page shows it, passwords, cards and codes, and windows of other sites, which nobody can look into.
+ * `typed`, wherever the page shows it, and the `fields` they did it in, passwords, cards and codes, and windows of other
+ * sites, which nobody can look into.
  */
-export const areas = (ref: number, typed: string[]): string => `(() => {
+export const areas = (ref: number, typed: string[], typedIn: string[]): string => `(() => {
   ${DESCRIBE}
   const boxOf = (el) => { const { x, y, width, height } = el.getBoundingClientRect(); return { x, y, width, height }; };
   const isOwn = (el) => el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(attr(el, 'autocomplete').toLowerCase());
@@ -360,7 +396,7 @@ export const areas = (ref: number, typed: string[]): string => `(() => {
   const theirs = ${JSON.stringify(typed)};
   const isTheirs = (text) => theirs.some((each) => text.includes(each));
   const own = [...document.querySelectorAll('input, textarea')].filter((el) => el.value && (isOwn(el) || isTheirs(el.value)));
-  const fields = [...(globalThis.botdeskTyped || new Map()).keys()].filter((el) => el.isConnected);
+  const fields = [...(globalThis.botdeskTyped || new Map())].filter(([el, { id }]) => el.isConnected && ${JSON.stringify(typedIn)}.includes(id)).map(([el]) => el);
   const said = [];
   if (theirs.length > 0) for (const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT); walker.nextNode();) {
     if (!isTheirs(walker.currentNode.data)) continue;

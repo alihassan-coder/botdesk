@@ -133,6 +133,8 @@ FROM_OUTSIDE = ("from-botdesk", "from-the-web")
 ANOTHER_QUESTION = (
     "This isn't what was asked before under the same number, so the answer doesn't count for it. Ask anew."
 )
+# On the card of a step in the bot's browser that a person overtook (ADR 0064).
+PERSON_ACTED = "You did something in the window meanwhile. The bot looks again."
 # The bot's browser on the computer it works on was never switched on, or was switched off meanwhile (ADR 0058).
 NO_BROWSER = (
     "This bot may not use websites in a browser on this computer. An owner, an admin or whoever made the bot can "
@@ -772,11 +774,15 @@ async def _given_by_a_person(db: AsyncSession, run: Run, ask: PermissionAsk) -> 
     return "written by a person" if address in given else None
 
 
-async def withdraw_permission(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, request_id: str) -> None:
+async def withdraw_permission(
+    db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, request_id: str, *, person_acted: bool = False
+) -> None:
     """The agent stopped waiting for its question (it cancelled it, or moved on): if a person still has to
     answer it, it expires now, so nobody approves an action that will never run. A question already
-    decided, never asked, or of an ended turn is left as it is; safe to repeat."""
-    await _withdraw(db, desktop_id, turn_id, _call_id(QUESTION, request_id))
+    decided, never asked, or of an ended turn is left as it is; safe to repeat. `person_acted`: they did something in
+    the bot's browser window meanwhile, and the card says so (ADR 0064)."""
+    why = PERSON_ACTED if person_acted else None
+    await _withdraw(db, desktop_id, turn_id, _call_id(QUESTION, request_id), why)
 
 
 async def withdraw_call(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, call_id: str) -> None:
@@ -785,14 +791,16 @@ async def withdraw_call(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.U
     await _withdraw(db, desktop_id, turn_id, botdesk_call_id(call_id))
 
 
-async def _withdraw(db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, tool_call_id: str) -> None:
+async def _withdraw(
+    db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, tool_call_id: str, why: str | None = None
+) -> None:
     turn, run = await _desktops_turn(db, desktop_id, turn_id)
     if turn.state not in OPEN_TURN_STATES:
         return
     recorded = await tool_execution_service.find(db, run.id, tool_call_id)
     if recorded is None or recorded.approval is None:
         return
-    await expire_questions(db, turn, [recorded.approval.id])
+    await expire_questions(db, turn, [recorded.approval.id], why=why)
     if tool_call_id.startswith(f"{QUESTION}:"):
         _agent_knows(recorded.execution)
 

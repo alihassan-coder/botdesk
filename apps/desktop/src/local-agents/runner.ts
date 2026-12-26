@@ -132,6 +132,8 @@ export class Runner {
   private nudge = new AbortController();
   private pendingReport: DetectedAgent[] | null = null;
   private slotWaiters: (() => void)[] = [];
+  /** Questions about the browser that were dropped there, until the server knows. Before that a yes to one could still count. */
+  private readonly dropping = new Set<Promise<void>>();
   private loopDone: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: RunnerOptions) {
@@ -430,10 +432,11 @@ export class Runner {
   }
 
   /** Asks the server until it decides: it answers "pending" while a person hasn't. A stopped turn answers deny at once. */
-  private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal, waiting?: () => void): Promise<PermissionDecision> {
+  private async relayPermission(turnId: string, ask: PermissionAsk, running: Running, batch: EventBatch, withdrawn?: AbortSignal, waiting?: () => void, dropped?: AbortSignal): Promise<PermissionDecision> {
     if (!ask.kind.startsWith("site-") && readsBrowsers(ask)) return { decision: "deny", message: "That's where the bots' browser keeps the person's sign-ins, and nobody may read or change it. Use your browser tools instead." };
     const question = sanitizeAsk(guardToolSettings(ask));
-    const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
+    const stops = withdrawn && dropped ? AbortSignal.any([withdrawn, dropped]) : withdrawn;
+    const outcome = await this.askUntilAnswered(running, batch, stops, async (signal): Promise<PermissionDecision | null> => {
       const { decision, message, park, mayLeaveSite } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
       delete question.picture; // the server has it now
       if (decision !== "pending") return { decision, ...(message ? { message } : {}), ...(mayLeaveSite ? { mayLeaveSite } : {}) };
@@ -452,7 +455,7 @@ export class Runner {
         void this.withdraw(running, () => this.options.api.withdrawPermission(turnId, question.requestId));
         return { decision: "deny", message: "BotDesk couldn't reach the server to ask for approval." };
       case "withdrawn":
-        void this.withdraw(running, () => this.options.api.withdrawPermission(turnId, question.requestId));
+        if (!dropped?.aborted) void this.withdraw(running, () => this.options.api.withdrawPermission(turnId, question.requestId));
         return { decision: "deny", message: "The tool stopped waiting for an answer." };
       case "stopped":
         return goesOnLater(running) ? noAnswer() : { decision: "deny", message: TURN_STOPPED };
@@ -531,7 +534,7 @@ export class Runner {
     let step: { title: string; kind: BrowseStep } | null = null;
     let cutOff = false;
     let questions = 0;
-    const ask = async ({ kind, site, title, address, picture, ...more }: BrowseAsk): Promise<BrowseAnswer> => {
+    const ask = async ({ kind, site, title, address, picture, ...more }: BrowseAsk, dropped?: AbortSignal): Promise<BrowseAnswer> => {
       if (kind === "person") {
         // Where it is comes from the browser, before the agent's own words: those could name any site.
         batch.push({ type: "status", text: cut(`Needs you on ${site.length > 80 ? `…${site.slice(-80)}` : site}, in its browser: ${title}`, 200) });
@@ -541,10 +544,14 @@ export class Runner {
       const input = { site, action: title, address, ...more };
       if (Buffer.byteLength(JSON.stringify(input)) > MAX_BROWSE_INPUT) return { allowed: false, why: "That's too long to show to a person before it's done. Do it in smaller parts, or ask them to do it with browser__ask_person." };
       const question: PermissionAsk = { requestId: ++questions === 1 ? id : `${id}#${questions}`, tool: "browser", kind: STEP_OF[kind], title, summary: more.text ?? address, input, ...(picture && picture.length <= MAX_BROWSE_PICTURE ? { picture: picture.toString("base64") } : {}) };
+      // The same question asked anew would get a yes that was meant for what was dropped.
+      await Promise.race([Promise.all(this.dropping), aborted(signal), aborted(withdrawn)]);
+      if (dropped?.aborted) return { allowed: false };
+      dropped?.addEventListener("abort", () => this.drops(turnId, question.requestId), { once: true });
       const relayed = this.relayPermission(turnId, question, running, batch, withdrawn, () => {
         waiting("approval");
         running.waits.call(call.callId, "approval");
-      });
+      }, dropped);
       // A turn that's parked gets no answer at all, but the browser does: the chat's next calls wait for this one.
       const answer = await Promise.race([relayed, aborted(signal)]);
       waiting("running");
@@ -563,6 +570,22 @@ export class Runner {
     if (cutOff && goesOnLater(running)) return noAnswer();
     if (step) batch.push({ type: "step", id, ...(step as { title: string; kind: BrowseStep }), status: result.isError ? "failed" : "succeeded", ...(result.isError ? { detail: cut(result.text, 300) } : {}) });
     return result;
+  }
+
+  /** The person did something in the browser's window: its question ends, also when the turn waits for the answer without its agent. */
+  private drops(turnId: string, requestId: string): void {
+    const { signal } = this.loopController;
+    const told = (async () => {
+      for (let backoff = this.timing.backoffMinMs; !signal.aborted; backoff = Math.min(backoff * 2, this.timing.backoffMaxMs)) {
+        try {
+          return await this.options.api.withdrawPermission(turnId, requestId, "person-acted");
+        } catch (error) {
+          if (error instanceof DesktopApiError && isRefusal(error)) return;
+          await sleep(this.jitter(backoff), signal);
+        }
+      }
+    })().finally(() => this.dropping.delete(told));
+    this.dropping.add(told);
   }
 
   /** How to send or get this file (ADR 0057), or why it can't be sent. It's read once: asked again, the same bytes go. */

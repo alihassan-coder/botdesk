@@ -1,5 +1,6 @@
 """What bots say reaches Slack once, whole and in order, also when Slack, the line or BotDesk has trouble."""
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -9,7 +10,7 @@ from src.channels import outbox
 from src.core.database import utcnow
 from src.models import ChannelApp, ChannelChat, ChannelDelivery, Run, ToolExecution
 from tests.support.slack_fake import labels, shown
-from tests.support.slack_office import SARA, SlackOffice, slack_office
+from tests.support.slack_office import SARA, Json, SlackOffice, slack_office
 
 pytestmark = pytest.mark.usefixtures("no_waiting")
 
@@ -277,9 +278,64 @@ async def test_refused_again_it_says_where_the_answer_is() -> None:
         office.slack.trouble["chat.postMessage"] += ["invalid_blocks", "invalid_arguments"]
         await office.bot_says(chat, "One")
         await office.bot_says(chat, "Two")
-        assert answers(office)[0] == "The answer is in BotDesk."
-        assert labels(office.since()[0]) == ["Open in BotDesk"]
+        assert answers(office)[0] == f"The answer is in BotDesk.\nOpen in BotDesk: {WEB}/chat/{chat}"
+        assert office.since()[0]["blocks"] == []  # no button, which may be what Slack doesn't take
         assert answers(office)[1].startswith("Two")
+
+
+WEB = "http://localhost:3000"
+
+
+def leads_here(args: Json) -> str | None:
+    """A Slack that takes no button to an address only this computer knows. Nobody has seen the real one do so."""
+    return "invalid_blocks" if f'"url": "{WEB}' in json.dumps(args.get("blocks") or []) else None
+
+
+async def test_an_approval_never_disappears_with_its_button() -> None:
+    """The short card had the same button as the one that was refused, so both were, and nobody was asked."""
+    async with slack_office() as office:
+        office.slack.refuses = leads_here
+        chat, thread = await a_chat(office)
+        approval_id = await office.asks(chat)
+        (asked,) = office.since()
+        where = f"Open in BotDesk: {WEB}/approvals/{approval_id}"
+        assert shown(asked) == f"Ada needs your yes. Please look at this one in BotDesk.\n{where}"
+        assert (asked["blocks"], asked["thread_ts"]) == ([], thread)
+        await office.catch_up()
+        assert len(office.since()) == 1
+        decided = await office.client.post(f"{office.org}/approvals/{approval_id}/decide", json={"decision": "deny"})
+        assert decided.status_code == 200
+        await office.catch_up()
+        assert shown(office.since()[0]) == "You said no."
+
+
+async def test_no_other_sentence_disappears_with_its_button_either() -> None:
+    async with slack_office() as office:
+        office.slack.refuses = leads_here
+        chat, _ = await a_chat(office)
+        where = f"Open in BotDesk: {WEB}/chat/{chat}"
+        await office.tells(chat, "run_failed", {"code": None}, run_id=await office.run_of(chat))
+        office.slack.trouble["files.getUploadURLExternal"].append("file_uploads_disabled")
+        await office.bot_says(chat, "", files=[await office.makes_file("invoice.pdf", b"%PDF-1.4 fake")])
+        assert answers(office) == [
+            f"Ada couldn't finish this.\n{where}",
+            f"“invoice.pdf” is in BotDesk. It couldn't be sent here.\n{where}",
+        ]
+        await office.asks(chat)
+        await office.says("approvals")
+        assert (
+            answers(office)[-1] == f"1 thing waits for your yes\nOpen in BotDesk: {WEB}/approvals\nAda: Send an email"
+        )
+
+
+async def test_what_is_said_instead_of_a_file_survives_trouble_too() -> None:
+    async with slack_office() as office:
+        chat, _ = await a_chat(office)
+        office.slack.trouble["files.getUploadURLExternal"].append("file_uploads_disabled")
+        office.slack.trouble["chat.postMessage"].append("down")
+        await office.bot_says(chat, "", files=[await office.makes_file("invoice.pdf", b"%PDF-1.4 fake")])
+        await office.catch_up()
+        assert answers(office) == ["“invoice.pdf” is in BotDesk. It couldn't be sent here."]
 
 
 @pytest.mark.parametrize(("rows", "columns"), [(120, 3), (4, 24)])
@@ -302,9 +358,7 @@ async def test_a_card_slack_refuses_says_where_to_decide() -> None:
         chat, _ = await a_chat(office)
         office.slack.trouble["chat.postMessage"].append("invalid_blocks")
         approval_id = await office.asks(chat)
-        (card,) = office.since()
-        assert shown(card) == "Ada needs your yes. Please look at this one in BotDesk."
-        assert labels(card) == ["Open in BotDesk"]
+        assert answers(office)[0].startswith("Ada needs your yes. Please look at this one in BotDesk.")
         assert (await office.approval(approval_id)).status == "pending"
 
 

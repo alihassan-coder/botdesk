@@ -12,7 +12,8 @@ from sqlalchemy import delete, select, update
 
 from src.channels import listener, outbox
 from src.channels.base import Envelope
-from src.channels.listener import AppLine
+from src.channels.listener import AppLine, HeldBack
+from src.channels.slack.socket import Delivery, Hello
 from src.core.database import as_utc, utcnow
 from src.jobs import background
 from src.jobs.tasks import JOBS
@@ -302,6 +303,175 @@ async def test_a_reply_to_something_that_was_missed_too() -> None:
         office.slack.says(SARA, "And one more thing", thread=new["ts"], ago=1800, deliver=False)
         await line._read_what_was_missed()
         assert await last_words(office, "Something new") == "And one more thing"
+
+
+async def comes(line: AppLine, envelope: Json) -> None:
+    """Down the line, as Slack brings it."""
+    await line._take(Delivery(envelope["type"], envelope["payload"]))
+
+
+async def said(office: SlackOffice, title: str) -> list[str]:
+    """What Sara said in that chat, in the order the bot reads it."""
+    thread = next(each for each in await office.slack_threads() if each["title"] == title)
+    messages = await office.messages(thread["id"])
+    return [each["parts"][0]["text"] for each in messages if each["author"]["type"] == "user"]
+
+
+def while_slack_says_wait(
+    office: SlackOffice, line: AppLine, thread: str, monkeypatch: pytest.MonkeyPatch
+) -> list[asyncio.Task[None]]:
+    """The first look back has to wait, and meanwhile a reply comes down the line."""
+    coming: list[asyncio.Task[None]] = []
+    office.slack.trouble["conversations.history"].append("slow down")
+
+    async def meanwhile(_: float) -> None:
+        if not coming:
+            office.slack.says(SARA, "Second", thread=thread)
+            coming.append(asyncio.create_task(comes(line, office.slack.sent[-1])))
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(listener, "_sleep", meanwhile)
+    return coming
+
+
+async def test_a_reply_waits_for_what_was_missed_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Or the bot would read "No, Thursday" before the "Tuesday?" it's about."""
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        one = await office.says("One", ago=7200)
+        for number in range(3):
+            await office.says(f"Chat {number}", ago=7000)
+        line = await away_for_an_hour(office)
+        office.slack.says(SARA, "First", thread=one["ts"], ago=1200, deliver=False)
+        coming = while_slack_says_wait(office, line, one["ts"], monkeypatch)
+        await line._read_what_was_missed()
+        await asyncio.gather(*coming)
+        assert await said(office, "One") == ["One", "First", "Second"]
+
+
+async def test_a_reply_waits_when_what_it_replies_to_was_missed_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        line = await away_for_an_hour(office)
+        new = office.slack.says(SARA, "Something new", ago=1200, deliver=False)
+        office.slack.says(SARA, "First", thread=new["ts"], ago=900, deliver=False)
+        coming = while_slack_says_wait(office, line, new["ts"], monkeypatch)
+        await line._read_what_was_missed()
+        await asyncio.gather(*coming)
+        assert await said(office, "Something new") == ["Something new", "First", "Second"]
+
+
+async def test_a_reply_right_after_a_gap_comes_after_what_was_missed_in_it(tmp_path: Path) -> None:
+    async with live_office(tmp_path) as office:
+        one = await office.says("One")
+        office.slack.says(SARA, "First", thread=one["ts"], deliver=False)
+        lines = len(office.slack.lines)
+        office.slack.lines[-1].cut()
+        await until(lambda: len(office.slack.lines) > lines)
+        await office.says("Second", thread=one["ts"])  # until it's confirmed
+        assert await said(office, "One") == ["One", "First", "Second"]
+
+
+async def test_a_reply_where_nothing_was_missed_waits_for_nothing() -> None:
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        one = await office.says("One", ago=600)
+        line = await a_line(office)
+        await line._read_what_was_missed()
+        reads = len(office.slack.called("conversations.replies"))
+        office.slack.says(SARA, "Second", thread=one["ts"])
+        await comes(line, office.slack.sent[-1])
+        assert await said(office, "One") == ["One", "Second"]
+        assert len(office.slack.called("conversations.replies")) == reads
+
+
+async def test_a_reply_in_a_thread_that_cannot_be_read_is_answered_all_the_same() -> None:
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        one = await office.says("One", ago=7200)
+        line = await away_for_an_hour(office)
+        office.slack.says(SARA, "First", thread=one["ts"], ago=1200, deliver=False)
+        office.slack.trouble["conversations.replies"] += ["missing_scope"] * 2
+        await line._read_what_was_missed()
+        office.slack.says(SARA, "Second", thread=one["ts"])
+        await comes(line, office.slack.sent[-1])
+        assert await said(office, "One") == ["One", "Second"]
+        await line._read_what_was_missed()  # late is better than never
+        assert await said(office, "One") == ["One", "Second", "First"]
+
+
+async def test_the_line_goes_on_while_a_reply_waits_and_a_repeat_is_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Slack brings again what isn't confirmed. It's saved once, and confirmed only then."""
+    monkeypatch.setattr(listener, "HELD_FOR", 0.01)
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        one = await office.says("One", ago=7200)
+        line = await away_for_an_hour(office)
+        office.slack.says(SARA, "First", thread=one["ts"], ago=1200, deliver=False)
+        office.slack.trouble["conversations.history"].append("slow down")
+        over = asyncio.Event()
+
+        async def for_a_minute(_: float) -> None:
+            await over.wait()
+
+        monkeypatch.setattr(listener, "_sleep", for_a_minute)
+        reading = asyncio.create_task(line._read_what_was_missed())
+        office.slack.says(SARA, "Second", thread=one["ts"])
+        for _ in range(2):
+            with pytest.raises(HeldBack):
+                await comes(line, office.slack.sent[-1])
+        over.set()
+        await reading
+        assert await said(office, "One") == ["One", "First", "Second"]
+        await comes(line, office.slack.sent[-1])
+        assert await said(office, "One") == ["One", "First", "Second"]
+
+
+async def shares_its_keys(office: SlackOffice, since: timedelta) -> None:
+    async with office.db() as db:
+        await db.execute(update(ChannelApp).values(shared_since=utcnow() - since))
+        await db.commit()
+
+
+async def test_what_another_server_got_is_not_read_back_and_answered_twice() -> None:
+    """Slack gives each message to one of the two. What came to the other one is missing here, and answered there."""
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        one = await office.says("One", ago=7200)
+        await shares_its_keys(office, timedelta(minutes=30))
+        line = await away_for_an_hour(office)
+        office.slack.says(SARA, "Before that", ago=2400, deliver=False)
+        office.slack.says(SARA, "Theirs", ago=600, deliver=False)
+        office.slack.says(SARA, "Theirs too", thread=one["ts"], ago=600, deliver=False)
+        await line._read_what_was_missed()
+        assert await titles(office) == ["Before that", "One"]
+
+        office.slack.says(SARA, "Ours", thread=one["ts"])
+        await comes(line, office.slack.sent[-1])
+        assert await said(office, "One") == ["One", "Ours"]
+
+        # The other one is gone: what comes from now on is ours again, and what it answered stays answered.
+        line._latest = Hello(office.slack.app_id, 1)
+        await line._after_opening(line._latest)
+        assert (await app_out(office))["shared"] is False
+        office.slack.says(SARA, "Missed", deliver=False)
+        await line._read_what_was_missed()
+        assert await titles(office) == ["Before that", "Missed", "One"]
+        assert await said(office, "One") == ["One", "Ours"]
+
+
+async def test_what_was_written_while_neither_was_there_is_read_back() -> None:
+    """The other server was switched off, and this one was away for a while after that."""
+    async with slack_office() as office:
+        await connected_long_ago(office)
+        await office.says("One", ago=9000)
+        await shares_its_keys(office, timedelta(hours=2))
+        line = await away_for_an_hour(office)
+        office.slack.says(SARA, "Theirs", ago=3900, deliver=False)
+        office.slack.says(SARA, "Nobody's", ago=1200, deliver=False)
+        line._latest = Hello(office.slack.app_id, 1, after_a_gap=True)
+        await line._after_opening(line._latest)
+        assert await titles(office) == ["Nobody's", "One"]
 
 
 async def test_threads_from_before_a_long_silence_are_read_too() -> None:

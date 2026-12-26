@@ -61,7 +61,7 @@ describe("Settings → Your team → Slack app (API)", () => {
     api.routes[`GET ${TEAM}`] = { status: 200, body: { makeAppUrl, app: { ...app, state: "broken", problem, shared: true } } };
     const { user } = show();
     expect(await screen.findByText(problem)).toBeInTheDocument();
-    expect(screen.getByText(/Another server is using the same keys/)).toBeInTheDocument();
+    expect(screen.getByText(/Another server is using the same keys, so both may answer/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Change keys" }));
     expect(screen.queryByRole("link", { name: "Make the app" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancel" }));

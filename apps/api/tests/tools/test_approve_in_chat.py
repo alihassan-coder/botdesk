@@ -9,14 +9,14 @@ SMALL = {"write-internal", "write-external", "external-send"}
 
 
 def test_only_these_tools_can_be_approved_there() -> None:
-    """Small, and all there is to know stands on the card: who gets it, and every word."""
+    """Small, and all there is to know stands on the card: who gets it, and every word. Not sending a draft: BotDesk
+    didn't write it, so it can hold what no card shows."""
     assert {tool.name for tool in SHIPPED.tools() if tool.spec.approve_in_chat} == {
         "demo.create_note",
         "demo.draft_email",
         "demo.send_email",
         "gmail.create_draft",
         "gmail.send",
-        "gmail.send_draft",
     }
 
 

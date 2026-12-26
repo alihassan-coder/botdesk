@@ -153,6 +153,7 @@ class FakeSlack:
         self.confirmed: set[str] = set()
         self.sent: list[Json] = []  # every envelope delivered
         self.greets = True  # False: lines open, but Slack never says hello
+        self.refuses: Callable[[Json], str | None] = lambda _: None  # a message, besides what the documentation says
         self.other_lines = 0  # held by somebody else with the same key
         self.transport = httpx.MockTransport(self._answer)
         self.clock: Callable[[], float] = time.monotonic  # what the calls a minute are counted by
@@ -348,7 +349,7 @@ class FakeSlack:
         return {"ok": True, "url": f"wss://wss.slack.com/link/?ticket={ticket}"}
 
     def _post(self, args: Json) -> Json:
-        if why := refusal(args):
+        if why := refusal(args) or self.refuses(args):
             return {"ok": False, "error": why}
         message: Json = {
             "type": "message",
@@ -370,7 +371,7 @@ class FakeSlack:
     def _update(self, args: Json) -> Json:
         if (message := self._find(args)) is None:
             return {"ok": False, "error": "message_not_found"}
-        if why := refusal(args):
+        if why := refusal(args) or self.refuses(args):
             return {"ok": False, "error": why}
         message["blocks"], message["text"] = args.get("blocks", []), args.get("text", "")
         message["edited"] = {"ts": self.now()}

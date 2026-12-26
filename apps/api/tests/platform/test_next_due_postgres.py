@@ -200,6 +200,7 @@ async def test_a_slack_chat_that_rests_after_trouble(world: World, monkeypatch: 
         told.append(job.task)
 
     monkeypatch.setattr(world.env.runs.queue, "defer", defer)
+    monkeypatch.setattr(world.env.runs.channels, "in_use", None)  # the listener looked before there was an app
     assert await world.next("catch_up_channels", due - HOUR) == due
     assert await world.next("catch_up_channels", due) is None  # it was looked for, and tried
     await world.do("catch_up_channels", due - MOMENT)

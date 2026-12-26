@@ -246,6 +246,12 @@ export interface FollowUpPart {
   followUpId: ID;
 }
 
+/** Somebody corrected the bot, and is asked whether it should always do it like that (ADR 0062). The card shows it as it is now. */
+export interface LessonPart {
+  type: "lesson";
+  lessonId: ID;
+}
+
 /**
  * A file in a message: one a person attached (uploaded to Files first, then sent by id) or one a
  * bot shared. It lives in a bot's folder, or the shared one without `botId`. `useFileUrl` says where it opens.
@@ -317,6 +323,7 @@ export type MessagePart =
   | QuestionPart
   | RoutineCreatedPart
   | FollowUpPart
+  | LessonPart
   | FilePart
   | HandoffPart
   | SlashCommandPart
@@ -960,6 +967,62 @@ export interface FollowUp {
   cameBackAt?: ISODate;
   createdAt: ISODate;
 }
+
+/** One sentence a bot works by because a person corrected it, or asks to (ADR 0062), as you may see it. */
+export interface Lesson {
+  id: ID;
+  botId: ID;
+  /** "suggested": the card asks. "declined": just this once. */
+  status: "suggested" | "kept" | "declined" | "replaced" | "removed";
+  /** Empty when somebody keeps it for their own chats: that's theirs. */
+  text: string;
+  /** What the person did: told the bot, said no, changed what it was about to do, or undid it. */
+  signal: "told" | "denied" | "edited" | "undone";
+  /** What kind of action that was: "Send an email". */
+  about: string;
+  /** Else only in the chats of the person who taught it. */
+  forEveryone: boolean;
+  taughtBy?: ID;
+  createdAt: ISODate;
+  answeredAt?: ISODate;
+  /** Who changed its words, or removed it. */
+  changedBy?: ID;
+  changedAt?: ISODate;
+  /** The bot was corrected for this again since. */
+  didntStick: boolean;
+  /** The kept one it says the opposite of. */
+  replaces?: { id: ID; text: string; forEveryone: boolean };
+  canAnswer: boolean;
+  /** You may reword it, remove it and put it back. */
+  canChange: boolean;
+  canTeachEveryone: boolean;
+}
+
+/** How often people corrected a bot in a month: changed, refused or undid what it did outside BotDesk. */
+export interface LessonPeriod {
+  actions: number;
+  corrected: number;
+}
+
+/** What a bot was taught for everyone, and by you for your own chats. */
+export interface BotLessons {
+  kept: Lesson[];
+  /** Removed or replaced in the last 30 days: each can be put back. */
+  gone: Lesson[];
+  room: { lessons: number; mostLessons: number; characters: number; mostCharacters: number };
+  /** Its first month, once this is another one. Neither says anything before 10 actions. */
+  before?: LessonPeriod;
+  now?: LessonPeriod;
+}
+
+export interface BotLessonsLoad {
+  loading: boolean;
+  error?: string;
+  page?: BotLessons;
+}
+
+/** The person's answer: keep it (in their words, for whom, and what makes way), or keep nothing. */
+export type LessonAnswer = { answer: "remember"; text?: string; forEveryone?: boolean; drop?: ID[] } | { answer: "just-once" };
 
 /** A model a bot can use, from a connected provider's live list. */
 export interface Model {

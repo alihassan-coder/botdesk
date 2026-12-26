@@ -140,7 +140,7 @@ export const threads: Thread[] = [
   { id: "t_chief", kind: "dm", title: "Chief", botId: "b_chief", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_chief" }], lastMessageAt: ago(4), lastMessagePreview: "Done. Overnight outbound is now a weekly routine.", unread: 1, pinned: true },
   { id: "t_inbox", kind: "dm", title: "Inbox Manager", botId: "b_inbox", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_inbox" }], lastMessageAt: ago(22), lastMessagePreview: "Inbox at zero. 2 replies need your OK.", unread: 2 },
   { id: "t_launch", kind: "group", title: "Launch crew", leadBotId: "b_chief", createdBy: "u_me", participants: [{ type: "user", id: "u_me" }, { type: "user", id: "u_sara" }, { type: "bot", id: "b_chief" }, { type: "bot", id: "b_sales" }, { type: "bot", id: "b_bugs" }], lastMessageAt: ago(48), lastMessagePreview: "Sara: @bugs can you check the signup flow?", unread: 0 },
-  { id: "t_sales", kind: "dm", title: "Sales Outbound", botId: "b_sales", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_sales" }], lastMessageAt: ago(120), lastMessagePreview: "36 drafts queued, 0 sent.", unread: 0 },
+  { id: "t_sales", kind: "dm", title: "Sales Outbound", botId: "b_sales", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_sales" }], lastMessageAt: ago(117), lastMessagePreview: "Sent to Dana, with your 10%.", unread: 0 },
   { id: "t_talent", kind: "dm", title: "Talent Scout", botId: "b_talent", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_talent" }], lastMessageAt: ago(290), lastMessagePreview: waitingDemo.question, unread: 0 },
   { id: "t_expense", kind: "dm", title: "Expense Manager", botId: "b_expense", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_expense" }], lastMessageAt: ago(400), lastMessagePreview: "Report filed. 9 receipts, nothing odd.", unread: 0 },
   { id: "t_bugs", kind: "dm", title: "Bug Fixer", botId: "b_bugs", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_bugs" }], lastMessageAt: ago(600), lastMessagePreview: "Staging login expired. Can you take over?", unread: 0 },
@@ -227,6 +227,16 @@ export const approvals: Approval[] = [
     preview: [{ label: "To", value: "priya@umbrella.io" }, { label: "Subject", value: "Re: Signed contract" }],
     connectionId: "c_gmail", requestedAt: ago(24), decidedBy: "u_me", decidedAt: ago(23), promotion: draftsQuestion,
   },
+  {
+    id: "a_6", botId: "b_sales", threadId: "t_sales", riskClass: "external-send", status: "edited",
+    title: "Send an email", summary: "Answers Dana at Northwind, who asked for a better price.",
+    reason: "level=Ask before acting · risk=external-send · tainted=no → ask", tainted: false,
+    args: { to: "dana@northwind.example", subject: "Re: Your price for the year", body: "Hi Dana,\n\nPay for the year and I can take 15% off.\n\nBest,\nAli" },
+    finalArgs: { to: "dana@northwind.example", subject: "Re: Your price for the year", body: "Hi Dana,\n\nPay for the year and I can take 10% off.\n\nBest,\nAli" },
+    argsSchema: emailSchema,
+    preview: [{ label: "To", value: "dana@northwind.example" }, { label: "Body", value: "Hi Dana,\n\nPay for the year and I can take 10% off.\n\nBest,\nAli" }],
+    connectionId: "c_gmail", requestedAt: ago(119), decidedBy: "u_me", decidedAt: ago(118),
+  },
 ];
 
 export const messages: Message[] = [
@@ -303,6 +313,14 @@ export const messages: Message[] = [
   { id: "m30", threadId: "t_sales", author: { type: "bot", id: "b_sales" }, createdAt: ago(120), parts: [
     { type: "computer-task", title: "Research 40 founders", app: "Chromium", status: "done", stepCount: 128 },
     { type: "text", text: "36 drafts queued, 0 sent. Skipped 4 people we contacted in the last 30 days." },
+  ] },
+  { id: "m31", threadId: "t_sales", author: { type: "bot", id: "b_sales" }, createdAt: ago(118), parts: [
+    { type: "approval", approvalId: "a_6" },
+    { type: "text", text: "Sent to Dana, with your 10%." },
+  ] },
+  { id: "m32", threadId: "t_sales", author: { type: "system", id: "system" }, createdAt: ago(117), parts: [
+    { type: "text", text: "Should I always do it like this? Offer at most 10% off, also when they pay for the year." },
+    { type: "lesson", lessonId: "l_discount" },
   ] },
   // Talent
   { id: "m40", threadId: "t_talent", author: { type: "bot", id: "b_talent" }, createdAt: ago(300), waited: waitingDemo.waited, parts: [

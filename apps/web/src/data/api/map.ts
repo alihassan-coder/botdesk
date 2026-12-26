@@ -62,12 +62,13 @@ export function toApiBot(bot: Partial<Bot>): Partial<ApiBotInput> {
 }
 
 /** A chat. `unread` is yours; a live `thread_updated` has none, so it reads as 0 there (the store keeps its own). */
-export function toThread({ id, kind, title, botId, leadBotId, createdBy, participants, lastMessageAt, lastMessagePreview, unread }: ApiThread): Thread {
+export function toThread({ id, kind, title, botId, leadBotId, createdBy, participants, lastMessageAt, lastMessagePreview, unread, beganIn }: ApiThread): Thread {
   return {
     id, kind, title, participants, lastMessagePreview, lastMessageAt: asUtc(lastMessageAt), unread: unread ?? 0,
     ...(botId ? { botId } : {}),
     ...(leadBotId ? { leadBotId } : {}),
     ...(createdBy ? { createdBy } : {}),
+    ...(beganIn === "slack" ? { beganIn } : {}),
   };
 }
 

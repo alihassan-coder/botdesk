@@ -7,6 +7,14 @@ from src.models.bot import Bot
 from src.models.bot_computer import BotComputer
 from src.models.bot_tool import BotTool
 from src.models.browser_profile import BrowserProfile
+from src.models.channel import (
+    ChannelAccount,
+    ChannelApp,
+    ChannelChat,
+    ChannelDelivery,
+    ChannelLinkCode,
+    ChannelUpdate,
+)
 from src.models.computer_provider import ComputerProvider
 from src.models.connection import AuditEntry, Connection
 from src.models.desktop import Desktop, DesktopLinkCode, LocalTurn
@@ -45,6 +53,12 @@ __all__ = [
     "BotSkill",
     "BotTool",
     "BrowserProfile",
+    "ChannelAccount",
+    "ChannelApp",
+    "ChannelChat",
+    "ChannelDelivery",
+    "ChannelLinkCode",
+    "ChannelUpdate",
     "ComputerProvider",
     "Connection",
     "Desktop",

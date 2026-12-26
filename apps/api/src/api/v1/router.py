@@ -30,6 +30,7 @@ from src.api.v1.routes import (
     routines,
     runs,
     skills,
+    slack,
     slash_commands,
     templates,
     threads,
@@ -70,6 +71,7 @@ api_router.include_router(skills.router)
 api_router.include_router(usage.router)
 api_router.include_router(mcp_servers.router)
 api_router.include_router(own_apis.router)
+api_router.include_router(slack.router)
 api_router.include_router(templates.router)
 api_router.include_router(slash_commands.router)
 api_router.include_router(voice.router)

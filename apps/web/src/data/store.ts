@@ -36,12 +36,13 @@ import { saveDraft } from "@/lib/drafts";
 import { browser } from "@/lib/navigate";
 import { appUpdates, desktopAppVersion, isDesktop, localAgents } from "@/lib/desktop";
 import { linkCommand, PUBLIC_SERVER, reachableFrom } from "@/lib/always-on";
+import { directChat } from "@/lib/direct-chat";
 import { firstName } from "@/lib/home";
 import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, lessonApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, lessonApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slackApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError, DATABASE_UNAVAILABLE, onDatabaseHeard } from "./api/client";
 import { messageCache } from "./message-cache";
 import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotLessons, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toLesson, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
@@ -61,7 +62,7 @@ import * as waitingDemo from "./mock/waiting-demo";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotLessonsLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org, OwnApi, OwnApiInput, OwnApiList, OwnApiTest,
   DefaultModel, Desktop, DesktopList, FollowUp, Lesson, LessonAnswer, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
-  PushKinds, PushSettings,
+  PushKinds, PushSettings, MySlack, SlackCode, SlackKeys, SlackTeam,
   FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
 } from "./types";
 
@@ -165,6 +166,10 @@ interface State {
   dailyEmail: DailyEmail | null;
   /** Notifications on your phones and browsers (ADR 0048). Null until loaded. */
   push: PushSettings | null;
+  /** The organization's Slack app (ADR 0063). Null until loaded. */
+  slackTeam: SlackTeam | null;
+  /** Your own connection to it. Null until loaded. */
+  mySlack: MySlack | null;
   /** Each bot's record: what it does by itself and what it asks for (ADR 0041), by bot id, once asked for. */
   botTrust: Record<string, BotTrustLoad>;
   connectors: typeof mock.connectors;
@@ -278,6 +283,8 @@ function seed(): State {
     // MOCK: nothing sends email without a server.
     dailyEmail: { available: false, minute: null, confirmed: false },
     push: mock.push,
+    slackTeam: mock.slackTeam,
+    mySlack: mock.mySlack,
     botTrust: {},
     connectors: mock.connectors,
     plugins: { status: "ready", items: [] },
@@ -352,6 +359,8 @@ function apiSeed(): State {
     away: { status: "loading" },
     dailyEmail: null,
     push: null,
+    slackTeam: null,
+    mySlack: null,
     botTrust: {},
     followUps: [],
     followUpsLoaded: new Set(),
@@ -594,6 +603,8 @@ function enterOrg(org: Membership) {
     myKeys: null,
     away: { status: "loading" },
     dailyEmail: null,
+    slackTeam: null,
+    mySlack: null,
     modelProblems: [],
     defaultModel: null,
     modelsLoading: true,
@@ -686,7 +697,7 @@ async function loadBotsAndChats(org: Membership) {
   ]);
   const bots = withSpend(apiBots?.map(toBot) ?? [], state.spentByBot);
   const threads = apiThreads ?? [];
-  const withoutDm = bots.filter((b) => !threads.some((t) => t.kind === "dm" && t.botId === b.id));
+  const withoutDm = bots.filter((b) => !directChat(threads, b.id));
   const opened = await Promise.all(withoutDm.map((b) => threadApi.openDm(org.id, b.id).catch(() => null)));
 
   set((st) => {
@@ -699,10 +710,11 @@ async function loadBotsAndChats(org: Membership) {
 
 /*
  * A DM is named after its bot. The API names it once, when the chat starts, and keeps
- * that title when the bot is renamed, so the bot's current name is used instead.
+ * that title when the bot is renamed, so the bot's current name is used instead. One that
+ * began in Slack is named after what it's about.
  */
 function withBotName(thread: Thread, bots: Bot[]): Thread {
-  const bot = thread.kind === "dm" ? bots.find((b) => b.id === thread.botId) : undefined;
+  const bot = thread.kind === "dm" && !thread.beganIn ? bots.find((b) => b.id === thread.botId) : undefined;
   return bot ? { ...thread, title: bot.name } : thread;
 }
 
@@ -2404,6 +2416,90 @@ async function openEmailLink(open: () => Promise<void>): Promise<ActionResult> {
   }
 }
 
+const DEMO_SLACK = "The demo isn't connected to Slack. Sign up to connect yours.";
+
+/* Slack (ADR 0063): the organization's app (owners and admins), and your own connection to it. */
+const slackActions = {
+  async loadSlackTeam(): Promise<ActionResult> {
+    return isDemoMode() ? { ok: true } : withSlackTeam((orgId) => slackApi.team(orgId));
+  },
+
+  /** Asks Slack first: both keys work and nothing is missing, or the answer says what to do. */
+  async saveSlackKeys(keys: SlackKeys): Promise<ActionResult> {
+    return isDemoMode() ? { ok: false, error: DEMO_SLACK } : withSlackTeam((orgId) => slackApi.saveKeys(orgId, keys));
+  },
+
+  async setSlackApprovals(approvals: boolean): Promise<ActionResult> {
+    if (!isDemoMode()) return withSlackTeam((orgId) => slackApi.change(orgId, approvals));
+    set((st) => (st.slackTeam?.app ? { ...st, slackTeam: { ...st.slackTeam, app: { ...st.slackTeam.app, approvals } } } : st));
+    return { ok: true };
+  },
+
+  async removeSlack(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: DEMO_SLACK };
+    const orgId = state.org.id;
+    try {
+      await slackApi.remove(orgId);
+    } catch (error) {
+      return failure(error);
+    }
+    set((st) => (st.org.id === orgId ? { ...st, mySlack: null, slackTeam: st.slackTeam && { ...st.slackTeam, app: null } } : st));
+    return { ok: true };
+  },
+
+  async loadMySlack(): Promise<ActionResult> {
+    return isDemoMode() ? { ok: true } : withMySlack((orgId) => slackApi.mine(orgId));
+  },
+
+  /** A line to send in Slack, for ten minutes. The one before stops working. */
+  async newSlackCode(): Promise<SlackCode> {
+    if (isDemoMode()) return { ok: false, error: DEMO_SLACK };
+    try {
+      return { ok: true, ...(await slackApi.newCode(state.org.id)) };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+
+  async changeMySlack(change: { firstBotId?: string | null; mayApprove?: boolean }): Promise<ActionResult> {
+    if (!isDemoMode()) return withMySlack((orgId) => slackApi.changeMine(orgId, change));
+    set((st) => (st.mySlack?.account ? { ...st, mySlack: { ...st.mySlack, account: { ...st.mySlack.account, ...change } } } : st));
+    return { ok: true };
+  },
+
+  async disconnectSlack(): Promise<ActionResult> {
+    if (isDemoMode()) return { ok: false, error: DEMO_SLACK };
+    try {
+      await slackApi.disconnect(state.org.id);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) return failure(error); // 404: gone already
+    }
+    return slackActions.loadMySlack();
+  },
+};
+
+async function withSlackTeam(ask: (orgId: string) => Promise<SlackTeam>): Promise<ActionResult> {
+  const orgId = state.org.id;
+  try {
+    const slackTeam = await ask(orgId);
+    set((st) => (st.org.id === orgId ? { ...st, slackTeam } : st));
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+async function withMySlack(ask: (orgId: string) => Promise<MySlack>): Promise<ActionResult> {
+  const orgId = state.org.id;
+  try {
+    const mySlack = await ask(orgId);
+    set((st) => (st.org.id === orgId ? { ...st, mySlack } : st));
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 function setDailyEmail(orgId: string, dailyEmail: DailyEmail) {
   set((st) => (st.org.id === orgId ? { ...st, dailyEmail } : st));
 }
@@ -3960,7 +4056,7 @@ const routineActions = {
     if (isDemoMode()) {
       const routineId = `r_${id()}`;
       set((st) => ({ ...st, routines: [...st.routines, { ...input, id: routineId, source: "edit" }] }));
-      const thread = state.threads.find((t) => t.kind === "dm" && t.botId === input.botId);
+      const thread = directChat(state.threads, input.botId);
       if (thread) {
         pushBotMessage(thread.id, input.botId, [
           { type: "routine-created", routineId, name: input.name },
@@ -4501,6 +4597,7 @@ export const actions = {
   ...approvalActions,
   ...awayActions,
   ...pushActions,
+  ...slackActions,
   ...modelActions,
   ...usageActions,
   ...fileActions,
@@ -5971,6 +6068,10 @@ export const useAway = () => useStore(useCallback((s: State) => s.away, []));
 /** Your daily email; null until the report or `actions.loadDailyEmail` brought it. */
 /** Your notifications; null until `loadPush` has read them. */
 export const usePush = () => useStore(useCallback((s: State) => s.push, []));
+/** The organization's Slack app; null until `loadSlackTeam` has read it. */
+export const useSlackTeam = () => useStore(useCallback((s: State) => s.slackTeam, []));
+/** Your own Slack connection; null until `loadMySlack` has read it. */
+export const useMySlack = () => useStore(useCallback((s: State) => s.mySlack, []));
 export const useDailyEmail = () => useStore(useCallback((s: State) => s.dailyEmail, []));
 
 export const usePendingApprovalCount = () => useStore(useCallback((s: State) => selectPendingApprovals(s).length, []));

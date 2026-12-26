@@ -18,6 +18,14 @@ describe("ThreadList", () => {
     expect(within(screen.getByRole("region", { name: "Groups" })).getByText("Launch crew")).toBeInTheDocument();
   });
 
+  it("keeps what you began in Slack apart from the one chat with each bot", async () => {
+    renderUI(<ThreadList />);
+    const slack = await screen.findByRole("region", { name: "From Slack" });
+    expect(within(slack).getByText("What did we pay for the Lisbon trip?")).toBeInTheDocument();
+    expect(within(slack).getAllByRole("link")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "Bots" })).queryByText(/Lisbon/)).not.toBeInTheDocument();
+  });
+
   it("marks the open chat and links every row to its chat", async () => {
     renderUI(<ThreadList />);
     const open = await screen.findByRole("link", { current: "page" });

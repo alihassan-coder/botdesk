@@ -401,6 +401,7 @@ WRITE_TOOLS = (
         confirm=confirm.drafted,
         undo=undo.create_draft,
         changed=undo.made_draft,
+        approve_in_chat=True,
         done=lambda args: f"Draft saved for {recipients_line(args)}",
         earnable=True,
     ),
@@ -418,6 +419,7 @@ WRITE_TOOLS = (
         summarize=_mail_summary(draft=False),
         confirm=confirm.sent,
         done=_mail_done,
+        approve_in_chat=True,
     ),
     ToolSpec(
         name="trash",

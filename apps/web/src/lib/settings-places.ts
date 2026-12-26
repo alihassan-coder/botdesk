@@ -24,6 +24,7 @@ export const SETTINGS_PLACES: SettingsPlace[] = [
     pages: [
       { href: "/settings/you", label: "Profile & look", words: "profile name handle password appearance theme dark accent colour" },
       { href: "/settings/notifications", label: "Notifications", words: "phone push buzz iphone android home screen install daily email while you were away report" },
+      { href: "/settings/slack", label: "Slack", words: "connect chat message write bots messenger workspace approve" },
     ],
   },
   {
@@ -31,6 +32,7 @@ export const SETTINGS_PLACES: SettingsPlace[] = [
     pages: [
       { href: "/settings/team", label: "People", words: "members invite roles organization name address" },
       { href: "/settings/usage", label: "Usage & budgets", words: "spending cost money limit" },
+      { href: "/settings/team/slack", label: "Slack app", words: "slack set up workspace keys organization integration" },
     ],
   },
   {

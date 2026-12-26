@@ -35,7 +35,7 @@ from src.models.bot import SecurityLevel
 from src.models.routine import Routine, RoutineRun
 from src.runtime.policy import strictest_level
 from src.schemas.routine import RoutineIn, RoutineOut, RoutineRunOut, RoutineUpdate
-from src.services import bot_service, run_service, thread_service, usage_service
+from src.services import bot_service, channel_service, run_service, thread_service, usage_service
 from src.services.routine_schedule import check_schedule, next_run
 from src.services.run_event_service import add_event
 
@@ -175,11 +175,21 @@ def _reschedule(routine: Routine, now: datetime) -> None:
 
 
 async def create_routine(
-    db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, data: RoutineIn, now: datetime
+    db: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    data: RoutineIn,
+    now: datetime,
+    asked_in: uuid.UUID | None = None,
 ) -> Routine:
-    await bot_service.get_bot(db, org_id, data.bot_id)
+    """`asked_in`: the chat a bot made it in for them. One that began in Slack gets what comes of it, too."""
+    bot = await bot_service.get_bot(db, org_id, data.bot_id)
     check_schedule(data.cron, data.timezone)
     routine = Routine(org_id=org_id, created_by=user_id, **data.model_dump())
+    if asked_in:
+        beside = await channel_service.begin_beside(db, asked_in, user_id=user_id, bot=bot, title=data.name)
+        routine.thread_id = beside.id if beside else None
     _reschedule(routine, now)
     db.add(routine)
     await db.flush()
@@ -235,10 +245,18 @@ async def _saved(db: AsyncSession, message: Message, thread: Thread, run_id: uui
     add_event(db, org_id=thread.org_id, thread_id=thread.id, run_id=run_id, kind="message_saved", data={"message": out})
 
 
-async def announce_created(db: AsyncSession, routine: Routine) -> Thread:
-    """The "Created a routine" card in the creator's DM with the bot. The caller commits."""
+async def _chat(db: AsyncSession, routine: Routine) -> Thread:
+    """Where it writes: its creator's DM with the bot, or the chat it was given when it was set up from Slack."""
     assert routine.bot_id and routine.created_by
-    thread = await thread_service.open_dm(db, org_id=routine.org_id, user_id=routine.created_by, bot_id=routine.bot_id)
+    own = await db.get(Thread, routine.thread_id) if routine.thread_id else None
+    if own and own.bot_id == routine.bot_id and own.created_by == routine.created_by:
+        return own
+    return await thread_service.open_dm(db, org_id=routine.org_id, user_id=routine.created_by, bot_id=routine.bot_id)
+
+
+async def announce_created(db: AsyncSession, routine: Routine) -> Thread:
+    """The "Created a routine" card in the chat it writes in. The caller commits."""
+    thread = await _chat(db, routine)
     part = {"type": "routine-created", "routineId": str(routine.id), "name": routine.name}
     message = _system_message(db, thread, [part])
     await _saved(db, message, thread, None)
@@ -350,7 +368,7 @@ async def _start(db: AsyncSession, routine: Routine, *, now: datetime, settings:
     assert routine.bot_id and routine.created_by  # checked by _gone
     bot = await db.get(Bot, routine.bot_id)
     assert bot is not None  # checked by _gone
-    thread = await thread_service.open_dm(db, org_id=routine.org_id, user_id=routine.created_by, bot_id=routine.bot_id)
+    thread = await _chat(db, routine)
     trigger = _system_message(
         db,
         thread,

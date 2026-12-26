@@ -241,6 +241,9 @@ class WakingQueue:
     async def wait_until_idle(self) -> None:
         await self.queue.wait_until_idle()
 
+    async def workers(self) -> int:
+        return await self.queue.workers()
+
     async def worker_running(self) -> bool:
         """A worker that sleeps is fine. Bots are paused when it couldn't be woken, or when work has waited for two
         minutes and nobody came. Then it's asked for again: without an open page nobody else would. So is one for a

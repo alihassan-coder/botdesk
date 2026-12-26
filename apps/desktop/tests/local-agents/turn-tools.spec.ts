@@ -29,7 +29,9 @@ test.beforeEach(async () => {
   folder = tempFolder();
   record = recorder();
 });
-test.afterEach(async () => {
+test.afterEach(async ({}, info) => {
+  // Why a turn ended as it did: the comparison above it only shows what it looked for.
+  if (info.status !== info.expectedStatus) console.log(`Turns: ${JSON.stringify([...server.finished])}\nThe agent: ${JSON.stringify(record.lines())}`);
   await runner?.stop("unlinked");
   runner = null;
   await server.stop();

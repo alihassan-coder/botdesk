@@ -1,11 +1,13 @@
 """Whether it helps (ADR 0062): how often people had to correct a bot in its first month, and in this one.
 
-An action is one a person was asked about and answered, one they undid, or one that surely changed something outside
-BotDesk. Corrected: they changed it, said no, or undid it. All of it is counted from the record, each time. There's no
-score, and a month with few actions says nothing, so it isn't shown.
+An action is one a person was asked about and answered, one they undid, or one that surely changed something they could
+have corrected: outside BotDesk, or inside it when it can be undone, as a saved file can. Corrected: they changed it,
+said no, or undid it. All of it is counted from the record, each time. There's no score, and a month with few actions
+says nothing, so it isn't shown.
 
-The number may look worse than it is, never better. So a no or an undo counts wherever it was, inside BotDesk too, and
-what nobody was asked about and may only have read something is left out: a page opened after the run read outside text
+The number may look worse than it is, never better. So what counts when it's corrected counts when it isn't: else a
+bot that saves as many wrong files as before, and now sends emails too, would seem to get better. And what nobody was
+asked about and may only have read something is left out: a page opened after the run read outside text
 is on record as sending something out (ADR 0004 §5), and an MCP tool nobody has looked at counts as that too (ADR 0012
 §5). Nor do a local agent's own small steps on somebody's computer count, unless a person decided them."""
 
@@ -21,6 +23,7 @@ from src.models import Approval, Run, ToolExecution
 from src.plugins.registry import ToolRegistry
 from src.runtime.checking.record import LOCAL_PREFIX
 from src.runtime.policy import STAYS_INSIDE
+from src.services.undo_marks import has_undo
 
 MONTH = timedelta(days=30)
 ENOUGH = 10  # actions in a month, for its number to mean something
@@ -67,10 +70,10 @@ def _actions(bot_id: uuid.UUID, registry: ToolRegistry) -> Select[ToolExecution]
 
 
 def _changed_something(registry: ToolRegistry) -> ColumnElement[bool]:
-    """By what the tool itself says it does. One BotDesk doesn't know counts by the record, unless that says "sent
-    something out", which may stand for a tool that only reads."""
+    """And could have been corrected, by what the tool itself says it does. One BotDesk doesn't know counts by the
+    record, unless that says "sent something out", which may stand for a tool that only reads."""
     tools = registry.tools()
-    changing = [tool.name for tool in tools if tool.spec.risk not in STAYS_INSIDE]
+    changing = [tool.name for tool in tools if tool.spec.risk not in STAYS_INSIDE or has_undo(tool)]
     unknown = and_(
         ToolExecution.tool_name.not_in([tool.name for tool in tools]),
         ToolExecution.tool_name.not_like(f"{LOCAL_PREFIX}%"),

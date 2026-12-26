@@ -43,13 +43,15 @@ async def decide(office: Office, decision: str, **more: Any) -> None:
     await office.app.state.runs.wait_until_idle()
 
 
-async def edited(office: Office, *, before_deciding: dict[str, Any] | None = None) -> Run:
+async def edited(
+    office: Office, *, body: str = "We can offer you 10% off.", before_deciding: dict[str, Any] | None = None
+) -> Run:
     """The bot is about to offer 25%; its person makes it 10%."""
     office.worker.script = [SEND, "I sent it."]
     run = await office.run("Write to Sara about the plan")
     if before_deciding:
         await change(office, Run, run.id, **before_deciding)
-    await decide(office, "approve", editedArgs=MAIL | {"body": "We can offer you 10% off."})
+    await decide(office, "approve", editedArgs=MAIL | {"body": body})
     return run
 
 
@@ -133,11 +135,17 @@ async def test_an_undo_does_too(office: Office) -> None:
 
 async def test_after_outside_text_only_the_persons_own_words_are_read(office: Office) -> None:
     office.checker.answers = [says()]
-    await edited(office, before_deciding={"tainted": True})
+    await edited(office, body="We offer at most 10% off, for good customers.", before_deciding={"tainted": True})
     (prompt,) = office.checker.prompts
-    assert 'Body: they wrote "10%"' in prompt
+    assert 'Body: they wrote "at most 10% off, for good customers."' in prompt
     assert "25%" not in prompt and "sara@acme.dev" not in prompt.lower()
     assert "read text from outside" in prompt
+    assert len(await cards(office)) == 1
+
+
+async def test_after_outside_text_a_change_that_says_too_little_asks_nobody(office: Office) -> None:
+    await edited(office, before_deciding={"tainted": True})
+    assert office.checker.prompts == [] and await cards(office) == []
 
 
 async def test_after_outside_text_an_undo_alone_asks_nobody(office: Office) -> None:
@@ -161,6 +169,8 @@ async def test_a_one_off_asks_nothing(office: Office) -> None:
     ("written", "asked"),
     [
         (f"{DISCOUNT} Reason: the margin.", [DISCOUNT]),
+        ("Always quote prices excl. VAT.", ["Always quote prices excl. VAT."]),
+        ("Quote prices excl. VAT, " + "very " * 60 + "clearly.", []),
         ("Offer at most 10% discount to " + "very " * 60 + "good customers.", []),
     ],
 )
@@ -178,6 +188,19 @@ async def test_what_was_turned_down_isnt_asked_again(office: Office) -> None:
     await edited(office)
     assert [each["id"] for each in await cards(office)] == [card["id"]]
     assert f"<turned-down>\n- {DISCOUNT}\n</turned-down>" in office.checker.prompts[1]
+
+
+async def test_from_now_on_is_asked_about_also_after_a_just_this_once(office: Office) -> None:
+    """The no was about one time. Now they say outright that they want it always."""
+    office.checker.answers = [says(), says()]
+    await edited(office)
+    (card,) = await cards(office)
+    await office.client.post(f"{office.org}/lessons/{card['id']}/answer", json={"answer": "just-once"})
+    office.worker.script = [tells("offer at most 10% discount"), "Understood."]
+    await office.run("From now on, offer at most 10% discount.")
+    asked, _ = await cards(office)
+    assert (asked["signal"], asked["status"], asked["text"]) == ("told", "suggested", DISCOUNT)
+    assert "</turned-down>" not in office.checker.prompts[1]
 
 
 async def test_the_same_again_marks_the_lesson_that_didnt_stick(office: Office) -> None:
@@ -216,6 +239,26 @@ async def test_a_correction_that_changes_one_word_is_asked_about(office: Office,
     new, kept = await cards(office)
     assert (new["text"], new["status"]) == (GERMAN, "suggested")
     assert (kept["text"], kept["didntStick"]) == (ENGLISH, False)
+
+
+@pytest.mark.parametrize(
+    ("kept", "new"),
+    [
+        (ENGLISH, GERMAN),
+        (DISCOUNT, "Never offer more than 10% discount."),
+        (DISCOUNT, "Keep discounts at 10% or less."),
+        (DISCOUNT, "Don't give customers a discount above 10%."),
+    ],
+)
+async def test_the_card_shows_both_also_when_the_model_names_neither(office: Office, kept: str, new: str) -> None:
+    """Else the bot would work by two opposite lessons, or by two of the same."""
+    office.checker.answers = [says(kept), says(new)]
+    await edited(office)
+    (old,) = await cards(office)
+    await remember(office, old["id"])
+    await edited(office)
+    asked, _ = await cards(office)
+    assert (asked["text"], [each["text"] for each in asked["replaces"]["own"]]) == (new, [kept])
 
 
 async def test_from_now_on_in_german_is_asked_about_too(office: Office) -> None:

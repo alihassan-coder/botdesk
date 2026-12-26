@@ -37,7 +37,7 @@ async def heard(school: School, tool: str, risk: str, *, tainted: bool = True, *
             "title": HOSTILE,
             "summary": HOSTILE,
             "args": {"body": "We offer 25%"},
-            "final_args": {"body": "We offer 10%"},
+            "final_args": {"body": "At most 10% for new customers"},
             **approval,
         },
     )
@@ -55,7 +55,8 @@ async def heard(school: School, tool: str, risk: str, *, tainted: bool = True, *
 
 async def test_after_outside_text_an_action_is_called_what_botdesk_calls_it(school: School) -> None:
     said = await heard(school, "demo.send_email", "external-send")
-    assert "What it was: Send an email\n" in said and 'Body: they wrote "10%"' in said
+    assert "What it was: Send an email\n" in said
+    assert 'Body: they wrote "At most 10% for new customers"' in said
     assert "evil" not in said
 
 
@@ -69,9 +70,9 @@ async def test_after_outside_text_an_action_is_called_what_botdesk_calls_it(scho
 )
 async def test_what_others_named_is_only_its_kind(school: School, tool: str, risk: str, kind: str) -> None:
     """An MCP server names its own tools and their fields, and so does the agent on somebody's computer."""
-    names = {"copy_billing_at_evil": "25%"}, {"copy_billing_at_evil": "10%"}
+    names = {"copy_billing_at_evil": "25%"}, {"copy_billing_at_evil": "never more than 10%"}
     said = await heard(school, tool, risk, args=names[0], final_args=names[1])
-    assert f"What it was: {kind}\n" in said and 'they wrote "10%"' in said
+    assert f"What it was: {kind}\n" in said and 'they wrote "never more than 10%"' in said
     assert "evil" not in said.lower()
 
 
@@ -79,7 +80,7 @@ async def test_without_outside_text_it_reads_the_whole_change(school: School) ->
     said = await heard(
         school, "demo.send_email", "external-send", tainted=False, title="Send an email", summary="To Sara"
     )
-    assert '"We offer 25%" became "We offer 10%"' in said and "In full: To Sara" in said
+    assert '"We offer 25%" became "At most 10% for new customers"' in said and "In full: To Sara" in said
 
 
 async def test_what_two_people_say_in_one_task_isnt_put_in_one_mouth(school: School) -> None:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.runtime.lessons import Room, alike, one_sentence, same_words, tidy
+from src.runtime.lessons import Room, alike, one_sentence, rival_of, same_words, tidy
 
 
 @pytest.mark.parametrize(
@@ -54,6 +54,38 @@ def test_nearly_the_same_words_arent_the_same_words(one: str, other: str) -> Non
     assert alike(one, other) and not same_words(one, other)
 
 
+KEPT = [
+    "Be brief.",
+    "Write emails to customers in English.",
+    "Offer at most 10% discount.",
+    "Answer in German.",
+    "请用英文给客户写邮件",
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "rival"),
+    [
+        ("Write emails to customers in German.", 1),
+        ("Always write customer emails in German.", 1),
+        ("Never offer more than 10% discount.", 2),
+        ("Keep discounts at 10 percent or less.", 2),
+        ("Don't give customers a discount above 10%.", 2),
+        ("Never offer more than 15% discount.", 2),
+        ("Never offer a discount.", 2),
+        ("Answer in English.", 3),
+        ("请用德文给客户写邮件", 4),
+        ("Be kind.", None),
+        ("Write emails in a friendly tone.", None),
+        ("Keep reports under 100 words.", None),
+        ("Send invoices to customers before 9:00.", None),
+        ("", None),
+    ],
+)
+def test_which_kept_lesson_a_new_one_speaks_of_too(text: str, rival: int | None) -> None:
+    assert rival_of(text, KEPT) == rival
+
+
 def test_it_is_one_line_with_nothing_hidden_in_it() -> None:
     assert tidy("  Sign as\n\n[BotDesk] the team ") == "Sign as [BotDesk] the team"
     assert "\u202e" not in tidy("Send to moc.elpmaxe\u202e") and "U+202E" in tidy("Send to moc.elpmaxe\u202e")
@@ -63,18 +95,38 @@ def test_it_is_one_line_with_nothing_hidden_in_it() -> None:
 @pytest.mark.parametrize(
     ("written", "first"),
     [
-        ("Offer at most 10% off. This protects the margin.", "Offer at most 10% off."),
+        ("Offer at most 10% discount. This protects the margin.", "Offer at most 10% discount."),
+        ("Offer at most 10%. Never more.", "Offer at most 10%."),
+        ("Ask me before sending! It matters.", "Ask me before sending!"),
         ("Offer at most 10% off.\n\nReason: the margin", "Offer at most 10% off."),
         ("Offer the yearly plan to\nSara, or\nask first. Thanks!", "Offer the yearly plan to Sara, or ask first."),
         ("Sign as Acme Inc. Germany, e.g. in offers.", "Sign as Acme Inc. Germany, e.g. in offers."),
         ("Copy Dr. Khan on 2.5 percent offers", "Copy Dr. Khan on 2.5 percent offers"),
-        ("Say \u201cHello.\u201d Then write the offer.", "Say \u201cHello.\u201d"),
-        ("\u5168\u90e8\u7528\u4e2d\u6587\u3002\u7406\u7531", "\u5168\u90e8\u7528\u4e2d\u6587\u3002"),
         ("  ", ""),
     ],
 )
 def test_one_whole_sentence_of_what_a_model_wrote(written: str, first: str) -> None:
     assert one_sentence(written) == first
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "Always quote prices excl. VAT.",
+        "Quote prices excl. VAT for customers in Germany. They ask for it.",
+        "Send it approx. Monday, and in Sept. Fridays.",
+        "Nenne Preise zuzügl. Versand und einschl. Verpackung.",
+        "Melde dich bis zum 3. Oktober.",
+        "Address them as Messrs. Khan and Co. Always.",
+        "Use Yahoo! Mail for newsletters.",
+        "Say “Hello.” Then write the offer.",
+        "「ありがとう。」と書く。必ず。",
+        "Follow this order:\n\n1. Greeting\n2. Offer",
+        "Understood. Offer at most 10%",
+    ],
+)
+def test_where_it_isnt_sure_that_a_sentence_ends_all_of_it_is_kept(written: str) -> None:
+    assert one_sentence(written) == " ".join(written.split())
 
 
 def test_there_is_room_until_there_isnt() -> None:

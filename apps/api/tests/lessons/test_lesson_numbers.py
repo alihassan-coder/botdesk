@@ -8,6 +8,8 @@ from src.core.database import utcnow
 from src.models import Approval
 from tests.lessons.conftest import School
 
+SAVE: dict[str, Any] = {"tool": "files.save", "risk": "write-internal"}
+
 
 async def did(
     school: School,
@@ -63,9 +65,9 @@ async def test_nothing_is_said_before_ten_actions(school: School) -> None:
     assert await numbers(school) == (None, None)
     await did(school, 7, days_ago=1)
     await did(school, 2, days_ago=1, decided="edited")
-    # What stays inside BotDesk, failed, was never answered, or was a computer's own step doesn't count.
+    # What only reads, can't be corrected, failed, was never answered, or was a computer's own step doesn't count.
     await did(school, 1, days_ago=1, tool="web.read", risk="read")
-    await did(school, 1, days_ago=1, tool="files.save", risk="write-internal")
+    await did(school, 1, days_ago=1, tool="team.handoff", risk="write-internal")
     await did(school, 1, days_ago=1, status="failed")
     await did(school, 1, days_ago=1, decided="expired")
     await did(school, 1, days_ago=1, tool="local.command", risk="destructive")
@@ -91,13 +93,21 @@ async def test_what_only_read_something_doesnt_make_it_look_better(school: Schoo
 
 
 async def test_a_no_or_an_undo_counts_inside_botdesk_too(school: School) -> None:
-    """A file somebody put back is a correction like any other: without it, the number would look better than it is."""
+    """A file somebody put back is a correction like any other, and one nobody minded an action like any other."""
     await did(school, 8, days_ago=1)
-    file: dict[str, Any] = {"days_ago": 1, "tool": "files.save", "risk": "write-internal"}
-    await did(school, 1, **file, undo_state="undone", undo_by=school.team.ali)
-    await did(school, 1, **file, decided="denied")
-    await did(school, 5, **file)  # nobody was asked, and nobody minded
-    assert await numbers(school) == (None, (2, 10))
+    await did(school, 1, days_ago=1, **SAVE, undo_state="undone", undo_by=school.team.ali)
+    await did(school, 1, days_ago=1, **SAVE, decided="denied")
+    await did(school, 5, days_ago=1, **SAVE)
+    assert await numbers(school) == (None, (2, 15))
+
+
+async def test_more_emails_dont_make_undone_files_look_like_fewer(school: School) -> None:
+    """Ten saves of 210 were undone in both months. Counting only those ten, "10 of 10" became "10 of 50"."""
+    for days_ago, emails in ((80, 0), (5, 40)):
+        await did(school, 10, days_ago=days_ago, **SAVE, undo_state="undone", undo_by=school.team.ali)
+        await did(school, 200, days_ago=days_ago, **SAVE)
+        await did(school, emails, days_ago=days_ago)
+    assert await numbers(school) == ((10, 210), (10, 250))
 
 
 async def test_the_first_month_and_this_one(school: School) -> None:

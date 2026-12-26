@@ -62,7 +62,7 @@ export function LessonQuestion({ lesson, botName, taughtBy, sending, isFull, tak
       </div>
       {rivals.length > 0 && (
         <Button size="xs" variant="outline" className="mt-2 max-sm:h-11 max-sm:px-3" disabled={busy || isFull} onClick={() => setKeepBoth(!keepBoth)}>
-          {keepBoth ? "Replace it" : rivals.length > 1 ? "Keep them all" : "Keep both"}
+          {rivals.length > 1 ? (keepBoth ? "Replace them" : "Keep them all") : keepBoth ? "Replace it" : "Keep both"}
         </Button>
       )}
       {staysBeside(lesson, forEveryone).map((each) => <Beside key={each.id} lesson={each} before="Everyone taught it:" after="In your own chats, yours counts instead." />)}

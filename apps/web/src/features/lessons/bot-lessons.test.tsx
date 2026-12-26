@@ -18,9 +18,9 @@ describe("what a bot was taught", () => {
     renderUI(<BotLessons bot={bot("b_sales")} />);
     expect(await section().findByText("Corrected 6 of 20 actions in its first month, 1 of 18 in the last 30 days.")).toBeInTheDocument();
     const [opener, short, yearly] = sentences();
-    expect(opener).toHaveTextContent(/Sara .* taught it .*in everyone's chats/);
+    expect(opener).toHaveTextContent(/Sara .* taught it .*for everyone/);
     expect(short).toHaveTextContent("Didn't stick: it was corrected for this again.");
-    expect(yearly).toHaveTextContent(/You taught it .*in your own chats/);
+    expect(yearly).toHaveTextContent(/You taught it .*for your own chats/);
     expect(section().queryByText(/Offer at most 10%/)).not.toBeInTheDocument(); // only asked about so far
   });
 

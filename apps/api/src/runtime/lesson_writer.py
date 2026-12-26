@@ -102,9 +102,8 @@ async def suggest_lesson(runs: "RunManager", run_id: uuid.UUID) -> None:
         return
     try:
         form = await _written(runs, look)
-    except (
-        CheckFailed
-    ) as failed:  # no key, no budget, no answer: what they said outright is asked about as they said it
+    except CheckFailed as failed:
+        # No key, no budget, no answer: what they said outright is still asked about, as they said it.
         logger.info("Run %s: no lesson was written, %s", run_id, failed)
         form = LessonForm(lesson=look.corrected.main.note if look.corrected.main.signal == "told" else "")
     await _finish(runs, look, form)

@@ -107,7 +107,7 @@ export const bots: Bot[] = [
     description: "Finds leads, writes personal openers, and queues follow-ups.",
     avatarColor: "sky", status: "idle", statusText: "Next run tonight at 11 PM",
     modelId: "openrouter:x-ai/grok-4.5", securityLevel: "ask-before-acting", computerMode: "own", computer: "browser", connectionIds: ["c_gmail"],
-    instructions: "Target seed-stage dev-tool founders.", createdAt: ago(60 * 24 * 12),
+    instructions: "Target seed-stage dev-tool founders.", createdAt: ago(60 * 24 * 75),
     monthlyBudgetUsd: 60, spentThisMonthUsd: 44.2, memoryEnabled: true,
   },
   {

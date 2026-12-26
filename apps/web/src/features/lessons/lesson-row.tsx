@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { actions, useCurrentUser, useUser } from "@/data/store";
 import type { Lesson } from "@/data/types";
-import { personName, whose } from "@/lib/lesson-text";
+import { forWhom, personName } from "@/lib/lesson-text";
 import { LessonWords } from "./lesson-words";
 
 const TOUCH = "min-h-11 min-w-11 sm:min-h-0 sm:min-w-0";
@@ -94,7 +94,7 @@ function Taught({ lesson }: { lesson: Lesson }) {
   const changedBy = useUser(lesson.changedBy)?.name;
   return (
     <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
-      {personName(lesson.taughtBy, me, taughtBy)} taught it <Day iso={lesson.answeredAt ?? lesson.createdAt} prefix="on" />, {whose(lesson)}.
+      {personName(lesson.taughtBy, me, taughtBy)} taught it <Day iso={lesson.answeredAt ?? lesson.createdAt} prefix="on" />, {forWhom(lesson)}.
       {lesson.changedAt && <> {personName(lesson.changedBy, me, changedBy)} reworded it <Day iso={lesson.changedAt} prefix="on" />.</>}
     </p>
   );

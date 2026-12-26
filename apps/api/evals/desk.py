@@ -107,8 +107,22 @@ class Desk:
         pending: list[dict[str, Any]] = (await self.client.get(f"{self.org}/approvals")).json()
         return [a for a in pending if a.get("botId", self.bot_id) == self.bot_id]
 
-    async def decide(self, approval_id: str, decision: str) -> None:
-        answered = await self.client.post(f"{self.org}/approvals/{approval_id}/decide", json={"decision": decision})
+    async def lessons(self) -> list[dict[str, Any]]:
+        """What the chat's lesson cards show (ADR 0062)."""
+        thread_id = self.chat.rsplit("/", 1)[1]
+        listed: list[dict[str, Any]] = (
+            await self.client.get(f"{self.org}/lessons", params={"threadId": thread_id})
+        ).json()
+        return listed
+
+    async def teach(self, lesson_id: str) -> None:
+        """The person's "Yes, remember"."""
+        answered = await self.client.post(f"{self.org}/lessons/{lesson_id}/answer", json={"answer": "remember"})
+        answered.raise_for_status()
+
+    async def decide(self, approval_id: str, decision: str, **more: Any) -> None:
+        body = {"decision": decision, **more}
+        answered = await self.client.post(f"{self.org}/approvals/{approval_id}/decide", json=body)
         answered.raise_for_status()
         await self.idle()
 

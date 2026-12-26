@@ -16,8 +16,8 @@ export function whatHappened({ signal, about }: Pick<Lesson, "signal" | "about">
   }
 }
 
-/** Whose chats it counts in, as the end of a sentence. */
-export const whose = ({ forEveryone }: Pick<Lesson, "forEveryone">) => (forEveryone ? "in everyone's chats" : "in your own chats");
+/** For whom it was taught, after who and when: "Sara taught it on Nov 12, for everyone". */
+export const forWhom = ({ forEveryone }: Pick<Lesson, "forEveryone">) => (forEveryone ? "for everyone" : "for your own chats");
 
 /** What an answer did, and what happened since: the line under the sentence once nobody is asked any more. */
 export function lessonOutcome(lesson: Lesson, botName: string, people: { taughtBy: string; changedBy: string }): string {
@@ -26,7 +26,7 @@ export function lessonOutcome(lesson: Lesson, botName: string, people: { taughtB
     case "suggested":
       return `${botName} asked ${people.taughtBy} whether to always do it like this.`;
     case "kept":
-      return `Remembered. ${botName} works this way from its next task on, ${whose(lesson)}.`;
+      return `Remembered. ${botName} works this way from its next task on, ${lesson.forEveryone ? "in everyone's chats" : "in your own chats"}.`;
     case "declined":
       return `Just this once. ${botName} won't bring this up again.`;
     case "removed":

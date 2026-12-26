@@ -6,7 +6,8 @@ from typing import Any
 
 
 async def until_ended(tasks: Collection[asyncio.Task[Any]]) -> None:
-    """Waits until all of them have ended, whatever they ended with. Cancelling them is up to the caller, once.
+    """Waits until all of them have ended. What they ended with is no concern here, and isn't logged: ask them.
+    Cancelling them is up to the caller, once.
 
     When whoever waits here is cancelled meanwhile, that comes out only once they have ended. `gather` would pass it on
     to them, and a task that's cancelled a second time leaves behind what it was still closing (a connection to the
@@ -17,5 +18,8 @@ async def until_ended(tasks: Collection[asyncio.Task[Any]]) -> None:
             await asyncio.wait(going)
         except asyncio.CancelledError as error:
             cancelled = error
+    for task in tasks:
+        if not task.cancelled():
+            task.exception()  # asked for, or asyncio logs it as forgotten
     if cancelled is not None:
         raise cancelled

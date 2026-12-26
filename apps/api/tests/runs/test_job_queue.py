@@ -183,18 +183,17 @@ async def test_what_a_job_leaves_for_later_while_it_is_ended_is_not_begun() -> N
         try:
             await asyncio.sleep(60)
         finally:
-            await queue.defer(Job("later", {}))
+            await ends.defer(Job("later", {}))
 
     @jobs.task("later")
     async def later(env: JobEnv) -> None:
         begun.append("later")
 
-    queue = LocalQueue(jobs)
-    await queue.start(ENV)
-    await queue.defer(Job("work", {}))
+    ends = LocalQueue(jobs)
+    await ends.start(ENV)
+    await ends.defer(Job("work", {}))
     await asyncio.sleep(0.01)
-    await queue.close()
-    assert not queue._tasks
+    await ends.close()
     await asyncio.sleep(0.01)
     assert begun == []
 

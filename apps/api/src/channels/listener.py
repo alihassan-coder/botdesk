@@ -46,6 +46,7 @@ from src.channels.base import (
 from src.channels.slack.socket import Delivery, Hello, SlackLine
 from src.core.database import as_utc, utcnow
 from src.core.secrets import SecretUnreadable
+from src.core.tasks import until_ended
 from src.models import ChannelAccount, ChannelApp, ChannelChat
 from src.runtime.runner import RunManager
 from src.services import channel_service
@@ -114,8 +115,8 @@ class Listener:
         for app_id, line in list(self._kept.items()):  # old ones close first: an old key must stop working at once
             app = apps.get(app_id)
             if app is None or app.keys_version != line.version or (line.ended and app.state == "on"):
-                del self._kept[app_id]
                 await line.stop()
+                del self._kept[app_id]
             elif app.state != "on" and not line.tries:  # it broke meanwhile: quiet until somebody does something
                 await line.stop()
         for app_id, app in apps.items():
@@ -150,6 +151,7 @@ class AppLine:
         self._held: dict[Address, dict[str, Held]] = {}  # replies waiting for their thread
         self._suspects: datetime | None = None  # since when
         self._tasks: set[asyncio.Task[None]] = set()
+        self._stopping = False
         self._read_back = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         try:
@@ -166,10 +168,18 @@ class AppLine:
         self._task = asyncio.create_task(self._run(), name="slack app")
 
     async def stop(self) -> None:
-        for task in (self._task, *self._tasks):
-            if task:
+        """Returns once everything of it has ended, also when whoever stops it is cancelled meanwhile."""
+        tasks = [*self._tasks, *([self._task] if self._task else [])]
+        self._cancel(tasks)
+        await until_ended(tasks)
+
+    def _cancel(self, tasks: list[asyncio.Task[None]]) -> None:
+        """Once: a task that's cancelled again while it closes its connection to the database leaves that behind. And
+        nothing new begins from here on."""
+        if not self._stopping:
+            self._stopping = True
+            for task in tasks:
                 task.cancel()
-        await asyncio.gather(*(task for task in (self._task, *self._tasks) if task), return_exceptions=True)
 
     async def _run(self) -> None:
         if self._channel is None:
@@ -194,10 +204,12 @@ class AppLine:
         async with self._runs.sessionmaker() as db:
             await channel_service.broken(db, self._app_id, why)
             await db.commit()
-        for task in self._tasks:
-            task.cancel()
+        self._cancel([*self._tasks])
 
     def _later(self, work: Coroutine[Any, Any, None]) -> None:
+        if self._stopping:
+            work.close()
+            return
         task = asyncio.create_task(self._logged(work))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

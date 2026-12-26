@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import gc
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -98,11 +99,13 @@ async def test_a_restart_leaves_no_gap() -> None:
         assert heard.hellos == [Hello("A0BOTDESK", 1), Hello("A1", 2, after_a_gap=False)]
 
 
-async def test_silence_opens_a_new_line_before_the_old_one_closes() -> None:
+async def test_silence_opens_a_new_line_before_the_old_one_closes(caplog: pytest.LogCaptureFixture) -> None:
     slack = FakeSlack()
     async with line(slack, silent_seconds=0.02) as (heard, _, _):
-        await until(lambda: len(heard.hellos) >= 2)
+        await until(lambda: len(heard.hellos) >= 3)
         assert slack.lines[0].closed
+    gc.collect()
+    assert "never retrieved" not in caplog.text  # how the old one ended is nothing to tell anyone
 
 
 async def test_a_gap_is_known_before_anything_comes_down_the_new_line(monkeypatch: pytest.MonkeyPatch) -> None:

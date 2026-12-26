@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from src.channels.base import ChannelError, Gone, Refused, Wait
+from src.core.tasks import until_ended
 
 logger = logging.getLogger(__name__)
 # What the library itself writes contains the line's address, which is a secret.
@@ -26,6 +27,7 @@ _silent.propagate = False
 
 HELLO_SECONDS = 30.0
 SILENT_SECONDS = 30 * 60.0
+SAVING_SECONDS = 10.0  # for a delivery that's being saved when its line is replaced
 TRY_AGAIN = (1.0, 2.0, 5.0, 15.0, 30.0, 60.0)
 LARGEST = 4 * 1024 * 1024  # one delivery; Slack's are far smaller
 TURNED_OFF = "link_disabled"
@@ -134,23 +136,25 @@ class SlackLine:
         self._renew.set()
 
     async def run(self) -> None:
-        old: tuple[Line, asyncio.Task[None]] | None = None
+        now: tuple[Line, asyncio.Task[None]] | None = None
         try:
             while True:
                 line, hello = await self._open()
-                hello = replace(hello, after_a_gap=old is None or old[1].done())
+                hello = replace(hello, after_a_gap=now is None or now[1].done())
                 self._renew.clear()
                 self._opened(hello)  # before the first delivery is read: it says whether something was missed
-                reading = asyncio.create_task(self._read(line), name="slack line")
-                if old:
-                    await self._close(*old)
-                old = line, reading
-                self._reading = reading
-                await self._until_it_needs_a_new_one(reading)
+                before, now = now, (line, asyncio.create_task(self._read(line), name="slack line"))
+                self._reading = now[1]
+                if before:
+                    await self._replaced(*before)
+                await self._until_it_needs_a_new_one(now[1])
         finally:
-            if old:
-                old[1].cancel()
-                await self._close(*old)
+            if now:
+                now[1].cancel()
+                try:
+                    await _end(now[0])
+                finally:
+                    await until_ended([now[1]])
 
     async def _open(self) -> tuple[Line, Hello]:
         """Tries until it works. The line before goes on delivering meanwhile."""
@@ -230,17 +234,26 @@ class SlackLine:
         await line.send(json.dumps({"envelope_id": envelope}))
 
     @staticmethod
-    async def _close(line: Line, reading: asyncio.Task[None]) -> None:
-        """What is being saved is finished first: only its confirmation is lost, and a repeat does nothing."""
-        await _end(line)
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await asyncio.wait_for(reading, 10)
+    async def _replaced(line: Line, reading: asyncio.Task[None]) -> None:
+        """What is being saved is finished first: only its confirmation is lost, and a repeat does nothing. When we're
+        cancelled ourselves it isn't waited for, and that goes on to whoever called: this only ends the line before."""
+        try:
+            await _end(line)
+            await asyncio.wait([reading], timeout=SAVING_SECONDS)
+        finally:
+            reading.cancel()
+            await until_ended([reading])
 
 
 async def _end(line: Line) -> None:
-    with contextlib.suppress(Exception):
-        async with asyncio.timeout(5):
-            await line.close()
+    """Closes it, also when whoever does so is cancelled meanwhile: nothing may come down it any more."""
+
+    async def close() -> None:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(5):
+                await line.close()
+
+    await until_ended([asyncio.create_task(close(), name="slack line closes")])
 
 
 def _ended(said: dict[str, Any]) -> Exception:

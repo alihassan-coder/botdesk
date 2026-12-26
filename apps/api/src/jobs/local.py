@@ -81,11 +81,11 @@ class LocalQueue:
                 self._keep(self._periodic, self._every(task))
 
     async def close(self) -> None:
+        self._started = False  # what a job saves for later on its way out isn't begun any more
         tasks = [*self._tasks, *self._periodic]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._started = False
 
     # Inside
 

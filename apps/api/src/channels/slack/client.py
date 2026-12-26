@@ -201,7 +201,8 @@ class SlackChannel:
 
     async def edit(self, to: Address, message_id: str, what: Text | Card) -> None:
         said = writing.message(what)
-        said.pop("username", None)  # chat.update knows no such argument
+        for unknown in ("username", "mrkdwn"):  # to chat.update
+            said.pop(unknown, None)
         await self._api.call("chat.update", self._keys.bot, channel=to.chat_id, ts=message_id, **said)
 
     async def take_away(self, to: Address, message_id: str) -> None:

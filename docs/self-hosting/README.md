@@ -140,7 +140,7 @@ Nothing to set on the server ([ADR 0063](../adr/0063-talk-to-bots-from-slack.md)
 
 - **The server opens the connection,** to `slack.com` and `*.slack.com`, over HTTPS and a WebSocket. Nothing has to reach your server from outside, so it works behind a firewall and without a public address. If outgoing traffic is filtered, allow those hosts.
 - **It needs a server that is always on,** like the one this guide sets up. The process that runs the bots (the API, or the worker with `WORKER_MODE=separate`) holds the connection.
-- **One app for one server.** A test server with the same keys takes part of the messages away. Settings says so when it notices.
+- **One app for one server.** A test server with the same keys takes part of the messages away, and both may answer. Settings says so when it notices, which can take hours.
 - `WEB_APP_URL` is where *Open in BotDesk* leads, so it has to be the address your team uses.
 - The keys are encrypted with `SECRET_KEY`. With a new one they can't be read any more: paste them again.
 

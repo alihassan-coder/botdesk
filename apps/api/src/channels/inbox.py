@@ -611,7 +611,12 @@ class Inbox:
         channel = self._hub.speak(app)
 
         async def say() -> None:
-            await channel.send(where, said, channel_service.new_mark())
+            try:
+                await channel.send(where, said, channel_service.new_mark())
+            except Refused as refused:
+                if isinstance(refused, NoSuchChat) or isinstance(said, Text) or not any(b.url for b in said.buttons):
+                    raise
+                await channel.send(where, said.in_words, channel_service.new_mark())
 
         self._runs.in_background(self._quietly(app.id, say()))
 

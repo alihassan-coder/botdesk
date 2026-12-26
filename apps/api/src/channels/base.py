@@ -92,6 +92,8 @@ class Door(Protocol):
 
 # What goes out
 
+MOST_IN_WORDS = 2_000  # characters, which every app takes in one message
+
 
 @dataclass(frozen=True)
 class Address:
@@ -143,6 +145,13 @@ class Card:
     lines: Sequence[str] = field(default=(), repr=False)  # under the fields
     buttons: Sequence[Button] = ()
     fields: Sequence[Field] = field(default=(), repr=False)
+
+    @property
+    def in_words(self) -> Text:
+        """The last thing to try when the app doesn't take the card, whose button may be the reason: a sentence, and
+        the address to open written out. What only a button here can do is left out."""
+        where = [f"{each.label}: {each.url}" for each in self.buttons if each.url]
+        return Text("\n".join([self.title, *where, *self.lines])[:MOST_IN_WORDS], plain=True)
 
 
 class ChannelError(Exception):

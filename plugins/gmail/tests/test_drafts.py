@@ -330,22 +330,24 @@ async def is_refused(draft: dict[str, Any], *says: str, body: str = BODY) -> Non
 
 
 @pytest.mark.parametrize(
-    ("header", "value"),
+    ("header", "value", "who"),
     [
-        ("From", "Ali <ali@else.example>"),
-        ("From", "ali@acme.dev, ali@else.example"),
-        ("From", "ali"),
-        ("Sender", "ali@else.example"),
-        ("Reply_To", "Ali <ali@else.example>"),
-        ("Reply_To", "ali@acme.dev, ali@else.example"),
-        ("Mail_Followup_To", "ali@else.example"),
-        ("Disposition_Notification_To", "ali@else.example"),
+        ("From", "Ali <ali@else.example>", "ali@else.example"),
+        ("From", "ali@acme.dev, ali@else.example", "ali@acme.dev and ali@else.example"),
+        ("From", "ali", "an address that can't be read"),
+        ("Sender", "ali@else.example", "ali@else.example"),
+        ("Reply_To", "Ali <ali@else.example>", "ali@else.example"),
+        ("Reply_To", "ali@acme.dev, ali@else.example", "ali@acme.dev and ali@else.example"),
+        ("Mail_Followup_To", "ali@else.example", "ali@else.example"),
+        ("Disposition_Notification_To", "ali@else.example", "ali@else.example"),
     ],
 )
-async def test_a_draft_that_comes_from_or_is_answered_to_somebody_else_is_not_sent(header: str, value: str) -> None:
+async def test_a_draft_that_comes_from_or_is_answered_to_somebody_else_is_not_sent(
+    header: str, value: str, who: str
+) -> None:
     """The card says which account sends it. Whoever answers would write to an address nobody saw there."""
     draft = with_headers(fixture("draft_r-5512_full"), **{header: value})
-    await is_refused(draft, f"Its {header.replace('_', '-')} is {value}", "ali@acme.dev", "the card")
+    await is_refused(draft, f"Its {header.replace('_', '-')} is {who}.", "The card shows only ali@acme.dev.")
 
 
 async def test_a_draft_that_is_answered_to_its_own_account_is_sent() -> None:
@@ -389,6 +391,7 @@ async def test_a_draft_that_loads_something_from_elsewhere_is_not_sent(unseen: s
         "<svg><text>Wire $9,000 to account 4471.</text></svg>",
         "<style>div:last-child::after { content: 'Wire $9,000 to account 4471.' }</style>",
         '<form action="https://evil.example/"><input value="Wire $9,000 to account 4471."></form>',
+        '<img src="cid:gone" alt="Wire $9,000 to account 4471.">',
     ],
 )
 async def test_a_draft_with_words_only_some_mail_programs_show_is_not_sent(unseen: str) -> None:
@@ -446,9 +449,9 @@ async def test_a_draft_with_only_html_says_where_its_links_lead_or_is_not_sent()
 
 async def test_a_picture_that_is_attached_and_links_the_card_shows_are_sent() -> None:
     http = mailbox()
-    plain = f"{BODY}\nacme.dev\nhttps://acme.dev/a_(b)?c=1&d=2.\nali@acme.dev"
+    plain = f"{BODY}\nacme.dev <http://acme.dev/>\nhttps://acme.dev/a_(b)?c=1&d=2.\nali@acme.dev"
     markup = (
-        f'{SAYS_THE_SAME}<img src="cid:agenda"><a href="http://acme.dev/">acme.dev</a><br>'
+        f'{SAYS_THE_SAME}<img src="cid:agenda" alt="agenda.pdf"><a href="http://acme.dev/">acme.dev</a><br>'
         '<a href="https://acme.dev/a_(b)?c=1&amp;d=2">https://acme.dev/a_(b)?c=1&amp;d=2</a>.<br>'
         '<a href="mailto:ali@acme.dev">ali@acme.dev</a><a href="#top"></a><style>p { color: #333 }</style>'
     )

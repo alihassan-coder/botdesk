@@ -17,6 +17,7 @@ class Heard:
     def __init__(self) -> None:
         self.deliveries: list[Delivery] = []
         self.hellos: list[Hello] = []
+        self.hellos_before: list[int] = []  # how many there were at each delivery
         self.fails = 0
 
     async def handle(self, delivery: Delivery) -> None:
@@ -24,6 +25,7 @@ class Heard:
             self.fails -= 1
             raise RuntimeError("The database is away.")
         self.deliveries.append(delivery)
+        self.hellos_before.append(len(self.hellos))
 
 
 @asynccontextmanager
@@ -97,6 +99,23 @@ async def test_silence_opens_a_new_line_before_the_old_one_closes() -> None:
     async with line(slack, silent_seconds=0.02) as (heard, _, _):
         await until(lambda: len(heard.hellos) >= 2)
         assert slack.lines[0].closed
+
+
+async def test_a_gap_is_known_before_anything_comes_down_the_new_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Else a reply would go ahead of what was missed before it (`listener._waits_for_its_thread`)."""
+    slack = FakeSlack()
+    async with line(slack) as (heard, _, _):
+        await until(lambda: heard.hellos)
+
+        async def slowly() -> None:
+            await asyncio.sleep(0.05)
+
+        monkeypatch.setattr(slack.lines[0], "close", slowly)
+        slack.lines[0].cut()
+        await until(lambda: len(slack.lines) == 2)
+        slack.says("U0SARA", "Still there?")
+        await until(lambda: heard.deliveries)
+        assert heard.hellos_before == [2]
 
 
 async def test_a_broken_line_is_replaced() -> None:

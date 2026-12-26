@@ -331,7 +331,7 @@ async def test_no_other_sentence_disappears_with_its_button_either() -> None:
 async def test_what_is_said_instead_of_a_file_survives_trouble_too() -> None:
     async with slack_office() as office:
         chat, _ = await a_chat(office)
-        office.slack.trouble["files.getUploadURLExternal"].append("file_uploads_disabled")
+        office.slack.trouble["files.getUploadURLExternal"] += ["file_uploads_disabled"] * 2
         office.slack.trouble["chat.postMessage"].append("down")
         await office.bot_says(chat, "", files=[await office.makes_file("invoice.pdf", b"%PDF-1.4 fake")])
         await office.catch_up()

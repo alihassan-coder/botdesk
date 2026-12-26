@@ -416,6 +416,7 @@ async def test_the_line_goes_on_while_a_reply_waits_and_a_repeat_is_confirmed(mo
 
         monkeypatch.setattr(listener, "_sleep", for_a_minute)
         reading = asyncio.create_task(line._read_what_was_missed())
+        await until(line._read_back.locked)
         office.slack.says(SARA, "Second", thread=one["ts"])
         for _ in range(2):
             with pytest.raises(HeldBack):

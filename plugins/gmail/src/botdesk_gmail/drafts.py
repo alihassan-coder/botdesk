@@ -12,6 +12,10 @@
   are exactly those, its text is the same (line breaks and spacing aside) and it has the same
   attachments; otherwise nothing is sent and the error says why. Like `send`, the text, subject
   and names may hold no character that doesn't show on the card (`write_tools.shows_as_written`).
+- BotDesk didn't write the draft, so it can hold what no card shows (`_unshowable`): another sender,
+  answers that go elsewhere, a picture loaded from the internet, a link only its HTML has. Such a
+  draft isn't sent. For the same reason it's never approved from a messaging app
+  (`approve_in_chat` stays off).
 """
 
 import asyncio
@@ -36,6 +40,7 @@ from botdesk_gmail.text import (
     text_leaves,
 )
 from botdesk_gmail.tools import ID_PATTERN, MAX_SEARCH_RESULTS, NOTE, READ_SCOPE
+from botdesk_gmail.unseen import unseen
 from botdesk_gmail.write_tools import (
     MAX_BODY,
     MODIFY_SCOPE,
@@ -47,6 +52,11 @@ from botdesk_gmail.write_tools import (
 
 _ID = re.compile(ID_PATTERN)
 _DRAFT_HEADERS = ("To", "Cc", "Bcc", "Subject")
+# Who it comes from, and where answers and notices about it go. The card names one address for all of them: the account.
+_ACCOUNT_HEADERS = (
+    "From", "Sender", "Reply-To", "Mail-Reply-To", "Mail-Followup-To", "Disposition-Notification-To",
+    "Return-Receipt-To",
+)  # fmt: skip
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _WORD = re.compile(r"\w+")
 _BLOCK = re.compile(r"\A\s*<email>\n?(.*?)\n?</email>\s*\Z", re.DOTALL)
@@ -121,15 +131,39 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text.casefold())
 
 
-def _unshowable(draft: dict[str, Any]) -> str | None:
-    """Why the card can't show what this draft sends, or None. The card shows the plain-text part
+def _raw_headers(draft: dict[str, Any]) -> dict[str, list[str]]:
+    raw: dict[str, list[str]] = {}
+    for header in _headers(draft) or []:
+        if isinstance(header, dict):
+            raw.setdefault(str(header.get("name", "")).lower(), []).append(str(header.get("value", "")))
+    return raw
+
+
+def _somebody_else(draft: dict[str, Any], account: str | None) -> str | None:
+    raw = _raw_headers(draft)
+    for name in _ACCOUNT_HEADERS:
+        value = ", ".join(raw.get(name.lower(), []))
+        addresses = _addresses(value)
+        if value.strip() and addresses != {(account or "").lower()}:
+            who = defuse(" and ".join(sorted(addresses))[:200]) if addresses else "an address that can't be read"
+            return f"Its {name} is {who}. The card shows only {account or 'no account'}."
+    return None
+
+
+def _unshowable(draft: dict[str, Any], account: str | None) -> str | None:
+    """Why the card can't show what this draft sends, or None. The card shows the account and the plain-text part
     (the HTML as text when there is none), so:
 
+    - it must come from that account, and answers must go there;
     - every other part must be plain text or HTML (a calendar invite, say, isn't shown);
     - the HTML, when there is both, must say the same words in the same order (formatting, link
       addresses written out and spacing aside), and must have no text hidden by CSS;
+    - the HTML may load nothing from elsewhere, and every address a link leads to must stand in the
+      text (`unseen`);
     - no part, and no recipient or subject header, may hold a character that doesn't show
       (checked before the text a bot reads drops some of them)."""
+    if differs := _somebody_else(draft, account):
+        return differs
     texts = text_leaves(_payload(draft))
     if odd := sorted({mime for mime, _text in texts if mime not in ("text/plain", "text/html")}):
         return f"It has a part the approval card can't show ({', '.join(odd)})."
@@ -147,6 +181,10 @@ def _unshowable(draft: dict[str, Any]) -> str | None:
     shown = [html_to_text(markup) for markup in rich]
     if [_words(text) for text in shown] != [_words(html_to_text(markup, keep_hidden=True)) for markup in rich]:
         return "Its formatted (HTML) version has hidden text."
+    text, attachments = _content(draft)
+    for markup in rich:
+        if differs := unseen(markup, "\n".join([text, *attachments])):
+            return defuse(differs)
     if plain and rich and _words(" ".join(plain)) != _words(" ".join(shown)):
         return "Its formatted (HTML) version doesn't say the same as its plain text."
     return None
@@ -175,7 +213,7 @@ async def list_drafts(args: ListDraftsArgs, ctx: ToolContext) -> ToolResult:
             "body": None,
             "attachments": attachments,
         }
-        if unshowable := _unshowable(draft):
+        if unshowable := _unshowable(draft, _account(ctx)):
             entry["bodyLeftOut"] = f"{unshowable} So gmail.send_draft can't send it; the person can, from Gmail."
         elif len(text) > MESSAGE_CAP:
             entry["bodyLeftOut"] = (
@@ -204,12 +242,9 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _difference(args: SendDraftArgs, draft: dict[str, Any]) -> str | None:
+def _difference(args: SendDraftArgs, draft: dict[str, Any], account: str | None) -> str | None:
     """How the draft differs from the approved call, or None when it is the email the card showed."""
-    raw: dict[str, list[str]] = {}
-    for header in _headers(draft) or []:
-        if isinstance(header, dict):
-            raw.setdefault(str(header.get("name", "")).lower(), []).append(str(header.get("value", "")))
+    raw = _raw_headers(draft)
     to, cc, bcc, subject = (", ".join(raw.get(name.lower(), [])) for name in _DRAFT_HEADERS)
     if not (
         _addresses(to) == {a.lower() for a in args.to}
@@ -218,7 +253,7 @@ def _difference(args: SendDraftArgs, draft: dict[str, Any]) -> str | None:
         and _one_line(subject) == _one_line(args.subject)
     ):
         return f"Draft {args.draft_id} isn't the email the approval showed."
-    if unshowable := _unshowable(draft):
+    if unshowable := _unshowable(draft, account):
         return f"Draft {args.draft_id} can't be sent from a card: {unshowable}"
     text, attachments = _content(draft)
     if _one_line(text) != _one_line(args.body):
@@ -231,7 +266,7 @@ def _difference(args: SendDraftArgs, draft: dict[str, Any]) -> str | None:
 
 async def send_draft(args: SendDraftArgs, ctx: ToolContext) -> ToolResult:
     draft = await _draft(ctx, args.draft_id)
-    if (difference := _difference(args, draft)) is not None:
+    if (difference := _difference(args, draft, _account(ctx))) is not None:
         shown = kept_headers(_headers(draft), _DRAFT_HEADERS)
         holds = "; ".join(f"{name}: {shown[name]}" for name in _DRAFT_HEADERS if shown.get(name)) or "no recipients"
         raise api.GmailError(
@@ -288,6 +323,5 @@ DRAFT_TOOLS = (
         summarize=_summary,
         confirm=confirm.sent,
         done=lambda args: f"Draft sent to {recipients_line(args)}",
-        approve_in_chat=True,  # what the card says is held against the draft before it goes
     ),
 )

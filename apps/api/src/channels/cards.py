@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import Access
-from src.channels.base import Button, Card, Field, Pressed
+from src.channels.base import Button, Card, Field, Pressed, Text
 from src.channels.deferred import send_job
 from src.controllers import approval_controller
 from src.core.errors import AppError, NotFound
@@ -112,14 +112,15 @@ async def build(
     return replace(card, buttons=buttons)
 
 
-async def in_short(db: AsyncSession, access: Access, runs: RunManager, approval_id: uuid.UUID) -> Card:
-    """When the app over there doesn't take the card: that there's something, and where."""
+async def in_short(db: AsyncSession, access: Access, runs: RunManager, approval_id: uuid.UUID) -> Text:
+    """When the app over there doesn't take the card: that there's something, and where. Plain words, since nothing
+    comes after this: a button it refused once would be refused again, and nobody would know that a bot waits."""
     asked = await approval_controller.get_approval(db, access, runs, approval_id)
     if asked.status != "pending":
-        return Card(_decided(asked, access))
+        return Card(_decided(asked, access)).in_words
     bot = await db.get(Bot, asked.bot_id)
     button = Button(OPEN, url=_address(runs, approval_id))
-    return Card(IN_SHORT.format(bot=bot.name if bot else "Your bot"), buttons=[button])
+    return Card(IN_SHORT.format(bot=bot.name if bot else "Your bot"), buttons=[button]).in_words
 
 
 def _address(runs: RunManager, approval_id: uuid.UUID) -> str:

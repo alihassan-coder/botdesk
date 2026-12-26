@@ -104,6 +104,7 @@ AT_ITS_LIMIT = "{bot} stopped at its limit, with what it had. You can let it go 
 NO_COMPUTER = "{bot} works on your computer for this. Open BotDesk there, or choose in BotDesk how it goes on."
 ANSWER_NOT_SHOWN = "The answer is in BotDesk."
 FILE_NOT_SHOWN = "“{name}” is in BotDesk. It couldn't be sent here."
+WITHOUT_BUTTON = 1_000  # added to the number of a sentence that has to be said again without its button
 
 
 @dataclass
@@ -279,7 +280,7 @@ class Outbox:
             if pieces:
                 return
         card = Card(ANSWER_NOT_SHOWN, buttons=[self._open_button(there)])
-        await self._deliver(there, "ending", message_id, 0, _always(card))
+        await self._deliver(there, "ending", message_id, 0, _always(card.in_words))
 
     async def _came_by_itself(self, db: AsyncSession, message_id: uuid.UUID) -> bool:
         """An answer nobody just asked for (a follow-up, a routine): it's also shown outside its thread, or it would
@@ -319,12 +320,13 @@ class Outbox:
                     return
                 data = await file_service.load(fresh, again, settings=settings, vault=self._vault)
         except AppError:
-            await self._deliver(there, "file", message_id, number, _always(self._not_shown(there, name)))
+            await self._not_shown(there, message_id, number, name)
             return
         await self._file(there, message_id, number, Document(name, data, by=by))
 
-    def _not_shown(self, there: There, name: str) -> Card:
-        return Card(FILE_NOT_SHOWN.format(name=name), buttons=[self._open_button(there)])
+    async def _not_shown(self, there: There, message_id: uuid.UUID, number: int, name: str) -> None:
+        card = Card(FILE_NOT_SHOWN.format(name=name), buttons=[self._open_button(there)])
+        await self._say(there, message_id, 100 + number, card)
 
     async def _approval(self, there: There, approval_id: uuid.UUID) -> None:
         may = cards.approvals_on(there.app, there.account)
@@ -337,7 +339,7 @@ class Outbox:
                 return replace(made, lines=[*made.lines, cards.CHANGED])
             return made
 
-        async def in_short(_: ChannelDelivery) -> Card:
+        async def in_short(_: ChannelDelivery) -> Text:
             return await cards.in_short(there.db, there.access, self._runs, approval_id)
 
         try:
@@ -354,7 +356,12 @@ class Outbox:
             return
         card = Card(sentence.format(bot=bot.name), buttons=[self._open_button(there)])
         number = {FAILED: 0, NO_BUDGET: 0, NEEDS_A_LOOK: 1, AT_ITS_LIMIT: 2, NO_COMPUTER: 3}[sentence]
-        await self._deliver(there, "ending", run_id, number, _always(card))
+        await self._say(there, run_id, number, card)
+
+    async def _say(self, there: There, subject_id: uuid.UUID, part: int, card: Card) -> None:
+        """BotDesk's own sentence, with a button to where it goes on. Refused, it comes without one."""
+        if not await self._deliver(there, "ending", subject_id, part, _always(card)):
+            await self._deliver(there, "ending", subject_id, WITHOUT_BUTTON + part, _always(card.in_words))
 
     def _open_button(self, there: There) -> Button:
         return Button("Open in BotDesk", url=f"{self._web}/chat/{there.thread.id}")
@@ -544,10 +551,10 @@ class Outbox:
                 their_id = await self._look(there, row, shown_before) if shown_before else None
                 if their_id is None:
                     logger.warning("Slack refused a file (%s)", refused.code)
+                    # First the sentence, which may have to be tried again: nobody looks at a refused file twice.
+                    await self._not_shown(there, message_id, part, document.name)
                     row.state, row.updated_at = "refused", utcnow()
                     await db.commit()
-                    card = self._not_shown(there, document.name)
-                    await self._deliver(there, "ending", message_id, 100 + part, _always(card))
                     return
         row.state, row.external_message_id, row.updated_at = "sent", their_id, utcnow()
         await db.commit()

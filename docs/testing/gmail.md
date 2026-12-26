@@ -86,6 +86,10 @@ Bot at **Ask before acting**. From your second address, send the test account an
    - [ ] Approving sends nothing: the bot reports the draft doesn't match what the card showed.
 7. Ask the bot to list your drafts and send one. Before approving, edit that draft's text in Gmail (add a sentence) and wait for Gmail to save it. Then approve.
    - [ ] Nothing is sent: the bot reports the draft's text isn't the one the approval showed. The same if you attach a file to it instead.
+8. In Gmail, write a draft with a picture from the internet in it (*Insert photo → Web address*), and another one with a link behind a word. Ask the bot to send each.
+   - [ ] The one with the picture isn't sent: the bot says it loads something the card can't show. The one with the link is sent, and its card shows where the link leads.
+9. Only if you send as a second address in Gmail: write a draft from that one and ask the bot to send it.
+   - [ ] It isn't sent: the bot says that its From is another address than the account on the card.
 
 ## If something's off
 

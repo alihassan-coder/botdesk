@@ -140,12 +140,12 @@ class SlackLine:
                 line, hello = await self._open()
                 hello = replace(hello, after_a_gap=old is None or old[1].done())
                 self._renew.clear()
+                self._opened(hello)  # before the first delivery is read: it says whether something was missed
                 reading = asyncio.create_task(self._read(line), name="slack line")
                 if old:
                     await self._close(*old)
                 old = line, reading
                 self._reading = reading
-                self._opened(hello)
                 await self._until_it_needs_a_new_one(reading)
         finally:
             if old:

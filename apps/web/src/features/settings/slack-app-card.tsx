@@ -38,7 +38,7 @@ export function SlackAppCard({ app, canManage, onChangeKeys }: { app: SlackApp; 
           </div>
         )}
         {app.problem && <Trouble>{app.problem}</Trouble>}
-        {app.shared && <Trouble>Another server is using the same keys, so some messages go missing here. Give each server a Slack app of its own.</Trouble>}
+        {app.shared && <Trouble>Another server is using the same keys, so both may answer your team. Give each server a Slack app of its own.</Trouble>}
       </div>
       <Field orientation="horizontal">
         <FieldContent>

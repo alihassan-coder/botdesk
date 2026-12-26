@@ -150,6 +150,23 @@ describe("coming back", () => {
     expect(state().bots[0].status).toBe("idle");
   });
 
+  it("never shows a lesson as open that you answered somewhere else meanwhile", async () => {
+    const LESSONS = "GET /api/v1/orgs/o1/lessons?threadId=t1";
+    const lesson = (status: string) => ({
+      id: "l1", botId: "b1", status, text: "Offer at most 10% off.", signal: "edited", about: "Send an email", forEveryone: false, taughtBy: "u1", threadId: "t1",
+      createdAt: "2026-11-12T09:00:00Z", answeredAt: null, changedBy: null, changedAt: null, didntStick: false, replaces: { everyone: [], own: [] },
+      canAnswer: true, canChange: true, canTeachEveryone: true,
+    });
+    api.routes[LESSONS] = { status: 200, body: [lesson("suggested")] };
+    await actions.loadLessons("t1"); // its card is on screen
+    await pass(UNTIL_CLOSED);
+
+    api.routes[LESSONS] = { status: 200, body: [lesson("kept")] };
+    move();
+    await pass(0);
+    expect(state().lessons.find((each) => each.id === "l1")?.status).toBe("kept");
+  });
+
   it("knows that a bot which was at work has stopped to ask", async () => {
     stream().emit("run_started", { runId: "r1", data: { botId: "b1" } });
     await pass(30 * 60_000); // unheard for so long that nobody waits for it any more

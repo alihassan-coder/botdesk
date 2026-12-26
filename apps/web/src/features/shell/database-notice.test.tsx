@@ -29,7 +29,7 @@ describe("a server whose database doesn't answer", () => {
 
     api.routes[CHATS] = AWAY;
     await act(() => actions.refreshChats());
-    expect(screen.getByRole("status")).toHaveTextContent("BotDesk's database isn't answering. Your work is saved.");
+    expect(screen.getByRole("status")).toHaveTextContent("BotDesk's database isn't answering. What you saved before is safe.");
 
     api.routes[ME] = { status: 200, body: apiMe }; // nothing else on this page asks: it asks by itself
     await act(() => vi.advanceTimersByTimeAsync(15_000));
@@ -52,7 +52,7 @@ describe("a server whose database doesn't answer", () => {
     api.routes[ME] = AWAY;
     render(<Gate><p>The page</p></Gate>);
     await vi.waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("BotDesk's database isn't answering."));
-    expect(screen.getByRole("status")).toHaveTextContent("Your work is saved.");
+    expect(screen.getByRole("status")).toHaveTextContent("What you saved before is safe.");
     expect(replace).not.toHaveBeenCalled();
 
     api.routes[ME] = { status: 200, body: apiMe };

@@ -148,6 +148,31 @@ async def test_connections_that_fail_while_others_get_through_are_no_outage(db: 
     assert not breaker.refusing
 
 
+async def test_connections_opened_together_are_one_failure(db: Database) -> None:
+    """One short hiccup hits all that are being opened in that moment."""
+    clock = Clock()
+    breaker = Breaker(clock)
+    over = asyncio.Event()
+
+    async def unlucky() -> None:
+        await over.wait()
+        _refuse()
+
+    db.answer = lambda: unlucky()
+    together = [asyncio.create_task(breaker.connect()) for _ in range(5)]
+    await asyncio.sleep(0)
+    clock.now += 1
+    over.set()
+    for connecting in together:
+        with pytest.raises(NotAnswering):
+            await connecting
+        clock.now += 0.01
+    assert not breaker.refusing
+
+    await _fail(breaker, times=1)  # begun after that, and it fails too
+    assert breaker.refusing
+
+
 async def test_a_job_is_never_refused(db: Database) -> None:
     clock = Clock()
     breaker = Breaker(clock)
@@ -239,6 +264,33 @@ async def test_a_change_isnt_told_to_try_again_just_like_that(impatient: None, m
             503,
             {
                 "detail": "BotDesk's database stopped answering. Check whether this was saved before you try again.",
+                "code": "database_unavailable",
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/api/v1/auth/me", None),
+        ("POST", "/api/v1/auth/sign-in", {"email": "ali@acme.dev", "password": "not-a-real-one-123"}),
+        ("POST", "/api/v1/auth/sign-out", None),
+        ("POST", "/api/v1/auth/forgot-password", {"email": "ali@acme.dev"}),
+        ("POST", f"/api/v1/orgs/{SOMETHING}/threads/{SOMETHING}/read", None),
+        ("POST", f"/api/v1/orgs/{SOMETHING}/providers/openai/test", None),
+        ("POST", f"/api/v1/orgs/{SOMETHING}/skills/preview", None),
+    ],
+)
+async def test_what_keeps_nothing_is_simply_tried_again(
+    impatient: None, method: str, path: str, body: dict[str, str] | None
+) -> None:
+    async with _app_without_a_database() as (client, _):
+        client.cookies.set("botdesk_session", "someone")
+        response = await client.request(method, path, json=body)
+        assert (response.status_code, response.json()) == (
+            503,
+            {
+                "detail": "BotDesk's database isn't answering. Try again in a moment.",
                 "code": "database_unavailable",
             },
         )

@@ -23,3 +23,12 @@ async def until_ended(tasks: Collection[asyncio.Task[Any]]) -> None:
             task.exception()  # asked for, or asyncio logs it as forgotten
     if cancelled is not None:
         raise cancelled
+
+
+async def until_empty(tasks: set[asyncio.Task[Any]]) -> None:
+    """Waits until nothing in this set goes on any more, nor anything that was added meanwhile. Each task takes itself
+    out when it has ended (`task.add_done_callback(tasks.discard)`), which happens one turn of the loop later. `gather`
+    doesn't wait for that turn when all have ended already, so without `sleep` this would go round for ever."""
+    while tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.sleep(0)

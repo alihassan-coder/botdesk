@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [test_as_it_is, test_left_early, test_the_mechanism_alone, new]
+        what: [test_as_it_is, new, new-2, new-3]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -33,7 +33,7 @@ jobs:
           PROBE_OUT: ${{ runner.temp }}/probe
         run: |
           tests="tests/channels/test_slack_live.py tests/channels/test_slack_line.py tests/platform/test_ending.py tests/runs/test_job_queue.py"
-          if [ "${{ matrix.what }}" = new ]; then
+          if [ "${{ matrix.what }}" != test_as_it_is ]; then
             for time in $(seq 1 20); do pytest -q -n 8 --tb=short $tests || exit 1; done
           elif [ "${{ matrix.what }}" = old ]; then
             git fetch -q --depth 1 origin c06e57d4cf8a1681318f0f23fd6a2f8f9e3fab2f && git checkout -q FETCH_HEAD -- src

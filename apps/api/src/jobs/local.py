@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
 
 from src.core.database import utcnow
+from src.core.tasks import until_empty
 from src.jobs.queue import Job, JobEnv, JobRegistry, TaskDef
 
 logger = logging.getLogger(__name__)
@@ -66,8 +67,7 @@ class LocalQueue:
         pass  # the worker is this process
 
     async def wait_until_idle(self) -> None:
-        while self._tasks or (self._ready and self._started):
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+        await until_empty(self._tasks)
 
     # The worker
 

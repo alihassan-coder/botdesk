@@ -55,6 +55,7 @@ from src.channels.hub import ChannelHub
 from src.core.config import Settings
 from src.core.database import POOL_MAX_LIFETIME_SECONDS, IdleCheck, postgres_connect_args
 from src.core.secrets import SecretBox
+from src.core.tasks import until_empty
 from src.jobs.queue import Job, JobQueue, run_key, run_lock
 from src.mcp.client import McpNetwork
 from src.models import Run
@@ -458,7 +459,8 @@ class RunManager:
         (tests use this). A run that pauses for approval counts as finished: its job has ended."""
         await self.queue.wait_until_idle()
         while self._background or self._unstoppable:
-            await asyncio.gather(*self._background, *self._unstoppable, return_exceptions=True)
+            await until_empty(self._background)
+            await until_empty(self._unstoppable)
             await self.queue.wait_until_idle()  # a background task may have started a run
 
     async def recover_after_restart(self) -> None:

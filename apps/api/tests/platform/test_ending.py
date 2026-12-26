@@ -1,14 +1,16 @@
 """What is still going on when something ends: nothing may be left behind, and nothing may be waited for for ever."""
 
 import asyncio
+import itertools
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import text
 
 from src.core.database import create_engine, create_sessionmaker
-from src.core.tasks import until_ended
+from src.core.tasks import until_empty, until_ended
 
 # About a second in the database, and no table is locked meanwhile.
 SLOW = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000000) SELECT max(i) FROM n")
@@ -47,6 +49,26 @@ async def test_what_they_ended_with_is_no_concern_here() -> None:
     await until_ended([task])
     await until_ended([])
     assert isinstance(task.exception(), RuntimeError)
+
+
+async def test_waiting_in_the_very_turn_the_last_one_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It's still in the set then. A loop around `gather` went round for ever, and nothing else could go on."""
+    tasks: set[asyncio.Task[None]] = set()
+    task = asyncio.create_task(asyncio.sleep(0))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    while not task.done():
+        await asyncio.sleep(0)
+    assert tasks
+    rounds, gather = itertools.count(1), asyncio.gather
+
+    def counted(*waited_for: Any, **how: Any) -> Any:
+        assert next(rounds) < 100
+        return gather(*waited_for, **how)
+
+    monkeypatch.setattr(asyncio, "gather", counted)
+    await until_empty(tasks)
+    assert not tasks
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # its answer comes too late

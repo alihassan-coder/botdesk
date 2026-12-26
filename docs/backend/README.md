@@ -114,7 +114,7 @@ apps/api/
       security.py            password hashing, session and reset tokens
       secrets.py             SecretBox: encrypts saved model keys (Fernet, key from SECRET_KEY)
       url_guard.py           checks custom model server addresses (SSRF guard)
-      tasks.py               until_ended: waits for tasks that were cancelled, and leaves none behind
+      tasks.py               waiting for tasks: until those that were cancelled have ended, until none is left
       errors.py              AppError → NotFound, Conflict, Unauthorized, Forbidden
       handles.py             names → handles and slugs
     models/                  SQLAlchemy tables (one file per area)

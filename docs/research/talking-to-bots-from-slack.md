@@ -497,7 +497,7 @@ The fake has two halves: Slack's calls (messages with marks, threads, files, lim
 
 **Saved.** "Connected to Acme. Last heard 2 minutes ago. 3 people connected." *Change keys*, *Remove Slack*.
 
-**Wrong.** One sentence each: "That's the bot key. The app key starts with xapp." "These two keys belong to different apps." "The app is missing a permission: files. Here is how to add it." "Slack removed this app on 3 January. Install it again." "Another server is using the same keys, so some messages go missing here."
+**Wrong.** One sentence each: "That's the bot key. The app key starts with xapp." "These two keys belong to different apps." "The app is missing a permission: files. Here is how to add it." "Slack removed this app on 3 January. Install it again." "Another server is using the same keys, so both may answer your team."
 
 **Settings → You → Slack, not connected.** "Write to your bots from Slack. They answer there, send finished files, and ask before they act." The privacy lines of section 13. *Connect my Slack*. If the organization has no Slack yet, members read "Ask an owner to set up Slack first".
 

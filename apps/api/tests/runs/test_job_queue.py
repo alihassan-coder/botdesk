@@ -174,6 +174,31 @@ def test_a_timed_task_says_when_it_is_needed_next() -> None:
     assert [task.name for task in jobs.periodic] == ["daily"]
 
 
+async def test_what_a_job_leaves_for_later_while_it_is_ended_is_not_begun() -> None:
+    """It would go on after the queue closed, on a database that's gone."""
+    jobs, begun = JobRegistry(), []
+
+    @jobs.task("work")
+    async def work(env: JobEnv) -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await queue.defer(Job("later", {}))
+
+    @jobs.task("later")
+    async def later(env: JobEnv) -> None:
+        begun.append("later")
+
+    queue = LocalQueue(jobs)
+    await queue.start(ENV)
+    await queue.defer(Job("work", {}))
+    await asyncio.sleep(0.01)
+    await queue.close()
+    assert not queue._tasks
+    await asyncio.sleep(0.01)
+    assert begun == []
+
+
 async def test_closing_waits_until_a_running_job_let_go() -> None:
     """What a job still holds (a database connection) is gone before its owner closes it, or closing hangs."""
     jobs, started = JobRegistry(), asyncio.Event()

@@ -2,6 +2,7 @@
 
 On the in-memory database bots don't answer by themselves here; `bot_says` writes what one would have."""
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -332,5 +333,8 @@ async def live_office(folder: Path, **extra: Any) -> AsyncIterator[SlackOffice]:
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     await engine.dispose()
+    before = asyncio.all_tasks()
     async with slack_office(settings, live=True, **extra) as office:
         yield office
+    left = asyncio.all_tasks() - before
+    assert not left, "This goes on after the server ended."

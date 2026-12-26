@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 
 from src.channels import listener, outbox
 from src.channels.base import Envelope
+from src.channels.inbox import Inbox
 from src.channels.listener import AppLine, HeldBack
 from src.channels.slack.socket import Delivery, Hello
 from src.core.database import as_utc, utcnow
@@ -20,6 +21,7 @@ from src.jobs.tasks import JOBS
 from src.models import ChannelAccount, ChannelApp, ChannelChat, ChannelUpdate
 from src.services import channel_service
 from tests.conftest import sql_statements
+from tests.platform.test_ending import SLOW
 from tests.support.slack_fake import APP_KEY, BOT_KEY, labels, shown, until
 from tests.support.slack_office import SARA, Json, SlackOffice, live_office, slack_office
 
@@ -28,6 +30,20 @@ from tests.support.slack_office import SARA, Json, SlackOffice, live_office, sla
 def no_working_line(monkeypatch: pytest.MonkeyPatch) -> None:
     """It would be asked about after four seconds, and every test would wait for that."""
     monkeypatch.setattr(outbox, "WORKING", ())
+
+
+@pytest.fixture
+def app_lines(monkeypatch: pytest.MonkeyPatch) -> list[AppLine]:
+    """Every line the listener began."""
+    begun: list[AppLine] = []
+    start = AppLine.start
+
+    def starts(self: AppLine) -> None:
+        begun.append(self)
+        start(self)
+
+    monkeypatch.setattr(AppLine, "start", starts)
+    return begun
 
 
 async def app_out(office: SlackOffice) -> Json:
@@ -95,10 +111,68 @@ async def test_new_keys_close_the_old_line_first(tmp_path: Path) -> None:
         assert await titles(office) == ["Hello"]
 
 
+async def test_new_keys_while_the_line_is_being_replaced(
+    tmp_path: Path, app_lines: list[AppLine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line before still saves something. Else both stay open with the old keys, and no app is looked at again."""
+    saving = asyncio.Event()
+
+    async def slowly(*_: Any) -> None:
+        saving.set()
+        await asyncio.sleep(60)
+
+    async with live_office(tmp_path) as office:
+        with monkeypatch.context() as slow:
+            slow.setattr(Inbox, "receive", slowly)
+            office.slack.says(SARA, "One")
+            await saving.wait()
+            app_lines[-1]._line.renew()
+            await until(lambda: office.slack.lines[0].closed)
+        office.slack.app_key = "test-slack-newer-app-not-real-1234"
+        keys = {"botKey": BOT_KEY, "appKey": office.slack.app_key}
+        assert (await office.client.put(f"{office.org}/slack", json=keys)).status_code == 200
+        await until(lambda: len(office.slack.lines) == 3 and office.slack.lines[1].closed)
+        await soon(office, ["One"])
+
+
 async def test_removing_it_closes_the_line(tmp_path: Path) -> None:
     async with live_office(tmp_path) as office:
         assert (await office.client.delete(f"{office.org}/slack")).status_code == 204
         await until(lambda: office.slack.lines[-1].closed)
+
+
+async def looks(office: SlackOffice, began: asyncio.Event) -> None:
+    """Something the listener asks the database, on a busy machine."""
+    async with office.db() as db:
+        await db.execute(text("SELECT 1"))
+        began.set()
+        await db.execute(SLOW)
+
+
+async def test_the_server_ends_while_slack_is_being_removed(tmp_path: Path, app_lines: list[AppLine]) -> None:
+    """`live_office` says what is left. A connection that was still closing was: the test after it waited for ever."""
+    async with live_office(tmp_path) as office:
+        app_lines[-1]._later(looks(office, began := asyncio.Event()))
+        await began.wait()
+        assert (await office.client.delete(f"{office.org}/slack")).status_code == 204
+        await until(lambda: office.slack.lines[-1].closed)
+
+
+async def test_a_line_that_is_stopped_begins_nothing(tmp_path: Path, app_lines: list[AppLine]) -> None:
+    async with live_office(tmp_path) as office:
+        line = app_lines[-1]
+        line._later(looks(office, began := asyncio.Event()))
+        await began.wait()
+        stopping = asyncio.create_task(line.stop())
+        await asyncio.sleep(0.01)
+        line._later(looks(office, later := asyncio.Event()))
+        stopping.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+        assert not line._tasks
+        assert line.ended
+        await asyncio.sleep(0.05)
+        assert not later.is_set()
 
 
 @pytest.mark.parametrize(

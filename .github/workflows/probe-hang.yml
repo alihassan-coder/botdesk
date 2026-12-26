@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [test_as_it_is, test_on_a_slow_disk, test_left_early, test_the_mechanism_alone]
+        what: [test_as_it_is, test_on_a_slow_disk, test_left_early, test_the_mechanism_alone, new]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -30,7 +30,12 @@ jobs:
         env:
           PROBE: "1"
           PROBE_OUT: ${{ runner.temp }}/probe
-        run: pytest -q -n 8 --tb=line tests/channels/test_probe_hang.py -k ${{ matrix.what }}
+        run: |
+          if [ "${{ matrix.what }}" = new ]; then
+            pytest -q -n 4 --tb=short tests/channels/test_slack_live.py tests/channels/test_slack_line.py tests/platform/test_ending.py tests/runs/test_job_queue.py
+          else
+            pytest -q -n 8 --tb=line tests/channels/test_probe_hang.py -k ${{ matrix.what }}
+          fi
       - name: What was found
         if: always()
         run: bash .github/probe-found.sh "$RUNNER_TEMP/probe"

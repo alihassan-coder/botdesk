@@ -47,6 +47,9 @@ const QUIET_MS = 15_000;
 const BOTS_MS = 3_000;
 /** How long after the person's own press something that was refused before counts as theirs. */
 const THEIRS_MS = 5_000;
+/** By how much a page's clock can differ from the app's. And a move reaches the page when it draws the next time, after Chrome has answered. */
+const CLOCKS_MS = 250;
+const MOVES_MS = 2_000;
 /** The bot's own mouse and keys are watched until the page has had them, however long it stands still. */
 const INPUT_MS = 60 * 60_000;
 /** How long after something was done a file can still come of it, and how many. */
@@ -164,6 +167,8 @@ export class Tab implements BrowserDriver, Taker {
   givenUp = 0;
   /** What was let go: where it's sent on to on the same site goes too. */
   private readonly went = new Map<string, string>();
+  /** The same, by what Chrome calls it when it tells that it didn't get through. */
+  private readonly sent = new Map<string, string>();
   /** Requests for another page, held back while something is pressed or typed. */
   private going: (() => void)[] | null = null;
   /** The sites its pages are from, for the workers they leave behind. */
@@ -493,7 +498,7 @@ export class Tab implements BrowserDriver, Taker {
     const requests = shown.paused.map(({ request }) => request);
     if (!yes) {
       this.press = null;
-      this.holds.refuses(requests, shown.page);
+      this.holds.refuses(requests, shown.page, true);
       for (const paused of shown.paused) this.chrome.fails(paused);
       return true;
     }
@@ -509,7 +514,10 @@ export class Tab implements BrowserDriver, Taker {
   }
 
   private async lets(paused: Paused[]): Promise<boolean> {
-    for (const { id, request } of paused) this.went.set(id, request.url);
+    for (const { id, request, isPage, network } of paused) {
+      this.went.set(id, request.url);
+      if (network && !isPage) this.sent.set(network, request.url);
+    }
     const sent = await Promise.all(paused.map((each) => this.chrome.goes(each)));
     return sent.some(Boolean);
   }
@@ -517,7 +525,7 @@ export class Tab implements BrowserDriver, Taker {
   /** What nobody agreed to isn't sent, whatever becomes of the page. */
   private drops(): void {
     const dropped = [...(this.shown?.paused ?? []), ...this.held.splice(0)];
-    this.holds.refuses(dropped.map(({ request }) => request), this.shown?.page ?? this.current()?.frame ?? "");
+    this.holds.refuses(dropped.map(({ request }) => request), this.shown?.page ?? this.current()?.frame ?? "", true);
     for (const paused of dropped) this.chrome.fails(paused);
     this.shown = null;
   }
@@ -567,7 +575,7 @@ export class Tab implements BrowserDriver, Taker {
         if (isReading(request) || isSameSite(siteOf(request.url), siteOf(sheet.url))) return void this.chrome.goes(paused);
         return void this.isKept(paused).then((isKept) => !isKept && this.chrome.goes(paused));
       case "refused":
-        this.holds.refuses([request], sheet.frame);
+        this.holds.refuses([request], sheet.frame, false);
         this.chrome.fails(paused);
         if (sheet.told === `${sheet.document} ${this.fills}`) return;
         sheet.told = `${sheet.document} ${this.fills}`;
@@ -637,12 +645,13 @@ export class Tab implements BrowserDriver, Taker {
   }
 
   /**
-   * What the scripts in a page tell of its mouse and keys. The bot's own look the same there: they're those of the time
-   * they took. And only a real press or key makes a tab the person's. What just comes into a field may be the page's doing.
+   * What the scripts in a page tell of its mouse and keys. The bot's own look the same there, but for the time: whatever
+   * comes while Chrome is busy with one of them is it. And only a real press or key makes a tab the person's. What just comes into a field may be the page's doing.
    */
   private sees(sheet: Sheet, payload: string): void {
     const { at, here, presses, field, value, isSecret } = JSON.parse(payload) as Told;
-    if (sheet.inputs.some(({ from, to }) => at >= from && at <= to)) return;
+    const late = here === "pointermove" ? MOVES_MS : CLOCKS_MS;
+    if (sheet.inputs.some(({ from, to }) => at >= from - CLOCKS_MS && at <= to + late)) return;
     if (field) return sheet.persons ? this.typesIn(field, value, isSecret) : undefined;
     this.here = Date.now();
     if (here !== "pointerdown" && here !== "keydown") return;
@@ -711,14 +720,14 @@ export class Tab implements BrowserDriver, Taker {
     return this.chrome.send(method, params, this.sheet.session, timeoutMs);
   }
 
-  /** The bot's own mouse and keys. The page gets them before Chrome answers, so until then what a page tells of is theirs. */
+  /** The bot's own mouse and keys. Chrome answers once the page has had them, so until then it's them a page tells of. */
   private async input(method: string, params: Record<string, unknown>): Promise<unknown> {
     const { inputs, session } = this.sheet;
     const mine = { from: Date.now(), to: Infinity };
     inputs.push(mine);
     const had = this.chrome.send(method, params, session, INPUT_MS).finally(() => {
       mine.to = Date.now();
-      while (inputs.length > 100 && inputs[0].to < Date.now()) inputs.shift();
+      while (inputs.length > 100 && inputs[0].to < Date.now() - 60_000) inputs.shift();
     });
     had.catch(() => undefined);
     return Promise.race([had, wait(LOAD_MS).then(() => Promise.reject(new Error(`${method} got no answer.`)))]);
@@ -762,7 +771,7 @@ export class Tab implements BrowserDriver, Taker {
     try {
       if (!isSame()) throw new BrowserProblem(CHANGED);
       sheet.used = true;
-      if (presses) this.holds.begins(sheet.frame);
+      if (presses) this.holds.begins(sheet.frame, sheet.url);
       this.press = null;
       await act({ look, begins, does: (doing) => this.untilHeld(doing) });
     } catch (error) {
@@ -888,6 +897,9 @@ export class Tab implements BrowserDriver, Taker {
       case "Page.navigatedWithinDocument":
         if (params.frameId === sheet.frame) this.arrives(sheet, String(params.url));
         break;
+      case "Network.loadingFailed":
+        this.failed(String(params.requestId), String(params.errorText));
+        break;
       case "Page.windowOpen":
         this.moving = Promise.all([this.moving, wait(BEGIN_MS)]);
         break;
@@ -895,6 +907,14 @@ export class Tab implements BrowserDriver, Taker {
         this.answer(sheet, String(params.type), String(params.message));
         break;
     }
+  }
+
+  /** What a person agreed to left the browser and got no answer. A page may say nothing of that. */
+  private failed(network: string, error: string): void {
+    const to = this.sent.get(network);
+    if (!to || !this.sent.delete(network)) return;
+    if (/INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|CONNECTION_REFUSED|PROXY_CONNECTION_FAILED/.test(error)) this.tell(`What the person agreed to didn't get to ${siteOf(to)}: ${reasonFor(error) ?? "it couldn't be reached."} Nothing was sent. Say so.`);
+    else if (/CONNECTION_|EMPTY_RESPONSE|TIMED_OUT|NETWORK_CHANGED|NETWORK_IO_SUSPENDED|SSL_/.test(error)) this.tell(`${siteOf(to)} gave no answer to what the person agreed to, so nobody can say whether it arrived. Look there before you do it again.`);
   }
 
   private arrives(sheet: Sheet, url: string): void {

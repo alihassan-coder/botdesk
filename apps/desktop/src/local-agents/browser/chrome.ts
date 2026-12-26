@@ -33,6 +33,8 @@ export interface Paused {
   type: string;
   /** The request that was sent on to here; "" when it's a new one. */
   before: string;
+  /** What Chrome calls it when it tells how it went; "" for a message. */
+  network: string;
 }
 
 export interface Taker {
@@ -119,7 +121,7 @@ export class Chrome {
   private readonly sessions = new Map<string, string>();
   private readonly sockets = new Sockets(
     (method, params, session) => this.send(method, params, session),
-    (id, request, session) => this.offers({ id, request, tab: this.tabOf(session), frame: "", isPage: false, type: "WebSocket", before: "" }),
+    (id, request, session) => this.offers({ id, request, tab: this.tabOf(session), frame: "", isPage: false, type: "WebSocket", before: "", network: "" }),
   );
   private next = 1;
   private left = "";
@@ -325,11 +327,11 @@ export class Chrome {
     if (type !== "page" || ![...this.takers].some((taker) => taker.takesTab({ target, session, opener: openerId ?? "" }))) void this.letGo(session).catch(() => undefined);
   }
 
-  private async paused({ requestId: id, frameId: frame, request, resourceType: type, redirectedRequestId: before = "" }: { requestId: string; frameId: string; request: PageRequest; resourceType: string; redirectedRequestId?: string }): Promise<void> {
+  private async paused({ requestId: id, frameId: frame, request, resourceType: type, redirectedRequestId: before = "", networkId: network = "" }: { requestId: string; frameId: string; request: PageRequest; resourceType: string; redirectedRequestId?: string; networkId?: string }): Promise<void> {
     const isPage = type === "Document";
     // The word that there's a new window in a page can come after what it wants. A worker's own never comes.
     for (let look = 0; look < 10 && !this.tabWith(frame) && (isPage || request.method !== "GET"); look++) await new Promise((resolve) => setTimeout(resolve, 20));
-    this.offers({ id, request, tab: this.tabWith(frame), frame, isPage, type, before });
+    this.offers({ id, request, tab: this.tabWith(frame), frame, isPage, type, before, network });
   }
 
   /** To the one it's most of. What isn't of the web stays in the browser, and what's nobody's is the person's own. */

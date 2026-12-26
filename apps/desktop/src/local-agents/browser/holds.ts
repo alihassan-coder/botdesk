@@ -23,8 +23,8 @@ const isWithin = (host: string, site: string): boolean => host !== "" && (host =
 
 export class Holds implements Taker {
   private readonly sites = new Set<string>();
-  /** What was refused: as it was, and what it comes to when a page only marks it anew. */
-  private readonly refused = new Set<string>();
+  /** What was refused: as it was, and what it comes to when a page only marks it anew. Apart, so that a page that sends a lot by itself doesn't push out what was on a card. */
+  private readonly refused = { asked: new Set<string>(), byItself: new Set<string>() };
   /** The tabs that are closing or closed, and not by the person. */
   private readonly closed = new Set<string>();
   private readonly frames = new Map<string, Within>();
@@ -51,8 +51,8 @@ export class Holds implements Taker {
   }
 
   /** The bot presses or types something on the page in this frame: from now on its site holds. */
-  begins(frame: string): void {
-    const site = this.frames.get(frame)?.site;
+  begins(frame: string, address: string): void {
+    const site = this.frames.get(frame)?.site || hostOf(address);
     if (site) this.sites.add(site);
   }
 
@@ -62,29 +62,36 @@ export class Holds implements Taker {
     return [...this.sites].some((site) => hosts.some((host) => isWithin(host, site)));
   }
 
-  refuses(requests: readonly PageRequest[], page: string): void {
+  /** `isAsked`: it was for a card, and got no yes. Else the page wanted to by itself. */
+  refuses(requests: readonly PageRequest[], page: string, isAsked: boolean): void {
     const at = this.frames.get(page)?.site ?? "";
+    const refused = isAsked ? this.refused.asked : this.refused.byItself;
+    let isNew = false;
     for (const request of requests) {
       if (isReading(request)) continue;
-      for (const what of [exactly(request), gistOf(request)]) this.refused.add(what);
+      for (const what of [exactly(request), gistOf(request)]) refused.add(what);
       const to = hostOf(request.url);
       for (const site of [at, isWithin(to, at) ? "" : to]) {
         if (!site) continue;
         this.sites.add(site);
+        // Some pages try again all the time: that isn't written down each time.
+        isNew ||= (this.kept.get(site) ?? 0) < Date.now() + KEPT_MS - 60 * 60_000;
         this.kept.delete(site); // the newest last
         this.kept.set(site, Date.now() + KEPT_MS);
       }
     }
-    while (this.refused.size > MAX_REFUSED) this.refused.delete(this.refused.values().next().value!);
-    this.keep();
+    while (refused.size > MAX_REFUSED) refused.delete(refused.values().next().value!);
+    if (isNew) this.keep();
   }
 
+  private has = (what: string): boolean => this.refused.asked.has(what) || this.refused.byItself.has(what);
+
   /** Whether just this was refused before, or the same thing under another number or time. */
-  wasRefused = (request: PageRequest): boolean => this.refused.has(gistOf(request));
+  wasRefused = (request: PageRequest): boolean => this.has(gistOf(request));
 
   /** It may go after all: a person said yes to it, or did it themself. */
   allows(requests: readonly PageRequest[], page = ""): void {
-    for (const request of requests) for (const what of [exactly(request), gistOf(request)]) this.refused.delete(what);
+    for (const what of requests.flatMap((request) => [exactly(request), gistOf(request)])) for (const refused of Object.values(this.refused)) refused.delete(what);
     if (!page) return;
     const hosts = [this.frames.get(page)?.host ?? "", ...requests.map(({ url }) => hostOf(url))];
     for (const site of [...this.kept.keys()]) if (hosts.some((host) => isWithin(host, site))) this.kept.delete(site);
@@ -116,7 +123,7 @@ export class Holds implements Taker {
     const { tab, request } = paused;
     if (this.closed.has(tab)) return Number.MAX_SAFE_INTEGER;
     if (isReading(request)) return 0;
-    return (tab ? this.refused.has(exactly(request)) : this.isHeld(paused)) ? 1 : 0;
+    return (tab ? this.has(exactly(request)) : this.isHeld(paused)) ? 1 : 0;
   }
 
   takesRequest(paused: Paused): void {

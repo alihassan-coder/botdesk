@@ -21,6 +21,8 @@ const sites = new Sites({
   "/opens": `<title>Opens</title>${button("Open it", "window.open('/goodbye')")}`,
   "/goodbye": `<title>Goodbye</title><p>Read me</p><script>for(const when of ['pagehide','visibilitychange','unload'])addEventListener(when,()=>{navigator.sendBeacon('/bye-'+when,'a=1');fetch('/gone-'+when,{method:'POST',keepalive:true,body:'a=1'}).catch(()=>0)});
     if(globalThis.fetchLater)fetchLater('/later',{method:'POST',body:'a=1'})</script>`,
+  "/quiet": `<title>Quiet</title>${button("Order", "fetch('/order',{method:'POST',body:'a=1'}).catch(()=>0)")}${button("Pay", "fetch('/hangs-up',{method:'POST',body:'a=1'}).catch(()=>0)")}`,
+  "/hangs-up": () => null,
   "/twice": `<title>Twice</title>${button("Order", "const go=()=>{const stop=new AbortController;setTimeout(()=>stop.abort(),1500);return fetch('/order',{method:'POST',body:'a=1',signal:stop.signal}).then(()=>document.title='Ordered',()=>document.title='Gave up')};go();if(window.again)go();window.again=true")}`,
   // Has the browser itself do it: ahead of time, in the background, or once it's gone.
   "/ahead": `<title>Ahead</title><p id="said">Trying</p><script type="speculationrules">{"prefetch":[{"urls":["/fetched-ahead"],"eagerness":"immediate"}],"prerender":[{"urls":["/drawn-ahead"],"eagerness":"immediate"}]}</script>
@@ -129,6 +131,24 @@ test("what Chrome sends itself, past everything that could hold it, is switched 
   await settle(1_500);
   expect(sites.sent).toEqual([]);
   await close();
+});
+
+test("the network goes while the card waits, or the site hangs up: the bot hears whether it can have arrived", async () => {
+  const { tab, call, use, close } = await sites.visit(at("/quiet"), async ({ kind }) => {
+    if (kind === "send") await isOffline(true);
+    return true;
+  });
+  const isOffline = (offline: boolean) => tab["send"]("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  const { text } = await use("click", "Order");
+  expect(text).toMatch(/didn't get to shop\.example\.com[^\n]*Nothing was sent/);
+  await isOffline(false);
+  await settle();
+  expect(sites.sent).toEqual([]);
+  await close();
+  const other = await sites.visit(at("/quiet"));
+  expect((await other.use("click", "Pay")).text).toContain("nobody can say whether it arrived");
+  expect((await call("read")).isError).toBe(true);
+  await other.close();
 });
 
 test("one yes is for one order", async () => {

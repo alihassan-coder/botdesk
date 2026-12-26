@@ -35,7 +35,7 @@ from src.runtime.checking.receipt import Verdict, receipt, source_findings
 from src.runtime.checking.record import Action, actions_of, worth_checking
 from src.runtime.checking.sources import SourceCheck, check_sources
 from src.runtime.checking.who_may_check import who_may_check
-from src.runtime.graph.context import FROM_PERSON, _toolset
+from src.runtime.graph.context import FROM_PERSON, _taught, _toolset
 from src.runtime.graph.correcting import CORRECT_REQUEST, SENT_BACK, is_correcting
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.state import RunState
@@ -247,6 +247,7 @@ def _work(state: RunState, done: _Done, *, found_before: Sequence[Finding] = ())
     turns = [message for message in messages_from_dict(state.get("turns", [])) if isinstance(message, HumanMessage)]
     sent_since = [str(message.content) for message in turns if message.additional_kwargs.get(FROM_PERSON)]
     teammates = [str(message.content) for message in turns if str(message.content).startswith(TASK_RESULTS_OPEN)]
+    taught = _taught(state)
     return Work(
         bot_name=done.bot_name,
         request="\n\n".join([*map(_request, lines[-1:]), *sent_since]),
@@ -258,6 +259,7 @@ def _work(state: RunState, done: _Done, *, found_before: Sequence[Finding] = ())
         today=f"{utcnow():%A, %d %B %Y}",
         found_before=found_before,
         teammates="\n\n".join(teammates),
+        taught=[*taught.everyone, *taught.own],
     )
 
 
@@ -270,10 +272,14 @@ def _request(line: dict[str, Any]) -> str:
 
 def _sources(state: RunState, reply: str, actions: Sequence[Action]) -> SourceCheck:
     """The reply's links, quotes and numbers against what the run read. What it was told isn't proof but no
-    invention either: the chat, its instructions, what teammates handed back and what its skills say. Where a
+    invention either: the chat, its instructions, what people taught it, what teammates handed back and what its
+    skills say. Where a
     local agent did a part (also one a backup model took over from), BotDesk didn't see all that was read."""
+    taught = _taught(state)
     given = [
         *_told(state),
+        *taught.everyone,
+        *taught.own,
         *(str(line["text"]) for line in state.get("history", [])),
         state.get("instructions", ""),
         state.get("summary") or "",

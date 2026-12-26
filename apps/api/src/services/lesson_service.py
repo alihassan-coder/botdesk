@@ -8,26 +8,31 @@ they read there. They choose for whom:
 - **everyone**: only who may change the bot's instructions, which reach everyone too. Those people may change or
   remove it later, whoever taught it, and the bot's page says who did.
 
-A kept lesson is in every prompt the bot reads in those chats, so there's little room (`runtime.lessons`). Everyone's
-and any one person's together always fit: a yes that wouldn't is refused with `FULL`, and the card asks which lesson
-makes way. So what the bot's page lists is what the bot reads, all of it.
+A kept lesson is in every prompt the bot reads in those chats, so there's little room (`runtime.lessons`): one for
+everyone's and one for each person's own. A yes that wouldn't fit is refused with `FULL`, and the card asks which
+lesson makes way. So what the bot's page lists is what the bot reads, all of it.
+
+Lessons that say the opposite of each other are one **line** (each points at the kept one it was suggested against), and
+of a line the bot works by one for everyone and one for a person's own chats, never two of a kind. A yes, a first one
+or a "put back", retires the one that stands there (`making_way`), but only in the words the person read: when they
+changed meanwhile, it's refused with `CHANGED_CODE`, and the card shows the new ones.
 
 Lock order: the chat's event lock first, then the bot's row, which every change of its lessons waits for.
 """
 
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Bot, Lesson, Message, Thread
-from src.models.lesson import LessonStatus
+from src.models.lesson import LESSON_CHARS, LessonStatus
 from src.runtime import lessons
-from src.runtime.lessons import Room, Taught
+from src.runtime.lessons import ROOM_FOR_EVERYONE, ROOM_FOR_ONE, Taught
 from src.services import thread_service
 from src.services.run_event_service import add_event, lock_chat
 
@@ -40,12 +45,16 @@ PUT_BACK_FOR = timedelta(days=30)  # how long the bot's page still shows a lesso
 SHOWN_GONE = 20
 
 FULL = "lessons_full"  # the error's code: the web then asks which lesson makes way
-NO_ROOM = "This bot has no room for another lesson. Choose one it can drop."
+NO_ROOM_FOR_EVERYONE = "This bot has no room for another lesson for everyone. Choose one it can drop."
+NO_ROOM_OF_YOUR_OWN = "This bot has no room for another lesson for your own chats. Choose one it can drop."
+CHANGED_CODE = "lessons_changed"  # the web then shows what it takes the place of now
+CHANGED = "The lesson this takes the place of has changed. Read it again, then answer."
 NOT_FOUND = "This lesson doesn't exist any more."
 ANSWERED = "This was already answered."
 ONLY_WHO_CORRECTED = "Only the person who corrected the bot can answer this."
 NOT_FOR_EVERYONE = "You can't change how this bot works for everyone. Keep it for your own chats instead."
 EMPTY = "Write what the bot should do."
+TOO_LONG = f"Say it in at most {LESSON_CHARS} characters."
 
 # The card's: BotDesk is done looking, and somebody was asked.
 ASKED: tuple[LessonStatus, ...] = ("suggested", "kept", "declined", "replaced", "removed")
@@ -60,6 +69,18 @@ class Person:
     teaches_everyone: bool  # they may change what the bot does for everyone (`bot_service.may_instruct`)
 
 
+@dataclass(frozen=True)
+class MakesWay:
+    """The kept lessons that a yes to another one retires: when it's for everyone, and when it's for their own chats
+    (then everyone's stays, and theirs counts in their chats)."""
+
+    everyone: Sequence[Lesson] = ()
+    own: Sequence[Lesson] = ()
+
+
+NOTHING_MAKES_WAY = MakesWay()
+
+
 # What a bot works by
 
 
@@ -67,16 +88,16 @@ def _applies_to(member_id: uuid.UUID | None) -> ColumnElement[bool]:
     return or_(Lesson.for_user_id.is_(None), Lesson.for_user_id == member_id)
 
 
-def _kept(bot_id: uuid.UUID) -> Select[Lesson]:
-    return select(Lesson).where(Lesson.bot_id == bot_id, Lesson.status == "kept")
+def _kept_in(bot_id: uuid.UUID) -> ColumnElement[bool]:
+    return and_(Lesson.bot_id == bot_id, Lesson.status == "kept")
 
 
 async def kept_for(db: AsyncSession, bot_id: uuid.UUID, member_id: uuid.UUID | None) -> list[Lesson]:
     """What the bot works by in this member's own chats (None: in a group): everyone's first, then theirs,
     the oldest first, so that a new one changes only the end of what the bot reads."""
     rows = await db.scalars(
-        _kept(bot_id)
-        .where(_applies_to(member_id))
+        select(Lesson)
+        .where(_kept_in(bot_id), _applies_to(member_id))
         .order_by(Lesson.for_user_id.is_not(None), Lesson.answered_at, Lesson.id)
     )
     return list(rows)
@@ -168,10 +189,12 @@ async def remember(
     now: datetime,
     text: str | None = None,
     for_everyone: bool | None = None,
+    replaces: Collection[tuple[uuid.UUID, str]] = (),
     drop: Collection[uuid.UUID] = (),
 ) -> None:
-    """The yes: from its next task on the bot works this way. Also for one that was turned down or removed, so a
-    no and a removal can be taken back. `drop`: kept lessons that make way for it."""
+    """The yes: from its next task on the bot works this way. Also for one that was turned down, removed or replaced,
+    so all of that can be taken back. `replaces`: the lessons it takes the place of, in the words the person read.
+    `drop`: kept lessons they chose to make room."""
     await _lock(db, lesson)
     if lesson.status in ("suggested", "declined"):
         _only_who_corrected(lesson, person)
@@ -184,11 +207,15 @@ async def remember(
         raise Forbidden(NOT_FOR_EVERYONE)
     if text is not None:
         lesson.text = _words(text)
+    way = (await making_way(db, [lesson], person)).get(lesson.id, NOTHING_MAKES_WAY)
+    in_its_place = way.everyone if everyone else way.own
+    if {(each.id, each.text) for each in in_its_place} != set(replaces):
+        raise Conflict(CHANGED, code=CHANGED_CODE)
     lesson.for_user_id = None if everyone else person.id
-    makes_way = [await _kept_here(db, lesson, each) for each in drop]
-    if (old := await _replaced_by(db, lesson)) is not None:
-        _retire(old, "replaced", person, now)
-    for each in makes_way:
+    dropped = [await _kept_here(db, lesson, each) for each in drop]
+    for each in in_its_place:
+        _retire(each, "replaced", person, now)
+    for each in dropped:
         _may_change(each, person)
         _retire(each, "removed", person, now)
     lesson.status, lesson.answered_at = "kept", now
@@ -277,13 +304,6 @@ async def on_page(
     return await kept_for(db, bot_id, person.id), list(gone)
 
 
-async def by_ids(db: AsyncSession, ids: Collection[uuid.UUID | None]) -> dict[uuid.UUID, Lesson]:
-    wanted = {each for each in ids if each is not None}
-    if not wanted:
-        return {}
-    return {row.id: row for row in await db.scalars(select(Lesson).where(Lesson.id.in_(wanted)))}
-
-
 async def _lock(db: AsyncSession, lesson: Lesson) -> None:
     """One change of a bot's lessons at a time: how much room is left is counted, not stored."""
     if lesson.thread_id is not None:
@@ -318,6 +338,8 @@ def _retire(lesson: Lesson, status: LessonStatus, person: Person, now: datetime)
 def _words(text: str) -> str:
     if not (words := lessons.tidy(text)):
         raise BadRequest(EMPTY)
+    if len(words) > LESSON_CHARS:
+        raise BadRequest(TOO_LONG)
     return words
 
 
@@ -328,37 +350,47 @@ async def _kept_here(db: AsyncSession, lesson: Lesson, other_id: uuid.UUID) -> L
     return other
 
 
-async def _replaced_by(db: AsyncSession, lesson: Lesson) -> Lesson | None:
-    """The kept lesson it takes the place of. Someone's own lesson never takes away everyone's: in their chats
-    both are read, and their own counts."""
-    old = await db.get(Lesson, lesson.replaces_id) if lesson.replaces_id else None
-    if old is None or old.status != "kept":
-        return None
-    theirs = lesson.for_user_id is None or old.for_user_id == lesson.for_user_id
-    return old if theirs else None
+async def making_way(db: AsyncSession, found: Collection[Lesson], person: Person) -> dict[uuid.UUID, MakesWay]:
+    """For each of these lessons that isn't kept: the kept ones of its line, as this person may see them."""
+    bots = {lesson.bot_id for lesson in found if lesson.status != "kept"}
+    if not bots:
+        return {}
+    links = select(Lesson.id, Lesson.replaces_id).where(Lesson.bot_id.in_(bots), Lesson.replaces_id.is_not(None))
+    suggested_against = {row.id: row.replaces_id for row in await db.execute(links)}
+    here = select(Lesson).where(Lesson.bot_id.in_(bots), Lesson.status == "kept", _applies_to(person.id))
+    kept = [(each, _before(each.id, suggested_against)) for each in await db.scalars(here.order_by(Lesson.id))]
+    return {
+        lesson.id: _in_its_place(_before(lesson.id, suggested_against), kept)
+        for lesson in found
+        if lesson.status != "kept"
+    }
+
+
+def _in_its_place(line: list[uuid.UUID], kept: Sequence[tuple[Lesson, list[uuid.UUID]]]) -> MakesWay:
+    """`line`: the lesson and the ones it came after, back to the first, which all of a line share. A person's own
+    makes way for one that's for everyone only when that came after it: else it's their exception to it."""
+    same_line = [each for each, its_line in kept if its_line[-1] == line[-1] and each.id != line[0]]
+    return MakesWay(
+        everyone=[each for each in same_line if each.for_user_id is None or each.id in line],
+        own=[each for each in same_line if each.for_user_id is not None],
+    )
+
+
+def _before(lesson_id: uuid.UUID, suggested_against: Mapping[uuid.UUID, uuid.UUID]) -> list[uuid.UUID]:
+    line = [lesson_id]
+    while (older := suggested_against.get(line[-1])) is not None and older not in line:
+        line.append(older)
+    return line
 
 
 async def _require_room(db: AsyncSession, lesson: Lesson) -> None:
-    """Whether what everyone reads and what any one person reads on top still fits, this one included."""
+    """Whether what's kept where this one counts still fits, this one included."""
     await db.flush()
-    rows = await db.execute(
-        select(Lesson.for_user_id, func.count(), func.sum(func.length(Lesson.text)))
-        .where(Lesson.bot_id == lesson.bot_id, Lesson.status == "kept")
-        .group_by(Lesson.for_user_id)
-    )
-    taken = {for_user: (count, int(characters or 0)) for for_user, count, characters in rows}
-    shared = taken.pop(None, (0, 0))
-    own = taken.values() if lesson.for_user_id is None else [taken.get(lesson.for_user_id, (0, 0))]
-    room = Room(
-        lessons=shared[0] + max((count for count, _ in own), default=0),
-        characters=shared[1] + max((characters for _, characters in own), default=0),
-    )
-    if not room.fits([]):
-        raise Conflict(NO_ROOM, code=FULL)
-
-
-def room_of(kept: Sequence[Lesson]) -> Room:
-    return Room(len(kept), sum(len(lesson.text) for lesson in kept))
+    same_room = Lesson.for_user_id.is_not_distinct_from(lesson.for_user_id)
+    texts = list(await db.scalars(select(Lesson.text).where(_kept_in(lesson.bot_id), same_room)))
+    for_everyone = lesson.for_user_id is None
+    if not (ROOM_FOR_EVERYONE if for_everyone else ROOM_FOR_ONE).holds(texts):
+        raise Conflict(NO_ROOM_FOR_EVERYONE if for_everyone else NO_ROOM_OF_YOUR_OWN, code=FULL)
 
 
 def _tell(db: AsyncSession, lesson: Lesson) -> None:

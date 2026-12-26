@@ -11,11 +11,18 @@ ShownStatus = Literal["suggested", "kept", "declined", "replaced", "removed"]
 
 
 class ReplacedLessonOut(ApiModel):
-    """The kept lesson a new one says the opposite of: the card shows both."""
+    """A kept lesson that says the opposite: the card shows both."""
 
     id: uuid.UUID
     text: str
     for_everyone: bool
+
+
+class ReplacesOut(ApiModel):
+    """What a yes takes the place of, by whose chats it's for. In your own chats everyone's stays, and yours counts."""
+
+    everyone: list[ReplacedLessonOut]
+    own: list[ReplacedLessonOut]
 
 
 class LessonOut(ApiModel):
@@ -36,23 +43,29 @@ class LessonOut(ApiModel):
     changed_by: uuid.UUID | None  # who changed its words, or removed it
     changed_at: datetime | None
     didnt_stick: bool  # the bot was corrected for this again since
-    replaces: ReplacedLessonOut | None
+    replaces: ReplacesOut  # nothing for one that's kept, or that isn't yours to answer or change
     can_answer: bool  # you corrected the bot, so the card asks you
     can_change: bool  # reword, remove or put back
     can_teach_everyone: bool
 
 
 class LessonRoomOut(ApiModel):
-    """How much of the bot's room its lessons take in your chats with it."""
-
     lessons: int
     most_lessons: int
     characters: int
     most_characters: int
 
 
+class LessonRoomsOut(ApiModel):
+    """How much room its lessons take: everyone's, and yours for your own chats. Neither takes from the other."""
+
+    everyone: LessonRoomOut
+    own: LessonRoomOut
+
+
 class LessonPeriodOut(ApiModel):
-    """How often people corrected the bot in one month: changed, refused or undid what it did outside BotDesk."""
+    """How often people corrected the bot in one month. `actions`: what a person was asked about, undid, or what
+    surely changed something outside BotDesk. `corrected`: those they changed, refused or undid."""
 
     since: datetime
     until: datetime
@@ -66,18 +79,26 @@ class BotLessonsOut(ApiModel):
 
     kept: list[LessonOut]
     gone: list[LessonOut]  # removed or replaced in the last 30 days: each can be put back
-    room: LessonRoomOut
+    room: LessonRoomsOut
     before: LessonPeriodOut | None
     now: LessonPeriodOut | None
 
 
+class SeenLessonIn(ApiModel):
+    """A lesson in the words the person read."""
+
+    id: uuid.UUID
+    text: str = Field(max_length=LESSON_CHARS)
+
+
 class LessonAnswerIn(ApiModel):
-    """`remember` keeps it, from the bot's next task on; it also takes back a "just once" or a removal.
-    `just-once` keeps nothing."""
+    """`remember` keeps it, from the bot's next task on; it also takes back a "just once", a removal, and being
+    replaced. `just-once` keeps nothing."""
 
     answer: Literal["remember", "just-once"]
     text: str | None = Field(default=None, max_length=LESSON_CHARS)  # your words instead
     for_everyone: bool | None = None  # left out: as the card had it
+    replaces: list[SeenLessonIn] = Field(default_factory=list, max_length=20)  # what it takes the place of, as shown
     drop: list[uuid.UUID] = Field(default_factory=list, max_length=20)  # kept ones that make way for it
 
 

@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import as_utc
 from src.models import Approval, Lesson, Message, Run, ToolExecution, User
 from src.models.lesson import LessonSignal
+from src.plugins.registry import RegisteredTool
 from src.runtime.checking.record import ToolOf, action_of
-from src.runtime.corrections import changed_lines
+from src.runtime.corrections import changed_lines, kind_of
 
 # Which of a run's signals counts first: the plainer a person's own words, the higher.
 ORDER: tuple[LessonSignal, ...] = ("told", "denied", "edited", "undone")
@@ -34,7 +35,8 @@ class Correction:
     person_id: uuid.UUID
     person: str
     at: datetime
-    about: str  # the kind of action: "Send an email"
+    about: str  # the action, as the person read it: "Send an email"
+    kind: str = ""  # the same in BotDesk's own words: a page or an app may have named the action
     did: str = ""  # what exactly the bot was to do, or did; it may repeat what the bot read
     note: str = ""  # what they wrote
     changed: tuple[str, ...] = ()  # and what they changed, in lines
@@ -66,12 +68,13 @@ async def corrections(db: AsyncSession, run: Run, tool_of: ToolOf, *, told: Less
         name = await db.scalar(select(User.name).where(User.id == told.taught_by))
         found.append(Correction("told", told.taught_by, name or "", as_utc(told.created_at), "", note=told.said))
     for approval, name in (await db.execute(_decided(run.id))).all():
-        found.append(_of_approval(approval, name, only_theirs=outside))
+        found.append(_of_approval(approval, name, tool_of(approval.tool_name), only_theirs=outside))
     for call, name in (await db.execute(_undone(run.id))).all():
         assert call.undo_by is not None  # that's how it was found
-        action = action_of(call, tool_of(call.tool_name))
+        tool = tool_of(call.tool_name)
+        action, kind = action_of(call, tool), kind_of(tool, call.risk)
         at = as_utc(call.undo_at or call.created_at)
-        found.append(Correction("undone", call.undo_by, name, at, action.title, did=action.label))
+        found.append(Correction("undone", call.undo_by, name, at, action.title, kind=kind, did=action.label))
     if not found:
         return None
     who = min(found, key=lambda each: (ORDER.index(each.signal), -each.at.timestamp())).person_id
@@ -98,17 +101,19 @@ def _undone(run_id: uuid.UUID) -> Select[ToolExecution, str]:
     )
 
 
-def _of_approval(approval: Approval, name: str, *, only_theirs: bool) -> Correction:
+def _of_approval(approval: Approval, name: str, tool: RegisteredTool | None, *, only_theirs: bool) -> Correction:
     assert approval.decided_by is not None  # joined on it
     changed: Sequence[str] = ()
     if approval.status == "edited":
-        changed = changed_lines(approval.args, approval.final_args or approval.args, only_theirs=only_theirs)
+        after = approval.final_args or approval.args
+        changed = changed_lines(approval.args, after, only_theirs=only_theirs, named_by_us=tool is not None)
     return Correction(
         "denied" if approval.status == "denied" else "edited",
         approval.decided_by,
         name,
         as_utc(approval.decided_at or approval.created_at),
         approval.title,
+        kind=kind_of(tool, approval.risk),
         did=approval.summary,
         note=(approval.note or "").strip(),
         changed=tuple(changed),
@@ -145,7 +150,7 @@ def _plain(text: str) -> str:
 
 async def tell(db: AsyncSession, run: Run, *, person_id: uuid.UUID, words: str) -> Lesson:
     """Keep what they said until the run ends; then BotDesk writes the sentence and asks. Said twice in one run,
-    it's one question about both."""
+    it's one question about both. Somebody else's words are left out of it: the question is the first one's."""
     said = " ".join(words.split())[:SAID_CHARS]
     lesson = await db.scalar(select(Lesson).where(Lesson.run_id == run.id))
     if lesson is None:
@@ -160,6 +165,6 @@ async def tell(db: AsyncSession, run: Run, *, person_id: uuid.UUID, words: str) 
         )
         db.add(lesson)
         await db.flush()
-    elif lesson.status == "writing" and said not in (lesson.said or ""):
+    elif lesson.status == "writing" and lesson.taught_by == person_id and said not in (lesson.said or ""):
         lesson.said = f"{lesson.said} {said}"[:SAID_CHARS]
     return lesson

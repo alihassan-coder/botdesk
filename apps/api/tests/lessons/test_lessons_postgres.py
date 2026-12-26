@@ -6,7 +6,7 @@ import asyncio
 import pytest
 from fastapi import FastAPI
 
-from src.runtime.lessons import MOST_LESSONS
+from src.runtime.lessons import ROOM_FOR_ONE
 from tests.away.conftest import make_team
 from tests.conftest import Postgres
 from tests.lessons.conftest import DISCOUNT, School
@@ -20,14 +20,14 @@ async def pg_school(pg: Postgres) -> School:
 
 
 async def test_two_yeses_at_once_dont_both_take_the_last_place(pg_school: School) -> None:
-    for number in range(MOST_LESSONS - 1):
+    for number in range(ROOM_FOR_ONE.most_lessons - 1):
         await pg_school.taught(f"Keep rule {number}.")
     last = [await pg_school.suggest("Write short emails."), await pg_school.suggest("Never call before ten.")]
 
     answers = await asyncio.gather(*(pg_school.answer(lesson) for lesson in last))
 
     assert sorted(answer.status_code for answer in answers) == [200, 409]
-    assert len(await pg_school.kept()) == MOST_LESSONS
+    assert len(await pg_school.kept()) == ROOM_FOR_ONE.most_lessons
 
 
 async def test_two_clicks_on_yes_teach_it_once(pg_school: School) -> None:

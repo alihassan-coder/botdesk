@@ -66,6 +66,14 @@ async def test_from_the_next_task_on(office: Office) -> None:
     assert f"{TAUGHT}\n- {DISCOUNT}" in told and f"{TAUGHT_BY_THEM}\n- {URDU}" in told
 
 
+async def test_who_checks_the_answer_knows_them_too(office: Office) -> None:
+    await kept(office, DISCOUNT)
+    await kept(office, URDU, own=True)
+    office.worker.script = [("files__save", {"path": "offer.md", "text": "10% off"}), "I saved it."]
+    await office.run("Write the offer")
+    assert f"<taught>\n- {DISCOUNT}\n- {URDU}\n</taught>" in office.checker.prompts[0]
+
+
 async def test_a_task_that_began_before_it_goes_on_as_it_was(office: Office) -> None:
     """Its prompt only grows (ADR 0050): a lesson taught meanwhile counts from the next one."""
     office.worker.script = [("demo__send_email", {"to": "sara@acme.dev", "subject": "x", "body": "y"}), "Sent."]

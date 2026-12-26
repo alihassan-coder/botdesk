@@ -115,9 +115,11 @@ class Desk:
         ).json()
         return listed
 
-    async def teach(self, lesson_id: str) -> None:
-        """The person's "Yes, remember"."""
-        answered = await self.client.post(f"{self.org}/lessons/{lesson_id}/answer", json={"answer": "remember"})
+    async def teach(self, lesson: dict[str, Any]) -> None:
+        """The person's "Yes, remember", for their own chats, to the card as it stands."""
+        replaced = [{"id": old["id"], "text": old["text"]} for old in lesson["replaces"]["own"]]
+        yes = {"answer": "remember", "text": lesson["text"], "forEveryone": False, "replaces": replaced}
+        answered = await self.client.post(f"{self.org}/lessons/{lesson['id']}/answer", json=yes)
         answered.raise_for_status()
 
     async def decide(self, approval_id: str, decision: str, **more: Any) -> None:

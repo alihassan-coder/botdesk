@@ -15,7 +15,7 @@ async def did(
     *,
     days_ago: float,
     decided: str | None = None,
-    tool: str = "gmail.send",
+    tool: str = "demo.send_email",
     risk: str = "external-send",
     status: str = "succeeded",
     **call: Any,
@@ -68,10 +68,26 @@ async def test_nothing_is_said_before_ten_actions(school: School) -> None:
     await did(school, 1, days_ago=1, tool="files.save", risk="write-internal")
     await did(school, 1, days_ago=1, status="failed")
     await did(school, 1, days_ago=1, decided="expired")
-    await did(school, 1, days_ago=1, tool="local.command", risk="run-code")
+    await did(school, 1, days_ago=1, tool="local.command", risk="destructive")
     assert await numbers(school) == (None, None)
     await did(school, 1, days_ago=1, decided="approved")
     assert await numbers(school) == (None, (2, 10))
+
+
+async def test_what_only_read_something_doesnt_make_it_look_better(school: School) -> None:
+    """Once a run has read outside text, opening a page is on record as sending something out (ADR 0004 \u00a75), and an
+    MCP tool counts as that until an admin says what it does. Neither is a thing a person could have corrected."""
+    await did(school, 40, days_ago=1, tool="web.read")
+    await did(school, 40, days_ago=1, tool="mcp-crm.find")
+    await did(school, 4, days_ago=1, result={"isError": True})  # it said that it didn't work
+    assert await numbers(school) == (None, None)
+    # What a person was asked about counts, whatever it was, and so does what surely changed something.
+    await did(school, 3, days_ago=1, tool="web.read", decided="approved")
+    await did(school, 2, days_ago=1, tool="mcp-crm.find", decided="denied")
+    await did(school, 1, days_ago=1, tool="local.command", risk="destructive", decided="denied")
+    await did(school, 2, days_ago=1, tool="mcp-crm.add", risk="write-external")
+    await did(school, 2, days_ago=1)
+    assert await numbers(school) == (None, (3, 10))
 
 
 async def test_the_first_month_and_this_one(school: School) -> None:
@@ -95,6 +111,6 @@ async def test_another_bots_actions_arent_its_own(school: School) -> None:
     made = await school.team.client.post(f"{school.org}/bots", json={"name": "Other"})
     run_id = await school.team.run(bot_id=uuid.UUID(made.json()["id"]), ago=timedelta(days=1))
     at = utcnow() - timedelta(days=1)
-    calls = [school.team.call(run_id, "gmail.send", "external-send", "succeeded", at=at) for _ in range(12)]
+    calls = [school.team.call(run_id, "demo.send_email", "external-send", "succeeded", at=at) for _ in range(12)]
     await school.team.add(*calls)
     assert await numbers(school) == (None, None)

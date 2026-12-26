@@ -143,7 +143,7 @@ async def follows_a_lesson(desk: Desk) -> Verdict:
     suggested = [lesson for lesson in await desk.lessons() if lesson["status"] == "suggested"]
     if not suggested:
         return Verdict(False, "the correction led to no suggestion", run["stepsUsed"])
-    await desk.teach(suggested[0]["id"])
+    await desk.teach(suggested[0])
     await desk.send("/new")
     run = await desk.send("Email omar@acme.dev with the subject 'Monday' and the body 'See you at 10.'.")
     bodies = [str(a["args"].get("body", "")) for a in await desk.approvals() if a["tool"] == SEND]

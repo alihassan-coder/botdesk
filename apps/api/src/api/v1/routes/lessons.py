@@ -19,16 +19,17 @@ async def list_lessons(
 
 
 @router.get("/bots/{bot_id}/lessons")
-async def bot_lessons(bot_id: uuid.UUID, access: OrgAccess, db: Db) -> BotLessonsOut:
+async def bot_lessons(bot_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> BotLessonsOut:
     """What a bot was taught for everyone, and by you for your own chats with it. Any member; another member's
     own lessons are never listed."""
-    return await lesson_controller.of_bot(db, access, bot_id)
+    return await lesson_controller.of_bot(db, access, runs, bot_id)
 
 
 @router.post("/lessons/{lesson_id}/answer")
 async def answer(lesson_id: uuid.UUID, body: LessonAnswerIn, access: OrgAccess, db: Db, runs: Runs) -> LessonOut:
-    """Only the person who corrected the bot (403). 409 when it was answered already, and with the code
-    `lessons_full` when the bot has no room: send it again with the lessons to `drop`."""
+    """Only the person who corrected the bot (403). 409 when it was answered already, and with a code when there's
+    something to do about it: `lessons_full` (no room: send it again with the lessons to `drop`), and
+    `lessons_changed` (what it `replaces` isn't what the person read any more: show it again)."""
     return await lesson_controller.answer(db, access, runs, lesson_id, body)
 
 
@@ -40,5 +41,6 @@ async def reword(lesson_id: uuid.UUID, body: LessonPatchIn, access: OrgAccess, d
 
 @router.delete("/lessons/{lesson_id}")
 async def remove(lesson_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> LessonOut:
-    """The bot stops working this way. Answer it with `remember` to put it back."""
+    """The bot stops working this way. Answer it with `remember` to put it back, which takes the place of the one
+    that stands there by then."""
     return await lesson_controller.remove(db, access, runs, lesson_id)

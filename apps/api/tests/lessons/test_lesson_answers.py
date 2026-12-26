@@ -3,6 +3,7 @@ a person's own lesson touches nobody else, and every yes can be taken back."""
 
 import uuid
 from datetime import timedelta
+from unittest.mock import ANY
 
 import pytest
 from sqlalchemy import select, update
@@ -33,7 +34,7 @@ async def test_yes_keeps_it_for_their_own_chats(school: School) -> None:
     # Sara's bot works as it did, and her page says nothing about it.
     await school.as_sara()
     page = await school.page()
-    assert (page["kept"], page["gone"], page["room"]["lessons"]) == ([], [], 0)
+    assert (page["kept"], page["gone"], page["room"]["own"]["lessons"]) == ([], [], 0)
 
 
 async def test_they_may_teach_everyone_instead_in_their_own_words(school: School) -> None:
@@ -114,12 +115,72 @@ async def test_the_opposite_of_a_kept_lesson_takes_its_place(school: School) -> 
     old = await school.taught("Always offer 10% discount.")
     new = await school.suggest("Never offer a discount.", replaces=old)
     (card, _) = await school.cards(school.team.alis_chat)
-    assert card["replaces"] == {"id": old, "text": "Always offer 10% discount.", "forEveryone": False}
+    old_one = {"id": old, "text": "Always offer 10% discount.", "forEveryone": False}
+    assert card["replaces"] == {"everyone": [old_one], "own": [old_one]}
     assert await school.kept() == ["Always offer 10% discount."]
     await school.answer(new)
     page = await school.page()
     assert [each["text"] for each in page["kept"]] == ["Never offer a discount."]
     assert [(each["id"], each["status"]) for each in page["gone"]] == [(old, "replaced")]
+
+
+TEN, FIFTEEN, TWENTY = "Offer at most 10%.", "Offer at most 15%.", "Offer at most 20%."
+
+
+async def test_putting_a_replaced_one_back_takes_away_the_one_in_its_place(school: School) -> None:
+    ten = await school.taught(TEN)
+    fifteen = await school.taught(FIFTEEN, replaces=ten)
+    twenty = await school.taught(TWENTY, replaces=fifteen)
+    (_, first) = (await school.page())["gone"]
+    assert (first["id"], first["replaces"]["own"]) == (ten, [{"id": twenty, "text": TWENTY, "forEveryone": False}])
+
+    assert (await school.answer(ten)).status_code == 200
+    page = await school.page()
+    assert [each["text"] for each in page["kept"]] == [TEN]
+    assert {(each["id"], each["status"]) for each in page["gone"]} == {(fifteen, "replaced"), (twenty, "replaced")}
+    assert (await school.answer(twenty)).status_code == 200  # and the other way round
+    assert await school.kept() == [TWENTY]
+
+
+async def test_two_suggested_against_the_same_one_dont_both_stay(school: School) -> None:
+    ten = await school.taught(TEN)
+    fifteen, twenty = await school.suggest(FIFTEEN, replaces=ten), await school.suggest(TWENTY, replaces=ten)
+    await school.answer(fifteen)
+    (card, *_) = await school.cards(school.team.alis_chat)
+    assert (card["id"], [each["text"] for each in card["replaces"]["own"]]) == (twenty, [FIFTEEN])
+    await school.answer(twenty)
+    assert await school.kept() == [TWENTY]
+
+
+async def test_putting_everyones_back_leaves_a_persons_exception(school: School) -> None:
+    everyones = await school.taught(TEN, forEveryone=True)
+    await school.taught(FIFTEEN, replaces=everyones)  # Ali's own, which left everyone's where it was
+    await school.team.client.delete(f"{school.org}/lessons/{everyones}")
+    (gone,) = (await school.page())["gone"]
+    assert gone["replaces"] == {"everyone": [], "own": [{"id": ANY, "text": FIFTEEN, "forEveryone": False}]}
+    assert (await school.answer(everyones)).status_code == 200
+    assert await school.kept() == [TEN, FIFTEEN]
+
+
+async def test_a_yes_replaces_only_the_words_the_person_read(school: School) -> None:
+    old = await school.taught(TEN, forEveryone=True)
+    new = await school.suggest(TWENTY, replaces=old)
+    read = [{"id": old, "text": TEN}]
+    await school.as_sara()
+    await school.team.client.patch(f"{school.org}/lessons/{old}", json={"text": FIFTEEN})
+    await school.as_ali()
+
+    for seen in (read, []):
+        refused = await school.answer(new, forEveryone=True, replaces=seen)
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"detail": lesson_service.CHANGED, "code": lesson_service.CHANGED_CODE},
+        )
+    assert await school.kept() == [FIFTEEN]
+    (card, _) = await school.cards(school.team.alis_chat)
+    assert [each["text"] for each in card["replaces"]["everyone"]] == [FIFTEEN]
+    assert (await school.answer(new, forEveryone=True)).status_code == 200
+    assert await school.kept() == [TWENTY]
 
 
 async def test_their_own_lesson_leaves_everyones_where_it_was(school: School) -> None:
@@ -131,22 +192,26 @@ async def test_their_own_lesson_leaves_everyones_where_it_was(school: School) ->
 
 
 async def test_a_full_bot_asks_which_lesson_makes_way(school: School) -> None:
-    everyones = [await school.taught(f"Everyone's rule number {n}.", forEveryone=True) for n in range(12)]
     alis = [await school.taught(f"Ali's rule number {n}.") for n in range(8)]
     one_more = await school.suggest("Reply within a day.")
     refused = await school.answer(one_more)
     assert (refused.status_code, refused.json()) == (
         409,
-        {"detail": lesson_service.NO_ROOM, "code": lesson_service.FULL},
+        {"detail": lesson_service.NO_ROOM_OF_YOUR_OWN, "code": lesson_service.FULL},
     )
-    assert len(await school.kept()) == 20  # the no changed nothing
+    assert len(await school.kept()) == 8  # the no changed nothing
     assert (await school.answer(one_more, drop=[alis[3]])).status_code == 200
-    assert (await school.page())["room"]["lessons"] == 20
+    room = (await school.page())["room"]
+    assert (room["own"]["lessons"], room["own"]["mostLessons"], room["everyone"]["lessons"]) == (8, 8, 0)
 
-    # Sara has room for her own, but another one for everyone would push out one of Ali's.
+
+async def test_everyones_room_and_a_persons_own_dont_block_each_other(school: School) -> None:
+    alis = [await school.taught(f"Ali's rule number {n}.") for n in range(8)]
+    everyones = [await school.taught(f"Everyone's rule number {n}.", forEveryone=True) for n in range(12)]
     await school.as_sara()
     hers = await school.suggest("Write to me in Urdu.", to=school.team.sara)
-    assert (await school.answer(hers, forEveryone=True)).status_code == 409
+    refused = await school.answer(hers, forEveryone=True)
+    assert (refused.status_code, refused.json()["detail"]) == (409, lesson_service.NO_ROOM_FOR_EVERYONE)
     assert (await school.answer(hers)).status_code == 200
     theirs = await school.suggest("Never write on Sundays.", to=school.team.sara)
     assert (await school.answer(theirs, forEveryone=True, drop=[alis[0]])).status_code == 404
@@ -154,12 +219,13 @@ async def test_a_full_bot_asks_which_lesson_makes_way(school: School) -> None:
 
 
 async def test_long_lessons_fill_it_too(school: School) -> None:
-    for n in range(6):
+    for n in range(2):
         await school.taught(f"{n} " + "word " * 58 + "end.")
     refused = await school.answer(await school.suggest("x" * 290))
     assert refused.json()["code"] == lesson_service.FULL
     lesson = (await school.page())["kept"][0]["id"]
-    for text, status in (("Short.", 200), ("   ", 400), ("y" * 301, 422)):
+    # A hidden character is written out, so that it can be read: that can make it too long.
+    for text, status in (("Short.", 200), ("   ", 400), ("y" * 301, 422), ("y" * 299 + "\u202e", 400)):
         changed = await school.team.client.patch(f"{school.org}/lessons/{lesson}", json={"text": text})
         assert changed.status_code == status
 

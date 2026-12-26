@@ -26,6 +26,10 @@ ASKED_ENOUGH = (
     "in your instructions."
 )
 ASKED_ALREADY = "This task had its question already. Do it in this task."
+ASKED_SOMEBODY_ELSE = (
+    "BotDesk is asking somebody else in this chat about what they said, one question in each task. Do it in this task, "
+    "and tell this person to say it again in their next message if you should always do it like that."
+)
 
 TELL_LESSON_SPEC: dict[str, object] = {
     "type": "function",
@@ -60,6 +64,8 @@ async def pass_on(db: AsyncSession, run_id: uuid.UUID, args: Mapping[str, Any]) 
     lesson = await lesson_signals.tell(db, run, person_id=person_id, words=words)
     if lesson.status != "writing":
         return ASKED_ALREADY, False
+    if lesson.taught_by != person_id:
+        return ASKED_SOMEBODY_ELSE, False
     if await lesson_service.suggestions_left(db, run.bot_id, utcnow()) == 0:
         return ASKED_ENOUGH, False
     return WILL_ASK, False

@@ -54,11 +54,32 @@ class School:
             return str(lesson.id)
 
     async def answer(self, lesson: str, answer: str = "remember", **more: Any) -> httpx.Response:
+        """As the web does it: with the lessons that make way, as whoever is signed in reads them now."""
+        if answer == "remember" and "replaces" not in more:
+            more["replaces"] = await self._making_way(lesson, more.get("forEveryone"))
         return await self.team.client.post(f"{self.org}/lessons/{lesson}/answer", json={"answer": answer, **more})
 
-    async def taught(self, text: str = DISCOUNT, *, to: uuid.UUID | None = None, **more: Any) -> str:
+    async def _making_way(self, lesson: str, for_everyone: bool | None) -> list[dict[str, str]]:
+        shown = [each for chat in await self._chats() for each in await self.cards(chat)]
+        page = await self.page()
+        found = next((each for each in [*shown, *page["gone"]] if each["id"] == lesson), None)
+        if found is None:
+            return []
+        everyone = found["forEveryone"] if for_everyone is None else for_everyone
+        return [
+            {"id": each["id"], "text": each["text"]} for each in found["replaces"]["everyone" if everyone else "own"]
+        ]
+
+    async def _chats(self) -> list[uuid.UUID]:
+        """The chats of whoever is signed in."""
+        listed = await self.team.client.get(f"{self.org}/threads")
+        return [uuid.UUID(chat["id"]) for chat in listed.json()] if listed.status_code == 200 else []
+
+    async def taught(
+        self, text: str = DISCOUNT, *, to: uuid.UUID | None = None, replaces: str | None = None, **more: Any
+    ) -> str:
         """Suggested, and answered with yes by whoever is signed in."""
-        lesson = await self.suggest(text, to=to)
+        lesson = await self.suggest(text, to=to, replaces=replaces)
         answered = await self.answer(lesson, **more)
         assert answered.status_code == 200, answered.text
         return lesson

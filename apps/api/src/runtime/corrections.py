@@ -1,7 +1,9 @@
 """What a person changed in what a bot was about to do, in a few lines for the model that writes the lesson (ADR 0062).
 
 A run that read text from outside gives `only_theirs`: the words the person put in and facts BotDesk counted itself.
-What the bot had written may repeat an email or a page, and a lesson must never be worded by one (ADR 0045)."""
+What the bot had written may repeat an email or a page, and a lesson must never be worded by one (ADR 0045). Nor by the
+names an MCP server, somebody's API or a local agent gives its tools and their fields: those are outside text too, and
+so is the button a browser step is titled after. BotDesk has its own words for all of them."""
 
 import json
 import re
@@ -9,8 +11,19 @@ from collections.abc import Mapping
 from difflib import SequenceMatcher
 from typing import Any
 
+from src.plugins.registry import RegisteredTool
 from src.runtime.lessons import cut
 
+# What a tool that BotDesk's plugins don't have did, by its risk class.
+_KINDS = {
+    "read": "Something looked up",
+    "write-internal": "Something changed in BotDesk",
+    "write-external": "Something changed in another app",
+    "external-send": "Something sent out of BotDesk",
+    "spend": "Something that costs money",
+    "destructive": "Something deleted",
+    "credential": "A change to who can reach what",
+}
 AROUND = 6  # words left and right of a change, so it can be understood
 PASSAGE_CHARS = 400
 MOST_PASSAGES = 6  # per field
@@ -20,13 +33,21 @@ MOVED_WORDS = 5  # so many in a row that were there before: moved, not written
 LENGTH_CHANGED = 1.5  # times as long, or as short
 
 
-def changed_lines(before: Mapping[str, Any], after: Mapping[str, Any], *, only_theirs: bool) -> list[str]:
-    """One or more lines per field that differs, in the order the tool has them."""
+def kind_of(tool: RegisteredTool | None, risk: str) -> str:
+    """What was done, in BotDesk's own words only."""
+    return tool.spec.title if tool else _KINDS.get(risk, "Something it did")
+
+
+def changed_lines(
+    before: Mapping[str, Any], after: Mapping[str, Any], *, only_theirs: bool, named_by_us: bool = True
+) -> list[str]:
+    """One or more lines per field that differs, in the order the tool has them. `named_by_us`: the names of the
+    fields are BotDesk's own words."""
     lines: list[str] = []
     names = [name for name in dict.fromkeys([*before, *after]) if _text(before.get(name)) != _text(after.get(name))]
     for name in names[:MOST_FIELDS]:
         old, new = _text(before.get(name)), _text(after.get(name))
-        field = _field(name)
+        field = _field(name) if named_by_us or not only_theirs else "It"
         lines += _passages(field, old.split(), new.split(), only_theirs=only_theirs)
         lines += _length(field, len(old.split()), len(new.split()))
     return lines

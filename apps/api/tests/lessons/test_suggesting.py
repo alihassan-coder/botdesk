@@ -7,8 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select, update
 
-from src.core.database import utcnow
-from src.models import Approval, Bot, Lesson, Run, UsageRecord
+from src.models import Approval, Bot, Lesson, Run, UsageRecord, User
 from src.runtime import lesson_tool, lesson_writer
 from src.runtime.chat_model import ModelUnavailable
 from src.runtime.lesson_writer import LESSON_USAGE
@@ -158,6 +157,19 @@ async def test_a_one_off_asks_nothing(office: Office) -> None:
     assert len(office.checker.prompts) == 1 and await cards(office) == []
 
 
+@pytest.mark.parametrize(
+    ("written", "asked"),
+    [
+        (f"{DISCOUNT} Reason: the margin.", [DISCOUNT]),
+        ("Offer at most 10% discount to " + "very " * 60 + "good customers.", []),
+    ],
+)
+async def test_one_whole_sentence_or_nothing(office: Office, written: str, asked: list[str]) -> None:
+    office.checker.answers = [says(written)]
+    await edited(office)
+    assert [card["text"] for card in await cards(office)] == asked
+
+
 async def test_what_was_turned_down_isnt_asked_again(office: Office) -> None:
     office.checker.answers = [says(), says("Please offer at most 10% discount")]
     await edited(office)
@@ -186,7 +198,36 @@ async def test_the_opposite_shows_the_one_it_would_replace(office: Office) -> No
     await remember(office, old["id"])
     await edited(office)
     new, _ = await cards(office)
-    assert new["replaces"] == {"id": old["id"], "text": "Offer 25% discount.", "forEveryone": False}
+    shown = {"id": old["id"], "text": "Offer 25% discount.", "forEveryone": False}
+    assert new["replaces"] == {"everyone": [shown], "own": [shown]}
+
+
+ENGLISH, GERMAN = "Write emails to customers in English.", "Write emails to customers in German."
+
+
+@pytest.mark.parametrize("against", [1, 0])
+async def test_a_correction_that_changes_one_word_is_asked_about(office: Office, against: int) -> None:
+    """Also when the model doesn't say what it goes against: the kept one isn't blamed for another matter."""
+    office.checker.answers = [says(ENGLISH), says(GERMAN, against=against)]
+    await edited(office)
+    (old,) = await cards(office)
+    await remember(office, old["id"])
+    await edited(office)
+    new, kept = await cards(office)
+    assert (new["text"], new["status"]) == (GERMAN, "suggested")
+    assert (kept["text"], kept["didntStick"]) == (ENGLISH, False)
+
+
+async def test_from_now_on_in_german_is_asked_about_too(office: Office) -> None:
+    office.checker.answers = [says(ENGLISH), says(GERMAN, against=1)]
+    await edited(office)
+    (old,) = await cards(office)
+    await remember(office, old["id"])
+    office.worker.script = [tells("from now on write to customers in German"), "Understood."]
+    await office.run("From now on, write to customers in German.")
+    new, kept = await cards(office)
+    assert (new["text"], new["signal"], new["status"]) == (GERMAN, "told", "suggested")
+    assert (kept["status"], kept["didntStick"]) == ("kept", False)
 
 
 async def test_three_a_day_and_then_nobody_is_even_asked(office: Office) -> None:
@@ -242,17 +283,23 @@ async def test_a_stopped_run_is_looked_at_as_well(office: Office) -> None:
 
 async def test_two_people_in_one_group_the_plainest_word_counts(office: Office) -> None:
     """Someone else's edit isn't put in the mouth of the person who wrote a note."""
+    sara = User(name="Sara", email="sara@acme.dev", handle="sara", password_hash="-")
     office.worker.script = [SEND, SEND, "Done."]
     office.checker.answers = [says()]
     await office.run()
-    await decide(office, "approve", editedArgs=MAIL | {"body": "Ali's change."})
+    await decide(office, "approve", editedArgs=MAIL | {"body": "Sara's change."})
     async with office.app.state.sessionmaker() as db:
-        approvals = list(await db.scalars(select(Approval).order_by(Approval.created_at)))
-        approvals[0].decided_by, approvals[0].decided_at = None, utcnow()
+        db.add(sara)
+        await db.flush()
+        first = await db.scalar(select(Approval).where(Approval.status == "edited"))
+        assert first is not None
+        first.decided_by = sara.id
         await db.commit()
     await decide(office, "deny", note="At most 10% off.")
     (prompt,) = office.checker.prompts
-    assert "At most 10% off." in prompt and "Ali's change" not in prompt
+    assert "At most 10% off." in prompt and "Sara's change" not in prompt
+    async with office.app.state.sessionmaker() as db:
+        assert await db.scalar(select(Lesson.taught_by)) != sara.id  # and it's the other one who is asked
 
 
 # Told outright

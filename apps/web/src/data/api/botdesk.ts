@@ -1,5 +1,5 @@
 import type { PushAddress } from "@/lib/push";
-import type { BrowserInput, ComputerInput, Delivery, PushKinds, PushSettings, TracingInput } from "../types";
+import type { BrowserInput, ComputerInput, Delivery, MySlack, PushKinds, PushSettings, SlackKeys, SlackTeam, TracingInput } from "../types";
 import { ApiError, apiBaseUrl, apiFetch, apiFetchBlob } from "./client";
 import {
   RUN_EVENT_KINDS,
@@ -595,6 +595,20 @@ export const pushApi = {
   test: () => apiFetch<void>("/api/v1/push/test", { method: "POST" }),
   /** Someone is using BotDesk here now, so phones stay quiet; or they just looked away. */
   looking: (looking: boolean) => apiFetch<void>("/api/v1/push/looking", { method: "POST", body: { looking }, keepalive: true }),
+};
+
+/** Slack (ADR 0063): the organization's app, and your own connection to it. */
+export const slackApi = {
+  team: (orgId: string) => apiFetch<SlackTeam>(`/api/v1/orgs/${orgId}/slack`),
+  /** Checked with Slack first, which can take a few seconds. */
+  saveKeys: (orgId: string, keys: SlackKeys) => apiFetch<SlackTeam>(`/api/v1/orgs/${orgId}/slack`, { method: "PUT", body: keys }),
+  change: (orgId: string, approvals: boolean) => apiFetch<SlackTeam>(`/api/v1/orgs/${orgId}/slack`, { method: "PATCH", body: { approvals } }),
+  remove: (orgId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/slack`, { method: "DELETE" }),
+  mine: (orgId: string) => apiFetch<MySlack>(`/api/v1/orgs/${orgId}/slack/me`),
+  newCode: (orgId: string) => apiFetch<{ message: string; expiresAt: string }>(`/api/v1/orgs/${orgId}/slack/me/code`, { method: "POST" }),
+  changeMine: (orgId: string, change: { firstBotId?: string | null; mayApprove?: boolean }) =>
+    apiFetch<MySlack>(`/api/v1/orgs/${orgId}/slack/me`, { method: "PATCH", body: change }),
+  disconnect: (orgId: string) => apiFetch<void>(`/api/v1/orgs/${orgId}/slack/me`, { method: "DELETE" }),
 };
 
 export const undoApi = {

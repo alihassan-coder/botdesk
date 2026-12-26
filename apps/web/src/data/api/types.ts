@@ -231,6 +231,8 @@ export interface ApiThread {
   lastMessagePreview: string;
   /** Messages after you last read the chat that someone else wrote. Left out of `thread_updated`. */
   unread?: number;
+  /** The messaging app it began in: "slack". Missing from an older API. */
+  beganIn?: string | null;
 }
 
 export interface ApiMessage {

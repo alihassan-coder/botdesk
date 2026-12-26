@@ -25,6 +25,7 @@ export function ThreadHeader({ thread, onToggleDetails }: { thread: Thread; onTo
       <div className="min-w-0">
         <h1 className="truncate text-sm font-semibold">{thread.title}</h1>
         <p className="truncate text-xs text-muted-foreground">
+          {thread.beganIn && bot && `${bot.name}, from Slack. `}
           {bot ? (bot.statusText ?? BOT_STATUS[bot.status].label) : `${memberCount} members`}
         </p>
       </div>

@@ -20,12 +20,14 @@ import type {
   Message,
   Model,
   ModelProvider,
+  MySlack,
   Org,
   OwnApi,
   Promotion,
   PushSettings,
   Routine,
   SkillDetail,
+  SlackTeam,
   Template,
   Thread,
   UsageDay,
@@ -654,6 +656,17 @@ export const push: PushSettings = {
   publicKey: "",
   kinds: { approvals: true, finished: true, stuck: true },
   devices: [{ id: "pd_iphone", name: "iPhone", addedAt: ago(60 * 24 * 9), thisDevice: false }],
+};
+
+/** Slack is set up in the demo's organization, and Ali connected his. */
+export const slackTeam: SlackTeam = {
+  makeAppUrl: "https://api.slack.com/apps",
+  app: { workspace: "Acme Labs", url: "https://slack.com", state: "on", problem: null, shared: false, lastHeardAt: ago(26), people: 2, approvals: true },
+};
+export const mySlack: MySlack = {
+  workspace: "Acme Labs", working: true, approvals: true, openUrl: "https://slack.com",
+  account: { name: "ali.hassan", linkedAt: ago(60 * 24 * 6), firstBotId: null, answersFirst: "b_chief", mayApprove: true },
+  codeUntil: null,
 };
 
 /** What the bots did overnight, for the "While you were away" report on Home. */

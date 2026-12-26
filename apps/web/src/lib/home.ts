@@ -1,4 +1,5 @@
 import type { Bot, BotStatus, Routine, Thread } from "@/data/types";
+import { directChat } from "./direct-chat";
 
 /** "Good morning" before noon, "Good afternoon" until 6 pm, then "Good evening". */
 export function greeting(hour: number): string {
@@ -38,7 +39,7 @@ export function upcomingRoutines(routines: Routine[], limit = 3): Routine[] {
 export function botsWithChats(bots: Bot[], threads: Thread[]): { bot: Bot; chat?: Thread }[] {
   const rank = (status: BotStatus) => (status === "waiting-approval" ? 0 : status === "working" ? 1 : 2);
   return bots
-    .map((bot) => ({ bot, chat: threads.find((t) => t.kind === "dm" && t.botId === bot.id) }))
+    .map((bot) => ({ bot, chat: directChat(threads, bot.id) }))
     .sort(
       (a, b) =>
         rank(a.bot.status) - rank(b.bot.status) ||

@@ -42,7 +42,7 @@ async def test_an_answer_stands_in_its_thread_under_the_bots_name() -> None:
         assert shown(answer).startswith("Here you are.\nReply in this thread to go on.")
         assert "subtype" not in answer  # only in its thread
         (listed,) = await office.slack_threads()
-        assert listed["unreadCount"] == 0
+        assert listed["unread"] == 0
 
 
 async def test_the_hint_comes_once_in_the_first_chats() -> None:

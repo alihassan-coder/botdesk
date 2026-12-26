@@ -69,6 +69,12 @@ def _old_secrets(settings: Settings) -> list[str]:
     return [old.strip() for old in raw.split(",") if old.strip()]
 
 
+def plain_secrets(settings: Settings) -> list[str]:
+    """SECRET_KEY and the ones before it, for a keyed hash that something outside this app checks too."""
+    secret = settings.secret_key.get_secret_value() if settings.secret_key else ""
+    return [secret or DEVELOPMENT_SECRET, *_old_secrets(settings)]
+
+
 def build_secret_box(settings: Settings, *, purpose: bytes = KEY_PURPOSE) -> SecretBox:
     """The app's SecretBox for one purpose. Called while the app is created, so a server without
     a proper SECRET_KEY stops at startup with a message that says what to do."""

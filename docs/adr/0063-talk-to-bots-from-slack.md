@@ -36,7 +36,9 @@ Otherwise the card says what is asked, with *Open in BotDesk* and *Deny*. The bu
 
 **Never sent:** link previews (Slack would fetch an address a tricked bot wrote), `<!channel>` and other words that call people, a bot's bare name (it reads "Ada (BotDesk)"), and Slack's ready-made mark for approvals, which shows its buttons in a list next to nothing but a title.
 
-**One timed job,** `catch_up_channels`: chats that are behind, tries that are due, old rows. What is due and when it's next needed stand side by side in `channel_outbox`, for a server that sleeps in between.
+**A routine set up from Slack reports in Slack.** The bot that makes it (the Manager) gives it a chat of its own (`routines.thread_id`), and that bot's first words begin a new thread there. Set up in BotDesk, it stays in BotDesk.
+
+**One timed job,** `catch_up_channels`: chats that are behind, tries that are due, old rows. What is due and when it's next needed stand side by side in `channels/outbox.py` (`due`, `next_due`), for a server that sleeps in between.
 
 ## Different from the design
 
@@ -44,6 +46,20 @@ Otherwise the card says what is asked, with *Open in BotDesk* and *Deny*. The bu
 - No `heard_up_to` for each chat. One `last_heard_at` for the app is enough: reading back starts 15 minutes before it, and repeats do nothing.
 - Slack's answers don't say which app a bot key belongs to, so "both keys belong to the same app" can't be checked while saving. It's checked with the first delivery, before anything in it is used.
 - Cards and the working line appear under the app's own name, not the bot's. Slack may refuse to change or delete a message sent under another name.
+- When somebody removes the app in Slack, Settings says so. Admins get no email about it.
+- What comes in, what goes out and the cards live in `src/channels/`, not in `services/`: nothing else uses them.
+
+## The mailbox: what is there, and what isn't
+
+A server that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) can't use Slack yet. Built and tested with a pretend queue:
+
+- **The web app's half** (`apps/web/src/lib/slack-mailbox.ts`): is the address one of ours (the organization's id and a keyed hash made with `SECRET_KEY`), at most 1 MB, Slack's question when the address is set up, and the call put into the queue byte for byte with the time it arrived.
+- **The server's half** (`channels/mailbox.py`, `channels/slack/mailbox.py`): Slack's signature checked against those bytes and that time, then the same door. A letter that isn't Slack's is dropped; one that couldn't be saved is brought again.
+- The manifest can name such an address instead of asking for Socket Mode, and the saved keys have room for the signing secret.
+
+A press needs no `response_url`: the card is changed by the same call as over a line.
+
+Left, once the queue of ADR 0061 is in `main`: two thin routes in the web app (one that Slack calls, one that the queue calls), a way to hand a letter to the API that proves where it comes from, and on such a server a field for the signing secret instead of the app key. **Unproven:** whether a real Slack gets its answer within 3 seconds there, whether its queue keeps the bytes as they are, and how long the first answer takes while the server wakes.
 
 ## Why not
 

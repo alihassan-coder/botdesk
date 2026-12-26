@@ -8,16 +8,19 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, TypeAdapter, field_validator, model_validator
+from pydantic import Base64Bytes, Field, TypeAdapter, field_validator, model_validator
 
 from src.models.bot import SecurityLevel
 from src.models.desktop import LOCAL_MODEL_PATTERN, LocalAgentStatus, LocalTurnState, WaitingReason
-from src.schemas.approval import PreviewLine
+from src.schemas.approval import PAGE_WORDS, HeldRequest, PreviewLine
 from src.schemas.common import ApiModel
 
 Platform = Literal["win32", "darwin", "linux"]
 INPUT_MAX_BYTES = 20 * 1024  # a permission question's tool input, as JSON
+PICTURE_MAX_BYTES = 1_500_000  # of the bot's browser window, with a question (ADR 0064)
 _FILLED = TypeAdapter(list[PreviewLine])
+_SENDS = TypeAdapter(Annotated[list[HeldRequest], Field(min_length=1, max_length=100)])
+_PAGE_WORDS = TypeAdapter(str)
 ARGUMENTS_MAX_BYTES = 200 * 1024  # a tool call's arguments, as JSON
 _MODEL_ID = re.compile(LOCAL_MODEL_PATTERN)
 _SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")  # what the app accepts as `resumeSessionId`
@@ -212,8 +215,10 @@ class EventsOut(ApiModel):
     stop: bool  # the run was stopped or the turn cancelled: cancel the agent, then finish as cancelled
 
 
-# The last four only the app itself asks, for the bot's browser on this computer (ADR 0058): an address the agent
-# wrote or a search, what's there by itself, using a site, and what can't be taken back.
+# The last ones only the app itself asks, for the bot's browser on this computer (ADR 0064): an address the agent
+# wrote or a search; what's there by itself, or a press; typing; keeping a file; opening what does something by being
+# opened; and what a page wants to send, which waits in the browser until this is answered. The `browse` ones are
+# those of an app from before that (ADR 0058), and always refused.
 PermissionKind = Literal[
     "read",
     "edit",
@@ -228,6 +233,12 @@ PermissionKind = Literal[
     "browse-read",
     "browse-use",
     "browse-final",
+    "site-open",
+    "site-read",
+    "site-type",
+    "site-save",
+    "site-final",
+    "site-send",
 ]
 
 
@@ -238,6 +249,9 @@ class PermissionAsk(ApiModel):
     title: str = Field(min_length=1, max_length=200)
     summary: str = Field(default="", max_length=2000)
     input: dict[str, Any] = Field(default_factory=dict)
+    # The bot's browser window as it was when something was pressed, in base64: only whoever may decide sees it. It
+    # stands beside the question: the same question without it, or with another one, is still the same.
+    picture: Base64Bytes | None = Field(default=None, max_length=PICTURE_MAX_BYTES)
 
     @field_validator("input")
     @classmethod
@@ -248,10 +262,14 @@ class PermissionAsk(ApiModel):
 
     @model_validator(mode="after")
     def readable_fields(self) -> Self:
-        """What a bot filled in on a page before something final (ADR 0058) is shown to a person whole, so it has to
-        be fields with their values."""
-        if self.kind in ("browse", "browse-read", "browse-use", "browse-final"):
+        """What a bot fills in on a page, and what a page wants to send, is shown to a person whole (ADR 0064), so it
+        has to be in a shape the card can show."""
+        if self.kind.startswith("site-"):
             _FILLED.validate_python(self.input.get("filled", []))
+            for name in PAGE_WORDS:
+                _PAGE_WORDS.validate_python(self.input.get(name, ""))
+        if self.kind == "site-send":
+            _SENDS.validate_python(self.input.get("sends"))
         return self
 
 
@@ -292,8 +310,10 @@ class TurnToolsOut(ApiModel):
     instructions: str  # what the agent is told about them; "" with no tools
     # Apart from `tools`, as an app from before them can't do them. Null: the bot has no Files.
     file_tools: TurnFileToolsOut | None = None
-    # This server knows what the app asks about its bots' browser (ADR 0058): an app that has one may offer it.
+    # Always false: for an app that asks before a press and can't hold what comes of it (ADR 0058).
     browser: bool = False
+    # The bot has a browser on this computer, for an app that holds what pages want to send (ADR 0064).
+    browser_holds: bool = False
 
 
 class FileFetchIn(ApiModel):

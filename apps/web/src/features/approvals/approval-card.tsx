@@ -16,6 +16,7 @@ import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
 import { ApprovalEditor } from "./approval-editor";
 import { ApprovalRecord } from "./approval-record";
 import { DenyForm } from "./deny-form";
+import { HeldRequests, SettledRequests } from "./held-requests";
 import { PromotionNote } from "./promotion-note";
 import { RISK } from "./risk";
 import { SecondOpinion } from "./second-opinion";
@@ -33,7 +34,8 @@ import { SecondOpinion } from "./second-opinion";
  *
  * A tool on a member's computer asking (ADR 0033: `approval.desktop`) says which computer and tool,
  * and offers only Approve or Deny: its call can't be edited or always allowed. Nor can one be edited that holds a
- * number longer than a browser keeps: saving any edit would change it.
+ * number longer than a browser keeps: saving any edit would change it. What a page in the bot's browser there wants to
+ * send is shown request by request (ADR 0064), and a no can say why.
  */
 export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const approval = useApproval(approvalId);
@@ -82,6 +84,10 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const saving = alwaysAllow !== undefined && remember !== null;
   const tooLongToEdit = !onDesktop && holdsNumberTooLong(approval.args);
   const canEdit = !onDesktop && !tooLongToEdit;
+  /** What a page wants to send comes first on its card: why it asked, and the warning every website brings, stand after it. */
+  const isHeld = approval.sends !== undefined;
+  const why = approval.reason && <p className="mt-1 text-xs text-muted-foreground">{explainReason(approval.reason)}</p>;
+  const canSayWhy = !onDesktop || /^local\..+\.browser\.\w+$/.test(approval.tool ?? "");
 
   async function decide(decision: "approve" | "deny", note?: string) {
     setDeciding(decision);
@@ -125,8 +131,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
         </p>
       )}
       <p className="mt-0.5 text-muted-foreground">{approval.summary}</p>
-      {approval.reason && <p className="mt-1 text-xs text-muted-foreground">{explainReason(approval.reason)}</p>}
-      {isPending && approval.tainted && <TaintWarning />}
+      {!(isPending && isHeld) && why}
+      {isPending && approval.tainted && !isHeld && <TaintWarning />}
 
       {/* Always mounted, so screen readers announce the decision when it arrives, yours or a teammate's. */}
       <div aria-live="polite" aria-atomic="true">
@@ -145,6 +151,9 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
         <>
           <PreviewFields approval={approval} />
           <FilledIn fields={approval.filled} />
+          <HeldRequests approval={approval} />
+          {isHeld && approval.tainted && <TaintWarning />}
+          {isHeld && why}
           <ApprovalRecord approval={approval} />
           {alwaysAllow && !isDenying && (
             <AlwaysAllow
@@ -170,8 +179,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
                   Edit
                 </Button>
               )}
-              {/* A local agent's own question can't carry a reason back, so there Deny is one click. */}
-              <Button ref={denyButton} size="sm" variant="ghost" className="max-sm:h-11" onClick={() => (onDesktop ? void decide("deny") : setIsDenying(true))} disabled={deciding !== null}>
+              {/* A local agent's own question can't carry a reason back, so there Deny is one click. What it does in its browser can. */}
+              <Button ref={denyButton} size="sm" variant="ghost" className="max-sm:h-11" onClick={() => (canSayWhy ? setIsDenying(true) : void decide("deny"))} disabled={deciding !== null}>
                 {deciding === "deny" && <Spinner />} Deny
               </Button>
               {tooLongToEdit && <p className="basis-full text-xs text-muted-foreground">It holds a number too long to edit here: it would change. Approve or deny it as it is.</p>}
@@ -180,6 +189,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
         </>
       ) : null}
       {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">{approval.status === "expired" ? approval.note : `Said: ${approval.note}`}</p>}
+      {!isPending && approval.sends && <SettledRequests sends={approval.sends} />}
       {!isPending && approval.promotion && <PromotionNote promotion={approval.promotion} className="mt-3 border-t pt-3" />}
     </PartCard>
   );
@@ -202,7 +212,9 @@ function commandOf(approval: Approval): string | undefined {
 function PreviewFields({ approval }: { approval: Approval }) {
   const command = commandOf(approval);
   const captionId = useId();
-  const preview = command === undefined ? approval.preview : approval.preview.filter((field) => field.label !== "Command");
+  // Of what a page wants to send, the title and the line below it say these already.
+  const isSaid = (label: string) => (command !== undefined && label === "Command") || (approval.sends !== undefined && ["Site", "Action", "Address"].includes(label));
+  const preview = approval.preview.filter((field) => !isSaid(field.label));
   return (
     <>
       {command !== undefined && (
@@ -218,13 +230,13 @@ function PreviewFields({ approval }: { approval: Approval }) {
   );
 }
 
-/** What goes along with a final step in the bot's browser (ADR 0058), whoever filled it in: whole, so "Send" shows the message. */
+/** What the bot fills in on a page in its browser (ADR 0058), whole: one card for the whole form. */
 function FilledIn({ fields }: { fields: Approval["filled"] }) {
   const captionId = useId();
   if (!fields) return null;
   return (
     <div role="group" aria-labelledby={captionId} className="mt-3">
-      <p id={captionId} className="text-xs text-muted-foreground">What goes along with it</p>
+      <p id={captionId} className="text-xs text-muted-foreground">What it fills in</p>
       <PreviewRows preview={fields} className="mt-1" />
     </div>
   );

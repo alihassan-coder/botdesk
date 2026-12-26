@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import Settings
 from src.core.database import as_utc, utcnow
 from src.core.errors import Conflict, NotFound, Unprocessable
-from src.models import Approval, Bot, Desktop, LocalTurn, Message, Run, ToolExecution, User
+from src.models import Approval, ApprovalPicture, Bot, Desktop, LocalTurn, Message, Run, ToolExecution, User
 from src.models.desktop import LOCAL_AGENTS, LOCAL_TOOL_PREFIX, OPEN_TURN_STATES, LocalAgentModel
 from src.runtime import local_rules, policy
 from src.runtime.addresses import GivenAddresses, Source
@@ -106,13 +106,22 @@ KIND_RISK: dict[str, tuple[RiskClass, Egress]] = {
     "delete": ("destructive", "fixed"),
     "execute": ("destructive", "fixed"),
     "other": ("destructive", "fixed"),
-    # In the bot's browser on this computer (ADR 0058)
-    "browse": ("read", "open"),
-    "browse-read": ("read", "fixed"),
-    "browse-use": ("write-external", "fixed"),
-    "browse-final": ("destructive", "fixed"),
+    # In the bot's browser on this computer (ADR 0064)
+    "site-open": ("read", "open"),
+    "site-read": ("read", "fixed"),
+    "site-type": ("write-external", "fixed"),
+    "site-save": ("write-external", "fixed"),
+    "site-final": ("destructive", "fixed"),
+    "site-send": ("destructive", "fixed"),
 }
-BROWSES = frozenset({"browse", "browse-read", "browse-use", "browse-final"})
+# What each of them is called, for rules: `runtime.local_rules`.
+SITE_TOOLS: dict[str, str] = {
+    **dict.fromkeys(("site-open", "site-read", "site-type"), local_rules.USES_A_SITE),
+    "site-save": local_rules.SAVES_FROM_A_SITE,
+    "site-final": local_rules.FINAL_ON_A_SITE,
+    "site-send": local_rules.SENDS_TO_A_SITE,
+}
+BROWSES = frozenset(SITE_TOOLS)
 LINKS = ("page", "results")  # where a link stands that's followed: on a page, or among a search engine's results
 # What puts something of this computer into the agent's hands: a file, a command's output, another tool's
 # answer. An address can carry it out, so after one of these a fetch asks (ADR 0042).
@@ -128,6 +137,11 @@ ANOTHER_QUESTION = (
 NO_BROWSER = (
     "This bot may not use websites in a browser on this computer. An owner, an admin or whoever made the bot can "
     "switch that on in the bot's settings. Go on without it, or say that you need it."
+)
+# An app from before ADR 0064 asks before a press, and can't hold what the page does with it.
+OLD_BROWSER = (
+    "The BotDesk app on this computer is too old for the bot's browser. Ask the person to update it, and go on "
+    "without it until then."
 )
 
 
@@ -549,7 +563,7 @@ def _asked_name(agent: str, ask: PermissionAsk) -> str:
     """The tool a question is about. The browser's names go by the kind, which only the app gives: rules hang on
     them, and an agent's own tool could be called anything."""
     if ask.kind in BROWSES:
-        return _tool_name(agent, local_rules.FINAL_ON_A_SITE if ask.kind == "browse-final" else local_rules.USES_A_SITE)
+        return _tool_name(agent, SITE_TOOLS[ask.kind])
     return _tool_name(agent, ask.tool.strip().replace("browser.", "browser_"))
 
 
@@ -630,6 +644,8 @@ async def ask_permission(
         raise Conflict(NOT_WORKING)
     if not await requester_is_there(db, turn):  # only they may answer, and they can't see it any more
         raise Conflict(NOT_THERE)
+    if ask.kind.startswith("browse"):
+        return PermissionAnswer(decision="deny", message=OLD_BROWSER)
     if ask.kind in BROWSES and not await may_browse(db, run.bot_id, settings):
         return PermissionAnswer(decision="deny", message=NO_BROWSER)
     tool_call_id = _call_id(QUESTION, ask.request_id)
@@ -646,9 +662,9 @@ async def ask_permission(
         # Local reads only make ask what leaves the computer (an address, a website), never the agent's edits.
         tainted = run.tainted or (turn.has_read and (egress == "open" or ask.kind in BROWSES))
         address: Source | None = None
-        if ask.kind == "browse" and tainted:
+        if ask.kind == "site-open" and tainted:
             address = await _given_by_a_person(db, run, ask)
-        elif ask.kind == "browse-read" and ask.input.get("link") in LINKS:
+        elif ask.kind == "site-read" and ask.input.get("link") in LINKS:
             egress = "open"
             address = "given" if await _links_followed(db, run.id) < GIVEN_ADDRESS_LIMIT else None
         decided = policy.decide(level, risk, tainted=tainted, egress=egress, address=address)
@@ -685,6 +701,9 @@ async def ask_permission(
             local_turn_record.tell(turn, tool_call_id, answered)
         recorded = answered or await tool_execution_service.record_call(db, ref, call, draft if asks else None)
         if recorded.created and recorded.approval is not None:
+            if ask.picture is not None and ask.kind in BROWSES:
+                db.add(ApprovalPicture(approval_id=recorded.approval.id, data=ask.picture))
+                await db.flush()
             view = await approval_service.view_by_id(db, recorded.approval.id)
             data = {"approval": approval_service.local_approval_json(view)}
             add_event(
@@ -727,14 +746,13 @@ async def _always_allowed(
     db: AsyncSession, turn: LocalTurn, run: Run, ask: PermissionAsk, tool: str
 ) -> uuid.UUID | None:
     """The rule its member saved on this computer, if there is one: for this very command (ADR 0056), which asks
-    again after outside text, or for this site (ADR 0058), where all it ever reads is outside text."""
-    if ask.kind == "execute" and not run.tainted:
-        covered = local_rules.command_of(tool, ask.input)
-    else:
-        covered = local_rules.site_of(tool, ask.input)
-    if covered is None or turn.desktop_id is None:
+    again after outside text, or for this site or address (ADR 0058, 0064), where all it ever reads is outside text.
+    Of several things a page sends at once, each needs one."""
+    if turn.desktop_id is None or (ask.kind not in BROWSES and (ask.kind != "execute" or run.tainted)):
         return None
-    return await approval_rule_service.on_computer(db, run.bot_id, turn.desktop_id, tool, covered)
+    covered = local_rules.all_covered(tool, ask.input)
+    rules = [await approval_rule_service.on_computer(db, run.bot_id, turn.desktop_id, tool, each) for each in covered]
+    return rules[0] if rules and all(rules) else None
 
 
 async def _given_by_a_person(db: AsyncSession, run: Run, ask: PermissionAsk) -> Source | None:
@@ -802,7 +820,9 @@ async def _answer(
         return PermissionAnswer(decision="allow", approval_id=approval.id)
     if approval.status == "denied":
         decider = await db.scalar(select(User.name).where(User.id == approval.decided_by))
-        return PermissionAnswer(decision="deny", approval_id=approval.id, message=f"Denied by {decider or 'a person'}.")
+        said = f" They said: {approval.note}" if approval.note else ""
+        message = f"Denied by {decider or 'a person'}.{said}"
+        return PermissionAnswer(decision="deny", approval_id=approval.id, message=message)
     return PermissionAnswer(decision="deny", approval_id=approval.id, message="Nobody answered in time.")
 
 

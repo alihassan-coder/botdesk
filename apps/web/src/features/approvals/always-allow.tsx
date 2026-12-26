@@ -26,8 +26,8 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
  * It says exactly what it lets the bot do without asking: the whole action with any details, or
  * the commands that start with the words shown (a narrow suggestion you can change). Where taint
  * still makes the bot ask, it says that too, so nobody expects more than the rule gives.
- * On a person's own computer it's one project script or one command (ADR 0056), or one site in the bot's
- * browser there (ADR 0058), and nothing to change.
+ * On a person's own computer it's one project script or one command (ADR 0056), or one site or one address pages
+ * send to in the bot's browser there (ADR 0058, 0064), and nothing to change.
  */
 export function AlwaysAllow({ offer, botName, title, computer, remember, onChange, error, disabled }: AlwaysAllowProps) {
   const id = useId();
@@ -38,11 +38,13 @@ export function AlwaysAllow({ offer, botName, title, computer, remember, onChang
     : "";
   const allows = !computer
     ? "With any details, from now on, without asking."
-    : offer.site
-      ? `Opening pages, clicking and typing there, from now on. ${botName} still asks before it pays, orders, sends, posts or deletes.`
-      : offer.exact
-        ? "Word for word the same, from now on, without asking."
-        : "On any files of the project, from now on, without asking.";
+    : offer.sends
+      ? `Only this address and what it does, for ${botName}. You're still asked when an amount, a recipient or words ${botName} wrote go along.`
+      : offer.site
+        ? `Opening pages and typing there, from now on. You're still asked before a page there sends anything that changes something.`
+        : offer.exact
+          ? "Word for word the same, from now on, without asking."
+          : "On any files of the project, from now on, without asking.";
 
   function toggle(on: boolean) {
     onChange(on ? (isCommand ? { commandPrefix: offer.commandPrefix } : {}) : null);
@@ -88,6 +90,7 @@ export function AlwaysAllow({ offer, botName, title, computer, remember, onChang
 }
 
 function OnComputer({ offer, botName, computer }: { offer: AlwaysAllowOffer; botName: string; computer: string }) {
+  if (offer.sends) return <span>Always let <span className="font-medium break-all">{offer.sends}</span> through on {computer}</span>;
   if (offer.site) return <span>Always allow {botName} to use <span className="font-medium break-all">{offer.site}</span> on {computer}</span>;
   if (offer.exact) return <span>Always allow {botName} to run exactly this command on {computer}</span>;
   return <span>Always allow {botName} to run <code className="font-mono text-xs">{offer.commandPrefix}</code> on {computer}</span>;

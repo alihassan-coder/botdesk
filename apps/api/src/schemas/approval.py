@@ -15,6 +15,35 @@ class PreviewLine(ApiModel):
     value: str
 
 
+class SentLine(PreviewLine):
+    """`covered`: it isn't shown. A password, a card or a code, or what the person typed in the window themself."""
+
+    covered: Literal["private", "typed"] | None = None
+
+
+class Through(ApiModel):
+    """What "Always let this address through" covers besides the site (ADR 0064)."""
+
+    method: str = Field(max_length=20)
+    path: str = Field(max_length=2000)
+    operation: str = Field(max_length=200)
+
+
+class HeldRequest(ApiModel):
+    """Something a page in the bot's browser wants to send, and won't before a person said yes (ADR 0064). `unread`:
+    what it holds that the card can't show, in BotDesk's words."""
+
+    method: str = Field(max_length=20)
+    address: str = Field(max_length=4000)
+    fields: list[SentLine] = Field(max_length=200)
+    unread: str = Field(default="", max_length=1000)
+    through: Through | None = Field(default=None, exclude=True)
+
+
+# Of what the app says about its browser: what a page wrote. The card keeps it apart from what BotDesk says itself.
+PAGE_WORDS = {"pressed": "It says", "where": "Around it", "the_page_asks": "The page asked"}
+
+
 class Decider(ApiModel):
     id: uuid.UUID
     name: str
@@ -24,13 +53,15 @@ class AlwaysAllowOffer(ApiModel):
     """What "Always allow" on this card would save (ADR 0026): the whole tool, or the commands
     that start with `commandPrefix` (a narrow suggestion people can change). With
     `stillAsksWhenTainted`, a run that read outside content still asks. `exact`: that command to the letter, for
-    one a local agent runs on its member's computer (ADR 0056); there nothing about it can be changed. `site`: all
-    but what can't be taken back, on this site in the bot's browser there (ADR 0058)."""
+    one a local agent runs on its member's computer (ADR 0056); there nothing about it can be changed. `site`: opening
+    and typing on this site in the bot's browser there (ADR 0058). `sends`: that a page sends to this address, with
+    this method, and nothing that would need a person (ADR 0064)."""
 
     command_prefix: str | None
     still_asks_when_tainted: bool
     exact: bool = False
     site: str | None = None
+    sends: str | None = None
 
 
 class ApprovalDesktop(ApiModel):
@@ -115,8 +146,11 @@ class ApprovalOut(ApiModel):
     final_args: dict[str, Any] | None
     args_schema: dict[str, Any] | None
     preview: list[PreviewLine]
-    # In the bot's browser (ADR 0058): what it filled in that goes along with the step, whole.
+    # In the bot's browser (ADR 0064): what it fills in, what the page wants to send, and the page's own words.
     filled: list[PreviewLine] = Field(default_factory=list)
+    sends: list[HeldRequest] = Field(default_factory=list)
+    page_words: list[PreviewLine] = Field(default_factory=list)
+    has_picture: bool = False  # of the window, at /picture: only for whoever may decide it
     status: ApprovalStatus
     requested_at: datetime
     expires_at: datetime

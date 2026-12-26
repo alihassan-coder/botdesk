@@ -43,9 +43,9 @@ test("creating a bot from scratch", async ({ page }) => {
 
 test("the approvals inbox collects every request", async ({ page }) => {
   await page.goto("/approvals");
-  await expect(page.getByRole("tab", { name: "Waiting · 3" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Waiting · 6" })).toBeVisible();
   await page.getByRole("button", { name: "Approve" }).first().click();
-  await expect(page.getByRole("tab", { name: "Waiting · 2" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Waiting · 5" })).toBeVisible();
 
   await page.getByRole("tab", { name: /Decided/ }).click();
   await expect(page.getByText(/Approved by you/).first()).toBeVisible();

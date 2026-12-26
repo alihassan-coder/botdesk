@@ -24,7 +24,7 @@ test("sidebar lists pinned bots, bots and groups with approvals waiting", async 
   await expect(sidebar.getByRole("region", { name: "Pinned" })).toContainText("Chief");
   await expect(sidebar.getByRole("region", { name: "Bots" })).toContainText("Inbox Manager");
   await expect(sidebar.getByRole("region", { name: "Groups" })).toContainText("Launch crew");
-  await expect(sidebar.getByRole("link", { name: "Approvals, 3 waiting" })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Approvals, 6 waiting" })).toBeVisible();
 });
 
 test("searching the sidebar filters bots", async ({ page }) => {
@@ -54,7 +54,7 @@ test("approving an action updates the card and the approvals count", async ({ pa
 
   await expect(card.getByText(/Approved by you/)).toBeVisible();
   await expect(page.getByText("Done: Send reply to Vicky (Globex).")).toBeVisible();
-  await expect(page.locator("[data-sidebar=sidebar]").getByRole("link", { name: "Approvals, 2 waiting" })).toBeVisible();
+  await expect(page.locator("[data-sidebar=sidebar]").getByRole("link", { name: "Approvals, 5 waiting" })).toBeVisible();
 });
 
 test("editing an action before approving it", async ({ page }) => {
@@ -73,7 +73,7 @@ test("the edit form checks fields before approving", async ({ page }) => {
   await card.getByRole("textbox", { name: "To" }).fill("vicky");
   await page.getByRole("button", { name: "Approve edited version" }).click();
   await expect(page.getByText("Enter an email address, like sara@acme.dev.")).toBeVisible();
-  await expect(page.locator("[data-sidebar=sidebar]").getByRole("link", { name: "Approvals, 3 waiting" })).toBeVisible();
+  await expect(page.locator("[data-sidebar=sidebar]").getByRole("link", { name: "Approvals, 6 waiting" })).toBeVisible();
 });
 
 test("answering a bot's question collapses it to your answer", async ({ page }) => {

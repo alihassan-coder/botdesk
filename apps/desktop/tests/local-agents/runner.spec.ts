@@ -657,6 +657,18 @@ test("a question about an AI tool's settings reaches the server as the riskiest 
   expect(server.asks.get("t-18")?.[0].ask).toMatchObject({ kind: "other", tool: "Write" });
 });
 
+test("nobody is asked whether an agent may read the bots' browser folder: it's a no", async () => {
+  startRunner(
+    scripted(async (_input, io) => {
+      const answer = await io.askPermission({ requestId: "toolu_10", tool: "Bash", kind: "execute", title: "Run a command", summary: "Copy", input: { command: "cp -r ~/BotDesk/bots-browsers ." } });
+      return { status: "succeeded", reply: `${answer.decision}: ${answer.message}` };
+    }),
+  );
+  server.addTurn(localTurn({ id: "t-20" }));
+  await expect.poll(() => server.finished.get("t-20")).toMatchObject({ status: "succeeded", reply: expect.stringMatching(/^deny: .*nobody may read or change it/) });
+  expect(server.asks.get("t-20")).toBeUndefined();
+});
+
 test("end to end with Claude Code: its permission question becomes the server's, and the answer goes back", async () => {
   server.permission = (_ask, call) => (call < 2 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "deny", approvalId: "appr-1", message: "Denied by Ali" });
   runner = new Runner({

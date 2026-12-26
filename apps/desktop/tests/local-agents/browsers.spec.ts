@@ -8,7 +8,7 @@ import { Browsers } from "../../src/local-agents/browser/browsers";
 import { findBrowser } from "../../src/local-agents/browser/chrome";
 import type { BrowseAsk } from "../../src/local-agents/browser/tools";
 
-/* The bots' browsers together, with a real Chrome (ADR 0058): one for each bot, one tab for each chat. */
+/* The bots' browsers together, with a real Chrome (ADR 0058, 0064): one for each bot, one tab for each chat. */
 
 const program = findBrowser();
 let server: Server;
@@ -40,6 +40,7 @@ test.beforeAll(async () => {
   site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 test.beforeEach(async () => {
+  asked.length = 0;
   root = await mkdtemp(join(tmpdir(), "botdesk-browsers-"));
   browsers = new Browsers({ folder: join(root, "profiles"), headless: true, hasScreen: false });
 });
@@ -84,6 +85,7 @@ test("a file a page gives lands in the working folder, and the bot hears where",
   let said = (await call("nova", "one", "follow", { ref: Number(page.text.match(/\[(\d+)\] link "Download the report"/)?.[1]) })).text;
   await expect.poll(async () => (said += (await call("nova", "one", "read")).text)).toContain("from-the-web/march report.csv"); // said once
   expect(await readFile(join(root, "from-the-web", "march report.csv"), "utf8")).toBe("a,b\n1,2\n");
+  expect(asked.filter(({ kind }) => kind === "save")).toMatchObject([{ title: `Save a file from ${new URL(site).host}`, filled: [{ label: "File", value: "march report.csv, 8 bytes" }] }]);
 });
 
 /** Everything the bot hears until it's about this. */

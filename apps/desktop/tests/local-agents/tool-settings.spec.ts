@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { guardToolSettings, touchesToolSettings } from "../../src/local-agents/tool-settings";
+import { guardToolSettings, readsBrowsers, touchesToolSettings } from "../../src/local-agents/tool-settings";
 import type { PermissionAsk } from "../../src/local-agents/types";
 
 const ask = (fields: Partial<PermissionAsk>): PermissionAsk => ({ requestId: "r1", tool: "Write", kind: "edit", title: "Write a file", summary: "", input: {}, ...fields });
@@ -50,4 +50,14 @@ test("a question that touches one is asked as the riskiest kind, whatever the ag
 test("other questions pass unchanged, and written text that only mentions such a place doesn't count", () => {
   const plain = ask({ input: { file_path: "README.md", content: "Put your rules in .claude/settings.json" }, summary: "README.md" });
   expect(guardToolSettings(plain)).toBe(plain);
+});
+
+test("a question about the bots' browser folder is known, however it's asked", () => {
+  const cases: PermissionAsk[] = [
+    ask({ tool: "Read", kind: "read", input: { file_path: "C:\\Users\\ali\\AppData\\Roaming\\BotDesk\\Bots-Browsers\\bot-1\\Default\\Network\\Cookies" } }),
+    ask({ tool: "Bash", kind: "execute", title: "Run a command", input: { command: "cp -r ~/.config/BotDesk/bots-browsers /tmp/x" } }),
+    ask({ tool: "Grep", kind: "search", input: { pattern: "token", path: "/home/ali/.config/BotDesk/bots-browsers" } }),
+  ];
+  for (const question of cases) expect(readsBrowsers(question), JSON.stringify(question.input)).toBe(true);
+  expect(readsBrowsers(ask({ input: { file_path: "docs/browsers.md", content: "It's kept in bots-browsers" } }))).toBe(false);
 });

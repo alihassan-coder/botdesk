@@ -79,25 +79,32 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 - `POST /desktop/turns/{id}/files?callId=…&path=march.xlsx`, the file as the raw body (`application/octet-stream`). Answers like `tool-calls`; the same `callId` with the same bytes is the same call. 413 when it's too big. `path` is the name in the bot's folder: the app reads the agent's `path` in the working folder and checks what may leave (`file-tools.ts`).
 - `POST /desktop/turns/{id}/files/fetch` with `{"path", "shared"}`: the file as `application/octet-stream`, whatever its type. A call that failed answers JSON like `tool-calls`, with `isError`. Each ask is a call of its own.
 
-### The browser ([ADR 0058](../adr/0058-a-browser-on-your-own-computer.md))
+### The browser ([ADR 0058](../adr/0058-a-browser-on-your-own-computer.md), [ADR 0064](../adr/0064-what-a-page-wants-to-send-waits-for-a-person.md))
 
-`GET …/tools` answers `"browser": true` when someone switched it on for the bot (`bots.browser_on_computer`) and the server's owner allows it (`BROWSER_ON_OWN_COMPUTERS`). An app that finds Chrome, Edge, Brave or Chromium then offers its own `browser__` tools (`browser/tools.ts`) in place of the server's, and never passes them to `tool-calls`: the browser is on this computer. Before each call that needs it, the app asks `POST …/permissions` as for the agent's own tools, with `tool: "browser"`, a `kind` and `input: {"site", "action", "address", "text"?, "document"?, "link"?, "filled"?, "where"?, "on_the_page"?, "not_shown"?, "just_before"?, "the_page_asks"?}`. While either is off, every one of these is answered `deny`, also in a turn that began before:
+`GET …/tools` answers `"browserHolds": true` when someone switched it on for the bot (`bots.browser_on_computer`) and the server's owner allows it (`BROWSER_ON_OWN_COMPUTERS`). `browser`, which apps from before ADR 0064 look at, is always false. An app that finds Chrome, Edge, Brave or Chromium then offers its own `browser__` tools (`browser/tools.ts`) in place of the server's, and never passes them to `tool-calls`: the browser is on this computer. It asks `POST …/permissions` as for the agent's own tools, with `tool: "browser"`, a `kind` and an `input`. While either is off, every one of these is answered `deny`, also in a turn that began before:
 
 | `kind` | When | Risk |
 |---|---|---|
-| `browse-read` | what's on the page; a link to the same site, or among a search engine's results; a press that sends nothing (Cancel, Next, the most private choice of a cookie notice) | read |
-| `browse` | an address the agent wrote, a search, a link to another site | read, and asks after outside text unless a person gave the address |
-| `browse-use` | click, type, choose, fill in a form | write-external |
-| `browse-final` | pay, order, send, post, delete, sign; a link or address that sounds like it | destructive |
+| `site-read` | what's on the page; a link to the same site, or among a search engine's results; before a press, which sends nothing by itself | read |
+| `site-open` | an address the agent wrote, a search, a link to another site | read, and asks after outside text unless a person gave the address |
+| `site-type` | words go into the page: a field, or a whole form | write-external |
+| `site-save` | keep a file the page gave | write-external |
+| `site-final` | open an address or a link that sounds like it does something by being opened | destructive |
+| `site-send` | **what the page wants to send for a press.** The browser holds it until this is answered; `allow` lets exactly that go, `deny` fails it | destructive |
 
-- `site` is where the step leads: for a link and a form that isn't the page's own site. `document` is the browser's mark of the loaded page the step is on.
-- `link`: `"page"` or `"results"`, with a `browse-read` that follows one. After 20 of them in a run without a question, each asks (ADR 0037).
-- `where`: the row, card or dialog the step is in, and which one of several that read the same. `on_the_page`: what the page says around a final step. `not_shown`: what goes along that a card can't show. `just_before`: what the bot pressed that opened the dialog. `the_page_asks`: the page's own "Are you sure?". The card shows each as a line, by its name.
-- `filled`: `[{"label", "value"}]`, all fields of a form that's filled in, or all that goes along with a final step whoever filled it in, whole and without private fields. The approval gives it back as `filled`, and the card shows it. `422` when it isn't such a list. An `input` over 18 KB isn't asked: the app says no itself.
+`browse`, `browse-read`, `browse-use` and `browse-final`, from an app before ADR 0064, are always answered `deny`.
+
+- `input` always has `site` (where it leads, or the site the page sends to), `action` (BotDesk's words) and `address`; besides, `text`, `link`, `filled` and, with `site-send`:
+  - `sends`: 1 to 100 of `{"method", "address", "fields": [{"label", "value", "covered"?: "private" | "typed"}], "unread", "through": {"method", "path", "operation"} | null}`. A covered field comes without its value: a password, card or code (`private`), or what the person typed in the window (`typed`). `unread` says in BotDesk's words what can't be shown. `through` is what a rule may cover; null when none may.
+  - `pressed`, `where` and `the_page_asks`: the page's own words, on what was pressed, around it, and in its "Are you sure?". The approval gives them back as `pageWords`, never among BotDesk's lines.
+- `picture`, beside `input`: the window right before the press, a PNG in base64, at most 1.5 MB, with the first ask only. It isn't part of the question. `GET /approvals/{id}/picture` gives it to whoever may decide the approval.
+- `link`: `"page"` or `"results"`, with a `site-read` that follows one or presses something. After 20 of them in a run without a question, each asks (ADR 0037).
+- `filled`: `[{"label", "value"}]`, all fields of a form that's filled in, without private ones. `422` when it, `sends` or the page's words don't have their shape. An `input` over 18 KB isn't asked: the app says no itself.
 - The server adds the `kind` to what's kept as asked. **A `requestId` stands for one question:** the same id with another tool or `input` is answered `deny`. The app makes each `callId` once: sent again, it gets the first one's answer.
+- A `deny` by a person has their words in `message` ("Denied by Ali. They said: two, not twelve").
 - With `allow`, the answer has `mayLeaveSite`: true when a person approved this very step, wrote the address, or nothing from outside was read; false when a rule or the level let it through after outside text. Then the app keeps the page on `site` and tells the agent where it wanted to go. An older server leaves it out, which counts as false.
 
-Each marks the run tainted. A rule ("always allow", `alwaysAllow.site`) covers `browse` and `browse-use` on one site, for one bot on one computer. Files it downloads go to `from-the-web/`, which counts as outside text like `from-botdesk/`.
+Each marks the run tainted. A rule ("always allow") covers `site-open`, `site-read` and `site-type` on one site (`alwaysAllow.site`), or `site-send` to one address (`alwaysAllow.sends`: `POST shop.example.com/api/cart (op: read)`), for one bot on one computer. When several requests wait at once, each needs its rule. Files it downloads go to `from-the-web/`, which counts as outside text like `from-botdesk/`.
 
 ### `POST /desktop/turns/{id}/tool-calls/{callId}/withdraw`
 

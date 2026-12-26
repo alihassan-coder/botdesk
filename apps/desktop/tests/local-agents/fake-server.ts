@@ -29,7 +29,7 @@ export class FakeDesktopServer {
   /** Answers each permission call (or fails it with a status); by default "pending" twice, then allow. */
   permission: (ask: PermissionAsk, call: number) => Answer<PermissionAnswer> | { status: number; detail: string } = (_ask, call) => (call < 3 ? { decision: "pending", approvalId: "appr-1", message: null } : { decision: "allow", approvalId: "appr-1", message: null });
   /** The bot's tools for every turn; null is a server from before them (404). */
-  tools: { tools: BotTool[]; instructions: string; fileTools?: BotFileTools | null; browser?: boolean } | null = null;
+  tools: { tools: BotTool[]; instructions: string; fileTools?: BotFileTools | null; browser?: boolean; browserHolds?: boolean } | null = null;
   /** The files computers sent, as they came. */
   readonly sentFiles: { callId: string; path: string; data: Buffer }[] = [];
   /** Answers a file a computer sent. */

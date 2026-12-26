@@ -217,7 +217,7 @@ Workflows in `.github/workflows/`. Today only `ci.yml` exists: parallel jobs for
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | every push and pull request | Works out which parts changed, then runs only those jobs: **web** (typecheck, lint, vitest), **api** (ruff, mypy, pytest on SQLite, then pytest on a `pgvector/pgvector:pg17` service container), **plugins + sdk** (their tests, manifest-matches-code check, import rules), **licences**, and **compose smoke** (build the images, `docker compose up`, hit `/api/v1/health`). |
+| `ci.yml` | every push and pull request | Works out which parts changed, then runs only those jobs: **web** (typecheck, lint, vitest), **api** (ruff, mypy, pytest on SQLite, then pytest on a `pgvector/pgvector:pg17` service container), **plugins + sdk** (their tests, manifest-matches-code check, import rules), **licences**, and **compose smoke** (build the images, `docker compose up`, hit `/api/v1/health/database`). |
 | `release.yml` | pushes to `main` | Opens or updates the release pull request; on merge, tags, builds and publishes (below) |
 | `codeql.yml` | weekly + pull requests | Static security scan for Python and TypeScript |
 

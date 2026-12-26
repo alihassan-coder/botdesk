@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, status
 
 from src.api.deps import Db, OAuthFlows, OrgAccess, Runs, Vault
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import connection_controller
 from src.schemas.connection import ApiKeyConnectionIn, ConnectionOut, OAuthStartIn, OAuthStartOut
 
@@ -26,6 +27,7 @@ async def connect_api_key(
 
 
 @router.post("/oauth/start")
+@keeps_nothing
 async def start_oauth(body: OAuthStartIn, access: OrgAccess, db: Db, runs: Runs, oauth: OAuthFlows) -> OAuthStartOut:
     """Start signing in with an OAuth app (Gmail): send the browser to `authorizeUrl`; it comes
     back through `/api/v1/oauth/callback`. The same owner again reconnects the same account."""

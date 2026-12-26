@@ -34,6 +34,7 @@ from src.models.trigger_subscription import TriggerSubscription
 from src.models.usage import UsageRecord
 from src.models.user import PasswordResetToken, Session, User
 from src.models.webhook import Webhook
+from src.models.worker_state import WorkerState
 
 __all__ = [
     "Approval",
@@ -84,4 +85,5 @@ __all__ = [
     "UsageRecord",
     "User",
     "Webhook",
+    "WorkerState",
 ]

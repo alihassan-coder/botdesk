@@ -16,7 +16,7 @@ from typing import Any, cast
 
 from botdesk_plugin_sdk import RISK_CLASSES, RiskClass, show_hidden
 from pydantic import ValidationError
-from sqlalchemy import Select, and_, exists, or_, select, update
+from sqlalchemy import Select, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import as_utc, utcnow
@@ -491,6 +491,12 @@ async def overdue(db: AsyncSession, *, limit: int = EXPIRE_BATCH) -> list[uuid.U
     return list(rows)
 
 
+async def next_expiry(db: AsyncSession, after: datetime) -> datetime | None:
+    """When the next pending approval expires, later than `after` (`overdue` finds it from then on)."""
+    query = select(func.min(Approval.expires_at)).where(Approval.status == "pending", Approval.expires_at > after)
+    return await db.scalar(query)
+
+
 REMIND_BATCH = 50
 
 
@@ -522,6 +528,17 @@ async def due_reminders(db: AsyncSession, *, hours: int, limit: int = REMIND_BAT
         .limit(limit)
     )
     return list(rows)
+
+
+async def next_reminder(db: AsyncSession, after: datetime, *, hours: int) -> datetime | None:
+    """When `due_reminders` finds something next, later than `after`."""
+    wait = timedelta(hours=hours)
+    asked = await db.scalar(
+        select(func.min(Approval.created_at)).where(
+            Approval.status == "pending", Approval.reminded_at.is_(None), Approval.created_at > after - wait
+        )
+    )
+    return asked + wait if asked is not None else None
 
 
 async def take_reminder(db: AsyncSession, approval_id: uuid.UUID) -> Reminder | None:

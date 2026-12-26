@@ -1,6 +1,7 @@
 from fastapi import APIRouter, status
 
 from src.api.deps import AppSettings, Catalog, Db, OrgAccess, Secrets
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import provider_controller
 from src.schemas.provider import ModelListOut, ProviderKeyIn, ProviderOut, ProviderTestOut
 
@@ -23,6 +24,7 @@ async def save_key(
 
 
 @router.post("/providers/{provider_id}/test")
+@keeps_nothing
 async def test_key(provider_id: str, access: OrgAccess, db: Db, secrets: Secrets, catalog: Catalog) -> ProviderTestOut:
     """Check a saved key again with a live call (owners and admins)."""
     return await provider_controller.test_key(db, access, provider_id, secrets=secrets, catalog=catalog)
@@ -51,6 +53,7 @@ async def save_my_key(
 
 
 @router.post("/me/providers/{provider_id}/test")
+@keeps_nothing
 async def test_my_key(
     provider_id: str, access: OrgAccess, db: Db, secrets: Secrets, catalog: Catalog
 ) -> ProviderTestOut:

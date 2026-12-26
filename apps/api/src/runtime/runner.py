@@ -490,6 +490,11 @@ class RunManager:
             stuck = await run_service.runs_to_pick_up(db)
         await self.queue.recover([run_job(run_id, thread_id) for run_id, thread_id in stuck])
 
+    @property
+    def has_background_work(self) -> bool:
+        """Work no job stands for is going on, like saving what a bot remembers: too early to end this process."""
+        return bool(self._background or self._unstoppable or self.computers.has_background_work)
+
     async def close(self) -> None:
         """At shutdown (after the worker stopped): stop background work, and let the usage writes
         of stopped runs finish."""

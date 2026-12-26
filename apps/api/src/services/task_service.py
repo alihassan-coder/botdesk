@@ -506,6 +506,12 @@ async def overdue(db: AsyncSession, *, limit: int = 100, now: datetime | None = 
     return list(rows)
 
 
+async def next_deadline(db: AsyncSession, after: datetime) -> datetime | None:
+    """The next deadline of an open task, later than `after` (`overdue` finds it from then on)."""
+    query = select(func.min(Task.deadline_at)).where(Task.status.in_(OPEN_TASK_STATUSES), Task.deadline_at > after)
+    return await db.scalar(query)
+
+
 async def expire_overdue(db: AsyncSession, task_id: uuid.UUID, *, now: datetime | None = None) -> Aftermath:
     """One task past its deadline fails as timed out (card and event). Its parent resumes if that
     was its last open task, and its child is returned in `stop`. Nothing if it ended meanwhile."""

@@ -678,6 +678,21 @@ def _is_due(minute: int | None, handled_at: datetime | None, now: datetime) -> b
     return now - slot <= EMAIL_LATE and (handled_at is None or handled_at < slot)
 
 
+async def next_email(db: AsyncSession, after: datetime) -> datetime | None:
+    """When the next daily email is due, later than `after` (`emails_due` finds it from then on)."""
+    rows = await db.execute(
+        select(Membership.daily_email_minute, Membership.daily_email_handled_at)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.daily_email_minute.is_not(None), Membership.daily_email_address == User.email)
+    )
+    return min((_next_slot(minute, handled, after) for minute, handled in rows if minute is not None), default=None)
+
+
+def _next_slot(minute: int, handled_at: datetime | None, after: datetime) -> datetime:
+    slot = last_slot(minute, after) + timedelta(days=1)
+    return slot if handled_at is None or handled_at < slot else slot + timedelta(days=1)
+
+
 async def take_email(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, now: datetime) -> Membership | None:
     """Mark today's email as taken care of, once whoever else tries (so a send that fails isn't repeated).
     None: someone else took it, or the member switched it off meanwhile. The caller commits, then sends."""

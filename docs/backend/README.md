@@ -110,6 +110,7 @@ apps/api/
     core/                    things every layer uses
       config.py              Settings from env / .env
       database.py            Base model class, engine, one session per request
+      breaker.py             a database that doesn't answer: said at once instead of waited for
       security.py            password hashing, session and reset tokens
       secrets.py             SecretBox: encrypts saved model keys (Fernet, key from SECRET_KEY)
       url_guard.py           checks custom model server addresses (SSRF guard)
@@ -218,9 +219,11 @@ transaction of their own, because a refused duplicate job would undo the requeue
   @JOBS.task("routines.fire")                    # deferred: queue.defer(Job("routines.fire", {"routine_id": id}, run_at=when))
   async def fire(env: JobEnv, routine_id: str) -> None: ...
 
-  @JOBS.task("gmail.poll", cron="*/2 * * * *")  # periodic: every 2 minutes, on one worker (also gets `timestamp`)
+  @JOBS.task("gmail.poll", cron="*/2 * * * *", next_due=next_mail)  # periodic: every 2 minutes, on one worker
   async def poll(env: JobEnv, timestamp: int) -> None: ...
   ```
+
+- **A periodic task that runs more than once a day says when it's next needed** (`next_due`), or it's refused: a worker that sleeps sets its alarm by that. Put the query beside the one that finds what's due, name the columns it reads in `watches=(Routine.next_run_at, …)`, and add it to `test_next_due_postgres.py`, which holds the two against each other.
 
 | Database | `WORKER_MODE` | API process | `python -m src.worker` |
 |---|---|---|---|
@@ -234,8 +237,9 @@ transaction of their own, because a refused duplicate job would undo the requeue
 - **A bot's own limits per task.** `maxSteps` (1 to 200) and `maxMinutes` (1 to 120) on a bot; empty (null, or 0 to clear) uses `RUN_MAX_STEPS` and `RUN_MAX_SECONDS`. Owners and admins change them (members sending the same values back is fine). `RunManager.start` gives new runs their bot's limits (`run_service.apply_bot_limits`, runs that haven't taken a step), and Continue gives as many steps again as the bot's own limit.
 - **Local turns.** `expire_local_turns` (every minute) moves waiting local turns on, ends those past their limits and resumes their runs; `settle_local_turn` makes an approved call for a turn whose agent has ended ([local agents](#local-agents-adr-0033)).
 - **Approval expiry.** `expire_approvals` (every minute) expires pending approvals past `APPROVAL_EXPIRY_HOURS`: the tool call is denied, an `approval_decided` event (status `expired`) is saved, and the run resumes told "Nobody approved this action in time".
-- **Live events across processes.** The statement that takes a chat's advisory lock before saving its events also sends `pg_notify('botdesk_run_events', '<chat id>')`, delivered at commit. Each API process keeps one `LISTEN` connection (direct address, pinged every minute, reconnecting with backoff) that wakes its streams.
-- **Neon.** The queue's pool and `LISTEN` use `DATABASE_URL_DIRECT` (`LISTEN` doesn't work through the pooler); idle connections are tested before use and recycled before Neon's 5 minutes, like every other pool. A running worker polls every 10 s and sends heartbeats, so the compute doesn't suspend while a worker runs.
+- **Live events across processes.** The statement that takes a chat's advisory lock before saving its events also sends `pg_notify('botdesk_run_events', '<chat id>')`, delivered at commit. Each API process with an open stream (or a desktop waiting for work) keeps one `LISTEN` connection (direct address, pinged every minute, reconnecting with backoff) that wakes them. It's opened for the first of them and closed within a minute of the last; whoever listens reads again right after it opened, so nothing is missed in between.
+- **A worker that sleeps** (`WORKER_SLEEPS`, off by default, only for Vercel; [ADR 0061](../adr/0061-a-server-that-sleeps.md)). *Waking* (`jobs/waking.py`): the API's queue is a `WakingQueue`, and its sessions carry a `Waker`. Once a transaction that saved a job, or changed a watched column, is committed, the waker locks the one row of `worker_state` and asks Vercel for 1 instance unless the worker is there; the request's answer waits for that (`WakesFirst`). *Sleeping* (`jobs/sleep.py`, in `python -m src.worker`): after 5 quiet minutes (1 after timed work) the worker begins no more jobs, locks the row, looks once more, sets the alarm, asks for 0 and writes "asleep". The lock makes it safe: either the worker sees the job, or the API sees "asleep". *The rehearsal:* a new version sleeps for the first time only once an alarm of its own, with a secret mark, went through the queue and the web app and came back to `POST /health/worker/alarm`, and once an API's own call to Vercel worked (`Sleeper.rehearse`, `WakingQueue.came_back`). The waker has its own two connections. `core/vercel.py` is the only file of the API that talks to Vercel; tests use `tests/support/vercel_fake.py`. The alarm is heard by the web app (`app/queues/wake-worker`).
+- **Neon.** The queue's pool and `LISTEN` use `DATABASE_URL_DIRECT` (`LISTEN` doesn't work through the pooler); idle connections are tested before use and recycled before Neon's 5 minutes, like every other pool. A running worker polls every 10 s and sends heartbeats, so the compute doesn't suspend while a worker runs, only while it sleeps.
 - **Upgrading procrastinate:** it's pinned below the next minor version; an upgrade needs a migration running its `procrastinate/sql/migrations/*.sql` files for the versions in between.
 
 A chat opened later (or in a second tab) first asks `GET /threads/{id}/runs?active=true`: the runs still going, the chat's newest event id (`lastEventId`) and `replayFrom` (just before the first events of the runs still streaming, queued or running), read in one statement. It then follows `/events?after={replayFrom}`, which replays those runs from their start (their words so far and tool lines) and carries on live, and loads the messages. A paused run (waiting for approval, or needing attention) doesn't move `replayFrom`: it's rebuilt from the list and the approvals list (its card), and its words come with the saved reply.
@@ -282,6 +286,8 @@ A chat opened later (or in a second tab) first asks `GET /threads/{id}/runs?acti
 - **The lead.** `threads.lead_bot_id` (FK to bots, `ON DELETE SET NULL`). `POST /threads/groups` sets it to `leadBotId` (one of `botIds`, else 400) or the first bot picked. `PUT /threads/{id}/lead` `{botId | null}` changes or clears it: the group's **creator**, or an org **owner or admin** in the group; other members get 403 "Only the group's creator, owners and admins can change its lead.". 400 for a bot not in the group or for a DM. Groups made before migration `dca6e06f506b` have no lead and behave as before.
 
 **Dropped connections.** Neon suspends after 5 idle minutes and closes every connection (networks drop idle TLS connections too). Every pool tests a connection that sat idle 10 s or more before handing it out (one short round trip; busy connections are never tested), and replaces it if it's dead: the SQLAlchemy engine through a `checkout` listener (`pool_recycle=240` as well), the LangGraph checkpoint pool and mem0's pool through psycopg_pool's `configure`/`check`/`reset` callbacks (`IdleCheck` in `core/database.py`), with `max_lifetime` and `max_idle` of 240 s. mem0 gets its pool from us (`memory_pool`) instead of opening its own.
+
+**A database that doesn't answer** (ADR 0061, `core/breaker.py`). Opening a connection takes 5 seconds at most in every pool (psycopg's own default is over two minutes, and it counts it for each address of a host). After two failures in a row (the second begun after the first was over) the engine's `Breaker` refuses new connections at once and lets one of them ask again: after twice the time the failed one took, 1 second at least and 10 at most. Requests answer 503 with code `database_unavailable`, and one that changes something says "Check whether this was saved before you try again." (a route that keeps nothing anybody would miss is marked `@keeps_nothing`, and says "Try again in a moment."); whoever waits in line for a free connection is told within 5 seconds more. Only a connection that can't be made counts, never a slow query, a full pool or a wrong statement; open connections go on being used, and any success ends it. Jobs are never refused (`keep_trying`). An API with a separate worker also starts while the database is away. In the web app the code shows "BotDesk's database isn't answering. What you saved before is safe." on every page, keeps you signed in, and asks again every 15 seconds (`onDatabaseHeard` in `data/api/client.ts`).
 
 **Round trips on a run's path:** the model is looked up (org keys) once per run, not at every step; the bot's memory switch comes with the run's context; the budget check is one statement (budgets and this month's spend, summed only when a budget is set). New @handles and slugs read only the handles that start with the same base (`LIKE 'base%'`), not the whole table.
 
@@ -368,13 +374,15 @@ What a member's bots did since they were last here, the first thing on Home (`se
 
 | Method & path | What it does |
 |---|---|
-| `GET /api/v1/health` | Up, and the database answers |
-| `GET /api/v1/health/worker` | Public: a worker is taking jobs (one gave a heartbeat in the last minute). 503 with code `worker_stopped` when none is, so no bot can reply; the chat then says "Bots are paused right now" |
+| `GET /api/v1/health` | Public: the API is up. It doesn't ask the database, so a monitor that asks often doesn't keep it awake |
+| `GET /api/v1/health/database` | Public: the database answers too. 503 with code `database_unavailable` when it doesn't, like every route that needs it. The deploy and the image's health check ask here |
+| `GET /api/v1/health/worker` | Public: a worker is taking jobs (one gave a heartbeat in the last minute). 503 with code `worker_stopped` when none is, so no bot can reply; the chat then says "Bots are paused right now". With `WORKER_SLEEPS` a sleeping worker is fine: it's 503 when a job has waited for two minutes, or the last attempt to wake it failed, and says what to do. Asking then also has the worker switched on, once a minute at most, and so it does for a version that hasn't rehearsed its alarm yet. `staysOn` says why the worker may not sleep yet |
+| `POST /api/v1/health/worker/alarm` | Only for the web app of a server whose worker sleeps: `{mark}` of a rehearsal that rang. 204, whatever the mark |
 | `GET /api/v1/auth/options` | Public: `{signUpMode: "open" \| "invite-only" \| "closed", oauthCallbackUrl}`, so the sign-up screen can adapt, and an admin creating an app's own OAuth client knows the redirect URI to register (`{API_PUBLIC_URL}/api/v1/oauth/callback`) |
 | `POST /api/v1/auth/sign-up` | Create an account and sign in. Without `inviteToken`: a first organization of your own (you're owner). With `inviteToken` (from an invite link, for that email): you join that organization instead. 403 when `SIGNUP_MODE` doesn't allow it. 429 after 20 an hour from one address |
 | `POST /api/v1/auth/sign-in` | Email + password → session cookie. 429 after 10 a minute from one address or 5 a minute for one email |
 | `POST /api/v1/auth/sign-out` | Ends this session everywhere it was used |
-| `GET /api/v1/auth/me` | You, and your organizations with your role |
+| `GET /api/v1/auth/me` | You, your organizations with your role, and `workerSleeps` (`WORKER_SLEEPS`: a page then says "Waking up…" while a message waits for the worker) |
 | `PATCH /api/v1/auth/me` | Change your name or @handle (unique) |
 | `POST /api/v1/auth/change-password` | Needs the current password (wrong one: 400, so the app keeps you signed in); signs out your other devices |
 | `POST /api/v1/auth/forgot-password` | Emails a reset link if the account exists. Always the same 202 answer (doesn't reveal accounts). 429 after 5 an hour for one email or 20 an hour from one address |

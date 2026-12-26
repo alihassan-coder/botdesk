@@ -63,6 +63,8 @@ class MeOut(ApiModel):
 
     user: UserOut
     organizations: list[OrgOut]
+    # This server's worker is only there for work (ADR 0061): a page says "Waking up…" while a message waits for it.
+    worker_sleeps: bool = False
 
 
 class MessageOut(ApiModel):

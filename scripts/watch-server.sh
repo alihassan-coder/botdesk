@@ -2,6 +2,8 @@
 # Is the public server answering, and is its worker running? Without a worker the site looks fine but
 # no bot replies. One GitHub issue is open while something is down: opening it emails its assignee,
 # and it's closed when the server is back. Run by .github/workflows/watch-server.yml.
+# Where the worker sleeps (ADR 0061), the worker check itself has it switched on when work was left lying: the next
+# try then finds it there.
 #
 #   SERVER_URL     https://… (no trailing slash)
 #   ASSIGNEE       the GitHub user to tell
@@ -14,12 +16,17 @@ LABEL=server-down
 TRIES=${TRIES:-3}
 PAUSE=${PAUSE:-60}
 
-# ok, site (the API or its database doesn't answer), worker (no bot can reply) or unclear (the worker
-# check itself failed, which happens when the queue's own database address is broken).
+# ok, site (nothing answers), database (the API is there, its database isn't), worker (no bot can reply)
+# or unclear (the worker check itself failed, which happens when the queue's own database address is broken).
 check() {
   local answer
   if ! curl -fsS -m 20 -o /dev/null "$SERVER_URL/api/v1/health" 2>/dev/null; then echo site; return; fi
-  answer=$(curl -sS -m 20 -w '\n%{http_code}' "$SERVER_URL/api/v1/health/worker" 2>/dev/null || true)
+  answer=$(curl -sS -m 20 -w '\n%{http_code}' "$SERVER_URL/api/v1/health/database" 2>/dev/null || true)
+  case "$answer" in
+    *$'\n200' | *$'\n404') ;; # 404: a server from before this route, whose /health asked the database
+    *) echo database; return ;;
+  esac
+  answer=$(curl -sS -m 40 -w '\n%{http_code}' "$SERVER_URL/api/v1/health/worker" 2>/dev/null || true)
   case "$answer" in
     *'"worker_stopped"'*) echo worker ;;
     *$'\n200' | *$'\n404') echo ok ;; # 404: a server from before this route
@@ -48,6 +55,11 @@ if [ "$state" = site ]; then
   body="$SERVER_URL/api/v1/health didn't answer $TRIES times in a row, so nobody can use BotDesk there.
 
 Look at the project's latest deployment and its logs on Vercel, then at the database on Neon (a used-up monthly allowance stops it)."
+elif [ "$state" = database ]; then
+  title="The public server's database isn't answering"
+  body="The site is there, but $SERVER_URL/api/v1/health/database failed $TRIES times in a row. People see \"BotDesk's database isn't answering\", and nothing is lost.
+
+Look at the project on Neon: a used-up monthly allowance stops the database until the next billing period."
 elif [ "$state" = unclear ]; then
   title="Can't tell whether bots can reply"
   body="The site answers, but $SERVER_URL/api/v1/health/worker failed $TRIES times in a row. That check uses the job queue's own database address (DATABASE_URL_DIRECT), and so does the worker, so bots probably can't reply.

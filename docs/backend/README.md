@@ -333,6 +333,17 @@ A **lesson** ([ADR 0062](../adr/0062-lessons-from-corrections.md); `lessons`, mi
 - **Routes** (`/orgs/{org}`): `GET /lessons?threadId=`, `GET /bots/{id}/lessons`, `POST /lessons/{id}/answer`, `PATCH` and `DELETE /lessons/{id}`. Event: `lesson_updated {lessonId, botId}`, which only says where to look: what a lesson shows depends on who asks.
 - Tests: `tests/lessons/`; the whole way with a real model is the `follows-a-lesson` check (`evals/`).
 
+### Offers
+
+An **offer** ([ADR 0065](../adr/0065-bots-that-offer-to-do-it-by-themselves.md); `offers`, migration `a3f6d8b20c71`) asks a person whether the bot should do by itself what they keep asking for. No model is called.
+
+- **When it looks:** after a run that succeeded and that a person's message started in their own chat with the bot (`runner._offer_if_a_habit`; the run's own state says so, without a query).
+- **The habit** (`services/offer_signals.py`): one query for what that person wrote there in 35 days. `runtime/same_request.py` says whether two messages ask for the same thing, `runtime/rhythm.py` whether the times are a rhythm in the person's time zone, and which cron line that is. Only then two small queries: did at least two of the messages begin something new, and was anything undone. The table of what counts as the same is `tests/offers/test_same_request.py`.
+- **Whether to speak of it** (`services/offer_service.py`): one a week and one open per person and bot, no request twice, nothing that a routine or a follow-up does already, and silence for 30 days after two times no. The question is a system message with an `offer` part.
+- **The answer** (`services/offer_answers.py`): `yes` creates the routine through `routine_service.create_routine`, from the person's own words or from the `routine` sent along (same bot). The chat's event lock, then the offer's row: two presses make one routine. 409 with the code `offer_done_already` when they made it by hand meanwhile. `no` can be followed by `yes`.
+- **Routes** (`/orgs/{org}`): `GET /offers?threadId=` (yours), `POST /offers/{id}/answer` `{answer, routine?}`. Event: `offer_updated {offerId, botId}`.
+- Tests: `tests/offers/`; the sleeping worker's alarm in `tests/platform/test_worker_sleeps_postgres.py`.
+
 ### The away report ("While you were away")
 
 What a member's bots did since they were last here, the first thing on Home (`services/away_service.py`, migrations `a4e8c2f6d1b9` for the columns and `c8b1f4a7e2d5` for the index, built without locking `runs`). It's built **from records, never from what a bot says**, and calls no model.
@@ -485,6 +496,7 @@ Each SSE message has `id:` (a growing number), `event:` (the kind) and `data:` J
 | `run_round` | `{round, of}`: a run at its limit goes on by itself with the next round (ADR 0054). `GET /threads/{id}/runs` has `round` and `rounds` on each run |
 | `follow_up_updated` | `{followUp}`: a follow-up was set, moved on, ran, was missed or cancelled. `runId` is null |
 | `lesson_updated` | `{lessonId, botId}`: a lesson was answered, reworded, removed or put back (ADR 0062). Only where to look: ask `GET /lessons?threadId=` again. `runId` is null |
+| `offer_updated` | `{offerId, botId}`: a person answered a bot's offer (ADR 0065). Only where to look: ask `GET /offers?threadId=` again. `runId` is null |
 | `run_quiet` | `{messageId}`: the bot came back by itself, found nothing new and ends without a message; `messageId` is the line that started it, now gone |
 | `run_needs_attention` | `{status: "needs_attention", error}`: a tool may have half run (the API restarted mid-call, or a send failed after it may have gone out); a person must check, then answer (`/resolve`: the call's `tool_finished` with its real status, then `run_resumed`) or Stop |
 | `thread_updated` | `{thread}`: a group was renamed, its lead changed, or people or bots were added or removed. The chat as `GET /threads/{id}` returns it, without `unread` (the stream is shared, the count is per person). `runId` is null |

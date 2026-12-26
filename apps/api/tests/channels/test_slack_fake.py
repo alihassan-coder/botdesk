@@ -70,7 +70,7 @@ async def test_it_counts_the_calls_a_minute() -> None:
     async with httpx.AsyncClient(transport=slack.transport) as http:
 
         async def ask(method: str) -> httpx.Response:
-            form = {"channel": "D0SARA", "limit": json.dumps(1)}
+            form = {"channel": "D0SARA", "limit": json.dumps(1), "ts": "1.0"}
             headers = {"Authorization": f"Bearer {BOT_KEY}"}
             return await http.post(f"https://slack.com/api/{method}", data=form, headers=headers)
 

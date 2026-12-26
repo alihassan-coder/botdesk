@@ -221,6 +221,15 @@ class Clock:
         self.waits += 1
 
 
+async def connected_long_ago(office: SlackOffice, days: int = 40) -> None:
+    """Sara connected then, so what she wrote since is hers."""
+    for each in office.slack.conversations[office.slack.dm(SARA)]:
+        each["ts"] = f"{float(each['ts']) - days * 86_400:.6f}"
+    async with office.db() as db:
+        await db.execute(update(ChannelAccount).values(linked_at=utcnow() - timedelta(days=days)))
+        await db.commit()
+
+
 async def away_for_an_hour(office: SlackOffice) -> AppLine:
     line = await a_line(office)
     line._heard = utcnow() - timedelta(hours=1)
@@ -236,6 +245,7 @@ async def last_words(office: SlackOffice, title: str) -> str:
 async def test_sixty_threads_at_fifty_calls_a_minute(monkeypatch: pytest.MonkeyPatch) -> None:
     """Nothing is lost when Slack says "not so fast" in the middle, and new messages don't wait for old threads."""
     async with slack_office() as office:
+        await connected_long_ago(office)
         threads = [await office.says(f"Chat {number}", ago=7200) for number in range(60)]
         clock, line = Clock(office, monkeypatch), await away_for_an_hour(office)
         office.slack.calls.clear()
@@ -261,6 +271,7 @@ async def test_sixty_threads_at_fifty_calls_a_minute(monkeypatch: pytest.MonkeyP
 
 async def test_a_thread_that_stays_unread_is_noted_for_the_next_round(monkeypatch: pytest.MonkeyPatch) -> None:
     async with slack_office() as office:
+        await connected_long_ago(office)
         one = await office.says("One", ago=7200)
         two = await office.says("Two", ago=7200)
         Clock(office, monkeypatch)
@@ -285,6 +296,7 @@ async def test_a_thread_that_stays_unread_is_noted_for_the_next_round(monkeypatc
 
 async def test_a_reply_to_something_that_was_missed_too() -> None:
     async with slack_office() as office:
+        await connected_long_ago(office)
         line = await away_for_an_hour(office)
         new = office.slack.says(SARA, "Something new", ago=2400, deliver=False)
         office.slack.says(SARA, "And one more thing", thread=new["ts"], ago=1800, deliver=False)
@@ -294,6 +306,7 @@ async def test_a_reply_to_something_that_was_missed_too() -> None:
 
 async def test_threads_from_before_a_long_silence_are_read_too() -> None:
     async with slack_office() as office:
+        await connected_long_ago(office)
         old = await office.says("Old", ago=600)
         async with office.db() as db:
             await db.execute(update(ChannelChat).values(last_used_at=utcnow() - timedelta(days=12)))
@@ -307,6 +320,7 @@ async def test_threads_from_before_a_long_silence_are_read_too() -> None:
 
 async def test_when_the_conversations_cannot_be_looked_up_they_are_next_time(monkeypatch: pytest.MonkeyPatch) -> None:
     async with slack_office() as office:
+        await connected_long_ago(office)
         line = await away_for_an_hour(office)
         office.slack.says(SARA, "Hello", ago=1200, deliver=False)
 
@@ -346,11 +360,10 @@ async def test_while_nobody_writes_it_is_noted_once_an_hour_that_all_is_well() -
 async def test_after_a_quiet_month_nobody_hears_that_we_were_away() -> None:
     """What was answered then is forgotten by now, and must not look like something we missed."""
     async with slack_office() as office:
-        old = await office.says("Long ago")
-        old["ts"] = office.slack.now(timedelta(days=32).total_seconds())
+        await office.says("Long ago")
+        await connected_long_ago(office, days=32)
         async with office.db() as db:
             await db.execute(delete(ChannelUpdate))
-            await db.execute(update(ChannelAccount).values(linked_at=utcnow() - timedelta(days=40)))
             await db.execute(update(ChannelApp).values(last_heard_at=utcnow() - timedelta(days=33)))
             await db.commit()
         before = office.slack.texts(SARA)
@@ -422,6 +435,8 @@ async def test_what_the_bus_did_not_hear_goes_out_once_it_is_back(tmp_path: Path
     async with live_office(tmp_path) as office:
         await office.says("Hello")
         (thread,) = await office.slack_threads()
+        await asyncio.sleep(0.7)  # until all of that was heard
+        await office.idle()
         with pytest.MonkeyPatch.context() as away:
             away.setattr(office.runs.bus, "announce", lambda _: None)
             await office.bot_says(thread["id"], "Nobody heard this", catch_up=False)
@@ -436,9 +451,12 @@ async def test_a_suspicion_about_the_keys_does_not_keep_the_line_closed(tmp_path
         async with office.db() as db:
             await db.execute(update(ChannelApp).values(last_error=channel_service.DIFFERENT_APPS))
             await db.commit()
+        opened = len(office.slack.lines)
         after_a_restart = listener.Listener(office.runs, office.door)
         await after_a_restart._look()
-        assert len(after_a_restart._kept) == 1
+        await until(lambda: len(office.slack.lines) > opened)
+        await asyncio.sleep(0.05)
+        assert not office.slack.lines[-1].closed
         await asyncio.gather(*(line.stop() for line in after_a_restart._kept.values()))
 
 

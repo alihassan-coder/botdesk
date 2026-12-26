@@ -104,7 +104,9 @@ class AppLine:
         self.tries = app.state != "on"  # it was broken: does it work now?
         self._shared = app.shared_since is not None
         self._heard = as_utc(app.last_heard_at) if app.last_heard_at else utcnow()
-        self._saved_at: datetime | None = None
+        self._saved_at: datetime | None = None  # when how far we heard was last saved
+        self._asked_at: datetime | None = None  # when the app was last looked at
+        self._latest: Hello | None = None
         self._seen: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._recent: dict[Address, datetime] = {}  # conversations and threads → last used
         self._after_a_gap = True  # every connected member's conversation has to be read, not only recent ones
@@ -202,17 +204,21 @@ class AppLine:
         return self._after_a_gap or bool(self._unread) or self._read_back.locked()
 
     async def _note(self, every: timedelta) -> None:
-        """How far we heard, and whether the app is still ours. Not more often than `every`."""
-        now = utcnow()
-        if self._saved_at is not None and now - self._saved_at < every:
+        """How far we heard, and whether the app is still ours. Not more often than `every`. While something from
+        before is unread only the second: the first is saved as soon as that's over."""
+        now, behind = utcnow(), self._behind
+        last = self._asked_at if behind else self._saved_at
+        if last is not None and now - last < every:
             return
-        self._saved_at = now
+        self._asked_at = now
+        if not behind:
+            self._saved_at = now
         try:
             async with self._runs.sessionmaker() as db:
                 version = await db.scalar(
                     update(ChannelApp)
                     .where(ChannelApp.id == self._app_id)
-                    .values(last_heard_at=ChannelApp.last_heard_at if self._behind else self._heard)
+                    .values(last_heard_at=ChannelApp.last_heard_at if behind else self._heard)
                     .returning(ChannelApp.keys_version)
                 )
                 await db.commit()
@@ -232,6 +238,7 @@ class AppLine:
     def _opened(self, hello: Hello) -> None:
         if hello.after_a_gap:  # known before the first delivery comes down this line
             self._after_a_gap = True
+        self._latest = hello
         self._later(self._after_opening(hello))
 
     async def _after_opening(self, hello: Hello) -> None:
@@ -353,6 +360,8 @@ class AppLine:
     async def _whose_lines(self, hello: Hello) -> None:
         """More lines than ours: another server, or a stranger, holds the same keys and takes messages away. A
         restart overlaps for a moment, so it has to be true twice."""
+        if hello is not self._latest:  # a newer line knows better
+            return
         overlap = 0 if hello.after_a_gap else 1  # the one before is still open
         if hello.lines <= 1 + overlap or hello.lines <= await self._runs.queue.workers() + overlap:
             self._suspects = False

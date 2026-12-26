@@ -1,6 +1,7 @@
 """Who gets in: a member who connected, and nobody else. For the others nothing is saved, fetched or answered."""
 
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,7 +22,7 @@ from src.models import (
 )
 from tests.channels.test_slack_settings import a_member
 from tests.support.slack_fake import FakeFile, app_key, labels, shown
-from tests.support.slack_office import KEYS, SARA, SlackOffice, slack_office
+from tests.support.slack_office import KEYS, SARA, SlackOffice, live_office, slack_office
 
 EVE = "U0EVE"
 OMAR = "U0OMAR"
@@ -246,9 +247,9 @@ async def test_a_delivery_that_names_another_app_is_not_used() -> None:
         assert len(await office.slack_threads()) == 1
 
 
-async def test_keys_of_two_apps_show_when_the_answer_has_nowhere_to_go() -> None:
+async def test_keys_of_two_apps_show_when_the_answer_has_nowhere_to_go(tmp_path: Path) -> None:
     """Somebody writes to one app, and the key that answers is another's: it doesn't know the conversation."""
-    async with slack_office(connected=False) as office:
+    async with live_office(tmp_path, connected=False) as office:
         office.slack.trouble["chat.postMessage"].append("channel_not_found")
         await office.says("Hello")
         app = (await office.client.get(f"{office.org}/slack")).json()["app"]

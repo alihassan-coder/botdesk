@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isQuiet, onStirred } from "@/lib/quiet";
 
 /** How long between pictures of a bot's screen while someone watches. */
 export const SCREEN_EVERY_MS = 1000;
@@ -10,8 +11,8 @@ let frames = 0;
 
 /**
  * A live picture of a bot's browser. `src` moves on about once a second, but only once the last
- * picture has arrived (a slow connection isn't flooded), only while this tab is visible, and never
- * after unmount. `soon()` asks for the next one right away, after a click or typing. A picture that
+ * picture has arrived (a slow connection isn't flooded), only while this tab is visible and somebody is
+ * there or a bot works (`lib/quiet.ts`), and never after unmount. `soon()` asks for the next one right away, after a click or typing. A picture that
  * fails (the browser closed) calls `onMissing` and tries again a little later.
  */
 export function useLiveScreen(screenUrl: string, onMissing: () => void) {
@@ -23,7 +24,7 @@ export function useLiveScreen(screenUrl: string, onMissing: () => void) {
   const schedule = useCallback((ms: number) => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      if (document.visibilityState !== "visible") return; // picks up again when the tab is back
+      if (document.visibilityState !== "visible" || isQuiet()) return; // picks up again when they're back
       loading.current = true;
       wantSoon.current = false;
       setFrame(++frames);
@@ -37,7 +38,9 @@ export function useLiveScreen(screenUrl: string, onMissing: () => void) {
       if (document.visibilityState === "visible" && !loading.current) schedule(0);
     };
     document.addEventListener("visibilitychange", onVisibility);
+    const stop = onStirred(onVisibility);
     return () => {
+      stop();
       clearTimeout(timer.current);
       loading.current = false;
       document.removeEventListener("visibilitychange", onVisibility);

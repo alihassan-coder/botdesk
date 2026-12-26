@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CirclePause } from "lucide-react";
 import { actions, useIsWaitingToStart } from "@/data/store";
+import { askEvery } from "@/lib/quiet";
 import { WakingLine } from "./waking-line";
 
 /**
@@ -24,16 +25,19 @@ function WaitingToStart({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     let left = false;
-    let timer = setTimeout(check, FIRST_CHECK_MS);
+    let stop = () => {};
     async function check() {
       const answer = await actions.areBotsPaused();
-      if (left) return;
-      setPaused(answer);
-      timer = setTimeout(check, NEXT_CHECK_MS);
+      if (!left) setPaused(answer);
     }
+    const first = setTimeout(() => {
+      void check();
+      stop = askEvery(NEXT_CHECK_MS, () => void check());
+    }, FIRST_CHECK_MS);
     return () => {
       left = true;
-      clearTimeout(timer);
+      clearTimeout(first);
+      stop();
     };
   }, []);
 

@@ -103,6 +103,17 @@ export function onNotificationOpened(go: (path: string) => void): () => void {
   return () => serviceWorker.removeEventListener("message", heard);
 }
 
+/** A notification arrived on this device. */
+export function onNotified(tell: () => void): () => void {
+  if (!("serviceWorker" in navigator)) return () => {};
+  const { serviceWorker } = navigator;
+  const heard = (event: MessageEvent) => {
+    if ((event.data as { type?: unknown } | null)?.type === "botdesk.notified") tell();
+  };
+  serviceWorker.addEventListener("message", heard);
+  return () => serviceWorker.removeEventListener("message", heard);
+}
+
 /** `navigator.serviceWorker.ready` never settles when the worker can't start. */
 async function workerReady(): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;

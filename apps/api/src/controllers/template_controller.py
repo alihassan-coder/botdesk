@@ -8,7 +8,7 @@ from src.core.config import Settings
 from src.plugins.registry import ToolRegistry
 from src.schemas.bot import BotOut
 from src.schemas.template import TemplateOut
-from src.services import binding_service, template_service
+from src.services import binding_service, bot_service, template_service
 
 
 def list_templates(registry: ToolRegistry) -> list[TemplateOut]:
@@ -27,4 +27,4 @@ async def hire(
         plugins=binding_service.for_new_bots(registry.plugins(), with_pretend=settings.demo_tools_by_default),
     )
     await db.commit()
-    return BotOut.model_validate(bot)
+    return bot_service.out(bot, settings)

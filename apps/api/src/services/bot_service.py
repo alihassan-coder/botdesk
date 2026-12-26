@@ -8,13 +8,14 @@ from botdesk_plugin_sdk import PluginManifest
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import Settings
 from src.core.errors import BadRequest, NotFound
 from src.core.handles import handle_prefix, make_handle
 from src.models import Bot, Organization, Routine, Run, Thread, ThreadParticipant
 from src.models.bot import SecurityLevel
 from src.models.run import FINISHED_STATUSES
 from src.runtime.policy import looser_than, strictest_level
-from src.schemas.bot import BotIn, BotUpdate
+from src.schemas.bot import BotIn, BotOut, BotUpdate
 from src.services import binding_service, computer_service
 from src.services.organization_service import require_under_ceiling
 
@@ -61,6 +62,12 @@ async def create_bot(
     binding_service.add_defaults(db, bot, plugins)
     await db.flush()
     return bot
+
+
+def out(bot: Bot, settings: Settings) -> BotOut:
+    """The bot as people see it, without the switch for what this server offers to no bot."""
+    shown = BotOut.model_validate(bot)
+    return shown if settings.browser_on_own_computers else shown.model_copy(update={"browser_on_computer": None})
 
 
 async def update_bot(db: AsyncSession, org: Organization, bot: Bot, changes: BotUpdate) -> Bot:

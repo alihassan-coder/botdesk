@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { actions, useCurrentUser, useOrg, type NewBotInput } from "@/data/store";
 import type { Bot } from "@/data/types";
+import { BrowserOnComputer } from "./browser-on-computer";
 import { CarryOnChoice } from "./carry-on-choice";
 import { ColorPicker } from "./color-picker";
 import { ComputerChoice } from "./computer-choice";
@@ -57,7 +58,7 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
     name: bot.name, role: bot.role, description: bot.description, avatarColor: bot.avatarColor, instructions: bot.instructions,
     modelId: bot.modelId, backupModelId: bot.backupModelId ?? "", securityLevel: bot.securityLevel, monthlyBudgetUsd: bot.monthlyBudgetUsd, memoryEnabled: bot.memoryEnabled, checksEnabled: bot.checksEnabled ?? true, carriesOn: bot.carriesOn ?? true,
     maxSteps: bot.maxSteps ?? 0, maxMinutes: bot.maxMinutes ?? 0,
-    computer: bot.computer,
+    computer: bot.computer, browserOnComputer: bot.browserOnComputer,
   }));
   const [error, setError] = useState("");
   const [saving, startSaving] = useTransition();
@@ -72,9 +73,12 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
 
   const save = () =>
     startSaving(async () => {
-      // The computer goes only when it changed: a cloud bot whose organization lost its key can still be edited.
-      const { computer, ...rest } = draft;
-      const patch = { ...rest, name: draft.name.trim(), role: draft.role.trim(), ...(computer !== bot.computer ? { computer } : {}) };
+      // The computer and its browser go only when they changed: a cloud bot whose organization lost its key can still be edited.
+      const { computer, browserOnComputer, ...rest } = draft;
+      const patch = {
+        ...rest, name: draft.name.trim(), role: draft.role.trim(), ...(computer !== bot.computer ? { computer } : {}),
+        ...(browserOnComputer !== bot.browserOnComputer ? { browserOnComputer } : {}),
+      };
       const result = await actions.editBot(bot.id, patch);
       if (!result.ok) return setError(result.error);
       toast.success(`Saved ${draft.name.trim()}`);
@@ -136,6 +140,7 @@ function EditBotForm({ bot, onDone }: { bot: Bot; onDone: () => void }) {
           <FieldLabel>Computer</FieldLabel>
           <ComputerChoice value={draft.computer ?? "browser"} saved={bot.computer} onChange={(c) => update("computer", c)} />
         </Field>
+        <BrowserOnComputer bot={bot} modelId={draft.modelId} value={draft.browserOnComputer} onChange={(on) => update("browserOnComputer", on)} />
         <Field>
           <FieldLabel htmlFor="edit-bot-budget">Monthly budget (USD)</FieldLabel>
           <Input id="edit-bot-budget" type="number" min={0} step={5} className="max-w-40" value={draft.monthlyBudgetUsd}

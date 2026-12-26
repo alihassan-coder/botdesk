@@ -88,7 +88,7 @@ class PlatformTools:
     async def list_bots(self, ctx: ToolContext) -> ToolResult:
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
-            bots = await bot_controller.list_bots(db, access)
+            bots = await bot_controller.list_bots(db, access, self._runs().settings)
         return {"bots": [_short(bot.model_dump(mode="json", include=set(_BOT_FIELDS))) for bot in bots]}
 
     @_plain_errors
@@ -122,7 +122,7 @@ class PlatformTools:
         runs = self._runs()
         async with self._sessionmaker() as db:
             access = await self._access(db, ctx)
-            names = {bot.id: bot.name for bot in await bot_controller.list_bots(db, access)}
+            names = {bot.id: bot.name for bot in await bot_controller.list_bots(db, access, runs.settings)}
             waiting = await approval_controller.list_approvals(
                 db, access, runs, status="pending", bot_id=None, thread_id=None, limit=50, before=None, before_id=None
             )
@@ -254,7 +254,8 @@ class PlatformTools:
         return matching[0]
 
     async def _bot(self, db: AsyncSession, access: Access, handle: str) -> BotOut:
-        bot = next((b for b in await bot_controller.list_bots(db, access) if b.handle == handle), None)
+        bots = await bot_controller.list_bots(db, access, self._runs().settings)
+        bot = next((b for b in bots if b.handle == handle), None)
         if bot is None:
             raise ToolFailed(f"There's no bot called @{handle}. platform.list_bots lists them.")
         return bot

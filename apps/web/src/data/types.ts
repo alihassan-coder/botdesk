@@ -132,6 +132,10 @@ export interface Bot {
   carriesOn?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
+  /** Websites in a browser on the member's computer it works on (ADR 0058). Null or missing: this server doesn't offer it. */
+  browserOnComputer?: boolean | null;
+  /** Who made it. Missing: an older API, or that person is gone. */
+  createdBy?: ID | null;
 }
 
 /** "browser": Files and a browser (the default). "cloud": Files and its own cloud computer, with a shell and a screen. */

@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 
 from src.core.config import Settings
 from src.models import ApprovalRule, Organization, Run
+from src.services import local_turn_service
 from tests.local_agents.conftest import Desk
 from tests.local_agents.desktops import DESKTOP, bearer
 
@@ -15,9 +16,16 @@ SHOP = "shop.example.com"
 
 
 async def working(desk: Desk, level: str = "ask-before-acting", *, message: str = "Find me shoes") -> dict[str, Any]:
-    await desk.bot(security_level=level)
+    await desk.bot(security_level=level, browser_on_computer=True)
     await desk.send(await desk.dm(), message)
     return await desk.take_turn()
+
+
+async def browser_offered(desk: Desk, turn: dict[str, Any]) -> bool:
+    listed = await desk.client.get(f"{DESKTOP}/turns/{turn['id']}/tools", headers=bearer(desk.token))
+    assert listed.status_code == 200, listed.text
+    offered: bool = listed.json()["browser"]
+    return offered
 
 
 async def ask(desk: Desk, turn: dict[str, Any], kind: str, request_id: str, **about: Any) -> dict[str, Any]:
@@ -47,26 +55,44 @@ async def card(desk: Desk, asked: dict[str, Any]) -> dict[str, Any]:
     return shown
 
 
-async def test_the_app_is_told_that_its_browser_is_understood_here(desk: Desk) -> None:
+async def test_a_bot_has_a_browser_there_only_once_someone_switched_it_on_for_it(desk: Desk) -> None:
+    await desk.send(await desk.dm(), "Find me shoes")
+    turn = await desk.take_turn()
+    assert await browser_offered(desk, turn) is False
+    asked = await ask(desk, turn, "browse", "1")
+    assert (asked["decision"], asked["message"]) == ("deny", local_turn_service.NO_BROWSER)
+
+    switched = await desk.client.patch(f"{desk.org}/bots/{desk.bot_id}", json={"browserOnComputer": True})
+
+    assert (switched.status_code, switched.json()["browserOnComputer"]) == (200, True)
+    assert await browser_offered(desk, turn) is True
+    assert (await ask(desk, turn, "browse", "2"))["decision"] == "allow"
+
+
+async def test_switching_it_off_stops_it_at_once_also_what_was_agreed_to(desk: Desk) -> None:
     turn = await working(desk)
+    await ask(desk, turn, "browse-read", "1")
+    asked = await ask(desk, turn, "browse-final", "2")
+    await decide(desk, asked)
 
-    listed = await desk.client.get(f"{DESKTOP}/turns/{turn['id']}/tools", headers=bearer(desk.token))
+    await desk.bot(browser_on_computer=False)
 
-    assert listed.json()["browser"] is True
+    for number, kind in (("2", "browse-final"), ("3", "browse"), ("4", "browse-read"), ("5", "browse-use")):
+        stopped = await ask(desk, turn, kind, number)
+        assert (stopped["decision"], stopped["message"]) == ("deny", local_turn_service.NO_BROWSER), kind
 
 
-async def test_a_server_offers_it_only_when_its_owner_switched_it_on(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_servers_owner_can_stop_it_for_every_bot(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """Off until what its second review found is fixed (ADR 0058)."""
     assert Settings.model_fields["browser_on_own_computers"].default is False
     turn = await working(desk)
     runs = desk.app.state.runs
     monkeypatch.setattr(runs, "settings", runs.settings.model_copy(update={"browser_on_own_computers": False}))
 
-    listed = await desk.client.get(f"{DESKTOP}/turns/{turn['id']}/tools", headers=bearer(desk.token))
-
-    assert listed.json()["browser"] is False
+    assert await browser_offered(desk, turn) is False
+    # Also for an app that was told it may before that.
+    stopped = await ask(desk, turn, "browse", "1")
+    assert (stopped["decision"], stopped["message"]) == ("deny", local_turn_service.NO_BROWSER)
 
 
 async def test_reading_goes_on_and_makes_everything_after_it_outside_text(desk: Desk) -> None:
@@ -235,6 +261,20 @@ async def test_full_access_goes_where_it_leads(desk: Desk) -> None:
     turn = await working(desk, "full-access")
     await ask(desk, turn, "browse-read", "1")
     assert (await ask(desk, turn, "browse-use", "2"))["mayLeaveSite"] is True
+
+
+async def test_the_card_says_where_it_is_and_what_the_page_says_around_it(desk: Desk) -> None:
+    turn = await working(desk)
+    about = {
+        "where": "In the row “2025 invoices · Delete”",
+        "on_the_page": "Deleted files are gone for good.",
+        "not_shown": "A part of the page can't be read: “ads.example.net”",
+    }
+
+    shown = await card(desk, await ask(desk, turn, "browse-final", "1", **about))
+
+    lines = {line["label"]: line["value"] for line in shown["preview"]}
+    assert (lines["Where"], lines["On the page"], lines["Not shown"]) == tuple(about.values())
 
 
 async def test_the_card_shows_all_that_was_filled_in_and_nothing_only_the_app_needs(desk: Desk) -> None:

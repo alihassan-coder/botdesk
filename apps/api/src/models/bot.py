@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint, text, true
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint, false, text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base, CreatedAtMixin, IdMixin
@@ -46,4 +46,7 @@ class Bot(IdMixin, CreatedAtMixin, Base):
     # At its limit with its plan unfinished it goes on by itself, a few rounds at most (ADR 0054 §2).
     carries_on: Mapped[bool] = mapped_column(default=True, server_default=true())
     computer: Mapped[str] = mapped_column(String(20), default="browser", server_default=text("'browser'"))
+    # "Use websites in a browser on this computer" (ADR 0058): where it works through a tool on a member's computer.
+    # Owners, admins and whoever made the bot switch it on; BROWSER_ON_OWN_COMPUTERS stops it for every bot.
+    browser_on_computer: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

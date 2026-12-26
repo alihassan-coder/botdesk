@@ -134,6 +134,16 @@ export const SCREENS: Screen[] = [
       await choice.evaluate((select) => select.scrollIntoView({ block: "center" }));
     },
   },
+  {
+    name: "edit-bot-browser",
+    path: "/chat/t_talent", // it works on a computer: only then the switch is there
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+      const browser = page.getByRole("switch", { name: "Use websites in a browser on this computer" });
+      await browser.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    },
+  },
   { name: "new-routine", path: "/routines/new" },
   { name: "apps", path: "/apps" },
   {

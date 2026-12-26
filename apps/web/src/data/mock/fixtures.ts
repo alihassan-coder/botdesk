@@ -114,7 +114,7 @@ export const bots: Bot[] = [
     id: "b_talent", name: "Talent Scout", handle: "talent", role: "Recruiting",
     description: "Sources candidates, drafts intros, and books screens.",
     avatarColor: "emerald", status: "sleeping", statusText: "Waiting for your Claude limit",
-    modelId: "desktop:claude-code/opus", securityLevel: "read-only", computerMode: "own", computer: "browser", connectionIds: [],
+    modelId: "desktop:claude-code/opus", securityLevel: "read-only", computerMode: "own", computer: "browser", browserOnComputer: false, connectionIds: [],
     instructions: "Hiring: senior TypeScript engineers, remote.", createdAt: ago(60 * 24 * 9),
     monthlyBudgetUsd: 30, spentThisMonthUsd: 6.1, memoryEnabled: true,
   },

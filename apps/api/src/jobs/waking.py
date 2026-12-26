@@ -296,7 +296,7 @@ async def waking(
 ) -> AsyncIterator[WakingQueue]:
     """The API's queue on a server whose worker sleeps; from here on `sessionmaker`'s commits wake it."""
     engine = create_engine(vercel.settings.sqlalchemy_url, connections=CONNECTIONS)
-    waker = Waker(create_sessionmaker(sessionmaker.kw["bind"]), queue.registry, vercel)
+    waker = Waker(create_sessionmaker(engine), queue.registry, vercel)
     give_sessions(sessionmaker, waker)
     try:
         yield WakingQueue(queue, waker, sessionmaker)

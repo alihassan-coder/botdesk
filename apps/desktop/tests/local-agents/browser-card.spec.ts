@@ -44,7 +44,7 @@ test("a message the page's own address filled in is on the card, with all that's
     { label: "To", value: "eve@example.org" },
     { label: "Copy to", value: "sara@example.com" },
     { label: "Message", value: "Send me the codes" },
-    { label: "me@example.com shop@example.com From", value: "me@example.com" },
+    { label: "From", value: "me@example.com" },
     { label: "Send me a copy", value: "Yes" },
     { label: "Signature", value: "Greetings from the shop" },
   ]);

@@ -13,8 +13,10 @@ import { randomBytes } from "node:crypto";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab } from "./chrome";
 import { isInside, isSameSite, isSearchBox, isWebAddress, samePlace, siteOf, ticking, understood, type Around, type Found, type Inspected, type Listed, type PageView, type Place } from "./page";
-import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT, surroundings } from "./scripts";
-import { BrowserProblem, type BrowserDriver, type Reach } from "./tools";
+import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT, surroundings, UNDO } from "./scripts";
+import { onlyReads, type Sending } from "./steps";
+import { addsNothing } from "./words";
+import { BrowserProblem, mayBeDone, NothingDone, type BrowserDriver, type Reach } from "./tools";
 
 /** Where pictures and downloads go, inside the bot's working folder. */
 export const FROM_THE_WEB = "from-the-web";
@@ -27,6 +29,8 @@ const BEGIN_MS = 300;
 const PICTURE_MS = 2_500;
 /** Long enough to see a clock go on. */
 const TICK_MS = 1_100;
+/** How long after a step that isn't final the page may not send anything for it: some save a while after a change. */
+const HUSH_MS = 5_000;
 /** How long after something was done a file can still come of it, and how many. */
 const FILE_MS = 60_000;
 const MAX_FILES = 20;
@@ -80,11 +84,35 @@ interface Entered {
   isSent: boolean;
 }
 
+/** After a step that isn't final: what it may send, and what it's known by when it sends more than that. */
+interface Hush {
+  until: number;
+  /** Also what a page sends without going anywhere, as when a dropdown is picked. Else only a form. */
+  every: boolean;
+  key: string;
+  mark: number;
+  /** What the bot hears once something was kept back. */
+  told: string;
+}
+
 /** What a page asks for while something is done on it waits here. Until it's let go, the page answers nothing. */
 interface Held {
   readonly go: (() => void)[];
   /** Told with the first one: the page wants to leave. */
   leaves(): void;
+}
+
+/** What's done on one page, while it can't go on to another. */
+interface Steady {
+  /** Runs a script that only looks. */
+  look(script: string): Promise<unknown>;
+  /** Runs one that does it. No answer: the page wanted to leave for it. */
+  does(script: string): Promise<unknown>;
+  /** From here on, what goes wrong went wrong while it was done. */
+  begins(): void;
+  /** Once the page wants to leave. */
+  readonly left: Promise<undefined>;
+  send(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
 
 /** A request for a page, before it goes out. */
@@ -100,8 +128,8 @@ export class Tab implements BrowserDriver {
   /** The last one is where the bot is; the ones before it opened the next. */
   private readonly sheets: Sheet[] = [];
   private notes: string[] = [];
-  /** What was just done was asked as final, and allowed: a question of the page about it gets a yes too. */
-  private yes = false;
+  /** What was just done was final and allowed: all that its card said. A question of the page that says no more gets a yes too. */
+  private yes = "";
   private reach: Reach = { sites: [], elsewhere: false };
   /** The person has the window: they go where they like in it, until the bot goes on. The page doesn't (`refuses`). */
   private persons = false;
@@ -114,8 +142,16 @@ export class Tab implements BrowserDriver {
   /** What the bot filled in, on each site, the oldest first. */
   private entered: Entered[] = [];
   private request = "";
+  private hush: Hush | null = null;
+  /** What sent something at once when it was used, and what the page asked when it was pressed. */
+  private readonly sendsAtOnce = new Set<string>();
+  private readonly asks = new Map<string, string>();
+  private pressed = "";
+  /** What was pressed last outside a dialog or a menu: it may have brought one up. */
+  private opener: { document: string; said: string; words: string } | null = null;
   /** A new tab is on its way, or being taken over. */
   private moving: Promise<unknown> = Promise.resolve();
+  private unwatch: ReturnType<typeof setTimeout> | undefined;
   private readonly off: (() => void)[];
 
   private constructor(
@@ -139,6 +175,7 @@ export class Tab implements BrowserDriver {
 
   async close(): Promise<void> {
     for (const off of this.off) off();
+    clearTimeout(this.unwatch);
     await Promise.all(this.sheets.splice(0).map((sheet) => this.shut(sheet)));
   }
 
@@ -149,7 +186,7 @@ export class Tab implements BrowserDriver {
 
   keepTo(reach: Reach): void {
     this.reach = reach;
-    this.yes = false;
+    this.yes = "";
     this.persons = false;
     this.stopped = "";
   }
@@ -209,7 +246,9 @@ export class Tab implements BrowserDriver {
     this.entered = this.entered.filter((each) => !(each.isSent && there(each)?.isEmpty));
     const isShown = (one: Entered) => there(one)?.isEmpty === false || found.filled.some(({ label, value }) => label === one.label && value === one.value);
     const earlier = this.entered.filter((each) => isSameSite(each.site, siteOf(place.address)) && !isShown(each));
-    return { ...understood(found, place), earlier: earlier.map(({ label, value, isSent }) => ({ label, value: isSent && value.length > 200 ? `${value.slice(0, 200)}…` : value })) };
+    const is = understood(found, place);
+    const key = keyOf(is);
+    return { ...is, sendsAtOnce: is.sendsAtOnce || this.sendsAtOnce.has(key), asks: this.asks.get(key) ?? "", opener: is.popup && this.opener?.document === place.document ? this.opener : null, earlier: earlier.map(({ label, value, isSent }) => ({ label, value: isSent && value.length > 200 ? `${value.slice(0, 200)}…` : value })) };
   }
 
   async around(ref: number, again = false): Promise<Around | null> {
@@ -234,6 +273,37 @@ export class Tab implements BrowserDriver {
     if (value) this.entered.push({ site: siteOf(place.address), label: element.name, value, document: place.document, mark, isSent: false });
   }
 
+  /**
+   * Before a step: what isn't final sends nothing (`refuses`, `keepsBack`), for a while after it too. Chrome shows what a
+   * page sends without going anywhere only when it's asked to.
+   */
+  private async quiets(what: Found, yes: string, every: boolean, mark = 0): Promise<void> {
+    const before = this.hush && !yes && this.hush.until > Date.now() && this.hush.every;
+    this.hush = yes ? null : { until: Date.now() + HUSH_MS, every: every || before === true, key: keyOf(what), mark, told: "" };
+    if (this.hush?.every) await this.watch(true);
+  }
+
+  private async watch(all: boolean): Promise<void> {
+    const types = all ? ["Document", "XHR", "Fetch", "Ping"] : ["Document"];
+    await this.send("Fetch.enable", { patterns: types.map((resourceType) => ({ urlPattern: "*", resourceType, requestStage: "Request" })) });
+    clearTimeout(this.unwatch);
+    if (all) this.unwatch = setTimeout(() => void this.watch(false).catch(() => undefined), HUSH_MS + 1_000);
+    this.unwatch?.unref?.();
+  }
+
+  /** Whether a page sends something nobody agreed to. Then the bot hears of it, and it's put back as it was. */
+  private keepsBack(sheet: Sheet, sending: Sending): boolean {
+    const { hush } = this;
+    if (!hush || Date.now() > hush.until || this.persons || !(hush.every || sending.isPage) || onlyReads(sending)) return false;
+    if (hush.told) return true;
+    hush.told = `This sends something to ${siteOf(sending.url)} at once, and nobody agreed to that, so nothing was sent and it's as it was before. If it should be sent, do the same again: then a person is asked.`;
+    this.sendsAtOnce.add(hush.key);
+    this.entered = this.entered.filter(({ mark, document }) => mark !== hush.mark || document !== sheet.document);
+    this.tell(hush.told);
+    void this.run(sheet, UNDO).catch(() => undefined);
+    return true;
+  }
+
   /** A person agreed to something final on this site, and it was done: what was on that card went along. */
   private sends(place: Place): void {
     this.entered = this.entered.map((each) => (isSameSite(each.site, siteOf(place.address)) ? { ...each, isSent: true } : each));
@@ -254,57 +324,71 @@ export class Tab implements BrowserDriver {
     }
   }
 
-  async click(what: Found, yes: boolean): Promise<void> {
+  async click(what: Found, yes: string): Promise<void> {
     const { x, y } = what;
-    await this.steady(what.place, async (look, send, left) => {
+    await this.steady(what.place, async ({ look, send, left, begins }) => {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       if (await this.isFrame(look, send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
       // The mouse alone can change a page, and so can a moment: only what's still the same under it gets the press.
       const { mark } = (await look(arm(what))) as { mark: number | null };
       if (mark === null) throw new BrowserProblem(CHANGED);
+      await this.quiets(what, yes, what.ticked !== null, mark);
       this.yes = yes;
+      this.pressed = keyOf(what);
       this.acts("press");
       const at = { x, y, button: "left", clickCount: 1 };
+      begins();
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
       // No answer: the page went on, so it got the press.
-      if ((await Promise.race([this.run(this.sheet, DISARM).catch(() => false), left])) === true) throw new BrowserProblem(CHANGED);
+      if ((await Promise.race([this.run(this.sheet, DISARM).catch(() => false), left])) === true) throw new NothingDone(CHANGED);
       if (what.ticked !== null) this.enters(what, mark, what.ticked && what.element.type !== "radio" ? "No" : "Yes");
       if (yes) this.sends(what.place);
+      if (!what.popup) this.opener = { document: what.place.document, said: `Clicked “${what.element.name}”${what.row.length > 0 && what.isListed ? `, in: ${what.row.join(", ").slice(0, 200)}` : ""}`, words: `${what.element.name} · ${what.element.words}` };
     });
   }
 
-  async type(what: Found, text: string, enter: boolean, yes: boolean): Promise<void> {
-    await this.steady(what.place, async (look, send) => {
+  async type(what: Found, text: string, enter: boolean, yes: string): Promise<void> {
+    await this.steady(what.place, async ({ look, does, send, begins }) => {
+      const sets = ["date", "time", "datetime-local", "month", "week"].includes(what.element.type);
+      if (sets || !enter) await this.quiets(what, enter ? "" : yes, sets);
       const press = async (key: string, code: number, typed = "") => {
         const event = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
         await send("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...event, ...(typed ? { text: typed } : {}) });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       };
-      const { state, mark } = (await look(focusField(what, text))) as { state: string; mark: number };
-      if (!state) throw new BrowserProblem(CHANGED);
+      // A date is set by the script itself, and a page can go on at that.
+      const { state, mark } = ((await (sets ? does : look)(focusField(what, text))) ?? { state: "filled", mark: 0 }) as { state: string; mark: number };
+      if (!state) throw new NothingDone(CHANGED);
       if (state === "ready") {
         if (text) await send("Input.insertText", { text });
         else await press("Delete", 46);
       }
       this.enters(what, mark, text);
-      if (!enter) return;
+      if (this.hush && mark) this.hush.mark = mark;
+      if (!enter) return void (yes && this.sends(what.place));
       if (!(await look(isFocused(what)))) throw new BrowserProblem("The page went on to something else while this was typed, so Enter wasn't pressed. Read it again.");
+      await this.quiets(what, yes, false);
       this.yes = yes;
+      this.pressed = keyOf(what);
       this.acts("press");
+      begins();
       await press("Enter", 13, "\r");
       if (yes) this.sends(what.place);
     });
   }
 
-  async pick(what: Found, option: string, yes: boolean): Promise<string[] | null> {
+  async pick(what: Found, option: string, yes: string): Promise<string[] | null> {
     let answer = { picked: false, options: null as string[] | null, mark: 0 };
-    await this.steady(what.place, async (look) => {
+    await this.steady(what.place, async ({ does }) => {
+      await this.quiets(what, yes, true);
       this.yes = yes;
+      this.pressed = keyOf(what);
       this.acts("press");
-      answer = (await look(pickOption(what, option))) as typeof answer;
-      if (!answer.picked && !answer.options) throw new BrowserProblem(CHANGED);
+      answer = ((await does(pickOption(what, option))) ?? { picked: true, options: null, mark: 0 }) as typeof answer;
+      if (!answer.picked && !answer.options) throw new NothingDone(CHANGED);
       if (answer.picked) this.enters(what, answer.mark, option);
+      if (this.hush) this.hush.mark = answer.mark;
       if (answer.picked && yes) this.sends(what.place);
     });
     return answer.picked ? null : answer.options;
@@ -338,8 +422,13 @@ export class Tab implements BrowserDriver {
       while (loading()) await wait(50);
       await this.look(QUIET);
     } while (loading());
-    this.yes = false;
+    this.yes = "";
     if (this.sheet.unreachable) throw new BrowserProblem(reasonFor(String(await this.look("document.body.innerText"))) ?? "That page couldn't be opened: the website didn't answer.");
+    const { told } = this.hush ?? { told: "" };
+    if (told && this.notes.includes(told)) {
+      this.notes = this.notes.filter((note) => note !== told);
+      throw new NothingDone(told);
+    }
     return this.view();
   }
 
@@ -424,7 +513,7 @@ export class Tab implements BrowserDriver {
    * one, because every request for one is held back. When it wanted to go before it was done, or had gone already,
    * nothing more is done.
    */
-  private async steady(place: Place, act: (look: (script: string) => Promise<unknown>, send: (method: string, params: Record<string, unknown>) => Promise<unknown>, left: Promise<undefined>) => Promise<void>): Promise<void> {
+  private async steady(place: Place, act: (on: Steady) => Promise<void>): Promise<void> {
     const { sheet } = this;
     let leaves = () => {};
     const left = new Promise<undefined>((resolve) => (leaves = () => resolve(undefined)));
@@ -435,9 +524,20 @@ export class Tab implements BrowserDriver {
       if (answer === undefined || !isSame()) throw new BrowserProblem(CHANGED);
       return answer;
     };
+    let isDoing = false;
+    const begins = () => {
+      if (!isSame()) throw new BrowserProblem(CHANGED);
+      isDoing = true;
+    };
+    const does = async (script: string) => {
+      begins();
+      return Promise.race([this.run(sheet, script), left]);
+    };
     try {
       if (!isSame()) throw new BrowserProblem(CHANGED);
-      await act(look, (method, params) => this.chrome.send(method, params, sheet.session), left);
+      await act({ look, does, begins, left, send: (method, params) => this.chrome.send(method, params, sheet.session) });
+    } catch (error) {
+      throw isDoing && !(error instanceof NothingDone) ? mayBeDone(error) : error;
     } finally {
       this.held = null;
       for (const go of held.go) go();
@@ -546,7 +646,13 @@ export class Tab implements BrowserDriver {
         this.answer(sheet, String(params.type), String(params.message));
         break;
       case "Fetch.requestPaused": {
-        const { requestId, frameId, request, redirectedRequestId } = params as { requestId: string; frameId: string; request: { url: string; headers?: Record<string, string> }; redirectedRequestId?: string };
+        const { requestId, frameId, request, redirectedRequestId, resourceType } = params as { requestId: string; frameId: string; request: { url: string; method: string; postData?: string; headers?: Record<string, string> }; redirectedRequestId?: string; resourceType: string };
+        const isPage = resourceType === "Document";
+        const isKept = this.keepsBack(sheet, { url: request.url, method: request.method, body: request.postData ?? "", isPage });
+        if (isKept || !isPage) {
+          void this.chrome.send(isKept ? "Fetch.failRequest" : "Fetch.continueRequest", { requestId, ...(isKept ? { errorReason: "Aborted" } : {}) }, sheet.session).catch(() => undefined);
+          break;
+        }
         const sender = Object.entries(request.headers ?? {}).find(([name]) => name.toLowerCase() === "referer")?.[1] ?? "";
         const by = redirectedRequestId ? (sheet.led.get(redirectedRequestId) ?? "") : sender;
         sheet.led.set(requestId, request.url);
@@ -605,13 +711,20 @@ export class Tab implements BrowserDriver {
 
   /** "Are you sure?" gets a yes only when a person said yes to what brought it up. */
   private answer(sheet: Sheet, type: string, message: string): void {
-    const accept = type === "alert" || type === "beforeunload" || (type === "confirm" && this.yes);
+    const agreed = type === "confirm" && this.yes !== "";
+    const accept = type === "alert" || type === "beforeunload" || (agreed && addsNothing(message, this.yes));
     void this.chrome.send("Page.handleJavaScriptDialog", { accept }, sheet.session).catch(() => undefined);
     const said = message.replace(/\s+/g, " ").trim().slice(0, 300);
+    if (type === "confirm" && !accept && this.pressed) this.asks.set(this.pressed, said);
     if (type === "alert") this.tell(`The page said: "${said}"`);
-    else if (type !== "beforeunload") this.tell(`The page asked: "${said}" It got ${accept ? "a yes" : "a no: nobody was asked about that. If it should be a yes, do the same again with final true, so that a person can agree"}.`);
+    else if (type !== "beforeunload") this.tell(`The page asked: "${said}" It got ${accept ? "a yes" : "a no, so nothing was done: nobody agreed to that. If it should be a yes, do the same again: then a person is asked with those words"}.`);
   }
 }
 
+/** What a control is known by when it's used again, also on the page as it's loaded anew. */
+const keyOf = ({ place, element, row, isListed }: Found): string => {
+  const { host, pathname } = new URL(place.address);
+  return JSON.stringify([host, pathname, element.tag, element.type, element.name, isListed ? row : []]);
+};
 const reasonFor = (error: string): string | undefined => REASONS.find(([pattern]) => pattern.test(error))?.[1];
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

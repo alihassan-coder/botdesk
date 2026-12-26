@@ -4,7 +4,7 @@
  * typed into. Pure: the scripts that look are in `scripts.ts`.
  */
 import { isDeepStrictEqual } from "node:util";
-import { holdsAccountNumber, soundsFinal, soundsLikeCard, soundsLikeCode, soundsLikeExpiry, soundsPrivate } from "./words";
+import { formSoundsFinal, holdsAccountNumber, soundsFinal, soundsLikeCard, soundsLikeCode, soundsLikeExpiry, soundsPrivate } from "./words";
 
 export const MAX_ELEMENTS = 150;
 export const TEXT_CHARS = 8_000;
@@ -37,7 +37,7 @@ export interface PageElement {
 export interface PageForm {
   /** "get" or "post"; "" when the page doesn't say, like most apps whose scripts do the sending. */
   method: string;
-  /** The address it goes to. */
+  /** The address it goes to: of one that's sent as an address, with what's hidden in it. */
   to: string;
   /** What's written on the button that sends it. */
   button: string;
@@ -83,6 +83,16 @@ export interface Found {
   notShown: string[];
   /** Of a tick box: whether it's ticked. */
   ticked: boolean | null;
+  /** The box over the page that it's in: a dialog, or a menu. */
+  popup: Popup | null;
+  /** What's on the buttons next to it. */
+  beside: string[];
+  /** What the bot pressed before that box came up. */
+  opener: { said: string; words: string } | null;
+  /** Using it sends something at once: the page says so, or it was seen before. */
+  sendsAtOnce: boolean;
+  /** What the page asked when this was pressed before, and got a no to; else "". */
+  asks: string;
   /** What's written around it, in its row, card or dialog: a piece for each cell or block. */
   row: string[];
   /** The heading above it. */
@@ -96,8 +106,17 @@ export interface Found {
   along: string;
 }
 
+export interface Popup {
+  text: string;
+  /** What's on its other buttons. */
+  buttons: string[];
+  isDialog: boolean;
+  /** It's for picking a day, a time or one of a list. */
+  isPicker: boolean;
+}
+
 /** What `inspect` answered, as far as the page can tell. */
-export type Inspected = Omit<Found, "place" | "earlier" | "notShown"> & {
+export type Inspected = Omit<Found, "place" | "earlier" | "notShown" | "opener" | "asks"> & {
   names: string;
   /** Parts of the page that go along and can't be read: a window of another page, or what a page keeps to itself. */
   closed: { frame: boolean; part: boolean };
@@ -110,7 +129,7 @@ export function understood({ names, closed, there: _, ...found }: Inspected, pla
   const isOwn = ({ element, value }: Filled) => isPrivate(element) || (paying && isField(element) && soundsLikeExpiry(`${element.name} · ${element.hints}`)) || holdsAccountNumber(value);
   const [own, filled] = [found.filled.filter(isOwn), found.filled.filter((each) => !isOwn(each) && each.value !== "")];
   const notShown = [...own.map(({ label }) => `what's in “${label}”`), ...(closed.frame ? ["a window of another page on it"] : []), ...(closed.part ? ["a part of the page that can't be read"] : [])];
-  return { ...found, place, paying, filled, notShown, earlier: [] };
+  return { ...found, place, paying, filled, notShown, earlier: [], opener: null, asks: "" };
 }
 
 /** What a page says about a final step. A number that goes on by itself, like a clock's, is "…" in it. */
@@ -197,7 +216,7 @@ export const isField = (el: PageElement): boolean => el.editable || el.tag === "
  * Pressing it, or Enter in it, only searches: the page says so, or its form says that it's sent as an address. A form
  * that says nothing can do anything, and most do: that's how apps are written.
  */
-export const onlySearches = (el: PageElement): boolean => (el.searches ? el.form?.method !== "post" : el.form?.method === "get" && (el.submits || !soundsFinal(el.form.button)));
+export const onlySearches = (el: PageElement): boolean => !(el.form?.method === "get" && formSoundsFinal(el.form.to)) && (el.searches ? el.form?.method !== "post" : el.form?.method === "get" && (el.submits || !soundsFinal(el.form.button)));
 /** A box whose Enter only searches. */
 export const isSearchBox = (el: PageElement): boolean => (el.role === "searchbox" || (el.tag === "input" && ["", "text", "search"].includes(el.type))) && onlySearches(el);
 

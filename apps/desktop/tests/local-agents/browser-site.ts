@@ -12,7 +12,8 @@ import { Tab } from "../../src/local-agents/browser/window";
  * example.net is this computer, as if it were out on the internet; `inside` is the person's own network.
  */
 
-type Page = string | ((url: URL, request: IncomingMessage) => string | { redirect: string });
+/** `null`: the site hangs up without an answer. */
+type Page = string | ((url: URL, request: IncomingMessage) => string | { redirect: string } | null);
 export const program = findBrowser();
 
 export class Sites {
@@ -39,6 +40,7 @@ export class Sites {
         const page = this.pages[url.pathname];
         if (url.pathname !== "/favicon.ico" && (request.method !== "GET" || page === undefined)) this.sent.push(`${request.method} ${request.url} ${Buffer.concat(chunks)}`.trim());
         const made = typeof page === "function" ? page(url, request) : (page ?? "<!doctype html><title>Done</title><p>Done</p>");
+        if (made === null) return void request.socket.destroy();
         if (typeof made !== "string") return void response.writeHead(302, { location: made.redirect }).end();
         response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(made.startsWith("<!doctype") ? made : `<!doctype html>${made}`);
       });

@@ -7,8 +7,9 @@
  * sending, deleting…). It never types passwords, cards or codes, and what a person said yes to is looked at once more
  * right before it's done, because the page can change while they decide.
  */
-import { isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSame, isSameAround, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, siteOf, type Around, type Found, type Listed, type PageView, type Place } from "./page";
+import { isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSame, isSameAround, isSearchBox, isWebAddress, kindOf, pageText, siteOf, type Around, type Found, type Listed, type PageView, type Place } from "./page";
 import { isResults } from "./results";
+import { isFinalPress } from "./steps";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal, soundsLikeExpiry } from "./words";
 import type { BotTool, BotToolResult } from "../types";
 
@@ -38,14 +39,15 @@ export interface BrowserDriver {
   /** What the page says around it. `again`: only a quick look, to compare; else it takes a moment, to see which numbers go on. */
   around(ref: number, again?: boolean): Promise<Around | null>;
   /**
-   * These do nothing unless the page and the element are still what was looked at. `yes`: it was asked as final and
-   * allowed, so a "Are you sure?" of the page is answered with yes; else with no.
+   * These do nothing unless the page and the element are still what was looked at. `yes`: all that was on the card of a
+   * final step, so an "Are you sure?" of the page that says no more is answered with yes. "": it wasn't final, so the
+   * page may not send anything for it.
    */
-  click(what: Found, yes: boolean): Promise<void>;
+  click(what: Found, yes: string): Promise<void>;
   /** Types into the field, in place of what's there. */
-  type(what: Found, text: string, enter: boolean, yes: boolean): Promise<void>;
+  type(what: Found, text: string, enter: boolean, yes: string): Promise<void>;
   /** Null when it was picked; else the options there are. */
-  pick(what: Found, option: string, yes: boolean): Promise<string[] | null>;
+  pick(what: Found, option: string, yes: string): Promise<string[] | null>;
   back(): Promise<void>;
   /** Once the page is quiet again after something was done. */
   settled(): Promise<PageView>;
@@ -56,6 +58,11 @@ export interface BrowserDriver {
 }
 
 export class BrowserProblem extends Error {}
+/** One that's sure: nothing was done. Of anything else that goes wrong once a step began, nobody can say that (ADR 0004). */
+export class NothingDone extends BrowserProblem {}
+/** What the bot hears then, so that it doesn't order twice. */
+export const mayBeDone = (error: unknown): BrowserProblem =>
+  new BrowserProblem(`${error instanceof BrowserProblem ? error.message : "The browser on this computer didn't answer."} What you did just before may have been done all the same: look at the page, or where it would show, before you do it again.`);
 
 /**
  * `open`: an address the agent wrote. `search`: words it sends to a site's search. `read`: what's there by itself.
@@ -85,6 +92,10 @@ export interface BrowseAsk {
   /** What the page says around it. Named as the card calls it, like what isn't shown. */
   on_the_page?: string;
   not_shown?: string;
+  /** What the bot pressed to get here, for a button of a dialog or a menu. */
+  just_before?: string;
+  /** What the page is known to ask then. */
+  the_page_asks?: string;
 }
 
 export interface BrowseAnswer {
@@ -214,13 +225,16 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   const seen = await find(driver, ref);
   const el = seen.element;
   /** Asks, and makes sure it's still the same thing on the same page when the answer comes. */
-  const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>) => {
-    const around = question.kind === "final" && !isLink(el) ? await driver.around(ref) : null;
+  const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>): Promise<{ at: Found; yes: string }> => {
+    const isFinal = question.kind === "final" && !isLink(el);
+    const around = isFinal ? await driver.around(ref) : null;
     const where = whereOf(seen, around);
-    await allowed({ site, address, document: place.document, ...(where && question.kind !== "read" ? { where } : {}), ...(question.kind === "final" && !isLink(el) ? alongWith(seen, around) : {}), ...question });
-    const again = await refind(driver, seen, around);
-    if (!again) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
-    return again;
+    const asked: BrowseAsk = { site, address, document: place.document, ...(where && question.kind !== "read" ? { where } : {}), ...(isFinal ? alongWith(seen, around) : {}), ...question };
+    await allowed(asked);
+    const at = await refind(driver, seen, around);
+    if (!at) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
+    const said = [asked.title, asked.where, asked.on_the_page, asked.the_page_asks, asked.text, ...(asked.filled ?? []).map(({ value }) => value)];
+    return { at, yes: isFinal ? said.filter(Boolean).join("\n") : "" };
   };
   /**
    * Goes to the link's address and never clicks it: a page can make a click on a link do anything. The site it leads
@@ -232,15 +246,25 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     const inwards = isInside(el.href) && to !== site;
     const link = isResults(address) ? "results" : "page";
     const kind = acts ? "final" : to !== site && (inwards || link === "page") ? "open" : "read";
-    const at = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, ...(kind === "read" ? { link } : {}) });
+    const { at } = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, ...(kind === "read" ? { link } : {}) });
     return pageText(await driver.follow(at.element.href, at.place));
   };
+  /** Said on the card of what looks like it only fills something in. */
+  const atOnce = seen.sendsAtOnce ? ", which sends it at once" : "";
   /** A form can lead to another site than the page it's on: then that's the one it's about. */
   const formTo = () => (el.form && isWebAddress(el.form.to) ? siteOf(el.form.to) : site);
-  const click = async (at: Found, yes: boolean) => {
+  /** The page after a step. What goes wrong from here on, went wrong after it. */
+  const after = async () => {
+    try {
+      return pageText(await driver.settled());
+    } catch (error) {
+      throw error instanceof NothingDone ? error : mayBeDone(error);
+    }
+  };
+  const click = async ({ at, yes }: { at: Found; yes: string }) => {
     if (at.blocked) throw new BrowserProblem(IN_THE_WAY[at.blocked](ref));
     await driver.click(at, yes);
-    return pageText(await driver.settled());
+    return after();
   };
   const named = (words: string) => {
     if (!isCalled(el, words)) throw new BrowserProblem(el.name ? `[${ref}] reads "${el.name}", not "${words.slice(0, 80)}". Use its own words.` : `[${ref}] has no words on it, so a person couldn't tell what they approve. Ask them to do it with browser__ask_person.`);
@@ -257,8 +281,8 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       if (isLink(el)) return follow();
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
-      const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(`${el.name} · ${el.words}`) || (el.submits && !onlySearches(el));
-      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}${inRow(seen)}`, ...(el.submits ? { site: formTo() } : {}) }), final);
+      const final = args.final === true || isFinalPress(seen);
+      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}${inRow(seen)}${atOnce}`, ...(el.submits ? { site: formTo() } : {}) }));
     }
     case "type": {
       if (isPrivate(el) || (seen.paying && isField(el) && soundsLikeExpiry(`${el.name} · ${el.hints}`))) throw new BrowserProblem(PRIVATE);
@@ -267,16 +291,16 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       const words = typeof args.text === "string" ? args.text : "";
       const enter = args.enter === true;
       // Enter sends a message, a comment, a form: only in a search it's harmless.
-      return type(!enter ? "use" : isSearchBox(el) ? "search" : "final", `Type into "${el.name}"${enter ? " and press Enter" : ""}`, words, enter);
+      return type(enter ? (isSearchBox(el) ? "search" : "final") : seen.sendsAtOnce ? "final" : "use", `Type into "${el.name}"${enter ? " and press Enter" : atOnce}`, words, enter);
     }
     case "choose": {
       if (!isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}, not a dropdown.`);
       named(text("field"));
-      const final = soundsFinal(text("option"));
-      const at = await agreed({ kind: final ? "final" : "use", title: `Choose "${text("option").slice(0, 80)}" in "${el.name}"` });
-      const options = await driver.pick(at, text("option"), final);
+      const final = soundsFinal(text("option")) || seen.sendsAtOnce;
+      const { at, yes } = await agreed({ kind: final ? "final" : "use", title: `Choose "${text("option").slice(0, 80)}" in "${el.name}"${atOnce}` });
+      const options = await driver.pick(at, text("option"), yes);
       if (options) throw new BrowserProblem(`It has no option "${text("option").slice(0, 80)}". It has: ${options.join(", ") || "none"}.`);
-      return pageText(await driver.settled());
+      return after();
     }
     default:
       throw new BrowserProblem("There's no such browser tool.");
@@ -287,9 +311,9 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     // Enter in a search whose form leads into the person's own network from a page out there: nobody searches like that.
     const inwards = enter && formTo() !== site && isInside(el.form!.to);
     const asks = inwards ? "final" : kind;
-    const at = await agreed({ kind: asks, title, text: words, ...(enter ? { site: formTo() } : {}) });
-    await driver.type(at, words, enter, asks === "final");
-    return pageText(await driver.settled());
+    const { at, yes } = await agreed({ kind: asks, title, text: words, ...(enter ? { site: formTo() } : {}) });
+    await driver.type(at, words, enter, yes);
+    return after();
   }
 }
 
@@ -308,9 +332,11 @@ function whereOf({ row, heading, alike, isListed }: Found, around: Around | null
 }
 
 /** What a person sees with a final step: all that goes along, what the page says about it, and what of that isn't here. */
-function alongWith({ filled, earlier, notShown, isListed }: Found, around: Around | null): Pick<BrowseAsk, "filled" | "on_the_page" | "not_shown"> {
+function alongWith({ filled, earlier, notShown, isListed, opener, asks }: Found, around: Around | null): Partial<BrowseAsk> {
   const missing = [...notShown, ...(around?.more ? ["more text around it"] : [])];
   return {
+    ...(opener ? { just_before: opener.said } : {}),
+    ...(asks ? { the_page_asks: asks } : {}),
     filled: [...filled.map(({ label, value }) => ({ label, value })), ...earlier.map(({ label, value }) => ({ label: `${label} (filled in earlier)`, value }))],
     ...(around && !isListed && around.words.length > 0 ? { on_the_page: around.words.join("\n") } : {}),
     ...(missing.length > 0 ? { not_shown: `There's more than this card can show: ${missing.join(", ")}.` } : {}),

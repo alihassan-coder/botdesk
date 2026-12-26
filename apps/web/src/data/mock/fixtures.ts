@@ -33,6 +33,7 @@ import type {
 } from "../types";
 import * as followUpsDemo from "./follow-ups-demo";
 import * as helpersDemo from "./helpers-demo";
+import * as offersDemo from "./offers-demo";
 import * as waitingDemo from "./waiting-demo";
 
 /*
@@ -330,12 +331,14 @@ export const messages: Message[] = [
   ] },
   ...waitingDemo.messages(ago(290), ago(289)),
   // Expense
+  ...offersDemo.evenings(ago),
   { id: "m48", threadId: "t_expense", author: { type: "user", id: "u_me" }, createdAt: ago(60 * 30), parts: [{ type: "text", text: helpersDemo.question }] },
   { id: "m49", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(60 * 30 - 2), parts: [
     { type: "helpers", id: "mock-helpers-1", helpers: helpersDemo.helpers },
     { type: "text", text: helpersDemo.answer },
     followUpsDemo.part("fu_price"),
   ] },
+  offersDemo.lastAsked(ago),
   { id: "m50", threadId: "t_expense", author: { type: "bot", id: "b_expense" }, createdAt: ago(400), parts: [
     { type: "work-log", title: "Expense report", items: [
       { label: "Receipts found", detail: "9 in Gmail", done: true },
@@ -344,6 +347,7 @@ export const messages: Message[] = [
     ] },
     { type: "approval", approvalId: "a_4" },
   ] },
+  offersDemo.card(ago),
   // Bugs
   { id: "m60", threadId: "t_bugs", author: { type: "bot", id: "b_bugs" }, createdAt: ago(600), parts: [
     { type: "text", text: "Staging login expired. Can you take over?" },

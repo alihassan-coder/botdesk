@@ -502,6 +502,8 @@ export type ApiRunEvent = {
   | { kind: "follow_up_updated"; data: { followUp: ApiFollowUp } }
   /** A lesson was answered, reworded, removed or put back (ADR 0062). Only where to look: what you may see of it is yours. */
   | { kind: "lesson_updated"; data: { lessonId: string; botId: string } }
+  /** An offer was answered (ADR 0065), here or on another device. Only its person sees it. */
+  | { kind: "offer_updated"; data: { offerId: string; botId: string } }
   /** The bot checked something and found nothing new: `messageId`, the line that said it came back, is gone. */
   | { kind: "run_quiet"; data: { messageId: string | null } }
 );
@@ -515,7 +517,7 @@ const EVERY_KIND: Record<ApiRunEvent["kind"], true> = {
   tool_started: true, tool_finished: true, approval_requested: true, approval_opinion: true, approval_decided: true,
   run_resumed: true, run_needs_attention: true, task_updated: true, run_waiting_handoff: true, thread_updated: true,
   message_read: true, plan_updated: true, helpers_updated: true, local_turn_updated: true, trust_updated: true,
-  follow_up_updated: true, lesson_updated: true, run_quiet: true, run_round: true,
+  follow_up_updated: true, lesson_updated: true, offer_updated: true, run_quiet: true, run_round: true,
 };
 export const RUN_EVENT_KINDS = Object.keys(EVERY_KIND) as ApiRunEvent["kind"][];
 
@@ -873,6 +875,21 @@ export interface ApiLesson {
   canAnswer: boolean;
   canChange: boolean;
   canTeachEveryone: boolean;
+}
+
+/** GET /orgs/{id}/offers?threadId= (ADR 0065): yours in this chat, the newest first. */
+export interface ApiOffer {
+  id: string;
+  botId: string;
+  status: "open" | "accepted" | "declined";
+  name: string;
+  words: string;
+  askedAt: string[];
+  cron: string;
+  timezone: string;
+  routineId: string | null;
+  createdAt: string;
+  answeredAt: string | null;
 }
 
 interface ApiLessonPeriod {

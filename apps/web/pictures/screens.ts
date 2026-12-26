@@ -141,6 +141,42 @@ export const SCREENS: Screen[] = [
       await page.getByText(/^This brings back/).evaluate((line) => line.scrollIntoView({ block: "center" }));
     },
   },
+  {
+    name: "offer",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      await page.getByRole("group", { name: /^Offer: Sum up/ }).evaluate((card) => card.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
+    name: "offer-yes",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      const card = page.getByRole("group", { name: /^Offer: Sum up/ });
+      await card.getByRole("button", { name: "Yes", exact: true }).click();
+      await card.getByText(/does this by itself now/).waitFor();
+      await card.evaluate((each) => each.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
+    name: "offer-no-thanks",
+    path: "/chat/t_expense",
+    first: async (page) => {
+      const card = page.getByRole("group", { name: /^Offer: Sum up/ });
+      await card.getByRole("button", { name: "No thanks" }).click();
+      await card.getByText(/won't offer this again/).waitFor();
+      await card.evaluate((each) => each.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
+    name: "offer-change-it-first",
+    path: "/chat/t_expense",
+    whole: true,
+    first: async (page) => {
+      await page.getByRole("group", { name: /^Offer: Sum up/ }).getByRole("link", { name: "Change it first" }).click();
+      await page.getByRole("heading", { name: "Create a routine" }).waitFor();
+    },
+  },
   { name: "new-bot", path: "/bots/new" },
   { name: "marketplace", path: "/marketplace" },
   { name: "approvals", path: "/approvals" },

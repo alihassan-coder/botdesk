@@ -39,12 +39,13 @@ import { linkCommand, PUBLIC_SERVER, reachableFrom } from "@/lib/always-on";
 import { firstName } from "@/lib/home";
 import { addressHere, askToNotify, deviceName, mayNotify, subscribeHere, unsubscribeHere } from "@/lib/push";
 import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLocalModel } from "@/lib/local-agents";
+import { describeCron } from "@/lib/schedule";
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
-import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, lessonApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
+import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, lessonApi, mcpApi, memoryApi, modelApi, offerApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
 import { apiBaseUrl, ApiError, DATABASE_UNAVAILABLE, onDatabaseHeard } from "./api/client";
 import { messageCache } from "./message-cache";
-import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotLessons, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toLesson, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
+import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotLessons, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toLesson, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOffer, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
 import { jpegName, smallerPhoto } from "@/lib/photos";
 import { isInUse, noteUse, onBackInUse } from "@/lib/in-use";
@@ -56,11 +57,12 @@ import * as chiefDemo from "./mock/chief-demo";
 import * as helpersDemo from "./mock/helpers-demo";
 import * as mock from "./mock/fixtures";
 import * as mockLessons from "./mock/lessons-demo";
+import * as mockOffers from "./mock/offers-demo";
 import * as mockTrust from "./mock/trust";
 import * as waitingDemo from "./mock/waiting-demo";
 import type {
   AccountConnection, AccountConnectionList, AppUpdate, Approval, ApprovalHistory, ApprovalStatus, AwayItem, AwayReport, DailyEmail, LatestDecision, PromotionAnswer, RememberRule, Bot, BotBrowser, BotFile, BotFileList, BrowserInput, BrowserLoad, BrowserProviderLoad, BotLessonsLoad, BotToolChange, BotTools, BotTrust, BotTrustLoad, Checker, CheckerLoad, CloudComputer, CloudComputerLoad, ComputerCommand, ComputerInput, ComputerProviderLoad, Delivery, Tracing, TracingInput, TracingLoad, VoiceLoad, ConnectionOwner, FilePart, HistoryRetentionDays, Invitation, McpServerInput, McpServerList, McpToolChoice, MemoryItem, MemoryKeyLoad, MemoryKeyProvider, MemoryList, MemoryStatus, Membership, Message, MessagePart, Model, ModelListProblem, ModelProvider, Org, OwnApi, OwnApiInput, OwnApiList, OwnApiTest,
-  DefaultModel, Desktop, DesktopList, FollowUp, Lesson, LessonAnswer, LocalAgentsState, LocalTurn, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
+  DefaultModel, Desktop, DesktopList, FollowUp, Lesson, LessonAnswer, LocalAgentsState, LocalTurn, Offer, Participant, PluginList, Routine, SecurityLevel, ServerConnectorList, StorageLoad, TemplateList, Thread, UsageSummary, User,
   PushKinds, PushSettings,
   FoundSkill, Helper, Skill, SkillDetail, SkillInput, SkillLibrary, SkillPreview, SlashCommand, UndoAnswer, Webhook, WebhookList,
 } from "./types";
@@ -191,6 +193,9 @@ interface State {
   lessonsLoaded: ReadonlySet<string>;
   /** What each bot was taught and whether it helps, by bot id, once its page asked for it. */
   botLessons: Record<string, BotLessonsLoad>;
+  offers: Offer[];
+  /** The chats whose offers were asked for and answered. */
+  offersLoaded: ReadonlySet<string>;
   routines: typeof mock.routines;
   /** API only: true while the org's routines are on their way. */
   routinesLoading: boolean;
@@ -292,6 +297,8 @@ function seed(): State {
     lessons: mockLessons.lessons,
     lessonsLoaded: new Set(),
     botLessons: {},
+    offers: mockOffers.offers(mock.ago),
+    offersLoaded: new Set(),
     routines: mock.routines,
     routinesLoading: false,
     // MOCK: the demo's providers, and the ready tools on Ali's PC ("On your computer").
@@ -358,6 +365,8 @@ function apiSeed(): State {
     lessons: [],
     lessonsLoaded: new Set(),
     botLessons: {},
+    offers: [],
+    offersLoaded: new Set(),
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -602,6 +611,8 @@ function enterOrg(org: Membership) {
     lessons: [],
     lessonsLoaded: new Set(),
     botLessons: {},
+    offers: [],
+    offersLoaded: new Set(),
     routines: [],
     routinesLoading: true,
     plugins: { status: "loading", items: [] },
@@ -1284,6 +1295,7 @@ function onRunEvent(orgId: string, event: ApiRunEvent) {
   // Heard live only: opening the chat brought its approvals as they are now.
   if (event.kind === "trust_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void trustChanged(orgId, event.data);
   if (event.kind === "lesson_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void lessonsChanged(orgId, event.data.botId, event.threadId);
+  if (event.kind === "offer_updated" && event.id > (replayedUpTo.get(event.threadId) ?? 0)) void offersChanged(orgId, event.threadId);
 }
 
 /* ---------- Unread counts ----------
@@ -1668,6 +1680,7 @@ const chatActions = {
       stopFollowing = null;
       void followUpActions.loadFollowUps(threadId);
       if (state.lessonsLoaded.has(threadId)) void fetchChatLessons(orgId, threadId); // answered on another device
+      if (state.offersLoaded.has(threadId)) void offersChanged(orgId, threadId);
       await load(true).finally(() => (isCatchingUp = false));
     };
     const opening = load(false);
@@ -4046,6 +4059,63 @@ const routineActions = {
   },
 };
 
+/* ---------- Offers (ADR 0065) ----------
+ * You asked a bot for the same thing at the same time a few days running, so it offers to do it by itself. A yes makes
+ * an ordinary routine. Only you see your offers, so an event only says that one was answered.
+ */
+
+function putOffers(orgId: string, changed: Offer[], loaded?: { threadId: string }) {
+  const ids = new Set(changed.map((offer) => offer.id));
+  set((st) => (st.org.id !== orgId ? st : {
+    ...st,
+    offers: [...st.offers.filter((offer) => !ids.has(offer.id)), ...changed],
+    offersLoaded: loaded ? new Set([...st.offersLoaded, loaded.threadId]) : st.offersLoaded,
+  }));
+}
+
+async function fetchChatOffers(orgId: string, threadId: string) {
+  const listed = await offerApi.inChat(orgId, threadId).catch(() => null);
+  if (listed) putOffers(orgId, listed.map(toOffer), { threadId });
+}
+
+/** One was answered on another device: its card says so, with the routine it made. */
+async function offersChanged(orgId: string, threadId: string) {
+  forgetLoad(`offers:${orgId}`);
+  await Promise.all([fetchChatOffers(orgId, threadId), loadRoutines(orgId)]);
+}
+
+const offerActions = {
+  /** What a chat's offer cards show. Each card asks as it appears; one request serves them all. */
+  loadOffers(threadId: string): Promise<void> {
+    const orgId = state.org.id;
+    if (isDemoMode() || !orgId) return Promise.resolve();
+    return loadOnce(`offers:${orgId}:${threadId}`, 2_000, () => fetchChatOffers(orgId, threadId));
+  },
+
+  /** Your answer. A yes makes a routine, as the card said or as you `changed` it first; it also takes back a no. */
+  async answerOffer(offerId: string, answer: "yes" | "no", changed?: NewRoutineInput): Promise<ActionResult> {
+    const orgId = state.org.id;
+    const offer = state.offers.find((each) => each.id === offerId);
+    if (!offer) return { ok: false, error: "This offer isn't there any more." };
+    if (isDemoMode()) {
+      const { botId, name, words, cron, timezone } = offer;
+      const made = answer === "no" ? undefined
+        : await routineActions.createRoutine(changed ?? { botId, name, description: words, schedule: describeCron(cron), steps: [words], enabled: true, cron, timezone });
+      if (made && !made.ok) return made;
+      set((st) => ({ ...st, offers: mockOffers.answered(st.offers, offerId, now(), made?.routineId) }));
+      return { ok: true };
+    }
+    try {
+      const answered = toOffer(await offerApi.answer(orgId, offerId, { answer, ...(changed ? { routine: toApiRoutine(changed) } : {}) }));
+      if (answer === "yes") await loadRoutines(orgId); // so that the card says when it runs, not that it's gone
+      putOffers(orgId, [answered]);
+      return { ok: true };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+};
+
 /** Whether bots can remember here, and if not, why (it can change with the memory key). The demo always can. */
 async function loadMemoryStatus(): Promise<void> {
   if (isDemoMode()) return;
@@ -4580,6 +4650,7 @@ export const actions = {
 
   ...followUpActions,
   ...lessonActions,
+  ...offerActions,
   ...routineActions,
 
   /* ---------- Memory ----------
@@ -4774,6 +4845,7 @@ export const actions = {
         approvals: st.approvals.filter((a) => a.botId !== botId),
         followUps: st.followUps.filter((f) => f.botId !== botId),
         lessons: st.lessons.filter((lesson) => lesson.botId !== botId),
+        offers: st.offers.filter((offer) => offer.botId !== botId),
         // On the API its routines stay, switched off, saying why (the demo just drops them).
         routines: isDemoMode()
           ? st.routines.filter((r) => r.botId !== botId)
@@ -6140,6 +6212,11 @@ export const useIsLessonGone = (lessonId: string, threadId: string) =>
   useStore(useCallback((s: State) => s.lessonsLoaded.has(threadId) && !s.lessons.some((lesson) => lesson.id === lessonId), [lessonId, threadId]));
 /** What a bot was taught; undefined until `loadBotLessons` asks for it. */
 export const useBotLessons = (botId: string) => useStore(useCallback((s: State) => s.botLessons[botId] as BotLessonsLoad | undefined, [botId]));
+export const useOffer = (offerId: string) =>
+  useStore(useCallback((s: State) => s.offers.find((offer) => offer.id === offerId), [offerId]));
+/** Its chat's offers came without it: it went with its bot, or it's somebody else's. */
+export const useIsOfferGone = (offerId: string, threadId: string) =>
+  useStore(useCallback((s: State) => (isDemoMode() || s.offersLoaded.has(threadId)) && !s.offers.some((offer) => offer.id === offerId), [offerId, threadId]));
 /** API only: true while the org's routines are on their way. */
 export const useRoutinesLoading = () => useStore(useCallback((s: State) => s.routinesLoading, []));
 export const useUsage = () => useStore(useCallback((s: State) => s.usage, []));

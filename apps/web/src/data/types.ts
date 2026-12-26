@@ -256,6 +256,12 @@ export interface LessonPart {
   lessonId: ID;
 }
 
+/** The bot offers to do by itself what a person keeps asking for (ADR 0065). The card shows it as it is now, to that person alone. */
+export interface OfferPart {
+  type: "offer";
+  offerId: ID;
+}
+
 /**
  * A file in a message: one a person attached (uploaded to Files first, then sent by id) or one a
  * bot shared. It lives in a bot's folder, or the shared one without `botId`. `useFileUrl` says where it opens.
@@ -328,6 +334,7 @@ export type MessagePart =
   | RoutineCreatedPart
   | FollowUpPart
   | LessonPart
+  | OfferPart
   | FilePart
   | HandoffPart
   | SlashCommandPart
@@ -1045,6 +1052,26 @@ export interface BotLessonsLoad {
 export type LessonAnswer =
   | { answer: "remember"; text: string; forEveryone: boolean; replaces: Pick<KeptLesson, "id" | "text">[]; drop?: ID[] }
   | { answer: "just-once" };
+
+/** You asked a bot for the same thing at the same time a few days running, so it offers to do it by itself (ADR 0065). */
+export interface Offer {
+  id: ID;
+  botId: ID;
+  status: "open" | "accepted" | "declined";
+  /** What the routine is called, unless you change it. */
+  name: string;
+  /** Your last message, letter for letter: what the routine works from. */
+  words: string;
+  /** When you asked, the oldest first. */
+  askedAt: ISODate[];
+  /** When it would do it: 5 fields, read in `timezone`. */
+  cron: string;
+  timezone: string;
+  /** What a yes made. Missing after a yes: it was deleted since. */
+  routineId?: ID;
+  createdAt: ISODate;
+  answeredAt?: ISODate;
+}
 
 /** A model a bot can use, from a connected provider's live list. */
 export interface Model {

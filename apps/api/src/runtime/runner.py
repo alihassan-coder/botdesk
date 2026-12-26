@@ -831,7 +831,7 @@ class RunManager:
             if "localTurnId" in paused_on:
                 return Outcome("waiting_desktop", local_turn_id=str(paused_on["localTurnId"]))
             return Outcome("waiting_approval", approval_id=str(paused_on["approvalId"]))
-        return Outcome("succeeded", asked_in_own_chat=_asked_in_own_chat(cast(RunState, result.value)))
+        return Outcome("succeeded", asked_in_own_chat=_asked_in_own_chat(result.value))
 
     async def _finish(self, ticket: RunTicket, reporter: RunReporter, outcome: Outcome) -> None:
         """Save how this stretch ended, with its event, in one transaction. A run that ended also

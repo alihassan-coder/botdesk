@@ -53,7 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.browser.browsers import Browsers, local_browser_settings
 from src.channels.hub import ChannelHub
 from src.core.config import Settings
-from src.core.database import POOL_MAX_LIFETIME_SECONDS, IdleCheck, postgres_connect_args
+from src.core.database import POOL_MAX_LIFETIME_SECONDS, IdleCheck, postgres_connect_args, utcnow
 from src.core.secrets import SecretBox
 from src.core.tasks import until_empty
 from src.jobs.queue import Job, JobQueue, run_key, run_lock
@@ -66,6 +66,9 @@ from src.runtime.checking.second_opinion import second_opinion
 from src.runtime.event_bus import EventBus
 from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
 from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
+from src.runtime.graph.context import _taught as taught_in
+from src.runtime.graph.context import models_to_start_with
+from src.runtime.graph.errors import NoModel
 from src.runtime.graph.rounds import NEXT_ROUND, may_go_on
 from src.runtime.lesson_writer import suggest_job
 from src.runtime.limits import ROUNDS, RunLimits, time_limit_message
@@ -82,6 +85,8 @@ from src.services import (
     local_turn_core,
     local_turn_service,
     local_turn_waits,
+    offer_service,
+    offer_signals,
     push_notices,
     push_service,
     round_service,
@@ -160,6 +165,7 @@ class Outcome:
     local_turn_id: str | None = None  # when waiting_desktop: the local turn it waits for
     next_round: int | None = None  # it isn't over: at its limit, it goes on by itself with this round
     worked: float = 0.0  # how many seconds the stretch took
+    asked_in_own_chat: bool = False  # it did what a person's own message asked for, in their own chat with the bot
 
 
 class RunManager:
@@ -834,7 +840,7 @@ class RunManager:
             if "localTurnId" in paused_on:
                 return Outcome("waiting_desktop", local_turn_id=str(paused_on["localTurnId"]))
             return Outcome("waiting_approval", approval_id=str(paused_on["approvalId"]))
-        return Outcome("succeeded")
+        return Outcome("succeeded", asked_in_own_chat=_asked_in_own_chat(result.value))
 
     async def _finish(self, ticket: RunTicket, reporter: RunReporter, outcome: Outcome) -> None:
         """Save how this stretch ended, with its event, in one transaction. A run that ended also
@@ -903,12 +909,16 @@ class RunManager:
         if ended:  # its own short transaction: a summary is never worth failing a run's end for
             await self._log_failure(self._summarize_if_due(ticket))
             await self.learn_from(ticket.id)
+            if outcome.asked_in_own_chat:
+                await self._log_failure(self._offer_if_a_habit(ticket))
 
     async def _second_opinion(self, ticket: RunTicket, reporter: RunReporter, approval_id: uuid.UUID) -> None:
         """Another AI holds the action against the request while people already see the approval (ADR 0041).
         They hear about it only when something looks wrong."""
         state = (await self._graph.aget_state(self._config(ticket))).values
-        if not await second_opinion(self._deps(ticket, reporter), approval_id, state.get("model_id", "")):
+        kept = taught_in(cast(RunState, state))
+        taught, model_id = [*kept.everyone, *kept.own], state.get("model_id", "")
+        if not await second_opinion(self._deps(ticket, reporter), approval_id, model_id, taught=taught):
             return
         async with self.sessionmaker() as db:
             view = await approval_service.view_by_id(db, approval_id)
@@ -933,6 +943,34 @@ class RunManager:
             if await lesson_signals.was_corrected(db, run_id):
                 await self.queue.defer(suggest_job(run_id), db=db)
                 await db.commit()
+
+    async def _offer_if_a_habit(self, ticket: RunTicket) -> None:
+        """Ask the person whether the bot should do by itself what they keep asking for (ADR 0065)."""
+        if ticket.requester_id is None:
+            return
+        async with self.sessionmaker() as db:
+            now = utcnow()
+            seen = await offer_signals.habit(
+                db, ticket.id, thread_id=ticket.thread_id, person_id=ticket.requester_id, now=now
+            )
+            bot = await run_service.bot_now(db, ticket.id) if seen else None
+        # It may ask a provider which models there are, so nothing is open meanwhile.
+        if seen is None or bot is None or not await self._can_start_by_itself(ticket, bot):
+            return
+        async with self.sessionmaker() as db:
+            if await offer_service.offer(db, seen, now=now) is None:
+                return
+            await db.commit()
+        self.bus.announce(ticket.thread_id)
+
+    async def _can_start_by_itself(self, ticket: RunTicket, bot: run_service.BotNow) -> bool:
+        """Whether a routine of this person's with this bot would find a model."""
+        deps = self._deps(ticket, self._reporter(ticket))
+        try:
+            await models_to_start_with(deps, bot.model_id, bot.backup_model_id, their_plan_too=False)
+        except NoModel:
+            return False
+        return True
 
     async def _unknown_outcome(self, run_id: uuid.UUID) -> str | None:
         async with self.sessionmaker() as db:
@@ -962,6 +1000,12 @@ class RunManager:
 GRAPH_STEPS_PER_MODEL_STEP = 50
 GRAPH_STEPS_TO_START = 50
 LOOPED = "This run went round more times than its limits allow, so it stopped. Continue picks it up."
+
+
+def _asked_in_own_chat(state: RunState) -> bool:
+    """Read from what the run knows, so that a routine, an event or a teammate costs no look at the database."""
+    asked = (state.get("history") or [{}])[-1]
+    return bool(asked.get("fromPerson")) and not state.get("group") and not state.get("guest")
 
 
 def _started(ticket: RunTicket) -> dict[str, Any]:

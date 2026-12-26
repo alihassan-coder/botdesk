@@ -43,9 +43,11 @@ export const takesPlaceOf = ({ replaces }: Pick<Lesson, "replaces">, forEveryone
 export const staysBeside = ({ replaces }: Pick<Lesson, "replaces">, forEveryone: boolean): KeptLesson[] =>
   forEveryone ? [] : replaces.everyone.filter((each) => each.forEveryone);
 
-/** A yes to exactly what you read: the sentence, for whom, and the ones it takes the place of. */
-export function yesTo(lesson: Lesson, { text = lesson.text, forEveryone = lesson.forEveryone } = {}): Extract<LessonAnswer, { answer: "remember" }> {
-  return { answer: "remember", text, forEveryone, replaces: takesPlaceOf(lesson, forEveryone).map(({ id, text }) => ({ id, text })) };
+/** A yes to exactly what you read: the sentence, for whom, and the ones it takes the place of. `keepBoth`: of none, they say different things. */
+export function yesTo(lesson: Lesson, { text = lesson.text, forEveryone = lesson.forEveryone, keepBoth = false } = {}): Extract<LessonAnswer, { answer: "remember" }> {
+  const rivals = takesPlaceOf(lesson, forEveryone).map(({ id, text }) => ({ id, text }));
+  if (keepBoth && rivals.length > 0) return { answer: "remember", text, forEveryone, replaces: [], keepBoth };
+  return { answer: "remember", text, forEveryone, replaces: rivals };
 }
 
 const quoted = (lessons: KeptLesson[]) => lessons.map(({ text }) => `“${text}”`).join(" and ");

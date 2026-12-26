@@ -16,15 +16,17 @@ const lesson = (patch: Pick<Lesson, "id" | "text" | "createdAt"> & Partial<Lesso
   answeredAt: patch.createdAt, didntStick: false, canAnswer: false, canChange: true, canTeachEveryone: true, replaces: NOTHING, ...patch,
 });
 
-/** Which kept lesson each one was suggested against: together they are one line, of which only one is kept. */
+/** Which kept lesson each one was suggested against: together they are one line, of which only one is kept, unless you said "Keep both". */
 const AGAINST: Record<ID, ID> = { l_discount: "l_yearly" };
-const lineOf = (id: ID): ID[] => (AGAINST[id] ? [id, ...lineOf(AGAINST[id])] : [id]);
+type DemoLesson = Lesson & { hasNoRival?: true };
+const lineOf = (all: DemoLesson[], id: ID): ID[] =>
+  AGAINST[id] && !all.find((each) => each.id === id)?.hasNoRival ? [id, ...lineOf(all, AGAINST[id])] : [id];
 
 /** What a yes to it takes the place of, as the API says it. */
 function replaces(all: Lesson[], { id, status }: Lesson): Lesson["replaces"] {
   if (status === "kept") return NOTHING;
-  const line = lineOf(id);
-  const kept = all.filter((each) => each.status === "kept" && lineOf(each.id).at(-1) === line.at(-1));
+  const line = lineOf(all, id);
+  const kept = all.filter((each) => each.status === "kept" && lineOf(all, each.id).at(-1) === line.at(-1));
   const shown = (some: Lesson[]): KeptLesson[] => some.map(({ id, text, forEveryone }) => ({ id, text, forEveryone }));
   return { everyone: shown(kept.filter((each) => each.forEveryone || line.includes(each.id))), own: shown(kept.filter((each) => !each.forEveryone)) };
 }
@@ -65,7 +67,7 @@ export function page(all: Lesson[], botId: ID): BotLessons {
   };
 }
 
-const change = (all: Lesson[], id: ID, patch: Partial<Lesson>) => asOneSet(all.map((each) => (each.id === id ? { ...each, ...patch } : each)));
+const change = (all: Lesson[], id: ID, patch: Partial<DemoLesson>) => asOneSet(all.map((each) => (each.id === id ? { ...each, ...patch } : each)));
 
 export const removed = (all: Lesson[], id: ID, me: ID, now: string): Lesson[] => change(all, id, { status: "removed", changedBy: me, changedAt: now });
 
@@ -75,8 +77,8 @@ export const reworded = (all: Lesson[], id: ID, text: string, me: ID, now: strin
 /** A yes or a no, and what makes way for it. */
 export function answered(all: Lesson[], id: ID, answer: LessonAnswer, me: ID, now: string): Lesson[] {
   if (answer.answer === "just-once") return change(all, id, { status: "declined", answeredAt: now });
-  const { text, forEveryone, replaces: makesWay, drop = [] } = answer;
+  const { text, forEveryone, replaces: makesWay, keepBoth, drop = [] } = answer;
   const without = makesWay.reduce((left, each) => change(left, each.id, { status: "replaced", changedBy: me, changedAt: now }), all);
-  const kept = change(without, id, { status: "kept", text, forEveryone, answeredAt: now, changedBy: undefined, changedAt: undefined, didntStick: false, canAnswer: false });
+  const kept = change(without, id, { status: "kept", text, forEveryone, answeredAt: now, changedBy: undefined, changedAt: undefined, didntStick: false, canAnswer: false, ...(keepBoth ? { hasNoRival: true as const } : {}) });
   return drop.reduce((left, each) => removed(left, each, me, now), kept);
 }

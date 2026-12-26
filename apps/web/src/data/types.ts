@@ -258,6 +258,12 @@ export interface LessonPart {
   lessonId: ID;
 }
 
+/** The bot offers to do by itself what a person keeps asking for (ADR 0065). The card shows it as it is now, to that person alone. */
+export interface OfferPart {
+  type: "offer";
+  offerId: ID;
+}
+
 /**
  * A file in a message: one a person attached (uploaded to Files first, then sent by id) or one a
  * bot shared. It lives in a bot's folder, or the shared one without `botId`. `useFileUrl` says where it opens.
@@ -330,6 +336,7 @@ export type MessagePart =
   | RoutineCreatedPart
   | FollowUpPart
   | LessonPart
+  | OfferPart
   | FilePart
   | HandoffPart
   | SlashCommandPart
@@ -992,7 +999,6 @@ export interface FollowUp {
   createdAt: ISODate;
 }
 
-/** One sentence a bot works by because a person corrected it, or asks to (ADR 0062), as you may see it. */
 /** A lesson the bot works by, as another one that says the opposite shows it. */
 export interface KeptLesson {
   id: ID;
@@ -1000,6 +1006,7 @@ export interface KeptLesson {
   forEveryone: boolean;
 }
 
+/** One sentence a bot works by because a person corrected it, or asks to (ADR 0062), as you may see it. */
 export interface Lesson {
   id: ID;
   botId: ID;
@@ -1060,11 +1067,37 @@ export interface BotLessonsLoad {
   page?: BotLessons;
 }
 
-/** The person's answer: keep it (these words, for whom, which ones it replaces as they read them, and what they
- * chose to make room), or keep nothing. */
+/** The person's answer: keep it (these words, for whom, which ones it replaces as they read them, or both of them,
+ * and what they chose to make room), or keep nothing. */
 export type LessonAnswer =
-  | { answer: "remember"; text: string; forEveryone: boolean; replaces: Pick<KeptLesson, "id" | "text">[]; drop?: ID[] }
+  | { answer: "remember"; text: string; forEveryone: boolean; replaces: Pick<KeptLesson, "id" | "text">[]; keepBoth?: true; drop?: ID[] }
   | { answer: "just-once" };
+
+/** You asked a bot for the same thing at the same time a few days running, so it offers to do it by itself (ADR 0065). */
+export interface Offer {
+  id: ID;
+  botId: ID;
+  status: "open" | "accepted" | "declined";
+  /** What the routine is called, unless you change it. */
+  name: string;
+  /** Your last message, letter for letter: what the routine works from. */
+  words: string;
+  /** When you asked, the oldest first. */
+  askedAt: ISODate[];
+  /** When it would do it: 5 fields, read in `timezone`. */
+  cron: string;
+  timezone: string;
+  /** What a yes made. Missing after a yes: it was deleted since. */
+  routineId?: ID;
+  /** How much the bot does alone: the strictest of its own level and the organization's. */
+  securityLevel: SecurityLevel;
+  /** What it does without asking although this level asks, like "Send an email (sales@acme.dev)". */
+  withoutAsking: string[];
+  /** The AI tool it works through, when it can only start while your computer that has it is on. */
+  computerAgent?: string;
+  createdAt: ISODate;
+  answeredAt?: ISODate;
+}
 
 /** A model a bot can use, from a connected provider's live list. */
 export interface Model {

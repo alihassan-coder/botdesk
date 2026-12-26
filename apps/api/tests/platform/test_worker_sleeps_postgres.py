@@ -8,7 +8,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -27,9 +27,10 @@ from src.jobs import sleep, waking
 from src.jobs.postgres import ProcrastinateQueue
 from src.jobs.queue import Job, JobEnv, JobRegistry
 from src.jobs.sleep import Sleeper
+from src.jobs.tasks import JOBS
 from src.jobs.waking import WakingQueue, locked_state
 from src.main import create_app
-from src.models import ChannelApp, Lesson, Routine, Run, User, WorkerState
+from src.models import Bot, ChannelApp, Lesson, Offer, Routine, Run, User, WorkerState
 from src.schemas.health import AlarmIn
 from tests.conftest import _client_for, _empty_database, pg_settings, postgres_url
 from tests.runs.test_runs_postgres import _bot_chat, _send
@@ -620,6 +621,41 @@ async def test_a_look_at_a_corrected_run_wakes_it(tmp_path: Path) -> None:
         async with app.state.runs.sessionmaker() as db:
             waiting = await db.scalars(text("SELECT task_name FROM procrastinate_jobs WHERE status = 'todo'"))
             assert "suggest_lesson" in list(waiting)
+
+
+async def test_a_yes_to_an_offer_moves_the_alarm(tmp_path: Path) -> None:
+    """It makes a routine (ADR 0065), and the worker went to sleep before there was one."""
+    vercel = FakeVercel()
+    async with _api(vercel, **it_sleeps(tmp_path)) as (app, client):
+        org, _ = await _bot_chat(client)
+        sessions = app.state.runs.sessionmaker
+        offers = []
+        async with sessions() as db:
+            bot, person = (await db.scalars(select(Bot))).one(), (await db.scalars(select(User))).one()
+            for words in ("Summarise yesterday's new emails", "List the meetings I have today"):
+                offer = Offer(org_id=bot.org_id, bot_id=bot.id, user_id=person.id, words=words, name=words)
+                offer.asked_at, offer.cron, offer.timezone = [], "0 9 * * *", "Asia/Karachi"
+                db.add(offer)
+                offers.append(offer)
+            await db.commit()
+            wanted, unwanted = (str(offer.id) for offer in offers)
+
+        await _asleep(app, vercel)
+        assert (await client.post(f"{org}/offers/{unwanted}/answer", json={"answer": "no"})).status_code == 200
+        assert vercel.asked == []
+
+        assert (await client.post(f"{org}/offers/{wanted}/answer", json={"answer": "yes"})).status_code == 200
+        assert vercel.asked == [1]
+        (routine,) = (await client.get(f"{org}/routines")).json()
+        next_due = JOBS.tasks["fire_routines"].next_due
+        assert next_due is not None
+        async with sessions() as db:
+            alarm = await next_due(cast(JobEnv, None), db, utcnow())
+        assert alarm is not None
+        assert (alarm.astimezone(UTC), f"{alarm.astimezone(UTC):%H:%M}") == (
+            datetime.fromisoformat(routine["nextRunAt"]),
+            "04:00",  # nine in Karachi
+        )
 
 
 async def test_a_request_that_needs_the_worker_wakes_it_before_the_answer(tmp_path: Path) -> None:

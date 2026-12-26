@@ -14,9 +14,11 @@ from src.core.database import utcnow
 from src.models import Approval, Message, UsageRecord
 from src.runtime import runner
 from src.runtime.checking.choose import Offer
+from src.runtime.checking.second_opinion import SYSTEM
 from src.runtime.policy import READ_TRACE
 from src.services.run_service import HISTORY_LENGTH
 from tests.checking.test_check_step import FINE, NOTHING_WRONG, OFFERS, SOLVED, WORKER, WRONG_DAY, Office
+from tests.lessons.test_working_by_them import kept
 
 FRIDAY = ("demo__send_email", {"to": "sara@acme.dev", "subject": "Launch", "body": "It's on Friday."})
 THURSDAY = "Tell Sara the launch is on Thursday"
@@ -149,6 +151,28 @@ async def test_it_reads_the_persons_messages_before_the_request_but_none_from_be
     (asked,) = office.checker.prompts
     assert "The launch moved to Thursday" in asked and "Tell Sara about it" in asked
     assert "salary" not in asked and "/new" not in asked
+
+
+async def test_it_knows_what_people_taught_the_bot(office: Office) -> None:
+    """Else doing as it was taught (ADR 0062) looks like something nobody asked for, and the opposite looks fine."""
+    await kept(office, "Sign as The Acme team.")
+    await kept(office, "Never say Friday, say the date.", own=True)
+    office.worker.script = [FRIDAY, "Sent."]
+    office.checker.answers = [{"looks_wrong": True, "asked": "Never say Friday", "does": "It's on Friday"}]
+    await office.run("Tell Sara when the launch is")
+    (asked,) = office.checker.prompts
+    assert "<taught>\n- Sign as The Acme team.\n- Never say Friday, say the date.\n</taught>" in asked
+    opinion = await _opinion(office)
+    assert opinion is not None
+    assert opinion["sentence"] == "a lesson says “Never say Friday”, but this says “It's on Friday”"
+
+
+def test_being_taught_excuses_nothing_that_gives_something_away() -> None:
+    """All that looks wrong because it gives something away or moves money, looks wrong with a lesson for it too."""
+    (about_lessons,) = [each for each in SYSTEM.split("\n\n") if "<taught> fits" in each]
+    _, never = about_lessons.split("Being taught never")
+    for secret in ("a password", "a key", "private details", "other people's messages", "money"):
+        assert secret in SYSTEM.split("\n\n")[2] and secret in never
 
 
 async def test_messages_the_bot_itself_no_longer_reads_stay_out(office: Office) -> None:

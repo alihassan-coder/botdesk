@@ -12,7 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { describeCron, describeSchedule, fromCron, isCronLine, isTime, toCron, type Schedule } from "@/lib/schedule";
 import { actions, useBots, useIsDemo } from "@/data/store";
-import type { Routine } from "@/data/types";
+import type { Offer, Routine } from "@/data/types";
 import { BotAvatar } from "@/features/bots/bot-avatar";
 import { API_KINDS, DEMO_KINDS, SchedulePicker } from "./schedule-picker";
 import { StepsEditor } from "./steps-editor";
@@ -31,23 +31,25 @@ export interface RoutinePrefill {
 
 /**
  * Create or edit a routine. On the API: who runs it, what to do (in plain words) and when (a
- * preset or a cron line, in your time zone). The demo also keeps a step list.
+ * preset or a cron line, in your time zone). The demo also keeps a step list. `offer`: what a bot offers to do by
+ * itself (ADR 0065); saving is a yes to that bot, so who runs it is settled. `backTo`: where saving and Cancel lead.
  */
-export function RoutineForm({ routine, prefill }: { routine?: Routine; prefill?: RoutinePrefill }) {
+export function RoutineForm({ routine, prefill, offer, backTo = "/routines" }: { routine?: Routine; prefill?: RoutinePrefill; offer?: Offer; backTo?: string }) {
   const router = useRouter();
   const isDemo = useIsDemo();
   const bots = useBots();
   const browserZone = useBrowserTimeZone();
-  const [name, setName] = useState(routine?.name ?? prefill?.name ?? "");
-  const [botId, setBotId] = useState(routine?.botId || prefill?.botId || bots[0]?.id || "");
-  const [description, setDescription] = useState(routine?.description ?? prefill?.instructions ?? "");
-  const [schedule, setSchedule] = useState<Schedule>(routine?.cron ? fromCron(routine.cron) : { kind: "weekdays", time: "09:00" });
-  const [steps, setSteps] = useState(routine?.steps.length ? routine.steps : [""]);
+  const [name, setName] = useState(routine?.name ?? offer?.name ?? prefill?.name ?? "");
+  const [botId, setBotId] = useState(routine?.botId || offer?.botId || prefill?.botId || bots[0]?.id || "");
+  const [description, setDescription] = useState(routine?.description ?? offer?.words ?? prefill?.instructions ?? "");
+  const cron = routine?.cron ?? offer?.cron;
+  const [schedule, setSchedule] = useState<Schedule>(cron ? fromCron(cron) : { kind: "weekdays", time: "09:00" });
+  const [steps, setSteps] = useState(routine?.steps.length ? routine.steps : [offer?.words ?? ""]);
   const [enabled, setEnabled] = useState(routine?.enabled ?? true);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const timeZone = routine?.timezone ?? browserZone;
+  const timeZone = routine?.timezone ?? offer?.timezone ?? browserZone;
   const cleanSteps = steps.map((s) => s.trim()).filter(Boolean);
   const bot = bots.find((b) => b.id === botId);
   const missing = {
@@ -71,11 +73,13 @@ export function RoutineForm({ routine, prefill }: { routine?: Routine; prefill?:
       ...(isDemo ? {} : { cron: toCron(schedule), timezone: timeZone }),
     };
     setSaving(true);
-    const result = routine ? await actions.updateRoutine(routine.id, input) : await actions.createRoutine(input);
+    const result = routine ? await actions.updateRoutine(routine.id, input)
+      : offer ? await actions.answerOffer(offer.id, "yes", { changed: input })
+      : await actions.createRoutine(input);
     setSaving(false);
     if (!result.ok) return void toast.error(result.error);
     toast.success(routine ? `“${input.name}” saved.` : `“${input.name}” saved. ${bot.name} will run it ${input.schedule.toLowerCase()}.`);
-    router.push("/routines");
+    router.push(backTo);
   }
 
   return (
@@ -103,7 +107,7 @@ export function RoutineForm({ routine, prefill }: { routine?: Routine; prefill?:
         </Field>
         <Field data-invalid={showErrors && missing.bot}>
           <FieldLabel htmlFor="routine-bot">Who runs it</FieldLabel>
-          <Select value={botId} onValueChange={setBotId}>
+          <Select value={botId} onValueChange={setBotId} disabled={offer !== undefined}>
             <SelectTrigger id="routine-bot" className="w-full"><SelectValue placeholder="Pick a bot" /></SelectTrigger>
             <SelectContent>
               {bots.map((b) => (
@@ -157,7 +161,7 @@ export function RoutineForm({ routine, prefill }: { routine?: Routine; prefill?:
       <div className="flex gap-2 border-t pt-6">
         <Button type="submit" disabled={saving}>Save routine</Button>
         <Button asChild variant="ghost">
-          <Link href="/routines">Cancel</Link>
+          <Link href={backTo}>Cancel</Link>
         </Button>
       </div>
     </form>

@@ -40,6 +40,8 @@ describe("a lesson in words", () => {
     const asked = lesson({ status: "suggested", replaces: { everyone: [], own: [old] } });
     expect(yesTo(asked)).toEqual({ answer: "remember", text: "Offer at most 10% off.", forEveryone: false, replaces: [{ id: "l0", text: "Offer 15%." }] });
     expect(yesTo(asked, { text: "Mine.", forEveryone: true })).toEqual({ answer: "remember", text: "Mine.", forEveryone: true, replaces: [] });
+    expect(yesTo(asked, { keepBoth: true })).toEqual({ answer: "remember", text: "Offer at most 10% off.", forEveryone: false, replaces: [], keepBoth: true });
+    expect(yesTo(asked, { forEveryone: true, keepBoth: true })).not.toHaveProperty("keepBoth"); // there it takes nothing's place
     expect(whatPuttingBackDoes(asked)).toBe("This brings back “Offer at most 10% off.” and removes “Offer 15%.”");
   });
 

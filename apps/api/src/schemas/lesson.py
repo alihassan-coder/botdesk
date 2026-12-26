@@ -99,6 +99,7 @@ class LessonAnswerIn(ApiModel):
     text: str | None = Field(default=None, max_length=LESSON_CHARS)  # your words instead
     for_everyone: bool | None = None  # left out: as the card had it
     replaces: list[SeenLessonIn] = Field(default_factory=list, max_length=20)  # what it takes the place of, as shown
+    keep_both: bool = False  # what it seemed to take the place of stays too: they say different things
     drop: list[uuid.UUID] = Field(default_factory=list, max_length=20)  # kept ones that make way for it
 
 

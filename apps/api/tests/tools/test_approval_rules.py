@@ -358,13 +358,14 @@ async def test_a_card_says_what_always_allow_would_allow(desk: Desk) -> None:
     listed = (await desk.client.get(f"{desk.org}/approvals")).json()
     cards = {(a["tool"], a["args"].get("command")): a["alwaysAllow"] for a in listed}
 
-    whole = {"commandPrefix": None, "stillAsksWhenTainted": True, "exact": False, "site": None}
+    whole = {"commandPrefix": None, "stillAsksWhenTainted": True, "exact": False, "site": None, "sends": None}
     assert cards[("demo.send_email", None)] == whole
     # A narrow start is suggested (up to three words, never a flag); people can widen it.
     assert cards[(RUN, "npm test -- --watch=false")] == {
         "commandPrefix": "npm test",
         "stillAsksWhenTainted": True,
         "site": None,
+        "sends": None,
         "exact": False,
     }
     assert cards[(RUN, "npm test && rm -rf ~")] is None

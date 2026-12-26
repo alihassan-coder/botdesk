@@ -8,7 +8,8 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
 import { Chrome, findBrowser, hasScreen } from "./chrome";
-import { BrowserProblem, browse, type AskToBrowse, type BrowserDriver, type Reach } from "./tools";
+import { BrowserProblem, type AskToBrowse, type BrowserDriver, type Reach } from "./driver";
+import { browse } from "./tools";
 import { FROM_THE_WEB, Tab } from "./window";
 import type { BotToolResult } from "../types";
 
@@ -189,9 +190,11 @@ export class Browsers {
       list: () => there().list(),
       inspect: (ref) => there().inspect(ref),
       around: (ref, again) => there().around(ref, again),
-      click: (what, yes) => there().click(what, yes),
+      notice: (ref) => there().notice(ref),
+      click: (what, yes, unasked) => there().click(what, yes, unasked),
       type: (what, text, enter, yes) => there().type(what, text, enter, yes),
       pick: (what, option, yes) => there().pick(what, option, yes),
+      rests: () => there().rests(),
       back: () => there().back(),
       settled: () => there().settled(),
       picture: () => there().picture(),

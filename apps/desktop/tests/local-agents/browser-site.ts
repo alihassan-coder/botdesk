@@ -79,7 +79,7 @@ export class Sites {
     };
     /** What was asked, but for reading. */
     const questions = () => asked.filter(({ kind }) => kind !== "read");
-    return { tab, first, call, refs, use, questions, close: () => tab.close() };
+    return { tab, first, call, refs, use, asked, questions, close: () => tab.close() };
   }
 }
 

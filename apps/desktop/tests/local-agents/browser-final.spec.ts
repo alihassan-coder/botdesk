@@ -108,7 +108,7 @@ test("OK is final by what its dialog says, and not when it only closes news", as
   const leave = await sites.visit(shop("/leave"));
   await leave.use("click", "Next");
   await leave.use("click", "OK");
-  expect(leave.questions().map(({ kind }) => kind)).toEqual(["use", "final"]);
+  expect(leave.questions().map(({ kind }) => kind)).toEqual(["final"]); // nobody is asked about a "Next" that sends nothing
   await leave.close();
   const news = await sites.visit(shop("/news"));
   await news.use("click", "Weather");

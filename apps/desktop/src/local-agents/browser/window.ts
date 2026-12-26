@@ -12,11 +12,11 @@
 import { randomBytes } from "node:crypto";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab } from "./chrome";
-import { isInside, isSameSite, isSearchBox, isWebAddress, samePlace, siteOf, ticking, understood, type Around, type Found, type Inspected, type Listed, type PageView, type Place } from "./page";
-import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT, surroundings, UNDO } from "./scripts";
-import { onlyReads, type Sending } from "./steps";
-import { addressSoundsFinal, addsNothing } from "./words";
-import { BrowserProblem, mayBeDone, NothingDone, type BrowserDriver, type Reach } from "./tools";
+import { isInside, isSameSite, isSearchBox, isWebAddress, samePlace, siteOf, ticking, understood, type Around, type Found, type Inspected, type Listed, type Notice, type PageView, type Place } from "./page";
+import { arm, boxes, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT, surroundings, UNDO } from "./scripts";
+import { onlyReads, savesConsent, type Sending } from "./steps";
+import { addressSoundsFinal, addsNothing, soundsLikeCookies } from "./words";
+import { BrowserProblem, mayBeDone, NothingDone, type BrowserDriver, type Reach, type Unasked } from "./driver";
 
 /** Where pictures and downloads go, inside the bot's working folder. */
 export const FROM_THE_WEB = "from-the-web";
@@ -89,6 +89,8 @@ interface Hush {
   until: number;
   /** Also what a page sends without going anywhere, as when a dropdown is picked. Else only a form. */
   every: boolean;
+  /** It was a choice in a cookie notice: the page may save that. */
+  isConsent: boolean;
   key: string;
   mark: number;
   /** What the bot hears once something was kept back. */
@@ -251,6 +253,11 @@ export class Tab implements BrowserDriver {
     return { ...is, sendsAtOnce: is.sendsAtOnce || this.sendsAtOnce.has(key), asks: this.asks.get(key) ?? "", opener: is.popup && this.opener?.document === place.document ? this.opener : null, earlier: earlier.map(({ label, value, isSent }) => ({ label, value: isSent && value.length > 200 ? `${value.slice(0, 200)}…` : value })) };
   }
 
+  async notice(ref: number): Promise<Notice | null> {
+    const found = (await this.look(boxes(ref))) as Notice[];
+    return found.find(({ words }) => soundsLikeCookies(words)) ?? null;
+  }
+
   async around(ref: number, again = false): Promise<Around | null> {
     const look = async () => (await this.look(surroundings(ref))) as Around | null;
     const first = await look();
@@ -277,9 +284,9 @@ export class Tab implements BrowserDriver {
    * Before a step: what isn't final sends nothing (`refuses`, `keepsBack`), for a while after it too. Chrome shows what a
    * page sends without going anywhere only when it's asked to.
    */
-  private async quiets(what: Found, yes: string, every: boolean, mark = 0): Promise<void> {
+  private async quiets(what: Found, yes: string, every: boolean, mark = 0, unasked?: Unasked): Promise<void> {
     const before = this.hush && !yes && this.hush.until > Date.now() && this.hush.every;
-    this.hush = yes ? null : { until: Date.now() + HUSH_MS, every: every || before === true, key: keyOf(what), mark, told: "" };
+    this.hush = yes ? null : { until: Date.now() + HUSH_MS, every: every || before === true, isConsent: unasked === "cookies", key: keyOf(what), mark, told: "" };
     if (this.hush?.every) await this.watch(true);
   }
 
@@ -294,9 +301,9 @@ export class Tab implements BrowserDriver {
   /** Whether a page sends something nobody agreed to. Then the bot hears of it, and it's put back as it was. */
   private keepsBack(sheet: Sheet, sending: Sending): boolean {
     const { hush } = this;
-    if (!hush || Date.now() > hush.until || this.persons || !(hush.every || sending.isPage) || onlyReads(sending)) return false;
+    if (!hush || Date.now() > hush.until || this.persons || !(hush.every || sending.isPage) || onlyReads(sending) || (hush.isConsent && savesConsent(sending))) return false;
     if (hush.told) return true;
-    hush.told = `This sends something to ${siteOf(sending.url)} at once, and nobody agreed to that, so nothing was sent and it's as it was before. If it should be sent, do the same again: then a person is asked.`;
+    hush.told = `This sends something to ${siteOf(sending.url)} at once, and nobody agreed to that, so nothing was sent${hush.mark ? " and it's as it was before" : ""}. If it should be sent, do the same again: then a person is asked.`;
     this.sendsAtOnce.add(hush.key);
     this.entered = this.entered.filter(({ mark, document }) => mark !== hush.mark || document !== sheet.document);
     this.tell(hush.told);
@@ -324,7 +331,7 @@ export class Tab implements BrowserDriver {
     }
   }
 
-  async click(what: Found, yes: string): Promise<void> {
+  async click(what: Found, yes: string, unasked?: Unasked): Promise<void> {
     const { x, y } = what;
     await this.steady(what.place, async ({ look, send, left, begins }) => {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -332,7 +339,7 @@ export class Tab implements BrowserDriver {
       // The mouse alone can change a page, and so can a moment: only what's still the same under it gets the press.
       const { mark } = (await look(arm(what))) as { mark: number | null };
       if (mark === null) throw new BrowserProblem(CHANGED);
-      await this.quiets(what, yes, what.ticked !== null, mark);
+      await this.quiets(what, yes, what.ticked !== null || unasked !== undefined, mark, unasked);
       this.yes = yes;
       this.pressed = keyOf(what);
       this.acts("press");
@@ -410,8 +417,13 @@ export class Tab implements BrowserDriver {
     await Promise.all(this.sheets.splice(at).map((sheet) => this.shut(sheet)));
   }
 
-  /** Once it has loaded and stopped changing, or after a while anyway: some pages never stop. */
   async settled(): Promise<PageView> {
+    await this.rests();
+    return this.view();
+  }
+
+  /** Once it has loaded and stopped changing, or after a while anyway: some pages never stop. */
+  async rests(): Promise<void> {
     await wait(AFTER_ACTION_MS);
     for (let moving: unknown; moving !== this.moving; ) {
       moving = this.moving;
@@ -430,7 +442,6 @@ export class Tab implements BrowserDriver {
       this.notes = this.notes.filter((note) => note !== told);
       throw new NothingDone(told);
     }
-    return this.view();
   }
 
   async picture(): Promise<string> {

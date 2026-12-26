@@ -87,6 +87,68 @@ const REFUSING = [
 export const soundsAgreeing = (label: string): boolean => says(label.trim(), ...AGREEING);
 export const soundsRefusing = (label: string): boolean => says(label.trim(), ...REFUSING);
 
+/** All that's written on a button is one of these, and nothing else. */
+const only = (list: string): RegExp => new RegExp(`^(?:${list})[.!…]*$`, "iu");
+const saysOnly = (label: string, any: RegExp): boolean => {
+  const pieces = label.split("·").map((piece) => plain(piece).replace(/\s+/g, " ").trim()).filter(Boolean);
+  return pieces.length > 0 && pieces.every((piece) => any.test(piece) || any.test(inLatin(piece)));
+};
+/** It takes a box off the page. */
+const CLOSING = only(
+  "(?:cancel|close|dismiss)(?: (?:this )?(?:dialog|window|popup|pop-up|modal|menu|panel|box))?|not now|maybe later|later|never ?mind|no,? thanks|no,? thank you|" +
+    "abbrechen|schließen|nicht jetzt|später|nein,? danke|annuler|fermer|plus tard|pas maintenant|non,? merci|cancelar|cerrar|ahora no|no,? gracias|fechar|agora não|não,? obrigad[oa]|annulla|chiudi|non ora|no,? grazie|" +
+    "annuleren|sluiten|niet nu|nee,? bedankt|anuluj|zamknij|nie teraz|nie,? dziękuję|iptal|kapat|vazgeç|şimdi değil|取消|关闭|關閉|キャンセル|閉じる|취소|닫기|отмена|закрыть|не сейчас|нет,? спасибо|إلغاء|إغلاق|ليس الآن|منسوخ کریں|بند کریں|रद्द करें|बंद करें|বাতিল|বন্ধ করুন|[×✕✖x]",
+);
+/** It shows the next of what's there, or more of it. */
+const TURNING = only(
+  "(?:next|previous|prev|(?:go )?back)(?: (?:slide|image|photo|picture|page|month|week|day|result|results|item|video|step))?|(?:show|see|view|load|read) (?:more|less)|more|" +
+    "weiter|zurück|nächste[rs]?(?: \\p{L}+)?|vorherige[rs]?(?: \\p{L}+)?|mehr (?:anzeigen|laden)|suivante?|précédente?|retour|(?:voir|afficher) plus|siguiente|anterior|atrás|volver|(?:ver|mostrar) más|próxim[oa]|voltar|ver mais|avanti|indietro|successiv[oa]|precedente|mostra altro|" +
+    "volgende|vorige|terug|meer (?:tonen|laden)|następn[aey]|poprzedni[ae]?|wstecz|dalej|sonraki|önceki|geri|ileri|[上下]一?[页頁张張步个個]|返回|次へ|前へ|戻る|다음|이전|뒤로|далее|дальше|назад|вперёд|следующ(?:ая|ий|ее)|предыдущ(?:ая|ий|ее)|التالي|السابق|رجوع|اگلا|پچھلا|واپس|अगला|पिछला|वापस|[›»→❯▶‹«←❮◀]",
+);
+/** It opens an empty message to write, where nothing is written yet. */
+const WRITING = only(
+  "reply(?: (?:to )?all)?|forward|compose|new (?:message|e-?mail)|write (?:an? )?(?:message|e-?mail)|(?:allen )?antworten|weiterleiten|neue (?:nachricht|e-?mail)|verfassen|répondre(?: à tous)?|nouveau message|responder(?: a todos)?|reenviar|redactar|nuevo mensaje|encaminhar|nova mensagem|escrever|" +
+    "rispondi(?: a tutti)?|inoltra|nuovo messaggio|scrivi|(?:allen )?beantwoorden|doorsturen|nieuw bericht|opstellen|odpowiedz(?: wszystkim)?|nowa wiadomość|yanıtla|yeni ileti|回复|回覆|写信|撰写|撰寫|返信|新規作成|답장|ответить(?: всем)?|написать|الرد|رد|رسالة جديدة|جواب دیں|जवाब दें|उत्तर दें",
+);
+export const soundsClosing = (label: string): boolean => saysOnly(label, CLOSING);
+export const soundsTurning = (label: string): boolean => saysOnly(label, TURNING);
+export const soundsWriting = (label: string): boolean => saysOnly(label, WRITING);
+
+/* What a cookie notice says, and what's on its buttons. */
+const COOKIES = [words("cookies?|gdpr|traceurs|ciasteczk\\p{L}*|çerez\\p{L}*|kakor"), parts("クッキー|쿠키|куки|تعريف الارتباط|كوكيز|کوکیز|कुकी|কুকি")];
+const ONLY_NEEDED = [
+  words(
+    "reject|decline|refuse|deny|disagree|(?:do not|don't) (?:accept|agree|allow|consent)|opt[- ]?out|without (?:accepting|agreeing|consent)|(?:only|just|strictly) (?:the )?(?:necessary|essential|required|functional)|(?:necessary|essential|required|functional)(?: cookies)?(?: only)?|" +
+      "ablehnen|nur (?:\\p{L}+ )?(?:notwendige|erforderliche|essenzielle)\\p{L}*|ohne (?:zustimmung|einwilligung|zu akzeptieren)|refuser|sans accepter|rechazar|(?:solo|sólo) (?:las )?(?:cookies )?(?:necesarias|esenciales)|rifiuta|(?:solo )?(?:i )?(?:cookie )?necessari|senza accettare|rejeitar|recusar|(?:apenas|só|somente) (?:os )?(?:cookies )?(?:necessários|essenciais)|" +
+      "weigeren|alleen (?:noodzakelijke|functionele)|odrzuć|tylko niezbędne|reddet|yalnızca gerekli|отклонить|только необходимые|avvisa",
+  ),
+  parts("拒绝|拒絕|仅必要|僅必要|仅限必要|拒否|必要な|거부|필수|رفض|الضرورية فقط|مسترد|अस्वीकार"),
+];
+const CHOOSING = [
+  words("manage|settings|preferences|options|customi[sz]e|personali[sz]e|choose|einstellungen|anpassen|optionen|paramétrer|paramètres|personnaliser|gérer|configurar|configurações|personalizar|ajustes|preferencias|preferências|opções|gerenciar|personalizza|gestisci|impostazioni|instellingen|aanpassen|ustawienia|dostosuj|ayarlar\\p{L}*|özelleştir|настро\\p{L}*"),
+  parts("设置|設定|管理|설정|إعدادات|سیٹنگ|सेटिंग"),
+];
+const SAVING = [words("save|confirm|allow (?:the )?selection|accept (?:the )?selected|auswahl|speichern|enregistrer|guardar|salvar|salva|opslaan|zapisz|kaydet|сохранить"), parts("保存|저장|حفظ|محفوظ|सहेजें")];
+const KNOWN = only("ok|okay|got it|understood|i understand|verstanden|compris|entendido|capito|begrepen|rozumiem|anladım|понятно|わかりました|了解|知道了|확인|حسن[اً]?|ٹھیک ہے|ठीक है");
+export const soundsLikeCookies = (text: string): boolean => says(text, ...COOKIES);
+/** Whether it's a button of the kind a cookie notice has, whatever it agrees to. */
+export const soundsLikeConsent = (label: string): boolean => [...ONLY_NEEDED, ...CHOOSING, ...SAVING].some((each) => says(label, each)) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label) || soundsFinal(label);
+/**
+ * Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all. `ticked`:
+ * some of what it asks for is ticked already, so saving that isn't private.
+ */
+export function mostPrivateChoice(labels: string[], ticked: boolean): number {
+  const first = (is: (label: string) => boolean) => labels.findIndex(is);
+  const choices = [
+    first((label) => says(label, ...ONLY_NEEDED)),
+    ticked ? -1 : first((label) => says(label, ...SAVING) && !soundsAgreeing(label)),
+    first((label) => says(label, ...CHOOSING) && !soundsFinal(label)),
+    first(soundsClosing),
+    first((label) => saysOnly(label, KNOWN)),
+  ];
+  return choices.find((at) => at >= 0) ?? -1;
+}
+
 /** What a page's "Are you sure?" says anyway. */
 const SURE = new Set(
   (

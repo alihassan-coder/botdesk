@@ -81,6 +81,8 @@ export interface Found {
   earlier: { label: string; value: string }[];
   /** What goes along that a card can't show. */
   notShown: string[];
+  /** Of a dropdown: what it offers, the first of it. */
+  options: string[] | null;
   /** Of a tick box: whether it's ticked. */
   ticked: boolean | null;
   /** The box over the page that it's in: a dialog, or a menu. */
@@ -113,6 +115,14 @@ export interface Popup {
   isDialog: boolean;
   /** It's for picking a day, a time or one of a list. */
   isPicker: boolean;
+}
+
+/** A notice about cookies that's over the page. */
+export interface Notice {
+  words: string;
+  buttons: { ref: number; label: string }[];
+  /** Something in it is ticked already that needn't be. */
+  ticked: boolean;
 }
 
 /** What `inspect` answered, as far as the page can tell. */

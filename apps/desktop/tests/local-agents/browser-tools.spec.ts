@@ -33,6 +33,8 @@ class PretendWindow implements BrowserDriver {
   filled: Found["filled"] = [];
   row: string[] = [];
   says = ["Your cart"];
+  /** Of the dropdown. */
+  options = ["41", "42"];
   around = async (): Promise<Around> => ({ words: this.row.length > 0 ? this.row : this.says, more: false });
   did: string[] = [];
   reach: Reach | null = null;
@@ -58,7 +60,7 @@ class PretendWindow implements BrowserDriver {
     const element = this.elements.find((each) => each.ref === ref);
     if (!element) return null;
     const [about, along] = [{ ...element, ref: 0 }, this.filled.map(({ label, value }) => [label, value])].map((each) => JSON.stringify(each));
-    return understood({ closed: { frame: false, part: false }, there: [], popup: null, beside: [], sendsAtOnce: false, ticked: null, element, x: ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled, row: this.row, heading: "", isListed: this.row.length > 0, alike: { count: 1, nth: 1 }, about, along }, this.place()!);
+    return understood({ closed: { frame: false, part: false }, there: [], popup: null, beside: [], options: element.tag === "select" ? this.options : null, sendsAtOnce: false, ticked: null, element, x: ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled, row: this.row, heading: "", isListed: this.row.length > 0, alike: { count: 1, nth: 1 }, about, along }, this.place()!);
   }
   async click({ element }: Found, yes: string) {
     this.did.push(`click ${element.ref}${yes ? " (yes)" : ""}`);
@@ -75,6 +77,8 @@ class PretendWindow implements BrowserDriver {
     this.did.push("back");
   }
   settled = () => this.view();
+  rests = async () => {};
+  notice = async () => null;
   picture = async () => "browser/page.png";
   async show() {
     this.did.push("show");
@@ -333,6 +337,7 @@ test("when the browser doesn't answer after something was pressed, the bot hears
 test("an option of a dropdown can be final too", async () => {
   const { window, asked, call } = setUp();
   window.pick = async ({ element }, option, yes) => (window.did.push(`pick ${element.ref} ${option}${yes ? " (yes)" : ""}`), null);
+  window.options = ["42", "Delete conversation"];
   for (const option of ["42", "Delete conversation"]) await call("choose", { ref: 8, field: "Size", option });
   expect([asked.map((ask) => ask.kind), window.did]).toEqual([["use", "final"], ["pick 8 42", "pick 8 Delete conversation (yes)"]]);
 });

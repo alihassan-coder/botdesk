@@ -114,6 +114,7 @@ const DESCRIBE = `
     if (isTicked(el)) return (el.checked ?? attr(el, 'aria-checked') === 'true') ? 'Yes' : 'No';
     return (el.value ?? el.innerText).toWellFormed();
   };
+  const optionsOf = (el) => el.tagName === 'SELECT' ? [...el.options].filter((each) => !each.disabled).slice(0, 300).map((each) => cut(tidy(each.label || each.text), 80)) : null;
   /** What only the person themself fills in: it stays in the page. */
   const isSecret = (el) => el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(attr(el, 'autocomplete').toLowerCase());
   const saysSomething = (value) => /\\p{L}{2,}\\W+\\p{L}{2,}/u.test(value) || /\\S@\\S+\\.\\S/.test(value);
@@ -312,12 +313,37 @@ export const inspect = (ref: number): string => `(() => {
   const alike = [el, ...twins.filter((twin, at) => JSON.stringify(said(theirs[at], twin)) === mine)].sort((one, other) => one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   const fields = filledFor(el);
   return {
-    popup: popupOf(el), beside: besideOf(el),
+    popup: popupOf(el), beside: besideOf(el), options: optionsOf(el),
     sendsAtOnce: (el.tagName === 'SELECT' || isTicked(el) || isFilledIn(el)) && /submit|__dopostback/i.test(attr(el, 'onchange') + attr(el, 'onclick')) && describe(el, 0).form?.method === 'post',
     closed: isClosed(el), ticked: isTicked(el) ? valueOf(el) === 'Yes' : null, there: [...kept].filter(([field]) => field.isConnected).map(([field, mark]) => ({ mark, isEmpty: valueOf(field) === '' })),
     element: describe(el, ${Math.trunc(ref)}), x, y, blocked: free ? '' : between(el, x, y), paying, names, filled: fields, about: aboutOf(el), along: alongOf(el),
     row: said(row, el), heading: headingOf(el, theirs), isListed: twins.length > 0 || Boolean(row && is(row, ${JSON.stringify(ROWS)})), alike: { count: alike.length, nth: alike.indexOf(el) + 1 },
   };
+})()`;
+
+/** The boxes over the page that an element stands in, the smallest first, with a number for each of their buttons: one may be a cookie notice. */
+export const boxes = (ref: number): string => `(() => {
+  ${DESCRIBE}
+  const el = numbered(${Math.trunc(ref)});
+  const found = [];
+  if (!el) return found;
+  const refOf = (each) => {
+    for (const [ref, one] of numbers) if (one === each) return ref;
+    const ref = Math.max(0, ...numbers.keys()) + 1;
+    numbers.set(ref, each);
+    return ref;
+  };
+  for (let part = above(el); part && part !== document.body && part !== document.documentElement; part = above(part)) {
+    const called = [attr(part, 'id'), attr(part, 'class'), attr(part, 'aria-label')].join(' ');
+    if (!is(part, ${JSON.stringify(DIALOGS)}) && !['fixed', 'sticky', 'absolute'].includes(getComputedStyle(part).position) && !/cookie|consent|gdpr|onetrust|didomi|usercentrics/i.test(called)) continue;
+    const words = pieces(part, 4000);
+    const buttons = within(part, 'button, [role=button], a, input[type=submit], input[type=button]').filter((each) => shown(each) && !each.disabled && !elsewhere(each));
+    // A notice is short, and nobody writes in it: more than that is the page itself.
+    if (words.join('').length >= 4000 || buttons.length > 12 || within(part, 'textarea, [contenteditable], input').some((each) => isFilledIn(each) && shown(each))) break;
+    const ticked = within(part, 'input[type=checkbox], [role=switch], [role=checkbox]').some((each) => !each.disabled && attr(each, 'aria-disabled') !== 'true' && valueOf(each) === 'Yes');
+    found.push({ words: words.join(' · '), ticked, buttons: buttons.map((each) => ({ ref: refOf(each), label: cut([...new Set([labelOf(each), ...written(each)])].filter(Boolean).join(' · '), 200) })) });
+  }
+  return found;
 })()`;
 
 /**
@@ -364,6 +390,7 @@ export const arm = (what: Found): string => `(() => {
   const el = numbered(${what.element.ref});
   const isSame = () => isStill(el, ${seen(what)}) && !between(el, ${what.x}, ${what.y});
   if (!isSame()) return { mark: null };
+  globalThis.botdeskUndo = undefined;
   const isOn = (target) => holds(el, target) || [...(el.labels || [])].some((label) => holds(label, target));
   const guard = { began: false, isOther: false };
   const on = (event) => {
@@ -411,6 +438,7 @@ export const focusField = (what: Found, text: string): string => `(() => {
   const el = numbered(${what.element.ref});
   if (!isStill(el, ${seen(what)})) return { state: '', mark: 0 };
   const mark = keep(el);
+  globalThis.botdeskUndo = undefined;
   if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) {
     el.focus();
     const fill = (text) => {

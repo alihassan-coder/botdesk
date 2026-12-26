@@ -1,6 +1,6 @@
 # ADR 0058: A bot uses websites in a browser on your own computer
 
-**Status:** accepted; off for each bot until someone switches it on, and for a whole server until its owner sets `BROWSER_ON_OWN_COMPUTERS=true` · 2026-12-25, changed 2026-12-26 after its second review (see the end) · builds on [ADR 0017](0017-files-browser-and-computer.md), [ADR 0036](0036-local-agents-use-botdesk-tools.md) and [ADR 0056](0056-always-allow-on-your-own-computer.md); changes ADR 0041 (Found in review: clicks on websites) for this browser only
+**Status:** accepted, **switched off** on every server (`BROWSER_ON_OWN_COMPUTERS`) after three reviews: don't switch it on (see the end) · 2026-12-25, changed 2026-12-26 · builds on [ADR 0017](0017-files-browser-and-computer.md), [ADR 0036](0036-local-agents-use-botdesk-tools.md) and [ADR 0056](0056-always-allow-on-your-own-computer.md); changes ADR 0041 (Found in review: clicks on websites) for this browser only
 
 ## Context
 
@@ -55,9 +55,9 @@ A person's own computer has all that's missing: their connection, a real browser
 - **After an hour, or once the app was closed**, a yes finds no page any more: the bot opens it again and asks again.
 - **The profile is a folder on the computer.** Like your own Chrome's, a program you run there could read it. An agent's commands ask first.
 
-## What the second review found, and how it was closed
+## What the second review found, and what was done about it
 
-The second review (2026-12-25, commit `e3ade581`) found that "what was approved is what's done" didn't hold. The browser stayed switched off until all of it was closed (2026-12-26), each with a test that failed before, nearly all on a real Chrome. The tests: `browser-yes`, `browser-card`, `browser-reach-person`, `browser-final` and `browser-questions` in `apps/desktop/tests/local-agents/`, and `test_browser_of_a_computer.py` in the API. A third review hasn't been done yet.
+The second review (2026-12-25, commit `e3ade581`) found that "what was approved is what's done" didn't hold. Each of the cases it showed was fixed (2026-12-26), with a test that failed before, nearly all on a real Chrome. **The third review found other ways round the same guard (below), so read this table as what was built, not as what holds.** The tests: `browser-yes`, `browser-card`, `browser-reach-person`, `browser-final` and `browser-questions` in `apps/desktop/tests/local-agents/`, and `test_browser_of_a_computer.py` in the API.
 
 | Found | Now |
 | --- | --- |
@@ -79,3 +79,20 @@ How many questions, at Ask before acting on a site that isn't always allowed: bo
 - **Text that saves itself while it's typed,** like a draft, isn't stopped: only dropdowns, dates and tick boxes are.
 - **A page whose own text changes while the card waits** (other than a number that ticks, like a clock) makes the bot ask again.
 - **A site that lies about its own buttons** can do anything with a press, as with yours.
+
+## Why it stays switched off: the third review
+
+The third review (2026-12-26, commit `849b8519`) said no, and proved it on ordinary pages with a real Chrome:
+
+1. **Requests that change something were taken for harmless by words in their address.** "Next" on an event's page sent `POST /api/events/42/register` with nobody asked, also for a bot that may only read. On an always allowed site a dropdown sent `PATCH /api/events/42`, and a tick box `DELETE /api/list/42` (`steps.ts`: `COUNTS`, `READS`).
+2. **Still the wrong row.** The bot ticked invoice 1042. The card for Delete said only "Select: Yes" and "1 selected". The list moved while the card waited, and 1041 was deleted (`scripts.ts`).
+3. **The card leaves things out without a word, and the page can change them after the yes:** a long cart (the total went from $51.25 to $512.50, the address to another one, and it was ordered); choices made with buttons (19:00 became 21:30); what's in an open shadow DOM; a "To" that stands outside the form; the button's own words ("Donate $500 every month" labelled "Donate", or cut at 80 characters).
+4. **The amount changed under the mouse,** from $51.25 to $512.50, and was ordered: numbers outside rows aren't compared.
+5. **The person at the keyboard isn't noticed.** After "ask the person" the same turn went on at once, moved the cursor, and the rest of a password landed in a Note field. When a person types without being asked, nothing notices. And what they typed themselves (a maiden name, a memorable word, a security answer) went onto the next card.
+6. **Words that weren't on the list:** "Grant access", "Log in" and "Continue as Ali" each sent a POST as an ordinary click on an always allowed site. Also Register, Join, Make public, Release funds, Redeem, Clear all.
+7. **A checkout was taken for a cookie notice:** on `cookies.example.com`, "Your box: 12 chocolate chip cookies, $30" and Confirm sent `POST /api/checkout` with nobody asked.
+8. **The app of before this work must not go out:** 0.5.0 is made only from a `main` that has it ([HANDOFF](../HANDOFF.md), section 8).
+
+Smaller: "Next" and "Back" go on 25 times without a question; Back opens a page the person was on before, asked about only as reading the shop; words of the page can pose as BotDesk's in a card's title; an agent's own file reading isn't stopped at the folder with the browser profiles.
+
+**What follows from it.** Three reviews found new ways round one idea: guess from words what a press will do, describe it on a card, press after the yes, and hope that nothing changed. More words and more comparing won't end that. The page decides what a press does; only the request says what it did. So the next version holds what a page wants to send until a person has seen it, and a yes lets exactly that go. It gets a decision of its own. Until then the switch stays off, and a server that switches it on anyway has the faults above.

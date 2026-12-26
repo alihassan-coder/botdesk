@@ -13,6 +13,9 @@ from src.core.database import utcnow
 from src.jobs import tasks
 from src.models import (
     Approval,
+    ChannelAccount,
+    ChannelApp,
+    ChannelChat,
     Connection,
     Membership,
     Organization,
@@ -115,6 +118,27 @@ async def test_every_device_of_that_person_hears_it_and_nobody_elses(phones: Pho
 
     assert [len(phone.shown) for phone in mine] == [1, 1]
     assert saras.shown == []
+
+
+async def test_who_gets_it_in_slack_isnt_told_twice(phones: Phones) -> None:
+    phone, team = await phones.switch_on(), phones.team
+    app = ChannelApp(
+        id=uuid.uuid4(), org_id=team.org_id, kind="slack", external_id="T1/B1", name="Acme", sealed_keys=""
+    )
+    their = {"external_user_id": "U1", "external_team_id": "T1", "external_dm_id": "D1"}
+    ali = ChannelAccount(id=uuid.uuid4(), channel_app_id=app.id, user_id=team.ali, **their)
+    chat = ChannelChat(channel_app_id=app.id, account_id=ali.id, thread_id=team.alis_chat, external_chat_id="D1")
+    for each in (app, ali, chat):
+        await team.add(each)
+
+    await phones.tell("approval", await _asks(phones))
+    assert phone.shown == []
+
+    async with team.db() as db:  # nothing arrives there any more
+        await db.execute(update(ChannelApp).values(state="broken"))
+        await db.commit()
+    await phones.tell("approval", await _asks(phones))
+    assert len(phone.shown) == 1
 
 
 async def test_nothing_from_the_message_or_from_outside_is_on_the_lock_screen(phones: Phones) -> None:

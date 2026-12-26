@@ -37,6 +37,6 @@ An offer that's missed costs nothing, a wrong one costs trust. Every rule below 
 - The lists of words know six languages. In others only the structure guards, and the exact words are on the card.
 - Two names in small letters that are a typo apart ("marina", "martina") count as one, and working days are Monday to Friday everywhere. The words and the days are on the card.
 - One small query after each answer in a person's own chat with a bot, one more when the message could be such a request, and a few small ones when there's a rhythm. Comparing 300 messages takes less than 50 ms, which a test holds: it runs where all runs wait.
-- Once a chat can begin in Slack (ADR 0063), it gets no offers: there's no card to answer there.
+- A chat that began in Slack ([ADR 0063](0063-talk-to-bots-from-slack.md)) gets no offers: there's no card to answer there. The routine a yes makes answers in the person's own chat with the bot.
 - With a worker that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)), the yes wakes it like any new routine, and it sets its alarm anew.
 - Migration `a3f6d8b20c71`: the table `offers`. A row goes with its person, bot or organization, and when the person leaves.

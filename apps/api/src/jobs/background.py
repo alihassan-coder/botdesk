@@ -22,6 +22,9 @@ import httpx
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.channels.inbox import Inbox
+from src.channels.listener import Listener
+from src.channels.outbox import Pump
 from src.core.config import Settings
 from src.core.database import is_in_memory
 from src.core.secrets import SecretBox
@@ -92,12 +95,13 @@ async def background(
             )
             env = JobEnv(runs=runs, queue=jobs, sessionmaker=sessionmaker, settings=settings, emails=emails)
             try:
-                if role == "api":
-                    # Streams in this process hear about events other processes save.
-                    tasks.append(asyncio.create_task(listen_to_postgres(settings.direct_url, runs.bus)))
+                # Whoever listens in this process (a stream in the API, Slack's outbox where runs are executed) hears
+                # about events other processes save.
+                tasks.append(asyncio.create_task(listen_to_postgres(settings.direct_url, runs.bus)))
                 if runs_here:
                     queue.bind(env)
                     await runs.recover_after_restart()
+                    tasks += _channels(runs)
                 if role == "api" and runs_here:
                     worker = queue.run_worker(env, concurrency=settings.worker_concurrency)
                     tasks.append(asyncio.create_task(worker, name="job worker"))
@@ -111,6 +115,17 @@ async def background(
                 await runs.close()
     finally:
         await queue.close()
+
+
+def _channels(runs: RunManager) -> list[asyncio.Task[None]]:
+    """Slack: a line for each organization's app, and what wakes its outbox (ADR 0063). Not where the worker sleeps: it
+    would never fall asleep with a line open."""
+    if runs.settings.worker_sleeps:
+        return []
+    return [
+        asyncio.create_task(Listener(runs, Inbox(runs)).run(), name="slack listener"),
+        asyncio.create_task(Pump(runs).run(), name="slack pump"),
+    ]
 
 
 @asynccontextmanager
@@ -161,9 +176,14 @@ async def _in_process(
         await runs.recover_after_restart()
         # Not on an in-memory database (tests): it has a single connection, which a timer firing
         # mid-test would share with the test's own transaction.
-        await queue.start(env, periodic=not is_in_memory(settings.sqlalchemy_url))
+        alone = is_in_memory(settings.sqlalchemy_url)
+        await queue.start(env, periodic=not alone)
+        slack = [] if alone else _channels(runs)
         try:
             yield env
         finally:
+            for task in slack:
+                task.cancel()
+            await asyncio.gather(*slack, return_exceptions=True)
             await queue.close()
             await runs.close()

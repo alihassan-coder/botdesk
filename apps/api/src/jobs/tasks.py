@@ -34,6 +34,10 @@
 - `tell_people` (deferred when something needs a person, or a job ends): who hears it on their phone;
   `send_push` (deferred for each of their devices) sends it, and tries again when a push service is busy;
   `prune_push_notices` (daily) forgets who was told what a month ago (ADR 0048, `push_notices`).
+- `send_to_channel` (deferred when something happened in a chat that began in Slack): brings Slack up to date;
+  `read_channel_files` fetches files a member sent there; `refresh_channel_apps` (deferred when an app or its keys
+  changed) makes the listener look again; `catch_up_channels` (every ten minutes) finds chats whose wake-up was lost, or
+  whose rest after trouble is over, and throws old rows away (ADR 0063, `channels.outbox`, `channels.inbox`).
 - `stop_idle_computers` (every minute): bots' cloud computers nobody used for
   COMPUTER_IDLE_MINUTES are stopped, and their running time recorded as usage; removed bots'
   computers Orgo hasn't confirmed deleting yet are deleted again (ADR 0020 §3).
@@ -55,6 +59,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.channels import outbox
+from src.channels.deferred import READ_CHANNEL_FILES, SEND_TO_CHANNEL, send_job
+from src.channels.inbox import Inbox
 from src.core.database import as_utc, utcnow
 from src.emails.templates import approval_reminder_email
 from src.jobs.queue import JobEnv, JobRegistry
@@ -79,6 +86,7 @@ from src.services import (
     approval_service,
     away_email,
     away_service,
+    channel_service,
     email_service,
     follow_up_service,
     history_service,
@@ -554,3 +562,42 @@ async def stop_idle_computers(env: JobEnv, timestamp: int) -> None:
     deleted = await env.runs.computers.retry_deletions()
     if stopped or deleted:
         log.info("Cloud computers: %d idle one(s) stopped, %d removed bot(s)' deleted.", stopped, deleted)
+
+
+@JOBS.task(SEND_TO_CHANNEL, retry_after_shutdown=True)
+async def send_to_channel(
+    env: JobEnv, chat_id: str, conversation: str, again: str | None = None, joins_line: bool = False
+) -> None:
+    """Bring Slack up to date with one chat (ADR 0063). One that waited for its time only joins the line now."""
+    if joins_line:
+        await env.queue.defer(send_job(uuid.UUID(chat_id), conversation))
+        return
+    pace = env.runs.channels.pace
+    await outbox.Outbox(env.runs, pace=pace).bring_up_to_date(
+        uuid.UUID(chat_id), again=uuid.UUID(again) if again else None
+    )
+
+
+@JOBS.task(READ_CHANNEL_FILES, retry_after_shutdown=True)
+async def read_channel_files(env: JobEnv, update_id: str, attempt: int = 0) -> None:
+    """Fetch the files that came with a message in Slack, then post all of it (ADR 0063)."""
+    await Inbox(env.runs).read_files(uuid.UUID(update_id), attempt)
+
+
+@JOBS.task(channel_service.REFRESH_CHANNEL_APPS)
+async def refresh_channel_apps(env: JobEnv) -> None:
+    """An organization's Slack app came, went or has other keys: this worker's listener looks again. Another
+    worker's notices with its next message."""
+    env.runs.channels.changed.set()
+
+
+async def _next_in_slack(env: JobEnv, db: AsyncSession, after: datetime) -> datetime | None:
+    """Slack needs a worker that's always on (ADR 0063). Where it sleeps `catch_up` does nothing, so an alarm for a chat
+    left over from before would ring again and again. That's also why no column is watched."""
+    return None if env.settings.worker_sleeps else await outbox.next_due(db, after)
+
+
+@JOBS.task("catch_up_channels", cron="*/10 * * * *", next_due=_next_in_slack)
+async def catch_up_channels(env: JobEnv, timestamp: int) -> None:
+    """What a lost wake-up or a long rest after trouble left behind (`outbox.due`). Nothing where nobody uses Slack."""
+    await outbox.catch_up(env.runs, datetime.fromtimestamp(timestamp, UTC))

@@ -84,8 +84,9 @@ async def habit(
 
 
 def _in_their_own_chat() -> Select[Any]:
-    """What people wrote in their own chats with a bot, each with a run that answered it. Nothing of a group. A message
-    another run read along (`Run.taken_by_run_id`) isn't a time of its own."""
+    """What people wrote in their own chats with a bot, each with a run that answered it. Nothing of a group, nor of a
+    chat that began in Slack, where nobody sees a card (ADR 0063). A message another run read along
+    (`Run.taken_by_run_id`) isn't a time of its own."""
     answers = and_(
         Run.thread_id == Message.thread_id,
         Run.trigger_message_id == Message.id,
@@ -112,7 +113,7 @@ def _in_their_own_chat() -> Select[Any]:
         .join(Bot, Bot.id == Thread.bot_id)
         .join(User, User.id == Message.author_id)
         .join(Run, answers)
-        .where(Thread.kind == "dm", Message.author_type == "user")
+        .where(Thread.kind == "dm", Thread.began_in.is_(None), Message.author_type == "user")
     )
 
 

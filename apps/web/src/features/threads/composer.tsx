@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
-import { actions, useChatActivity, useCurrentUser, useIsReplying, useReadsWhenDone, useSlashCommands, useThreadMessages } from "@/data/store";
+import { actions, useBot, useChatActivity, useCurrentUser, useIsReplying, useReadsWhenDone, useSlashCommands, useThreadMessages } from "@/data/store";
 import type { Delivery, SlashCommand, Thread } from "@/data/types";
 import { clearDraft, insertAtCaret, loadDraft, saveDraft, stepHistory } from "@/lib/drafts";
 import { activeMention, insertMention, rankMentionables, type ActiveMention } from "@/lib/mentions";
@@ -53,7 +53,8 @@ export function Composer({ thread }: { thread: Thread }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const doAppCommand = useAppSlashCommands(thread, () => setHelpOpen(true));
   const sent = useSentTexts(thread.id);
-  const worker = thread.kind === "dm" ? thread.title : "The bot";
+  const bot = useBot(thread.botId);
+  const worker = thread.kind === "dm" ? (bot?.name ?? thread.title) : "The bot";
   // Paused for a person (an approval), a bot isn't working: a message sent now is answered right away (ADR 0022).
   const paused = useChatActivity(thread.id) === "waiting";
   const readsWhenDone = useReadsWhenDone(thread.id);

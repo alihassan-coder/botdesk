@@ -196,7 +196,7 @@ function AskYourTeam({ bots, threads }: { bots: Bot[]; threads: Thread[] }) {
   const targets = useMemo(
     () =>
       threads
-        .filter((t) => (t.kind === "dm" ? bots.some((b) => b.id === t.botId) : true))
+        .filter((t) => !t.beganIn && (t.kind === "dm" ? bots.some((b) => b.id === t.botId) : true))
         .map((t) => ({ id: t.id, label: t.title, group: t.kind === "group" })),
     [bots, threads],
   );

@@ -12,7 +12,7 @@ describe("Settings' links", () => {
     renderUI(<SettingsNav />);
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
-      "/settings/you", "/settings/you", "/settings/notifications", "/settings/team", "/settings/models", "/settings/security",
+      "/settings/you", "/settings/you", "/settings/notifications", "/settings/slack", "/settings/team", "/settings/models", "/settings/security",
     ]);
     expect(within(nav).getByRole("link", { name: "Profile & look" })).toHaveAttribute("aria-current", "page");
   });

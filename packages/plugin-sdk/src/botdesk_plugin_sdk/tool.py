@@ -151,6 +151,12 @@ class ToolSpec:
     # runs after the bot has read outside text, so never one that could hide, lose or send something (archiving
     # an email), nor one where a few harmless calls say nothing about the next (a click on a website).
     earnable: bool = False
+    # A person may approve this in a messaging app (Slack), where they see the card and nothing around it (ADR
+    # 0063). Only when the arguments are all there is to know, and it's small: sending an email or a message,
+    # making or changing a calendar event. Never what spends, deletes or handles credentials, and nothing whose
+    # arguments only name something (a button on a page, a file, a thread's id). BotDesk goes by it for its own
+    # plugins only; everything else is approved in BotDesk.
+    approve_in_chat: bool = False
     # For a tool that does more with some arguments than with others (a request whose path may say `/refunds`):
     # what this call is. BotDesk goes by the stricter of this and `risk`, so it can't make a call look harmless.
     # Declare the least such a call can be as `risk`, from "write-external" up. It gets checked arguments, decides

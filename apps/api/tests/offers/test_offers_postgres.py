@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from tests.away.conftest import make_team
 from tests.conftest import Postgres
-from tests.offers.conftest import KARACHI, Asking
+from tests.offers.conftest import FRI, KARACHI, THU, WED, Asking
 
 pytestmark = pytest.mark.postgres
 
@@ -49,3 +49,8 @@ async def test_it_goes_with_the_bot(pg_asking: Asking) -> None:
     removed = await pg_asking.team.client.delete(f"{pg_asking.org}/bots/{pg_asking.team.bot}")
     assert removed.status_code == 204, removed.text
     assert (await pg_asking.answer(offer)).status_code == 404
+
+
+async def test_what_the_bot_wrote_by_itself_is_seen_here_too(pg_asking: Asking) -> None:
+    await pg_asking.works_by_itself("2026-12-24 05:00")
+    assert await pg_asking.offered(WED, THU, FRI) is None

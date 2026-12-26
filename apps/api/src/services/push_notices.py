@@ -46,7 +46,7 @@ from src.models.desktop import LOCAL_TOOL_PREFIX
 from src.models.follow_up import FollowUp
 from src.models.routine import RoutineRun
 from src.plugins.registry import ToolRegistry
-from src.services import approval_service, push_service
+from src.services import approval_service, channel_service, push_service
 from src.services.push_sender import PushMessage
 
 # attention: a tool may have half run, a person has to check. failed: it ended without finishing.
@@ -241,6 +241,8 @@ async def tell(db: AsyncSession, kind: str, subject_id: uuid.UUID, *, now: datet
     to_send = []
     for user_id in people:
         if user_id in looking or await _just_told(db, user_id, thing, now):
+            continue
+        if await channel_service.is_in_slack(db, thing.thread_id, user_id):  # it buzzes there already
             continue
         notice_id = await _mark_told(db, user_id, thing, subject_id, now)
         if notice_id is not None:

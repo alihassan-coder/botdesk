@@ -30,6 +30,7 @@ DEVELOPMENT_SECRET = "botdesk-development-only-secret-do-not-use-in-production" 
 # HKDF purposes. Never change one: everything saved under it would stop decrypting.
 KEY_PURPOSE = b"botdesk:provider-keys:v1"  # model provider keys (the default)
 CONNECTIONS_PURPOSE = b"botdesk:connections:v1"  # connections' credentials (services/credential_vault.py)
+CHANNELS_PURPOSE = b"botdesk:channels:v1"  # the keys of organizations' Slack apps (channels/hub.py)
 MIN_SECRET_LENGTH = 32
 GENERATE_HINT = 'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
 
@@ -66,6 +67,12 @@ class SecretBox:
 def _old_secrets(settings: Settings) -> list[str]:
     raw = settings.secret_key_old.get_secret_value() if settings.secret_key_old else ""
     return [old.strip() for old in raw.split(",") if old.strip()]
+
+
+def plain_secrets(settings: Settings) -> list[str]:
+    """SECRET_KEY and the ones before it, for a keyed hash that something outside this app checks too."""
+    secret = settings.secret_key.get_secret_value() if settings.secret_key else ""
+    return [secret or DEVELOPMENT_SECRET, *_old_secrets(settings)]
 
 
 def build_secret_box(settings: Settings, *, purpose: bytes = KEY_PURPOSE) -> SecretBox:

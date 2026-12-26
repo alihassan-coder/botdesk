@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 
-from src.models import Approval, FollowUp, Offer, Run
+from src.models import Approval, FollowUp, Offer, Run, Thread
 from src.services import offer_signals
 from tests.offers.conftest import EMAILS, FRI, KARACHI, MON, THU, TUE, WED, Asking, at
 
@@ -215,6 +215,14 @@ async def test_never_in_a_group(asking: Asking) -> None:
     body = {"title": "Launch", "botIds": [str(asking.team.bot)], "userIds": [str(asking.team.sara)]}
     made = await asking.team.client.post(f"{asking.org}/threads/groups", json=body)
     assert await asking.offered(WED, THU, FRI, chat=uuid.UUID(made.json()["id"])) is None
+
+
+async def test_not_in_a_chat_that_began_in_slack(asking: Asking) -> None:
+    """There's no card to answer there (ADR 0063)."""
+    async with asking.team.db() as db:
+        await db.execute(update(Thread).where(Thread.id == asking.team.alis_chat).values(began_in="slack"))
+        await db.commit()
+    assert await asking.offered(WED, THU, FRI) is None
 
 
 async def test_everybody_for_themselves(asking: Asking) -> None:

@@ -77,6 +77,10 @@ class JobQueue(Protocol):
         messages are saved but no reply starts."""
         ...
 
+    async def workers(self) -> int:
+        """How many workers are alive. Each holds its own line to Slack (ADR 0063)."""
+        ...
+
     async def nudge(self) -> None:
         """Somebody watches a chat where nothing happens: if a job has waited for a while and no worker is
         there, ask for one again. Does nothing where the worker is always on."""

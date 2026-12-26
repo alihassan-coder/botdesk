@@ -4,7 +4,7 @@ whose worker sleeps does things too late."""
 
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -14,13 +14,16 @@ from sqlalchemy import inspect, select, update
 
 from src.core.database import Base, utcnow
 from src.jobs import tasks
-from src.jobs.queue import JobEnv
+from src.jobs.queue import Job, JobEnv
 from src.jobs.tasks import JOBS
 from src.models import (
     Approval,
     Bot,
     BotComputer,
     BotTool,
+    ChannelAccount,
+    ChannelApp,
+    ChannelChat,
     FollowUp,
     LocalTurn,
     Membership,
@@ -176,6 +179,42 @@ async def test_the_daily_email(world: World) -> None:
 
     await world.change(Membership, daily_email_handled_at=due)
     assert await world.next("send_away_emails", due - timedelta(hours=1)) == due + timedelta(days=1)
+
+
+async def test_a_slack_chat_that_rests_after_trouble(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing else in Slack's tables has a time of its own: a code that ran out is refused when it's used, old rows
+    are thrown away whenever the task runs, and a file is asked for again by a job for later."""
+    due, run = utcnow() + timedelta(minutes=30), world.run
+    assert run.requester_id is not None
+    app = ChannelApp(id=uuid.uuid4(), kind="slack", external_id="T1/A1", org_id=run.org_id, name="Acme", sealed_keys="")
+    account = ChannelAccount(id=uuid.uuid4(), channel_app_id=app.id, external_user_id="U1", external_team_id="T1")
+    account.external_dm_id, account.user_id = "D1", run.requester_id
+    chat = ChannelChat(channel_app_id=app.id, account_id=account.id, thread_id=run.thread_id, external_chat_id="D1")
+    chat.external_thread_id, chat.sent_up_to, chat.try_at = "1.0", 2**40, due
+    await world.save(app)
+    await world.save(account)
+    await world.save(chat)
+    told: list[str] = []
+
+    async def defer(job: Job, **_: Any) -> None:
+        told.append(job.task)
+
+    monkeypatch.setattr(world.env.runs.queue, "defer", defer)
+    monkeypatch.setattr(world.env.runs.channels, "in_use", None)  # the listener looked before there was an app
+    assert await world.next("catch_up_channels", due - HOUR) == due
+    assert await world.next("catch_up_channels", due) is None  # it was looked for, and tried
+    await world.do("catch_up_channels", due - MOMENT)
+    assert told == []
+    await world.do("catch_up_channels", due + MOMENT)
+    assert told == ["send_to_channel"]
+
+    # Where the worker sleeps Slack is off: no alarm, and nothing is done.
+    sleeps = world.env.settings.model_copy(update={"worker_sleeps": True})
+    monkeypatch.setattr(world.env.runs, "settings", sleeps)
+    world.env = replace(world.env, settings=sleeps)
+    assert await world.next("catch_up_channels", due - HOUR) is None
+    await world.do("catch_up_channels", due + MOMENT)
+    assert told == ["send_to_channel"]
 
 
 async def test_an_idle_computer(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy import func, select
 
 from src.core.database import utcnow
-from src.models import Message, Offer, Run
-from src.services import routine_service
+from src.models import Bot, Message, Offer, Run
+from src.services import routine_service, thread_service
 from tests.conftest import TEST_SETTINGS
 from tests.offers.conftest import EMAILS, KARACHI, Asking
 
@@ -29,7 +29,12 @@ async def test_yes_makes_the_routine_the_card_described(asking: Asking) -> None:
 
 
 async def test_it_really_runs_at_that_time_with_those_words(asking: Asking) -> None:
+    """In their own chat with the bot, also when they talk to it from Slack since (ADR 0063)."""
     await asking.answer(await asking.an_offer())
+    async with asking.team.db() as db:
+        scout = await db.get_one(Bot, asking.team.bot)
+        await thread_service.begin_dm(db, user_id=asking.team.ali, bot=scout, title="Lisbon", began_in="slack")
+        await db.commit()
     (routine,) = await asking.routines()
     due = datetime.fromisoformat(routine["nextRunAt"])
     assert due > utcnow() and (due + timedelta(hours=5)).strftime("%H:%M") == "09:00"  # Karachi

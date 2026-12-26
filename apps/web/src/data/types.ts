@@ -163,6 +163,8 @@ export interface Thread {
   lastMessagePreview: string;
   unread: number;
   pinned?: boolean;
+  /** It began in a messaging app (ADR 0063) and is about one thing, like a thread there. Every bot also has its one chat with you here (`directChat`). */
+  beganIn?: "slack";
 }
 
 /* ---------- Message parts (the cards inside a chat) ---------- */
@@ -1846,6 +1848,62 @@ export interface PushSettings {
   kinds: PushKinds;
   devices: PushDevice[];
 }
+
+/* ---------- Slack (ADR 0063) ---------- */
+
+/** The organization's own Slack app. Its keys never come back. */
+export interface SlackApp {
+  workspace: string;
+  url: string;
+  /** broken: `problem` says in one sentence what to do. */
+  state: "on" | "broken";
+  problem: string | null;
+  /** Another server seems to use the same keys, so some messages never get here. */
+  shared: boolean;
+  lastHeardAt: ISODate | null;
+  /** How many members connected. */
+  people: number;
+  /** Members may approve small things from Slack. */
+  approvals: boolean;
+}
+
+export interface SlackTeam {
+  /** Opens Slack with BotDesk's app filled in. */
+  makeAppUrl: string;
+  app: SlackApp | null;
+  /** Why this server can't have Slack at all, in one sentence. */
+  unavailable?: string | null;
+}
+
+export interface SlackKeys {
+  botKey: string;
+  appKey: string;
+}
+
+/** Your own connection. */
+export interface MySlack {
+  /** Null: the organization hasn't set Slack up. */
+  workspace: string | null;
+  working: boolean;
+  /** The organization's switch. Off, `mayApprove` does nothing. */
+  approvals: boolean;
+  openUrl: string | null;
+  account: {
+    name: string;
+    linkedAt: ISODate;
+    /** Who you chose; null: BotDesk picks. */
+    firstBotId: ID | null;
+    /** Who that is now. */
+    answersFirst: ID | null;
+    mayApprove: boolean;
+  } | null;
+  /** A code of yours is open until then. */
+  codeUntil: ISODate | null;
+  /** Why this server can't have Slack at all, in one sentence. */
+  unavailable?: string | null;
+}
+
+export type SlackCode = { ok: true; message: string; expiresAt: ISODate } | { ok: false; error: string };
 
 /** The report as a daily email. `available`: this server can send email. `minute`: of the day in UTC; null while off. */
 export interface DailyEmail {

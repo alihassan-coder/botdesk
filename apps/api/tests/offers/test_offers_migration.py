@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, inspect
 from src.models import Offer
 from tests.platform.test_migration_bindings import _alembic
 
-BEFORE, AFTER = "7d4a1f9c3e58", "a3f6d8b20c71"
+BEFORE, AFTER = "c4a7e1d93f58", "a3f6d8b20c71"
 
 
 def test_the_table_is_the_models(tmp_path: Path) -> None:

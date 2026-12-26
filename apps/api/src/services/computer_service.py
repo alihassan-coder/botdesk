@@ -46,6 +46,7 @@ from src.computers.orgo import MODEL_ID, OrgoComputers
 from src.core.config import Settings
 from src.core.database import utcnow
 from src.core.errors import BadRequest
+from src.core.tasks import until_empty
 from src.models import Bot, BotComputer
 from src.models import ComputerProvider as ProviderRow
 from src.schemas.computer import (
@@ -784,8 +785,7 @@ class Computers:
 
     async def settle(self) -> None:
         """Wait for background starts and stops (tests; shutting down)."""
-        while self._background:
-            await asyncio.gather(*list(self._background), return_exceptions=True)
+        await until_empty(self._background)
 
 
 def view_of(row: BotComputer, settings: Settings) -> ComputerOut:

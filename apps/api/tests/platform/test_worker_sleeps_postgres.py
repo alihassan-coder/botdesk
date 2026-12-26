@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from sqlalchemy import select, text, update
 
 from src.api.v1.routes import health
+from src.channels.slack.client import SlackKeys
 from src.core.database import create_engine, create_sessionmaker, utcnow
 from src.core.errors import Unavailable
 from src.core.vercel import Vercel, VercelTrouble
@@ -29,10 +30,11 @@ from src.jobs.sleep import Sleeper
 from src.jobs.tasks import JOBS
 from src.jobs.waking import WakingQueue, locked_state
 from src.main import create_app
-from src.models import Bot, Lesson, Offer, Routine, Run, User, WorkerState
+from src.models import Bot, ChannelApp, Lesson, Offer, Routine, Run, User, WorkerState
 from src.schemas.health import AlarmIn
 from tests.conftest import _client_for, _empty_database, pg_settings, postgres_url
 from tests.runs.test_runs_postgres import _bot_chat, _send
+from tests.support.slack_fake import APP_KEY, BOT_KEY, FakeSlack
 from tests.support.vercel_fake import FakeVercel, it_sleeps
 
 pytestmark = pytest.mark.postgres
@@ -680,6 +682,26 @@ async def test_a_request_that_needs_the_worker_wakes_it_before_the_answer(tmp_pa
         renamed = await client.patch(f"{org}/routines/{made.json()['id']}", json={"name": "The news"})
         assert renamed.status_code == 200, renamed.text
         assert vercel.asked == []
+
+
+async def test_a_change_of_slack_wakes_it_like_any_other_job(tmp_path: Path) -> None:
+    """Slack itself is off here (ADR 0063), but its keys can still be removed."""
+    vercel = FakeVercel()
+    async with _api(vercel, **it_sleeps(tmp_path)) as (app, client):
+        org, _thread = await _bot_chat(client)
+        hub = app.state.runs.channels
+        hub.slack.transport = FakeSlack().transport
+        async with app.state.runs.sessionmaker() as db:
+            slack = ChannelApp(kind="slack", external_id="T1/A1", org_id=uuid.UUID(org.rsplit("/", 1)[1]), name="Acme")
+            slack.sealed_keys = hub.seal(SlackKeys(bot=BOT_KEY, app=APP_KEY))
+            db.add(slack)
+            await db.commit()
+        await _asleep(app, vercel)
+        assert (await client.delete(f"{org}/slack")).status_code == 204
+        assert vercel.asked == [1]
+        async with app.state.runs.sessionmaker() as db:
+            waiting = await db.scalars(text("SELECT task_name FROM procrastinate_jobs WHERE status = 'todo'"))
+            assert "refresh_channel_apps" in list(waiting)
 
 
 async def test_more_requests_at_once_than_connections_wake_it_too(tmp_path: Path) -> None:

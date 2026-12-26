@@ -51,9 +51,11 @@ from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.browser.browsers import Browsers, local_browser_settings
+from src.channels.hub import ChannelHub
 from src.core.config import Settings
 from src.core.database import POOL_MAX_LIFETIME_SECONDS, IdleCheck, postgres_connect_args, utcnow
 from src.core.secrets import SecretBox
+from src.core.tasks import until_empty
 from src.jobs.queue import Job, JobQueue, run_key, run_lock
 from src.mcp.client import McpNetwork
 from src.models import Run
@@ -202,6 +204,8 @@ class RunManager:
         # Notifications on people's phones (ADR 0048). main.py points its `transport` at the app's outbound
         # network (tests); without it, through the guard against private addresses.
         self.push = PushSender(settings)
+        # Slack (ADR 0063). main.py points its `slack.transport` at the app's outbound network (tests).
+        self.channels = ChannelHub(settings)
         # Bots that come back by themselves (ADR 0054).
         self.follow_ups = FollowUpTools(sessionmaker, lambda: self.registry, self.bus)
         # Each organization's LangSmith tracing, when it set it up (ADR 0023).
@@ -461,7 +465,8 @@ class RunManager:
         (tests use this). A run that pauses for approval counts as finished: its job has ended."""
         await self.queue.wait_until_idle()
         while self._background or self._unstoppable:
-            await asyncio.gather(*self._background, *self._unstoppable, return_exceptions=True)
+            await until_empty(self._background)
+            await until_empty(self._unstoppable)
             await self.queue.wait_until_idle()  # a background task may have started a run
 
     async def recover_after_restart(self) -> None:
@@ -510,6 +515,7 @@ class RunManager:
         await asyncio.gather(*self._unstoppable, return_exceptions=True)
         if self.browsers is not None:
             await self.browsers.close()
+        await self.channels.close()
         self.tracing.flush()
 
     # The life of one run

@@ -204,4 +204,7 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] A long task goes on by itself for up to three more rounds while its plan isn't done and it gets somewhere, and a routine runs again though nobody answered its last question ([ADR 0054](adr/0054-bots-that-come-back-and-carry-on.md))
 - [x] A bot learns from being corrected: change, refuse or undo something it did, and it asks once whether to always do it like that. After your yes it does, for you or for everyone, and its page shows what it was taught and whether it's corrected less ([ADR 0062](adr/0062-lessons-from-corrections.md)). Not tried with a real model yet
 - [x] A bot notices that you ask it for the same thing at the same time, three days or three weeks running, and offers to do it by itself. After your yes it's a routine, from your own words ([ADR 0065](adr/0065-bots-that-offer-to-do-it-by-themselves.md))
+- [x] Write to your bots from Slack: connect once with a code, one Slack thread is one chat, files both ways, small things approved there with a button, follow-ups and routines arrive by themselves ([ADR 0063](adr/0063-talk-to-bots-from-slack.md)). Tested against a pretend Slack only
+- [ ] Slack, next: one session with a real Slack ([checklist](testing/slack.md)); the mailbox for a server that sleeps (its parts are there, the queue isn't connected); each bot's own picture; "You wrote in BotDesk" in the thread
+- [ ] Slack, later: channels, voice clips, forwarded messages, chats and approvals that began in BotDesk; then Telegram
 - [ ] Mobile app

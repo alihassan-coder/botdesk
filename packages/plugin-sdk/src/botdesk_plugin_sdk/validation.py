@@ -81,6 +81,8 @@ def manifest_problems(manifest: object) -> list[str]:
             problems.append(f"{label}: gives_addresses needs untrusted_output (pages of the web are outside text)")
         if tool.earnable and tool.risk != "write-external":
             problems.append(f"{label}: only a write-external tool can be earnable, not {tool.risk}")
+        if tool.approve_in_chat and tool.risk not in ("write-internal", "write-external", "external-send"):
+            problems.append(f"{label}: a {tool.risk} tool can't be approved in a messaging app")
         if tool.risk_of is not None and tool.risk in ("read", "write-internal"):
             problems.append(f"{label}: risk_of needs a tool that changes something outside BotDesk, not {tool.risk}")
         if not (isinstance(tool.args_model, type) and issubclass(tool.args_model, BaseModel)):

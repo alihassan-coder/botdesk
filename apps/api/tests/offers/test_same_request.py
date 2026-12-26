@@ -1,9 +1,12 @@
-"""When two messages ask for the same thing (ADR 0065): the same words, however they were typed that morning. Another
-number, date, name, address or link is another request."""
+"""When two messages ask for the same thing (ADR 0065): the same words in the same order, however they were typed that
+morning. Another number, date, name, address or link is another request, and so is another order."""
+
+import time
+from collections.abc import Callable
 
 import pytest
 
-from src.runtime.same_request import mostly_in, same_request, stands_alone
+from src.runtime.same_request import MOST_CHARACTERS, asks_for, mostly_in, same_request, stands_alone
 
 EMAILS = "Summarise yesterday's new emails"
 
@@ -26,7 +29,6 @@ SAME = {
     "one of them or more": ("Check the new lead in HubSpot", "Check the new leads in HubSpot"),
     "from typed as form": ("List what came in from customers", "List what came in form customers"),
     "e-mail and email": ("Read my new e-mails first", "Read my new emails first"),
-    "the end said first": (EMAILS, "Yesterday's new emails, please summarise"),
     "the same number": ("Send me the top 5 leads", "please send me the top 5 leads"),
     "the same name": ("Send Sara the open invoices", "send Sara the open invoice"),
     "emoji": (EMAILS, "Summarise yesterday's new emails \U0001f64f"),
@@ -60,7 +62,21 @@ ANOTHER = {
     "the other way round": ("Translate this from German to English", "Translate this from English to German"),
     "the other way round, small": ("compare sales with costs", "compare costs with sales"),
     "whose is whose": ("Send Sara Ali's report", "Send Ali Sara's report"),
+    "the end said first": (EMAILS, "Yesterday's new emails, please summarise"),
+    "a not that moved": (
+        "Pay the open invoices, don't remind the customers",
+        "Don't pay the open invoices, remind the customers",
+    ),
+    "a not that moved, German": ("Prüfe die Mails, nicht die Termine", "Prüfe nicht die Mails, die Termine"),
     "a not": ("Do send the open invoices", "Don't send the open invoices"),
+    "a not that looks like a slip": ("Zeig mir kleine Rechnungen von heute", "Zeig mir keine Rechnungen von heute"),
+    "not and nothing": ("Sag dem Team nicht Bescheid", "Sag dem Team nichts Bescheid"),
+    "a not, mistyped": ("Send Sara without the invoices", "Send Sara withou the invoices"),
+    "a number in words": ("Show me three new leads", "Show me there new leads"),
+    "a number in words, mistyped": ("Show me eighteen new leads", "Show me eigteen new leads"),
+    "a number in German": ("Zeig mir sechzehn neue Leads", "Zeig mir sechzhen neue Leads"),
+    "a name, mistyped": ("Send Fernando the open invoices", "send Fernado the open invoices"),
+    "a name, small and mistyped": ("ask our friend Fernando for news", "ask our friend fernado for news"),
     "a not at the end": ("Send the invoices that are paid", "Send the invoices that are not paid"),
     "paid and unpaid": ("List all the paid invoices", "List all the unpaid invoices"),
     "a letter that makes a name of it": ("Tell karin the new plan", "Tell karina the new plan"),
@@ -97,7 +113,7 @@ def test_another_request(one: str, other: str) -> None:
         "Where is order 4711 now",
         "Prepare me for Monday's team meeting",
         "Send Sara the numbers at 9:30",
-        "Is the shop up? It should answer 24/7",
+        "Is the shop up? We promised 24/7",
         "You may sum up the new orders",
         "کل کی نئی ای میلز کا خلاصہ بنائیں",
         "昨日の新しいメールを要約して",
@@ -132,6 +148,47 @@ def test_it_says_all_it_needs(text: str) -> None:
 )
 def test_it_needs_something_that_isnt_in_it_or_passes(text: str) -> None:
     assert not stands_alone(text)
+
+
+def least_time(work: Callable[[], object]) -> float:
+    """In seconds, of the computing alone: the best of a few times, for a computer that does other things too."""
+    took = []
+    for _ in range(5):
+        began = time.perf_counter()
+        work()
+        took.append(time.perf_counter() - began)
+    return min(took)
+
+
+def test_three_hundred_messages_take_no_time() -> None:
+    """It runs on the server's one thread, where all runs wait for it. The longest that count, all alike at first."""
+    start = " ".join(["Summarise what customers wrote about our überall products"] * 6)
+    this = f"{start} today"
+    assert 300 < len(this) <= MOST_CHARACTERS
+    others = [f"{start} number{chr(97 + n % 26)}{chr(97 + n // 26)}" for n in range(300)]
+    pasted = ["A long text somebody pasted. " * 4000] * 300
+
+    def compare() -> list[str]:
+        same = asks_for(this)
+        return [text for text in (*others, *pasted) if same(text)]
+
+    assert compare() == []
+    assert least_time(compare) < 0.05
+
+
+def test_it_never_reads_a_long_text() -> None:
+    """Not even one that asks for the same."""
+    long = f"{EMAILS} {'please ' * 80}"
+    assert len(long) > MOST_CHARACTERS
+    assert not same_request(EMAILS, long)
+
+
+def test_a_long_routine_is_read_in_no_time() -> None:
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    routine = " ".join(f"{letters[n % 26]}ord{letters[n // 26 % 26]} überall" for n in range(1500))
+    request = " ".join(f"{letters[n % 26]}ort{letters[n % 7]} here" for n in range(40))
+    assert not mostly_in(request, routine)
+    assert least_time(lambda: mostly_in(request, routine)) < 0.05
 
 
 def test_the_bots_name_is_no_word_of_the_request() -> None:

@@ -53,6 +53,15 @@ interface Attached {
   waitingForDebugger: boolean;
 }
 
+/**
+ * Ends this very process (its number, and when it began) once the app is gone, and not a moment after: it has the ends of
+ * the pipes the app talks to it by, so Chrome doesn't notice before.
+ */
+const KEEPER = `began=$(ps -o lstart= -p "$1") && [ -n "$began" ] || exit 1
+echo kept
+read -r _
+[ "$(ps -o lstart= -p "$1")" = "$began" ] && kill -9 "$1"`;
+
 export class Chrome {
   private readonly pending = new Map<number, { resolve(result: Record<string, unknown>): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
@@ -97,6 +106,7 @@ export class Chrome {
     const child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: false });
     const chrome = new Chrome(child, child.stdio[3] as Writable, child.stdio[4] as Readable);
     try {
+      await chrome.keep();
       await chrome.send("Target.setDiscoverTargets", { discover: true }, undefined, START_MS); // tells of tabs that close
       await chrome.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] }); // and of new ones
     } catch (error) {
@@ -108,6 +118,26 @@ export class Chrome {
 
   get pid(): number | undefined {
     return this.child.pid;
+  }
+
+  /**
+   * What a page wanted to send is held as long as the app talks to Chrome. If the app dies, Chrome would let it all go
+   * before it ends too. Windows ends what an app started together with it; elsewhere a small process of its own does.
+   */
+  private async keep(): Promise<void> {
+    if (process.platform === "win32") return;
+    const [, , , to, from] = this.child.stdio;
+    const keeper = spawn("/bin/sh", ["-c", KEEPER, "botdesk-keeper", String(this.child.pid)], { stdio: ["pipe", "pipe", "ignore", to as Writable, from as Readable], detached: true });
+    this.child.once("exit", () => keeper.stdin?.end());
+    keeper.stdin?.on("error", () => undefined);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Nothing watches over the browser.")), ANSWER_MS);
+      const gone = () => (clearTimeout(timer), reject(new Error("Nothing watches over the browser.")));
+      keeper.once("error", gone);
+      keeper.once("exit", gone);
+      keeper.stdout?.once("data", () => (clearTimeout(timer), resolve()));
+    });
+    keeper.unref();
   }
 
   on(listener: (event: CdpEvent) => void): () => void {

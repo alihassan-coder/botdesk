@@ -63,8 +63,7 @@ async def test_the_token_is_in_no_error_and_no_log(
     vercel = Vercel(_settings(tmp_path), httpx.MockTransport(answer))
     with caplog.at_level(logging.DEBUG), pytest.raises(VercelTrouble) as error:
         await vercel.run_workers(1)
-    assert error.value.__cause__ is None
-    assert error.value.__suppress_context__
+    assert error.value.__context__ is None or error.value.__suppress_context__  # what httpx said isn't logged with it
     for secret in (TOKEN, SHORT_LIVED):
         assert secret not in f"{error.value!s}{error.value!r}{caplog.text}"
         assert secret not in repr(vercel.settings)

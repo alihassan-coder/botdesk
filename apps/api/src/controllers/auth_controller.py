@@ -45,8 +45,12 @@ def options(settings: Settings) -> AuthOptionsOut:
     )
 
 
-async def me(db: AsyncSession, user: User) -> MeOut:
-    return MeOut(user=UserOut.model_validate(user), organizations=await organization_service.orgs_for_user(db, user))
+async def me(db: AsyncSession, settings: Settings, user: User) -> MeOut:
+    return MeOut(
+        user=UserOut.model_validate(user),
+        organizations=await organization_service.orgs_for_user(db, user),
+        worker_sleeps=settings.worker_sleeps,
+    )
 
 
 async def sign_up(
@@ -64,7 +68,7 @@ async def sign_up(
     token = await auth_service.start_session(db, user, days=settings.session_days)
     await db.commit()
     _set_session_cookie(response, settings, token)
-    return await me(db, user)
+    return await me(db, settings, user)
 
 
 async def sign_in(
@@ -75,7 +79,7 @@ async def sign_in(
     token = await auth_service.start_session(db, user, days=settings.session_days)
     await db.commit()
     _set_session_cookie(response, settings, token)
-    return await me(db, user)
+    return await me(db, settings, user)
 
 
 async def sign_out(db: AsyncSession, settings: Settings, response: Response, token: str | None) -> None:
@@ -120,10 +124,10 @@ async def reset_password(db: AsyncSession, body: ResetPasswordIn, *, limiter: Ra
     return MessageOut(message="Password changed. Sign in with your new password.")
 
 
-async def update_profile(db: AsyncSession, user: User, body: ProfileUpdate) -> MeOut:
+async def update_profile(db: AsyncSession, settings: Settings, user: User, body: ProfileUpdate) -> MeOut:
     await auth_service.update_profile(db, user, name=body.name, handle=body.handle, timezone=body.timezone)
     await db.commit()
-    return await me(db, user)
+    return await me(db, settings, user)
 
 
 async def change_password(db: AsyncSession, user: User, body: ChangePasswordIn, token: str | None) -> MessageOut:

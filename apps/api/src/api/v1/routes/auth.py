@@ -46,9 +46,9 @@ async def sign_out(request: Request, response: Response, db: Db, settings: AppSe
 
 
 @router.get("/me")
-async def me(user: CurrentUser, db: Db) -> MeOut:
+async def me(user: CurrentUser, db: Db, settings: AppSettings) -> MeOut:
     """Who is signed in. 401 if nobody is."""
-    return await auth_controller.me(db, user)
+    return await auth_controller.me(db, settings, user)
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
@@ -72,9 +72,9 @@ async def reset_password(body: ResetPasswordIn, db: Db, limiter: Limiter, ip: Cl
 
 
 @router.patch("/me")
-async def update_profile(body: ProfileUpdate, user: CurrentUser, db: Db) -> MeOut:
+async def update_profile(body: ProfileUpdate, user: CurrentUser, db: Db, settings: AppSettings) -> MeOut:
     """Change your name or @handle (handles are unique), or your time zone (the web keeps it up to date)."""
-    return await auth_controller.update_profile(db, user, body)
+    return await auth_controller.update_profile(db, settings, user, body)
 
 
 @router.post("/change-password")

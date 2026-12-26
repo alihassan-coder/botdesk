@@ -154,7 +154,7 @@ class JobRegistry:
                 raise ValueError(f"{name!r} must say when it's needed next (`next_due`): the worker may be asleep.")
             self.tasks[name] = task
             for column in watches:
-                self.watched[column.class_].add(column.key)
+                self.watched[column.parent.mapper.class_].add(column.key)
             return handler
 
         return register

@@ -1,9 +1,10 @@
 import { act, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actions, getStoreSnapshot as state } from "@/data/store";
-import { signInOnApi, withFakeApi } from "@/test/fake-api";
+import { apiMe, signInOnApi, withFakeApi } from "@/test/fake-api";
 import { renderUI } from "@/test/render";
 import { PausedNotice } from "./paused-notice";
+import { ThreadHeader } from "./thread-header";
 
 /** Enough of the browser's EventSource for a chat to open. */
 class QuietEventSource {
@@ -34,7 +35,13 @@ describe("a message no worker picks up", () => {
     actions.openThread("t1");
     await vi.waitFor(() => expect(state().runs).toHaveLength(runs.length));
     vi.useFakeTimers();
-    renderUI(<PausedNotice threadId="t1" />);
+    const chat = state().threads.find((t) => t.id === "t1")!;
+    renderUI(
+      <>
+        <ThreadHeader thread={chat} onToggleDetails={() => {}} />
+        <PausedNotice threadId="t1" />
+      </>,
+    );
   }
   const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
 
@@ -42,9 +49,9 @@ describe("a message no worker picks up", () => {
     api.routes[HEALTH] = { status: 503, body: { detail: "No worker is taking jobs.", code: "worker_stopped" } };
     await openChatWith(run("r1", "queued"));
 
-    await pass(5);
+    await pass(19);
     expect(checks()).toBe(0); // a reply normally starts at once: don't ask, don't alarm
-    await pass(15);
+    await pass(1);
     expect(screen.getByRole("status")).toHaveTextContent("Bots are paused right now");
     expect(screen.getByRole("status")).toHaveTextContent("Your message is saved");
   });
@@ -80,6 +87,44 @@ describe("a message no worker picks up", () => {
     await openChatWith(run("r1", "running"), run("r2", "queued"));
     await pass(120);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("doesn't ask about somebody else's message", async () => {
+    await openChatWith({ ...run("r1", "queued"), requesterId: "u2" });
+    await pass(120);
+    expect(checks()).toBe(0);
+  });
+
+  describe("on a server whose worker sleeps", () => {
+    beforeEach(() => {
+      api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, workerSleeps: true } };
+      api.routes[HEALTH] = { status: 200, body: { status: "ok" } };
+    });
+
+    it("says that the bot is waking up, until its reply starts", async () => {
+      await openChatWith(run("r1", "queued"));
+      await pass(1);
+      expect(screen.queryByText("Waking up…")).not.toBeInTheDocument(); // an awake one takes it before that
+      await pass(1);
+      expect(screen.getByRole("status", { name: /is waking up$/ })).toBeInTheDocument();
+      expect(screen.getAllByText("Waking up…")).toHaveLength(2); // in the chat, and at the bot's name
+      await pass(30);
+      expect(screen.queryByText("Bots are paused right now")).not.toBeInTheDocument();
+      expect(screen.getAllByText("Waking up…")).toHaveLength(2);
+    });
+
+    it("says that bots are paused when it couldn't be woken", async () => {
+      api.routes[HEALTH] = { status: 503, body: { detail: "No worker is taking jobs.", code: "worker_stopped" } };
+      await openChatWith(run("r1", "queued"));
+      await pass(20);
+      expect(screen.getByRole("status")).toHaveTextContent("Bots are paused right now");
+    });
+
+    it("says nothing of it while a reply is being written", async () => {
+      await openChatWith(run("r1", "running"), run("r2", "queued"));
+      await pass(10);
+      expect(screen.queryByText("Waking up…")).not.toBeInTheDocument();
+    });
   });
 
   it("doesn't ask when every reply has started", async () => {

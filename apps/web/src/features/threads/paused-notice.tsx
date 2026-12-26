@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import { CirclePause } from "lucide-react";
 import { actions, useIsWaitingToStart } from "@/data/store";
+import { WakingLine } from "./waking-line";
 
-/** A reply normally starts within a second, or after the one being written. Waiting this long, we ask the server why. */
-const FIRST_CHECK_MS = 15_000;
+/**
+ * A reply normally starts within a second, after the one being written, or once the server's worker is up.
+ * Waiting this long, we ask the server why.
+ */
+const FIRST_CHECK_MS = 20_000;
 const NEXT_CHECK_MS = 60_000;
 
 /**
@@ -12,10 +16,10 @@ const NEXT_CHECK_MS = 60_000;
  */
 export function PausedNotice({ threadId }: { threadId: string }) {
   // Remounted for each wait, so an old answer never shows on a new message.
-  return useIsWaitingToStart(threadId) ? <WaitingToStart key={threadId} /> : null;
+  return useIsWaitingToStart(threadId) ? <WaitingToStart key={threadId} threadId={threadId} /> : null;
 }
 
-function WaitingToStart() {
+function WaitingToStart({ threadId }: { threadId: string }) {
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
@@ -33,7 +37,7 @@ function WaitingToStart() {
     };
   }, []);
 
-  if (!paused) return null;
+  if (!paused) return <WakingLine threadId={threadId} />;
   return (
     <div role="status" className="flex w-full max-w-[560px] items-center gap-3 rounded-2xl border border-dashed px-3.5 py-2.5 text-[13px]">
       <CirclePause className="size-4 shrink-0 text-muted-foreground" aria-hidden />

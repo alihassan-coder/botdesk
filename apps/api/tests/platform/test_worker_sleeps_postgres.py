@@ -402,6 +402,7 @@ async def test_a_request_that_needs_the_worker_wakes_it_before_the_answer(tmp_pa
         await asleep()
         run_id = await _send(client, thread, "Hi Scout")
         assert vercel.asked == [1]
+        assert (await client.get("/api/v1/auth/me")).json()["workerSleeps"]  # so the page says "Waking up…"
 
         await asleep()  # nobody came: Stop doesn't need a worker
         assert (await client.post(f"{org}/runs/{run_id}/cancel")).json()["status"] == "cancelled"

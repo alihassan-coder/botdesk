@@ -137,6 +137,8 @@ interface State {
   guest: boolean;
   /** API only: true while the server's database doesn't answer (ADR 0061). Nothing is lost, and it's asked again by itself. */
   databaseAway: boolean;
+  /** API only: the server's worker is only there for work (ADR 0061), so a message may first wait until it's up. */
+  workerSleeps: boolean;
   /** MOCK: email → password. Replaced by Better Auth on the API. */
   passwords: Record<string, string>;
   bots: Bot[];
@@ -252,6 +254,7 @@ function seed(): State {
     authStatus: "unknown",
     guest: false,
     databaseAway: false,
+    workerSleeps: false,
     passwords: mock.mockPasswords,
     bots: mock.bots,
     botsLoading: false,
@@ -534,7 +537,7 @@ function startApiSession(me: ApiMe) {
   const org = linked ?? orgs.find((o) => o.id === rememberedOrgId()) ?? orgs[0];
   if (linked && linked.id !== rememberedOrgId()) void messageCache.clear(); // another one's chats, as in `switchToOrg`
   const user = toUser(me.user, org?.role ?? "member");
-  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] }, push: null }));
+  set((st) => ({ ...st, orgs, users: [user], invitations: [], currentUserId: user.id, authStatus: "signed-in", desktops: { status: "loading", items: [] }, push: null, workerSleeps: me.workerSleeps ?? false }));
   if (org) enterOrg(org);
   keepTimeZone(me);
 }
@@ -5663,9 +5666,26 @@ export const useLatestThreadId = () => useStore(useCallback((s: State) => [...s.
 /** API only: whether this chat's messages have arrived. Undefined in the mock, which has them all. */
 export const useThreadLoad = (threadId: string) => useStore(useCallback((s: State) => s.threadLoads[threadId], [threadId]));
 
-/** True while a message in this chat waits for its reply to start: for a moment, or behind a reply being written. */
+/** True while a message of yours in this chat waits for its reply to start: for a moment, or behind a reply being written. */
 export const useIsWaitingToStart = (threadId: string) =>
-  useStore(useCallback((s: State) => s.runs.some((r) => r.threadId === threadId && r.queued), [threadId]));
+  useStore(
+    useCallback(
+      (s: State) => s.runs.some((r) => r.threadId === threadId && r.queued && (r.requesterId ?? s.currentUserId) === s.currentUserId),
+      [threadId],
+    ),
+  );
+
+/** True while a message in this chat waits for the server's worker, and not behind a reply (ADR 0061). */
+export const useIsWaitingForWorker = (threadId: string) =>
+  useStore(
+    useCallback(
+      (s: State) => {
+        const runs = s.workerSleeps ? s.runs.filter((r) => r.threadId === threadId) : [];
+        return runs.some((r) => r.queued) && runs.every((r) => r.queued);
+      },
+      [threadId],
+    ),
+  );
 
 /** API only: whether this run is still going (or waits its turn, or for someone). */
 export const useIsRunGoing = (runId: string | undefined) =>

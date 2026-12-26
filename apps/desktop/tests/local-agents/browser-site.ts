@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -19,8 +20,10 @@ type Page = string | ((url: URL, request: IncomingMessage) => string | { redirec
 export const program = findBrowser();
 
 export class Sites {
-  /** What was asked for with something else than GET, and any address that isn't a page: "POST /order a=1". */
+  /** What was asked for with something else than GET, any address that isn't a page, and each message on an open line: "POST /order a=1", "MESSAGE /line hello". */
   readonly sent: string[] = [];
+  /** The open lines (WebSockets): each answers "got " and the message. */
+  readonly lines = new Set<Socket>();
   private server!: Server;
   private folder!: string;
   chrome!: Chrome;
@@ -44,7 +47,28 @@ export class Sites {
         const made = typeof page === "function" ? page(url, request) : (page ?? "<!doctype html><title>Done</title><p>Done</p>");
         if (made === null) return void request.socket.destroy();
         if (typeof made !== "string") return void response.writeHead(302, { location: made.redirect }).end();
-        response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(made.startsWith("<!doctype") ? made : `<!doctype html>${made}`);
+        const isScript = url.pathname.endsWith(".js");
+        response.writeHead(200, { "content-type": `text/${isScript ? "javascript" : "html"}; charset=utf-8`, "cache-control": "no-store" }).end(isScript || made.startsWith("<!doctype") ? made : `<!doctype html>${made}`);
+      });
+    });
+    this.server.on("upgrade", (request, socket: Socket) => {
+      const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      this.lines.add(socket);
+      socket.on("error", () => undefined);
+      socket.on("close", () => this.lines.delete(socket));
+      let left = Buffer.alloc(0);
+      socket.on("data", (chunk: Buffer) => {
+        for (left = Buffer.concat([left, chunk]); left.length >= 6; ) {
+          const [long, at] = (left[1] & 127) === 126 ? [left.readUInt16BE(2), 4] : [left[1] & 127, 2];
+          if (left.length < at + 4 + long) return;
+          const said = Buffer.from(left.subarray(at + 4, at + 4 + long).map((byte, index) => byte ^ left[at + (index % 4)]));
+          if ((left[0] & 15) === 8) return void socket.end();
+          left = left.subarray(at + 4 + long);
+          this.sent.push(`MESSAGE ${request.url} ${said}`);
+          const answer = Buffer.from(`got ${said}`).subarray(0, 125);
+          socket.write(Buffer.concat([Buffer.from([129, answer.length]), answer]));
+        }
       });
     });
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
@@ -55,6 +79,7 @@ export class Sites {
   }
 
   async stop(): Promise<void> {
+    for (const line of this.lines) line.destroy();
     await this.chrome?.close();
     this.server?.close();
     if (this.folder) await rm(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

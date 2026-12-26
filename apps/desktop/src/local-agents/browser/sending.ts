@@ -3,6 +3,7 @@
  * a person can read. A press can do anything; this is what it did. What can't be read is said, never left out. Pure.
  */
 import { siteOf } from "./page";
+import { MESSAGE } from "./sockets";
 import { addressSoundsFinal, formSoundsFinal, holdsAccountNumber, soundsFinal, soundsLikeCode, soundsPrivate } from "./words";
 
 /** A request as Chrome tells of it, before it leaves. */
@@ -107,6 +108,12 @@ export function hasOnlyQueries(document: string): boolean {
     if (depth === 0 && token === "}") isNew = true;
   }
   return depth === 0 && isNew && kinds.length > 0 && kinds.every((kind) => ["{", "query", "fragment"].includes(kind));
+}
+
+/** A message that only keeps an open line open: "ping", or a number. */
+export function isBeating(request: PageRequest): boolean {
+  const said = request.method === MESSAGE ? bodyOf(request)!.toString("utf8").trim() : "x";
+  return said.length < 100 && /^(?:\d{0,2}|"?(?:ping|pong|heart_?beat|keep_?alive|primus::p[io]ng::\d+)"?|\{"(?:type|event|op|action|method|cmd)":"(?:ping|pong|heart_?beat|keep_?alive)"[^{}]*\}|\{"op":1,"d":(?:null|\d+)\})$/i.test(said);
 }
 
 /* ---------- What's in it, for a person ---------- */

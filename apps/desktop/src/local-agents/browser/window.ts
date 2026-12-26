@@ -7,7 +7,7 @@
  * something leaves the browser before a person has seen it (`fateOf`). What a press brings about waits, and a yes lets
  * go exactly that. And every request for a page is held against what the step may lead to (`Reach`).
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab, Paused, Taker } from "./chrome";
@@ -32,6 +32,8 @@ const PICTURE_MS = 5_000;
 const PICTURE_WIDTH = 1_280;
 /** How long after a press what a page sends still comes of it. After that it's the page's own idea. */
 const PRESS_MS = 15_000;
+/** How many cards one press brings at most. A page that goes on sending after that does it by itself. */
+const MAX_CARDS = 5;
 /** How long a page gets to send something for a press that says it will. */
 const FINAL_MS = 1_200;
 /** What comes within this of another belongs with it. */
@@ -127,7 +129,9 @@ export class Tab implements BrowserDriver, Taker {
   /** What was done last that a file can come of. */
   private acted = { at: 0, document: "", by: "press" as "address" | "press", files: 0 };
   /** What the bot pressed last; null once the page may send nothing for it any more. */
-  private press: (Step & { at: number }) | null = null;
+  private press: (Step & { at: number; cards: number }) | null = null;
+  /** What pages sent by themselves, and how often: what they say all the time isn't for a press. */
+  private readonly habits = new Map<string, number>();
   /** It fills in a field, and nothing more. */
   private fills = false;
   /** What the page asked about it. */
@@ -460,7 +464,8 @@ export class Tab implements BrowserDriver, Taker {
       return true;
     }
     // What comes next belongs to it still, and is asked about by itself. What's only read by then shows how it went.
-    this.press = { ...shown.waiting, isFinal: false, isConsent: false, at: Date.now() };
+    const cards = (this.press?.cards ?? 0) + 1;
+    this.press = cards < MAX_CARDS ? { ...shown.waiting, isFinal: false, isConsent: false, at: Date.now(), cards } : null;
     const isSent = await this.lets(shown.paused);
     if (isSent) return true;
     this.givenUp++;
@@ -497,7 +502,8 @@ export class Tab implements BrowserDriver, Taker {
       this.went.set(paused.id, request.url);
       return isPage ? this.leaves(sheet, paused) : void this.chrome.goes(paused);
     }
-    const moment: Moment = { isPersons: this.persons, isFree: !sheet.used, press: this.press && Date.now() - this.press.at < PRESS_MS ? this.press : null };
+    const press = this.press && Date.now() - this.press.at < PRESS_MS ? this.press : null;
+    const moment: Moment = { isPersons: this.persons, isFree: !sheet.used, press: this.isHabit(request, press !== null) ? null : press };
     switch (fateOf({ request, isPage, type, page: sheet.url }, moment)) {
       case "waits":
         this.held.push(paused);
@@ -514,6 +520,15 @@ export class Tab implements BrowserDriver, Taker {
       case "quietly":
         return this.chrome.fails(paused);
     }
+  }
+
+  /** Whether pages send just this all the time, also when nothing was pressed. */
+  private isHabit(request: PageRequest, isPressed: boolean): boolean {
+    if (isReading(request)) return false;
+    const what = createHash("sha256").update(JSON.stringify([request.method, request.url, request.postDataEntries])).digest("base64");
+    const often = this.habits.get(what) ?? 0;
+    if (!isPressed && (often > 0 || this.habits.size < 1_000)) this.habits.set(what, often + 1);
+    return often > 1;
   }
 
   /* ---------- Pictures, and the person ---------- */
@@ -652,7 +667,7 @@ export class Tab implements BrowserDriver, Taker {
       isDoing = true;
       this.asks = "";
       this.acts("press");
-      this.press = press && { ...press, at: Date.now() };
+      this.press = press && { ...press, at: Date.now(), cards: 0 };
       this.fills = !press;
     };
     try {
@@ -717,8 +732,8 @@ export class Tab implements BrowserDriver, Taker {
     ]);
   }
 
-  meets({ kind, tab, session }: Parameters<Taker["meets"]>[0]): void {
-    if (kind === "window" && this.isShowing(tab)) void this.watches(session).catch(() => undefined);
+  meets(tab: string, session: string): void {
+    if (this.isShowing(tab)) void this.watches(session).catch(() => undefined);
   }
 
   private async shut({ target }: Sheet): Promise<void> {

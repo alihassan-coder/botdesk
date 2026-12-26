@@ -1,5 +1,6 @@
 import { kindOf, onlySearches, type Found } from "./page";
-import { isConsentService, isCounting, isDisguised, isReading, onlyAsks, type PageRequest } from "./sending";
+import { isBeating, isConsentService, isCounting, isDisguised, isReading, onlyAsks, type PageRequest } from "./sending";
+import { MESSAGE } from "./sockets";
 import { addressSoundsFinal, soundsFinal } from "./words";
 
 /*
@@ -43,8 +44,8 @@ const COUNTS = /(?:^|\/)(?:analytics|telemetry|metrics|collect|beacons?|rum|csp-
 export function fateOf({ request, isPage, type, page }: Request, { isPersons, isFree, press }: Moment): Fate {
   if (isPersons) return "goes";
   if (isReading(request)) return press && !press.isConsent && ASKS.has(type) && (press.isFinal || addressSoundsFinal(request.url)) ? "waits" : "goes";
-  if (!isPage && (onlyAsks(request) || isCounting(request.url, page))) return "goes";
-  if (isFree) return request.method === "POST" && !isDisguised(request) && !isPage ? "goes" : "quietly";
+  if (!isPage && (onlyAsks(request) || isCounting(request.url, page) || isBeating(request))) return "goes";
+  if (isFree) return (request.method === "POST" || request.method === MESSAGE) && !isDisguised(request) && !isPage ? "goes" : "quietly";
   if (press?.isConsent) return isConsentService(request.url, page) && !isPage ? "goes" : "quietly";
   if (!isPage && COUNTS.test(new URL(request.url).pathname)) return "quietly";
   return press ? "waits" : "refused";

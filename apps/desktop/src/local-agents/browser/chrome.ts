@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { PageRequest } from "./sending";
+import { Sockets } from "./sockets";
 
 export type CdpEvent = { method: string; params: Record<string, unknown>; sessionId?: string };
 
@@ -20,7 +21,7 @@ export interface NewTab {
   opener: string;
 }
 
-/** What a tab, a window in it or a worker wants to send or get, before it leaves the browser. It waits until it's let go or refused. */
+/** What a tab, a window in it or a worker wants to send or get, before it leaves the browser: a request, or a message on an open line. It waits until it's let go or refused. */
 export interface Paused {
   id: string;
   request: PageRequest;
@@ -37,8 +38,8 @@ export interface Paused {
 export interface Taker {
   /** Whether it takes a new tab, and then lets it go itself (`letGo`). One nobody takes is the person's own. */
   takesTab(tab: NewTab): boolean;
-  /** Something in a tab with a process of its own: a window of another site, or a worker. It stands still until this has answered. */
-  meets(part: { kind: "window" | "worker"; tab: string; session: string }): void;
+  /** A window of another site in a tab, with a process of its own. It stands still until this has answered. */
+  meets(tab: string, session: string): void;
   /** How much a request is its own: 0 for not at all. The one it's most of has to let it go or refuse it. */
   claims(paused: Paused): number;
   takesRequest(paused: Paused): void;
@@ -74,7 +75,7 @@ export function hasScreen(platform = process.platform, env: NodeJS.ProcessEnv = 
 
 interface Attached {
   sessionId: string;
-  targetInfo: { targetId: string; type: string; openerId?: string };
+  targetInfo: { targetId: string; type: string; url: string; openerId?: string };
   waitingForDebugger: boolean;
 }
 
@@ -94,6 +95,10 @@ export class Chrome {
   /** The tab each frame and each session is in. */
   private readonly frames = new Map<string, string>();
   private readonly sessions = new Map<string, string>();
+  private readonly sockets = new Sockets(
+    (method, params, session) => this.send(method, params, session),
+    (id, request, session) => this.offers({ id, request, tab: this.tabOf(session), frame: "", isPage: false, type: "WebSocket", before: "" }),
+  );
   private next = 1;
   private left = "";
   closed = false;
@@ -192,10 +197,12 @@ export class Chrome {
 
   /** Sends it, just as it is. False when the page doesn't want it any more: then nothing was sent. */
   goes({ id }: Paused): Promise<boolean> {
+    if (this.sockets.has(id)) return this.sockets.goes(id);
     return this.send("Fetch.continueRequest", { requestId: id }).then(() => true, () => false);
   }
 
   fails({ id }: Paused, reason: "Aborted" | "BlockedByClient" = "Aborted"): void {
+    if (this.sockets.has(id)) return this.sockets.drops(id);
     void this.send("Fetch.failRequest", { requestId: id, errorReason: reason }).catch(() => undefined);
   }
 
@@ -264,10 +271,12 @@ export class Chrome {
     // Moved into a process of its own, a window is still there.
     else if (method === "Page.frameDetached" && tab && params.reason !== "swap") this.frames.delete(String(params.frameId));
     else if (method === "Target.targetDestroyed") this.frames.forEach((its, frame) => its === params.targetId && this.frames.delete(frame));
+    else if (method === "Runtime.consoleAPICalled") this.sockets.heard(params, session);
+    else if (method === "Debugger.paused") this.sockets.began(session);
     else if (method === "Fetch.requestPaused") void this.paused(params as unknown as Parameters<Chrome["paused"]>[0]);
   }
 
-  private arrived({ sessionId: session, targetInfo: { targetId: target, type, openerId }, waitingForDebugger }: Attached, within: string): void {
+  private arrived({ sessionId: session, targetInfo: { targetId: target, type, url, openerId }, waitingForDebugger }: Attached, within: string): void {
     if (type === "page" || type === "iframe") {
       const tab = type === "page" ? target : within;
       this.sessions.set(session, tab);
@@ -275,8 +284,13 @@ export class Chrome {
       this.frames.set(target, tab);
       void this.send("Page.enable", {}, session).catch(() => undefined);
       void this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session).catch(() => undefined);
-      if (type === "iframe") for (const taker of this.takers) taker.meets({ kind: "window", tab, session });
-    } else if (type.includes("worker")) for (const taker of this.takers) taker.meets({ kind: "worker", tab: within, session });
+      void this.sockets.intoPages(session).catch(() => undefined);
+      if (type === "iframe") for (const taker of this.takers) taker.meets(tab, session);
+    } else if (type.includes("worker") && !url.startsWith("chrome-extension:")) {
+      this.sessions.set(session, within);
+      void this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session).catch(() => undefined); // workers have workers
+      if (waitingForDebugger) return void this.sockets.intoWorker(session).catch(() => undefined);
+    }
     if (!waitingForDebugger) return;
     if (type !== "page" || ![...this.takers].some((taker) => taker.takesTab({ target, session, opener: openerId ?? "" }))) void this.letGo(session).catch(() => undefined);
   }
@@ -285,9 +299,13 @@ export class Chrome {
     const isPage = type === "Document";
     // The word that there's a new window in a page can come after what it wants. A worker's own never comes.
     for (let look = 0; look < 10 && !this.frames.has(frame) && (isPage || request.method !== "GET"); look++) await new Promise((resolve) => setTimeout(resolve, 20));
-    const paused: Paused = { id, request, tab: this.frames.get(frame) ?? "", frame, isPage, type, before };
-    // What isn't of the web stays in the browser.
-    const claims = /^https?:/.test(request.url) ? [...this.takers].map((taker) => ({ taker, much: taker.claims(paused) })).filter(({ much }) => much > 0) : [];
+    this.offers({ id, request, tab: this.frames.get(frame) ?? "", frame, isPage, type, before });
+  }
+
+  /** To the one it's most of. What isn't of the web stays in the browser, and what's nobody's is the person's own. */
+  private offers(paused: Paused): void {
+    const { request } = paused;
+    const claims = /^(?:https?|wss?):/.test(request.url) ? [...this.takers].map((taker) => ({ taker, much: taker.claims(paused) })).filter(({ much }) => much > 0) : [];
     if (claims.length === 0) return void this.goes(paused);
     claims.reduce((most, each) => (each.much > most.much ? each : most)).taker.takesRequest(paused);
   }

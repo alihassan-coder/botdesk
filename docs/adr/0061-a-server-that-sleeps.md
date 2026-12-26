@@ -68,6 +68,7 @@ If any step fails, it stays awake and tries again a minute later. That costs hou
 |---|---|
 | **Two wakes come at once** | The row's lock puts them in order, and asking for 1 instance twice is still one. |
 | **A job is saved while the worker falls asleep** | The API commits the job first and locks the row second. Either the worker sees the job and stays, or the API sees "asleep" and wakes it. |
+| **An alarm rings while the worker falls asleep** | The alarm doesn't take the lock, so its "1" can be overtaken by the worker's "0". That loses nothing: the worker had just looked for everything due in the next 10 minutes and would have stayed. |
 | **A wake is lost** (the API dies in between, Vercel doesn't answer) | The person's open page notices after 10 seconds that the run hasn't started, and its stream wakes again. For timed work, the queue delivers again until it's received; behind that stands the safety net. |
 | **A run is cut off in the middle of a tool call** | As today. We never switch off while a job runs. If Vercel replaces the machine or it crashes, the run goes on from its last checkpoint, and a tool call without a known result stops for a person: never done twice, never said to be undone. |
 | **The worker's month is used up** | Bots are paused until the 1st, as today, and the page says so. |

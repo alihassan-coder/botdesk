@@ -76,6 +76,8 @@ class BotUpdate(ApiModel):
     max_minutes: int | None = Field(default=None, ge=0, le=MAX_MINUTES)
     # browser: Files and a browser. cloud: Files and its own cloud computer (ADR 0020).
     computer: ComputerMode | None = None
+    # Websites in a browser on the member's computer it works on (ADR 0058). On: owners, admins and its creator.
+    browser_on_computer: bool | None = None
 
     @field_validator("backup_model_id")
     @classmethod
@@ -101,6 +103,9 @@ class BotOut(ApiModel):
     max_steps: int | None = None  # None: the server's limit
     max_minutes: int | None = None
     computer: ComputerMode = "browser"
+    # None: this server doesn't offer it to any bot (BROWSER_ON_OWN_COMPUTERS).
+    browser_on_computer: bool | None = None
+    created_by: uuid.UUID | None = None
     # Live status comes with bot runs; until then every bot is idle.
     status: Literal["idle", "working", "waiting-approval", "sleeping", "error"] = "idle"
     created_at: datetime

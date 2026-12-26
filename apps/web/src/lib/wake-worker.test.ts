@@ -5,8 +5,8 @@ import { wakeWorker, workerSleeps } from "@/lib/wake-worker";
 
 // The queue's own part (whose message is it, tell Vercel it was received) is the package's.
 vi.mock("@vercel/queue", () => ({
-  handleCallback: (handler: () => Promise<void>) => async () =>
-    handler().then(
+  handleCallback: (handler: (message: unknown) => Promise<void>) => async (request: Request) =>
+    handler(await request.json()).then(
       () => new Response(null, { status: 204 }),
       () => new Response(null, { status: 500 }),
     ),
@@ -19,6 +19,7 @@ const SETTINGS = {
   VERCEL_WORKER_TOKEN: TOKEN,
   VERCEL_PROJECT_ID: "prj_test",
   VERCEL_REGION: "sin1",
+  API_SERVICE_URL: "https://api.internal.test/",
 };
 
 function vercelAnswers(answer: () => Promise<Response>) {
@@ -28,7 +29,9 @@ function vercelAnswers(answer: () => Promise<Response>) {
 }
 
 const yes = async () => Response.json({ ok: true });
-const alarm = () => new Request("https://botdesk.test/queues/wake-worker", { method: "POST" });
+/** A schedule of `vercel.json` sends whatever Vercel likes. */
+const alarm = (message: unknown = null) =>
+  new Request("https://botdesk.test/queues/wake-worker", { method: "POST", body: JSON.stringify(message) });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -73,6 +76,31 @@ describe("the alarm", () => {
     expect(asked).toHaveBeenCalledTimes(1);
     vercelAnswers(async () => new Response(null, { status: 500 }));
     expect((await POST(alarm())).status).toBe(500);
+  });
+
+  it("hands a rehearsal's mark back to the API, once the worker was really asked for", async () => {
+    on(SETTINGS);
+    const asked = vercelAnswers(yes);
+    expect((await POST(alarm({ due: "2026-12-26T09:00:00Z", mark: "dpl_test:some-mark" }))).status).toBe(204);
+    expect(asked.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(["api.vercel.com", "api.internal.test"]);
+    const [url, request] = asked.mock.calls[1];
+    expect(String(url)).toBe("https://api.internal.test/api/v1/health/worker/alarm");
+    expect(request?.method).toBe("POST");
+    expect(JSON.parse(String(request?.body))).toEqual({ mark: "dpl_test:some-mark" });
+    expect(new Headers(request?.headers).get("Authorization")).toBeNull();
+
+    const refused = vercelAnswers(async () => new Response(null, { status: 403 }));
+    expect((await POST(alarm({ mark: "dpl_test:some-mark" }))).status).toBe(500);
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it("comes again when the API didn't take the mark", async () => {
+    on(SETTINGS);
+    vercelAnswers(async () => new Response(null, { status: 503 })).mockImplementationOnce(yes);
+    expect((await POST(alarm({ mark: "dpl_test:some-mark" }))).status).toBe(500);
+    on({ ...SETTINGS, API_SERVICE_URL: "" });
+    vercelAnswers(yes);
+    expect((await POST(alarm({ mark: "dpl_test:some-mark" }))).status).toBe(500);
   });
 
   it("does nothing where the worker is always on, and isn't there on other servers", async () => {

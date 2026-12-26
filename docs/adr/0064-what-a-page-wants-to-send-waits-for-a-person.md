@@ -65,6 +65,23 @@ An order in steps asks at each step. There's no shortcut, because each step send
 - **Letting a site through as a whole.** A webmail's one address reads mails and sends them.
 - **Holding what's read, too.** A page is made of hundreds of such requests, and a card for each would end in yes to everything.
 
+## Found by the fourth review, not fixed yet: it stays off
+
+The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways out held, and an app that was killed sent nothing. These ten didn't hold, and `BROWSER_ON_OWN_COMPUTERS` stays off until they're fixed and looked at again.
+
+1. **A page can pass itself off as the person.** `execCommand('insertText')` after the press counts as somebody typing, and the POST that follows goes without a card.
+2. **A tab that's closed can send:** a beacon from `pagehide` after `browser__back`, and `fetchLater`.
+3. **A no doesn't last.** An app that keeps unsent changes sent the refused one from a new tab. And a press in one tab went out through another that the bot hadn't touched (point 7 looks at each tab by itself).
+4. **Background Fetch isn't held.**
+5. **Ordered twice.** The person orders in the window while the card waits, and a later yes orders again. And a click within 500 ms of the bot's scrolling was taken for the bot's.
+6. **A card can hide what matters:** recipients shown as "A long code", also in a mail in Japanese; all that comes after a body of 12,000 characters; a total, covered because the person had typed "12"; a whole mail, covered for one IBAN; and the bot's own mail, called typed by a person.
+7. **One yes, two orders.** The same request sent twice goes out twice after one yes.
+8. **"Ping" is too wide.** More than a message that keeps a line open passes for one.
+9. **Words a person typed get out:** in the address after a form sent with GET, and in the page's own `confirm`.
+10. **The quotes in the title can be imitated** with other quote characters.
+
+Nobody has tried yet: the computer asleep, the network gone, a real mouse beside the bot, and Claude Code with the browser's folder closed to it. The counts for answering a mail and booking a table are from tests, not from real sites.
+
 ## What stays open
 
 - **A GET that changes something.** Such a site breaks the web's rules, but there are some. An address that sounds like it waits; that's a guess by words, the only one left that can miss something.

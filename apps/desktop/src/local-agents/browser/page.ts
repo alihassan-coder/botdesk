@@ -3,8 +3,7 @@
  * (`apps/api/src/browser/page.py`): its address, title, visible text, and a numbered list of what can be clicked or
  * typed into. Pure: the scripts that look are in `scripts.ts`.
  */
-import { isDeepStrictEqual } from "node:util";
-import { formSoundsFinal, holdsAccountNumber, soundsFinal, soundsLikeCard, soundsLikeCode, soundsLikeExpiry, soundsPrivate } from "./words";
+import { formSoundsFinal, soundsFinal, soundsLikeCard, soundsLikeCode, soundsPrivate } from "./words";
 
 export const MAX_ELEMENTS = 150;
 export const TEXT_CHARS = 8_000;
@@ -73,103 +72,34 @@ export interface Found {
   y: number;
   /** What's in the way, when there's nowhere to press it. */
   blocked: "" | "covered" | "frame" | "inner";
-  /** It stands on a page about paying: any button there may be the one that pays. */
+  /** It stands on a page about paying. */
   paying: boolean;
-  /** All that goes along with it, whoever filled it in, but for what's a person's own: in its form, its dialog or on the page. */
-  filled: Filled[];
-  /** What the bot filled in before on this site, that isn't on the page any more. */
-  earlier: { label: string; value: string }[];
-  /** What goes along that a card can't show. */
-  notShown: string[];
   /** Of a dropdown: what it offers, the first of it. */
   options: string[] | null;
   /** Of a tick box: whether it's ticked. */
   ticked: boolean | null;
-  /** The box over the page that it's in: a dialog, or a menu. */
-  popup: Popup | null;
-  /** What's on the buttons next to it. */
-  beside: string[];
-  /** What the bot pressed before that box came up. */
-  opener: { said: string; words: string } | null;
-  /** Using it sends something at once: the page says so, or it was seen before. */
-  sendsAtOnce: boolean;
-  /** What the page asked when this was pressed before, and got a no to; else "". */
-  asks: string;
   /** What's written around it, in its row, card or dialog: a piece for each cell or block. */
   row: string[];
-  /** The heading above it. */
-  heading: string;
   /** It's one of several: others on the page read the same, or it stands in a row. */
   isListed: boolean;
-  /** How many there are, this one included, that read the same and have the same around them, and the how manieth it is. */
-  alike: { count: number; nth: number };
-  /** Short forms of all that it is, and of what goes along with it: when they change, so does what would be done. */
+  /** A short form of all that it is. */
   about: string;
-  along: string;
 }
 
-export interface Popup {
-  text: string;
-  /** What's on its other buttons. */
-  buttons: string[];
-  isDialog: boolean;
-  /** It's for picking a day, a time or one of a list. */
-  isPicker: boolean;
-}
+/** What `inspect` answered, as far as the page can tell. */
+export type Inspected = Omit<Found, "place"> & { names: string };
+/** With what's known here: which words are about a card. */
+export const understood = ({ names, ...found }: Inspected, place: Place): Found => ({ ...found, place, paying: found.paying || soundsLikeCard(names) });
 
 /** A notice about cookies that's over the page. */
 export interface Notice {
   words: string;
   buttons: { ref: number; label: string }[];
-  /** Something in it is ticked already that needn't be. */
-  ticked: boolean;
 }
 
-/** What `inspect` answered, as far as the page can tell. */
-export type Inspected = Omit<Found, "place" | "earlier" | "notShown" | "opener" | "asks"> & {
-  names: string;
-  /** Parts of the page that go along and can't be read: a window of another page, or what a page keeps to itself. */
-  closed: { frame: boolean; part: boolean };
-  /** The fields the bot filled in that are still on the page. */
-  there: { mark: number; isEmpty: boolean }[];
-};
-/** With what's known here: which words are about a card, and what's never shown. */
-export function understood({ names, closed, there: _, ...found }: Inspected, place: Place): Found {
-  const paying = found.paying || soundsLikeCard(names);
-  const isOwn = ({ element, value }: Filled) => isPrivate(element) || (paying && isField(element) && soundsLikeExpiry(`${element.name} · ${element.hints}`)) || holdsAccountNumber(value);
-  const [own, filled] = [found.filled.filter(isOwn), found.filled.filter((each) => !isOwn(each) && each.value !== "")];
-  const notShown = [...own.map(({ label }) => `what's in “${label}”`), ...(closed.frame ? ["a window of another page on it"] : []), ...(closed.part ? ["a part of the page that can't be read"] : [])];
-  return { ...found, place, paying, filled, notShown, earlier: [], opener: null, asks: "" };
-}
-
-/** What a page says about a final step. A number that goes on by itself, like a clock's, is "…" in it. */
-export interface Around {
-  words: string[];
-  /** There's more than fits. */
-  more: boolean;
-}
 /** A piece of text without its numbers. (The page's scripts use it as it's written here.) */
 export function ticking(text: string): string {
   return text.replace(/\d(?:[\d:.,]*\d)?/g, "…");
-}
-export const isSameAround = (then: Around, now: Around | null): boolean => now !== null && then.more === now.more && then.words.length === now.words.length && then.words.every((words, at) => words === now.words[at] || words === ticking(now.words[at]));
-
-/**
- * Whether this is what was looked at before, and nothing about it is different: a person agreed to just that. Outside a
- * row or a dialog, a number beside it may go on. `around`: what the page says was compared already.
- */
-export function isSame(one: Found, other: Found, around = false): boolean {
-  const rowOf = ({ row, isListed }: Found) => (around ? null : isListed ? row : row.map(ticking));
-  return samePlace(one.place, other.place) && one.about === other.about && one.along === other.along && isDeepStrictEqual([rowOf(one), one.heading, one.alike], [rowOf(other), other.heading, other.alike]);
-}
-
-/** A field, with what's in it now. */
-export interface Filled {
-  label: string;
-  value: string;
-  element: PageElement;
-  /** What it's remembered by when the bot filled it in; else 0. */
-  mark: number;
 }
 
 export const isWebAddress = (url: string): boolean => /^https?:$/.test(protocolOf(url));

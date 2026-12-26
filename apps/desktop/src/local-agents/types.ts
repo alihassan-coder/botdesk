@@ -58,9 +58,12 @@ export interface LocalTurn {
 
 /** What a tool call does; the server turns it into a risk class. */
 export type StepKind = "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "other";
-/** What the bots' browser is about to do (ADR 0058): open an address or search, read, use a site, something final. */
-export type BrowseStep = "browse" | "browse-read" | "browse-use" | "browse-final";
-export const BROWSE_STEPS: readonly BrowseStep[] = ["browse", "browse-read", "browse-use", "browse-final"];
+/**
+ * What the bots' browser is about to do (ADR 0058, 0064): open an address or search, read or press something, type, keep a
+ * file, open an address that does something by that, or send what a page wants to send.
+ */
+export type BrowseStep = "site-open" | "site-read" | "site-type" | "site-save" | "site-final" | "site-send";
+export const BROWSE_STEPS: readonly BrowseStep[] = ["site-open", "site-read", "site-type", "site-save", "site-final", "site-send"];
 export const STEP_KINDS: readonly StepKind[] = ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"];
 
 export type StepStatus = "running" | "succeeded" | "failed";
@@ -92,6 +95,8 @@ export interface PermissionAsk {
   title: string;
   summary: string;
   input: Record<string, unknown>;
+  /** The bots' browser as it was then, for the person who decides: a PNG in base64. Only sent with the first try. */
+  picture?: string;
 }
 
 export interface PermissionAnswer {
@@ -127,7 +132,7 @@ export interface BotTools {
   instructions: string;
   /** The ones this app does its half of (ADR 0057); null from a server before them, or when the bot has no Files. */
   files: BotFileTools | null;
-  /** This server knows what to do with a browser on this computer (ADR 0058), and the bot may use one. */
+  /** This server knows what to do with a browser on this computer that holds what pages send (ADR 0064), and the bot may use one. */
   browser: boolean;
 }
 

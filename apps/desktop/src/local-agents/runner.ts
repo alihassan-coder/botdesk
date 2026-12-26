@@ -114,7 +114,9 @@ const REFUSED_AT_ONCE_MS = 5_000;
 /** Of what's asked about a step in the browser, in bytes: a little less than the server takes. */
 const MAX_BROWSE_INPUT = 18_000;
 
-const STEP_OF: Record<Exclude<BrowseKind, "person">, BrowseStep> = { open: "browse", search: "browse", read: "browse-read", use: "browse-use", final: "browse-final" };
+/** Of a picture for a card: more than a window ever needs. */
+const MAX_BROWSE_PICTURE = 1_500_000;
+const STEP_OF: Record<Exclude<BrowseKind, "person">, BrowseStep> = { open: "site-open", search: "site-open", read: "site-read", type: "site-type", save: "site-save", final: "site-final", send: "site-send" };
 
 const TURN_STOPPED = "The turn was stopped.";
 
@@ -432,6 +434,7 @@ export class Runner {
     const question = sanitizeAsk(guardToolSettings(ask));
     const outcome = await this.askUntilAnswered(running, batch, withdrawn, async (signal): Promise<PermissionDecision | null> => {
       const { decision, message, park, mayLeaveSite } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
+      delete question.picture; // the server has it now
       if (decision !== "pending") return { decision, ...(message ? { message } : {}), ...(mayLeaveSite ? { mayLeaveSite } : {}) };
       running.waits.question(question.requestId, true);
       waiting?.();
@@ -527,7 +530,7 @@ export class Runner {
     let step: { title: string; kind: BrowseStep } | null = null;
     let cutOff = false;
     let questions = 0;
-    const ask = async ({ kind, site, title, address, ...more }: BrowseAsk): Promise<BrowseAnswer> => {
+    const ask = async ({ kind, site, title, address, picture, ...more }: BrowseAsk): Promise<BrowseAnswer> => {
       if (kind === "person") {
         // Where it is comes from the browser, before the agent's own words: those could name any site.
         batch.push({ type: "status", text: cut(`Needs you on ${site.length > 80 ? `…${site.slice(-80)}` : site}, in its browser: ${title}`, 200) });
@@ -536,7 +539,7 @@ export class Runner {
       // All of what the person's yes is for goes along, so that the server never gives it to anything else.
       const input = { site, action: title, address, ...more };
       if (Buffer.byteLength(JSON.stringify(input)) > MAX_BROWSE_INPUT) return { allowed: false, why: "That's too long to show to a person before it's done. Do it in smaller parts, or ask them to do it with browser__ask_person." };
-      const question: PermissionAsk = { requestId: ++questions === 1 ? id : `${id}#${questions}`, tool: "browser", kind: STEP_OF[kind], title, summary: more.text ?? address, input };
+      const question: PermissionAsk = { requestId: ++questions === 1 ? id : `${id}#${questions}`, tool: "browser", kind: STEP_OF[kind], title, summary: more.text ?? address, input, ...(picture && picture.length <= MAX_BROWSE_PICTURE ? { picture: picture.toString("base64") } : {}) };
       const relayed = this.relayPermission(turnId, question, running, batch, withdrawn, () => {
         waiting("approval");
         running.waits.call(call.callId, "approval");
@@ -741,6 +744,7 @@ export function sanitizeAsk(ask: PermissionAsk): PermissionAsk {
     title: cut(ask.title.trim() || "Use a tool", 200),
     summary: cut(ask.summary, 2_000),
     input,
+    ...(ask.picture ? { picture: ask.picture } : {}),
   };
 }
 

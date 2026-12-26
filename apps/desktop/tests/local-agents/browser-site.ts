@@ -77,9 +77,11 @@ export class Sites {
       const answered = await call(name, { ref: (await refs(words))[at], [name === "click" ? "what" : "field"]: words, ...args });
       return answered;
     };
-    /** What was asked, but for reading. */
+    /** What was asked, but for reading and pressing. */
     const questions = () => asked.filter(({ kind }) => kind !== "read");
-    return { tab, first, call, refs, use, asked, questions, close: () => tab.close() };
+    /** What the last card said would be sent, a line for each field, after the address: "POST /order", "total: 51.25". */
+    const card = () => (asked.findLast(({ kind }) => kind === "send")?.sends ?? []).flatMap(({ method, address, fields, unread }) => [`${method} ${new URL(address).pathname}${new URL(address).search}`, ...fields.map(({ label, value, covered }) => `${label}: ${covered ? `(${covered})` : value}`), ...(unread ? [unread] : [])]);
+    return { tab, first, call, refs, use, asked, questions, card, close: () => tab.close() };
   }
 }
 

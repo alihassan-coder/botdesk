@@ -65,10 +65,22 @@ const FINAL_PARTS = parts(
   ].join("|"),
 );
 
-/** On a button: it can't be taken back, or it reaches others. */
-export const soundsFinal = (label: string): boolean => says(label, FINAL_WORDS, FINAL_PARTS);
+/** Signing in, joining, or giving something to another app or to everyone. */
+const ENTERING = words(
+  [
+    "log ?in|sign ?in|sign ?up|register|join|connect|continue (?:as|with)|grant|make (?:it )?public|release|redeem|clear (?:all|everything|history|cart|basket)|enroll?|invite|follow|vote",
+    "anmelden|einloggen|registrieren|beitreten|verbinden|weiter (?:als|mit)|einlösen|einladen|alles löschen|se connecter|s'inscrire|rejoindre|continuer (?:avec|en tant que)|inviter|tout effacer|iniciar sesión|registrarse|unirse|conectar|continuar (?:con|como|com)|invitar|canjear|entrar|cadastrar|convidar|resgatar",
+    "accedi|registrati|unisciti|collega|continua (?:con|come)|invita|riscatta|inloggen|registreren|deelnemen|verbinden|doorgaan (?:als|met)|uitnodigen|verzilveren|zaloguj|zarejestruj|dołącz|połącz|zaproś|giriş yap|kaydol|katıl|bağlan|davet et",
+  ].join("|"),
+);
+const ENTERING_PARTS = parts(
+  "登录|登入|注册|註冊|加入|连接|連接|邀请|邀請|兑换|兌換|ログイン|サインイン|新規登録|参加|連携|招待|로그인|회원가입|가입|참여|연결|초대|войти|зарегистрир|присоединиться|подключить|пригласить|تسجيل الدخول|إنشاء حساب|انضم|ربط|دعوة|لاگ ان|سائن ان|رجسٹر|شامل ہوں|लॉग इन|साइन इन|पंजीकरण|शामिल हों|লগ ইন",
+);
 
-/** Yes, in a dialog: it says nothing of what to. */
+/** On a button: it can't be taken back, it reaches others, or it lets someone in. */
+export const soundsFinal = (label: string): boolean => says(label, FINAL_WORDS, FINAL_PARTS, ENTERING, ENTERING_PARTS);
+
+/** Yes, to whatever was asked. */
 const AGREEING = [
   new RegExp(
     "^(?:yes|yep|yeah|ok|okay|sure|i'?m sure|i (?:understand|agree)|understood|got it|go ahead|do it|proceed|continue|ja|jawohl|in ordnung|einverstanden|verstanden|fortfahren|oui|d'accord|compris|continuer|sí|si|vale|de acuerdo|entendido|continuar|sim|certo|prosseguir|sì|va bene|procedi|continua|akkoord|begrepen|doorgaan|tak|dobrze|rozumiem|kontynuuj|evet|tamam|anladım|devam(?: et)?)(?![\\p{L}\\p{N}])",
@@ -76,16 +88,7 @@ const AGREEING = [
   ),
   /^(?:是|好|确定|確定|继续|繼續|はい|了解|続行|続ける|네|예|계속|да(?!\p{L})|хорошо|продолжить|ок(?!\p{L})|نعم|حسن|متابعة|استمرار|ہاں|جی ہاں|ٹھیک|جاری رکھیں|हाँ|हां|ठीक|जारी रखें|হ্যাঁ|ঠিক)/iu,
 ];
-/** No, or not now. */
-const REFUSING = [
-  new RegExp(
-    "^(?:no|nope|cancel|close|dismiss|not now|maybe later|later|never mind|nevermind|keep|don't|do not|skip|nein|abbrechen|schließen|nicht jetzt|später|behalten|non|annuler|fermer|plus tard|pas maintenant|cancelar|cerrar|ahora no|não|fechar|agora não|annulla|chiudi|non ora|nee|annuleren|sluiten|niet nu|nie|anuluj|zamknij|hayır|iptal|vazgeç|kapat|şimdi değil)(?![\\p{L}\\p{N}])",
-    "iu",
-  ),
-  /^(?:取消|否|不|关闭|關閉|いいえ|キャンセル|閉じる|아니|취소|닫기|нет(?!\p{L})|отмена|закрыть|не сейчас|لا(?!\p{L})|إلغاء|إغلاق|ليس الآن|نہیں|منسوخ|بند کریں|नहीं|रद्द|बंद करें|না|বাতিল|বন্ধ|[×✕✖xX]$)/iu,
-];
-export const soundsAgreeing = (label: string): boolean => says(label.trim(), ...AGREEING);
-export const soundsRefusing = (label: string): boolean => says(label.trim(), ...REFUSING);
+const soundsAgreeing = (label: string): boolean => says(label.trim(), ...AGREEING);
 
 /** All that's written on a button is one of these, and nothing else. */
 const only = (list: string): RegExp => new RegExp(`^(?:${list})[.!…]*$`, "iu");
@@ -99,20 +102,7 @@ const CLOSING = only(
     "abbrechen|schließen|nicht jetzt|später|nein,? danke|annuler|fermer|plus tard|pas maintenant|non,? merci|cancelar|cerrar|ahora no|no,? gracias|fechar|agora não|não,? obrigad[oa]|annulla|chiudi|non ora|no,? grazie|" +
     "annuleren|sluiten|niet nu|nee,? bedankt|anuluj|zamknij|nie teraz|nie,? dziękuję|iptal|kapat|vazgeç|şimdi değil|取消|关闭|關閉|キャンセル|閉じる|취소|닫기|отмена|закрыть|не сейчас|нет,? спасибо|إلغاء|إغلاق|ليس الآن|منسوخ کریں|بند کریں|रद्द करें|बंद करें|বাতিল|বন্ধ করুন|[×✕✖x]",
 );
-/** It shows the next of what's there, or more of it. */
-const TURNING = only(
-  "(?:next|previous|prev|(?:go )?back)(?: (?:slide|image|photo|picture|page|month|week|day|result|results|item|video|step))?|(?:show|see|view|load|read) (?:more|less)|more|" +
-    "weiter|zurück|nächste[rs]?(?: \\p{L}+)?|vorherige[rs]?(?: \\p{L}+)?|mehr (?:anzeigen|laden)|suivante?|précédente?|retour|(?:voir|afficher) plus|siguiente|anterior|atrás|volver|(?:ver|mostrar) más|próxim[oa]|voltar|ver mais|avanti|indietro|successiv[oa]|precedente|mostra altro|" +
-    "volgende|vorige|terug|meer (?:tonen|laden)|następn[aey]|poprzedni[ae]?|wstecz|dalej|sonraki|önceki|geri|ileri|[上下]一?[页頁张張步个個]|返回|次へ|前へ|戻る|다음|이전|뒤로|далее|дальше|назад|вперёд|следующ(?:ая|ий|ее)|предыдущ(?:ая|ий|ее)|التالي|السابق|رجوع|اگلا|پچھلا|واپس|अगला|पिछला|वापस|[›»→❯▶‹«←❮◀]",
-);
-/** It opens an empty message to write, where nothing is written yet. */
-const WRITING = only(
-  "reply(?: (?:to )?all)?|forward|compose|new (?:message|e-?mail)|write (?:an? )?(?:message|e-?mail)|(?:allen )?antworten|weiterleiten|neue (?:nachricht|e-?mail)|verfassen|répondre(?: à tous)?|nouveau message|responder(?: a todos)?|reenviar|redactar|nuevo mensaje|encaminhar|nova mensagem|escrever|" +
-    "rispondi(?: a tutti)?|inoltra|nuovo messaggio|scrivi|(?:allen )?beantwoorden|doorsturen|nieuw bericht|opstellen|odpowiedz(?: wszystkim)?|nowa wiadomość|yanıtla|yeni ileti|回复|回覆|写信|撰写|撰寫|返信|新規作成|답장|ответить(?: всем)?|написать|الرد|رد|رسالة جديدة|جواب دیں|जवाब दें|उत्तर दें",
-);
-export const soundsClosing = (label: string): boolean => saysOnly(label, CLOSING);
-export const soundsTurning = (label: string): boolean => saysOnly(label, TURNING);
-export const soundsWriting = (label: string): boolean => saysOnly(label, WRITING);
+const soundsClosing = (label: string): boolean => saysOnly(label, CLOSING);
 
 /* What a cookie notice says, and what's on its buttons. */
 const COOKIES = [words("cookies?|gdpr|traceurs|ciasteczk\\p{L}*|çerez\\p{L}*|kakor"), parts("クッキー|쿠키|куки|تعريف الارتباط|كوكيز|کوکیز|कुकी|কুকি")];
@@ -135,38 +125,21 @@ const ACCEPTING = [
 ];
 const KNOWN = only("ok|okay|got it|understood|i understand|verstanden|compris|entendido|capito|begrepen|rozumiem|anladım|понятно|わかりました|了解|知道了|확인|حسن[اً]?|ٹھیک ہے|ठीक है");
 export const soundsLikeCookies = (text: string): boolean => says(text, ...COOKIES);
-/** Whether it's a button of the kind a cookie notice has, whatever it agrees to. "Delete my data" may stand in one, and isn't. */
-export const soundsLikeConsent = (label: string): boolean => says(label, ...ACCEPTING, ...ONLY_NEEDED, ...CHOOSING, ...SAVING) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label);
 /**
- * Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all. `ticked`:
- * some of what it asks for is ticked already, so saving that isn't private.
+ * Whether it's a button of the kind a cookie notice has, whatever it agrees to. "Delete my data" may stand in one, and
+ * isn't; nor is one that saves what's ticked: "Confirm" and "Save" can stand on anything.
  */
-export function mostPrivateChoice(labels: string[], ticked: boolean): number {
+export const soundsLikeConsent = (label: string): boolean => !says(label, ...SAVING) && (says(label, ...ACCEPTING, ...ONLY_NEEDED, ...CHOOSING) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label));
+/** Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all, or that saves. */
+export function mostPrivateChoice(labels: string[]): number {
   const first = (is: (label: string) => boolean) => labels.findIndex(is);
   const choices = [
     first((label) => says(label, ...ONLY_NEEDED)),
-    ticked ? -1 : first((label) => says(label, ...SAVING) && !soundsAgreeing(label)),
     first((label) => says(label, ...CHOOSING) && !soundsFinal(label)),
     first(soundsClosing),
     first((label) => saysOnly(label, KNOWN)),
   ];
   return choices.find((at) => at >= 0) ?? -1;
-}
-
-/** What a page's "Are you sure?" says anyway. */
-const SURE = new Set(
-  (
-    "are you sure that you want to would like do this these the it item items is be been will can can't cannot undone undo action permanently permanent really please confirm continue proceed delete remove yes no ok and or of in from for your " +
-    "möchten sie wollen willst du dies diese diesen dieses wirklich sicher sind bist dass das der die den element nicht rückgängig gemacht werden kann löschen entfernen " +
-    "êtes vous sûr sûre de vouloir voulez vraiment cet cette ce élément supprimer " +
-    "está estás seguro segura de que desea deseas quiere quieres eliminar este esta elemento"
-  ).split(" "),
-);
-/** Whether a question of a page says nothing that a person who agreed hasn't read. */
-export function addsNothing(question: string, read: string): boolean {
-  const each = (text: string) => plain(text).toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
-  const known = new Set(each(read));
-  return each(question).every((word) => known.has(word) || SURE.has(word));
 }
 
 /** What a link does when it's opened, without a page in between. Most links that say "order" or "book" only lead there. */

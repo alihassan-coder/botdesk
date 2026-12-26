@@ -207,7 +207,7 @@ function parseTools(data: unknown): BotTools {
       instructions: typeof files.instructions === "string" ? files.instructions : "",
       maxBytes: typeof files.maxBytes === "number" && files.maxBytes > 0 ? files.maxBytes : 0,
     },
-    browser: data.browser === true,
+    browser: data.browserHolds === true,
   };
 }
 

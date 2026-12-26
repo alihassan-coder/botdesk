@@ -2,6 +2,7 @@
 (Alembic relies on that to see the tables)."""
 
 from src.models.approval import Approval
+from src.models.approval_picture import ApprovalPicture
 from src.models.approval_rule import ApprovalRule
 from src.models.bot import Bot
 from src.models.bot_computer import BotComputer
@@ -47,6 +48,7 @@ from src.models.worker_state import WorkerState
 
 __all__ = [
     "Approval",
+    "ApprovalPicture",
     "ApprovalRule",
     "AuditEntry",
     "Bot",

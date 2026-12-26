@@ -351,30 +351,30 @@ const shop: Pick<Browsers, "available" | "call"> = {
   available: () => true,
   call: async (place, ask, name, args) => {
     expect([place, name, args]).toEqual([{ botId: expect.any(String), threadId: expect.any(String), folder: folder.dir, turnId: "t-1" }, "browser__click", { ref: 4, what: "Add to cart" }]);
-    const { allowed, why } = await ask({ kind: "use", site: "shop.example.com", title: 'Click the "Add to cart" button', address: "https://shop.example.com/shoes" });
+    const { allowed, why } = await ask({ kind: "send", site: "shop.example.com", title: 'Click the "Add to cart" button', address: "https://shop.example.com/shoes" });
     return allowed ? { text: "In the cart", isError: false } : { text: why ?? "No", isError: true };
   },
 };
 const CLICK = { name: "browser__click", arguments: { ref: 4, what: "Add to cart" } };
 
 test("a click in the bot's browser is asked about, waits for the person, and is a step of the turn", async () => {
-  server.tools!.browser = true;
+  server.tools!.browserHolds = true;
   startRunner([CLICK], {}, undefined, shop);
   server.addTurn(localTurn({ id: "t-1" }));
   await finished("t-1").toMatchObject({ status: "succeeded", reply: "In the cart" });
 
   const [{ ask }] = server.asks.get("t-1")!;
-  expect(ask).toMatchObject({ tool: "browser", kind: "browse-use", title: 'Click the "Add to cart" button', input: { site: "shop.example.com", address: "https://shop.example.com/shoes" } });
+  expect(ask).toMatchObject({ tool: "browser", kind: "site-send", title: 'Click the "Add to cart" button', input: { site: "shop.example.com", address: "https://shop.example.com/shoes" } });
   const steps = server.events("t-1").filter((event) => event.type === "step");
   expect(steps).toEqual([
-    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "browse-use", status: "running" },
-    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "browse-use", status: "succeeded" },
+    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "site-send", status: "running" },
+    { type: "step", id: expect.any(String), title: 'Click the "Add to cart" button', kind: "site-send", status: "succeeded" },
   ]);
   expect(server.toolCalls.size).toBe(0);
 });
 
 test("a no reaches the agent in the person's words, and nothing is shown as done", async () => {
-  server.tools!.browser = true;
+  server.tools!.browserHolds = true;
   server.permission = () => ({ decision: "deny", approvalId: null, message: "Denied by Ali." });
   startRunner([CLICK], {}, undefined, shop);
   server.addTurn(localTurn({ id: "t-1" }));
@@ -383,6 +383,7 @@ test("a no reaches the agent in the person's words, and nothing is shown as done
 });
 
 test("the browser is offered only where the server knows it and the computer has one", async () => {
+  server.tools!.browser = true; // what a server from before pages were held says
   startRunner([CLICK], {}, undefined, shop);
   server.addTurn(localTurn({ id: "older-server" }));
   await finished("older-server").toMatchObject({ status: "failed" }); // the agent has no such tool

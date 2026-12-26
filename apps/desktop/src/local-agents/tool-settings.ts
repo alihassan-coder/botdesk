@@ -5,6 +5,8 @@
  * whatever the agent called it. Reading counts too: these places also hold the tools' sign-ins, and
  * BotDesk's own (the command keeps its link in a file). So do the command's program and what starts it: it's
  * the one that asks.
+ *
+ * Where the bots' browsers keep what the person is signed in to (ADR 0064) nobody is asked about: that's always a no.
  */
 import { cut } from "./agents/adapter";
 import type { PermissionAsk } from "./types";
@@ -37,6 +39,14 @@ export function guardToolSettings(ask: PermissionAsk): PermissionAsk {
   const texts = [ask.title, ask.summary, ...pathStrings(ask.input, false, 0)];
   if (!texts.some(touchesToolSettings)) return ask;
   return { ...ask, kind: "other", summary: cut(`Changes or reads an AI tool's settings, hooks or git files. ${ask.summary}`.trim(), 2_000) };
+}
+
+/** The folder with the bots' browsers, in BotDesk's own (`index.ts`). */
+export const BROWSERS_FOLDER = "bots-browsers";
+
+/** Whether a question is about what's in there. An agent that doesn't ask before it reads isn't stopped by this. */
+export function readsBrowsers(ask: PermissionAsk): boolean {
+  return [ask.title, ask.summary, ...pathStrings(ask.input, false, 0)].some((text) => text.toLowerCase().includes(BROWSERS_FOLDER));
 }
 
 /** The strings under path-like keys (or all strings, once under one), a few levels deep. */

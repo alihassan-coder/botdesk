@@ -6,7 +6,7 @@ test("home is the list of your bots", async ({ page }) => {
   await page.goto("/home");
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole("link", { name: /Inbox Manager/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Approvals, 3 waiting/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Approvals, 6 waiting/ })).toBeVisible();
 });
 
 test("tapping a bot opens its chat, and back returns to the list", async ({ page }) => {

@@ -1,5 +1,5 @@
 """Always allow for a member's own AI tool (ADR 0056): which commands on their computer a rule may cover, and which
-site in the bot's browser there (ADR 0058).
+site or address in the bot's browser there (ADR 0058, 0064).
 
 A local agent asks before every command below Full access: anything can be typed there, on a real computer. A
 person may say yes in advance to **the command they saw**, for one bot on that computer. Pure, no database.
@@ -14,13 +14,15 @@ It never covers a command that runs whatever it's given, deletes, sends or publi
 or can mean something else next time (`$NAME`, a file it writes). Those are found by their words, anywhere in
 the command. The list errs on asking: `npm run clean` isn't offered either.
 
-For the browser a rule is a site, exactly: opening its addresses, searching, clicking and typing there. What can't
-be taken back (`browser.final`) has no rule.
+For the browser a rule is a site, exactly: opening its addresses, searching and typing there. Or it's one address a
+page there sends something to, with its method and what it says it does: `POST shop.example.com/api/cart (op: read)`.
+Opening what does something by being opened (`browser.final`) and keeping a file (`browser.save`) have no rule.
 """
 
 import re
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from src.runtime.approval_rules import HARMLESS_OPTIONS, PREFIX_MAX_CHARS, RUNS_ANYTHING
 from src.runtime.trust import SAFE_COMMANDS
@@ -38,6 +40,8 @@ COMMAND_TOOLS = frozenset(
 )
 # What the app asks about the bot's browser: only `local_turn_service` gives a question these names, from its kind.
 USES_A_SITE, FINAL_ON_A_SITE = "browser.use", "browser.final"
+SENDS_TO_A_SITE, SAVES_FROM_A_SITE = "browser.send", "browser.save"
+_IN_ITS_BROWSER = tuple(f".{name}" for name in (USES_A_SITE, FINAL_ON_A_SITE, SENDS_TO_A_SITE, SAVES_FROM_A_SITE))
 _SITE = re.compile(r"(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::\d{1,5})?")  # a host, and its port
 # Words that keep a command asking, wherever they stand in it.
 _RUNS_ANYTHING = RUNS_ANYTHING | {
@@ -90,8 +94,43 @@ _PLAIN_WORD = re.compile(r"[A-Za-z0-9_./:][A-Za-z0-9_./:-]*")
 
 
 def rule_for(tool_name: str, args: Mapping[str, Any]) -> str | None:
-    """What a rule on a member's computer could cover of this call: its command, or its site. None: it always asks."""
-    return site_of(tool_name, args) or command_of(tool_name, args)
+    """What a rule on a member's computer could cover of this call: its command, its site, or the one address a page
+    sends to. None: it always asks."""
+    covered = all_covered(tool_name, args)
+    return covered[0] if len(covered) == 1 else None
+
+
+def all_covered(tool_name: str, args: Mapping[str, Any]) -> list[str]:
+    """What rules have to cover, all of it, so that this goes without asking. []: it always asks."""
+    if sent := sent_to(tool_name, args):
+        return sent
+    one = site_of(tool_name, args) or command_of(tool_name, args)
+    return [one] if one else []
+
+
+def sent_to(tool_name: str, args: Mapping[str, Any]) -> list[str]:
+    """Each address a page wants to send to, once, as a rule names it. [] when one of them can't have a rule: the app
+    says `through` only of what holds no amount, no recipient, nothing the bot wrote and nothing unreadable."""
+    if not _is_named(tool_name, SENDS_TO_A_SITE):
+        return []
+    page = urlsplit(str(args.get("address", ""))).netloc
+    covered: list[str] = []
+    for each in args.get("sends", []):
+        through, to = each.get("through"), urlsplit(each["address"])
+        if not through or each.get("unread"):
+            return []
+        name = f"{through['method']} {to.netloc}{through['path']}"
+        name += f" ({through['operation']})" if through["operation"] else ""
+        name += f" from {page}" if page != to.netloc else ""
+        if len(name) > PREFIX_MAX_CHARS or not (name.isascii() and name.isprintable()):
+            return []
+        if name not in covered:
+            covered.append(name)
+    return covered
+
+
+def _is_named(tool_name: str, name: str) -> bool:
+    return tool_name.startswith("local.") and tool_name.endswith(f".{name}")
 
 
 def site_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
@@ -103,12 +142,17 @@ def site_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
 
 def is_for_a_site(tool_name: str) -> bool:
     """Whether it's the bot using a site in its browser, or a rule for that."""
-    return tool_name.startswith("local.") and tool_name.endswith(f".{USES_A_SITE}")
+    return _is_named(tool_name, USES_A_SITE)
+
+
+def is_for_an_address(tool_name: str) -> bool:
+    """Whether it's a page that wants to send something, or a rule for that."""
+    return _is_named(tool_name, SENDS_TO_A_SITE)
 
 
 def is_in_its_browser(tool_name: str) -> bool:
-    """Whether a question is about the bot's browser on a member's computer: what it uses there, or something final."""
-    return tool_name.startswith("local.") and tool_name.endswith((f".{USES_A_SITE}", f".{FINAL_ON_A_SITE}"))
+    """Whether a question, or a rule, is about the bot's browser on a member's computer."""
+    return tool_name.startswith("local.") and tool_name.endswith(_IN_ITS_BROWSER)
 
 
 def command_of(tool_name: str, args: Mapping[str, Any]) -> str | None:
@@ -142,7 +186,7 @@ def _meant(word: str) -> str:
 
 def offered(command: str) -> str:
     """What "Always allow" on this command's card saves: the project's script it runs, or the command itself (or
-    the site: `rule_for`)."""
+    the site or address: `rule_for`)."""
     return _script(command) or command
 
 

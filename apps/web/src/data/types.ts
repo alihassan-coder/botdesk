@@ -483,8 +483,14 @@ export interface Approval {
   tainted?: boolean;
   /** The exact action, as label/value rows. */
   preview: { label: string; value: string }[];
-  /** In its browser on a member's computer (ADR 0058): what goes along with this step, whoever filled it in. */
+  /** In its browser on a member's computer (ADR 0064): what the bot fills in there. */
   filled?: { label: string; value: string }[];
+  /** What a page there wants to send, and won't until this is answered. */
+  sends?: HeldRequest[];
+  /** What the page itself says about it: never BotDesk's words. */
+  pageWords?: { label: string; value: string }[];
+  /** There's a picture of the window, for whoever may decide it (`useApprovalPictureUrl`). */
+  hasPicture?: boolean;
   /** What the bot asked for, and the schema the Edit form is built from. */
   args?: Record<string, unknown>;
   argsSchema?: ArgsSchema | null;
@@ -513,6 +519,16 @@ export interface Approval {
   promotion?: Promotion;
   /** Another AI held the action against what was asked, and something looks wrong (ADR 0041). It only warns. */
   secondOpinion?: { sentence: string; checker: string };
+}
+
+/** A request a page in the bot's browser wants to make, held in the browser (ADR 0064). */
+export interface HeldRequest {
+  method: string;
+  address: string;
+  /** `covered`: not shown. A password, card or code, or what a person typed in the window themself. */
+  fields: { label: string; value: string; covered?: "private" | "typed" }[];
+  /** What it holds that can't be shown, in BotDesk's words. */
+  unread?: string;
 }
 
 export interface Person {
@@ -637,8 +653,10 @@ export interface AlwaysAllowOffer {
   stillAsksWhenTainted: boolean;
   /** That command to the letter, for one a local agent runs on your computer. */
   exact?: boolean;
-  /** All but what can't be taken back, on this site ("shop.example.com") in the bot's browser on your computer. */
+  /** Opening pages and typing on this site ("shop.example.com") in the bot's browser on your computer. */
   site?: string;
+  /** That pages there send to this one address: "POST shop.example.com/api/cart (op: read)". */
+  sends?: string;
 }
 
 /** Approve and always allow: for a command tool, the words its commands start with. */

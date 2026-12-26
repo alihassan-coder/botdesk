@@ -26,6 +26,7 @@ NOT_FOUND = "This rule doesn't exist any more."
 ALWAYS_ASKS_HERE = "This can't be always allowed on your computer. Approve each one."
 NOT_WHAT_WAS_OFFERED = "On your computer, only the command on the card can be always allowed."
 NOT_THE_SITE = "On a website, only the site on the card can be always allowed."
+NOT_THE_ADDRESS = "Only the address on the card can be always let through."
 MAY_NOT_REMOVE = "Only owners, admins and whoever saved this rule can remove it."
 # Rules saved before clicks on websites always asked (ADR 0041 §3) allow nothing, so nobody is shown one.
 _STILL_ALLOWS = ApprovalRule.tool_name.not_like(f"{BROWSER_PLUGIN_ID}.%")
@@ -86,11 +87,13 @@ async def save(
 async def save_for_computer(
     db: AsyncSession, approval: Approval, *, user_id: uuid.UUID, covered: str, wanted: str | None
 ) -> None:
-    """Save the rule for what a local agent asked about, a command (ADR 0056) or a site (ADR 0058): this bot, that
-    agent, that computer. The same rule again changes nothing. `covered`: `coverable` of the approval. `wanted`:
-    what the person's card said, which must be what is saved."""
+    """Save the rule for what a local agent asked about, a command (ADR 0056), a site (ADR 0058) or an address a page
+    sends to (ADR 0064): this bot, that agent, that computer. The same rule again changes nothing. `covered`:
+    `coverable` of the approval. `wanted`: what the person's card said, which must be what is saved."""
     saved = local_rules.offered(covered)
     if wanted is not None and wanted.strip() != saved:
+        if local_rules.is_for_an_address(approval.tool_name):
+            raise BadRequest(NOT_THE_ADDRESS)
         raise BadRequest(NOT_THE_SITE if local_rules.is_for_a_site(approval.tool_name) else NOT_WHAT_WAS_OFFERED)
     desktop_id = await db.scalar(select(LocalTurn.desktop_id).where(LocalTurn.id == approval.local_turn_id))
     if desktop_id is None:  # unlinked meanwhile
@@ -112,7 +115,7 @@ async def save_for_computer(
 
 
 def coverable(approval: Approval) -> str:
-    """The command or site a local agent asks about, when it may be always allowed. 400 when it can't."""
+    """The command, site or address a local agent asks about, when it may be always allowed. 400 when it can't."""
     covered = local_rules.rule_for(approval.tool_name, approval.args)
     if covered is None:
         raise BadRequest(ALWAYS_ASKS_HERE)
@@ -120,13 +123,17 @@ def coverable(approval: Approval) -> str:
 
 
 async def denied_on_computer(db: AsyncSession, approval: Approval) -> None:
-    """A person said no to a command a rule covers (it asks again after outside text), or to a site another card
-    just allowed: the rule goes, as one does for any other tool (ADR 0041 §3)."""
+    """A person said no to a command a rule covers (it asks again after outside text), to a site another card
+    just allowed, or to an address that asked because something else was sent with it: the rule goes, as one does for
+    any other tool (ADR 0041 §3)."""
     desktop_id = await db.scalar(select(LocalTurn.desktop_id).where(LocalTurn.id == approval.local_turn_id))
-    covered = local_rules.rule_for(approval.tool_name, approval.args)
-    if desktop_id is None or covered is None:
+    if desktop_id is None:
         return
-    covering = await _covering(db, approval.bot_id, desktop_id, approval.tool_name, covered)
+    covering = [
+        rule_id
+        for covered in local_rules.all_covered(approval.tool_name, approval.args)
+        for rule_id in await _covering(db, approval.bot_id, desktop_id, approval.tool_name, covered)
+    ]
     if covering:
         await db.execute(delete(ApprovalRule).where(ApprovalRule.id.in_(covering)))
 
@@ -223,6 +230,8 @@ def title_of(rule: ApprovalRule, registry: ToolRegistry) -> str:
     """What a rule lets the bot do, in people's words: its tool's title, or its name when the tool is gone."""
     if local_rules.is_for_a_site(rule.tool_name):
         return f"Use {rule.command_prefix} in its browser"
+    if local_rules.is_for_an_address(rule.tool_name):
+        return f"Let pages in its browser send {rule.command_prefix}"
     if rule.desktop_id is not None:
         agent = rule.tool_name.split(".")[1]
         return f"Run a command with {LOCAL_AGENTS.get(agent, agent)}"
@@ -232,7 +241,7 @@ def title_of(rule: ApprovalRule, registry: ToolRegistry) -> str:
 
 def command_of(rule: ApprovalRule) -> str | None:
     """The command it covers, or the words commands start with. None for a rule about anything else."""
-    return None if local_rules.is_for_a_site(rule.tool_name) else rule.command_prefix
+    return None if local_rules.is_in_its_browser(rule.tool_name) else rule.command_prefix
 
 
 def is_exact(rule: ApprovalRule) -> bool:
@@ -242,8 +251,8 @@ def is_exact(rule: ApprovalRule) -> bool:
 
 
 def asks_after_outside_text(rule: ApprovalRule) -> bool:
-    """Of a rule on a member's computer: a command does, a site doesn't (ADR 0058)."""
-    return rule.desktop_id is not None and not local_rules.is_for_a_site(rule.tool_name)
+    """Of a rule on a member's computer: a command does, what's in the bot's browser doesn't (ADR 0058, 0064)."""
+    return rule.desktop_id is not None and not local_rules.is_in_its_browser(rule.tool_name)
 
 
 def rule_out(view: RuleView, registry: ToolRegistry) -> ApprovalRuleOut:

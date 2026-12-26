@@ -8,6 +8,8 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import type { PageRequest } from "./sending";
+import { Sockets } from "./sockets";
 
 export type CdpEvent = { method: string; params: Record<string, unknown>; sessionId?: string };
 
@@ -17,6 +19,30 @@ export interface NewTab {
   session: string;
   /** The tab whose page opened it, also when that cut the tie (`noopener`); "" for one the person opened. */
   opener: string;
+}
+
+/** What a tab, a window in it or a worker wants to send or get, before it leaves the browser: a request, or a message on an open line. It waits until it's let go or refused. */
+export interface Paused {
+  id: string;
+  request: PageRequest;
+  /** The tab it's from; "" when it's from a worker that isn't any tab's own. */
+  tab: string;
+  frame: string;
+  /** It's for a page. */
+  isPage: boolean;
+  type: string;
+  /** The request that was sent on to here; "" when it's a new one. */
+  before: string;
+}
+
+export interface Taker {
+  /** Whether it takes a new tab, and then lets it go itself (`letGo`). One nobody takes is the person's own. */
+  takesTab(tab: NewTab): boolean;
+  /** A window of another site in a tab, with a process of its own. It stands still until this has answered. */
+  meets(tab: string, session: string): void;
+  /** How much a request is its own: 0 for not at all. The one it's most of has to let it go or refuse it. */
+  claims(paused: Paused): number;
+  takesRequest(paused: Paused): void;
 }
 
 const ANSWER_MS = 20_000;
@@ -49,14 +75,30 @@ export function hasScreen(platform = process.platform, env: NodeJS.ProcessEnv = 
 
 interface Attached {
   sessionId: string;
-  targetInfo: { targetId: string; openerId?: string };
+  targetInfo: { targetId: string; type: string; url: string; openerId?: string };
   waitingForDebugger: boolean;
 }
+
+/**
+ * Ends this very process (its number, and when it began) once the app is gone, and not a moment after: it has the ends of
+ * the pipes the app talks to it by, so Chrome doesn't notice before.
+ */
+const KEEPER = `began=$(ps -o lstart= -p "$1") && [ -n "$began" ] || exit 1
+echo kept
+read -r _
+[ "$(ps -o lstart= -p "$1")" = "$began" ] && kill -9 "$1"`;
 
 export class Chrome {
   private readonly pending = new Map<number, { resolve(result: Record<string, unknown>): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
-  private readonly takers = new Set<(tab: NewTab) => boolean>();
+  private readonly takers = new Set<Taker>();
+  /** The tab each frame and each session is in. */
+  private readonly frames = new Map<string, string>();
+  private readonly sessions = new Map<string, string>();
+  private readonly sockets = new Sockets(
+    (method, params, session) => this.send(method, params, session),
+    (id, request, session) => this.offers({ id, request, tab: this.tabOf(session), frame: "", isPage: false, type: "WebSocket", before: "" }),
+  );
   private next = 1;
   private left = "";
   closed = false;
@@ -97,8 +139,11 @@ export class Chrome {
     const child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: false });
     const chrome = new Chrome(child, child.stdio[3] as Writable, child.stdio[4] as Readable);
     try {
+      await chrome.keep();
       await chrome.send("Target.setDiscoverTargets", { discover: true }, undefined, START_MS); // tells of tabs that close
-      await chrome.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] }); // and of new ones
+      // For the whole browser, so also for workers and whatever else sends: nothing leaves before someone here let it go.
+      await chrome.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+      await chrome.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }, { type: "shared_worker" }, { type: "service_worker" }] }); // and of new ones
     } catch (error) {
       chrome.kill();
       throw error;
@@ -106,15 +151,59 @@ export class Chrome {
     return chrome;
   }
 
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+
+  /**
+   * What a page wanted to send is held as long as the app talks to Chrome. If the app dies, Chrome would let it all go
+   * before it ends too. Windows ends what an app started together with it; elsewhere a small process of its own does.
+   */
+  private async keep(): Promise<void> {
+    if (process.platform === "win32") return;
+    const [, , , to, from] = this.child.stdio;
+    const keeper = spawn("/bin/sh", ["-c", KEEPER, "botdesk-keeper", String(this.child.pid)], { stdio: ["pipe", "pipe", "ignore", to as Writable, from as Readable], detached: true });
+    (from as Readable).resume(); // Node stops reading what it hands on
+    this.child.once("exit", () => keeper.stdin?.end());
+    keeper.stdin?.on("error", () => undefined);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Nothing watches over the browser.")), ANSWER_MS);
+      const gone = () => (clearTimeout(timer), reject(new Error("Nothing watches over the browser.")));
+      keeper.once("error", gone);
+      keeper.once("exit", gone);
+      keeper.stdout?.once("data", () => (clearTimeout(timer), resolve()));
+    });
+    keeper.unref();
+  }
+
   on(listener: (event: CdpEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  /** `take` answers whether it takes a new tab, and then lets it go itself (`letGo`). One nobody takes is the person's own. */
-  onNewTab(take: (tab: NewTab) => boolean): () => void {
-    this.takers.add(take);
-    return () => this.takers.delete(take);
+  onNew(taker: Taker): () => void {
+    this.takers.add(taker);
+    return () => this.takers.delete(taker);
+  }
+
+  /** The tab a session is in; "" for the browser's own. */
+  tabOf(session: string): string {
+    return this.sessions.get(session) ?? "";
+  }
+
+  tabWith(frame: string): string {
+    return this.frames.get(frame) ?? "";
+  }
+
+  /** Sends it, just as it is. False when the page doesn't want it any more: then nothing was sent. */
+  goes({ id }: Paused): Promise<boolean> {
+    if (this.sockets.has(id)) return this.sockets.goes(id);
+    return this.send("Fetch.continueRequest", { requestId: id }).then(() => true, () => false);
+  }
+
+  fails({ id }: Paused, reason: "Aborted" | "BlockedByClient" = "Aborted"): void {
+    if (this.sockets.has(id)) return this.sockets.drops(id);
+    void this.send("Fetch.failRequest", { requestId: id, errorReason: reason }).catch(() => undefined);
   }
 
   async letGo(session: string): Promise<void> {
@@ -167,16 +256,58 @@ export class Chrome {
         if (message.error) waiting.reject(new Error(message.error.message ?? "The browser refused."));
         else waiting.resolve(message.result ?? {});
       } else if (message.method) {
-        if (message.method === "Target.attachedToTarget") this.arrived(message.params as unknown as Attached);
+        this.follows(message.method, message.params ?? {}, message.sessionId ?? "");
         for (const listener of this.listeners) listener({ method: message.method, params: message.params ?? {}, sessionId: message.sessionId });
       }
     }
   }
 
-  private arrived({ sessionId: session, targetInfo, waitingForDebugger }: Attached): void {
+  /** What's in which tab, so that everybody's requests are told apart. */
+  private follows(method: string, params: Record<string, unknown>, session: string): void {
+    const tab = this.sessions.get(session);
+    if (method === "Target.attachedToTarget") this.arrived(params as unknown as Attached, tab ?? "");
+    else if (method === "Target.detachedFromTarget") this.sessions.delete(String(params.sessionId));
+    else if (method === "Page.frameAttached" && tab) this.frames.set(String(params.frameId), tab);
+    // Moved into a process of its own, a window is still there.
+    else if (method === "Page.frameDetached" && tab && params.reason !== "swap") this.frames.delete(String(params.frameId));
+    else if (method === "Target.targetDestroyed") this.frames.forEach((its, frame) => its === params.targetId && this.frames.delete(frame));
+    else if (method === "Runtime.consoleAPICalled") this.sockets.heard(params, session);
+    else if (method === "Debugger.paused") this.sockets.began(session);
+    else if (method === "Fetch.requestPaused") void this.paused(params as unknown as Parameters<Chrome["paused"]>[0]);
+  }
+
+  private arrived({ sessionId: session, targetInfo: { targetId: target, type, url, openerId }, waitingForDebugger }: Attached, within: string): void {
+    if (type === "page" || type === "iframe") {
+      const tab = type === "page" ? target : within;
+      this.sessions.set(session, tab);
+      if (!waitingForDebugger) return; // a second one for the same
+      this.frames.set(target, tab);
+      void this.send("Page.enable", {}, session).catch(() => undefined);
+      void this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session).catch(() => undefined);
+      void this.sockets.intoPages(session).catch(() => undefined);
+      if (type === "iframe") for (const taker of this.takers) taker.meets(tab, session);
+    } else if (type.includes("worker") && !url.startsWith("chrome-extension:")) {
+      this.sessions.set(session, within);
+      void this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session).catch(() => undefined); // workers have workers
+      if (waitingForDebugger) return void this.sockets.intoWorker(session).catch(() => undefined);
+    }
     if (!waitingForDebugger) return;
-    const tab = { target: targetInfo.targetId, session, opener: targetInfo.openerId ?? "" };
-    if (![...this.takers].some((take) => take(tab))) void this.letGo(session).catch(() => undefined);
+    if (type !== "page" || ![...this.takers].some((taker) => taker.takesTab({ target, session, opener: openerId ?? "" }))) void this.letGo(session).catch(() => undefined);
+  }
+
+  private async paused({ requestId: id, frameId: frame, request, resourceType: type, redirectedRequestId: before = "" }: { requestId: string; frameId: string; request: PageRequest; resourceType: string; redirectedRequestId?: string }): Promise<void> {
+    const isPage = type === "Document";
+    // The word that there's a new window in a page can come after what it wants. A worker's own never comes.
+    for (let look = 0; look < 10 && !this.frames.has(frame) && (isPage || request.method !== "GET"); look++) await new Promise((resolve) => setTimeout(resolve, 20));
+    this.offers({ id, request, tab: this.frames.get(frame) ?? "", frame, isPage, type, before });
+  }
+
+  /** To the one it's most of. What isn't of the web stays in the browser, and what's nobody's is the person's own. */
+  private offers(paused: Paused): void {
+    const { request } = paused;
+    const claims = /^(?:https?|wss?):/.test(request.url) ? [...this.takers].map((taker) => ({ taker, much: taker.claims(paused) })).filter(({ much }) => much > 0) : [];
+    if (claims.length === 0) return void this.goes(paused);
+    claims.reduce((most, each) => (each.much > most.much ? each : most)).taker.takesRequest(paused);
   }
 
   private end(): void {

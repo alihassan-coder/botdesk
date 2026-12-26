@@ -6246,6 +6246,10 @@ export const useBotBrowser = (botId?: string) =>
 export const useFileList = (botId?: string) =>
   useStore(useCallback((s: State) => (botId === undefined ? undefined : s.fileLists[botId]), [botId]));
 
+/** Where the picture of the bot's browser window is, for an approval that has one (`hasPicture`). */
+export const useApprovalPictureUrl = (approvalId: string) =>
+  useStore(useCallback((s: State) => (isDemo(s) ? (mock.approvalPictures[approvalId] ?? "") : approvalApi.pictureUrl(s.org.id, approvalId)), [approvalId]));
+
 /**
  * Where a file in a message opens: its bytes on the API (the session cookie goes with them). In the
  * demo, the blob: URL it got in memory; the demo's own files get theirs the first time they're shown,

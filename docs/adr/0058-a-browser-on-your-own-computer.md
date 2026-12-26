@@ -1,6 +1,6 @@
 # ADR 0058: A bot uses websites in a browser on your own computer
 
-**Status:** accepted, **switched off** on every server (`BROWSER_ON_OWN_COMPUTERS`) after three reviews: don't switch it on (see the end) · 2026-12-25, changed 2026-12-26 · builds on [ADR 0017](0017-files-browser-and-computer.md), [ADR 0036](0036-local-agents-use-botdesk-tools.md) and [ADR 0056](0056-always-allow-on-your-own-computer.md); changes ADR 0041 (Found in review: clicks on websites) for this browser only
+**Status:** accepted, **switched off** on every server (`BROWSER_ON_OWN_COMPUTERS`) after three reviews: don't switch it on (see the end) · **what asks and when is replaced by [ADR 0064](0064-what-a-page-wants-to-send-waits-for-a-person.md)** · 2026-12-25, changed 2026-12-26 · builds on [ADR 0017](0017-files-browser-and-computer.md), [ADR 0036](0036-local-agents-use-botdesk-tools.md) and [ADR 0056](0056-always-allow-on-your-own-computer.md); changes ADR 0041 (Found in review: clicks on websites) for this browser only
 
 ## Context
 
@@ -95,4 +95,4 @@ The third review (2026-12-26, commit `849b8519`) said no, and proved it on ordin
 
 Smaller: "Next" and "Back" go on 25 times without a question; Back opens a page the person was on before, asked about only as reading the shop; words of the page can pose as BotDesk's in a card's title; an agent's own file reading isn't stopped at the folder with the browser profiles.
 
-**What follows from it.** Three reviews found new ways round one idea: guess from words what a press will do, describe it on a card, press after the yes, and hope that nothing changed. More words and more comparing won't end that. The page decides what a press does; only the request says what it did. So the next version holds what a page wants to send until a person has seen it, and a yes lets exactly that go. It gets a decision of its own. Until then the switch stays off, and a server that switches it on anyway has the faults above.
+**What follows from it.** Three reviews found new ways round one idea: guess from words what a press will do, describe it on a card, press after the yes, and hope that nothing changed. More words and more comparing won't end that. The page decides what a press does; only the request says what it did. So the next version holds what a page wants to send until a person has seen it, and a yes lets exactly that go. That's [ADR 0064](0064-what-a-page-wants-to-send-waits-for-a-person.md). The switch stays off until a review of it says yes.

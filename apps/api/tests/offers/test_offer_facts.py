@@ -74,16 +74,22 @@ async def test_not_what_a_colleague_allowed_on_their_account_or_computer(asking:
         )
         for who, name in ((team.ali, "Ali's PC"), (team.sara, "Sara's Mac"))
     ]  # fmt: skip
-    command = {"command_prefix": "pnpm test", "tool_name": "local.claude-code.Bash"}
+    allowed = {
+        "local.claude-code.Bash": "pnpm test",
+        "local.claude-code.browser.send": "POST shop.example.com/api/cart",  # by a page in its browser (ADR 0064)
+    }
     rules = [
-        ApprovalRule(org_id=team.org_id, bot_id=team.bot, created_by=pc.user_id, desktop_id=pc.id, **command)
+        rule(asking, tool, command_prefix=covers, created_by=pc.user_id, desktop_id=pc.id)
+        for tool, covers in allowed.items()
         for pc in pcs
     ]
     await team.add(saras, alis, *pcs, rule(asking, connection_id=saras.id), rule(asking, connection_id=alis.id), *rules)
     _, without_asking, _ = await facts(asking)
-    assert without_asking[0] == "Send an email (ali@acme.dev)"
-    assert "Ali's PC" in without_asking[1] and "pnpm test" in without_asking[1]
-    assert len(without_asking) == 2
+    assert len(without_asking) == 3
+    assert "Send an email (ali@acme.dev)" in without_asking
+    assert "Let pages in its browser send POST shop.example.com/api/cart (Ali's PC)" in without_asking
+    (command,) = [each for each in without_asking if "pnpm test" in each]
+    assert "Ali's PC" in command
 
 
 @pytest.mark.parametrize(

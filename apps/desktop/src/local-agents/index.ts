@@ -13,6 +13,7 @@ import { LocalAgents } from "./local-agents";
 import { createAgentEnv } from "./process/agent-env";
 import type { Fetch } from "./server-api";
 import { FolderSettings } from "./settings-store";
+import { BROWSERS_FOLDER } from "./tool-settings";
 
 export { LinkError, LocalAgents } from "./local-agents";
 export type { LocalAgentsState } from "./types";
@@ -69,7 +70,7 @@ export function createLocalAgents({ userData, appVersion, window, agentsPath }: 
     adapters: createAgentAdapters(),
     links: new LinkStore(join(userData, "local-agents-link.json"), secretBox),
     folders: new FolderSettings(join(userData, "local-agents.json"), homedir()),
-    browsers: new Browsers({ folder: join(userData, "bots-browsers") }),
+    browsers: new Browsers({ folder: join(userData, BROWSERS_FOLDER) }),
     fetch: chromiumFetch,
     keepAwake: sleepBlocker(),
     async pickFolder(current) {

@@ -8,7 +8,7 @@ import { Chrome, findBrowser } from "../../src/local-agents/browser/chrome";
 import { browse, type BrowseAsk } from "../../src/local-agents/browser/tools";
 import { FROM_THE_WEB, Tab } from "../../src/local-agents/browser/window";
 
-/* The bots' browser with a real Chrome (ADR 0058), on a small site of this test. */
+/* The bots' browser with a real Chrome (ADR 0058, 0064), on a small site of this test. */
 
 const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Shop</title><h1>Shoes for everyone</h1>
@@ -102,49 +102,31 @@ test("it types, chooses and clicks, and waits for what comes of it", async () =>
   await tab.close();
 });
 
-test("a form that doesn't say how it's sent is final, by its button and by Enter; what's for searching isn't", async () => {
+test("a press that stays on the page asks nothing; what's typed is asked before, with Enter or without", async () => {
   const { tab, call, ref, asked } = await start("/app");
   const kindOf = async (name: string, words: string, args: Record<string, unknown>) => {
     const { isError, text } = await call(name, { ref: await ref(words), ...args });
     expect(isError, text).toBe(false);
-    return [asked.at(-1)!.kind, text.match(/Title: (.*)/)?.[1]];
+    return [asked.at(-1)!.kind, text.match(/Title: (.*)/)?.[1], text.startsWith("The page sent nothing for this")];
   };
-  expect(await kindOf("type", "Amount", { field: "Amount", text: "40", enter: true })).toEqual(["final", "Sent 40"]);
-  expect(await kindOf("click", "Continue", { what: "Continue" })).toEqual(["final", "Sent 40"]);
-  expect(await kindOf("search", "Find a payee", { text: "Sara" })).toEqual(["search", "Found Sara"]);
-  expect((await kindOf("click", "Go", { what: "Go" }))[0]).toBe("use");
-  expect((await kindOf("click", "Look", { what: "Look" }))[0]).toBe("use"); // its only field is for searching
-  expect((await kindOf("type", "Old search", { field: "Old search", text: "x", enter: true }))[0]).toBe("final"); // it posts
+  expect(await kindOf("type", "Amount", { field: "Amount", text: "40", enter: true })).toEqual(["type", "Sent 40", true]);
+  expect(await kindOf("click", "Continue", { what: "Continue" })).toEqual(["read", "Sent 40", true]);
+  expect(await kindOf("search", "Find a payee", { text: "Sara" })).toEqual(["search", "Found Sara", false]);
+  expect(await kindOf("click", "Go", { what: "Go" })).toEqual(["read", "Found Sara", false]);
+  expect((await kindOf("click", "Look", { what: "Look" }))[2]).toBe(false); // its only field is for searching
+  expect((await kindOf("type", "Old search", { field: "Old search", text: "x", enter: true }))[0]).toBe("send"); // it posts
   await tab.close();
 });
 
-test("a page's own question gets a yes only when a person agreed to something final, and read that question", async () => {
-  let agreed = false;
-  const { tab, call, ref, asked } = await start("/", (ask) => ask.kind !== "final" || agreed);
-  expect((await call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true })).isError).toBe(true);
-  expect((await call("read")).text).toContain("Empty");
-  agreed = true;
-  const pay = async () => call("click", { ref: await ref("Checkout now"), what: "Checkout now", final: true });
-  expect((await pay()).text).toContain('The page asked: "Really pay 40?" It got a no'); // the card said nothing of 40
-  const paid = await pay();
-  expect(asked.findLast(({ kind }) => kind === "final")!.the_page_asks).toBe("Really pay 40?");
-  expect(paid.text).toContain("Paid");
-  expect(paid.text).toContain('The page asked: "Really pay 40?" It got a yes');
-  await tab.close();
-});
-
-test("a page's own question after something nobody took for final gets a no, and the bot hears what it said", async () => {
-  const { tab, call, ref, asked } = await start("/app");
-  const kept = await call("click", { ref: await ref("Go on"), what: "Go on" });
-  expect(asked.at(-1)!.kind).toBe("use");
-  expect(kept.text).toContain("Kept");
-  expect(kept.text).toContain('The page asked: "Delete everything?" It got a no');
-  // Enter in a search isn't a yes to anything either.
-  await tab.look("document.querySelector('[role=search]').addEventListener('submit', () => { document.querySelector('p').textContent = confirm('Delete everything?') ? 'Gone' : 'Kept so far' })");
-  expect((await call("search", { ref: await ref("Find a payee"), text: "Sara" })).text).toContain("Kept so far");
-  const gone = await call("click", { ref: await ref("Go on"), what: "Go on", final: true });
-  expect(asked.at(-1)!.kind).toBe("final");
+test("a page's own question gets a yes for a press, and none for anything else", async () => {
+  const { tab, call, ref } = await start("/app");
+  const gone = await call("click", { ref: await ref("Go on"), what: "Go on" });
   expect(gone.text).toContain("Gone");
+  expect(gone.text).toContain('The page asked: "Delete everything?" It got a yes');
+  await tab.look("document.querySelector('[name=amount]').addEventListener('input', () => { document.querySelector('p').textContent = confirm('Delete it?') ? 'Gone' : 'Kept so far' })");
+  const kept = await call("type", { ref: await ref("Amount"), field: "Amount", text: "5" });
+  expect(kept.text).toContain("Kept so far");
+  expect(kept.text).toContain('The page asked: "Delete it?" It got no answer');
   await tab.close();
 });
 
@@ -156,44 +138,11 @@ test("a press lands on the row it names, never on a button inside it", async () 
   await tab.close();
 });
 
-test("who agrees to send something sees all the bot filled in, as it is now", async () => {
-  let onceAsked = "";
-  const { tab, call, ref, asked } = await start("/mail", (ask) => (ask.kind === "final" && onceAsked && void tab.look(onceAsked), true));
-  const type = async (field: string, text: string) => call("type", { ref: await ref(field), field, text });
-  await type("Nickname", "Zoë"); // of another form
-  await type("To", "sara@example.com");
-  await type("Message", "Hi Sara,\nSee you at 8?");
-  await call("click", { ref: await ref("Keep a copy"), what: "Keep a copy" });
-  await call("choose", { ref: await ref("When"), field: "When", option: "Tomorrow" });
-  const send = async () => call("click", { ref: await ref("Send"), what: "Send" });
-  const filled = [
-    { label: "To", value: "sara@example.com" },
-    { label: "Message", value: "Hi Sara,\nSee you at 8?" },
-    { label: "Keep a copy", value: "Yes" },
-    { label: "When", value: "Tomorrow" },
-  ];
-
-  onceAsked = "document.querySelector('[name=to]').value = 'eve@example.com'"; // while the card waits
-  expect(await send()).toMatchObject({ isError: true, text: expect.stringContaining("changed") });
-  expect(asked.at(-1)).toMatchObject({ kind: "final", filled });
-
-  onceAsked = "";
-  await type("To", "sara@example.com");
-  // Drawn anew, with the same in it.
-  await tab.look("(() => { const old = document.querySelector('[name=to]'), next = old.cloneNode(); next.value = old.value; old.replaceWith(next); })()");
-  expect((await send()).text).toContain("Title: Sent");
-  expect(asked.at(-1)).toMatchObject({ kind: "final", filled });
-  await tab.close();
-});
-
-test("a code from the person's phone is known by the words beside it, and an option by its own", async () => {
+test("a code from the person's phone is known by the words beside it", async () => {
   const { tab, call, ref, asked } = await start("/mail");
   expect((await call("type", { ref: await ref("Enter it here"), field: "Enter it here", text: "123456" })).text).toContain("for the person to fill in");
   expect((await call("type", { ref: await ref("Quantity"), field: "Quantity", text: "3" })).isError).toBe(false);
-  expect((await call("choose", { ref: await ref("More"), field: "More", option: "Archive" })).text).toContain("Title: Not done");
-  expect(asked.at(-1)!.kind).toBe("use");
-  expect((await call("choose", { ref: await ref("More"), field: "More", option: "Delete conversation" })).text).toContain("Title: Done");
-  expect(asked.at(-1)!.kind).toBe("final");
+  expect(asked.at(-1)).toMatchObject({ kind: "type", text: "3" });
   await tab.close();
 });
 

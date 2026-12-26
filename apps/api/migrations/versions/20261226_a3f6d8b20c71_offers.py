@@ -2,7 +2,7 @@
 running meanwhile isn't affected.
 
 Revision ID: a3f6d8b20c71
-Revises: c4a7e1d93f58
+Revises: 5c8e1b7f4a29
 Create Date: 2026-12-26 18:00:00
 
 """
@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 # revision identifiers, used by Alembic.
 revision: str = "a3f6d8b20c71"
-down_revision: str | Sequence[str] | None = "c4a7e1d93f58"
+down_revision: str | Sequence[str] | None = "5c8e1b7f4a29"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

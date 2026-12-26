@@ -12,6 +12,14 @@ export type Screen = {
   first?: (page: Page, look: string) => Promise<void>;
 };
 
+/** The app scrolls inside the window, so `whole` can't see further: make the window as tall as the card on its page. */
+async function wholeCard(page: Page) {
+  const card = page.getByRole("group", { name: /^Approval: / });
+  await card.waitFor();
+  const [box, size] = [await card.boundingBox(), page.viewportSize()];
+  if (box && size) await page.setViewportSize({ width: size.width, height: Math.max(size.height, Math.ceil(box.y + box.height) + 40) });
+}
+
 const settings = ["you", "team", "models", "local-agents", "memory", "computers", "security", "usage", "notifications", "slack", "team/slack"];
 
 export const SCREENS: Screen[] = [
@@ -202,6 +210,38 @@ export const SCREENS: Screen[] = [
       await page.getByRole("heading", { name: "Nothing left to do here" }).waitFor();
     },
   },
+  // What a page in a bot's browser wants to send, held until a person has seen it (ADR 0064).
+  { name: "held-order", path: "/approvals/a_order", first: wholeCard },
+  {
+    // Pressed where the shop's own button is in the picture: on a phone it opens there.
+    name: "held-order-large",
+    path: "/approvals/a_order",
+    first: async (page) => {
+      const picture = page.getByRole("button", { name: /The browser window/ });
+      const box = await picture.boundingBox();
+      await picture.click({ position: { x: (box?.width ?? 0) * 0.75, y: (box?.height ?? 0) * 0.71 } });
+    },
+  },
+  {
+    name: "held-order-approved",
+    path: "/approvals/a_order",
+    first: async (page) => {
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      await page.getByRole("button", { name: "What the page wanted to send" }).click();
+    },
+  },
+  {
+    name: "held-order-denied",
+    path: "/approvals/a_order",
+    first: async (page) => {
+      await page.getByRole("button", { name: "Deny", exact: true }).click();
+      await page.getByRole("textbox", { name: /What was wrong/ }).fill("Two bags are too many, order one.");
+      await page.getByRole("button", { name: "Deny", exact: true }).click();
+      await page.getByText("Said: Two bags are too many").waitFor();
+    },
+  },
+  { name: "held-two-requests", path: "/approvals/a_account", first: wholeCard },
+  { name: "held-without-picture", path: "/approvals/a_stock", first: wholeCard },
   { name: "routines", path: "/routines" },
   {
     name: "follow-ups",

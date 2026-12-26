@@ -354,15 +354,18 @@ export interface ApiApproval {
   /** JSON Schema of the tool's arguments; null if the tool is gone. */
   argsSchema: Record<string, unknown> | null;
   preview: { label: string; value: string }[];
-  /** What goes along with something final on a page, whoever filled it in (ADR 0058). Older APIs leave it out. */
+  /** In the bot's browser (ADR 0064): what it fills in, what the page wants to send, the page's own words. Older APIs leave them out. */
   filled?: { label: string; value: string }[];
+  sends?: { method: string; address: string; fields: { label: string; value: string; covered: "private" | "typed" | null }[]; unread: string }[];
+  pageWords?: { label: string; value: string }[];
+  hasPicture?: boolean;
   status: ApiApprovalStatus;
   requestedAt: string;
   expiresAt: string;
   decidedAt: string | null;
   decidedBy: { id: string; name: string } | null;
   /** What "Always allow" would save (ADR 0026); null when no rule may cover this call. Older APIs leave it out. */
-  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean; exact?: boolean; site?: string | null } | null;
+  alwaysAllow?: { commandPrefix: string | null; stillAsksWhenTainted: boolean; exact?: boolean; site?: string | null; sends?: string | null } | null;
   /** A local agent's question (ADR 0033): set when the approval belongs to a local turn. Older APIs leave it out. */
   desktop?: { id: string; name: string; agent: string; agentName: string } | null;
   /** What the person who denied it said was wrong. */

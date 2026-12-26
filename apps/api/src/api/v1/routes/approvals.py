@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from src.api.deps import Db, OrgAccess, Runs
 from src.controllers import approval_controller
@@ -44,6 +44,18 @@ async def list_approvals(
 async def get_approval(approval_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> ApprovalOut:
     """One approval (404 unless you're in its chat)."""
     return await approval_controller.get_approval(db, access, runs, approval_id)
+
+
+@router.get("/{approval_id}/picture")
+async def approval_picture(approval_id: uuid.UUID, access: OrgAccess, db: Db) -> Response:
+    """The bot's browser window as it was when it asked (PNG, ADR 0064): 403 unless you may decide it."""
+    data = await approval_controller.picture(db, access, approval_id)
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Cache-Control": "private, no-store",
+    }
+    return Response(data, media_type="image/png", headers=headers)
 
 
 @router.post("/{approval_id}/decide")

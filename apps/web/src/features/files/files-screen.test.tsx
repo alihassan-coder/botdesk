@@ -31,7 +31,7 @@ describe("FilesScreen in the demo", () => {
 
   it("lists Shared first, then one folder per bot, each with how full it is", async () => {
     renderUI(<FilesScreen />);
-    expect(folderNames()).toEqual(["Shared", "Chief", "Inbox Manager", "Sales Outbound", "Talent Scout", "Expense Manager", "Bug Fixer"]);
+    expect(folderNames()).toEqual(["Shared", "Chief", "Inbox Manager", "Sales Outbound", "Talent Scout", "Expense Manager", "Bug Fixer", "Office Manager"]);
     expect(await screen.findByRole("button", { name: /^Inbox Manager 3 files · / })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Talent Scout 1 file · / })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Shared Empty" })).toHaveAttribute("aria-current", "true");

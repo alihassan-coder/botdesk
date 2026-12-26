@@ -82,6 +82,10 @@ async def get_approval(db: AsyncSession, access: Access, runs: RunManager, appro
     return shown
 
 
+async def picture(db: AsyncSession, access: Access, approval_id: uuid.UUID) -> bytes:
+    return await approval_service.picture_of(db, org_id=access.org.id, user_id=access.user.id, approval_id=approval_id)
+
+
 async def decide(
     db: AsyncSession, access: Access, runs: RunManager, approval_id: uuid.UUID, body: DecisionIn
 ) -> ApprovalOut:

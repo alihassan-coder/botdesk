@@ -132,7 +132,7 @@ async def offer(deps: ToolDeps, desktop_id: uuid.UUID, turn_id: uuid.UUID) -> Tu
         browser = await local_turn_service.may_browse(db, run.bot_id, deps.settings)
     out = local_tools.turn_tools(tools, most_used=most_used, skills=skills, teammates=teammates, more_teammates=more)
     out.file_tools = local_tools.file_tools(with_files, max_bytes)
-    out.browser = browser
+    out.browser_holds = browser
     return out
 
 

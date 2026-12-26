@@ -59,7 +59,8 @@ If any step fails, it stays awake and tries again a minute later. That costs hou
 
 - `/health` answers without the database. A new `/health/database` asks it; the deploy uses that one.
 - `/health/worker` calls a sleeping worker healthy. It answers `worker_stopped` when a job has been due for more than two minutes and no worker has a heartbeat, or when the last attempt to wake it failed. "Bots are paused right now" means exactly that.
-- The page asks only when the person's own message has waited for 20 seconds.
+- The page asks only when a message has waited for 15 seconds, and then once a minute, as on every other server.
+- A job that has waited for two minutes means its wake was lost. Whoever asks `/health/worker` then has the worker switched on, once a minute at most. So `watch-server.yml` repairs it too when no page is open.
 - `watch-server.yml` asks four times a day instead of 48. In truth it was already only four or five times: GitHub runs it late.
 
 ## What happens when
@@ -82,7 +83,7 @@ If any step fails, it stays awake and tries again a minute later. That costs hou
 ## What an attacker can do
 
 - **There's no address for the work.** The function that receives the alarms can only be called by Vercel's queue. On other servers it answers 404.
-- **Keeping us awake costs an attacker one question every five minutes** when it reaches the database. So requests without a session or token are refused before the database, sign-in attempts get a limit for each address, and a firewall rule caps the rest. A person with an account can still use up the month, as today.
+- **Keeping us awake costs an attacker one question every five minutes** when it reaches the database. So requests without a session or token are refused before the database and sign-in attempts get a limit for each address. The public health checks stay open, because the watcher and the deploy need them; a firewall rule (step 5 of [Switching it on](#switching-it-on)) caps how often one address may ask, but can't stop one that asks every five minutes. A person with an account can still use up the month, as today.
 - **The Vercel token is the new danger.** It can be limited to this one project, but not to "start and stop the worker": who has it can put new code on the server and read its settings. It stands beside secrets of the same weight (the database's address, the encryption key), in the same processes. It's never logged, never reaches a bot, and one file uses it. When it's about to end, an issue is opened two weeks before.
 - **The doorbell's ticket** is signed, for one computer and one day. It only says whether it rang. Everything else needs the computer's real token, which is checked as today.
 
@@ -186,8 +187,11 @@ On the live server, by its owner, when its database answers again:
 2. Release `main` with `WORKER_SLEEPS` unset. Nothing changes yet, except that the server is quiet when nobody's there.
 3. Do step 0. Go on only if the worker is there within 15 seconds usually and 30 at worst.
 4. Vercel → make a token for this one project, with an end date. Put it into the project's settings as `VERCEL_WORKER_TOKEN` (sensitive, Production), and `VERCEL_TEAM_ID` if the project belongs to a team. Never in a chat or a file.
-5. Set `WORKER_SLEEPS=true` there too, and deploy.
-6. Look: write to a bot. Then leave every page and desktop app closed for ten minutes: Vercel shows 0 instances and `/api/v1/health/worker` still answers `ok`. Write again: "Waking up…", then the answer. If the logs of the API or the worker say that a setting is missing, the worker stays on.
+5. Vercel → the project → Firewall → Add New → Rule: *If* Request Path *starts with* `/api/v1/health`, *then* Rate Limit, 60 requests in 60 seconds for each IP address, answer 429. The free plan has one such rule.
+6. Vercel → the project → Settings → Environment Variables: **"Enable access to System Environment Variables" must be ticked.** From those BotDesk knows its project, its deployment and its region; without them the worker stays on.
+7. Set `WORKER_SLEEPS=true` there too, and deploy.
+8. Open `/api/v1/health/worker`. For the first minute or two it says `staysOn` and why: the new version is rehearsing its alarm. When that's still there after ten minutes, the reason is in it or in the logs of the web app, the API or the worker, and the worker stays on until it's solved.
+9. Look: write to a bot. Then leave every page and desktop app closed for ten minutes: Vercel shows 0 instances and `/api/v1/health/worker` still answers `ok`. Write again: "Waking up…", then the answer.
 
 ### Going back
 
@@ -199,9 +203,9 @@ The table `worker_state` can stay. Alarms still on their way find the worker awa
 ## What was decided on top
 
 1. **Steps 1 and 2 are built before step 0 is measured,** because the database is out of its hours until its next period and the parts are the same whatever the measurement says. Nothing of step 2 is on until `WORKER_SLEEPS=true`, and that is set only after step 0 on the live server.
-2. **A server whose database doesn't answer says so within 5 seconds.** Today each request hangs for 30 and holds the API's memory, the strictest of the three budgets, all that time. After one failure, requests are refused at once with 503 `database_unavailable` and a plain sentence; one of them asks the database again every 10 seconds. The page says "BotDesk's database isn't answering. Your work is saved." instead of an error.
+2. **A server whose database doesn't answer says so within 5 seconds.** Today each request hangs for 30 and holds the API's memory, the strictest of the three budgets, all that time. After two failures in a row, requests are refused at once with 503 `database_unavailable` and a plain sentence; one of them asks the database again every 10 seconds. A request that changes something may have been saved before the database went away, so its sentence is "BotDesk's database stopped answering. Check whether this was saved before you try again." The page says "BotDesk's database isn't answering. Your work is saved." instead of an error.
 3. **Mail is checked every hour while the server sleeps.** It's a setting, `MAIL_CHECK_MINUTES_ASLEEP=60`.
-4. **Step 3 begins with the pages.** They're the same for every server and need no beta feature. The desktop app's doorbell comes after step 0, with whichever of its two ways was measured to work.
+4. **Step 3 begins with the pages,** which need no beta feature. They're quiet only where the server says that its worker sleeps; on every other server a page asks exactly what it always asked. The desktop app's doorbell comes after step 0, with whichever of its two ways was measured to work.
 
 ## Corrected while building
 
@@ -212,14 +216,15 @@ The table `worker_state` can stay. Alarms still on their way find the worker awa
 3. **An alarm is set at most a day ahead.** The worker is woken four times a day anyway and then sets the next one.
 4. **A row that a timed task goes by wakes the worker too.** It set its alarm before somebody made a routine for ten minutes from now. A task names those columns beside its query (`watches=`), and a saved change of one of them wakes the worker like a job does. A few harmless changes do as well, such as a new account.
 5. **The daily tasks catch up.** Their hour usually passes while the worker sleeps, so a worker that starts runs what it missed in the last 25 hours, once.
-6. **The worker never sleeps until an API that can wake it was seen** (`worker_state.waker_seen_at`). Otherwise one wrong setting could switch off a worker that nobody can switch on again. With `WORKER_SLEEPS` on and the token or an address missing, both write an error to their logs and the worker stays on.
-7. **A worker that Vercel didn't end goes back to work** after a minute and asks for 1 instance again. Jobs it's handed while it falls asleep aren't begun: they wait, and go back in the queue when the process ends.
-8. **A request that saved work is answered after the worker was asked to wake,** not before: a container may stand still once its answers are out. When Vercel doesn't answer, that takes 20 seconds at most and the work is saved all the same.
-9. **The breaker asks the database again after 1 second, then more and more slowly, up to every 10** (decision 2 above said every 10). And a job that's running is never refused: only questions from outside are.
-10. **Pages are quiet two minutes after the last work or the last touch,** whichever is later. A bot at work keeps the page listening, but one that hasn't been heard of for 20 minutes doesn't. The desktop app's window still asks for approvals while it's hidden, because that's how a person hears of them; on a server that sleeps it doesn't.
+6. **The worker never sleeps until both ways of waking it have worked.** Otherwise one wrong setting could switch off a worker that nobody can switch on again. *An API:* it asked Vercel for a worker and Vercel said yes (`worker_state.waker_seen_at`); if the worker is there anyway, it asks once for this. *The alarm, for each new version:* the worker sends a rehearsal, an alarm with a secret mark that rings at once. The web app hears it, switches the worker on with its own token, and hands the mark back to the API (`POST /health/worker/alarm`, over a service binding in `vercel.json`), which writes the version down (`rehearsed_by`). Vercel delivers it again every minute, and the worker sends another every ten. Until then the worker stays on and says why in its log and in `/health/worker` (`staysOn`). With `WORKER_SLEEPS` on and the token or an address missing, both write an error to their logs and the worker stays on.
+7. **A worker that Vercel didn't end goes back to work** after a minute and asks for 1 instance again. Jobs it's handed while it falls asleep aren't begun: they wait, and go back in the queue when the process ends. A worker that a deployment ends while it asks for 0 asks for 1 again before it goes, because the 0 would hold for the next version too.
+8. **A request that saved work is answered after the worker was asked to wake,** not before: a container may stand still once its answers are out. When Vercel doesn't answer, that takes 20 seconds at most and the work is saved all the same. The wake has two connections of its own: the requests that wait for it may hold all the others.
+9. **The breaker asks the database again after 1 second, then more and more slowly, up to every 10** (decision 2 above said every 10). One connection that can't be made is no outage while others work: it takes two in a row, and any answer in between, also on a connection that's open already, starts the count again. And a job that's running is never refused: only questions from outside are.
+10. **Pages are quiet two minutes after the last work or the last touch,** whichever is later, and **only on a server whose worker sleeps.** A bot at work keeps the page listening, and so does a message that still waits its turn, but one that hasn't been heard of for 20 minutes doesn't. The desktop app's window still asks for approvals while it's hidden, because that's how a person hears of them; on a server that sleeps it doesn't.
 11. **`vercel.json` says `experimentalTriggers`,** as Vercel's pages do. Its published schema already calls that the old name of `triggers`, and takes both.
+12. **A local turn has two moments nobody had named.** One that was interrupted has a backup model after a few minutes and its end after a day: both are alarms now. And one that waits for a tool of BotDesk, whose maker died in the middle, goes on 15 minutes later. The tests of the alarms now run the tasks themselves (`test_next_due_postgres.py`): a worker that comes only when the alarm rings must do the same as one that looks all the time.
 
-Known and accepted: while a computer works on a local turn, the worker stays awake. If the worker's process is killed in the moment between "0 instances" and "asleep", a job waits until the next message, an open page or an alarm.
+Known and accepted: while a computer works on a local turn, the worker stays awake. If the worker's process is killed in the moment between "0 instances" and "asleep", a job waits until the next message, an open page, an alarm, or the next time somebody asks `/health/worker`.
 
 ## What we need from the owner
 

@@ -27,3 +27,26 @@ export async function wakeWorker(env: Settings): Promise<void> {
   }).catch(() => null); // what went wrong may quote the header
   if (!answer?.ok) throw new Error(`The worker couldn't be woken: Vercel answered ${answer?.status ?? "nothing"}.`);
 }
+
+/** The mark of a rehearsal (`apps/api/src/jobs/sleep.py`), if this message is one. */
+export function markOf(message: unknown): string | null {
+  const mark = message && typeof message === "object" && "mark" in message ? message.mark : null;
+  return typeof mark === "string" ? mark : null;
+}
+
+/**
+ * Tells the API of the same deployment that a rehearsal rang and that the worker was asked for with it. Only then
+ * may the worker sleep. `API_SERVICE_URL` is the binding in `vercel.json`.
+ */
+export async function handBack(env: Settings, mark: string): Promise<void> {
+  if (!env.API_SERVICE_URL) throw new Error("The rehearsal can't be handed back: API_SERVICE_URL is missing.");
+  const answer = await fetch(new URL("api/v1/health/worker/alarm", env.API_SERVICE_URL), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mark }),
+    signal: AbortSignal.timeout(PATIENCE_MS),
+  }).catch(() => null);
+  if (!answer?.ok) {
+    throw new Error(`The rehearsal couldn't be handed back: the API answered ${answer?.status ?? "nothing"}.`);
+  }
+}

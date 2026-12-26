@@ -5,6 +5,7 @@
     "web": {
       "root": "apps/web",
       "framework": "nextjs",
+      "bindings": [{ "type": "service", "service": "api", "format": "url", "env": "API_SERVICE_URL" }],
       "functions": {
         "src/app/queues/wake-worker/route.ts": {
           "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "wake-worker", "retryAfterSeconds": 60 }]

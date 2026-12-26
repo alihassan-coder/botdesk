@@ -42,22 +42,25 @@ class Vercel:
         token = settings.vercel_worker_token.get_secret_value()
         await self._send("PUT", url, token, params=params, json={settings.vercel_region: count})
 
-    async def set_alarm(self, at: datetime) -> None:
+    async def set_alarm(self, at: datetime, *, mark: str | None = None) -> None:
         """Have the worker switched on at `at`, seven days ahead at most. Two alarms for the same minute are one. It
-        can't be taken back. A message belongs to the deployment that sent it, and is heard by that one."""
-        settings = self.settings
+        can't be taken back. A message belongs to the deployment that sent it, and is heard by that one. `mark`: this
+        one is a rehearsal, and whoever hears it hands the mark back (`jobs.sleep`)."""
+        settings, version = self.settings, self.settings.vercel_deployment_id
+        what = f"rehearse-{version}" if mark else "wake"
         # Vercel puts a fresh token in this file every few minutes.
         token = (await asyncio.to_thread(Path(settings.vercel_oidc_token_file).read_text, "utf-8")).strip()
         delay = max(0, math.ceil((at - utcnow()).total_seconds()))
         headers = {
             "Content-Type": "application/json",
-            "Vqs-Deployment-Id": settings.vercel_deployment_id,
+            "Vqs-Deployment-Id": version,
             "Vqs-Delay-Seconds": str(delay),
             "Vqs-Retention-Seconds": str(delay + round(KEPT_AFTER.total_seconds())),
-            "Vqs-Idempotency-Key": f"wake-{at:%Y%m%d%H%M}",
+            "Vqs-Idempotency-Key": f"{what}-{at:%Y%m%d%H%M}",
         }
+        alarm = {"due": at.isoformat()} | ({"mark": mark} if mark else {})
         url = QUEUES.format(region=settings.vercel_region, topic=ALARMS)
-        await self._send("POST", url, token, headers=headers, json={"due": at.isoformat()})
+        await self._send("POST", url, token, headers=headers, json=alarm)
 
     async def _send(
         self, method: str, url: str, token: str, *, headers: dict[str, str] | None = None, **request: Any

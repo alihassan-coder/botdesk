@@ -2,6 +2,8 @@
 # Is the public server answering, and is its worker running? Without a worker the site looks fine but
 # no bot replies. One GitHub issue is open while something is down: opening it emails its assignee,
 # and it's closed when the server is back. Run by .github/workflows/watch-server.yml.
+# Where the worker sleeps (ADR 0061), the worker check itself has it switched on when work was left lying: the next
+# try then finds it there.
 #
 #   SERVER_URL     https://… (no trailing slash)
 #   ASSIGNEE       the GitHub user to tell

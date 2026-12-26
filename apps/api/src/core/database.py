@@ -161,8 +161,13 @@ def _tell_of_answers(engine: AsyncEngine, breaker: Breaker) -> None:
 
 
 def create_engine(
-    url: str, *, idle_ping_seconds: float = IDLE_PING_SECONDS, breaker: Breaker | None = None
+    url: str,
+    *,
+    idle_ping_seconds: float = IDLE_PING_SECONDS,
+    breaker: Breaker | None = None,
+    connections: int = 10,
 ) -> AsyncEngine:
+    """`connections`: how many there are at most (Postgres). Half of them stay open once they were needed."""
     if not url.startswith("sqlite"):
         breaker = breaker or Breaker()
         engine = create_async_engine(
@@ -170,8 +175,8 @@ def create_engine(
             # Replace connections older than 4 minutes, so most never reach Neon's 5-minute
             # suspend; the idle check below catches the ones that die anyway.
             pool_recycle=240,
-            pool_size=5,
-            max_overflow=5,
+            pool_size=connections // 2,
+            max_overflow=connections - connections // 2,
             poolclass=_pool_that_looks_up(breaker),
             pool_timeout=CONNECT_SECONDS,  # one look; the whole wait is POOL_WAIT_SECONDS
             connect_args={**postgres_connect_args(url), "async_creator_fn": breaker.connect},

@@ -559,17 +559,21 @@ async def test_a_request_that_needs_the_worker_wakes_it_before_the_answer(tmp_pa
 
 
 async def test_more_requests_at_once_than_connections_wake_it_too(tmp_path: Path) -> None:
-    """Each holds a connection while it waits for the worker to be asked for, which takes one more."""
+    """Each reads what it answers with after it saved, and holds that connection while it waits for the worker to be
+    asked for, which takes one more."""
     vercel = FakeVercel()
     async with _api(vercel, **it_sleeps(tmp_path)) as (app, client):
-        _org, thread = await _bot_chat(client)
+        org, _thread = await _bot_chat(client)
+        bot_id = (await client.get(f"{org}/bots")).json()[0]["id"]
+        routine = {"botId": bot_id, "name": "News", "instructions": "Read it.", "cron": "0 9 * * *", "timezone": "UTC"}
         await app.state.runs.queue.waker.close()
         async with app.state.runs.sessionmaker() as db:
             await db.execute(update(WorkerState).values(state="asleep"))
             await db.commit()
         vercel.asked.clear()
         async with asyncio.timeout(waking.PATIENCE_SECONDS / 2):
-            await asyncio.gather(*(_send(client, thread, f"Hi Scout, {n}") for n in range(16)))
+            made = await asyncio.gather(*(client.post(f"{org}/routines", json=routine) for _ in range(16)))
+        assert {answer.status_code for answer in made} == {201}
         assert vercel.asked == [1]
 
 

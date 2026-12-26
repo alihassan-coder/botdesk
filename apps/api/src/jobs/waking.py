@@ -10,6 +10,7 @@ its alarm before a person made a routine for ten minutes from now.
 
 import asyncio
 import logging
+import secrets
 import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -22,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
 
-from src.core.database import create_sessionmaker, utcnow
+from src.core.database import create_engine, create_sessionmaker, utcnow
 from src.core.vercel import Vercel, VercelTrouble
 from src.jobs.postgres import STALLED_WORKER_SECONDS, ProcrastinateQueue
 from src.jobs.queue import Job, JobRegistry
@@ -34,9 +35,15 @@ THE_ROW = 1
 GONE_AFTER = timedelta(seconds=STALLED_WORKER_SECONDS)  # no sign of life: it's asked for again
 TRIES = 2
 PATIENCE_SECONDS = 20.0  # to wake it, all in all: the request that saved the work waits for this
+CONNECTIONS = 2  # the waker's own: one has the row, and the next one waits for it
 NOTICED_EVERY = timedelta(seconds=30)  # "a person was here" is written this often at most
+SHOWS_ITSELF_EVERY = 60.0  # seconds: how often an API that never woke the worker tries it on one that's there
 NUDGE_AFTER_SECONDS = 10.0  # a page that's open asks again when a job waited this long
 STOPPED_AFTER_SECONDS = 120.0  # and after this long bots are paused
+REPAIRS_EVERY = 60.0  # seconds: then whoever asks after the worker has it asked for again
+
+ALARM_IS_NOT_BACK = "The worker stays on until a test alarm has come back through Vercel's queue."
+NEVER_ASKED_FOR = "The worker stays on until this API has asked Vercel for it once."
 
 _HEARTBEAT = text(
     "SELECT EXISTS (SELECT 1 FROM procrastinate_workers WHERE last_heartbeat > now() - make_interval(secs => :seconds))"
@@ -62,12 +69,16 @@ async def locked_state(db: AsyncSession) -> WorkerState:
 
 
 class Waker:
-    """Has the worker switched on when it isn't there."""
+    """Has the worker switched on when it isn't there. `sessionmaker` is its own, with its own connections: a request
+    keeps its connection while it waits for the wake, so among those there may be none left. And what it saves itself
+    wakes nobody."""
 
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], registry: JobRegistry, vercel: Vercel) -> None:
-        self.sessionmaker = create_sessionmaker(sessionmaker.kw["bind"])  # its own: what it saves wakes nobody
+        self.sessionmaker = sessionmaker
         self.watched = registry.watched
         self.vercel = vercel
+        self.couldnt_look = False  # the last time: no connection, or none in time. Nothing could be written down then
+        self._showed_at = float("-inf")
         self._going: set[asyncio.Task[None]] = set()  # asyncio keeps only weak references
 
     async def wake(self, *, for_a_person: bool = True) -> None:
@@ -76,19 +87,30 @@ class Waker:
         try:
             async with asyncio.timeout(PATIENCE_SECONDS), self.sessionmaker() as db:
                 await self._wake(db, for_a_person=for_a_person)
+            self.couldnt_look = False
         except Exception:
+            self.couldnt_look = True
             logger.exception("Couldn't see whether the worker is awake.")
 
     async def _wake(self, db: AsyncSession, *, for_a_person: bool) -> None:
         row, now = await locked_state(db), utcnow()
-        row.waker_seen_at = row.waker_seen_at or now
         if for_a_person and (row.asked_at is None or now - row.asked_at >= NOTICED_EVERY):
             row.asked_at = now
-        if not await self._is_there(db, row):
+        there = await self._is_there(db, row)
+        if not there or self._shows_itself(row):
             row.problem = await self._switch_on()
             if row.problem is None:
-                row.state, row.since = "waking", now
+                row.waker_seen_at = row.waker_seen_at or now
+                if not there:
+                    row.state, row.since = "waking", now
         await db.commit()
+
+    def _shows_itself(self, row: WorkerState) -> bool:
+        """The worker is there, but until somebody has asked Vercel for one with success it never sleeps."""
+        if row.waker_seen_at is not None or time.monotonic() - self._showed_at < SHOWS_ITSELF_EVERY:
+            return False
+        self._showed_at = time.monotonic()
+        return True
 
     async def _is_there(self, db: AsyncSession, row: WorkerState) -> bool:
         if row.state == "asleep":
@@ -187,11 +209,13 @@ def _forget_after_rollback(session: Session, transaction: SessionTransaction) ->
 class WakingQueue:
     """The API's job queue where the worker sleeps: the queue itself, and whoever is needed for it."""
 
-    def __init__(self, queue: ProcrastinateQueue, waker: Waker) -> None:
+    def __init__(self, queue: ProcrastinateQueue, waker: Waker, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
         self.queue = queue
         self.waker = waker
+        self.sessionmaker = sessionmaker
         self._timed = [task.name for task in queue.registry.periodic]
         self._nudged_at = float("-inf")
+        self._repaired_at = float("-inf")
 
     async def defer(self, job: Job, *, db: AsyncSession | None = None) -> None:
         await self.queue.defer(job, db=db)
@@ -213,21 +237,51 @@ class WakingQueue:
 
     async def worker_running(self) -> bool:
         """A worker that sleeps is fine. Bots are paused when it couldn't be woken, or when work has waited for two
-        minutes and nobody came."""
-        async with self.waker.sessionmaker() as db:
+        minutes and nobody came. Then it's asked for again: without an open page nobody else would."""
+        async with self.sessionmaker() as db:
             if await db.scalar(_HEARTBEAT, {"seconds": GONE_AFTER.total_seconds()}):
                 return True
             row = await db.get(WorkerState, THE_ROW)
-            if row is not None and row.problem is not None:
-                return False
-            return not await self._somebody_waits(db, STOPPED_AFTER_SECONDS)
+            is_lost = await self._somebody_waits(db, STOPPED_AFTER_SECONDS)
+            failed = (row is not None and row.problem is not None) or (
+                self.waker.couldnt_look and await self._somebody_waits(db, 0)
+            )
+        if is_lost and time.monotonic() - self._repaired_at >= REPAIRS_EVERY:
+            self._repaired_at = time.monotonic()
+            await self.waker.wake(for_a_person=False)
+        return not (is_lost or failed)
+
+    async def came_back(self, mark: str) -> None:
+        """The alarm with this mark went through Vercel's queue and the web service, which switched the worker on with
+        it. So from now on its version may sleep. Vercel may deliver it twice, and any other mark does nothing."""
+        version = self.waker.vercel.settings.vercel_deployment_id
+        if not mark.startswith(f"{version}:"):
+            return  # nobody's: the database isn't asked
+        async with self.sessionmaker() as db:
+            sent = await db.scalar(select(WorkerState.rehearsal).where(WorkerState.id == THE_ROW))
+            if sent is None or not secrets.compare_digest(sent.encode(), mark.encode()):
+                return  # and a stranger can't have the row locked
+            row = await locked_state(db)
+            row.rehearsed_by, row.rehearsal, row.rehearsal_problem = version, None, None
+            await db.commit()
+        logger.info("The worker's test alarm came back: it may sleep from now on.")
+
+    async def why_it_stays_on(self) -> str | None:
+        """Why the worker may not sleep yet, although this server's does."""
+        async with self.sessionmaker() as db:
+            row = await db.get(WorkerState, THE_ROW)
+        if row is None or row.state == "asleep":
+            return None
+        if row.rehearsed_by != self.waker.vercel.settings.vercel_deployment_id:
+            return " ".join(filter(None, [ALARM_IS_NOT_BACK, row.rehearsal_problem]))
+        return NEVER_ASKED_FOR if row.waker_seen_at is None else None
 
     async def nudge(self) -> None:
         now = time.monotonic()
         if now - self._nudged_at < NUDGE_AFTER_SECONDS:
             return  # another open page just asked
         self._nudged_at = now
-        async with self.waker.sessionmaker() as db:
+        async with self.sessionmaker() as db:
             waits = await self._somebody_waits(db, NUDGE_AFTER_SECONDS)
         if waits:
             await self.waker.wake(for_a_person=False)
@@ -241,9 +295,11 @@ async def waking(
     queue: ProcrastinateQueue, sessionmaker: async_sessionmaker[AsyncSession], vercel: Vercel
 ) -> AsyncIterator[WakingQueue]:
     """The API's queue on a server whose worker sleeps; from here on `sessionmaker`'s commits wake it."""
-    waker = Waker(sessionmaker, queue.registry, vercel)
+    engine = create_engine(vercel.settings.sqlalchemy_url, connections=CONNECTIONS)
+    waker = Waker(create_sessionmaker(sessionmaker.kw["bind"]), queue.registry, vercel)
     give_sessions(sessionmaker, waker)
     try:
-        yield WakingQueue(queue, waker)
+        yield WakingQueue(queue, waker, sessionmaker)
     finally:
         await waker.close()
+        await engine.dispose()

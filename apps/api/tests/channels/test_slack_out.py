@@ -197,6 +197,27 @@ async def test_a_file_slack_will_not_take_says_where_it_is() -> None:
         assert labels(office.slack.ours(SARA)[-1]) == ["Open in BotDesk"]
 
 
+async def test_a_file_that_never_arrived_and_is_refused_the_second_time_is_in_botdesk() -> None:
+    async with slack_office() as office:
+        chat, _ = await a_chat(office)
+        invoice = await office.makes_file("invoice.pdf", b"%PDF-1.4 fake")
+        office.slack.trouble["files.completeUploadExternal"] += ["lost before", "file_not_found"]
+        await office.bot_says(chat, "", files=[invoice])
+        await office.catch_up()
+        assert answers(office) == ["“invoice.pdf” is in BotDesk. It couldn't be sent here."]
+
+
+async def test_a_file_that_shows_up_late_is_not_said_to_be_missing() -> None:
+    async with slack_office() as office:
+        chat, _ = await a_chat(office)
+        invoice = await office.makes_file("invoice.pdf", b"%PDF-1.4 fake")
+        office.slack.trouble["files.completeUploadExternal"].append("lost")
+        office.slack.trouble["conversations.replies"].append("thread_not_found")  # the first look finds nothing
+        await office.bot_says(chat, "", files=[invoice])
+        await office.catch_up()
+        assert answers(office) == ["[invoice.pdf]"]
+
+
 async def test_the_job_running_twice_sends_once() -> None:
     async with slack_office() as office:
         chat, _ = await a_chat(office)
@@ -270,7 +291,7 @@ async def test_a_table_slack_does_not_show_is_whole_in_a_file(rows: int, columns
         await office.bot_says(chat, f"Here is the list.\n\n{table}\n\nAnything else?")
         said, file = answers(office)
         assert said.startswith("Here is the list.")
-        assert f"A table with {rows + 1} rows and {columns} columns is in the file below." in said
+        assert f"A table with {rows} rows and {columns} columns is in the file below." in said
         assert "Anything else?" in said
         assert file == "[answer.md]"
         assert office.slack.files.popitem()[1].data.decode().count("\n| x |") == rows + 1
@@ -306,7 +327,7 @@ async def test_a_removed_app_stops_and_settings_say_so() -> None:
 # Caught up by the clock
 
 
-async def test_a_lost_wake_up_is_caught_within_a_minute() -> None:
+async def test_a_lost_wake_up_is_caught_by_the_clock() -> None:
     async with slack_office() as office:
         chat, _ = await a_chat(office)
         await office.catch_up()
@@ -323,7 +344,7 @@ async def test_a_lost_wake_up_is_caught_within_a_minute() -> None:
 
 
 async def test_after_trouble_the_clock_knows_when_to_go_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(outbox, "AGAIN", (600.0,))
+    monkeypatch.setattr(outbox, "AGAIN", (3600.0,))
     async with slack_office() as office:
         chat, _ = await a_chat(office)
         office.slack.trouble["chat.postMessage"].append("down")
@@ -333,8 +354,8 @@ async def test_after_trouble_the_clock_knows_when_to_go_on(monkeypatch: pytest.M
             assert await outbox.due(db, now) == []
             next_time = await outbox.next_due(db, now)
             assert next_time is not None
-            assert timedelta(minutes=9) < next_time - now <= timedelta(minutes=10)
-            assert len(await outbox.due(db, now + timedelta(minutes=11))) == 1
+            assert timedelta(minutes=59) < next_time - now <= timedelta(minutes=60)
+            assert len(await outbox.due(db, now + timedelta(minutes=61))) == 1
 
 
 async def test_old_rows_go() -> None:
@@ -382,6 +403,23 @@ async def test_somebody_is_working_and_can_be_stopped(monkeypatch: pytest.Monkey
             assert await db.scalar(select(Run.status).where(Run.id == run_id)) == "cancelled"
         await office.catch_up()
         assert answers(office) == []  # the line is gone
+
+
+async def test_a_line_slack_does_not_delete_holds_up_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(outbox, "WORKING_AFTER", 0.0)
+    monkeypatch.setattr(outbox, "WORKING_CHANGES", 0.0)
+    async with slack_office() as office:
+        chat, thread = await a_chat(office)
+        await office.tells(chat, "run_started", {}, run_id=await office.run_of(chat))
+        assert answers(office) == ["Ada is working"]
+        office.slack.trouble["chat.delete"].append("cant_delete_message")
+        await office.bot_says(chat, "Done")
+        await office.says("One more", thread=thread)
+        await office.tells(chat, "run_started", {}, run_id=await office.run_of(chat))
+        said = [each.partition("\n")[0] for each in answers(office)]
+        assert said == ["Ada is working", "Done", "Ada is working"]
+        await office.bot_says(chat, "Done too")
+        assert [each.partition("\n")[0] for each in answers(office)] == ["Ada is working", "Done", "Done too"]
 
 
 async def test_a_quick_answer_needs_no_line() -> None:

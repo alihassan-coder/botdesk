@@ -5,9 +5,10 @@ import pytest
 from sqlalchemy import select
 
 from src.channels.slack.manifest import link
+from src.jobs import background
 from src.models import AuditEntry, ChannelApp
-from tests.conftest import _client_for, sign_up
-from tests.support.slack_fake import APP_KEY, BOT_KEY, FakeSlack
+from tests.conftest import TEST_SETTINGS, _client_for, sign_up
+from tests.support.slack_fake import APP_KEY, BOT_KEY, FakeSlack, app_key
 from tests.support.slack_office import KEYS, SlackOffice, slack_office
 
 
@@ -26,7 +27,7 @@ async def a_member(office: SlackOffice, name: str, email: str) -> httpx.AsyncCli
 async def test_nothing_is_set_up_at_first() -> None:
     async with slack_office(set_up=False) as office:
         found = (await office.client.get(f"{office.org}/slack")).json()
-        assert found == {"makeAppUrl": link(), "app": None}
+        assert found == {"makeAppUrl": link(), "app": None, "unavailable": None}
         mine = (await office.client.get(f"{office.org}/slack/me")).json()
         assert (mine["workspace"], mine["account"]) == (None, None)
         assert (await office.client.post(f"{office.org}/slack/me/code")).status_code == 404
@@ -96,6 +97,36 @@ async def test_new_keys_of_the_same_app_keep_everybody_connected() -> None:
         office.slack.bot_key = "test-slack-newer-not-real-1234"
         response = await office.client.put(f"{office.org}/slack", json={**KEYS, "botKey": office.slack.bot_key})
         assert response.json()["app"]["people"] == 1
+
+
+async def test_an_app_that_is_installed_again_is_the_same_app() -> None:
+    """A new installation can bring another bot with another id. Nobody has to connect again for that."""
+    async with slack_office(set_up=False) as office:
+        slack, url = office.slack, f"{office.org}/slack"
+        slack.app_key = app_key("A0BOTDESK")
+        keys = {**KEYS, "appKey": slack.app_key}
+        assert (await office.client.put(url, json=keys)).status_code == 200
+        await office.connect()
+        slack.bot_id, slack.bot_user, slack.bot_key = "B0NEWER", "U0NEWER", "test-slack-newer-not-real-1234"
+        again = await office.client.put(url, json={**keys, "botKey": slack.bot_key})
+        assert again.json()["app"]["people"] == 1
+        await office.says("Still me")
+        assert len(await office.slack_threads()) == 1
+        # Another app in the same workspace isn't.
+        slack.app_key = app_key("A0ANOTHER")
+        other = await office.client.put(url, json={"botKey": slack.bot_key, "appKey": slack.app_key})
+        assert other.json()["app"]["people"] == 0
+
+
+async def test_a_server_that_sleeps_says_so_before_anybody_makes_an_app() -> None:
+    settings = TEST_SETTINGS.model_copy(update={"worker_sleeps": True})
+    async with slack_office(settings, set_up=False) as office:
+        assert background._channels(office.runs) == []
+        found = (await office.client.get(f"{office.org}/slack")).json()
+        assert "sleeps" in found["unavailable"]
+        response = await office.client.put(f"{office.org}/slack", json=KEYS)
+        assert (response.status_code, response.json()["detail"]) == (400, found["unavailable"])
+        assert office.slack.calls == []
 
 
 async def test_another_app_starts_from_nothing() -> None:

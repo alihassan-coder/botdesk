@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select, update
 
+from src.channels import inbox
 from src.core.database import utcnow
 from src.models import (
     ChannelAccount,
@@ -19,8 +20,8 @@ from src.models import (
     Thread,
 )
 from tests.channels.test_slack_settings import a_member
-from tests.support.slack_fake import FakeFile, labels, shown
-from tests.support.slack_office import SARA, SlackOffice, slack_office
+from tests.support.slack_fake import FakeFile, app_key, labels, shown
+from tests.support.slack_office import KEYS, SARA, SlackOffice, slack_office
 
 EVE = "U0EVE"
 OMAR = "U0OMAR"
@@ -217,15 +218,45 @@ async def test_a_reset_password_ends_the_connection() -> None:
 # The app itself
 
 
-async def test_keys_of_two_apps_are_noticed_before_anything_is_used() -> None:
+async def test_who_a_delivery_is_authorized_for_switches_nothing_off() -> None:
+    """What Slack puts there isn't ours to guess: Slack would have stopped at the first message."""
     async with slack_office() as office:
+        message = office.slack.says(SARA, "Hello", deliver=False)
+        somebody = [{"team_id": office.slack.team_id, "user_id": "U0SOMEBODY", "is_bot": False}]
+        await office.deliver(office.slack.deliver_message(message, office.slack.dm(SARA), authorizations=somebody))
+        assert len(await office.slack_threads()) == 1
+        app = (await office.client.get(f"{office.org}/slack")).json()["app"]
+        assert (app["state"], app["problem"]) == ("on", None)
+
+
+async def test_a_delivery_that_names_another_app_is_not_used() -> None:
+    async with slack_office() as office:
+        office.slack.app_key = app_key(office.slack.app_id)
+        keys = {**KEYS, "appKey": office.slack.app_key}
+        assert (await office.client.put(f"{office.org}/slack", json=keys)).status_code == 200
+        await office.idle()
         before = await counted(office)
         message = office.slack.says(SARA, "Hello", deliver=False)
-        meant_for = [{"team_id": office.slack.team_id, "user_id": "U0ANOTHERAPP", "is_bot": True}]
-        await office.deliver(office.slack.deliver_message(message, office.slack.dm(SARA), authorizations=meant_for))
+        with pytest.raises(inbox.WrongApp):  # not confirmed, so it comes again should we be wrong
+            await office.deliver(office.slack.deliver_message(message, office.slack.dm(SARA), api_app_id="A0OTHER"))
         assert await counted(office) == before
         app = (await office.client.get(f"{office.org}/slack")).json()["app"]
-        assert (app["state"], "different apps" in app["problem"]) == ("broken", True)
+        assert (app["state"], "different apps" in app["problem"]) == ("on", True)
+        await office.says("Hello again")
+        assert len(await office.slack_threads()) == 1
+
+
+async def test_keys_of_two_apps_show_when_the_answer_has_nowhere_to_go() -> None:
+    """Somebody writes to one app, and the key that answers is another's: it doesn't know the conversation."""
+    async with slack_office(connected=False) as office:
+        office.slack.trouble["chat.postMessage"].append("channel_not_found")
+        await office.says("Hello")
+        app = (await office.client.get(f"{office.org}/slack")).json()["app"]
+        assert (app["state"], "different apps" in app["problem"]) == ("on", True)
+        # It was something else after all: whoever could connect was answered.
+        await office.connect()
+        await office.says("Hello")
+        assert (await office.client.get(f"{office.org}/slack")).json()["app"]["problem"] is None
 
 
 async def test_the_app_was_removed_in_slack() -> None:

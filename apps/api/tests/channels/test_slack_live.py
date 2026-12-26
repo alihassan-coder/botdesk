@@ -2,18 +2,21 @@
 their way by themselves."""
 
 import asyncio
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from src.channels import listener, outbox
 from src.channels.base import Envelope
 from src.channels.listener import AppLine
 from src.core.database import as_utc, utcnow
-from src.models import ChannelApp, ChannelChat
+from src.jobs import background
+from src.jobs.tasks import JOBS
+from src.models import ChannelAccount, ChannelApp, ChannelChat, ChannelUpdate
 from src.services import channel_service
 from tests.conftest import sql_statements
 from tests.support.slack_fake import APP_KEY, BOT_KEY, labels, shown, until
@@ -316,6 +319,127 @@ async def test_when_the_conversations_cannot_be_looked_up_they_are_next_time(mon
                 await line._read_what_was_missed()
         await line._read_what_was_missed()
         assert await titles(office) == ["Hello"]
+
+
+async def last_heard(office: SlackOffice) -> datetime:
+    async with office.db() as db:
+        saved = await db.scalar(select(ChannelApp.last_heard_at))
+    assert saved is not None
+    return as_utc(saved)
+
+
+async def test_while_nobody_writes_it_is_noted_once_an_hour_that_all_is_well() -> None:
+    async with slack_office() as office:
+        line = await away_for_an_hour(office)
+        await line._read_what_was_missed()
+        assert utcnow() - await last_heard(office) < timedelta(minutes=1)
+        async with sql_statements(office.app) as asked:
+            await line._read_what_was_missed()
+        assert asked == []
+        assert line._saved_at is not None
+        line._saved_at -= timedelta(minutes=61)
+        async with sql_statements(office.app) as asked:
+            await line._read_what_was_missed()
+        assert [each.split()[:2] for each in asked] == [["UPDATE", "channel_apps"]]
+
+
+async def test_after_a_quiet_month_nobody_hears_that_we_were_away() -> None:
+    """What was answered then is forgotten by now, and must not look like something we missed."""
+    async with slack_office() as office:
+        old = await office.says("Long ago")
+        old["ts"] = office.slack.now(timedelta(days=32).total_seconds())
+        async with office.db() as db:
+            await db.execute(delete(ChannelUpdate))
+            await db.execute(update(ChannelAccount).values(linked_at=utcnow() - timedelta(days=40)))
+            await db.execute(update(ChannelApp).values(last_heard_at=utcnow() - timedelta(days=33)))
+            await db.commit()
+        before = office.slack.texts(SARA)
+        await (await a_line(office))._read_what_was_missed()
+        await office.idle()
+        assert office.slack.texts(SARA) == before
+        assert await titles(office) == ["Long ago"]
+
+
+# Without Slack
+
+
+async def test_where_nobody_uses_slack_the_database_is_asked_nothing() -> None:
+    async with slack_office(set_up=False) as office:
+        await listener.Listener(office.runs, office.door)._look()
+        async with sql_statements(office.app) as asked:
+            office.pump.hear(uuid.uuid4())
+            await office.pump.wake_jobs()
+            await outbox.catch_up(office.runs, utcnow())
+        assert asked == []
+        (timed,) = [task for task in JOBS.periodic if task.name == "catch_up_channels"]
+        assert timed.cron == "*/10 * * * *"
+
+
+async def test_the_listener_looks_when_told_and_every_ten_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert listener.LOOK_EVERY == 600
+    looked: list[float] = []
+
+    async def look(_: listener.Listener) -> None:
+        looked.append(asyncio.get_running_loop().time())
+
+    monkeypatch.setattr(listener.Listener, "_look", look)
+    async with slack_office(set_up=False) as office:
+        listening = asyncio.create_task(listener.Listener(office.runs, office.door).run())
+        await until(lambda: len(looked) == 1)
+        await asyncio.sleep(0.05)
+        assert len(looked) == 1
+        office.runs.channels.changed.set()
+        await until(lambda: len(looked) == 2)
+        monkeypatch.setattr(listener, "LOOK_EVERY", 0.01)
+        office.runs.channels.changed.set()
+        await until(lambda: len(looked) > 4)
+        listening.cancel()
+        await asyncio.gather(listening, return_exceptions=True)
+
+
+async def test_a_worker_of_its_own_listens_to_the_api_once_somebody_uses_slack(monkeypatch: pytest.MonkeyPatch) -> None:
+    listens: list[str] = []
+
+    async def listen(url: str, _: object) -> None:
+        listens.append(url)
+
+    monkeypatch.setattr(background, "listen_to_postgres", listen)
+    async with slack_office(set_up=False) as office:
+        tasks = background._channels(office.runs, hears_others=False)
+        try:
+            await until(lambda: office.runs.channels.in_use is False)
+            await asyncio.sleep(0.05)
+            assert listens == []
+            office.runs.channels.looked(in_use=True)
+            await until(lambda: len(listens) == 1)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_what_the_bus_did_not_hear_goes_out_once_it_is_back(tmp_path: Path) -> None:
+    async with live_office(tmp_path) as office:
+        await office.says("Hello")
+        (thread,) = await office.slack_threads()
+        with pytest.MonkeyPatch.context() as away:
+            away.setattr(office.runs.bus, "announce", lambda _: None)
+            await office.bot_says(thread["id"], "Nobody heard this", catch_up=False)
+            await asyncio.sleep(0.7)
+        assert not any("Nobody heard this" in shown(each) for each in office.since())
+        office.runs.bus.announce_all()
+        await until(lambda: any("Nobody heard this" in shown(each) for each in office.since()))
+
+
+async def test_a_suspicion_about_the_keys_does_not_keep_the_line_closed(tmp_path: Path) -> None:
+    async with live_office(tmp_path) as office:
+        async with office.db() as db:
+            await db.execute(update(ChannelApp).values(last_error=channel_service.DIFFERENT_APPS))
+            await db.commit()
+        after_a_restart = listener.Listener(office.runs, office.door)
+        await after_a_restart._look()
+        assert len(after_a_restart._kept) == 1
+        await asyncio.gather(*(line.stop() for line in after_a_restart._kept.values()))
 
 
 async def test_a_card_still_works_after_the_line_changed(tmp_path: Path) -> None:

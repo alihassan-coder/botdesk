@@ -47,7 +47,7 @@ If a key was ever shown to anyone: make a new one on the same Slack page, delete
     - [ ] Slack asks "Connect this Slack account to (your name) in BotDesk?", and after *Yes* the bot says hello under its own name, "Ada (BotDesk)".
     - [ ] The page in BotDesk shows "Connected as …" by itself within a few seconds.
 12. Someone else in the workspace writes to the app without connecting.
-    - [ ] They get one sentence that says how to connect, no matter how often they write that day. Nothing shows up in BotDesk.
+    - [ ] They get one sentence with a button that opens BotDesk, no matter how often they write that day. Nothing shows up in BotDesk.
 
 ## 3. Write to your bots
 

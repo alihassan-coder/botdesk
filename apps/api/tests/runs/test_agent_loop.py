@@ -154,6 +154,7 @@ async def test_a_bot_reads_on_where_a_long_result_was_cut(desk: Desk) -> None:
     run = await desk.run("What does line 3500 say?")
     assert run.status == "succeeded"
     first, more, found = desk.tool_answers()
+    assert all("read_result" in offered for offered in desk.model.offered)  # a real model calls only what it's offered
 
     last_seen = first.split("\n[")[0].split()[-2]  # the last whole one before the cut
     about, rest = more.split("\n", 1)

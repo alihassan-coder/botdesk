@@ -250,6 +250,8 @@ export const approvalApi = {
     return apiFetch<ApiApproval[]>(`/api/v1/orgs/${orgId}/approvals?${query}`);
   },
   get: (orgId: string, approvalId: string) => apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}`),
+  /** The bot's browser window as it was when it asked: 403 unless you may decide it (ADR 0064). */
+  pictureUrl: (orgId: string, approvalId: string) => `${apiBaseUrl()}/api/v1/orgs/${orgId}/approvals/${approvalId}/picture`,
   /** Decides once: 409 if someone already did (or it expired), 400 if edited args don't fit the tool or the rule to remember can't be saved. */
   decide: (orgId: string, approvalId: string, decision: ApiDecision) =>
     apiFetch<ApiApproval>(`/api/v1/orgs/${orgId}/approvals/${approvalId}/decide`, { method: "POST", body: decision }),

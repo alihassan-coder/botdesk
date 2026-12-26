@@ -69,6 +69,8 @@ A server that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) can't use Slack 
 
 A press needs no `response_url`: the card is changed by the same call as over a line.
 
+Until the mailbox works, a server that sleeps must not ask `outbox.next_due` when to wake up: `catch_up` does nothing there, so a chat that was due when it was switched over stays due, and would wake it again and again.
+
 Left, once the queue of ADR 0061 is in `main`: two thin routes in the web app (one that Slack calls, one that the queue calls), a way to hand a letter to the API that proves where it comes from, and on such a server a field for the signing secret instead of the app key. **Unproven:** whether a real Slack gets its answer within 3 seconds there, whether its queue keeps the bytes as they are, and how long the first answer takes while the server wakes.
 
 ## Why not

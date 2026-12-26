@@ -30,7 +30,7 @@ RECONNECT_SECONDS = (1.0, 30.0)  # first and longest wait before connecting agai
 class EventBus:
     def __init__(self) -> None:
         self._listeners: defaultdict[uuid.UUID, set[asyncio.Event]] = defaultdict(set)
-        self._hears_all: set[Callable[[uuid.UUID], None]] = set()
+        self._hears_all: dict[Callable[[uuid.UUID], None], Callable[[], None]] = {}
 
     def announce(self, thread_id: uuid.UUID) -> None:
         """Call after committing new events for this thread."""
@@ -41,18 +41,21 @@ class EventBus:
 
     def announce_all(self) -> None:
         """Wake every stream (after notifications may have been missed)."""
+        for missed in self._hears_all.values():
+            missed()
         for listeners in self._listeners.values():
             for wake_up in listeners:
                 wake_up.set()
 
     @contextmanager
-    def hear_all(self, hear: Callable[[uuid.UUID], None]) -> Iterator[None]:
-        """`hear` is told about every chat's new events (Slack's outbox, ADR 0063). It must not wait or raise."""
-        self._hears_all.add(hear)
+    def hear_all(self, hear: Callable[[uuid.UUID], None], missed: Callable[[], None]) -> Iterator[None]:
+        """`hear` is told about every chat's new events (Slack's outbox, ADR 0063), and `missed` when some may have
+        gone by unheard. Neither may wait or raise."""
+        self._hears_all[hear] = missed
         try:
             yield
         finally:
-            self._hears_all.discard(hear)
+            self._hears_all.pop(hear, None)
 
     @contextmanager
     def listen(self, thread_id: uuid.UUID) -> Iterator[asyncio.Event]:

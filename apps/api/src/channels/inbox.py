@@ -21,7 +21,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import Access
 from src.channels import cards
-from src.channels.base import Address, Button, Card, ChannelError, Envelope, Left, Pressed, Refused, Said, Sender, Text
+from src.channels.base import (
+    Address,
+    Button,
+    Card,
+    ChannelError,
+    Envelope,
+    Left,
+    NoSuchChat,
+    Pressed,
+    Refused,
+    Said,
+    Sender,
+    Text,
+)
 from src.channels.deferred import read_files_job
 from src.controllers import run_controller, thread_controller
 from src.core.database import as_utc, utcnow
@@ -91,6 +104,10 @@ _CONNECT = re.compile(r"^\W*connect\W+([a-z0-9][a-z0-9 -]{10,40}?)\W*$", re.IGNO
 _WORD = re.compile(r"^\W*(help|bots|stop|approvals|disconnect)\W*$", re.IGNORECASE)
 
 
+class WrongApp(Exception):
+    """Not for this app, so it isn't confirmed either: should we be wrong about that, it comes again."""
+
+
 @dataclass(frozen=True)
 class Known:
     """A connected member of the organization, checked just now."""
@@ -120,10 +137,11 @@ class Inbox:
             app = await db.get(ChannelApp, envelope.app_id)
             if app is None or app.org_id is None:  # removed meanwhile
                 return
+            if self._hub.reads.for_another_app(envelope, own_app_id=str(app.about.get("app_id") or "")):
+                await channel_service.may_be_two_apps(db, app.id)
+                await db.commit()
+                raise WrongApp("A delivery names another Slack app.")
             own = str(app.about["bot_user_id"])
-            if self._hub.reads.for_another_app(envelope, own_user_id=own):
-                await self._stop_for_good(db, app, channel_service.DIFFERENT_APPS)
-                return
             match self._hub.reads.read(envelope, team_id=str(app.about["team_id"]), own_user_id=own):
                 case Said() as said:
                     await self._said(db, app, app.org_id, said)
@@ -195,6 +213,8 @@ class Inbox:
         account = known.account
         if said.at < as_utc(account.linked_at):  # written before they were anyone here
             return
+        if app.last_error == channel_service.DIFFERENT_APPS:  # it answered them when they connected, so it isn't so
+            app.last_error = None
         here = Address(said.chat_id, said.thread_id or said.message_id)
         now = utcnow()
         update_row = ChannelUpdate(
@@ -582,7 +602,7 @@ class Inbox:
                     await self._begin(fresh, here, known_now, there, their_id, name)
                     await fresh.commit()
 
-        self._runs.in_background(_quietly(greet()))
+        self._runs.in_background(self._quietly(app.id, greet()))
 
     # Saying something back
 
@@ -593,17 +613,22 @@ class Inbox:
         async def say() -> None:
             await channel.send(where, said, channel_service.new_mark())
 
-        self._runs.in_background(_quietly(say()))
+        self._runs.in_background(self._quietly(app.id, say()))
 
     def _change(self, app: ChannelApp, where: Address, message_id: str, card: Card) -> None:
-        self._runs.in_background(_quietly(self._hub.speak(app).edit(where, message_id, card)))
+        self._runs.in_background(self._quietly(app.id, self._hub.speak(app).edit(where, message_id, card)))
 
-
-async def _quietly(work: Coroutine[Any, Any, None]) -> None:
-    try:
-        await work
-    except ChannelError as error:
-        logger.info("A sentence didn't reach Slack (%s)", type(error).__name__)
+    async def _quietly(self, app_id: uuid.UUID, work: Coroutine[Any, Any, None]) -> None:
+        try:
+            await work
+        except NoSuchChat:
+            # Somebody wrote there a moment ago, and the key that answers doesn't know the conversation. Settings says
+            # what that looks like; nothing is switched off for it.
+            async with self._runs.sessionmaker() as db:
+                await channel_service.may_be_two_apps(db, app_id)
+                await db.commit()
+        except ChannelError as error:
+            logger.info("A sentence didn't reach Slack (%s)", type(error).__name__)
 
 
 def _named(text: str, bots: list[Bot]) -> tuple[Bot | None, str]:

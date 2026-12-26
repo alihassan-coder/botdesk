@@ -7,6 +7,9 @@ there now, and sends what's missing. So nothing that writes events has to know a
 **Exactly once.** A message is a row (`sending`) before it's a call. Known not to have arrived: it's sent again.
 Nobody knows: its mark is looked for first. `sent` rows are never sent again.
 
+**Never gone without a word.** An answer the app refuses comes once more without formatting, and refused again a card
+says where it is.
+
 **One at a time for each conversation:** the job holds its lock. After trouble a chat rests until `try_at`; a job soon
 after, or the timed `catch_up`, goes on. What is due and when that's next are `due` and `next_due`, side by side."""
 
@@ -87,19 +90,19 @@ WORKING_CHANGES = 5.0
 LOOK_AFTER = 10.0  # seconds, before looking whether it arrived after all
 LOOK_FOR = timedelta(hours=1)  # when even looking fails for so long, it's sent again
 AGAIN = (30.0, 120.0, 600.0, 3600.0)  # seconds, after one, two, three… failures in a row
-SOON = 60.0  # a longer rest is ended by the timed job
+SOON = 600.0  # a longer rest is ended by the timed job
 PAGE = 50
 UPDATES_KEPT = timedelta(days=30)
 DELIVERIES_KEPT = timedelta(days=90)
 
 HINT = "Reply in this thread to go on. A new message starts a new chat."
 HINTED_CHATS = 3  # by then they know
-GOES_ON_IN_FILE = "\n\n…\n\n*It goes on in the file below.*"
 FAILED = "{bot} couldn't finish this."
 NO_BUDGET = "{bot} stopped: its budget for this month is used up."
 NEEDS_A_LOOK = "{bot} isn't sure whether something was done. Please check in BotDesk before it goes on."
 AT_ITS_LIMIT = "{bot} stopped at its limit, with what it had. You can let it go on in BotDesk."
 NO_COMPUTER = "{bot} works on your computer for this. Open BotDesk there, or choose in BotDesk how it goes on."
+ANSWER_NOT_SHOWN = "The answer is in BotDesk."
 FILE_NOT_SHOWN = "“{name}” is in BotDesk. It couldn't be sent here."
 
 
@@ -146,7 +149,7 @@ class Outbox:
             except Wait as wait:
                 await self._rest(there, wait.seconds)
                 return
-            except (NotSent, MaybeSent) as error:
+            except (NotSent, MaybeSent, Refused) as error:  # refused: only where nothing else could be done about it
                 chat.failures += 1
                 seconds = AGAIN[min(chat.failures, len(AGAIN)) - 1]
                 if isinstance(error, MaybeSent) and chat.failures == 1:
@@ -249,25 +252,34 @@ class Outbox:
             return
         bot = await db.get(Bot, message.author_id)
         name = bot.name if bot else there.thread.title
-        text, most = thread_service.text_of(message.parts).strip(), there.channel.longest_text - 500
-        document: Document | None = None
-        if len(text) > most:
-            document = Document("answer.md", text.encode(), by=name)
-            text = f"{_beginning(text, most - len(GOES_ON_IN_FILE))}{GOES_ON_IN_FILE}"
-        if text:
-            by_itself = await self._came_by_itself(db, message_id)
+        if text := thread_service.text_of(message.parts).strip():
+            shown, whole = there.channel.fitting(text)
             hint = HINT if await self._is_new_here(there, message_id) else ""
-            what = Text(text, by=name, hint=hint, everywhere=by_itself)
-            await self._deliver(there, "message", message_id, 0, _always(what))
-        if document:
-            await self._file(there, message_id, 0, document)
+            what = Text(shown, by=name, hint=hint, everywhere=await self._came_by_itself(db, message_id))
+            if not await self._deliver(there, "message", message_id, 0, _always(what)):
+                await self._without_formatting(there, message_id, what)
+            if not whole:
+                await self._file(there, message_id, 0, Document("answer.md", text.encode(), by=name))
         gone = await thread_service.gone_files(db, [message])
-        shown = [part for part in message.parts if part.get("type") == thread_service.FILE_PART]
-        for number, part in enumerate(shown, start=1):
+        files = [part for part in message.parts if part.get("type") == thread_service.FILE_PART]
+        for number, part in enumerate(files, start=1):
             if part["fileId"] in gone or await self._is_sent(there, "file", message_id, number):
                 continue
             await self._saved_file(there, message_id, number, uuid.UUID(part["fileId"]), name)
         await thread_service.mark_read(db, there.thread, user_id=there.access.user.id)
+
+    async def _without_formatting(self, there: There, message_id: uuid.UUID, refused: Text) -> None:
+        """The words alone, in as many messages as they need: something in the formatting was too much for the app."""
+        pieces = there.channel.plain_pieces(refused.text)
+        for number, piece in enumerate(pieces, start=1):
+            what = Text(piece, by=refused.by, everywhere=refused.everywhere and number == 1, plain=True)
+            if not await self._deliver(there, "message", message_id, number, _always(what)):
+                break
+        else:
+            if pieces:
+                return
+        card = Card(ANSWER_NOT_SHOWN, buttons=[self._open_button(there)])
+        await self._deliver(there, "ending", message_id, 0, _always(card))
 
     async def _came_by_itself(self, db: AsyncSession, message_id: uuid.UUID) -> bool:
         """An answer nobody just asked for (a follow-up, a routine): it's also shown outside its thread, or it would
@@ -325,8 +337,12 @@ class Outbox:
                 return replace(made, lines=[*made.lines, cards.CHANGED])
             return made
 
+        async def in_short(_: ChannelDelivery) -> Card:
+            return await cards.in_short(there.db, there.access, self._runs, approval_id)
+
         try:
-            await self._deliver(there, "approval", approval_id, 0, card)
+            if not await self._deliver(there, "approval", approval_id, 0, card):
+                await self._deliver(there, "ending", approval_id, 0, in_short)
         except NotFound:  # not theirs to see
             return
 
@@ -421,9 +437,12 @@ class Outbox:
 
     async def _take_away(self, there: There, line: ChannelDelivery) -> None:
         await there.db.commit()  # nothing stays open while Slack is asked
-        their_id = line.external_message_id or await there.channel.find(there.address, line.mark, _before(line))
-        if their_id:
-            await there.channel.take_away(there.address, their_id)
+        try:
+            their_id = line.external_message_id or await there.channel.find(there.address, line.mark, _before(line))
+            if their_id:
+                await there.channel.take_away(there.address, their_id)
+        except Refused as refused:  # an old line that stays is better than a chat that stops here
+            logger.info("A line in Slack couldn't be taken away (%s)", refused.code)
         line.state, line.updated_at = "gone", utcnow()
         await there.db.commit()
 
@@ -465,13 +484,13 @@ class Outbox:
         )
         return state in ("sent", "refused")
 
-    async def _deliver(self, there: There, subject: Subject, subject_id: uuid.UUID, part: int, make: Make) -> None:
-        """Sends it, or changes what stands there when it reads differently now. One that can't be shown is left out:
-        it's in BotDesk."""
+    async def _deliver(self, there: There, subject: Subject, subject_id: uuid.UUID, part: int, make: Make) -> bool:
+        """Sends it, or changes what stands there when it reads differently now. False: the app refused it, now or
+        before, so somebody has to say it differently."""
         db, chat, channel = there.db, there.chat, there.channel
         row = await self._row(there, subject, subject_id, part)
         if row.state in ("gone", "refused"):
-            return
+            return row.state == "gone"
         what = await make(row)
         content = _hash(what)
         if row.state == "sent":
@@ -482,7 +501,7 @@ class Outbox:
                     logger.info("A message in Slack stays as it is (%s)", refused.code)
             row.content_hash, row.updated_at = content, utcnow()
             await db.commit()
-            return
+            return True
         their_id = await self._look(there, row) if row.attempt else None
         if their_id is None:
             row.attempt += 1
@@ -494,7 +513,7 @@ class Outbox:
                 logger.warning("Slack refused a message (%s)", refused.code)
                 row.state, row.updated_at = "refused", utcnow()
                 await db.commit()
-                return
+                return False
             except NotSent:
                 row.attempt -= 1  # it surely didn't: nothing to look for
                 await db.commit()
@@ -503,6 +522,7 @@ class Outbox:
         self._opens_the_thread(chat, their_id)
         await db.commit()
         await asyncio.sleep(self._pace)
+        return True
 
     async def _file(self, there: There, message_id: uuid.UUID, part: int, document: Document) -> None:
         """Handed over first, which shows nothing and can be repeated; then shown, which works once."""
@@ -510,22 +530,25 @@ class Outbox:
         row = await self._row(there, "file", message_id, part)
         if row.state != "sending":
             return
-        again = row.attempt > 0 and row.external_file_id is not None
-        their_id = await self._look(there, row, row.external_file_id) if again and row.external_file_id else None
+        shown_before = row.external_file_id if row.attempt else None  # maybe: nobody knows
+        their_id = await self._look(there, row, shown_before) if shown_before else None
         if their_id is None:
             try:
                 if row.external_file_id is None:
                     row.external_file_id = (await channel.hand_over(document)).file_id
                 row.attempt += 1
                 await db.commit()
-                await channel.finish(there.address, Upload(row.external_file_id), document, again=again)
+                await channel.finish(there.address, Upload(row.external_file_id), document)
             except Refused as refused:
-                logger.warning("Slack refused a file (%s)", refused.code)
-                row.state, row.updated_at = "refused", utcnow()
-                await db.commit()
-                name = document.name
-                await self._deliver(there, "ending", message_id, 100 + part, _always(self._not_shown(there, name)))
-                return
+                # A file is finished once, so a no can also mean that the try before did it, a moment ago.
+                their_id = await self._look(there, row, shown_before) if shown_before else None
+                if their_id is None:
+                    logger.warning("Slack refused a file (%s)", refused.code)
+                    row.state, row.updated_at = "refused", utcnow()
+                    await db.commit()
+                    card = self._not_shown(there, document.name)
+                    await self._deliver(there, "ending", message_id, 100 + part, _always(card))
+                    return
         row.state, row.external_message_id, row.updated_at = "sent", their_id, utcnow()
         await db.commit()
         await asyncio.sleep(self._pace)
@@ -563,19 +586,12 @@ def _before(row: ChannelDelivery) -> datetime:
 
 def _hash(what: Text | Card) -> str:
     """Of what a person reads: a hint or a button's value that's different now is no reason to change it."""
-    said = [what.text] if isinstance(what, Text) else [what.title, *what.lines, *(each.label for each in what.buttons)]
+    if isinstance(what, Text):
+        said = [what.text]
+    else:
+        fields = [part for each in what.fields for part in (each.name, each.value)]
+        said = [what.title, *fields, *what.lines, *(each.label for each in what.buttons)]
     return hashlib.sha256(json.dumps(said, ensure_ascii=False).encode()).hexdigest()
-
-
-def _beginning(text: str, most: int) -> str:
-    """Up to the end of a paragraph or a line when there's one near, and never inside a code block."""
-    start = text[:most]
-    for end in ("\n\n", "\n", " "):
-        cut = start.rfind(end)
-        if cut > most // 2:
-            start = start[:cut]
-            break
-    return f"{start}\n```" if start.count("```") % 2 else start
 
 
 # Timed
@@ -619,7 +635,10 @@ async def next_due(db: AsyncSession, now: datetime) -> datetime | None:
 
 
 async def catch_up(runs: RunManager, now: datetime) -> None:
-    """Once a minute."""
+    """Every ten minutes, and when this process may have missed something. Where no organization uses Slack it asks the
+    database nothing."""
+    if runs.channels.in_use is False or runs.settings.worker_sleeps:
+        return
     async with runs.sessionmaker() as db:
         for chat_id, conversation in await due(db, now):
             await runs.queue.defer(send_job(chat_id, conversation), db=db)
@@ -634,29 +653,40 @@ async def catch_up(runs: RunManager, now: datetime) -> None:
 
 
 class Pump:
-    """Hears the event bus and wakes the job for linked chats. Everything it misses, `catch_up` finds."""
+    """Hears the event bus and wakes the job for linked chats. Everything it misses, `catch_up` finds: at the start,
+    after the connection behind the bus was gone, and every ten minutes. Deaf while no organization uses Slack."""
 
     def __init__(self, runs: RunManager, *, gather_seconds: float = 0.5) -> None:
         self._runs = runs
         self._gather = gather_seconds
         self._heard: set[uuid.UUID] = set()
+        self._may_have_missed = False
         self._wake = asyncio.Event()
         # Chats that aren't linked never become so: a chat is linked when it begins.
         self._not_linked: dict[uuid.UUID, float] = {}
         self._seen: dict[uuid.UUID, int] = {}
 
     def hear(self, thread_id: uuid.UUID) -> None:
-        if thread_id not in self._not_linked:
+        if self._runs.channels.in_use is not False and thread_id not in self._not_linked:
             self._heard.add(thread_id)
             self._wake.set()
 
+    def missed(self) -> None:
+        self._may_have_missed = True
+        self._wake.set()
+
     async def run(self) -> None:
-        with self._runs.bus.hear_all(self.hear):
+        with self._runs.bus.hear_all(self.hear, self.missed):
+            await self._runs.channels.used.wait()
+            self.missed()  # whatever was left when this process started
             while True:
                 await self._wake.wait()
                 await asyncio.sleep(self._gather)  # a bot's words come several times a second
                 self._wake.clear()
                 try:
+                    if self._may_have_missed:
+                        self._may_have_missed = False
+                        await catch_up(self._runs, utcnow())
                     await self.wake_jobs()
                 except Exception as error:
                     logger.warning("Slack wasn't told about something new (%s)", type(error).__name__)

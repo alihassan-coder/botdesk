@@ -85,8 +85,8 @@ async def background(
                 if runs_here:
                     queue.bind(env)
                     await runs.recover_after_restart()
-                if runs_here:  # Slack: a line for each organization's app, and what wakes its outbox (ADR 0063)
-                    tasks += _channels(runs)
+                if runs_here:
+                    tasks += _channels(runs, hears_others=role == "api")
                 if role == "api" and runs_here:
                     worker = queue.run_worker(env, concurrency=settings.worker_concurrency)
                     tasks.append(asyncio.create_task(worker, name="job worker"))
@@ -102,11 +102,25 @@ async def background(
         await queue.close()
 
 
-def _channels(runs: RunManager) -> list[asyncio.Task[None]]:
-    return [
+def _channels(runs: RunManager, *, hears_others: bool = True) -> list[asyncio.Task[None]]:
+    """Slack: a line for each organization's app, and what wakes its outbox (ADR 0063). Not where the worker sleeps: it
+    would never fall asleep with a line open. `hears_others`: this process's bus hears what other processes save."""
+    if runs.settings.worker_sleeps:
+        return []
+    tasks = [
         asyncio.create_task(Listener(runs, Inbox(runs)).run(), name="slack listener"),
         asyncio.create_task(Pump(runs).run(), name="slack pump"),
     ]
+    if not hears_others:
+        tasks.append(asyncio.create_task(_hear_the_api(runs), name="slack hears the api"))
+    return tasks
+
+
+async def _hear_the_api(runs: RunManager) -> None:
+    """What the API saves (a yes in the browser) has to reach Slack too. A worker of its own listens for that from the
+    moment an organization uses Slack, and not before: the connection asks the database something every minute."""
+    await runs.channels.used.wait()
+    await listen_to_postgres(runs.settings.direct_url, runs.bus)
 
 
 @asynccontextmanager

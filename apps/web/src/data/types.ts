@@ -1753,6 +1753,8 @@ export interface SlackTeam {
   /** Opens Slack with BotDesk's app filled in. */
   makeAppUrl: string;
   app: SlackApp | null;
+  /** Why this server can't have Slack at all, in one sentence. */
+  unavailable?: string | null;
 }
 
 export interface SlackKeys {

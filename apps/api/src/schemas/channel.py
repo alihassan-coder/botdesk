@@ -39,6 +39,7 @@ class SlackAppOut(ApiModel):
 class SlackOut(ApiModel):
     make_app_url: str  # opens Slack with BotDesk's app filled in
     app: SlackAppOut | None
+    unavailable: str | None = None  # why this server can't have Slack at all, in one sentence
 
 
 class SlackAppIn(ApiModel):

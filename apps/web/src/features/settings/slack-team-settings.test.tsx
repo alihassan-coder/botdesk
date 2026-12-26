@@ -68,6 +68,16 @@ describe("Settings → Your team → Slack app (API)", () => {
     expect(screen.getByText("Not working in Acme")).toBeInTheDocument();
   });
 
+  it("a server that can't have Slack says so before anyone makes an app", async () => {
+    await signInOnApi();
+    const unavailable = "Slack can't be used on this server yet: it sleeps while there's nothing to do.";
+    api.routes[`GET ${TEAM}`] = { status: 200, body: { makeAppUrl, app: null, unavailable } };
+    show();
+    expect(await screen.findByText(unavailable)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Make the app" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("a member sees it and can't change it", async () => {
     api.routes["POST /api/v1/auth/sign-in"] = { status: 200, body: { ...apiMe, organizations: [{ ...apiOrg, role: "member" }] } };
     api.routes["GET /api/v1/orgs/o1/members"] = { status: 200, body: [{ ...apiMe.user, role: "member" }] };

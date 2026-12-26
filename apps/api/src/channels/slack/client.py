@@ -3,7 +3,7 @@ next hangs on which one. No error here holds a key, an address with a secret in 
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -18,6 +18,7 @@ from src.channels.base import (
     Envelope,
     Gone,
     MaybeSent,
+    NoSuchChat,
     NotSent,
     Refused,
     Text,
@@ -32,7 +33,6 @@ FILES_HOST = "files.slack.com"
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 FILE_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 PAGE = 200
-MOST_PAGES = 5  # of one conversation, in one look back
 NO_HINT_WAIT = 30.0  # asked to wait without saying how long
 
 # "Some aspect of the operation may have succeeded": for these nobody knows.
@@ -40,7 +40,7 @@ _UNSURE = frozenset({"fatal_error", "internal_error", "service_unavailable", "re
 _SLOW_DOWN = frozenset({"ratelimited", "rate_limited", "message_limit_exceeded"})
 _LATER = frozenset({"org_login_required", "team_added_to_org"})  # the workspace is being moved
 _GONE = frozenset({"account_inactive", "invalid_auth", "not_authed", "token_expired", "token_revoked"})
-_NOT_THERE = frozenset({"message_not_found", "thread_not_found"})
+_NOT_THERE = frozenset({"channel_not_found", "message_not_found", "thread_not_found"})
 
 
 @dataclass(frozen=True)
@@ -151,7 +151,7 @@ def _failure(method: str, code: str) -> Exception:
         return MaybeSent(f"{method}: {code}")
     if code in _LATER:
         return NotSent(f"{method}: {code}")
-    return Refused(code)
+    return NoSuchChat(code) if code == "channel_not_found" else Refused(code)
 
 
 def _seconds(retry_after: str | None) -> float:
@@ -164,13 +164,17 @@ def _seconds(retry_after: str | None) -> float:
 class SlackChannel:
     """One organization's Slack app (`channels.base.Channel`)."""
 
-    longest_text = writing.LONGEST_MARKDOWN
-
     def __init__(self, api: SlackApi, keys: SlackKeys, *, app_id: uuid.UUID, team_id: str) -> None:
         self._api = api
         self._keys = keys
         self._app_id = app_id
         self._team_id = team_id
+
+    def fitting(self, text: str) -> tuple[str, bool]:
+        return writing.fitting(text)
+
+    def plain_pieces(self, text: str) -> list[str]:
+        return writing.plain_pieces(text)
 
     async def send(self, to: Address, what: Text | Card, mark: str) -> str:
         sent = await self._api.call(
@@ -229,20 +233,15 @@ class SlackChannel:
             raise NotSent(f"Slack answered {done.status_code} to a file.")
         return Upload(file_id=str(ticket["file_id"]))
 
-    async def finish(self, to: Address, upload: Upload, what: Document, *, again: bool = False) -> None:
-        """`again`: an earlier try may have worked. Slack finishes a file only once, so then a no means it's there."""
-        try:
-            await self._api.call(
-                "files.completeUploadExternal",
-                self._keys.bot,
-                files=[{"id": upload.file_id, "title": what.name}],
-                channel_id=to.chat_id,
-                thread_ts=to.thread_id,
-                username=writing.shown_name(what.by) if what.by else None,
-            )
-        except Refused:
-            if not again:
-                raise
+    async def finish(self, to: Address, upload: Upload, what: Document) -> None:
+        await self._api.call(
+            "files.completeUploadExternal",
+            self._keys.bot,
+            files=[{"id": upload.file_id, "title": what.name}],
+            channel_id=to.chat_id,
+            thread_ts=to.thread_id,
+            username=writing.shown_name(what.by) if what.by else None,
+        )
 
     async def fetch(self, file: TheirFile, most: int) -> bytes:
         """The key goes to `https://files.slack.com` and nowhere else, whatever address came with the file: other
@@ -268,14 +267,11 @@ class SlackChannel:
         except httpx.TransportError:
             raise NotSent("A file couldn't be fetched from Slack.") from None
 
-    async def missed(self, chat_id: str, threads: Sequence[str], since: datetime) -> list[Envelope]:
-        oldest = f"{since.timestamp():.6f}"
-        found: dict[str, dict[str, Any]] = {}
-        for thread in (None, *threads):
-            for message in await self._read(chat_id, thread, oldest=oldest):
-                if float(message["ts"]) > since.timestamp():  # a thread always brings its first message along
-                    found[str(message["ts"])] = message
-        return [self._as_event(chat_id, found[ts]) for ts in sorted(found, key=float)]
+    async def missed(self, at: Address, since: datetime) -> list[Envelope]:
+        read = await self._read(at.chat_id, at.thread_id, oldest=f"{since.timestamp():.6f}")
+        # A thread always brings its first message along.
+        found = {str(each["ts"]): each for each in read if float(each["ts"]) > since.timestamp()}
+        return [self._as_event(at.chat_id, found[ts]) for ts in sorted(found, key=float) if ts != at.thread_id]
 
     async def read_again(self, to: Address, message_id: str) -> Envelope | None:
         for message in await self._read(to.chat_id, to.thread_id, oldest=message_id, latest=message_id):
@@ -289,7 +285,8 @@ class SlackChannel:
         method = "conversations.replies" if thread_id else "conversations.history"
         messages: list[dict[str, Any]] = []
         cursor: str | None = None
-        for _ in range(MOST_PAGES):
+        seen: set[str] = set()
+        while True:
             try:
                 page = await self._api.call(
                     method,
@@ -309,9 +306,9 @@ class SlackChannel:
                 raise
             messages += [each for each in page.get("messages", []) if "ts" in each]
             cursor = (page.get("response_metadata") or {}).get("next_cursor") or None
-            if cursor is None:
-                break
-        return messages
+            if cursor is None or cursor in seen:
+                return messages
+            seen.add(cursor)
 
     def _as_event(self, chat_id: str, message: dict[str, Any]) -> Envelope:
         """What was read back looks like what would have been delivered, so one reader is enough."""

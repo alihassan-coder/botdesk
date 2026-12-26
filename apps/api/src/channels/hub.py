@@ -23,8 +23,17 @@ class ChannelHub:
         self.reads: Reads = SlackReads()
         # Set when an app came, went or got other keys: the listener looks again.
         self.changed = asyncio.Event()
+        # Whether any organization uses Slack, as the listener of this process last saw it. False: nothing about Slack
+        # asks the database anything. None: it hasn't looked.
+        self.in_use: bool | None = None
+        self.used = asyncio.Event()  # set for good once one does
         self.pace = 1.0  # seconds between two messages in one conversation: what Slack allows (tests: 0)
         self.pruned_at: datetime | None = None  # when this process last threw old rows away (`outbox.catch_up`)
+
+    def looked(self, *, in_use: bool) -> None:
+        self.in_use = in_use
+        if in_use:
+            self.used.set()
 
     def seal(self, keys: SlackKeys) -> str:
         return self._box.encrypt(keys.to_json())

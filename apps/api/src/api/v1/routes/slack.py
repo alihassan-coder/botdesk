@@ -8,9 +8,9 @@ router = APIRouter(prefix="/orgs/{org_id}/slack", tags=["slack"])
 
 
 @router.get("")
-async def get_slack(access: OrgAccess, db: Db) -> SlackOut:
+async def get_slack(access: OrgAccess, db: Db, runs: Runs) -> SlackOut:
     """The organization's Slack app and how it's doing (ADR 0063). Every member may see it; never a key."""
-    return await channel_controller.get_slack(db, access)
+    return await channel_controller.get_slack(db, access, runs)
 
 
 @router.put("")

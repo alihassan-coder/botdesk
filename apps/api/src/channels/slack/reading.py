@@ -41,9 +41,9 @@ class SlackReads:
             case _:
                 return None
 
-    def for_another_app(self, envelope: Envelope, *, own_user_id: str) -> bool:
-        meant_for = [each for each in envelope.body.get("authorizations") or [] if isinstance(each, Mapping)]
-        return bool(meant_for) and all(each.get("user_id") != own_user_id for each in meant_for)
+    def for_another_app(self, envelope: Envelope, *, own_app_id: str) -> bool:
+        meant_for = envelope.body.get("api_app_id")
+        return bool(own_app_id and meant_for) and meant_for != own_app_id
 
 
 def _said(event: Mapping[str, Any], body: Mapping[str, Any], team_id: str, own_user_id: str) -> Said | None:
@@ -69,8 +69,19 @@ def _said(event: Mapping[str, Any], body: Mapping[str, Any], team_id: str, own_u
         text=plain_text(str(event.get("text") or ""), own_user_id=own_user_id),
         at=at,
         files=[_file(each) for each in event.get("files") or [] if isinstance(each, Mapping)],
-        left_out=bool(event.get("attachments")),
+        left_out=any(_is_shared(each) for each in event.get("attachments") or []),
     )
+
+
+def _is_shared(attachment: Any) -> bool:
+    """Somebody else's words, forwarded. A message that's read back also has the preview Slack made of a link in it,
+    which nobody sent: that one names its page, and a shared message says that it is one. (Slack doesn't document
+    these fields: docs/testing/slack.md has it on the list.)"""
+    if not isinstance(attachment, Mapping):
+        return False
+    if attachment.get("is_share") or attachment.get("is_msg_unfurl"):
+        return True
+    return not (attachment.get("from_url") or attachment.get("original_url"))
 
 
 def _press(body: Mapping[str, Any], team_id: str) -> Pressed | None:

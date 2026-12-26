@@ -123,6 +123,11 @@ class SlackLine:
         self._silent_seconds = silent_seconds
         self._try_again = try_again
         self._renew = asyncio.Event()
+        self._reading: asyncio.Task[None] | None = None
+
+    @property
+    def is_open(self) -> bool:
+        return self._reading is not None and not self._reading.done()
 
     def renew(self) -> None:
         """Open a new line, then close this one."""
@@ -139,6 +144,7 @@ class SlackLine:
                 if old:
                     await self._close(*old)
                 old = line, reading
+                self._reading = reading
                 self._opened(hello)
                 await self._until_it_needs_a_new_one(reading)
         finally:

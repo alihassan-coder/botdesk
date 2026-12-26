@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # Jobs one worker runs at once (bot runs mostly wait on the model, so this can be generous).
     worker_concurrency: int = 10
 
+    # Only on Vercel (ADR 0061): the worker is switched on when there's work, and off again when there's none, so
+    # that neither it nor the database uses up its free hours. Slack isn't available there yet (ADR 0063).
+    worker_sleeps: bool = False
+
     # A separate, throwaway Postgres database for the Postgres tests. Never your dev database:
     # the tests wipe it. Empty = those tests are skipped.
     test_database_url: str = ""

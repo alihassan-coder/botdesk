@@ -23,6 +23,8 @@ export function SlackTeamSettings() {
         <p role="alert" className="text-sm text-destructive">{problem}</p>
       ) : !slack ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : slack.unavailable && !slack.app ? (
+        <p className="text-sm text-muted-foreground">{slack.unavailable}</p>
       ) : slack.app && !changing ? (
         <SlackAppCard app={slack.app} canManage={canManage} onChangeKeys={() => setChanging(true)} />
       ) : canManage ? (

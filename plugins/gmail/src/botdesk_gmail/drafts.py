@@ -288,5 +288,6 @@ DRAFT_TOOLS = (
         summarize=_summary,
         confirm=confirm.sent,
         done=lambda args: f"Draft sent to {recipients_line(args)}",
+        approve_in_chat=True,  # what the card says is held against the draft before it goes
     ),
 )

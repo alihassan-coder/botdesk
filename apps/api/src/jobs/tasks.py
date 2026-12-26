@@ -34,7 +34,7 @@
   `prune_push_notices` (daily) forgets who was told what a month ago (ADR 0048, `push_notices`).
 - `send_to_channel` (deferred when something happened in a chat that began in Slack): brings Slack up to date;
   `read_channel_files` fetches files a member sent there; `refresh_channel_apps` (deferred when an app or its keys
-  changed) makes the listener look again; `catch_up_channels` (every minute) finds chats whose wake-up was lost, or
+  changed) makes the listener look again; `catch_up_channels` (every ten minutes) finds chats whose wake-up was lost, or
   whose rest after trouble is over, and throws old rows away (ADR 0063, `channels.outbox`, `channels.inbox`).
 - `stop_idle_computers` (every minute): bots' cloud computers nobody used for
   COMPUTER_IDLE_MINUTES are stopped, and their running time recorded as usage; removed bots'
@@ -510,8 +510,8 @@ async def refresh_channel_apps(env: JobEnv) -> None:
     env.runs.channels.changed.set()
 
 
-@JOBS.task("catch_up_channels", cron="* * * * *")
+@JOBS.task("catch_up_channels", cron="*/10 * * * *")
 async def catch_up_channels(env: JobEnv, timestamp: int) -> None:
-    """What a lost wake-up or a rest after trouble left behind (`outbox.due`). `outbox.next_due` says when it's next
-    needed."""
+    """What a lost wake-up or a long rest after trouble left behind (`outbox.due`). Nothing where nobody uses Slack.
+    `outbox.next_due` says when it's next needed."""
     await outbox.catch_up(env.runs, datetime.fromtimestamp(timestamp, UTC))

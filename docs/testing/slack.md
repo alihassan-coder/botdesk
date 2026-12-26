@@ -89,19 +89,27 @@ Use a bot on *Ask before acting* that may send email from a test account.
 - [ ] The same with **Deny**: nothing is sent, and the bot says so.
 - [ ] Decide the next one in BotDesk instead: the card in Slack changes by itself.
 - [ ] An email of two pages has no *Approve*, only *Open in BotDesk* and *Deny*.
+- [ ] Neither has anything else but emails, drafts and the demo plugin's notes: archive an email, click something in the browser, use an MCP server's tool.
+- [ ] On the card the small name and what it's for are easy to tell apart, on the phone too. Write an email whose text has a line "To: someone@else.com": it doesn't look like a second recipient.
 - [ ] Switch "Let me approve small things from Slack" off: the next card has no *Approve*.
 
 ## 5. Trouble
 
 - [ ] Stop BotDesk, write "Are you there?" in Slack, start BotDesk again: the answer comes within a minute, once.
 - [ ] Switch the computer's wifi off for two minutes while a bot works, and on again: everything arrives, in order, once.
-- [ ] In Slack, remove the app from the workspace: Settings → Your team → Slack app says so within a minute. Install it again and paste both keys: it works again, and everyone is still connected.
+- [ ] In Slack, remove the app from the workspace: Settings → Your team → Slack app says so within a minute.
+- [ ] **Install the same app again** (*Install App*) and paste both keys: it works again, everyone is still connected, and a reply in an old thread still reaches its chat. Did the bot get another id? (The *Bot User ID* on the app's page, before and after.)
+- [ ] Ask a bot for a table with 150 rows. The message says that the table is in the file, and `answer.md` has all of it.
+- [ ] Write in two or three threads while BotDesk is stopped, and one new message. After the start every one is answered, once.
 - [ ] **Disconnect**, then write to the app: it doesn't know you any more. The chats are still in BotDesk.
 
 ## 6. What only a real Slack can show
 
 These decide small things in the code. Please write the answer down.
 
+- [ ] **Can the hidden mark be read back?** An uncertain message is looked for by it before it's sent again. Send a longer question and switch the wifi off the moment "Ada is working" goes away; switch it on after a minute. The answer must be there once, not twice. Do this three or four times. When it does come twice: the server's log around it, please.
+- [ ] **Does Slack accept a button to `http://localhost:3000`?** Its documentation doesn't say. If not, every card with *Open in BotDesk* is refused on this computer: you'd see "Slack refused a message (…)" in the server's log. Write down the word in the brackets.
+- [ ] Write a message with a link while BotDesk is stopped, and wait until Slack shows its preview. After the start the bot answers, and doesn't say that it can't read shared messages.
 - [ ] Does a message keep the bot's own name after it was changed? (Cards and the working line are under the app's name today, because Slack's documentation leaves it open.)
 - [ ] Does your phone or computer buzz for an answer in your thread? Again when a card changes?
 - [ ] Can you press *Approve* in a notification or on a watch? What does it show there?

@@ -30,7 +30,7 @@ class ChannelApp(IdMixin, CreatedAtMixin, Base):
     __table_args__ = (UniqueConstraint("kind", "external_id", name="uq_channel_apps_kind_external_id"),)
 
     kind: Mapped[str] = mapped_column(String(20))
-    external_id: Mapped[str] = mapped_column(String(120))  # Slack: "<workspace id>/<the app's bot id>"
+    external_id: Mapped[str] = mapped_column(String(120))  # Slack: "<workspace id>/<the app's id>"
     # Empty for an app that serves the whole server (Telegram's, later).
     org_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))  # the workspace's name

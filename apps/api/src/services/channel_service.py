@@ -7,9 +7,10 @@ import logging
 import re
 import secrets
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +21,7 @@ from src.channels.hub import ChannelHub
 from src.channels.slack.client import SlackKeys, Whoami
 from src.channels.slack.manifest import PERMISSIONS
 from src.core import security
+from src.core.config import Settings
 from src.core.database import utcnow
 from src.core.errors import BadRequest, Conflict, NotFound, Unavailable
 from src.jobs.queue import Job
@@ -56,6 +58,10 @@ NO_LINE = (
 )
 NOT_A_BOT_KEY = "This key isn't an app's bot key. Copy the Bot User OAuth Token."
 UNREACHABLE = "Slack didn't answer. Try again in a moment."
+SLEEPS = (
+    "Slack can't be used on this server yet: it sleeps while there's nothing to do, and then nobody would hear what "
+    "you write there."
+)
 OTHERS = "Another organization on this server already uses this Slack app. Make one of your own."
 DIFFERENT_APPS = "These two keys belong to different apps. Copy both from the same one."
 REMOVED_THERE = "Slack doesn't accept the app's keys any more. Install the app again and paste both keys."
@@ -66,6 +72,12 @@ _APP_ID = re.compile(r"^xapp-\d+-(A[A-Z0-9]+)-")
 
 
 # The organization's app
+
+
+def unavailable(settings: Settings) -> str | None:
+    """Why this server can't have Slack at all, whatever the keys. A server that sleeps can't hold a line open; its
+    mailbox isn't finished (ADR 0063)."""
+    return SLEEPS if settings.worker_sleeps else None
 
 
 async def app_of(db: AsyncSession, org_id: uuid.UUID) -> ChannelApp | None:
@@ -81,7 +93,7 @@ async def require_app(db: AsyncSession, org_id: uuid.UUID) -> ChannelApp:
 
 async def check(hub: ChannelHub, keys: SlackKeys, *, needs_line: bool = True) -> Whoami:
     """Both keys work and the permissions are there, or a sentence that says what to do. Slack's answers don't say
-    which app a bot key belongs to, so whether both are of one app shows with the first delivery (`Inbox`)."""
+    which app a bot key belongs to, so whether both are of one app shows when somebody writes (`may_be_two_apps`)."""
     if keys.bot.startswith("xapp"):
         raise BadRequest(SWAPPED_BOT)
     if keys.app.startswith("xoxb"):
@@ -120,9 +132,8 @@ def _missing(permissions: Sequence[str]) -> str:
 async def save_app(
     db: AsyncSession, hub: ChannelHub, *, org_id: uuid.UUID, user_id: uuid.UUID, keys: SlackKeys, who: Whoami
 ) -> ChannelApp:
-    """The same app with new keys keeps everybody's connection. Another app starts from nothing: ids there mean other
-    people."""
-    external_id = f"{who.team_id}/{who.bot_id}"
+    """The same app with new keys keeps everybody's connection, also when it was installed again and has another bot
+    there now. Another app starts from nothing."""
     about = {
         "team_id": who.team_id,
         "url": who.url,
@@ -130,15 +141,16 @@ async def save_app(
         "bot_user_id": who.bot_user_id,
         "app_id": found.group(1) if (found := _APP_ID.match(keys.app)) else "",
     }
+    external_id = f"{who.team_id}/{about['app_id'] or who.bot_id}"
     app = await app_of(db, org_id)
-    if app is not None and app.external_id != external_id:
+    if app is not None and not _same_app(app.about, about):
         await db.delete(app)
         await db.flush()
         app = None
     if app is None:
         app = ChannelApp(kind=SLACK, external_id=external_id, org_id=org_id, created_by=user_id, keys_version=0)
         db.add(app)
-    app.name, app.about, app.sealed_keys = who.team, about, hub.seal(keys)
+    app.name, app.about, app.sealed_keys, app.external_id = who.team, about, hub.seal(keys), external_id
     app.keys_version += 1
     app.state, app.last_error, app.shared_since = "on", None, None
     try:
@@ -147,6 +159,13 @@ async def save_app(
         raise Conflict(OTHERS) from None
     _audit(db, org_id, user_id, "slack.keys_saved", app.id, {"workspace": who.team})
     return app
+
+
+def _same_app(before: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Slack's id for the app says it. The id of its bot can change when it's installed again, so that only counts
+    where the app's isn't known."""
+    by = "app_id" if before.get("app_id") and now["app_id"] else "bot_id"
+    return bool(before["team_id"] == now["team_id"] and before[by] == now[by])
 
 
 async def set_approvals(db: AsyncSession, app: ChannelApp, *, user_id: uuid.UUID, allowed: bool) -> None:
@@ -174,6 +193,14 @@ async def make_worthless(hub: ChannelHub, app: ChannelApp) -> None:
 async def broken(db: AsyncSession, app_id: uuid.UUID, why: str) -> None:
     """It can't go on until a person does something. Said in Settings."""
     await db.execute(update(ChannelApp).where(ChannelApp.id == app_id).values(state="broken", last_error=why))
+
+
+async def may_be_two_apps(db: AsyncSession, app_id: uuid.UUID) -> None:
+    """Something looks as if the two keys were of different apps. Settings says so, and it goes on working: a wrong
+    guess must not switch Slack off."""
+    await db.execute(
+        update(ChannelApp).where(ChannelApp.id == app_id, ChannelApp.state == "on").values(last_error=DIFFERENT_APPS)
+    )
 
 
 def refresh_job() -> Job:

@@ -43,6 +43,7 @@ When in doubt, pick the riskier class. Also set:
 - `egress="open"` when the tool can reach any address (a "fetch this URL" tool).
 - `idempotent=True` only when running it twice does no harm. Other tools stop and ask after a crash instead of running again. Pass `ctx.idempotency_key` to services that accept one.
 - `summarize=` a function that returns the line on the approval card ("Send a message to #launch").
+- `approve_in_chat=True` only for something small whose arguments are all there is to know (sending an email, making a calendar event): its card then has an *Approve* button in Slack too, where people see nothing around it ([ADR 0063](../adr/0063-talk-to-bots-from-slack.md)). Never for `spend`, `destructive` or `credential`: such a plugin doesn't load. BotDesk goes by it for the plugins it ships.
 - `risk_of=` only for a tool that does more with some arguments than with others: a function that says what this call is (`spend` for a request to `/refunds`). BotDesk goes by the stricter of this and `risk`, so declare the least such a call can be as `risk`.
 
 ## 4. Test it

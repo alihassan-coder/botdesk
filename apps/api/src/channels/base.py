@@ -109,12 +109,22 @@ class Button:
 
 
 @dataclass(frozen=True)
+class Field:
+    """One thing a card asks about: what it's called, and what it is. Shown apart, so that a value with line breaks
+    can't pass for the next field."""
+
+    name: str
+    value: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class Text:
     """A bot's words, in ordinary Markdown."""
 
     text: str = field(repr=False)
     by: str | None = None  # the bot's name; None: BotDesk itself says it
     hint: str = ""  # a small line under it, from BotDesk
+    plain: bool = False  # letter for letter, not Markdown: the app refused the formatted answer
     everywhere: bool = False  # also outside its thread: an answer that comes back by itself
 
 
@@ -130,8 +140,9 @@ class Card:
     """BotDesk's own words with buttons. Everything on it is shown as plain text, letter for letter."""
 
     title: str
-    lines: Sequence[str] = field(default=(), repr=False)
+    lines: Sequence[str] = field(default=(), repr=False)  # under the fields
     buttons: Sequence[Button] = ()
+    fields: Sequence[Field] = field(default=(), repr=False)
 
 
 class ChannelError(Exception):
@@ -164,6 +175,10 @@ class Refused(ChannelError):
         self.code = code
 
 
+class NoSuchChat(Refused):
+    """The key that answers doesn't know this conversation."""
+
+
 @dataclass(frozen=True)
 class Upload:
     """A file handed over but not yet shown: `file_id` is saved before it's finished, which works once."""
@@ -176,7 +191,13 @@ class Channel(Protocol):
 
     `send`, `edit` and `finish` raise the five errors above, and the outbox decides by them."""
 
-    longest_text: int
+    def fitting(self, text: str) -> tuple[str, bool]:
+        """An answer as one message can show it, and whether that's all of it: what's left out is named there."""
+        ...
+
+    def plain_pieces(self, text: str) -> list[str]:
+        """The same answer without formatting, each piece one message (`Text.plain`): for when it was refused."""
+        ...
 
     async def send(self, to: Address, what: Text | Card, mark: str) -> str:
         """Its id there. `mark` travels along unseen, for `find`."""
@@ -194,16 +215,17 @@ class Channel(Protocol):
         """Gives them the file without showing it to anybody. Can be repeated: what isn't finished is forgotten."""
         ...
 
-    async def finish(self, to: Address, upload: Upload, what: Document, *, again: bool = False) -> None:
-        """Shows the file in the thread. Works once. `again`: an earlier try may have worked already."""
+    async def finish(self, to: Address, upload: Upload, what: Document) -> None:
+        """Shows the file in the thread. Works once: `Refused` after that, or when it never got there."""
         ...
 
     async def fetch(self, file: TheirFile, most: int) -> bytes:
         """A file somebody sent. `Refused` when it's larger than `most` or kept elsewhere."""
         ...
 
-    async def missed(self, chat_id: str, threads: Sequence[str], since: datetime) -> list[Envelope]:
-        """What was written in a conversation since then, and in these threads of it, oldest first."""
+    async def missed(self, at: Address, since: datetime) -> list[Envelope]:
+        """What was written since then in one conversation, or in one thread of it, oldest first. The other threads
+        of a conversation aren't in it. Nothing when it isn't there."""
         ...
 
     async def read_again(self, to: Address, message_id: str) -> Envelope | None:
@@ -216,6 +238,6 @@ class Reads(Protocol):
         """What's in it, or None for everything we don't handle: edits, other apps, other places."""
         ...
 
-    def for_another_app(self, envelope: Envelope, *, own_user_id: str) -> bool:
-        """The delivery says it's meant for an app that isn't the one whose key answers: the keys were mixed up."""
+    def for_another_app(self, envelope: Envelope, *, own_app_id: str) -> bool:
+        """The delivery says which app it's for, and it isn't this one. False when either isn't known."""
         ...

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import Access
 from src.channels.slack.client import SlackKeys
 from src.channels.slack.manifest import link
+from src.core.errors import BadRequest
 from src.models import ChannelApp
 from src.runtime.runner import RunManager
 from src.schemas.channel import (
@@ -23,14 +24,20 @@ from src.schemas.channel import (
 from src.services import channel_service
 
 
-async def get_slack(db: AsyncSession, access: Access) -> SlackOut:
+async def get_slack(db: AsyncSession, access: Access, runs: RunManager) -> SlackOut:
     app = await channel_service.app_of(db, access.org.id)
-    return SlackOut(make_app_url=link(), app=await _app_out(db, app) if app else None)
+    return SlackOut(
+        make_app_url=link(),
+        app=await _app_out(db, app) if app else None,
+        unavailable=channel_service.unavailable(runs.settings),
+    )
 
 
 async def save_keys(db: AsyncSession, access: Access, runs: RunManager, body: SlackKeysIn) -> SlackOut:
     """Asks Slack before anything is saved. The listener opens the line once it is."""
     access.require_admin()
+    if why_not := channel_service.unavailable(runs.settings):
+        raise BadRequest(why_not)
     keys = SlackKeys(bot=body.bot_key.get_secret_value(), app=body.app_key.get_secret_value())
     org_id, user_id = access.org.id, access.user.id
     await db.rollback()  # nothing open while Slack is asked

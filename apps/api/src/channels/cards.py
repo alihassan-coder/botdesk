@@ -1,7 +1,9 @@
 """Asking for a yes in a messaging app (ADR 0063).
 
-A yes counts for what was on the screen. So everything the action does stands on the card, whole; what can't be shown
-whole, can't be taken back, or is about BotDesk itself is decided in BotDesk. The button carries a hash of what the
+A yes counts for what was on the screen. So *Approve* is there only for tools that say so themselves, which BotDesk
+ships, and only when everything they'll be called with stands on the card, whole. For everything else (what spends or
+deletes, other people's servers, a click on a page nobody sees here) the card says what is asked and where to decide.
+The button carries a hash of what the
 card said: on a press the card is made again from the database, and if it reads differently now nothing is decided.
 Who may decide, and that it's decided once, is the web's own `approval_controller.decide`."""
 
@@ -10,43 +12,64 @@ import json
 import re
 import uuid
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import Access
-from src.channels.base import Button, Card, Pressed
+from src.channels.base import Button, Card, Field, Pressed
 from src.channels.deferred import send_job
 from src.controllers import approval_controller
 from src.core.errors import AppError, NotFound
 from src.models import Approval, Bot, ChannelAccount, ChannelApp, ChannelChat, ChannelDelivery, Connection
-from src.plugins.platform import PLATFORM_PLUGIN_ID
+from src.plugins.core import OWN_PLUGIN_IDS
+from src.plugins.registry import ToolRegistry
 from src.runtime.runner import RunManager
 from src.schemas.approval import ApprovalOut, DecisionIn
 
-# What may be approved there at all. Never what spends, deletes, or changes who can reach what.
+# Never what spends, deletes, or changes who can reach what, whichever tool it is.
 RISKS = frozenset({"write-internal", "write-external", "external-send"})
 LONGEST = 2_500  # characters on the card, none left out
+MOST_FIELDS = 20  # each takes two of the fifty blocks a message has
 CHANGED = "This changed. Please look again."
 OPEN = "Open in BotDesk"
 ONLY_THERE = "Please look at this one in BotDesk."
+IN_SHORT = "{bot} needs your yes. Please look at this one in BotDesk."
 READ_OUTSIDE = "{bot} read something from outside BotDesk before asking for this."
 ITS_LEVEL = "Asked because {bot} is set to “{level}”."
 _TRACE = re.compile(r"level=(.+?) · risk=")
 
 
-def fits(asked: ApprovalOut, lines: Sequence[str]) -> bool:
-    """Whether a yes there could mean what it says."""
+def fits(asked: ApprovalOut, fields: Sequence[Field], registry: ToolRegistry) -> bool:
+    """Whether a yes there could mean what it says. `registry`: the plugins this server loaded, without the servers
+    and APIs an organization added, whatever those call themselves."""
     return (
-        asked.risk_class in RISKS
+        _says_so(asked, registry)
+        and asked.risk_class in RISKS
         and asked.desktop is None  # an agent on somebody's computer
         and asked.second_opinion is None  # something looked wrong to the AI that checked it
         and not asked.filled
-        and not asked.tool.startswith((f"{PLATFORM_PLUGIN_ID}.", "local."))
         and not _with_files(asked.args)
-        and sum(len(line) for line in lines) <= LONGEST
+        and _has_room(fields)
     )
+
+
+def _says_so(asked: ApprovalOut, registry: ToolRegistry) -> bool:
+    """One of BotDesk's own tools that may be approved there, called with exactly what the card shows: nothing filled
+    in unseen, and nothing on it that it won't be called with."""
+    tool = registry.get(asked.tool)
+    if tool is None or tool.name != asked.tool or tool.plugin_id not in OWN_PLUGIN_IDS or not tool.spec.approve_in_chat:
+        return False
+    try:
+        return bool(tool.spec.args_model.model_validate(asked.args).model_dump(mode="json") == asked.args)
+    except ValueError:
+        return False
+
+
+def _has_room(fields: Sequence[Field]) -> bool:
+    return len(fields) <= MOST_FIELDS and sum(len(each.name) + len(each.value) for each in fields) <= LONGEST
 
 
 def _with_files(args: dict[str, Any]) -> bool:
@@ -67,24 +90,39 @@ async def build(
     asked = await approval_controller.get_approval(db, access, runs, approval_id)
     bot = await db.get(Bot, asked.bot_id)
     name = bot.name if bot else "Your bot"
-    lines = [f"{line.label}: {line.value}" for line in asked.preview]
+    fields = [Field(line.label, line.value) for line in asked.preview]
     if account := await _account(db, approval_id):
-        lines.insert(0, f"Account: {account}")
+        fields.insert(0, Field("Account", account))
     about = [_why(asked, name)] if asked.reason or asked.tainted else []
     if asked.second_opinion:
         about.append(f"{asked.second_opinion.checker} checked this: {asked.second_opinion.sentence}")
+    room = _has_room(fields)
+    shown = fields if room else []
     if asked.status != "pending":
-        shown = lines if sum(map(len, lines)) <= LONGEST else [asked.summary]
-        return Card(f"{name}: {asked.title}", [*shown, _decided(asked, access)])
-    whole = fits(asked, lines)
-    body = lines if whole or sum(map(len, lines)) <= LONGEST else [asked.summary, ONLY_THERE]
-    card = Card(f"{name} needs your yes: {asked.title}", [*body, *about])
-    can_approve = whole and may_approve
+        return Card(
+            f"{name}: {asked.title}", [*([] if room else [asked.summary]), _decided(asked, access)], fields=shown
+        )
+    body = [] if room else [asked.summary, ONLY_THERE]
+    card = Card(f"{name} needs your yes: {asked.title}", [*body, *about], fields=shown)
+    can_approve = may_approve and fits(asked, fields, runs.registry)
     value = f"{delivery_id}:{_hash(card, can_approve)}"
     buttons = [Button("Approve", "approve", value, look="primary")] if can_approve else []
-    url = f"{runs.settings.web_app_url.rstrip('/')}/approvals/{approval_id}"
-    buttons += [Button("Deny", "deny", value, look="danger"), Button(OPEN, url=url)]
-    return Card(card.title, card.lines, buttons)
+    buttons += [Button("Deny", "deny", value, look="danger"), Button(OPEN, url=_address(runs, approval_id))]
+    return replace(card, buttons=buttons)
+
+
+async def in_short(db: AsyncSession, access: Access, runs: RunManager, approval_id: uuid.UUID) -> Card:
+    """When the app over there doesn't take the card: that there's something, and where."""
+    asked = await approval_controller.get_approval(db, access, runs, approval_id)
+    if asked.status != "pending":
+        return Card(_decided(asked, access))
+    bot = await db.get(Bot, asked.bot_id)
+    button = Button(OPEN, url=_address(runs, approval_id))
+    return Card(IN_SHORT.format(bot=bot.name if bot else "Your bot"), buttons=[button])
+
+
+def _address(runs: RunManager, approval_id: uuid.UUID) -> str:
+    return f"{runs.settings.web_app_url.rstrip('/')}/approvals/{approval_id}"
 
 
 def _why(asked: ApprovalOut, bot: str) -> str:
@@ -96,7 +134,8 @@ def _why(asked: ApprovalOut, bot: str) -> str:
 
 
 def _hash(card: Card, can_approve: bool) -> str:
-    said = json.dumps([card.title, list(card.lines), can_approve], ensure_ascii=False)
+    fields = [[each.name, each.value] for each in card.fields]
+    said = json.dumps([card.title, fields, list(card.lines), can_approve], ensure_ascii=False)
     return hashlib.sha256(said.encode()).hexdigest()[:32]
 
 

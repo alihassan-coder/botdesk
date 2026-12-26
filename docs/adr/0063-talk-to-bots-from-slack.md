@@ -14,7 +14,7 @@ It opens a second way into BotDesk. Whoever can write there can put bots to work
 
 **Two ways in, one door.** A server that is always on opens a line to Slack and holds it (Socket Mode): it works on a developer's PC and behind a firewall. A server that sleeps can't hold a line, so there a small route of the web app takes Slack's calls into a queue, which wakes the server. Both make the same `Envelope`, and `Door.receive` takes it without knowing which way it came (`src/channels/base.py`).
 
-**Saved first, confirmed after.** Slack hears "got it" only once the message is in our database. It repeats what isn't confirmed, and a repeat does nothing: each Slack message is one row (`channel_updates`). After every new line, and every ten minutes for conversations used that day, BotDesk reads back what it may have missed.
+**Saved first, confirmed after.** Slack hears "got it" only once the message is in our database. It repeats what isn't confirmed, and a repeat does nothing: each Slack message is one row (`channel_updates`). After every new line, and every ten minutes for conversations used that day, BotDesk reads back what it may have missed. **Nothing it couldn't read is dropped:** new messages are read before old threads, and when Slack says "not so fast" (about 50 looks a minute) BotDesk waits as long as it's told and goes on at the same place. What's still unread stays on the list for the next round, and "heard up to" doesn't move until the list is empty, so a restart begins there again.
 
 **Who is this?** A member connects once: BotDesk shows a code (ten minutes, one use, only its hash kept), they send it to the app, and the app asks in Slack whose account this will be. From then on it goes by Slack's user id together with the workspace's, never by a name or an email address. Membership is checked for each message and each press. For everyone else nothing is saved, fetched or answered, beyond one sentence a day. Text that another app posted in a member's name was typed by nobody and is ignored.
 
@@ -24,13 +24,20 @@ It opens a second way into BotDesk. Whoever can write there can put bots to work
 
 **Exactly once, by looking.** Slack has no key against doubles, but it can be read. Each message carries an unseen random mark and is a row before it's sent. When nobody knows whether it arrived, BotDesk looks for the mark before it sends again.
 
-**Approving there** is allowed when three things hold: the whole action is on the screen, we know who pressed, and it isn't one of the kinds that can't be taken back. So *Approve* stands on a card only when all of this is true:
+**Never gone without a word.** Slack refuses a whole message when one thing in it is too much, and its limits are on its own pages, not in its answers. So a table with more than 100 rows, 20 columns or 10,000 characters is named in the message and goes along whole in `answer.md`, like the rest of a very long answer. An answer that's refused all the same comes once more as plain words in pieces of at most 3,500 characters, and refused again a card says "The answer is in BotDesk". The same for a file, and for a card that asks for a yes.
 
-- the risk is `write-internal`, `write-external` or `external-send`;
-- everything it does fits in 2,500 characters, with nothing shortened and no attachments;
-- it isn't one of the Manager's own actions, or an agent's on somebody's computer;
+**Approving there is a list of what may, not of what may not.** A person in Slack sees the card and nothing around it. *Approve* stands on it only when all of this is true:
+
+- the tool belongs to a plugin that BotDesk ships, and says itself that it may be approved in a messaging app (`ToolSpec.approve_in_chat`, off by default). Today these are Gmail's `send`, `send_draft` and `create_draft`, and the demo plugin's email and note. A calendar plugin's "make an event" would belong here too; there is none yet. A test walks through every shipped tool, so a new one is a decision, and it fails when one that spends, deletes or handles credentials says so. The SDK refuses such a plugin too;
+- so never a tool of an MCP server or an organization's own API, whatever that calls itself or its risk; never a click in the browser, whose page isn't on the card; never what works on a computer, in a file or in BotDesk itself;
+- the risk of this call is `write-internal`, `write-external` or `external-send`;
+- everything the tool will be called with stands on the card, and nothing else: at most 20 fields and 2,500 characters, nothing shortened, nothing filled in unseen, no attachments;
 - the second opinion (ADR 0041) didn't object;
 - the member hasn't switched it off for themselves, nor an owner for the organization. Both start on.
+
+Each field's name stands apart from its value, the value in a block of its own. In one text, a message that says "Hi", and under it "To: omar@acme.dev", would read like the next field.
+
+*(Corrected on 2026-12-26 after a review. The first version listed what may not be approved there: the kinds of risk, attachments, the Manager's and local agents' tools. An MCP tool named `delete_customer`, a refund, "click Place order" and an upload got the button.)*
 
 Otherwise the card says what is asked, with *Open in BotDesk* and *Deny*. The button carries a hash of the card's text. On a press the card is built again from the database; if it reads differently now, it's shown again and nothing is decided. The decision itself is the web's own function (`approval_controller.decide`).
 
@@ -38,20 +45,23 @@ Otherwise the card says what is asked, with *Open in BotDesk* and *Deny*. The bu
 
 **A routine set up from Slack reports in Slack.** The bot that makes it (the Manager) gives it a chat of its own (`routines.thread_id`), and that bot's first words begin a new thread there. Set up in BotDesk, it stays in BotDesk.
 
-**One timed job,** `catch_up_channels`: chats that are behind, tries that are due, old rows. What is due and when it's next needed stand side by side in `channels/outbox.py` (`due`, `next_due`), for a server that sleeps in between.
+**One timed job,** `catch_up_channels`, every ten minutes: chats that are behind, tries that are due, old rows. What is due and when it's next needed stand side by side in `channels/outbox.py` (`due`, `next_due`), for a server that sleeps in between. The same look happens when a process starts, and after the connection that brings it news was gone.
+
+**Without Slack it costs nothing.** While no organization uses it, one query every ten minutes asks whether that's still so, and nothing else runs: no look at chats, no connection that listens. Saving an app tells the listener at once. Where the worker sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) nothing of Slack starts at all, and Settings says so before anyone makes an app.
 
 ## Different from the design
 
 - Chats are DMs (`threads.began_in`), not a new kind and not groups: a member's own connections work only in their DM.
 - No `heard_up_to` for each chat. One `last_heard_at` for the app is enough: reading back starts 15 minutes before it, and repeats do nothing.
-- Slack's answers don't say which app a bot key belongs to, so "both keys belong to the same app" can't be checked while saving. It's checked with the first delivery, before anything in it is used.
+- Slack's answers don't say which app a bot key belongs to, so "both keys belong to the same app" can't be checked while saving. It shows when somebody writes: a delivery names another app (`api_app_id`), or the key that answers doesn't know the conversation. Settings then says that the keys look mixed up. Nothing is switched off for it: a wrong guess must not end Slack for everybody.
+- An app is recognised by Slack's id for it, which stands in the app key. Its bot's id can change when it's installed again, and nobody should have to connect again for that.
 - Cards and the working line appear under the app's own name, not the bot's. Slack may refuse to change or delete a message sent under another name.
 - When somebody removes the app in Slack, Settings says so. Admins get no email about it.
 - What comes in, what goes out and the cards live in `src/channels/`, not in `services/`: nothing else uses them.
 
 ## The mailbox: what is there, and what isn't
 
-A server that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) can't use Slack yet. Built and tested with a pretend queue:
+A server that sleeps ([ADR 0061](0061-a-server-that-sleeps.md)) can't use Slack yet (`WORKER_SLEEPS`: `channel_service.unavailable`). Built and tested with a pretend queue:
 
 - **The web app's half** (`apps/web/src/lib/slack-mailbox.ts`): is the address one of ours (the organization's id and a keyed hash made with `SECRET_KEY`), at most 1 MB, Slack's question when the address is set up, and the call put into the queue byte for byte with the time it arrived.
 - **The server's half** (`channels/mailbox.py`, `channels/slack/mailbox.py`): Slack's signature checked against those bytes and that time, then the same door. A letter that isn't Slack's is dropped; one that couldn't be saved is brought again.

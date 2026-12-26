@@ -19,11 +19,15 @@ class Heard:
         self.hellos: list[Hello] = []
         self.hellos_before: list[int] = []  # how many there were at each delivery
         self.fails = 0
+        self.takes = 0.0  # seconds to save one
+        self.saving = 0  # how many it began to save
 
     async def handle(self, delivery: Delivery) -> None:
         if self.fails:
             self.fails -= 1
             raise RuntimeError("The database is away.")
+        self.saving += 1
+        await asyncio.sleep(self.takes)
         self.deliveries.append(delivery)
         self.hellos_before.append(len(self.hellos))
 
@@ -116,6 +120,26 @@ async def test_a_gap_is_known_before_anything_comes_down_the_new_line(monkeypatc
         slack.says("U0SARA", "Still there?")
         await until(lambda: heard.deliveries)
         assert heard.hellos_before == [2]
+
+
+async def test_ended_while_the_line_before_still_saves() -> None:
+    """New keys, or Slack removed, during a renewal: else the line stays open with the old keys, and whoever ended it
+    waits for ever."""
+    slack = FakeSlack()
+    async with line(slack) as (heard, running, made):
+        await until(lambda: heard.hellos)
+        heard.takes = 60
+        slack.says("U0SARA", "Hi")
+        await until(lambda: heard.saving)
+        made.renew()
+        await until(lambda: slack.lines[0].closed)  # and what it's saving is waited for
+        await asyncio.sleep(0.01)
+        running.cancel()
+        _, going = await asyncio.wait({running}, timeout=2)
+        assert not going
+        assert running.cancelled()
+        assert all(each.closed for each in slack.lines)
+        assert [each for each in asyncio.all_tasks() if each.get_name() == "slack line"] == []
 
 
 async def test_a_broken_line_is_replaced() -> None:

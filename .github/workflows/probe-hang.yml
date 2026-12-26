@@ -1,0 +1,74 @@
+# TEMPORARY: which task a test's teardown waits for (tests/support/probe.py). Goes away with the fix.
+name: Probe
+on:
+  push:
+    branches: ["next/slack"]
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  sqlite:
+    name: SQLite ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [test_as_it_is, test_left_early, test_the_mechanism_alone]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Probe
+        working-directory: apps/api
+        env:
+          PROBE: "1"
+          PROBE_OUT: ${{ runner.temp }}/probe
+        run: pytest -q -n 8 --tb=line tests/channels/test_probe_hang.py -k ${{ matrix.what }}
+      - name: What was found
+        if: always()
+        run: bash .github/probe-found.sh "$RUNNER_TEMP/probe"
+  postgres:
+    name: Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: botdesk
+          POSTGRES_PASSWORD: botdesk
+          POSTGRES_DB: botdesk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U botdesk"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://botdesk:botdesk@localhost:5432/botdesk_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Probe
+        working-directory: apps/api
+        env:
+          PROBE: "1"
+          PROBE_TIMES: "150"
+          PROBE_OUT: ${{ runner.temp }}/probe
+        run: pytest -q --tb=line tests/channels/test_probe_hang_postgres.py
+      - name: What was found
+        if: always()
+        run: bash .github/probe-found.sh "$RUNNER_TEMP/probe"

@@ -1,4 +1,4 @@
-# Handoff: where the work stands (2026-12-25)
+# Handoff: where the work stands (2026-12-26)
 
 Read this first if you are picking up the work. Delete it when its list is done and [ROADMAP.md](ROADMAP.md) is up to date.
 
@@ -9,13 +9,13 @@ Read this first if you are picking up the work. Delete it when its list is done 
 - **Release 3 is live since 2026-12-23, 14:55** (`main` 74e2caa, section 5), and so is the **desktop app 0.3.0** (tag `desktop-v0.3.0`), which goes with releases 2 and 3.
 - **Undo for files is live since 2026-12-23** (`main` 8a6625d). It waited one release, because a review showed three ways it could lose a person's words (ADR 0051).
 - **Release 4 is live since 2026-12-23, 16:09** (`main` d59915c): bots that work while your laptop is closed, on a computer of your own that's always on ([ADR 0052](adr/0052-bots-that-work-while-your-laptop-is-closed.md)). The command people run is attached to the desktop release **0.4.0** (tag `desktop-v0.4.0`), and the website offers it by itself while the newest release holds it.
-- **Release 5, "bots that finish the job", was built on 2026-12-25** (section 6). The owner's words that day: make bots much more powerful. The desktop app that goes with it is **0.5.0**.
+- **Release 5, "bots that finish the job", was built on 2026-12-25 and 26** (section 6). The owner's words: make bots much more powerful, then let them improve themselves. The desktop app that goes with it is **0.5.0**.
 - **The live server's API has been down since 2026-12-24, 17:58 UTC** ([issue 22](https://github.com/alihassan-coder/botdesk/issues/22) closes by itself when it's back). The cause: the live database is over Neon's free quota (seen by the deploy of 2026-12-25, 17:30 local, and the same for the project of the test database and the old site). Neon's free plan has 100 CU-hours a month for each project, and a worker that's always on keeps the database awake: about 17 days at the smallest size. A server that sleeps when nobody needs it is built and off by default ([ADR 0061](adr/0061-a-server-that-sleeps.md); "Switching it on" there says how, and nobody has seen it on the live server yet). **Release 5 is in `main` but not live:** its deploy stops by itself while the database doesn't answer ("Check the database answers" in `deploy.yml`), with nothing changed. **When the database is back:** Actions → Deploy → Run workflow on `main`, look at the live site, then push the tag `desktop-v0.5.0`.
 - What comes next is in section 8.
 - **The Mac test of that command has its own workflow** ("The command on macOS"), because GitHub sometimes has no Mac free and CI must be green to deploy. Look at it before a desktop release.
-- **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, fixed, green on `next/green`, one squash merge, then a look at the live site. Both reviews on 2026-12-23 found real faults that no test had.
+- **How a part gets to `main`:** built on its branch, checked by an independent reviewer who runs what they suspect, the fixes looked at once more, then a pull request from `next/<part>` with every check green, and one squash merge. Every review since 2026-12-23 found real faults that no test had, and most second looks found more.
 - **[`deploy.yml`](../.github/workflows/deploy.yml) deploys only after CI passes on `main`:** it runs new migrations on the live database and puts `main` live. A green `main` is a release.
-- New work is built on `next/*` branches, each cut from `next/green`. CI and the ["Pictures"](../apps/web/pictures/README.md) workflow (every screen, computer and phone, light and dark) run on each push there, without a pull request.
+- New work is built on `next/*` branches, each cut from `main`. Several that add a migration go in one after the other, each after the last one's. CI and the ["Pictures"](../apps/web/pictures/README.md) workflow (every screen, computer and phone, light and dark) run on each push there, without a pull request.
 
 The direction: the AI plan people already pay for becomes a team that finishes real work while they're away, and whose work they can trust without checking it themselves ([ADR 0041](adr/0041-bots-prove-their-work-and-earn-trust.md)).
 
@@ -97,12 +97,16 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 | Files to and from your computer | A bot in your own Claude Code, Codex or OpenCode puts what it made into the chat, and opens what you attach. Needs the desktop app 0.5.0 | [ADR 0057](adr/0057-files-between-your-computer-and-the-chat.md) |
 | Fewer questions | "Always allow" for one command on one computer | [ADR 0056](adr/0056-always-allow-on-your-own-computer.md) |
 | Reading on | A long answer of a tool is kept, and the bot reads the rest of it instead of asking again | `runtime/read_result.py` |
+| Bots that learn | Correct a bot (change, refuse or undo what it did, or tell it "from now on"), and it asks once whether to always do it like that. Its page shows what it was taught, and whether it's corrected less | [ADR 0062](adr/0062-lessons-from-corrections.md) |
+| Your bots in Slack | Write to a bot in a private Slack conversation: one Slack thread is one chat, files go both ways. Sending an email and writing a draft can be approved there; everything else gives a link to BotDesk. Not on a server that sleeps yet | [ADR 0063](adr/0063-talk-to-bots-from-slack.md), [try it](testing/slack.md) |
 | Any app with an API | An admin connects an app by its address, key and description; its bots read and change things there, and ask before deleting or paying on Autonomous | [ADR 0060](adr/0060-connect-any-app-that-has-an-api.md) |
-| A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`), and stays so: its third review ordered for $512.50 after a card that said $51.25 (the end of the decision). Rebuilt on `next/browser-holds` (migration `5c8e1b7f4a29`, a new table for pictures): what a page wants to send is held until a person has seen it, and a yes sends just that. It needs its own review and a try on real sites. The switch per bot (migration `7a2e9c4b5d18`) shows only where the server's is on | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md), [ADR 0064](adr/0064-what-a-page-wants-to-send-waits-for-a-person.md) |
+| A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`), and stays so until a review says yes. What a page wants to send is held until a person has seen it, and a yes sends just that. Its fourth review found ten faults, listed in ADR 0064; they're being fixed on `next/browser-fixes`, and then it needs a fifth review and a try on real sites. The switch per bot (migration `7a2e9c4b5d18`) shows only where the server's is on | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md), [ADR 0064](adr/0064-what-a-page-wants-to-send-waits-for-a-person.md) |
+| A server that sleeps | **Switched off** (`WORKER_SLEEPS`): the worker and the database run only while there's work. For every server: a clear answer within 5 seconds when the database is gone. `vercel.json` has a queue trigger, four daily schedules and a binding from `web` to `api`, also with the switch off; only a deploy shows whether Vercel takes them, and the running version stays if it doesn't | [ADR 0061](adr/0061-a-server-that-sleeps.md) |
 | More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
 
 - **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`, `7d2c5e9b1a43`, `7a2e9c4b5d18`, `7d4a1f9c3e58`, `c4a7e1d93f58`, `5c8e1b7f4a29`. They add columns, eleven tables, and the two new core plugins to every bot there is.
-- **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server, a real app through "Connect any API".
+- **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server, a real app through "Connect any API", a real model writing a lesson or keeping to one, a real Slack, the sleeping server on Vercel.
+- **One test failed once and nobody knows why:** `apps/desktop/tests/local-agents/turn-tools.spec.ts`, "the app is closed in the middle of a turn" with Codex (GitHub, 2026-12-26). It then passed 60 times on GitHub and 12 on Windows. It now prints the turn and what the agent was told when it fails: read that first if it's red again.
 
 ## 7. Working on this
 
@@ -116,7 +120,7 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 
 ## 8. What could come next
 
-0. **First:** the live database, the deploy and the desktop app 0.5.0 (section 1). The app 0.5.0 goes out only from a `main` that has the merge of `next/browser-safe`: the browser in it before that has faults this one doesn't. Then the browser that holds what's sent (`next/browser-holds`), its review, and only then the switch.
+0. **First:** the live database, the deploy and the desktop app 0.5.0 (section 1; `main` has all that app needs). Then the browser's ten fixes (`next/browser-fixes`), its review, and only then the switch.
 
 1. **One real try of everything nobody has tried for real,** with the owner: Undo in a real Gmail account, approvals on a real phone, a real plan that reaches its limit, `botdesk` on a real computer that's always on. The lists are in sections 1, 2 and 5 and in ADR 0052 ("Known").
 2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.

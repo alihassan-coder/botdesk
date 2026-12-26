@@ -207,4 +207,6 @@ Make bots work as well as Claude Code, Claude.ai or Cursor's agent on real tasks
 - [x] Write to your bots from Slack: connect once with a code, one Slack thread is one chat, files both ways, small things approved there with a button, follow-ups and routines arrive by themselves ([ADR 0063](adr/0063-talk-to-bots-from-slack.md)). Tested against a pretend Slack only
 - [ ] Slack, next: one session with a real Slack ([checklist](testing/slack.md)); the mailbox for a server that sleeps (its parts are there, the queue isn't connected); each bot's own picture; "You wrote in BotDesk" in the thread
 - [ ] Slack, later: channels, voice clips, forwarded messages, chats and approvals that began in BotDesk; then Telegram
+- [ ] A browser on a person's own computer for local agents: built, **switched off**. What a page wants to send waits for a yes ([ADR 0064](adr/0064-what-a-page-wants-to-send-waits-for-a-person.md)); left: the ten faults of its fourth review, a fifth review, a try on real sites
+- [ ] A server that sleeps when nobody needs it, so the free hosting lasts a month: built, **switched off** ([ADR 0061](adr/0061-a-server-that-sleeps.md)); left: a measurement on the live server, switching it on, and the desktop app's doorbell
 - [ ] Mobile app

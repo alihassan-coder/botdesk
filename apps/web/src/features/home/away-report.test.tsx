@@ -30,7 +30,7 @@ describe("While you were away (demo)", () => {
   it("shows the headline, what needs you, what was done with proof, what failed and what's next", async () => {
     renderUI(<AwayReport />);
     const region = within(await card());
-    expect(region.getByRole("heading", { level: 2 })).toHaveTextContent("While you were away: 4 done, 1 answered, 1 didn't work, 3 need you");
+    expect(region.getByRole("heading", { level: 2 })).toHaveTextContent("While you were away: 4 done, 1 answered, 1 didn't work, 6 need you");
     for (const group of ["Needs you", "Done", "Didn't work", "Answered", "Next up today"]) expect(region.getByRole("region", { name: group })).toBeInTheDocument();
     const triage = rowOf(region.getByRole("link", { name: "Morning triage" }));
     expect(within(triage.getByRole("list", { name: "What it did" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
@@ -61,7 +61,7 @@ describe("While you were away (demo)", () => {
   it("Got it leaves what still needs you, and nothing else", async () => {
     const { user } = renderUI(<AwayReport />);
     await user.click(within(await card()).getByRole("button", { name: "Got it" }));
-    expect(await card()).toHaveAccessibleName("While you were away: 3 need you");
+    expect(await card()).toHaveAccessibleName("While you were away: 6 need you");
     expect(screen.queryByText("Morning triage")).not.toBeInTheDocument();
   });
 });

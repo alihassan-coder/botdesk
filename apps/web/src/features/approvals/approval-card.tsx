@@ -16,7 +16,7 @@ import { ApprovalDecision, useAlreadyDecidedText } from "./approval-decision";
 import { ApprovalEditor } from "./approval-editor";
 import { ApprovalRecord } from "./approval-record";
 import { DenyForm } from "./deny-form";
-import { HeldRequests } from "./held-requests";
+import { HeldRequests, SettledRequests } from "./held-requests";
 import { PromotionNote } from "./promotion-note";
 import { RISK } from "./risk";
 import { SecondOpinion } from "./second-opinion";
@@ -84,6 +84,9 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const saving = alwaysAllow !== undefined && remember !== null;
   const tooLongToEdit = !onDesktop && holdsNumberTooLong(approval.args);
   const canEdit = !onDesktop && !tooLongToEdit;
+  /** What a page wants to send comes first on its card: why it asked, and the warning every website brings, stand after it. */
+  const isHeld = approval.sends !== undefined;
+  const why = approval.reason && <p className="mt-1 text-xs text-muted-foreground">{explainReason(approval.reason)}</p>;
   const canSayWhy = !onDesktop || /^local\..+\.browser\.\w+$/.test(approval.tool ?? "");
 
   async function decide(decision: "approve" | "deny", note?: string) {
@@ -128,8 +131,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
         </p>
       )}
       <p className="mt-0.5 text-muted-foreground">{approval.summary}</p>
-      {approval.reason && <p className="mt-1 text-xs text-muted-foreground">{explainReason(approval.reason)}</p>}
-      {isPending && approval.tainted && <TaintWarning />}
+      {!(isPending && isHeld) && why}
+      {isPending && approval.tainted && !isHeld && <TaintWarning />}
 
       {/* Always mounted, so screen readers announce the decision when it arrives, yours or a teammate's. */}
       <div aria-live="polite" aria-atomic="true">
@@ -149,6 +152,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
           <PreviewFields approval={approval} />
           <FilledIn fields={approval.filled} />
           <HeldRequests approval={approval} />
+          {isHeld && approval.tainted && <TaintWarning />}
+          {isHeld && why}
           <ApprovalRecord approval={approval} />
           {alwaysAllow && !isDenying && (
             <AlwaysAllow
@@ -184,6 +189,7 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
         </>
       ) : null}
       {!isPending && approval.note && <p className="mt-1 text-xs break-words text-muted-foreground">{approval.status === "expired" ? approval.note : `Said: ${approval.note}`}</p>}
+      {!isPending && approval.sends && <SettledRequests sends={approval.sends} />}
       {!isPending && approval.promotion && <PromotionNote promotion={approval.promotion} className="mt-3 border-t pt-3" />}
     </PartCard>
   );
@@ -206,7 +212,9 @@ function commandOf(approval: Approval): string | undefined {
 function PreviewFields({ approval }: { approval: Approval }) {
   const command = commandOf(approval);
   const captionId = useId();
-  const preview = command === undefined ? approval.preview : approval.preview.filter((field) => field.label !== "Command");
+  // Of what a page wants to send, the title and the line below it say these already.
+  const isSaid = (label: string) => (command !== undefined && label === "Command") || (approval.sends !== undefined && ["Site", "Action", "Address"].includes(label));
+  const preview = approval.preview.filter((field) => !isSaid(field.label));
   return (
     <>
       {command !== undefined && (

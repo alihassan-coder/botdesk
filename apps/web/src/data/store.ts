@@ -6071,9 +6071,9 @@ export const useBotBrowser = (botId?: string) =>
 export const useFileList = (botId?: string) =>
   useStore(useCallback((s: State) => (botId === undefined ? undefined : s.fileLists[botId]), [botId]));
 
-/** Where the picture of the bot's browser window is, for an approval that has one (`hasPicture`). "" in the demo. */
+/** Where the picture of the bot's browser window is, for an approval that has one (`hasPicture`). */
 export const useApprovalPictureUrl = (approvalId: string) =>
-  useStore(useCallback((s: State) => (isDemo(s) ? "" : approvalApi.pictureUrl(s.org.id, approvalId)), [approvalId]));
+  useStore(useCallback((s: State) => (isDemo(s) ? (mock.approvalPictures[approvalId] ?? "") : approvalApi.pictureUrl(s.org.id, approvalId)), [approvalId]));
 
 /**
  * Where a file in a message opens: its bytes on the API (the session cookie goes with them). In the

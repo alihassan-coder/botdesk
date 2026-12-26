@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" font-family="Georgia, 'Times New Roman', serif" fill="#2b2a26">
+  <!-- Drawn for the demo: a shop that doesn't exist, as BotDesk's picture of a bot's browser window looks (ADR 0064). -->
+  <rect width="1280" height="800" fill="#fbfaf5"/>
+  <rect width="1280" height="72" fill="#1f3d36"/>
+  <path d="M84 24h28v14a14 14 0 0 1-28 0zM112 28h6a6 6 0 0 1 0 12h-7" fill="none" stroke="#f3d9a4" stroke-width="3"/>
+  <text x="134" y="45" font-size="25" fill="#fbfaf5">Kettlewick</text>
+  <g font-family="Verdana, Arial, sans-serif" font-size="14">
+    <g fill="#d9e3df"><text x="860" y="44">Coffee</text><text x="940" y="44">Tea</text><text x="998" y="44">Kitchen</text><text x="1088" y="44">Basket (3)</text></g>
+    <text x="80" y="136" font-size="32" font-family="Georgia, serif">Check your order</text>
+    <g fill="#6d6a60" font-size="13"><text x="80" y="182">Deliver to</text><text x="80" y="272">Arrives</text><text x="80" y="346">Pay with</text></g>
+    <text x="80" y="206" font-size="16">Acme Labs, 2nd floor</text><text x="80" y="229" font-size="16">14 Mill Lane, Leeds LS1 4DT</text>
+    <text x="80" y="296" font-size="16">Tuesday 17 November, before noon</text>
+    <text x="80" y="370" font-size="16">Card ending 4417</text>
+    <text x="80" y="420" fill="#6d6a60" font-size="13">Security code</text>
+    <rect x="80" y="432" width="120" height="42" rx="4" fill="#fff" stroke="#bdb9ab"/><rect x="80" y="432" width="120" height="42" fill="#3a3a46"/>
+    <text x="80" y="520" fill="#6d6a60" font-size="13">Order again every month?</text>
+    <circle cx="90" cy="548" r="8" fill="#fff" stroke="#8b877a"/><text x="108" y="553" font-size="15">Yes, monthly</text>
+    <circle cx="230" cy="548" r="8" fill="#fff" stroke="#1f3d36" stroke-width="2"/><circle cx="230" cy="548" r="4" fill="#1f3d36"/><text x="248" y="553" font-size="15">No, just once</text>
+    <rect x="720" y="104" width="480" height="560" rx="8" fill="#fff" stroke="#dedacb"/>
+    <rect x="752" y="136" width="84" height="84" rx="6" fill="#efe6d2"/><path d="M774 152h40l5 54h-50z" fill="#7a4a2b"/><rect x="778" y="170" width="32" height="18" fill="#f3d9a4"/>
+    <text x="856" y="166" font-size="16">House blend, whole beans</text><text x="856" y="190" fill="#6d6a60">1 kg bag, 2 of them</text><text x="1168" y="166" font-size="16" text-anchor="end">$32.00</text>
+    <rect x="752" y="244" width="84" height="84" rx="6" fill="#e3ece6"/><path d="M778 262h32v50h-32zM778 262l6-9h20l6 9" fill="#fff" stroke="#1f3d36" stroke-width="2"/>
+    <text x="856" y="274" font-size="16">Oat milk</text><text x="856" y="298" fill="#6d6a60">Box of six, 1 of them</text><text x="1168" y="274" font-size="16" text-anchor="end">$15.00</text>
+    <path d="M752 360h416M752 460h416" stroke="#dedacb"/>
+    <g font-size="15"><text x="752" y="396">Items</text><text x="1168" y="396" text-anchor="end">$47.00</text><text x="752" y="430">Delivery</text><text x="1168" y="430" text-anchor="end">$4.25</text></g>
+    <text x="752" y="508" font-size="22" font-weight="bold">Total</text><text x="1168" y="508" font-size="26" font-weight="bold" text-anchor="end">$51.25</text>
+    <rect x="752" y="546" width="416" height="54" rx="27" fill="#c4502b"/><text x="960" y="579" font-size="17" font-weight="bold" fill="#fff" text-anchor="middle">Place order</text>
+    <text x="960" y="634" fill="#6d6a60" font-size="13" text-anchor="middle">Your card is charged when you place the order.</text>
+    <path d="M0 720h1280" stroke="#dedacb"/><g fill="#6d6a60" font-size="13"><text x="80" y="760">Delivery and returns</text><text x="250" y="760">Help</text><text x="1200" y="760" text-anchor="end">Kettlewick is a shop made up for this demo</text></g>
+  </g>
+  <!-- BotDesk's line around what was pressed: three wide, four out from it. -->
+  <rect x="749.5" y="543.5" width="421" height="59" fill="none" stroke="#ff3b30" stroke-width="3"/>
+</svg>

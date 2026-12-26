@@ -31,6 +31,7 @@ import type {
   UsageDay,
   User,
 } from "../types";
+import * as browserDemo from "./browser-demo";
 import * as followUpsDemo from "./follow-ups-demo";
 import * as helpersDemo from "./helpers-demo";
 import * as waitingDemo from "./waiting-demo";
@@ -134,6 +135,7 @@ export const bots: Bot[] = [
     instructions: "Repro first, then file. Never push to main.", createdAt: ago(60 * 24 * 3),
     monthlyBudgetUsd: 50, spentThisMonthUsd: 12.7, memoryEnabled: true,
   },
+  browserDemo.bot(ago(60 * 24 * 2)),
 ];
 
 export const threads: Thread[] = [
@@ -144,6 +146,7 @@ export const threads: Thread[] = [
   { id: "t_talent", kind: "dm", title: "Talent Scout", botId: "b_talent", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_talent" }], lastMessageAt: ago(290), lastMessagePreview: waitingDemo.question, unread: 0 },
   { id: "t_expense", kind: "dm", title: "Expense Manager", botId: "b_expense", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_expense" }], lastMessageAt: ago(400), lastMessagePreview: "Report filed. 9 receipts, nothing odd.", unread: 0 },
   { id: "t_bugs", kind: "dm", title: "Bug Fixer", botId: "b_bugs", participants: [{ type: "user", id: "u_me" }, { type: "bot", id: "b_bugs" }], lastMessageAt: ago(600), lastMessagePreview: "Staging login expired. Can you take over?", unread: 0 },
+  browserDemo.thread(ago(700)),
 ];
 
 /* The same schema the API sends for an email tool, so the demo's Edit form matches the real one. */
@@ -237,7 +240,10 @@ export const approvals: Approval[] = [
     preview: [{ label: "To", value: "dana@northwind.example" }, { label: "Body", value: "Hi Dana,\n\nPay for the year and I can take 10% off.\n\nBest,\nAli" }],
     connectionId: "c_gmail", requestedAt: ago(119), decidedBy: "u_me", decidedAt: ago(118),
   },
+  ...browserDemo.approvals(ago(700)),
 ];
+/** Pictures of the bots' browser windows, by approval. */
+export const approvalPictures = browserDemo.pictures;
 
 export const messages: Message[] = [
   // Chief DM
@@ -349,6 +355,7 @@ export const messages: Message[] = [
     { type: "text", text: "Staging login expired. Can you take over?" },
     { type: "approval", approvalId: "a_3" },
   ] },
+  ...browserDemo.messages(ago(740), ago(700)),
 ];
 
 export const connectors: Connector[] = [
@@ -721,7 +728,7 @@ export const awayReport: AwayReport = {
       reason: "The staging login expired, so it couldn't get in.",
     },
   ],
-  approvalIds: ["a_1", "a_2", "a_3"],
+  approvalIds: ["a_1", "a_2", "a_3", "a_order", "a_account", "a_stock"],
   checks: [],
   nextUp: [{ routineId: "r_1", botId: "b_chief", name: "Overnight outbound", at: ago(-60 * 13), timezone: "Asia/Karachi" }],
 };

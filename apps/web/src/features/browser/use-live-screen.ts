@@ -12,8 +12,9 @@ let frames = 0;
 /**
  * A live picture of a bot's browser. `src` moves on about once a second, but only once the last
  * picture has arrived (a slow connection isn't flooded), only while this tab is visible and somebody is
- * there or a bot works (`lib/quiet.ts`), and never after unmount. `soon()` asks for the next one right away, after a click or typing. A picture that
- * fails (the browser closed) calls `onMissing` and tries again a little later.
+ * there or a bot works (`lib/quiet.ts`), and never after unmount. `soon()` asks for the next one right away,
+ * after a click or typing. A picture that fails (the browser closed) calls `onMissing` and tries again a
+ * little later.
  */
 export function useLiveScreen(screenUrl: string, onMissing: () => void) {
   const [frame, setFrame] = useState<number | null>(null);

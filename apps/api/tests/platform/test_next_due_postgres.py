@@ -171,7 +171,7 @@ async def test_an_idle_computer(world: World, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(computers, "_stop_at_orgo", stopped)
     used = utcnow()
     computer = BotComputer(org_id=world.run.org_id, bot_id=world.run.bot_id, provider="orgo", name="botdesk-scout")
-    computer.status, computer.last_used_at = "running", used
+    computer.remote_id, computer.status, computer.last_used_at = "orgo-1", "running", used
     await world.save(computer)
     due = used + timedelta(minutes=world.env.settings.computer_idle_minutes)
     await world.agrees("stop_idle_computers", due, lambda _db, moment: computers.stop_idle(moment))

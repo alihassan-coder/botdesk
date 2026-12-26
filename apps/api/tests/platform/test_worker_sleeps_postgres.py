@@ -352,27 +352,32 @@ async def test_when_a_step_fails_it_stays_awake(server: Server, refuses: str, as
     assert server.worker._begin.is_set()
 
 
+@asynccontextmanager
+async def _at_work(server: Server) -> AsyncIterator[None]:
+    working = asyncio.create_task(server.worker.run_worker(server.sleeper.env, concurrency=2))
+    try:
+        yield
+    finally:
+        working.cancel()
+        await asyncio.gather(working, return_exceptions=True)
+
+
 async def test_a_job_that_comes_while_it_falls_asleep_goes_back_in_the_queue(server: Server) -> None:
     """The worker may already have fetched it when its process ends."""
     server.worker.registry.tasks.pop("look")  # its jobs would be in the way
-    server.worker.hold_back()
-    working = asyncio.create_task(server.worker.run_worker(server.sleeper.env, concurrency=2))
     await server.api.queue.defer(Job("work", {"name": "x"}))
-    await server.until("doing")
-    await asyncio.sleep(0.1)
-    assert server.ran == []
 
-    working.cancel()
-    await asyncio.gather(working, return_exceptions=True)
+    server.worker.hold_back()
+    async with _at_work(server):
+        await server.until("doing")
+        await asyncio.sleep(0.1)
     await server.until("todo")
     assert server.ran == []
 
     server.worker.go_on()
-    working = asyncio.create_task(server.worker.run_worker(server.sleeper.env, concurrency=2))
-    await server.until()  # done, and cleared away
+    async with _at_work(server):
+        await server.until()  # done, and cleared away
     assert server.ran == ["x"]
-    working.cancel()
-    await asyncio.gather(working, return_exceptions=True)
 
 
 # The API itself

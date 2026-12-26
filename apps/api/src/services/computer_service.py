@@ -767,7 +767,8 @@ class Computers:
         """When the next running computer has been idle for long enough, later than `after`."""
         idle = timedelta(minutes=self.settings.computer_idle_minutes)
         used = BotComputer.last_used_at
-        first = await db.scalar(select(func.min(used)).where(BotComputer.status == "running", used > after - idle))
+        running = and_(BotComputer.remote_id != "", BotComputer.status == "running")
+        first = await db.scalar(select(func.min(used)).where(running, used > after - idle))
         return first + idle if first is not None else None
 
     # Background work

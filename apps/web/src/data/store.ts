@@ -1653,7 +1653,8 @@ const chatActions = {
       await load(true).finally(() => (isCatchingUp = false));
     };
     const opening = load(false);
-    openChats.set(threadId, () => void opening.then(catchUp));
+    const again = () => void opening.then(catchUp);
+    openChats.set(threadId, again);
     const check = setInterval(() => {
       if (isQuiet()) {
         stopFollowing?.();
@@ -1665,7 +1666,7 @@ const chatActions = {
       closed = true;
       clearInterval(check);
       stopHearing();
-      openChats.delete(threadId);
+      if (openChats.get(threadId) === again) openChats.delete(threadId);
       stopFollowing?.();
       // A bot still replying here: its reply still lands while you're elsewhere.
       if (state.org.id === orgId) checkWhileAway(threadId);

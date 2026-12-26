@@ -81,7 +81,7 @@ class Waker:
         self.vercel = vercel
         self.couldnt_look = False  # the last time: no connection, or none in time. Nothing could be written down then
         self._showed_at = float("-inf")
-        self._going: set[asyncio.Task[None]] = set()  # asyncio keeps only weak references
+        self._going: set[asyncio.Task[bool]] = set()  # asyncio keeps only weak references
 
     async def wake(self, *, for_a_person: bool = True) -> bool:
         """Called after the commit of what the worker is needed for. Whether it's there or on its way. Never fails: the
@@ -157,13 +157,13 @@ class Waker:
         )
 
 
-_REQUEST: ContextVar[list[asyncio.Task[None]] | None] = ContextVar("botdesk_wakes", default=None)
+_REQUEST: ContextVar[list[asyncio.Task[bool]] | None] = ContextVar("botdesk_wakes", default=None)
 
 
 @contextmanager
-def gathered() -> Iterator[list[asyncio.Task[None]]]:
+def gathered() -> Iterator[list[asyncio.Task[bool]]]:
     """Every wake that starts inside the block (in this request)."""
-    wakes: list[asyncio.Task[None]] = []
+    wakes: list[asyncio.Task[bool]] = []
     before = _REQUEST.set(wakes)
     try:
         yield wakes

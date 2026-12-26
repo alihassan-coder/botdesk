@@ -12,7 +12,8 @@
 import { randomBytes } from "node:crypto";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab } from "./chrome";
-import { focusField, isFocused, isInside, isSameSite, isWebAddress, pickOption, QUIET, samePlace, siteOf, SNAPSHOT, stillThere, type Found, type PageView, type Place } from "./page";
+import { isInside, isSameSite, isWebAddress, samePlace, siteOf, understood, type Found, type Inspected, type Listed, type PageView, type Place } from "./page";
+import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT } from "./scripts";
 import { BrowserProblem, type BrowserDriver, type Reach } from "./tools";
 
 /** Where pictures and downloads go, inside the bot's working folder. */
@@ -149,13 +150,29 @@ export class Tab implements BrowserDriver {
   }
 
   async view(): Promise<PageView> {
-    const view = (await this.look(SNAPSHOT)) as PageView | null;
-    if (!view) throw new BrowserProblem("The page can't be read. Open it again.");
+    const view = await this.snapshot();
     const notes = this.notes;
     this.notes = [];
     return notes.length > 0 ? { ...view, notes } : view;
   }
 
+  async list(): Promise<Listed[]> {
+    return (await this.snapshot()).elements;
+  }
+
+  private async snapshot(): Promise<PageView> {
+    const view = (await this.look(SNAPSHOT)) as PageView | null;
+    if (!view) throw new BrowserProblem("The page can't be read. Open it again.");
+    return view;
+  }
+
+  async inspect(ref: number): Promise<Found | null> {
+    const place = this.place();
+    const found = (await this.look(inspect(ref))) as Inspected | null;
+    return found && place && samePlace(place, this.place()) ? understood(found, place) : null;
+  }
+
+  /** Runs a script on the page, in the scripts' own world. */
   async look(script: string): Promise<unknown> {
     // A page that goes on to another takes the scripts' world with it: made anew, and asked once more.
     for (let attempt = 1; ; attempt++) {
@@ -174,14 +191,16 @@ export class Tab implements BrowserDriver {
     const { x, y } = what;
     await this.steady(what.place, async (look, send) => {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-      // The mouse alone can change a page: only what's still the same under it is pressed.
-      if (!(await look(stillThere(what, yes)))) throw new BrowserProblem(CHANGED);
       if (await this.isFrame(send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
+      // The mouse alone can change a page, and so can a moment: only what's still the same under it gets the press.
+      if (!(await look(arm(what)))) throw new BrowserProblem(CHANGED);
       this.yes = yes;
       this.acts("press");
       const at = { x, y, button: "left", clickCount: 1 };
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+      // No answer: the page went on, so it got the press.
+      if ((await this.run(this.sheet, DISARM).catch(() => false)) === true) throw new BrowserProblem(CHANGED);
     });
   }
 

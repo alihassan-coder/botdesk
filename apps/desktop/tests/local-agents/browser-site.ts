@@ -1,0 +1,84 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Chrome, findBrowser } from "../../src/local-agents/browser/chrome";
+import { browse, type BrowseAnswer, type BrowseAsk } from "../../src/local-agents/browser/tools";
+import { Tab } from "../../src/local-agents/browser/window";
+
+/*
+ * Websites of a test, and a real Chrome that opens them (ADR 0058). Every name under example.com, example.org and
+ * example.net is this computer, as if it were out on the internet; `inside` is the person's own network.
+ */
+
+type Page = string | ((url: URL, request: IncomingMessage) => string | { redirect: string });
+export const program = findBrowser();
+
+export class Sites {
+  /** What was asked for with something else than GET, and any address that isn't a page: "POST /order a=1". */
+  readonly sent: string[] = [];
+  private server!: Server;
+  private folder!: string;
+  chrome!: Chrome;
+  port = 0;
+
+  constructor(private readonly pages: Record<string, Page>) {}
+
+  at = (host: string, path = "/") => `http://${host}:${this.port}${path}`;
+  get inside(): string {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  async start(): Promise<void> {
+    this.server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
+        const page = this.pages[url.pathname];
+        if (url.pathname !== "/favicon.ico" && (request.method !== "GET" || page === undefined)) this.sent.push(`${request.method} ${request.url} ${Buffer.concat(chunks)}`.trim());
+        const made = typeof page === "function" ? page(url, request) : (page ?? "<!doctype html><title>Done</title><p>Done</p>");
+        if (typeof made !== "string") return void response.writeHead(302, { location: made.redirect }).end();
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(made.startsWith("<!doctype") ? made : `<!doctype html>${made}`);
+      });
+    });
+    await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
+    this.port = (this.server.address() as AddressInfo).port;
+    this.folder = await mkdtemp(join(tmpdir(), "botdesk-sites-"));
+    const args = [`--host-resolver-rules=${["com", "org", "net"].map((end) => `MAP *.example.${end} 127.0.0.1`).join(", ")}`];
+    this.chrome = await Chrome.start(program!, join(this.folder, "profile"), { headless: true, args });
+  }
+
+  async stop(): Promise<void> {
+    await this.chrome?.close();
+    this.server?.close();
+    if (this.folder) await rm(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+
+  /** A tab at this page, and what was asked in it. `answer` decides; by default everything may be done, and nobody was asked. */
+  async visit(address: string, answer: (ask: BrowseAsk, tab: Tab) => BrowseAnswer | boolean | Promise<BrowseAnswer | boolean> = () => true, { hasScreen = false } = {}) {
+    const tab = await Tab.open(this.chrome, { folder: this.folder, hasScreen });
+    const asked: BrowseAsk[] = [];
+    const ask = async (question: BrowseAsk) => {
+      asked.push(question);
+      const said = await answer(question, tab);
+      return typeof said === "boolean" ? { allowed: said } : said;
+    };
+    const call = (name: string, args: Record<string, unknown> = {}) => browse(tab, ask, `browser__${name}`, args);
+    const first = await call("open", { url: address });
+    asked.length = 0;
+    /** The numbers of all that reads like this on the page now, from the top. */
+    const refs = async (words: string) => [...(await call("read")).text.matchAll(new RegExp(`\\[(\\d+)\\] [^\\n]*?"${words}"`, "g"))].map((match) => Number(match[1]));
+    /** Uses the element that reads like this (the first, or the one `at` this place), as a bot that has just read the page. */
+    const use = async (name: string, words: string, { at = 0, ...args }: Record<string, unknown> & { at?: number } = {}) => {
+      const answered = await call(name, { ref: (await refs(words))[at], [name === "click" ? "what" : "field"]: words, ...args });
+      return answered;
+    };
+    /** What was asked, but for reading. */
+    const questions = () => asked.filter(({ kind }) => kind !== "read");
+    return { tab, first, call, refs, use, questions, close: () => tab.close() };
+  }
+}
+
+export const settle = (ms = 600) => new Promise((resolve) => setTimeout(resolve, ms));

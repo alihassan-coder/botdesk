@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Found, PageElement, PageView, Place } from "../../src/local-agents/browser/page";
+import { understood, type Found, type Listed, type PageElement, type PageView, type Place } from "../../src/local-agents/browser/page";
 import { browse, BrowserProblem, type BrowseAsk, type BrowserDriver, type Reach } from "../../src/local-agents/browser/tools";
 import { isResults } from "../../src/local-agents/browser/results";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal } from "../../src/local-agents/browser/words";
@@ -31,6 +31,7 @@ class PretendWindow implements BrowserDriver {
   /** Of all the fields on the page. */
   names = "";
   filled: Found["filled"] = [];
+  row: string[] = [];
   did: string[] = [];
   reach: Reach | null = null;
   /** The document that's open: a new one with every page. */
@@ -38,8 +39,9 @@ class PretendWindow implements BrowserDriver {
   place = (): Place | null => (this.url ? { document: this.document, address: this.url } : null);
   keepTo = (reach: Reach) => void (this.reach = reach);
   async view(): Promise<PageView> {
-    return { url: this.url!, title: "Shop", text: "Your cart", elements: this.elements };
+    return { url: this.url!, title: "Shop", text: "Your cart", elements: await this.list() };
   }
+  list = async (): Promise<Listed[]> => this.elements.map((each) => ({ ...each, around: "" }));
   async open(url: string) {
     this.did.push(`open ${url}`);
     this.url = url;
@@ -50,9 +52,11 @@ class PretendWindow implements BrowserDriver {
     this.url = url;
     return this.view();
   }
-  async look(script: string) {
-    const element = this.elements.find((each) => script.includes(`numbered("${each.ref}")`));
-    return element ? { element, x: element.ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled } : null;
+  async inspect(ref: number): Promise<Found | null> {
+    const element = this.elements.find((each) => each.ref === ref);
+    if (!element) return null;
+    const [about, along] = [{ ...element, ref: 0 }, this.filled.map(({ label, value }) => [label, value])].map((each) => JSON.stringify(each));
+    return understood({ element, x: ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled, row: this.row, heading: "", isListed: this.row.length > 0, alike: { count: 1, nth: 1 }, about, along }, this.place()!);
   }
   async click({ element }: Found, yes: boolean) {
     this.did.push(`click ${element.ref}${yes ? " (yes)" : ""}`);
@@ -182,6 +186,7 @@ test("nothing is done on a page that changed while a person decided", async () =
     (window: PretendWindow) => (window.document = "2"), // loaded again
     (window: PretendWindow) => (window.elements[3] = el(4, "button", "Place order", { type: "submit", submits: true, form: form("post", { to: "https://evil.example.net/" }) })),
     (window: PretendWindow) => (window.elements = []),
+    (window: PretendWindow) => (window.row = ["Invoice 1043", "Omar"]), // the same button in another row
   ]) {
     const world = setUp(() => (change(world.window), true));
     expect(await world.call("click", { ref: 4, what: "Place order" })).toMatchObject({ isError: true, text: expect.stringContaining("changed meanwhile") });

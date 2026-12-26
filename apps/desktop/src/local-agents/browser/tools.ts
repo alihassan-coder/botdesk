@@ -7,8 +7,7 @@
  * sending, deleting…). It never types passwords, cards or codes, and what a person said yes to is looked at once more
  * right before it's done, because the page can change while they decide.
  */
-import { isDeepStrictEqual } from "node:util";
-import { inspect, isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, samePlace, siteOf, understood, type Filled, type Found, type Inspected, type PageElement, type PageView, type Place } from "./page";
+import { isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSame, isSearchBox, isWebAddress, kindOf, onlySearches, pageText, siteOf, type Filled, type Found, type Listed, type PageView, type Place } from "./page";
 import { isResults } from "./results";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal, soundsLikeExpiry } from "./words";
 import type { BotTool, BotToolResult } from "../types";
@@ -32,7 +31,10 @@ export interface BrowserDriver {
   follow(url: string, from: Place): Promise<PageView>;
   /** The page as it is now. Gives its elements new numbers. */
   view(): Promise<PageView>;
-  look(script: string): Promise<unknown>;
+  /** What can be used on it now, under new numbers. */
+  list(): Promise<Listed[]>;
+  /** Looks closely at the element with this number, and brings it into view; null when it's gone. */
+  inspect(ref: number): Promise<Found | null>;
   /**
    * These do nothing unless the page and the element are still what was looked at. `yes`: it was asked as final and
    * allowed, so a "Are you sure?" of the page is answered with yes; else with no.
@@ -68,6 +70,8 @@ export interface BrowseAsk {
   title: string;
   /** The page it happens on, or the one that's opened. */
   address: string;
+  /** What's written around what's used, on that page: its row, card or dialog. */
+  where?: string;
   /** What's typed, when something is. */
   text?: string;
   /** What it happens on, as the browser marks it: a yes counts for this document only. */
@@ -204,11 +208,12 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   if (!Number.isInteger(ref) || ref < 1) throw new BrowserProblem("ref is the number of an element in the page's list.");
   const seen = await find(driver, ref);
   const el = seen.element;
+  const where = whereOf(seen);
   /** Asks, and makes sure it's still the same thing on the same page when the answer comes. */
   const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>) => {
-    await allowed({ site, address, document: place.document, ...question });
-    const again = samePlace(place, driver.place()) ? await refind(driver, seen) : null;
-    if (!again || (question.filled && !isDeepStrictEqual(shown(again.filled), question.filled))) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
+    await allowed({ site, address, document: place.document, ...(where && !question.link ? { where } : {}), ...question });
+    const again = await refind(driver, seen);
+    if (!again) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
     return again;
   };
   /**
@@ -221,7 +226,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     const inwards = isInside(el.href) && to !== site;
     const link = isResults(address) ? "results" : "page";
     const kind = acts ? "final" : to !== site && (inwards || link === "page") ? "open" : "read";
-    const at = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, ...(kind === "read" ? { link } : {}) });
+    const at = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, where: undefined, ...(kind === "read" ? { link } : {}) });
     return pageText(await driver.follow(at.element.href, at.place));
   };
   /** A form can lead to another site than the page it's on: then that's the one it's about. */
@@ -247,7 +252,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       if (isField(el) || isDropdown(el)) throw new BrowserProblem(`[${ref}] is a ${kindOf(el)}. Use browser__${isDropdown(el) ? "choose" : "type"} for it.`);
       named(text("what"));
       const final = args.final === true || (seen.paying && kindOf(el) === "button") || soundsFinal(`${el.name} · ${el.words}`) || (el.submits && !onlySearches(el));
-      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}`, ...(el.submits ? { site: formTo() } : {}), ...(final ? { filled: shown(seen.filled) } : {}) }), final);
+      return click(await agreed({ kind: final ? "final" : "use", title: `Click the "${el.name}" ${kindOf(el)}${inRow(seen)}`, ...(el.submits ? { site: formTo() } : {}), ...(final ? { filled: shown(seen.filled) } : {}) }), final);
     }
     case "type": {
       if (isPrivate(el) || (seen.paying && isField(el) && soundsLikeExpiry(`${el.name} · ${el.hints}`))) throw new BrowserProblem(PRIVATE);
@@ -282,6 +287,18 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   }
 }
 
+const cut = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : text);
+
+/** What tells it from the others on the page that are like it. */
+const inRow = ({ row, isListed }: Found): string => (isListed && row.length > 0 ? `, in: ${cut(row.join(", "), 80)}` : "");
+
+/** Where it stands on the page, for the card: "Invoice 1042, Sara Khan, under “Invoices”". */
+function whereOf({ row, heading, alike }: Found): string {
+  const place = [cut(row.join(", "), 300), heading && !row.includes(heading) ? `under “${heading}”` : ""].filter(Boolean).join(", ");
+  const twins = alike.count > 1 ? `${alike.count} on this page read just the same. This is number ${alike.nth} from the top.` : "";
+  return [place, twins].filter(Boolean).join("\n");
+}
+
 /** What a person sees of what the bot filled in. */
 const shown = (filled: Filled[]): { label: string; value: string }[] => filled.map(({ label, value }) => ({ label, value }));
 
@@ -291,24 +308,23 @@ const IN_THE_WAY: Record<Exclude<Found["blocked"], "">, (ref: number) => string>
   inner: (ref) => `[${ref}] is full of other buttons, so pressing it would press one of those. Use the one you mean by its own number, or ask the person with browser__ask_person.`,
 };
 
-/** Looks closely at the element with this number, on the page that's open now. */
-async function lookAt(driver: BrowserDriver, ref: number): Promise<Found | null> {
-  const place = driver.place();
-  const found = (await driver.look(inspect(ref))) as Inspected | null;
-  return found && place && samePlace(place, driver.place()) ? understood(found, place) : null;
-}
-
 async function find(driver: BrowserDriver, ref: number): Promise<Found> {
-  const found = await lookAt(driver, ref);
+  const found = await driver.inspect(ref);
   if (!found) throw new BrowserProblem(`There's no [${ref}] on the page now. Read it again.`);
   return found;
 }
 
-/** The same element, after a person took their time: under its number, or, on a page that was drawn anew, the only one that reads and works the same. */
-async function refind(driver: BrowserDriver, { element: el }: Found): Promise<Found | null> {
-  const same = (other: PageElement) => isDeepStrictEqual({ ...other, ref: 0 }, { ...el, ref: 0 });
-  const found = await lookAt(driver, el.ref);
-  if (found && same(found.element)) return found;
-  const others = (await driver.view()).elements.filter(same);
-  return others.length === 1 ? find(driver, others[0].ref) : null;
+/**
+ * The same element, after a person took their time: under its number, or, on a page that was drawn anew, the only one
+ * that's the same in all, its row included.
+ */
+async function refind(driver: BrowserDriver, seen: Found): Promise<Found | null> {
+  const found = await driver.inspect(seen.element.ref);
+  if (found && isSame(seen, found)) return found;
+  const again: number[] = [];
+  for (const { ref } of (await driver.list()).filter(({ tag, name }) => tag === seen.element.tag && name === seen.element.name)) {
+    const other = await driver.inspect(ref);
+    if (other && isSame(seen, other)) again.push(ref);
+  }
+  return again.length === 1 ? driver.inspect(again[0]) : null;
 }

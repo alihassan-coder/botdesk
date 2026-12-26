@@ -26,8 +26,10 @@ from procrastinate.retry import BaseRetryStrategy, RetryDecision
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.breaker import CONNECT_SECONDS, keep_trying
 from src.core.config import Settings
 from src.core.database import POOL_MAX_LIFETIME_SECONDS, IdleCheck, postgres_connect_args
+from src.core.errors import Unavailable
 from src.jobs.queue import Job, JobEnv, JobRegistry, TaskDef
 
 logger = logging.getLogger(__name__)
@@ -99,14 +101,17 @@ class ProcrastinateQueue:
         *,
         shutdown_seconds: float = SHUTDOWN_SECONDS,
         idle_check: IdleCheck | None = None,
+        runs_jobs: bool = True,
     ) -> None:
+        """`runs_jobs`: whether this process has a worker. One that only adds jobs keeps no connection of its
+        own open, so it starts (and says what's wrong) also while the database doesn't answer."""
         url = settings.direct_url
         self.registry = registry
         self.shutdown_seconds = shutdown_seconds
         self.app = procrastinate.App(
             connector=procrastinate.PsycopgConnector(
                 conninfo=url,
-                min_size=1,
+                min_size=1 if runs_jobs else 0,
                 max_size=4,
                 kwargs=postgres_connect_args(url),
                 pool_factory=queue_pool_factory(idle_check or IdleCheck()),
@@ -167,8 +172,12 @@ class ProcrastinateQueue:
                 await self.defer(job)
 
     async def worker_running(self) -> bool:
-        row = await self.app.connector.execute_query_one_async(_WORKER_ALIVE, seconds=STALLED_WORKER_SECONDS)
-        return bool(row["alive"])
+        question = self.app.connector.execute_query_one_async(_WORKER_ALIVE, seconds=STALLED_WORKER_SECONDS)
+        try:
+            async with asyncio.timeout(CONNECT_SECONDS):
+                return bool((await question)["alive"])
+        except (TimeoutError, procrastinate_errors.ConnectorException) as error:
+            raise Unavailable("Couldn't ask the job queue whether a worker is running.") from error
 
     async def wait_until_idle(self) -> None:
         periodic = [task.name for task in self.registry.periodic]
@@ -190,14 +199,16 @@ class ProcrastinateQueue:
         if task.cron:
 
             async def tick(timestamp: int) -> None:
-                await task.handler(env, timestamp=timestamp)
+                with keep_trying():
+                    await task.handler(env, timestamp=timestamp)
 
             periodic = self.app.task(name=task.name, retry=retry, pass_context=False)(tick)
             self.app.periodic(cron=task.cron)(periodic)
             return
 
         async def call(**kwargs: Any) -> None:
-            await task.handler(env, **kwargs)
+            with keep_trying():
+                await task.handler(env, **kwargs)
 
         self.app.task(name=task.name, retry=retry, pass_context=False)(call)
 

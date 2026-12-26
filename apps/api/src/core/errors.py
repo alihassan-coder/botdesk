@@ -50,6 +50,14 @@ class Unavailable(AppError):
     status_code = 503
 
 
+class DatabaseUnavailable(Unavailable):
+    """No connection to the database can be made (`core.breaker`). The web shows its own notice for the code."""
+
+    def __init__(self) -> None:
+        message = "BotDesk's database isn't answering right now. Try again in a minute."
+        super().__init__(message, code="database_unavailable")
+
+
 class TooManyRequests(AppError):
     """A rate limit (core/rate_limit.py). The response carries Retry-After."""
 

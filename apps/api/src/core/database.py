@@ -12,9 +12,12 @@ from psycopg_pool import AsyncConnectionPool, ConnectionPool
 from sqlalchemy import JSON, DateTime, Dialect, MetaData, TypeDecorator, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DisconnectionError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool, ConnectionPoolEntry, StaticPool
+
+from src.core.breaker import CONNECT_SECONDS, Breaker, NotAnswering
 
 # Stable constraint names, so Alembic migrations are predictable.
 NAMING_CONVENTION = {
@@ -85,9 +88,11 @@ def _enforce_sqlite_foreign_keys(engine: AsyncEngine) -> None:
 
 
 def postgres_connect_args(url: str) -> dict[str, Any]:
-    """Behind a pooler (Neon's pooled hosts end in `-pooler`), one session's prepared statements
-    can land on another session's connection, so psycopg must not prepare them."""
-    return {"prepare_threshold": None} if "-pooler" in url else {}
+    """How every connection of ours is opened: a database that doesn't answer is given up on after a few
+    seconds (psycopg's own default is over two minutes). Behind a pooler (Neon's pooled hosts end in
+    `-pooler`), one session's prepared statements can land on another session's connection, so psycopg
+    must not prepare them."""
+    return {"connect_timeout": CONNECT_SECONDS} | ({"prepare_threshold": None} if "-pooler" in url else {})
 
 
 def is_in_memory(url: str) -> bool:
@@ -102,10 +107,31 @@ IDLE_PING_SECONDS = 10.0
 # psycopg_pool pools also replace connections this old, or idle this long (beyond `min_size`),
 # like SQLAlchemy's `pool_recycle`: both under Neon's 5 minutes. (Its defaults are 1 h and 10 min.)
 POOL_MAX_LIFETIME_SECONDS = 240.0
+# How long to wait for a free connection when all of the engine's are in use (SQLAlchemy's own default).
+POOL_WAIT_SECONDS = 30.0
 _IDLE_SINCE = "botdesk_idle_since"
 
 
-def _ping_after_idle(engine: AsyncEngine, seconds: float) -> None:
+def _pool_that_looks_up(breaker: Breaker) -> type[AsyncAdaptedQueuePool]:
+    """SQLAlchemy's own pool, except that whoever waits in line for a free connection looks up now and then
+    (`pool_timeout`): once the database stopped answering, none will come free, so they're told right away."""
+
+    class WatchfulPool(AsyncAdaptedQueuePool):
+        def _do_get(self) -> ConnectionPoolEntry:
+            give_up_at = time.monotonic() + POOL_WAIT_SECONDS
+            while True:
+                try:
+                    return super()._do_get()
+                except PoolTimeoutError:
+                    if breaker.refusing:
+                        raise NotAnswering("the database stopped answering while this waited in line") from None
+                    if time.monotonic() >= give_up_at:
+                        raise
+
+    return WatchfulPool
+
+
+def _ping_after_idle(engine: AsyncEngine, seconds: float, breaker: Breaker) -> None:
     """SQLAlchemy's `pool_pre_ping`, but only for connections idle at least `seconds`: on checkout
     such a connection runs `SELECT 1`, and if that fails the pool connects again (raising
     `DisconnectionError` from a checkout listener is SQLAlchemy's documented way to ask for that)."""
@@ -123,10 +149,14 @@ def _ping_after_idle(engine: AsyncEngine, seconds: float) -> None:
             engine.dialect.do_ping(dbapi_connection)
         except Exception as error:
             raise DisconnectionError(f"connection died while idle: {error}") from error
+        breaker.answered()
 
 
-def create_engine(url: str, *, idle_ping_seconds: float = IDLE_PING_SECONDS) -> AsyncEngine:
+def create_engine(
+    url: str, *, idle_ping_seconds: float = IDLE_PING_SECONDS, breaker: Breaker | None = None
+) -> AsyncEngine:
     if not url.startswith("sqlite"):
+        breaker = breaker or Breaker()
         engine = create_async_engine(
             url,
             # Replace connections older than 4 minutes, so most never reach Neon's 5-minute
@@ -134,9 +164,11 @@ def create_engine(url: str, *, idle_ping_seconds: float = IDLE_PING_SECONDS) -> 
             pool_recycle=240,
             pool_size=5,
             max_overflow=5,
-            connect_args=postgres_connect_args(url),
+            poolclass=_pool_that_looks_up(breaker),
+            pool_timeout=CONNECT_SECONDS,  # one look; the whole wait is POOL_WAIT_SECONDS
+            connect_args={**postgres_connect_args(url), "async_creator_fn": breaker.connect},
         )
-        _ping_after_idle(engine, idle_ping_seconds)
+        _ping_after_idle(engine, idle_ping_seconds, breaker)
         return engine
     in_memory = is_in_memory(url)
     # In memory: one shared connection, so the test database lives for the whole app.

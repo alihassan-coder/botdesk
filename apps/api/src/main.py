@@ -10,14 +10,16 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
 from src.api.v1.router import api_router
+from src.core import breaker
 from src.core.access_log import quiet_http_clients, redact_access_log
 from src.core.config import Settings, get_settings
 from src.core.database import Base, create_engine, create_sessionmaker, is_in_memory
-from src.core.errors import AppError, TooManyRequests
+from src.core.errors import AppError, DatabaseUnavailable, TooManyRequests
 from src.core.rate_limit import RateLimiter
 from src.core.secrets import build_secret_box
 from src.core.url_guard import GuardedTransport
@@ -150,6 +152,13 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
         headers = {"Retry-After": str(error.retry_after_seconds)} if isinstance(error, TooManyRequests) else None
         body = {"detail": error.message} | ({"code": error.code} if error.code else {})
         return JSONResponse(body, status_code=error.status_code, headers=headers)
+
+    @app.exception_handler(OperationalError)
+    async def no_database(request: Request, error: OperationalError) -> JSONResponse:
+        """The database can't be reached: said in plain words, at once. Its other errors stay a 500."""
+        if not isinstance(error.orig, breaker.NotAnswering):
+            raise error
+        return await app_error(request, DatabaseUnavailable())
 
     app.include_router(api_router)
     return app

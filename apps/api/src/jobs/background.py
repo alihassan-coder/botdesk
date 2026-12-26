@@ -58,8 +58,8 @@ async def background(
             yield env
         return
 
-    queue = ProcrastinateQueue(settings, JOBS, shutdown_seconds=shutdown_seconds)
     runs_here = role == "worker" or settings.worker_mode == "embedded"
+    queue = ProcrastinateQueue(settings, JOBS, shutdown_seconds=shutdown_seconds, runs_jobs=runs_here)
     await queue.open()
     tasks: list[asyncio.Task[None]] = []
     try:

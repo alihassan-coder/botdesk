@@ -42,7 +42,7 @@ import { isLocalModel, LOCAL_PROVIDER, localAgentModels, localAgentName, parseLo
 import { notedWait, waitOf, waitedThing, type Requester } from "@/lib/local-waits";
 import { afterUndo } from "@/lib/undo";
 import { approvalApi, authApi, awayApi, botApi, browserApi, computerApi, connectionApi, desktopApi, fileApi, followUpApi, healthApi, inviteApi, mcpApi, memoryApi, modelApi, orgApi, ownApiApi, pluginApi, pushApi, routineApi, runApi, skillApi, slashCommandApi, templateApi, threadApi, tracingApi, undoApi, usageApi, voiceApi, webhookApi } from "./api/botdesk";
-import { apiBaseUrl, ApiError } from "./api/client";
+import { apiBaseUrl, ApiError, DATABASE_UNAVAILABLE, onDatabaseHeard } from "./api/client";
 import { messageCache } from "./message-cache";
 import { asUtc, toAccountConnection, toApiBot, toApproval, toAwayReport, toBot, toBotBrowser, toBotFile, toBotTrust, toBrowserProvider, toCloudComputer, toComputerProvider, toDesktop, toFileStorage, toFollowUp, toInvitation, toMcpServer, toMembership, toMemory, toMemoryKey, toMemoryStatus, toMessage, toModel, toModelProvider, toOrg, toOwnApi, toRoutine, toSkill, toSkillDetail, toSkillPreview, toTemplate, toThread, toUndoAnswer, toUsage, toUser, toWebhook } from "./api/map";
 import { formatBytes } from "@/lib/format";
@@ -135,6 +135,8 @@ interface State {
   authStatus: AuthStatus;
   /** Exploring the demo without an account. Nothing is saved, and the API is never called. */
   guest: boolean;
+  /** API only: true while the server's database doesn't answer (ADR 0061). Nothing is lost, and it's asked again by itself. */
+  databaseAway: boolean;
   /** MOCK: email → password. Replaced by Better Auth on the API. */
   passwords: Record<string, string>;
   bots: Bot[];
@@ -249,6 +251,7 @@ function seed(): State {
     currentUserId: mock.currentUserId,
     authStatus: "unknown",
     guest: false,
+    databaseAway: false,
     passwords: mock.mockPasswords,
     bots: mock.bots,
     botsLoading: false,
@@ -736,6 +739,27 @@ function leaveGuestMode() {
   rememberGuest(false);
 }
 
+/* ---------- A server without its database ----------
+ * Any answer can say that it's away, and any answer that needed it that it's back. Meanwhile this page asks by
+ * itself, because nothing else on it may.
+ */
+const DATABASE_RETRY_MS = 15_000;
+let databaseRetry: ReturnType<typeof setInterval> | undefined;
+
+onDatabaseHeard((answers) => {
+  if (state.databaseAway === !answers) return;
+  set((st) => ({ ...st, databaseAway: !answers }));
+  clearInterval(databaseRetry);
+  if (!answers) databaseRetry = setInterval(askForDatabase, DATABASE_RETRY_MS);
+});
+
+function askForDatabase() {
+  if (!state.databaseAway) return clearInterval(databaseRetry); // you went to the demo meanwhile
+  if (document.visibilityState !== "visible") return;
+  if (state.authStatus === "unknown") void authActions.restoreSession();
+  else void authApi.me().catch(() => {}); // whatever it answers, `onDatabaseHeard` hears it
+}
+
 /* restoreSession can be asked for twice at once (auth gate + sign-in page); share one request. */
 let restoring: Promise<void> | null = null;
 
@@ -795,7 +819,11 @@ const authActions = {
     if (isDemoMode()) return mockAuth.restoreSession();
     restoring ??= authApi
       .me()
-      .then(startApiSession, signedOutOfApi) // an expired session included
+      .then(startApiSession, (error: unknown) => {
+        // Nobody can tell yet whether you're signed in: your chats stay on this device, and it's asked again.
+        if (error instanceof ApiError && error.code === DATABASE_UNAVAILABLE) return;
+        signedOutOfApi(); // an expired session included
+      })
       .finally(() => (restoring = null));
     return restoring;
   },
@@ -5521,6 +5549,8 @@ export const useOrg = () => useStore(useCallback((s: State) => s.org, []));
 export const useOrgs = () => useStore(useCallback((s: State) => s.orgs, []));
 export const useAuthStatus = () => useStore(useCallback((s: State) => s.authStatus, []));
 export const useIsGuest = () => useStore(useCallback((s: State) => s.guest, []));
+/** True while the server's database doesn't answer, so nothing can be read or saved. Never in the demo. */
+export const useDatabaseAway = () => useStore(useCallback((s: State) => s.databaseAway && !s.guest, []));
 
 /*
  * The sign-up mode, asked once per page load (it only changes when the server restarts). Kept

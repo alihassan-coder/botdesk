@@ -63,6 +63,24 @@ interface Sheet {
   began: boolean;
   /** Set when the page couldn't be reached, and Chrome shows its own instead. */
   unreachable: boolean;
+  /** The addresses asked for lately, by request: which one led to the next. */
+  readonly led: Map<string, string>;
+}
+
+/** What a page asks for while something is done on it waits here. Until it's let go, the page answers nothing. */
+interface Held {
+  readonly go: (() => void)[];
+  /** Told with the first one: the page wants to leave. */
+  leaves(): void;
+}
+
+/** A request for a page, before it goes out. */
+interface Asked {
+  requestId: string;
+  url: string;
+  /** The address that led there: the page it was asked from, or the one that sent it on. "" when nobody says. */
+  by: string;
+  isRedirect: boolean;
 }
 
 export class Tab implements BrowserDriver {
@@ -72,14 +90,14 @@ export class Tab implements BrowserDriver {
   /** What was just done was asked as final, and allowed: a question of the page about it gets a yes too. */
   private yes = false;
   private reach: Reach = { sites: [], elsewhere: false };
-  /** The person has the window: they go where they like in it, until the bot goes on. */
+  /** The person has the window: they go where they like in it, until the bot goes on. The page doesn't (`refuses`). */
   private persons = false;
   /** Where the last step would have led, and why it didn't. */
   private stopped = "";
   /** What was done last that a file can come of. */
   private acted = { at: 0, document: "", by: "press" as "address" | "press", files: 0 };
   /** Requests for another page, held back while something is pressed or typed. */
-  private held: (() => void)[] | null = null;
+  private held: Held | null = null;
   /** A new tab is on its way, or being taken over. */
   private moving: Promise<unknown> = Promise.resolve();
   private readonly off: (() => void)[];
@@ -189,9 +207,9 @@ export class Tab implements BrowserDriver {
 
   async click(what: Found, yes: boolean): Promise<void> {
     const { x, y } = what;
-    await this.steady(what.place, async (look, send) => {
+    await this.steady(what.place, async (look, send, left) => {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-      if (await this.isFrame(send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
+      if (await this.isFrame(look, send, x, y)) throw new BrowserProblem("There's another page's window at that spot, so it isn't pressed: nobody could tell what that would do. Ask the person to do it with browser__ask_person.");
       // The mouse alone can change a page, and so can a moment: only what's still the same under it gets the press.
       if (!(await look(arm(what)))) throw new BrowserProblem(CHANGED);
       this.yes = yes;
@@ -200,7 +218,7 @@ export class Tab implements BrowserDriver {
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
       // No answer: the page went on, so it got the press.
-      if ((await this.run(this.sheet, DISARM).catch(() => false)) === true) throw new BrowserProblem(CHANGED);
+      if ((await Promise.race([this.run(this.sheet, DISARM).catch(() => false), left])) === true) throw new BrowserProblem(CHANGED);
     });
   }
 
@@ -282,6 +300,7 @@ export class Tab implements BrowserDriver {
     if (this.closed) throw new BrowserProblem("Open the page first with browser__open, then ask.");
     const targetId = this.sheet.target;
     this.persons = true;
+    this.acts("press");
     const { windowId } = await this.chrome.send("Browser.getWindowForTarget", { targetId });
     await this.chrome.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
     await this.chrome.send("Target.activateTarget", { targetId });
@@ -302,7 +321,7 @@ export class Tab implements BrowserDriver {
    * any way the page likes; an address that was opened is the file itself, not one that the page there drops.
    */
   takesFile(frame: string): boolean {
-    if (this.persons) return true;
+    if (this.persons) return ++this.acted.files <= MAX_FILES;
     const { at, document, by } = this.acted;
     if (Date.now() - at > FILE_MS || (by === "address" && (this.sheetOf(frame)?.document !== document || this.acted.files > 0))) return false;
     return ++this.acted.files <= MAX_FILES;
@@ -349,27 +368,29 @@ export class Tab implements BrowserDriver {
    * one, because every request for one is held back. When it wanted to go before it was done, or had gone already,
    * nothing more is done.
    */
-  private async steady(place: Place, act: (look: (script: string) => Promise<unknown>, send: (method: string, params: Record<string, unknown>) => Promise<unknown>) => Promise<void>): Promise<void> {
+  private async steady(place: Place, act: (look: (script: string) => Promise<unknown>, send: (method: string, params: Record<string, unknown>) => Promise<unknown>, left: Promise<undefined>) => Promise<void>): Promise<void> {
     const { sheet } = this;
-    const held: (() => void)[] = (this.held = []);
-    const isSame = () => held.length === 0 && this.current() === sheet && samePlace(place, this.place());
+    let leaves = () => {};
+    const left = new Promise<undefined>((resolve) => (leaves = () => resolve(undefined)));
+    const held: Held = (this.held = { go: [], leaves });
+    const isSame = () => held.go.length === 0 && this.current() === sheet && samePlace(place, this.place());
     const look = async (script: string) => {
-      const answer = isSame() ? await this.run(sheet, script).catch(() => undefined) : undefined;
+      const answer = isSame() ? await Promise.race([this.run(sheet, script).catch(() => undefined), left]) : undefined;
       if (answer === undefined || !isSame()) throw new BrowserProblem(CHANGED);
       return answer;
     };
     try {
       if (!isSame()) throw new BrowserProblem(CHANGED);
-      await act(look, (method, params) => this.chrome.send(method, params, sheet.session));
+      await act(look, (method, params) => this.chrome.send(method, params, sheet.session), left);
     } finally {
       this.held = null;
-      for (const go of held) go();
+      for (const go of held.go) go();
     }
   }
 
   /** Whether a page of its own is what's at this point: also one hidden where the scripts can't look. */
-  private async isFrame(send: (method: string, params: Record<string, unknown>) => Promise<unknown>, x: number, y: number): Promise<boolean> {
-    const [left, top] = (await this.run(this.sheet, "[scrollX, scrollY]")) as [number, number];
+  private async isFrame(look: (script: string) => Promise<unknown>, send: (method: string, params: Record<string, unknown>) => Promise<unknown>, x: number, y: number): Promise<boolean> {
+    const [left, top] = (await look("[scrollX, scrollY]")) as [number, number];
     const { backendNodeId, frameId } = (await send("DOM.getNodeForLocation", { x: Math.round(x + left), y: Math.round(y + top) })) as { backendNodeId: number; frameId: string };
     if (frameId !== this.sheet.frame) return true;
     const { node } = (await send("DOM.describeNode", { backendNodeId })) as { node: { nodeName: string } };
@@ -379,7 +400,7 @@ export class Tab implements BrowserDriver {
   /* ---------- Tabs, and where they go ---------- */
 
   private add(target: string, session: string): Sheet {
-    const sheet: Sheet = { target, session, frame: target, inside: new Set(), document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false };
+    const sheet: Sheet = { target, session, frame: target, inside: new Set(), document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false, led: new Map() };
     this.sheets.push(sheet);
     return sheet;
   }
@@ -469,18 +490,25 @@ export class Tab implements BrowserDriver {
         this.answer(sheet, String(params.type), String(params.message));
         break;
       case "Fetch.requestPaused": {
-        const { requestId, frameId, request } = params as { requestId: string; frameId: string; request: { url: string } };
-        const go = () => this.judge(sheet, requestId, request.url, frameId === sheet.frame);
-        if (this.held && frameId === sheet.frame) this.held.push(go);
-        else go();
+        const { requestId, frameId, request, redirectedRequestId } = params as { requestId: string; frameId: string; request: { url: string; headers?: Record<string, string> }; redirectedRequestId?: string };
+        const sender = Object.entries(request.headers ?? {}).find(([name]) => name.toLowerCase() === "referer")?.[1] ?? "";
+        const by = redirectedRequestId ? (sheet.led.get(redirectedRequestId) ?? "") : sender;
+        sheet.led.set(requestId, request.url);
+        if (sheet.led.size > 50) sheet.led.delete(sheet.led.keys().next().value as string);
+        const go = () => void this.judge(sheet, { requestId, url: request.url, by, isRedirect: Boolean(redirectedRequestId) }, frameId === sheet.frame);
+        if (this.held && frameId === sheet.frame) {
+          this.held.go.push(go);
+          this.held.leaves();
+        } else go();
         break;
       }
     }
   }
 
   /** A request for a page: it goes out, or it doesn't, and the bot hears where that would have led. */
-  private judge(sheet: Sheet, requestId: string, url: string, itself: boolean): void {
-    const refused = itself ? this.refuses(url) : isInside(url) && siteOf(url) !== siteOf(sheet.url);
+  private async judge(sheet: Sheet, asked: Asked, itself: boolean): Promise<void> {
+    const { requestId, url } = asked;
+    const refused = itself ? await this.refuses(sheet, asked) : isInside(url) && siteOf(url) !== siteOf(sheet.url);
     const [method, params] = refused ? ["Fetch.failRequest", { requestId, errorReason: itself ? "Aborted" : "BlockedByClient" }] : ["Fetch.continueRequest", { requestId }];
     void this.chrome.send(method as string, params as Record<string, unknown>, sheet.session).catch(() => undefined);
     if (!itself || !refused) return;
@@ -493,10 +521,23 @@ export class Tab implements BrowserDriver {
     }
   }
 
-  private refuses(url: string): string | null {
-    if (this.persons || this.reach.sites.some((site) => isSameSite(siteOf(url), site))) return null;
-    if (isInside(url)) return "in the person's own network";
-    return this.reach.elsewhere ? null : "another site";
+  private async refuses(sheet: Sheet, asked: Asked): Promise<string | null> {
+    const to = siteOf(asked.url);
+    if (isInside(asked.url)) {
+      const agreed = this.persons ? isSameSite(to, siteOf(asked.by)) || (await this.isTyped(sheet, asked)) : this.reach.sites.some((site) => isSameSite(to, site));
+      return agreed ? null : "in the person's own network";
+    }
+    return this.persons || this.reach.elsewhere || this.reach.sites.some((site) => isSameSite(to, site)) ? null : "another site";
+  }
+
+  /**
+   * Whether the person wrote this address in the window themself. Chrome shows an address before its page is there only
+   * then: while a page leads somewhere, the address bar keeps the page's own. An empty tab that a page opened has none to keep.
+   */
+  private async isTyped(sheet: Sheet, { url, isRedirect }: Asked): Promise<boolean> {
+    if (isRedirect || (sheet !== this.sheets[0] && !isWebAddress(sheet.url))) return false;
+    const { targetInfo } = (await this.chrome.send("Target.getTargetInfo", { targetId: sheet.target }).catch(() => ({ targetInfo: { url: "" } }))) as { targetInfo: { url: string } };
+    return targetInfo.url.split("#")[0] === url.split("#")[0];
   }
 
   /** For a step that was only to get somewhere, and didn't. */

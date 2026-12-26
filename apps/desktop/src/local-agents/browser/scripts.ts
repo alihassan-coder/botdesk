@@ -55,7 +55,9 @@ const DESCRIBE = `
   /** The button that sends a form when this is pressed: itself, or the one it stands in or is the label of. */
   const pressed = (el) => [el.tagName === 'LABEL' ? el.control : around(el, 'button, input')].find((button) => button && sends(button)) || null;
   const formOf = (el) => (el.tagName !== 'FORM' && el.form) || around(el, 'form');
-  const written = (el) => [attr(el, 'aria-label'), el.innerText, el.tagName === 'INPUT' && ['submit', 'button', 'reset', 'image'].includes(el.type) ? el.value : '', attr(el, 'title'), attr(el, 'alt')].map(tidy).filter(Boolean);
+  const titled = (el) => ['aria-label', 'title', 'alt'].map((name) => attr(el, name));
+  /** All that's on it, also what an icon in it is called. */
+  const written = (el) => [...new Set([attr(el, 'aria-label'), el.innerText, el.tagName === 'INPUT' && ['submit', 'button', 'reset', 'image'].includes(el.type) ? el.value : '', attr(el, 'title'), attr(el, 'alt'), ...within(el, '[aria-label], [title], [alt], svg title').slice(0, 20).flatMap((each) => is(each, 'svg title') ? [each.textContent] : titled(each))].map(tidy).filter(Boolean))];
   /** What people see as a field's name. */
   const labelOf = (el) => tidy([attr(el, 'aria-labelledby').split(' ').map((id) => id && document.getElementById(id)).filter(Boolean).map((label) => label.innerText).join(' '), attr(el, 'aria-label'), el.labels && el.labels[0] && (holds(el.labels[0], el) ? pieces(el.labels[0], 200, el).join(' ') : el.labels[0].innerText), attr(el, 'placeholder')].find((each) => tidy(each)));
   /** "cardNumber" and "card_number" as words. */

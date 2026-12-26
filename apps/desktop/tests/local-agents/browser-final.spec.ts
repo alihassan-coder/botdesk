@@ -34,6 +34,7 @@ const sites: Sites = new Sites({
   "/buy": () => ({ redirect: "/order/confirm" }),
   "/items": `<title>Items</title><p>Items</p>`,
   "/sends": `<title>Sends</title><form id="form" action="/order" method="post"></form><button type="button" onclick="document.getElementById('form').submit()">Go on</button>`,
+  "/icons": `<title>Icons</title>${['<svg width="20" height="20"><title>Delete</title><path d="M0 0h20v20H0z"/></svg>', '<i title="Delete">x</i> Item', '<img alt="Delete" width="20" height="20"> Tidy up', '<span aria-label="Delete">D</span>'].map((icon, at) => `<button type="button" id="i${at}">${icon}</button>`).join("")}`,
   "/sure": sure("Are you sure you want to delete this?"),
   "/sure-of-all": sure("This deletes all 40 files of the team. Go on?"),
 });
@@ -188,5 +189,14 @@ test("a final step may end at its own site's address for that, and going back to
   const back = await call("back");
   expect(back).toMatchObject({ isError: true, text: expect.stringContaining("/order/confirm") });
   expect(sites.sent.filter((each) => each.includes("/order/confirm"))).toHaveLength(1);
+  await close();
+});
+
+test("an icon that says Delete makes its button one, whatever else is on it", async () => {
+  const { call, questions, close } = await sites.visit(shop("/icons"));
+  const names = [...(await call("read")).text.matchAll(/\[(\d+)\] button "(.*)"/g)].map(([, ref, name]) => [Number(ref), name] as const);
+  expect(names.map(([, name]) => name)).toEqual(["Delete", "x Item", "Tidy up", "D"]);
+  for (const [ref, name] of names) await call("click", { ref, what: name });
+  expect(questions().map(({ kind }) => kind)).toEqual(["final", "final", "final", "final"]);
   await close();
 });

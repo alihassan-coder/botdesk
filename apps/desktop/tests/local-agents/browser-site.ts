@@ -59,8 +59,8 @@ export class Sites {
   }
 
   /** A tab at this page, and what was asked in it. `answer` decides; by default everything may be done, and nobody was asked. */
-  async visit(address: string, answer: (ask: BrowseAsk, tab: Tab) => BrowseAnswer | boolean | Promise<BrowseAnswer | boolean> = () => true, { hasScreen = false } = {}) {
-    const tab = await Tab.open(this.chrome, { folder: this.folder, hasScreen });
+  async visit(address: string, answer: (ask: BrowseAsk, tab: Tab) => BrowseAnswer | boolean | Promise<BrowseAnswer | boolean> = () => true, { hasScreen = false, lookup = async (): Promise<string[]> => [] }: { hasScreen?: boolean; lookup?: (host: string) => Promise<string[]> } = {}) {
+    const tab = await Tab.open(this.chrome, { folder: this.folder, hasScreen, lookup });
     const asked: BrowseAsk[] = [];
     const ask = async (question: BrowseAsk) => {
       asked.push(question);

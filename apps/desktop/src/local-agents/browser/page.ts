@@ -174,12 +174,18 @@ export interface Filled {
 
 export const isWebAddress = (url: string): boolean => /^https?:$/.test(protocolOf(url));
 
-/** An address of this computer or the network it's in: the person's router, printer, or a program running here. */
+/** Names that only mean something in a network of one's own. "box" is one everybody can register, so routers by their whole name. */
+const INSIDE_NAMES = /(?:^|\.)(?:localhost|local|localdomain|lan|internal|intranet|private|corp|home|home\.arpa|test|(?:fritz|easy|o2|speedport)\.(?:box|ip))$/i;
+const INSIDE_NUMBERS = /^(?:0|10|127|22[4-9]|2[34]\d|25[0-5])\.|^169\.254\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\.|^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+/** This computer, a network of one's own, or a number of the older internet in the newer one's: nobody links to those. */
+const INSIDE_IPV6 = /^(?:::|f[cdef]|64:ff9b:)/i;
+
+/** An address of this computer or the network it's in, by what it says: the person's router, printer, or a program running here. */
 export function isInside(url: string): boolean {
   try {
     const host = new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-    if (host.includes(":")) return /^(::1?$|::ffff:|f[cd]|fe[89ab])/i.test(host);
-    return !host.includes(".") || /\.(localhost|local|lan|internal|home|home\.arpa|test)$/i.test(host) || /^(0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
+    if (host.includes(":")) return INSIDE_IPV6.test(host);
+    return !host.includes(".") || INSIDE_NAMES.test(host) || INSIDE_NUMBERS.test(host);
   } catch {
     return true;
   }

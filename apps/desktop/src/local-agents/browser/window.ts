@@ -10,6 +10,7 @@
  *   by itself, and to another site only when a person agreed to the step.
  */
 import { randomBytes } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab } from "./chrome";
 import { isInside, isSameSite, isSearchBox, isWebAddress, samePlace, siteOf, ticking, understood, type Around, type Found, type Inspected, type Listed, type Notice, type PageView, type Place } from "./page";
@@ -50,6 +51,8 @@ export interface TabOptions {
   folder: string;
   /** False on a computer nobody sits at. */
   hasScreen: boolean;
+  /** Where a name leads: its numbers. */
+  lookup?: (host: string) => Promise<string[]>;
 }
 
 /** One tab of the browser as it is now: the bot's own, or one a page of it opened. */
@@ -266,6 +269,13 @@ export class Tab implements BrowserDriver {
     const then = await look();
     if (then?.words.length !== first.words.length) return then;
     return { ...then, words: then.words.map((words, at) => (words !== first.words[at] && ticking(words) === ticking(first.words[at]) ? ticking(words) : words)) };
+  }
+
+  async leadsInside(url: string): Promise<boolean> {
+    if (isInside(url)) return true;
+    const find = this.options.lookup ?? (async (host: string) => (await lookup(host, { all: true })).map(({ address }) => address));
+    const found = await find(new URL(url).hostname).catch(() => []); // a name nobody knows leads nowhere
+    return found.some((address) => isInside(`http://${address.includes(":") ? `[${address}]` : address}/`));
   }
 
   /** What the bot does now is for this request. What was sent for one before has nothing to do with it. */
@@ -682,7 +692,7 @@ export class Tab implements BrowserDriver {
   /** A request for a page: it goes out, or it doesn't, and the bot hears where that would have led. */
   private async judge(sheet: Sheet, asked: Asked, itself: boolean): Promise<void> {
     const { requestId, url } = asked;
-    const refused = itself ? await this.refuses(sheet, asked) : isInside(url) && siteOf(url) !== siteOf(sheet.url);
+    const refused = itself ? await this.refuses(sheet, asked) : siteOf(url) !== siteOf(sheet.url) && isWebAddress(url) && (await this.leadsInside(url));
     const [method, params] = refused ? ["Fetch.failRequest", { requestId, errorReason: itself ? "Aborted" : "BlockedByClient" }] : ["Fetch.continueRequest", { requestId }];
     void this.chrome.send(method as string, params as Record<string, unknown>, sheet.session).catch(() => undefined);
     if (!itself || !refused) return;
@@ -697,12 +707,10 @@ export class Tab implements BrowserDriver {
 
   private async refuses(sheet: Sheet, asked: Asked): Promise<string | null> {
     const to = siteOf(asked.url);
-    if (isInside(asked.url)) {
-      const agreed = this.persons ? isSameSite(to, siteOf(asked.by)) || (await this.isTyped(sheet, asked)) : this.reach.sites.some((site) => isSameSite(to, site));
-      if (!agreed) return `${to}, in the person's own network`;
-    }
-    if (this.persons) return null;
     const isNamed = this.reach.sites.some((site) => isSameSite(to, site));
+    const agreed = this.persons ? isSameSite(to, siteOf(asked.by)) || (await this.isTyped(sheet, asked)) : isNamed;
+    if (!agreed && (await this.leadsInside(asked.url))) return `${to}, in the person's own network`;
+    if (this.persons) return null;
     if (!isNamed && !this.reach.elsewhere) return `${to}, another site`;
     // A yes for one address isn't one for the next: "Open the news" is no "Confirm the order".
     const isAsked = asked.url.split("#")[0] === this.reach.address.split("#")[0] || (isNamed && this.reach.isFinal);

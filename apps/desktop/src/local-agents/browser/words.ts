@@ -129,10 +129,14 @@ const CHOOSING = [
   parts("设置|設定|管理|설정|إعدادات|سیٹنگ|सेटिंग"),
 ];
 const SAVING = [words("save|confirm|allow (?:the )?selection|accept (?:the )?selected|auswahl|speichern|enregistrer|guardar|salvar|salva|opslaan|zapisz|kaydet|сохранить"), parts("保存|저장|حفظ|محفوظ|सहेजें")];
+const ACCEPTING = [
+  words("accept|agree|allow|consent|akzeptieren|zustimmen|erlauben|einverstanden|accepter|autoriser|j'accepte|aceptar|permitir|aceitar|accetta|accetto|consenti|accepteren|toestaan|akceptuj\\p{L}*|zezwól|zgadzam się|kabul et|izin ver|принять|разрешить|согласен"),
+  parts("同意|接受|允许|允許|許可|동의|수락|허용|موافق|قبول|السماح|منظور|स्वीकार|अनुमति"),
+];
 const KNOWN = only("ok|okay|got it|understood|i understand|verstanden|compris|entendido|capito|begrepen|rozumiem|anladım|понятно|わかりました|了解|知道了|확인|حسن[اً]?|ٹھیک ہے|ठीक है");
 export const soundsLikeCookies = (text: string): boolean => says(text, ...COOKIES);
-/** Whether it's a button of the kind a cookie notice has, whatever it agrees to. */
-export const soundsLikeConsent = (label: string): boolean => [...ONLY_NEEDED, ...CHOOSING, ...SAVING].some((each) => says(label, each)) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label) || soundsFinal(label);
+/** Whether it's a button of the kind a cookie notice has, whatever it agrees to. "Delete my data" may stand in one, and isn't. */
+export const soundsLikeConsent = (label: string): boolean => says(label, ...ACCEPTING, ...ONLY_NEEDED, ...CHOOSING, ...SAVING) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label);
 /**
  * Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all. `ticked`:
  * some of what it asks for is ticked already, so saving that isn't private.

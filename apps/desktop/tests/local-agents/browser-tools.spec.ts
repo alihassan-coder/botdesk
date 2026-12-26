@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { understood, type Around, type Found, type Listed, type PageElement, type PageView, type Place } from "../../src/local-agents/browser/page";
+import { isInside, understood, type Around, type Found, type Listed, type PageElement, type PageView, type Place } from "../../src/local-agents/browser/page";
 import { browse, BrowserProblem, type BrowseAsk, type BrowserDriver, type Reach } from "../../src/local-agents/browser/tools";
 import { isResults } from "../../src/local-agents/browser/results";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal } from "../../src/local-agents/browser/words";
@@ -79,6 +79,7 @@ class PretendWindow implements BrowserDriver {
   settled = () => this.view();
   rests = async () => {};
   notice = async () => null;
+  leadsInside = async (url: string) => isInside(url);
   picture = async () => "browser/page.png";
   async show() {
     this.did.push("show");
@@ -389,4 +390,10 @@ test("something final is asked with all that was filled in, never a private fiel
   changed.window.filled = [{ label: "To", value: "sara@example.com", element: el(0, "input", "To"), mark: 1 }];
   expect((await changed.call("click", { ref: 10, what: "Go on" })).text).toContain("changed meanwhile");
   expect(changed.window.did).toEqual([]);
+});
+
+test("which addresses are in the person's own network", () => {
+  const inside = "localhost router printer.local nas.lan wiki.corp files.internal tv.home hub.home.arpa intra.intranet server.private pc.localdomain fritz.box nas.fritz.box speedport.ip 127.0.0.1 10.1.2.3 192.168.178.1 172.20.0.1 169.254.1.1 100.100.1.1 0.0.0.0 2130706433 0x7f.1 224.0.0.1 [::1] [::] [fd00::1] [fe80::1] [fec0::1] [::ffff:192.168.1.1] [::192.168.1.1] [64:ff9b::c0a8:101]";
+  for (const host of inside.split(" ")) expect(isInside(`http://${host}/`), host).toBe(true);
+  for (const host of "example.com home.example.com my-fritz.box.example.com cheap.box 8.8.8.8 172.32.0.1 100.128.0.1 [2606:4700::1111] example.homes corp.com".split(" ")) expect(isInside(`https://${host}/`), host).toBe(false);
 });

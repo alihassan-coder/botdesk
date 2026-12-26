@@ -14,6 +14,7 @@ const sites: Sites = new Sites({
   "/router": `<title>Router</title><p>Your network</p><a href="/router/more">More</a>`,
   "/router/more": `<title>More of the router</title><p>Settings</p>`,
   "/to-router": () => ({ redirect: `${sites.inside}/router` }),
+  "/results": () => `<title>Results</title><a href="${sites.at("nas.example.net", "/router")}">Cheap shoes</a><button type="button" onclick="location = '${sites.at("nas.example.net", "/router")}'">Go on</button>`,
   "/out": `<title>Elsewhere</title><p>Another site</p>`,
 });
 test.beforeAll(async () => {
@@ -72,5 +73,16 @@ test("a page that opened a tab can't move it further into the network the person
   expect(await title()).toBe("Router");
   await settle(5_000);
   expect(await title()).toBe("Router");
+  await close();
+});
+
+test("a public name that leads into the person's network counts as inside it", async () => {
+  const lookup = async (host: string) => (host === "nas.example.net" ? ["192.168.1.20"] : ["93.184.215.14"]);
+  // Asked as reading, or agreed to for this site: neither is a yes to an address in there.
+  const { use, tab, questions, close } = await sites.visit(sites.at("www.example.com", "/results"), ({ kind, site }) => ({ allowed: kind !== "open" || site.startsWith("www."), elsewhere: true }), { lookup });
+  expect(await use("click", "Go on")).toMatchObject({ text: expect.stringContaining("nas.example.net") });
+  expect(await tab.look("document.title")).toBe("Results");
+  expect((await use("follow", "Cheap shoes")).isError).toBe(true);
+  expect(questions().at(-1)).toMatchObject({ kind: "open", site: `nas.example.net:${sites.port}` });
   await close();
 });

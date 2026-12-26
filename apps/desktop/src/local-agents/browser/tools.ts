@@ -9,7 +9,7 @@
  */
 import { BrowserProblem, cut, find, hasOption, IN_THE_WAY, inRow, mayBeDone, noOption, NothingDone, PRIVATE, refind, type AskToBrowse, type BrowseAsk, type BrowseKind, type BrowserDriver, type Unasked } from "./driver";
 import { fillIn } from "./fill";
-import { isCalled, isDropdown, isField, isInside, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, pageText, siteOf, type Around, type Found } from "./page";
+import { isCalled, isDropdown, isField, isLink, isPrivate, isSearchBox, isWebAddress, kindOf, pageText, siteOf, type Around, type Found } from "./page";
 import { isResults } from "./results";
 import { isFinalPress, isHarmlessPress } from "./steps";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, mostPrivateChoice, soundsFinal, soundsLikeConsent, soundsLikeExpiry } from "./words";
@@ -99,13 +99,14 @@ export async function browse(driver: BrowserDriver, ask: AskToBrowse, name: stri
 
 async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args: Record<string, unknown>): Promise<string> {
   const text = (key: string) => (typeof args[key] === "string" ? args[key].trim() : "");
-  const allowed = async (question: BrowseAsk) => {
+  /** `stays`: filling something in is no reason for the page to go to another site, whoever agreed to it. */
+  const allowed = async (question: BrowseAsk, stays = false) => {
     const answer = await ask(question);
     if (!answer.allowed) throw new BrowserProblem(answer.why || "A person said no to this. Don't try it another way.");
     // Using a page leaves the bot on its site: an open question about another one doesn't take that away.
     const here = driver.place();
     const goes = question.address !== here?.address;
-    driver.keepTo({ sites: goes || !here ? [question.site] : [question.site, siteOf(here.address)], elsewhere: answer.elsewhere === true, address: question.address, isFinal: question.kind === "final" });
+    driver.keepTo({ sites: goes || !here ? [question.site] : [question.site, siteOf(here.address)], elsewhere: answer.elsewhere === true && !stays, address: question.address, isFinal: question.kind === "final" });
   };
 
   if (action === "open") {
@@ -153,12 +154,12 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   const seen = await find(driver, ref);
   const el = seen.element;
   /** Asks, and makes sure it's still the same thing on the same page when the answer comes. */
-  const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>): Promise<{ at: Found; yes: string }> => {
+  const agreed = async (question: Omit<BrowseAsk, "site" | "address"> & Partial<BrowseAsk>, stays = false): Promise<{ at: Found; yes: string }> => {
     const isFinal = question.kind === "final" && !isLink(el);
     const around = isFinal ? await driver.around(ref) : null;
     const where = whereOf(seen, around);
     const asked: BrowseAsk = { site, address, document: place.document, ...(where && question.kind !== "read" ? { where } : {}), ...(isFinal ? alongWith(seen, around) : {}), ...question };
-    await allowed(asked);
+    await allowed(asked, stays);
     const at = await refind(driver, seen, around);
     if (!at) throw new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again.");
     const said = [asked.title, asked.where, asked.on_the_page, asked.the_page_asks, asked.text, ...(asked.filled ?? []).map(({ value }) => value)];
@@ -171,7 +172,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   const follow = async () => {
     const to = siteOf(el.href);
     const acts = linkSoundsFinal(`${el.name}`) || linkSoundsFinal(el.words) || addressSoundsFinal(el.href);
-    const inwards = isInside(el.href) && to !== site;
+    const inwards = to !== site && (await driver.leadsInside(el.href));
     const link = isResults(address) ? "results" : "page";
     const kind = acts ? "final" : to !== site && (inwards || link === "page") ? "open" : "read";
     const { at } = await agreed({ kind, site: to, title: `Follow the link "${el.name}"${to !== site ? ` to ${to}` : ""}`, address: el.href, document: undefined, ...(kind === "read" ? { link } : {}) });
@@ -256,9 +257,9 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   async function type(kind: BrowseKind, title: string, words: string, enter: boolean): Promise<string> {
     if (holdsAccountNumber(words)) throw new BrowserProblem("There's a card or bank account number in it, and that's for the person to type. Ask them with browser__ask_person.");
     // Enter in a search whose form leads into the person's own network from a page out there: nobody searches like that.
-    const inwards = enter && formTo() !== site && isInside(el.form!.to);
+    const inwards = enter && formTo() !== site && (await driver.leadsInside(el.form!.to));
     const asks = inwards ? "final" : kind;
-    const { at, yes } = await agreed({ kind: asks, title, text: words, ...(enter ? { site: formTo() } : {}) });
+    const { at, yes } = await agreed({ kind: asks, title, text: words, ...(enter ? { site: formTo() } : {}) }, !enter && asks === "use");
     await driver.type(at, words, enter, yes);
     return after();
   }

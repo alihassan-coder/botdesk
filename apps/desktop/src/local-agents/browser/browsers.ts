@@ -195,6 +195,7 @@ export class Browsers {
       type: (what, text, enter, yes) => there().type(what, text, enter, yes),
       pick: (what, option, yes) => there().pick(what, option, yes),
       rests: () => there().rests(),
+      leadsInside: (url) => there().leadsInside(url),
       back: () => there().back(),
       settled: () => there().settled(),
       picture: () => there().picture(),

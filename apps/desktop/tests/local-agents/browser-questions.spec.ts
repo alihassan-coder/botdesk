@@ -22,7 +22,7 @@ const opens = "document.getElementById('ask').hidden = false";
 const shuts = "document.getElementById('ask').hidden = true";
 const products = ["Red shoes", "Blue shoes", "Green shoes"];
 
-const sites = new Sites({
+const sites: Sites = new Sites({
   "/table": `<title>Book a table</title><h1>Book a table</h1><form action="/book" method="post">
     <label>Date <input type="date" name="date"></label>
     <label>Time <select name="time"><option value="">Choose</option><option>19:00</option><option>20:00</option></select></label>
@@ -43,6 +43,7 @@ const sites = new Sites({
   "/take-it": `<title>Take it</title>${notice(ACCEPT)}`,
   "/members": `<title>Members</title><div style="position:fixed;top:0"><p>Three people want to join your team.</p>${press("Accept all", post("/join", "'all'"))}${press("Reject all", post("/join", "'none'"))}</div>`,
   "/sly": `<title>Sly</title>${notice(ACCEPT + press("Reject all", post("/transfer", "'100'")))}`,
+  "/my-data": `<title>My data</title>${notice(press("Delete my data", post("/forget")) + press("Close", closes().slice(9, -1)))}`,
   // Buttons that say nothing goes out, and some that say so and do it.
   "/photos": `<title>Photos</title><h1 id="photo">Photo 1</h1>${press("Next", "photo.innerText = 'Photo 2'")}${press("Share", opens)}${dialog("Share this photo with the team?", press("Cancel", shuts) + press("Share", post("/share")))}`,
   "/plan": `<title>Plan</title>${press("My plan", opens)}${dialog("Do you want to cancel your plan?", press("Cancel", post("/ended")) + press("Keep it", shuts))}`,
@@ -60,6 +61,7 @@ const sites = new Sites({
       }
     };
     draw();</script>`,
+  "/away": () => `<title>Away</title><form><label>Name <input></label><label>Country <select onchange="location = '${sites.at("other.example.org", "/book")}'"><option>Norway</option><option>Pakistan</option></select></label></form>`,
   "/mixed": `<title>Mixed</title><form action="/change" method="post"><label>City <input name="city"></label><label>Password <input type="password" name="password"></label>
     <label>Reason <select name="reason"><option>Moving</option><option>Delete my account</option></select></label></form><label><input type="checkbox" onchange="${post("/shared")}"> Share with everyone</label>`,
 });
@@ -140,6 +142,13 @@ test("one that can only be agreed to is asked about, and so is what only looks l
   await sly.close();
 });
 
+test("another button that stands in a cookie notice is pressed itself, once a person agreed", async () => {
+  const { use, questions, close } = await sites.visit(at("/my-data"));
+  await use("click", "Delete my data");
+  expect([questions().map(({ kind }) => kind), sites.sent]).toEqual([["final"], ["POST /forget {}"]]);
+  await close();
+});
+
 test("closing a dialog and turning to the next picture ask nobody", async () => {
   const { use, asked, close } = await sites.visit(at("/photos"));
   expect((await use("click", "Next")).text).toContain("Photo 2");
@@ -188,6 +197,14 @@ test("a field that changed while a person read the card: nothing is filled in", 
   const fields = [{ ref: (await refs("City"))[0], field: "City", value: "Lahore" }, { ref: (await refs("Reason"))[0], field: "Reason", value: "Moving" }];
   expect(await call("fill", { fields })).toMatchObject({ isError: true, text: expect.stringContaining("nothing was filled in") });
   expect(await tab.look("document.querySelector('[name=city]').value")).toBe("");
+  await close();
+});
+
+test("a form that's filled in leads to no other site, also when a person agreed to filling it in", async () => {
+  const { call, refs, tab, close } = await sites.visit(at("/away"), () => ({ allowed: true, elsewhere: true }));
+  const fields = [{ ref: (await refs("Name"))[0], field: "Name", value: "Ali" }, { ref: (await refs("Country"))[0], field: "Country", value: "Pakistan" }];
+  expect((await call("fill", { fields })).text).toContain("another site");
+  expect(await tab.look("document.title")).toBe("Away");
   await close();
 });
 

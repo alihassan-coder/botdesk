@@ -47,6 +47,8 @@ export interface BrowserDriver {
   pick(what: Found, option: string, yes: string): Promise<string[] | null>;
   /** Once the page is quiet again. Numbers stay what they are. */
   rests(): Promise<void>;
+  /** Whether an address leads into the person's own network: by its name, or by where this computer finds that name. */
+  leadsInside(url: string): Promise<boolean>;
   back(): Promise<void>;
   /** Once the page is quiet again after something was done. */
   settled(): Promise<PageView>;

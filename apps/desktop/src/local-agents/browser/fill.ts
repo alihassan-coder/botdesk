@@ -20,7 +20,7 @@ const NO = /^(?:no|false|off|unticked|unchecked)$/i;
 const SETS_ITSELF = new Set(["date", "time", "datetime-local", "month", "week"]);
 
 /** Answers with what was filled in. Asks once, with every field and its value. */
-export async function fillIn(driver: BrowserDriver, place: Place, wanted: unknown, allowed: (ask: BrowseAsk) => Promise<void>): Promise<string> {
+export async function fillIn(driver: BrowserDriver, place: Place, wanted: unknown, allowed: (ask: BrowseAsk, stays: boolean) => Promise<void>): Promise<string> {
   const steps: Step[] = [];
   for (const each of Array.isArray(wanted) ? wanted : []) steps.push(await lookAt(driver, (each ?? {}) as Record<string, unknown>));
   if (steps.length === 0) throw new BrowserProblem("Say in fields what goes where: each with its ref, its field's words and the value.");
@@ -34,7 +34,7 @@ export async function fillIn(driver: BrowserDriver, place: Place, wanted: unknow
     address: place.address,
     document: place.document,
     filled: steps.map(({ label, value }) => ({ label, value })),
-  });
+  }, true);
   // All of them are still what the person saw, before the first is filled in.
   const now: Found[] = [];
   for (const { seen } of steps) {

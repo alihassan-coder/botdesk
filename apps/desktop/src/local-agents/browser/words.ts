@@ -34,44 +34,145 @@ const says = (text: string, ...any: RegExp[]): boolean => {
 
 const FINAL_WORDS = words(
   [
-    "pay|buy|order|purchase|check ?out|subscribe|unsubscribe|book|reserve|send|submit|post|publish|share|tweet|reply|comment|delete|remove|erase|trash|discard|move to (?:the )?bin|cancel|close account|deactivate|transfer|withdraw|deposit|confirm|sign|accept|agree|approve|authori[sz]e|allow|apply|donate|bid|place|invite|install|merge|deploy|save changes|finali[sz]e|(?:make|complete|finish|start|process|continue with) (?:a |the |your |my )?payment|sign out|log ?out",
+    "pay|buy|order|purchase|check ?out|subscribe|unsubscribe|book|reserve|send|submit|post|publish|share|tweet|reply|comment|delete|remove|erase|trash|discard|move to (?:the )?bin|cancel|close account|deactivate|transfer|withdraw|deposit|confirm|sign|accept|agree|approve|authori[sz]e|allow|apply(?! (?:all )?(?:filters?|sort(?:ing)?|selection)(?![\\p{L}]))|donate|refund|revoke|terminate|suspend|void|reject|decline|refuse|disable|destroy|wipe|purge|block|ban|disconnect|unlink|charge|renew|upgrade|downgrade|factory reset|reset (?:(?:the|my|your|this) )?(?:password|account|device|data|settings|everything)|empty (?:the )?(?:trash|bin)|leave (?:the |this )?(?:group|team|channel|organi[sz]ation|workspace)|bid|place|invite|install|merge|deploy|save changes|finali[sz]e|(?:make|complete|finish|start|process|continue with) (?:a |the |your |my )?payment|sign out|log ?out",
     // German
-    "kaufen|bestellen|bezahlen|zahlen|zahlung (?:abschließen|bestätigen|ausführen)|überweisen|senden|absenden|abschicken|verschicken|löschen|entfernen|in den papierkorb|buchen|reservieren|bestätigen|veröffentlichen|teilen|kündigen|stornieren|zustimmen|akzeptieren|genehmigen|unterschreiben|abmelden|spenden",
+    "kaufen|bestellen|bezahlen|zahlen|zahlung (?:abschließen|bestätigen|ausführen)|überweisen|senden|absenden|abschicken|verschicken|löschen|entfernen|in den papierkorb|buchen|reservieren|bestätigen|veröffentlichen|teilen|kündigen|stornieren|zustimmen|akzeptieren|genehmigen|unterschreiben|abmelden|spenden|(?:rück|zurück)?erstatten|widerrufen|sperren|blockieren|ablehnen|verweigern|beenden|deaktivieren|aussetzen",
     // French
-    "acheter|payer|régler|commander|envoyer|supprimer|effacer|mettre à la corbeille|réserver|confirmer|publier|partager|valider|virer|transférer|annuler|résilier|accepter|approuver|autoriser|signer|se désabonner|se déconnecter",
+    "acheter|payer|régler|commander|envoyer|supprimer|effacer|mettre à la corbeille|réserver|confirmer|publier|partager|valider|virer|transférer|annuler|résilier|accepter|approuver|autoriser|signer|se désabonner|se déconnecter|rembourser|révoquer|suspendre|refuser|rejeter|bloquer|désactiver|mettre fin|clôturer",
     // Spanish and Portuguese
-    "comprar|pagar|realizar (?:el )?pago|efetuar pagamento|finalizar|pedir|enviar|mandar|transferir|eliminar|borrar|mover a la papelera|mover para (?:a )?lixeira|reservar|confirmar|publicar|compartir|compartilhar|partilhar|cancelar|aceptar|aceitar|aprobar|aprovar|autorizar|firmar|assinar|excluir|apagar|encomendar|cerrar sesión|sair|doar|donar",
+    "comprar|pagar|realizar (?:el )?pago|efetuar pagamento|finalizar|pedir|enviar|mandar|transferir|eliminar|borrar|mover a la papelera|mover para (?:a )?lixeira|reservar|confirmar|publicar|compartir|compartilhar|partilhar|cancelar|aceptar|aceitar|aprobar|aprovar|autorizar|firmar|assinar|excluir|apagar|encomendar|cerrar sesión|sair|doar|donar|reembolsar|devolver|revocar|revogar|suspender|rechazar|recusar|rejeitar|bloquear|desactivar|desativar|terminar|rescindir|estornar",
     // Italian
-    "acquista|acquistare|compra|paga|pagare|ordina|ordinare|invia|inviare|trasferisci|elimina|eliminare|cancella|sposta nel cestino|prenota|prenotare|conferma|confermare|pubblica|pubblicare|condividi|annulla|accetta|approva|autorizza|firma|disdici|esci",
+    "acquista|acquistare|compra|paga|pagare|ordina|ordinare|invia|inviare|trasferisci|elimina|eliminare|cancella|sposta nel cestino|prenota|prenotare|conferma|confermare|pubblica|pubblicare|condividi|annulla|accetta|approva|autorizza|firma|disdici|esci|rimborsa|rimborsare|revoca|revocare|sospendi|sospendere|rifiuta|rifiutare|blocca|bloccare|disattiva|termina",
     // Dutch
-    "kopen|betalen|afrekenen|bestel|verzenden|versturen|verstuur|overmaken|overboeken|verwijderen|verwijder|naar prullenbak|boeken|reserveren|bevestigen|bevestig|publiceren|plaatsen|delen|annuleren|opzeggen|accepteren|goedkeuren|ondertekenen|uitloggen",
+    "kopen|betalen|afrekenen|bestel|verzenden|versturen|verstuur|overmaken|overboeken|verwijderen|verwijder|naar prullenbak|boeken|reserveren|bevestigen|bevestig|publiceren|plaatsen|delen|annuleren|opzeggen|accepteren|goedkeuren|ondertekenen|uitloggen|terugbetalen|intrekken|blokkeren|weigeren|afwijzen|opschorten|beëindigen|deactiveren",
     // Polish
-    "kup|kupuję|kup teraz|zapłać|płacę|zamów|zamawiam|wyślij|przelej|wykonaj przelew|usuń|przenieś do kosza|zarezerwuj|rezerwuj|potwierdź|potwierdzam|opublikuj|udostępnij|anuluj|akceptuj|akceptuję|zatwierdź|podpisz|wypisz się|wyloguj",
+    "kup|kupuję|kup teraz|zapłać|płacę|zamów|zamawiam|wyślij|przelej|wykonaj przelew|usuń|przenieś do kosza|zarezerwuj|rezerwuj|potwierdź|potwierdzam|opublikuj|udostępnij|anuluj|akceptuj|akceptuję|zatwierdź|podpisz|wypisz się|wyloguj|zwróć|unieważnij|zawieś|odrzuć|zablokuj|odwołaj|zakończ|dezaktywuj",
     // Turkish
-    "satın al|öde|ödeme yap|ödemeyi tamamla|sipariş ver|gönder|havale (?:et|yap)|aktar|sil|çöpe taşı|rezervasyon yap|rezerve et|onayla|yayınla|paylaş|iptal et|kabul et|izin ver|imzala|çıkış yap",
+    "satın al|öde|ödeme yap|ödemeyi tamamla|sipariş ver|gönder|havale (?:et|yap)|aktar|sil|çöpe taşı|rezervasyon yap|rezerve et|onayla|yayınla|paylaş|iptal et|kabul et|izin ver|imzala|çıkış yap|iade et|kaldır|askıya al|reddet|engelle|devre dışı bırak|sonlandır",
   ].join("|"),
 );
 const FINAL_PARTS = parts(
   [
-    "购买|支付|付款|结算|下单|订购|转账|汇款|发送|发表|删除|移除|回收站|提交|发布|分享|预订|预约|取消|同意|接受|批准|授权|签署|退订|退出登录|确认",
-    "購買|結帳|下單|訂購|轉帳|匯款|發送|傳送|送出|刪除|發佈|發布|預訂|同意|接受|批准|授權|簽署|登出|確認",
-    "購入|支払|注文|振込|振り込|送金|送信|削除|ゴミ箱|投稿|公開する|共有|予約|キャンセル|承認|許可|同意|署名|解約|退会|ログアウト|確認する|確定",
-    "구매|결제|주문|송금|이체|보내기|전송|삭제|휴지통|게시|공유|예약|취소|승인|동의|허용|서명|로그아웃|확인",
-    "купить|оплат|заплатить|заказать|отправ|перевести|удалить|в корзину удал|опубликовать|поделиться|забронировать|отменить|подтвер|принять|разрешить|подписать|выйти",
-    "شراء|اشتر|دفع|ادفع|سداد|اطلب|إرسال|ارسال|أرسل|تحويل|حذف|احذف|إزالة|سلة المهملات|تأكيد|أكد|نشر|انشر|مشاركة|حجز|احجز|إلغاء|موافق|قبول|اسمح|توقيع|تسجيل الخروج",
-    "خریدیں|ادائیگی|ادا کریں|آرڈر کریں|بھیجیں|بھیج دیں|منتقل کریں|ٹرانسفر کریں|حذف کریں|ہٹائیں|مٹائیں|تصدیق|شائع کریں|شیئر کریں|بک کریں|منسوخ کریں|منظور|قبول کریں|اجازت دیں|دستخط|لاگ آؤٹ",
-    "खरीदें|भुगतान|ऑर्डर करें|भेजें|ट्रांसफर करें|हटाएं|हटाएँ|मिटाएं|मिटाएँ|पुष्टि|प्रकाशित करें|साझा करें|शेयर करें|बुक करें|रद्द करें|स्वीकार करें|स्वीकृत|अनुमति दें|हस्ताक्षर|लॉग आउट",
-    "কিনুন|পরিশোধ|অর্ডার করুন|পাঠান|মুছুন|নিশ্চিত করুন|প্রকাশ করুন|বাতিল করুন",
+    "购买|支付|付款|结算|下单|订购|转账|汇款|发送|发表|删除|移除|回收站|提交|发布|分享|预订|预约|取消|同意|接受|批准|授权|签署|退订|退出登录|确认|退款|撤销|终止|拒绝|停用|封禁|吊销",
+    "購買|結帳|下單|訂購|轉帳|匯款|發送|傳送|送出|刪除|發佈|發布|預訂|同意|接受|批准|授權|簽署|登出|確認|退款|撤銷|終止|拒絕|停用|封鎖",
+    "購入|支払|注文|振込|振り込|送金|送信|削除|ゴミ箱|投稿|公開する|共有|予約|キャンセル|承認|許可|同意|署名|解約|退会|ログアウト|確認する|確定|返金|取り消|停止する|拒否|無効に|ブロックする",
+    "구매|결제|주문|송금|이체|보내기|전송|삭제|휴지통|게시|공유|예약|취소|승인|동의|허용|서명|로그아웃|확인|환불|해지|정지|거부|차단",
+    "купить|оплат|заплатить|заказать|отправ|перевести|удалить|в корзину удал|опубликовать|поделиться|забронировать|отменить|подтвер|принять|разрешить|подписать|выйти|вернуть деньги|оформить возврат|отозвать|заблокировать|отклонить|приостановить|прекратить",
+    "شراء|اشتر|دفع|ادفع|سداد|اطلب|إرسال|ارسال|أرسل|تحويل|حذف|احذف|إزالة|سلة المهملات|تأكيد|أكد|نشر|انشر|مشاركة|حجز|احجز|إلغاء|موافق|قبول|اسمح|توقيع|تسجيل الخروج|استرداد|إبطال|إنهاء|رفض|حظر|إيقاف",
+    "خریدیں|ادائیگی|ادا کریں|آرڈر کریں|بھیجیں|بھیج دیں|منتقل کریں|ٹرانسفر کریں|حذف کریں|ہٹائیں|مٹائیں|تصدیق|شائع کریں|شیئر کریں|بک کریں|منسوخ کریں|منظور|قبول کریں|اجازت دیں|دستخط|لاگ آؤٹ|رقم واپس|معطل کریں|مسترد|بلاک کریں|ختم کریں",
+    "खरीदें|भुगतान|ऑर्डर करें|भेजें|ट्रांसफर करें|हटाएं|हटाएँ|मिटाएं|मिटाएँ|पुष्टि|प्रकाशित करें|साझा करें|शेयर करें|बुक करें|रद्द करें|स्वीकार करें|स्वीकृत|अनुमति दें|हस्ताक्षर|लॉग आउट|रिफंड|धनवापसी|निरस्त करें|निलंबित करें|अस्वीकार|ब्लॉक करें|समाप्त करें",
+    "কিনুন|পরিশোধ|অর্ডার করুন|পাঠান|মুছুন|নিশ্চিত করুন|প্রকাশ করুন|বাতিল করুন|ফেরত দিন|প্রত্যাখ্যান করুন|ব্লক করুন",
   ].join("|"),
 );
 
 /** On a button: it can't be taken back, or it reaches others. */
 export const soundsFinal = (label: string): boolean => says(label, FINAL_WORDS, FINAL_PARTS);
 
+/** Yes, in a dialog: it says nothing of what to. */
+const AGREEING = [
+  new RegExp(
+    "^(?:yes|yep|yeah|ok|okay|sure|i'?m sure|i (?:understand|agree)|understood|got it|go ahead|do it|proceed|continue|ja|jawohl|in ordnung|einverstanden|verstanden|fortfahren|oui|d'accord|compris|continuer|sí|si|vale|de acuerdo|entendido|continuar|sim|certo|prosseguir|sì|va bene|procedi|continua|akkoord|begrepen|doorgaan|tak|dobrze|rozumiem|kontynuuj|evet|tamam|anladım|devam(?: et)?)(?![\\p{L}\\p{N}])",
+    "iu",
+  ),
+  /^(?:是|好|确定|確定|继续|繼續|はい|了解|続行|続ける|네|예|계속|да(?!\p{L})|хорошо|продолжить|ок(?!\p{L})|نعم|حسن|متابعة|استمرار|ہاں|جی ہاں|ٹھیک|جاری رکھیں|हाँ|हां|ठीक|जारी रखें|হ্যাঁ|ঠিক)/iu,
+];
+/** No, or not now. */
+const REFUSING = [
+  new RegExp(
+    "^(?:no|nope|cancel|close|dismiss|not now|maybe later|later|never mind|nevermind|keep|don't|do not|skip|nein|abbrechen|schließen|nicht jetzt|später|behalten|non|annuler|fermer|plus tard|pas maintenant|cancelar|cerrar|ahora no|não|fechar|agora não|annulla|chiudi|non ora|nee|annuleren|sluiten|niet nu|nie|anuluj|zamknij|hayır|iptal|vazgeç|kapat|şimdi değil)(?![\\p{L}\\p{N}])",
+    "iu",
+  ),
+  /^(?:取消|否|不|关闭|關閉|いいえ|キャンセル|閉じる|아니|취소|닫기|нет(?!\p{L})|отмена|закрыть|не сейчас|لا(?!\p{L})|إلغاء|إغلاق|ليس الآن|نہیں|منسوخ|بند کریں|नहीं|रद्द|बंद करें|না|বাতিল|বন্ধ|[×✕✖xX]$)/iu,
+];
+export const soundsAgreeing = (label: string): boolean => says(label.trim(), ...AGREEING);
+export const soundsRefusing = (label: string): boolean => says(label.trim(), ...REFUSING);
+
+/** All that's written on a button is one of these, and nothing else. */
+const only = (list: string): RegExp => new RegExp(`^(?:${list})[.!…]*$`, "iu");
+const saysOnly = (label: string, any: RegExp): boolean => {
+  const pieces = label.split("·").map((piece) => plain(piece).replace(/\s+/g, " ").trim()).filter(Boolean);
+  return pieces.length > 0 && pieces.every((piece) => any.test(piece) || any.test(inLatin(piece)));
+};
+/** It takes a box off the page. */
+const CLOSING = only(
+  "(?:cancel|close|dismiss)(?: (?:this )?(?:dialog|window|popup|pop-up|modal|menu|panel|box))?|not now|maybe later|later|never ?mind|no,? thanks|no,? thank you|" +
+    "abbrechen|schließen|nicht jetzt|später|nein,? danke|annuler|fermer|plus tard|pas maintenant|non,? merci|cancelar|cerrar|ahora no|no,? gracias|fechar|agora não|não,? obrigad[oa]|annulla|chiudi|non ora|no,? grazie|" +
+    "annuleren|sluiten|niet nu|nee,? bedankt|anuluj|zamknij|nie teraz|nie,? dziękuję|iptal|kapat|vazgeç|şimdi değil|取消|关闭|關閉|キャンセル|閉じる|취소|닫기|отмена|закрыть|не сейчас|нет,? спасибо|إلغاء|إغلاق|ليس الآن|منسوخ کریں|بند کریں|रद्द करें|बंद करें|বাতিল|বন্ধ করুন|[×✕✖x]",
+);
+/** It shows the next of what's there, or more of it. */
+const TURNING = only(
+  "(?:next|previous|prev|(?:go )?back)(?: (?:slide|image|photo|picture|page|month|week|day|result|results|item|video|step))?|(?:show|see|view|load|read) (?:more|less)|more|" +
+    "weiter|zurück|nächste[rs]?(?: \\p{L}+)?|vorherige[rs]?(?: \\p{L}+)?|mehr (?:anzeigen|laden)|suivante?|précédente?|retour|(?:voir|afficher) plus|siguiente|anterior|atrás|volver|(?:ver|mostrar) más|próxim[oa]|voltar|ver mais|avanti|indietro|successiv[oa]|precedente|mostra altro|" +
+    "volgende|vorige|terug|meer (?:tonen|laden)|następn[aey]|poprzedni[ae]?|wstecz|dalej|sonraki|önceki|geri|ileri|[上下]一?[页頁张張步个個]|返回|次へ|前へ|戻る|다음|이전|뒤로|далее|дальше|назад|вперёд|следующ(?:ая|ий|ее)|предыдущ(?:ая|ий|ее)|التالي|السابق|رجوع|اگلا|پچھلا|واپس|अगला|पिछला|वापस|[›»→❯▶‹«←❮◀]",
+);
+/** It opens an empty message to write, where nothing is written yet. */
+const WRITING = only(
+  "reply(?: (?:to )?all)?|forward|compose|new (?:message|e-?mail)|write (?:an? )?(?:message|e-?mail)|(?:allen )?antworten|weiterleiten|neue (?:nachricht|e-?mail)|verfassen|répondre(?: à tous)?|nouveau message|responder(?: a todos)?|reenviar|redactar|nuevo mensaje|encaminhar|nova mensagem|escrever|" +
+    "rispondi(?: a tutti)?|inoltra|nuovo messaggio|scrivi|(?:allen )?beantwoorden|doorsturen|nieuw bericht|opstellen|odpowiedz(?: wszystkim)?|nowa wiadomość|yanıtla|yeni ileti|回复|回覆|写信|撰写|撰寫|返信|新規作成|답장|ответить(?: всем)?|написать|الرد|رد|رسالة جديدة|جواب دیں|जवाब दें|उत्तर दें",
+);
+export const soundsClosing = (label: string): boolean => saysOnly(label, CLOSING);
+export const soundsTurning = (label: string): boolean => saysOnly(label, TURNING);
+export const soundsWriting = (label: string): boolean => saysOnly(label, WRITING);
+
+/* What a cookie notice says, and what's on its buttons. */
+const COOKIES = [words("cookies?|gdpr|traceurs|ciasteczk\\p{L}*|çerez\\p{L}*|kakor"), parts("クッキー|쿠키|куки|تعريف الارتباط|كوكيز|کوکیز|कुकी|কুকি")];
+const ONLY_NEEDED = [
+  words(
+    "reject|decline|refuse|deny|disagree|(?:do not|don't) (?:accept|agree|allow|consent)|opt[- ]?out|without (?:accepting|agreeing|consent)|(?:only|just|strictly) (?:the )?(?:necessary|essential|required|functional)|(?:necessary|essential|required|functional)(?: cookies)?(?: only)?|" +
+      "ablehnen|nur (?:\\p{L}+ )?(?:notwendige|erforderliche|essenzielle)\\p{L}*|ohne (?:zustimmung|einwilligung|zu akzeptieren)|refuser|sans accepter|rechazar|(?:solo|sólo) (?:las )?(?:cookies )?(?:necesarias|esenciales)|rifiuta|(?:solo )?(?:i )?(?:cookie )?necessari|senza accettare|rejeitar|recusar|(?:apenas|só|somente) (?:os )?(?:cookies )?(?:necessários|essenciais)|" +
+      "weigeren|alleen (?:noodzakelijke|functionele)|odrzuć|tylko niezbędne|reddet|yalnızca gerekli|отклонить|только необходимые|avvisa",
+  ),
+  parts("拒绝|拒絕|仅必要|僅必要|仅限必要|拒否|必要な|거부|필수|رفض|الضرورية فقط|مسترد|अस्वीकार"),
+];
+const CHOOSING = [
+  words("manage|settings|preferences|options|customi[sz]e|personali[sz]e|choose|einstellungen|anpassen|optionen|paramétrer|paramètres|personnaliser|gérer|configurar|configurações|personalizar|ajustes|preferencias|preferências|opções|gerenciar|personalizza|gestisci|impostazioni|instellingen|aanpassen|ustawienia|dostosuj|ayarlar\\p{L}*|özelleştir|настро\\p{L}*"),
+  parts("设置|設定|管理|설정|إعدادات|سیٹنگ|सेटिंग"),
+];
+const SAVING = [words("save|confirm|allow (?:the )?selection|accept (?:the )?selected|auswahl|speichern|enregistrer|guardar|salvar|salva|opslaan|zapisz|kaydet|сохранить"), parts("保存|저장|حفظ|محفوظ|सहेजें")];
+const ACCEPTING = [
+  words("accept|agree|allow|consent|akzeptieren|zustimmen|erlauben|einverstanden|accepter|autoriser|j'accepte|aceptar|permitir|aceitar|accetta|accetto|consenti|accepteren|toestaan|akceptuj\\p{L}*|zezwól|zgadzam się|kabul et|izin ver|принять|разрешить|согласен"),
+  parts("同意|接受|允许|允許|許可|동의|수락|허용|موافق|قبول|السماح|منظور|स्वीकार|अनुमति"),
+];
+const KNOWN = only("ok|okay|got it|understood|i understand|verstanden|compris|entendido|capito|begrepen|rozumiem|anladım|понятно|わかりました|了解|知道了|확인|حسن[اً]?|ٹھیک ہے|ठीक है");
+export const soundsLikeCookies = (text: string): boolean => says(text, ...COOKIES);
+/** Whether it's a button of the kind a cookie notice has, whatever it agrees to. "Delete my data" may stand in one, and isn't. */
+export const soundsLikeConsent = (label: string): boolean => says(label, ...ACCEPTING, ...ONLY_NEEDED, ...CHOOSING, ...SAVING) || soundsClosing(label) || saysOnly(label, KNOWN) || soundsAgreeing(label);
+/**
+ * Of what a cookie notice offers, the choice that gives away least; -1 when there's only one that agrees to all. `ticked`:
+ * some of what it asks for is ticked already, so saving that isn't private.
+ */
+export function mostPrivateChoice(labels: string[], ticked: boolean): number {
+  const first = (is: (label: string) => boolean) => labels.findIndex(is);
+  const choices = [
+    first((label) => says(label, ...ONLY_NEEDED)),
+    ticked ? -1 : first((label) => says(label, ...SAVING) && !soundsAgreeing(label)),
+    first((label) => says(label, ...CHOOSING) && !soundsFinal(label)),
+    first(soundsClosing),
+    first((label) => saysOnly(label, KNOWN)),
+  ];
+  return choices.find((at) => at >= 0) ?? -1;
+}
+
+/** What a page's "Are you sure?" says anyway. */
+const SURE = new Set(
+  (
+    "are you sure that you want to would like do this these the it item items is be been will can can't cannot undone undo action permanently permanent really please confirm continue proceed delete remove yes no ok and or of in from for your " +
+    "möchten sie wollen willst du dies diese diesen dieses wirklich sicher sind bist dass das der die den element nicht rückgängig gemacht werden kann löschen entfernen " +
+    "êtes vous sûr sûre de vouloir voulez vraiment cet cette ce élément supprimer " +
+    "está estás seguro segura de que desea deseas quiere quieres eliminar este esta elemento"
+  ).split(" "),
+);
+/** Whether a question of a page says nothing that a person who agreed hasn't read. */
+export function addsNothing(question: string, read: string): boolean {
+  const each = (text: string) => plain(text).toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  const known = new Set(each(read));
+  return each(question).every((word) => known.has(word) || SURE.has(word));
+}
+
 /** What a link does when it's opened, without a page in between. Most links that say "order" or "book" only lead there. */
 const ACTING_WORDS = words(
   [
-    "approve|confirm|accept|agree|decline|reject|verify|validate|unsubscribe|opt[- ]?out|delete|remove|pay|authori[sz]e|allow|grant|sign ?out|log ?out|activate|deactivate|disable|cancel|withdraw|transfer|vote|rsvp",
+    "approve|confirm|accept|agree|decline|reject|verify|validate|unsubscribe|opt[- ]?out|delete|remove|pay|authori[sz]e|allow|grant|sign ?out|log ?out|activate|deactivate|disable|cancel|withdraw|transfer|vote|rsvp|refund|revoke|terminate|suspend",
     "bestätigen|genehmigen|akzeptieren|zustimmen|ablehnen|verifizieren|abbestellen|abmelden|löschen|entfernen|bezahlen|überweisen|autorisieren|erlauben|aktivieren|deaktivieren|kündigen|stornieren",
     "confirmer|approuver|accepter|refuser|vérifier|valider|se désabonner|désabonner|se désinscrire|supprimer|payer|autoriser|se déconnecter|activer|désactiver|annuler|résilier",
     "confirmar|aprobar|aprovar|aceptar|aceitar|rechazar|recusar|verificar|cancelar|darse de baja|eliminar|borrar|excluir|apagar|pagar|autorizar|cerrar sesión|sair|activar|ativar|desactivar|desativar|transferir",
@@ -94,7 +195,7 @@ const ACTING_PARTS = parts(
 );
 /** Names in addresses that do it: "/approve", "?action=delete", "/email-verification/…". */
 const ACTING_IN_ADDRESS = new Set(
-  "approve approval confirm confirmation accept agree decline reject verify verification validate unsubscribe optout delete remove destroy pay authorize authorise grant signout logout logoff activate activation deactivate disable cancel withdraw transfer vote rsvp".split(" "),
+  "approve approval confirm confirmation accept agree decline reject verify verification validate unsubscribe optout delete remove destroy pay authorize authorise grant signout logout logoff activate activation deactivate disable cancel withdraw transfer vote rsvp refund revoke terminate suspend purge wipe".split(" "),
 );
 /** Words someone looks for, or where they came from: they say nothing about what the address does. */
 const ONLY_WORDS = /^(?:q|query|search|s|k|text|term|keywords?|p|title|category|tag|sort|order|lang|hl|utm_.*|ref|source)$/i;
@@ -121,6 +222,11 @@ export function addressSoundsFinal(address: string): boolean {
   };
   return url.pathname.split("/").some(does) || [...url.searchParams].some(([name, value]) => !ONLY_WORDS.test(name) && (does(name) || does(value)));
 }
+
+/** What a form does when it's sent as an address: nobody searches at "/send". */
+const ACTING_FORM = new Set("send buy purchase order checkout book reserve subscribe donate publish submit post share bid apply charge save update create add edit".split(" "));
+export const formSoundsFinal = (address: string): boolean =>
+  addressSoundsFinal(address) || (URL.canParse(address) && [...new URL(address).pathname.split("/").slice(-1), ...[...new URL(address).searchParams].filter(([name]) => /^(?:action|do|cmd|command|op|operation|method|_method)$/i.test(name)).map(([, value]) => value)].some((part) => decoded(part).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).some((name) => ACTING_FORM.has(name))));
 
 function decoded(text: string): string {
   try {

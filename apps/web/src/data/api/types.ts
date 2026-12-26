@@ -118,6 +118,9 @@ export interface ApiBot {
   carriesOn?: boolean;
   /** ADR 0020. Left out by an older API: "browser". */
   computer?: "browser" | "cloud";
+  /** ADR 0058. Null: this server offers it to no bot. Left out by an older API. */
+  browserOnComputer?: boolean | null;
+  createdBy?: string | null;
   status: "idle" | "working" | "waiting-approval" | "sleeping" | "error";
   createdAt: string;
 }
@@ -125,7 +128,7 @@ export interface ApiBot {
 /** What you send to hire or edit a bot; the API fills in id, handle, status and createdAt. */
 export type ApiBotInput = Pick<
   ApiBot,
-  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "checksEnabled" | "carriesOn" | "computer" | "maxSteps" | "maxMinutes"
+  "name" | "role" | "description" | "instructions" | "avatarColor" | "modelId" | "backupModelId" | "securityLevel" | "monthlyBudgetUsd" | "memoryEnabled" | "checksEnabled" | "carriesOn" | "computer" | "browserOnComputer" | "maxSteps" | "maxMinutes"
 >;
 
 /* ---------- Usage and budgets ---------- */
@@ -349,7 +352,7 @@ export interface ApiApproval {
   /** JSON Schema of the tool's arguments; null if the tool is gone. */
   argsSchema: Record<string, unknown> | null;
   preview: { label: string; value: string }[];
-  /** What a bot filled in on a page, before something final there (ADR 0058). Older APIs leave it out. */
+  /** What goes along with something final on a page, whoever filled it in (ADR 0058). Older APIs leave it out. */
   filled?: { label: string; value: string }[];
   status: ApiApprovalStatus;
   requestedAt: string;

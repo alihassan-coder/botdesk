@@ -132,6 +132,10 @@ export interface Bot {
   carriesOn?: boolean;
   /** What it works on besides apps (ADR 0020): Files and a browser, or Files and its own cloud computer. */
   computer: BotComputer;
+  /** Websites in a browser on the member's computer it works on (ADR 0058). Null or missing: this server doesn't offer it. */
+  browserOnComputer?: boolean | null;
+  /** Who made it. Missing: an older API, or that person is gone. */
+  createdBy?: ID | null;
 }
 
 /** "browser": Files and a browser (the default). "cloud": Files and its own cloud computer, with a shell and a screen. */
@@ -470,7 +474,7 @@ export interface Approval {
   tainted?: boolean;
   /** The exact action, as label/value rows. */
   preview: { label: string; value: string }[];
-  /** In its browser on a member's computer (ADR 0058): what the bot filled in that goes along with this step. */
+  /** In its browser on a member's computer (ADR 0058): what goes along with this step, whoever filled it in. */
   filled?: { label: string; value: string }[];
   /** What the bot asked for, and the schema the Edit form is built from. */
   args?: Record<string, unknown>;

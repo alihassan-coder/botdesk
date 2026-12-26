@@ -124,6 +124,11 @@ FROM_OUTSIDE = ("from-botdesk", "from-the-web")
 ANOTHER_QUESTION = (
     "This isn't what was asked before under the same number, so the answer doesn't count for it. Ask anew."
 )
+# The bot's browser on the computer it works on was never switched on, or was switched off meanwhile (ADR 0058).
+NO_BROWSER = (
+    "This bot may not use websites in a browser on this computer. An owner, an admin or whoever made the bot can "
+    "switch that on in the bot's settings. Go on without it, or say that you need it."
+)
 
 
 # What people see of a turn
@@ -603,6 +608,14 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     add_event(db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="tool_finished", data=finished)
 
 
+async def may_browse(db: AsyncSession, bot_id: uuid.UUID, settings: Settings) -> bool:
+    """Whether this bot has a browser of its own on the computer it works on (ADR 0058): someone switched it on
+    for the bot, and the server's owner didn't stop it for all. Asked anew at every step, so off is off at once."""
+    if not settings.browser_on_own_computers:
+        return False
+    return bool(await db.scalar(select(Bot.browser_on_computer).where(Bot.id == bot_id)))
+
+
 async def ask_permission(
     db: AsyncSession, desktop_id: uuid.UUID, turn_id: uuid.UUID, ask: PermissionAsk, settings: Settings, *, tell: Tell
 ) -> PermissionAnswer:
@@ -617,6 +630,8 @@ async def ask_permission(
         raise Conflict(NOT_WORKING)
     if not await requester_is_there(db, turn):  # only they may answer, and they can't see it any more
         raise Conflict(NOT_THERE)
+    if ask.kind in BROWSES and not await may_browse(db, run.bot_id, settings):
+        return PermissionAnswer(decision="deny", message=NO_BROWSER)
     tool_call_id = _call_id(QUESTION, ask.request_id)
     tool = _asked_name(turn.agent, ask)
     # Which kind of step it is belongs to what a person agreed to in the browser: a click there can be final or not.

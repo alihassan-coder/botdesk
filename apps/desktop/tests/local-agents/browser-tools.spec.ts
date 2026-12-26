@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Found, PageElement, PageView, Place } from "../../src/local-agents/browser/page";
+import { isInside, understood, type Around, type Found, type Listed, type PageElement, type PageView, type Place } from "../../src/local-agents/browser/page";
 import { browse, BrowserProblem, type BrowseAsk, type BrowserDriver, type Reach } from "../../src/local-agents/browser/tools";
 import { isResults } from "../../src/local-agents/browser/results";
 import { addressSoundsFinal, holdsAccountNumber, linkSoundsFinal, soundsFinal } from "../../src/local-agents/browser/words";
@@ -31,6 +31,11 @@ class PretendWindow implements BrowserDriver {
   /** Of all the fields on the page. */
   names = "";
   filled: Found["filled"] = [];
+  row: string[] = [];
+  says = ["Your cart"];
+  /** Of the dropdown. */
+  options = ["41", "42"];
+  around = async (): Promise<Around> => ({ words: this.row.length > 0 ? this.row : this.says, more: false });
   did: string[] = [];
   reach: Reach | null = null;
   /** The document that's open: a new one with every page. */
@@ -38,8 +43,9 @@ class PretendWindow implements BrowserDriver {
   place = (): Place | null => (this.url ? { document: this.document, address: this.url } : null);
   keepTo = (reach: Reach) => void (this.reach = reach);
   async view(): Promise<PageView> {
-    return { url: this.url!, title: "Shop", text: "Your cart", elements: this.elements };
+    return { url: this.url!, title: "Shop", text: "Your cart", elements: await this.list() };
   }
+  list = async (): Promise<Listed[]> => this.elements.map((each) => ({ ...each, around: "" }));
   async open(url: string) {
     this.did.push(`open ${url}`);
     this.url = url;
@@ -50,17 +56,19 @@ class PretendWindow implements BrowserDriver {
     this.url = url;
     return this.view();
   }
-  async look(script: string) {
-    const element = this.elements.find((each) => script.includes(`numbered("${each.ref}")`));
-    return element ? { element, x: element.ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled } : null;
+  async inspect(ref: number): Promise<Found | null> {
+    const element = this.elements.find((each) => each.ref === ref);
+    if (!element) return null;
+    const [about, along] = [{ ...element, ref: 0 }, this.filled.map(({ label, value }) => [label, value])].map((each) => JSON.stringify(each));
+    return understood({ closed: { frame: false, part: false }, there: [], popup: null, beside: [], options: element.tag === "select" ? this.options : null, sendsAtOnce: false, ticked: null, element, x: ref * 10, y: 5, blocked: this.blocked, paying: this.paying, names: this.names, filled: this.filled, row: this.row, heading: "", isListed: this.row.length > 0, alike: { count: 1, nth: 1 }, about, along }, this.place()!);
   }
-  async click({ element }: Found, yes: boolean) {
+  async click({ element }: Found, yes: string) {
     this.did.push(`click ${element.ref}${yes ? " (yes)" : ""}`);
   }
-  async type({ element }: Found, text: string, enter: boolean, yes: boolean) {
+  async type({ element }: Found, text: string, enter: boolean, yes: string) {
     this.did.push(`type ${element.ref} ${text}${enter ? " ⏎" : ""}${yes ? " (yes)" : ""}`);
   }
-  async pick({ element }: Found, option: string, yes: boolean) {
+  async pick({ element }: Found, option: string, yes: string) {
     if (option !== "42") return ["41", "42"];
     this.did.push(`pick ${element.ref} ${option}${yes ? " (yes)" : ""}`);
     return null;
@@ -69,6 +77,9 @@ class PretendWindow implements BrowserDriver {
     this.did.push("back");
   }
   settled = () => this.view();
+  rests = async () => {};
+  notice = async () => null;
+  leadsInside = async (url: string) => isInside(url);
   picture = async () => "browser/page.png";
   async show() {
     this.did.push("show");
@@ -182,6 +193,8 @@ test("nothing is done on a page that changed while a person decided", async () =
     (window: PretendWindow) => (window.document = "2"), // loaded again
     (window: PretendWindow) => (window.elements[3] = el(4, "button", "Place order", { type: "submit", submits: true, form: form("post", { to: "https://evil.example.net/" }) })),
     (window: PretendWindow) => (window.elements = []),
+    (window: PretendWindow) => (window.row = ["Invoice 1043", "Omar"]), // the same button in another row
+    (window: PretendWindow) => (window.says = ["Your cart", "Total: $500"]),
   ]) {
     const world = setUp(() => (change(world.window), true));
     expect(await world.call("click", { ref: 4, what: "Place order" })).toMatchObject({ isError: true, text: expect.stringContaining("changed meanwhile") });
@@ -275,16 +288,16 @@ test("what an allowed step may lead to: its site, and others only when the serve
   const window = new PretendWindow();
   for (const elsewhere of [true, false]) {
     await browse(window, async () => ({ allowed: true, elsewhere }), "browser__click", { ref: 3, what: "Add to cart" });
-    expect(window.reach).toEqual({ sites: ["shop.example.com", "shop.example.com"], elsewhere });
+    expect(window.reach).toEqual({ sites: ["shop.example.com", "shop.example.com"], elsewhere, address: SHOP, isFinal: false });
   }
   await browse(window, async () => ({ allowed: true }), "browser__open", { url: "https://other.example.org/" });
-  expect(window.reach).toEqual({ sites: ["other.example.org"], elsewhere: false });
+  expect(window.reach).toEqual({ sites: ["other.example.org"], elsewhere: false, address: "https://other.example.org/", isFinal: false });
 });
 
 test("a form that goes to another site is asked with that site's name", async () => {
   const { window, asked, call } = setUp();
   const elsewhere = form("get", { to: "https://evil.example.net/collect" });
-  window.elements = [el(1, "input", "Search", { type: "search", searches: true, form: elsewhere }), el(2, "button", "Go on", { type: "submit", submits: true, form: elsewhere }), el(3, "input", "Search", { type: "search", searches: true, form: form("get", { to: "http://192.168.1.1/apply" }) })];
+  window.elements = [el(1, "input", "Search", { type: "search", searches: true, form: elsewhere }), el(2, "button", "Go on", { type: "submit", submits: true, form: elsewhere }), el(3, "input", "Search", { type: "search", searches: true, form: form("get", { to: "http://192.168.1.1/find" }) })];
   await call("search", { ref: 1, text: "boots" });
   await call("click", { ref: 2, what: "Go on" });
   await call("type", { ref: 1, field: "Search", text: "boots" }); // nothing is sent yet
@@ -297,9 +310,35 @@ test("a form that goes to another site is asked with that site's name", async ()
   ]);
 });
 
+test("taking something back, away or from someone is final in every language", async () => {
+  for (const words of [
+    ...["Refund", "Revoke access", "Terminate", "Suspend account", "Void", "Reject", "Decline", "Block", "Disconnect", "Reset password", "Erstatten", "Widerrufen", "Sperren", "Ablehnen", "Rembourser", "Révoquer", "Suspendre", "Refuser", "Reembolsar", "Revocar", "Suspender", "Rechazar"],
+    ...["Rimborsa", "Revoca", "Sospendi", "Rifiuta", "Estornar", "Revogar", "Recusar", "Terugbetalen", "Intrekken", "Blokkeren", "Weigeren", "Zwróć pieniądze", "Unieważnij", "Zawieś", "Odrzuć", "İade et", "Erişimi kaldır", "Askıya al", "Reddet"],
+    ...["退款", "撤销", "终止", "拒绝", "撤銷", "終止", "拒絕", "返金", "取り消し", "停止する", "拒否", "환불", "해지", "정지", "거부", "Вернуть деньги", "Отозвать", "Заблокировать", "Отклонить", "استرداد", "إبطال", "إنهاء", "رفض", "رقم واپس کریں", "معطل کریں", "مسترد کریں", "रिफंड", "निरस्त करें", "निलंबित करें", "अस्वीकार करें"],
+  ])
+    expect(soundsFinal(words), words).toBe(true);
+  for (const words of ["Apply filters", "Show more", "Next", "Details", "Weiter", "Suivant", "Filter anwenden", "下一步", "التالي"]) expect(soundsFinal(words), words).toBe(false);
+});
+
+test("when the browser doesn't answer after something was pressed, the bot hears that it may have been done", async () => {
+  const { window, call } = setUp();
+  for (const failure of [new Error("Input.dispatchMouseEvent: no answer"), new BrowserProblem("The website didn't answer in time.")]) {
+    window.settled = async () => Promise.reject(failure);
+    for (const [name, args] of [["click", { ref: 4, what: "Place order" }], ["type", { ref: 11, field: "Write a message", text: "Hi", enter: true }], ["choose", { ref: 8, field: "Size", option: "42" }]] as const) {
+      const { isError, text } = await call(name, args);
+      expect([isError, text], name).toEqual([true, expect.stringContaining("may have been done")]);
+      expect(text, name).not.toContain("Try once more");
+    }
+  }
+  // Nothing was done yet: then that's what it hears.
+  window.click = async () => Promise.reject(new BrowserProblem("The page changed meanwhile, so nothing was done. Read it again."));
+  expect((await call("click", { ref: 4, what: "Place order" })).text).not.toContain("may have been done");
+});
+
 test("an option of a dropdown can be final too", async () => {
   const { window, asked, call } = setUp();
   window.pick = async ({ element }, option, yes) => (window.did.push(`pick ${element.ref} ${option}${yes ? " (yes)" : ""}`), null);
+  window.options = ["42", "Delete conversation"];
   for (const option of ["42", "Delete conversation"]) await call("choose", { ref: 8, field: "Size", option });
   expect([asked.map((ask) => ask.kind), window.did]).toEqual([["use", "final"], ["pick 8 42", "pick 8 Delete conversation (yes)"]]);
 });
@@ -337,18 +376,24 @@ test("something final is asked with all that was filled in, never a private fiel
   const { window, asked, call } = setUp();
   const message = "Hi Sara,\n".repeat(400);
   window.filled = [
-    { label: "To", value: "sara@example.com", element: el(0, "input", "To") },
-    { label: "Message", value: message, element: el(0, "textarea", "Message") },
-    { label: "PIN", value: "1234", element: el(0, "input", "PIN", { type: "text" }) },
-    { label: "Subject", value: "", element: el(0, "input", "Subject") },
+    { label: "To", value: "sara@example.com", element: el(0, "input", "To"), mark: 1 },
+    { label: "Message", value: message, element: el(0, "textarea", "Message"), mark: 2 },
+    { label: "PIN", value: "1234", element: el(0, "input", "PIN", { type: "text" }), mark: 2 },
+    { label: "Subject", value: "", element: el(0, "input", "Subject"), mark: 2 },
   ];
   await call("click", { ref: 10, what: "Go on" });
   expect(asked[0]).toMatchObject({ kind: "final", filled: [{ label: "To", value: "sara@example.com" }, { label: "Message", value: message }] });
   await call("click", { ref: 3, what: "Add to cart" });
   expect(asked[1]).not.toHaveProperty("filled");
 
-  const changed = setUp(() => (changed.window.filled = [{ label: "To", value: "eve@example.com", element: el(0, "input", "To") }]).length > 0);
-  changed.window.filled = [{ label: "To", value: "sara@example.com", element: el(0, "input", "To") }];
+  const changed = setUp(() => (changed.window.filled = [{ label: "To", value: "eve@example.com", element: el(0, "input", "To"), mark: 1 }]).length > 0);
+  changed.window.filled = [{ label: "To", value: "sara@example.com", element: el(0, "input", "To"), mark: 1 }];
   expect((await changed.call("click", { ref: 10, what: "Go on" })).text).toContain("changed meanwhile");
   expect(changed.window.did).toEqual([]);
+});
+
+test("which addresses are in the person's own network", () => {
+  const inside = "localhost router printer.local nas.lan wiki.corp files.internal tv.home hub.home.arpa intra.intranet server.private pc.localdomain fritz.box nas.fritz.box speedport.ip 127.0.0.1 10.1.2.3 192.168.178.1 172.20.0.1 169.254.1.1 100.100.1.1 0.0.0.0 2130706433 0x7f.1 224.0.0.1 [::1] [::] [fd00::1] [fe80::1] [fec0::1] [::ffff:192.168.1.1] [::192.168.1.1] [64:ff9b::c0a8:101]";
+  for (const host of inside.split(" ")) expect(isInside(`http://${host}/`), host).toBe(true);
+  for (const host of "example.com home.example.com my-fritz.box.example.com cheap.box 8.8.8.8 172.32.0.1 100.128.0.1 [2606:4700::1111] example.homes corp.com".split(" ")) expect(isInside(`https://${host}/`), host).toBe(false);
 });

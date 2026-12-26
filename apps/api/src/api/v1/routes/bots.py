@@ -11,8 +11,8 @@ router = APIRouter(prefix="/orgs/{org_id}/bots", tags=["bots"])
 
 
 @router.get("")
-async def list_bots(access: OrgAccess, db: Db) -> list[BotOut]:
-    return await bot_controller.list_bots(db, access)
+async def list_bots(access: OrgAccess, db: Db, settings: AppSettings) -> list[BotOut]:
+    return await bot_controller.list_bots(db, access, settings)
 
 
 def _warm_price(background: BackgroundTasks, runs: Runs, access: OrgAccess, bot: BotOut) -> None:
@@ -35,8 +35,8 @@ async def create_bot(
 
 
 @router.get("/{bot_id}")
-async def get_bot(bot_id: uuid.UUID, access: OrgAccess, db: Db) -> BotOut:
-    return await bot_controller.get_bot(db, access, bot_id)
+async def get_bot(bot_id: uuid.UUID, access: OrgAccess, db: Db, settings: AppSettings) -> BotOut:
+    return await bot_controller.get_bot(db, access, bot_id, settings)
 
 
 @router.patch("/{bot_id}")
@@ -50,7 +50,9 @@ async def update_bot(
     background: BackgroundTasks,
 ) -> BotOut:
     """Only the fields sent change. Changing `monthlyBudgetUsd` takes an owner or admin.
-    `computer`: "browser" or "cloud" (its own cloud computer; needs the organization's Orgo key)."""
+    `computer`: "browser" or "cloud" (its own cloud computer; needs the organization's Orgo key).
+    `browserOnComputer`: websites in a browser on the member's computer it works on; switching it on takes an
+    owner, an admin or the bot's creator."""
     bot = await bot_controller.update_bot(db, access, bot_id, body, settings, runs)
     if body.model_id:
         _warm_price(background, runs, access, bot)

@@ -1,6 +1,8 @@
 import httpx
 
-from tests.conftest import sign_up
+from src.controllers.bot_controller import BROWSER_NOT_HERE, BROWSER_NOT_YOURS
+from tests.account.test_members import _sign_in, _team
+from tests.conftest import TEST_SETTINGS, FakeProviders, api_client, sign_up
 
 
 async def _bots_url(client: httpx.AsyncClient) -> str:
@@ -67,3 +69,41 @@ async def test_bots_are_private_to_their_organization(client: httpx.AsyncClient)
     assert (await client.get(alis_bots)).status_code == 404  # not her organization
     assert (await client.get(f"{saras_bots}/{bot['id']}")).status_code == 404  # not her bot
     assert (await client.get(saras_bots)).json() == []
+
+
+async def test_only_an_admin_or_whoever_made_the_bot_lets_it_use_websites_on_a_computer(
+    client: httpx.AsyncClient,
+) -> None:
+    """The right to a bot's own account in an app (ADR 0058)."""
+    org_id, _, sara_id = await _team(client)
+    bots = f"/api/v1/orgs/{org_id}/bots"
+    hers = (await client.post(bots, json={"name": "Sara's"})).json()
+    assert (hers["browserOnComputer"], hers["createdBy"]) == (False, sara_id)
+    await _sign_in(client, "ali@acme.dev")
+    owners_bot = (await client.post(bots, json={"name": "Owner's"})).json()
+    await _sign_in(client, "sara@acme.dev")
+
+    refused = await client.patch(f"{bots}/{owners_bot['id']}", json={"browserOnComputer": True})
+    allowed = await client.patch(f"{bots}/{hers['id']}", json={"browserOnComputer": True})
+
+    assert (refused.status_code, refused.json()["detail"]) == (403, BROWSER_NOT_YOURS)
+    assert (allowed.status_code, allowed.json()["browserOnComputer"]) == (200, True)
+
+    await _sign_in(client, "ali@acme.dev")
+    assert (await client.patch(f"{bots}/{owners_bot['id']}", json={"browserOnComputer": True})).status_code == 200
+    await _sign_in(client, "sara@acme.dev")
+    # Everyone may save the bot as it is, and switch it off: that takes nothing away from anyone's safety.
+    for on in (True, False):
+        saved = await client.patch(f"{bots}/{owners_bot['id']}", json={"browserOnComputer": on, "role": "Shop"})
+        assert (saved.status_code, saved.json()["browserOnComputer"]) == (200, on)
+
+
+async def test_a_server_that_doesnt_offer_it_says_so_with_the_bot(providers: FakeProviders) -> None:
+    settings = TEST_SETTINGS.model_copy(update={"browser_on_own_computers": False})
+    async with api_client(settings, providers) as (_, client):
+        bots = await _bots_url(client)
+        bot = (await client.post(bots, json={"name": "Inbox"})).json()
+        assert bot["browserOnComputer"] is None  # neither on nor off: no switch is shown
+        refused = await client.patch(f"{bots}/{bot['id']}", json={"browserOnComputer": True})
+        assert (refused.status_code, refused.json()["detail"]) == (400, BROWSER_NOT_HERE)
+        assert [each["browserOnComputer"] for each in (await client.get(bots)).json()] == [None]

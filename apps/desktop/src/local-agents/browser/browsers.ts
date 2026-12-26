@@ -8,7 +8,8 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
 import { Chrome, findBrowser, hasScreen } from "./chrome";
-import { BrowserProblem, browse, type AskToBrowse, type BrowserDriver, type Reach } from "./tools";
+import { BrowserProblem, type AskToBrowse, type BrowserDriver, type Reach } from "./driver";
+import { browse } from "./tools";
 import { FROM_THE_WEB, Tab } from "./window";
 import type { BotToolResult } from "../types";
 
@@ -38,6 +39,8 @@ export interface Place {
   threadId: string;
   /** The bot's working folder. */
   folder: string;
+  /** The turn it's for: what the bot fills in belongs to one. */
+  turnId?: string;
 }
 
 interface Download {
@@ -166,6 +169,7 @@ export class Browsers {
       return now;
     };
     let agreed: Reach | null = null;
+    tab()?.begins(place.turnId ?? "");
     return {
       place: () => tab()?.place() ?? null,
       keepTo: (reach) => {
@@ -183,10 +187,15 @@ export class Browsers {
       },
       follow: (url, from) => there().follow(url, from),
       view: () => there().view(),
-      look: (script) => there().look(script),
-      click: (what, yes) => there().click(what, yes),
+      list: () => there().list(),
+      inspect: (ref) => there().inspect(ref),
+      around: (ref, again) => there().around(ref, again),
+      notice: (ref) => there().notice(ref),
+      click: (what, yes, unasked) => there().click(what, yes, unasked),
       type: (what, text, enter, yes) => there().type(what, text, enter, yes),
       pick: (what, option, yes) => there().pick(what, option, yes),
+      rests: () => there().rests(),
+      leadsInside: (url) => there().leadsInside(url),
       back: () => there().back(),
       settled: () => there().settled(),
       picture: () => there().picture(),

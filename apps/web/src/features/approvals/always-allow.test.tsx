@@ -121,7 +121,7 @@ describe("Always allow on an approval card", () => {
       filled: [{ label: "To", value: "omar@example.com" }, { label: "Message", value: message }, { label: "Message", value: "A second one with the same name" }],
     });
 
-    const filled = screen.getByRole("group", { name: "What Scout filled in" });
+    const filled = screen.getByRole("group", { name: "What goes along with it" });
     expect(within(filled).getAllByRole("term").map((term) => term.textContent)).toEqual(["To", "Message", "Message"]);
     expect(within(filled).getAllByRole("definition").map((value) => value.textContent)).toEqual(["omar@example.com", message, "A second one with the same name"]);
     expect(screen.queryByRole("checkbox", { name: /Always allow/ })).not.toBeInTheDocument();

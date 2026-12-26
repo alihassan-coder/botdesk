@@ -472,7 +472,7 @@ export class Runner {
           list,
           instructions: [instructions, files?.instructions ?? "", browsers ? BROWSER_INSTRUCTIONS : ""].filter(Boolean).join("\n"),
           call: async (call, watch) => {
-            if (browsers && isBrowserTool(call.name)) return this.browse(browsers, { botId: turn.bot.id, threadId: turn.threadId, folder }, turnId, call, watch, running, batch);
+            if (browsers && isBrowserTool(call.name)) return this.browse(browsers, { botId: turn.bot.id, threadId: turn.threadId, folder, turnId }, turnId, call, watch, running, batch);
             const ask = moves.has(call.name) ? await this.moveFile(turnId, call, folder, files!.maxBytes) : (signal: AbortSignal) => this.options.api.callTool(turnId, call, this.timing.permissionWaitSeconds, signal);
             return typeof ask === "string" ? { text: ask, isError: true } : this.relayToolCall(turnId, call, watch, running, batch, ask);
           },

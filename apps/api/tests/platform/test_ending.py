@@ -57,7 +57,7 @@ async def test_waiting_in_the_very_turn_the_last_one_ended(monkeypatch: pytest.M
     task = asyncio.create_task(asyncio.sleep(0))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
-    while not task.done():
+    while not task.done():  # noqa: ASYNC110 (the very turn is what matters)
         await asyncio.sleep(0)
     assert tasks
     rounds, gather = itertools.count(1), asyncio.gather

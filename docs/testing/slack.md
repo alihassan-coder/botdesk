@@ -7,12 +7,31 @@ How to connect a real Slack and check what no automatic test can see. About 20 m
 ## Before you start
 
 - A Slack workspace where you may add apps. The free plan is enough. **A new, empty workspace is best for the trial.**
-- BotDesk on this computer (`pnpm dev`), with a bot that has an AI model to answer with. The live server isn't needed, and neither is an address that Slack can reach.
+- BotDesk on this computer, started as in the next section. The live server isn't needed, and neither is an address that Slack can reach.
 - **One app for one server.** Two servers with the same keys each get only part of the messages. This trial therefore uses an app of its own, "BotDesk Test".
 - The two keys go into BotDesk's own page and nowhere else: not into a chat, a file or a screenshot.
 - *Open in BotDesk* in Slack leads to `http://localhost:3000`, so it works on this computer and not on your phone.
 
 The names of Slack's buttons are from its documentation. Small differences are possible.
+
+## Start BotDesk with a database of its own
+
+`apps/api/.env` may point at a live database, and starting the API changes the tables of whatever it points at. So give the trial a file of its own. In PowerShell, in the BotDesk folder:
+
+```powershell
+$env:DATABASE_URL = "sqlite+aiosqlite:///./slack-trial.db"
+pnpm dev:api
+```
+
+and in a second window:
+
+```powershell
+pnpm dev:web
+```
+
+- **Not `pnpm dev`:** it starts both, but doesn't pass the first line on, and would use the database in `.env`.
+- Open <http://localhost:3000>, sign up (it's a new, empty BotDesk), add an AI key under **Settings → AI**, and hire Chief and one more bot. For the emails in part 4, connect a test Gmail account ([how](gmail.md)), or leave that part out.
+- Afterwards close both windows and delete `apps/api/slack-trial.db`.
 
 ## 1. Make the app (once)
 
@@ -60,7 +79,7 @@ If a key was ever shown to anyone: make a new one on the same Slack page, delete
 - [ ] "Make a Word file with three lines about our trip." The finished file is in the thread and opens on your computer and on your phone.
 - [ ] Ask for something long, press **Stop**: it stops, in Slack and in BotDesk.
 - [ ] "Remind me about this in two minutes." It comes back by itself, in the thread and also in the conversation.
-- [ ] Ask the Manager: "Max should send me a joke every day at …" (two minutes from now; press *Approve*). It arrives as a new message from Max.
+- [ ] Ask Chief (its BotDesk tools have to be on): "Max should send me a joke every day at …" (two minutes from now; press *Approve*). It arrives as a new message from Max.
 
 ## 4. Approve from Slack
 

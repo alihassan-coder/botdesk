@@ -27,12 +27,13 @@ describe("in the demo", () => {
     push.mockClear();
   });
 
-  it("says what it noticed, the exact words and what stays true", () => {
+  it("says what it noticed, the exact words, what it does without asking and what you have already", () => {
     renderUI(<MessageItem message={card()} isGroup={false} />);
     expect(screen.getByText(/^You asked this on .*, at about 10 PM\.$/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Should I do it by myself every weekday at 10 PM?" })).toBeInTheDocument();
     expect(screen.getByText(WORDS)).toBeInTheDocument();
-    expect(screen.getByText(/These are the words it works from each time\. It still asks you before it sends/)).toBeInTheDocument();
+    expect(screen.getByText(/These are the words it works from each time\. It asks you before it sends or changes anything/)).toBeInTheDocument();
+    expect(screen.getByText("You already have a routine with Expense Manager: “Weekly expenses” (Fridays at 5 PM).")).toBeInTheDocument();
   });
 
   it("yes makes the routine from your words, says when it runs, and leads to it", async () => {
@@ -86,6 +87,7 @@ describe("on the API", () => {
   const one = {
     id: "o1", botId: "b1", status: "open", name: "New emails", words: "Sum up my new emails", askedAt: ["2026-12-16T04:05:00Z", "2026-12-17T04:20:00Z", "2026-12-18T04:05:00Z"],
     cron: "0 9 * * 1-5", timezone: "Asia/Karachi", routineId: null, createdAt: at, answeredAt: null,
+    securityLevel: "ask-before-acting", withoutAsking: [] as string[], computerAgent: null as string | null,
   };
   const yes = { ...one, status: "accepted", routineId: "r1", answeredAt: at };
   const routine = {
@@ -109,6 +111,17 @@ describe("on the API", () => {
     expect(await screen.findByText("Scout does this by itself now, every weekday at 9 AM.")).toHaveFocus();
     expect(sent(ANSWER).map((request) => request.body)).toEqual([{ answer: "yes" }]);
     expect(sent(IN_CHAT)).toHaveLength(1);
+  });
+
+  it("says what the API says it does without asking, and names your own routines with this bot only", async () => {
+    const more = { withoutAsking: ["Send an email (sales@acme.dev)"], computerAgent: "claude-code" };
+    api.routes[IN_CHAT] = { status: 200, body: [{ ...one, ...more }] };
+    const others = [{ ...routine, id: "r2", name: "Sara's", createdBy: "u2" }, { ...routine, id: "r3", name: "Another bot's", botId: "b2" }];
+    api.routes["GET /api/v1/orgs/o1/routines"] = { status: 200, body: [{ ...routine, name: "Mail digest", cron: "0 8 * * *" }, ...others] };
+    await actions.refreshRoutines();
+    renderUI(<MessageItem message={card("t1", "o1")} isGroup={false} />);
+    expect(await screen.findByText(/It does this without asking: Send an email \(sales@acme\.dev\)\. .* It works through Claude Code on your computer/)).toBeInTheDocument();
+    expect(await screen.findByText("You already have a routine with Scout: “Mail digest” (every day at 8 AM).")).toBeInTheDocument();
   });
 
   it("the same routine made by hand meanwhile: it says so on the card, which stays open", async () => {

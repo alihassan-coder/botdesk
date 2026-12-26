@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Offer } from "@/data/types";
-import { everyWords, offerOutcome, whatItNoticed, whatStaysTrue } from "./offer-text";
+import { everyWords, offerOutcome, whatItNoticed, whatStaysTrue, whatYouHave } from "./offer-text";
 
 const KARACHI = "Asia/Karachi"; // five hours ahead
 const offer = (patch: Partial<Offer> = {}): Offer => ({
   id: "o1", botId: "b1", status: "open", name: "New emails", words: "Sum up my new emails", cron: "0 9 * * 1-5", timezone: KARACHI, createdAt: "2026-12-18T04:06:00Z",
+  securityLevel: "ask-before-acting", withoutAsking: [],
   askedAt: ["2026-12-16T04:05:00Z", "2026-12-17T04:20:00Z", "2026-12-18T04:05:00Z"], ...patch,
 });
 const FRIDAY = Date.parse("2026-12-18T04:10:00Z");
@@ -41,12 +42,36 @@ it("a schedule inside a sentence", () => {
   ]);
 });
 
-it("what stays true, for how much the bot may do and where it works", () => {
-  expect(whatStaysTrue("ask-before-acting", "openai:gpt-5.5")).toBe("It still asks you before it sends or changes anything in your apps.");
-  expect(whatStaysTrue("read-only", "")).toMatch(/changes and sends nothing/);
-  expect(whatStaysTrue("autonomous", "")).toMatch(/sends without asking/);
-  expect(whatStaysTrue("full-access", "desktop:claude-code/opus")).toBe(
-    "It still does everything without asking. It works through Claude Code on your computer, so it can only start while that computer is on.",
+describe("what it does without asking", () => {
+  it("asks, when nothing was always allowed", () => {
+    expect(whatStaysTrue(offer())).toBe("It asks you before it sends or changes anything in your apps.");
+  });
+
+  it("names what was always allowed: it never says that it asks for those", () => {
+    expect(whatStaysTrue(offer({ withoutAsking: ["Send an email (sales@acme.dev)"] }))).toBe(
+      "It does this without asking: Send an email (sales@acme.dev). It asks you before anything else it sends or changes.",
+    );
+    expect(whatStaysTrue(offer({ withoutAsking: ["A", "B", "C", "D", "E", "F", "G"] }))).toMatch(/: A, B, C, D, E and 2 more\. /);
+  });
+
+  it("goes by the level", () => {
+    expect(whatStaysTrue(offer({ securityLevel: "read-only" }))).toMatch(/changes and sends nothing/);
+    expect(whatStaysTrue(offer({ securityLevel: "autonomous" }))).toMatch(/^It does this without asking: send and change things in your apps\./);
+    expect(whatStaysTrue(offer({ securityLevel: "full-access" }))).toMatch(/^It does everything without asking/);
+  });
+
+  it("says when it needs your computer", () => {
+    expect(whatStaysTrue(offer({ computerAgent: "claude-code" }))).toMatch(/It works through Claude Code on your computer, so it can only start while that computer is on\.$/);
+  });
+});
+
+it("the routines you have with the bot, with their times", () => {
+  const morning = { name: "Mails", cron: "0 8 * * *", schedule: "", timezone: KARACHI, enabled: true };
+  expect(whatYouHave([], "Scout", KARACHI)).toBe("");
+  expect(whatYouHave([morning], "Scout", KARACHI)).toBe("You already have a routine with Scout: “Mails” (every day at 8 AM).");
+  const others = [{ ...morning, name: "Old", enabled: false }, morning, { ...morning, name: "Report", cron: "0 17 * * 5", timezone: "America/New_York" }];
+  expect(whatYouHave(others, "Scout", KARACHI)).toBe(
+    "You already have 3 routines with Scout: “Mails” (every day at 8 AM), “Report” (every Friday at 5 PM, New York time) and “Old” (off).",
   );
 });
 

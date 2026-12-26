@@ -888,6 +888,9 @@ export interface ApiOffer {
   cron: string;
   timezone: string;
   routineId: string | null;
+  securityLevel: ApiSecurityLevel;
+  withoutAsking: string[];
+  computerAgent: string | null;
   createdAt: string;
   answeredAt: string | null;
 }

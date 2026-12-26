@@ -6,7 +6,8 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 
-from src.models import FollowUp, Offer, Run
+from src.models import Approval, FollowUp, Offer, Run
+from src.services import offer_signals
 from tests.offers.conftest import EMAILS, FRI, KARACHI, MON, THU, TUE, WED, Asking, at
 
 NEXT_MON, NEXT_TUE, NEXT_WED = (f"2026-12-{day} 09:05" for day in (28, 29, 30))
@@ -87,17 +88,119 @@ async def test_not_when_they_undid_what_it_did(asking: Asking) -> None:
     assert await asking.offered(FRI) is None
 
 
+async def _denied(asking: Asking, run_id: uuid.UUID, note: str | None = None) -> None:
+    denied = await asking.team.approval(run_id, asking.team.alis_chat)
+    async with asking.team.db() as db:
+        await db.execute(update(Approval).where(Approval.id == denied).values(status="denied", note=note))
+        await db.commit()
+
+
+@pytest.mark.parametrize("note", [None, "Not to Sara"])
+async def test_not_when_they_said_no_to_something_in_it(asking: Asking, note: str | None) -> None:
+    await asking.asked(WED)
+    await _denied(asking, await asking.asks(THU), note)
+    assert await asking.offered(FRI) is None
+
+
+async def test_nor_when_the_no_was_to_a_teammate_it_asked_or_the_first_try(asking: Asking) -> None:
+    team = asking.team
+    await asking.asked(WED)
+    thursday = await asking.asks(THU, status="failed")
+    async with team.db() as db:
+        first = await db.get_one(Run, thursday)
+        more = {
+            "org_id": team.org_id, "bot_id": team.bot, "thread_id": team.alis_chat, "requester_id": team.ali,
+            "status": "succeeded", "max_steps": 10, "max_seconds": 60, "created_at": at("2026-12-24 09:30"),
+        }  # fmt: skip
+        again = Run(id=uuid.uuid4(), trigger_message_id=first.trigger_message_id, **more)
+        asked = Run(id=uuid.uuid4(), parent_run_id=first.id, hop=1, **more)
+        db.add_all([again, asked])
+        await db.flush()
+        asks_too = Run(id=uuid.uuid4(), parent_run_id=asked.id, hop=2, **more)
+        db.add(asks_too)
+        await db.commit()
+    friday = await asking.asks(FRI)
+    await _denied(asking, asks_too.id)
+    assert await asking.ends(friday, FRI) is None
+
+
 async def test_not_in_the_middle_of_a_conversation(asking: Asking) -> None:
     """Only the first of the three began something new; the others may lean on what was said just before."""
-    await asking.says("2026-12-24 08:50")
-    await asking.says("2026-12-25 08:50")
+    await asking.asked("2026-12-24 08:50", "2026-12-25 08:50", text="Good morning")
     assert await asking.offered(WED, THU, FRI) is None
 
 
 async def test_one_of_them_may_be_in_a_conversation(asking: Asking) -> None:
-    await asking.says("2026-12-24 08:50")
-    await asking.says("2026-12-25 09:00", "Routine: News", author="system")  # nobody said that
+    await asking.asked("2026-12-24 08:50", text="Good morning")
+    await asking.says("2026-12-25 09:00", "You're back", author="system")  # nobody said that
     assert await asking.offered(WED, THU, FRI)
+
+
+@pytest.mark.parametrize("kind", ["routine-run", "follow-up-run", "trigger-event"])
+@pytest.mark.parametrize("day", ["23", "24", "25"])
+async def test_not_when_the_bot_wrote_by_itself_before_one_of_them(asking: Asking, kind: str, day: str) -> None:
+    """Then their words may be an answer to it: "Send our newsletter to all customers", once they read the draft that
+    a routine wrote. Hours before counts too, and so does a day long ago."""
+    await asking.works_by_itself(f"2026-12-{day} 05:00", kind)
+    assert await asking.offered(WED, THU, FRI, text="Send our newsletter to all customers") is None
+
+
+async def test_nor_when_it_started_before_their_last_words_and_wrote_after(asking: Asking) -> None:
+    await asking.works_by_itself("2026-12-24 21:00", answered="2026-12-24 21:40")
+    await asking.asked("2026-12-24 21:20", text="Good evening")
+    assert await asking.offered(WED, THU, FRI) is None
+
+
+async def test_what_it_wrote_with_no_run_at_all_counts_too(asking: Asking) -> None:
+    await asking.says("2026-12-25 07:00", "The shop is down.")
+    assert await asking.offered(WED, THU, FRI) is None
+
+
+async def test_what_it_wrote_by_itself_before_other_words_of_theirs_is_over(asking: Asking) -> None:
+    await asking.works_by_itself("2026-12-24 05:00")
+    await asking.asked("2026-12-24 06:00", text="Good morning")
+    assert await asking.offered(WED, THU, FRI)
+
+
+async def test_what_a_teammate_wrote_because_they_asked_is_an_answer(asking: Asking) -> None:
+    team = asking.team
+    await asking.asked(WED)
+    thursday = await asking.asks(THU)
+    async with team.db() as db:
+        handed = asking.message(at("2026-12-24 09:05"), team.alis_chat, "bot", team.bot, [{"type": "handoff"}])
+        db.add(handed)
+        await db.flush()
+        teammate = Run(
+            id=uuid.uuid4(), org_id=team.org_id, bot_id=team.bot, thread_id=team.alis_chat, requester_id=team.ali,
+            trigger_message_id=handed.id, parent_run_id=thursday, hop=1, status="succeeded", max_steps=10,
+            max_seconds=60, created_at=at("2026-12-24 09:05"),
+        )  # fmt: skip
+        db.add(teammate)
+        await db.commit()
+    await asking.answers(teammate.id, at("2026-12-24 09:06"))
+    assert await asking.offered(FRI)
+
+
+async def test_it_reads_no_further_when_this_cant_be_one(asking: Asking, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most messages can't: the chat's other messages, with what was pasted there, are left alone."""
+
+    async def reads(*_: Any, **__: Any) -> None:
+        raise AssertionError("it read the chat")
+
+    monkeypatch.setattr(offer_signals, "_lately", reads)
+    assert await asking.offered(FRI, text="Looks good, send it") is None
+    assert await asking.offered(NEXT_MON, text="A long text somebody pasted. " * 4000) is None
+    await asking.lives_in(None, asking.team.ali)
+    assert await asking.offered(NEXT_TUE) is None
+
+
+async def test_long_messages_never_leave_the_database(asking: Asking) -> None:
+    await asking.asked(TUE, "2026-12-22 10:00", text="A long text somebody pasted. " * 4000)
+    last = await asking.asked(WED, THU, FRI, text="\u06f5 نئی ای میلز کا خلاصہ \U0001f64f " * 12)
+    async with asking.team.db() as db:
+        this = await offer_signals._this(db, last)
+        read = await offer_signals._lately(db, this, since=at("2026-12-01 00:00"))
+    assert [each.run_id for each in read][-1] == last and len(read) == 3
 
 
 async def test_a_file_or_a_command_isnt_there_next_time(asking: Asking) -> None:

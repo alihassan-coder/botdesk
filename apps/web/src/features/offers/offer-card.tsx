@@ -3,23 +3,23 @@ import Link from "next/link";
 import { Check, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { actions, useBot, useOrg, useRoutine } from "@/data/store";
+import { actions, useBot, useCurrentUser, useRoutine, useRoutines } from "@/data/store";
 import type { ID, Offer } from "@/data/types";
 import { PartCard } from "@/features/messages/part-card";
 import { useNow } from "@/hooks/use-now";
-import { changeItFirstPath, everyWords, offerOutcome, whatItNoticed, whatStaysTrue } from "@/lib/offer-text";
-import { strictestLevel } from "@/lib/security-level";
+import { changeItFirstPath, everyWords, offerOutcome, whatItNoticed, whatStaysTrue, whatYouHave } from "@/lib/offer-text";
 
 /**
  * A bot noticed that you keep asking for the same thing at the same time, and offers to do it by itself (ADR 0065).
- * You read what it noticed, the exact words it would work from, and what stays true; a yes makes an ordinary
- * routine. Nothing happens until then. Answering moves focus to the line that says what happens now.
+ * You read what it noticed, the exact words it would work from, what it does without asking, and which routines you
+ * have with it already; a yes makes an ordinary routine. Nothing happens until then. Answering moves focus to the line that says what happens now.
  */
 export function OfferCard({ offer, threadId }: { offer: Offer; threadId: ID }) {
   const bot = useBot(offer.botId);
   const botName = bot?.name ?? "This bot";
-  const { maxSecurityLevel } = useOrg();
+  const me = useCurrentUser();
   const routine = useRoutine(offer.routineId ?? "");
+  const yours = useRoutines().filter((each) => each.botId === offer.botId && (!each.createdBy || each.createdBy === me.id));
   const now = useNow();
   const [sending, setSending] = useState<"yes" | "no" | null>(null);
   const [problem, setProblem] = useState<string>();
@@ -57,10 +57,11 @@ export function OfferCard({ offer, threadId }: { offer: Offer; threadId: ID }) {
         </>
       )}
       <blockquote className="mt-2 rounded-xl bg-muted/60 p-3 text-[15px] leading-snug whitespace-pre-wrap wrap-anywhere">{offer.words}</blockquote>
-      {isOpen && bot && (
-        <p className="mt-2 text-xs text-pretty text-muted-foreground">
-          These are the words it works from each time. {whatStaysTrue(strictestLevel(maxSecurityLevel, bot.securityLevel), bot.modelId)}
-        </p>
+      {isOpen && (
+        <div className="mt-2 space-y-1 text-xs text-pretty wrap-anywhere text-muted-foreground">
+          <p>These are the words it works from each time. {whatStaysTrue(offer)}</p>
+          {yours.length > 0 && <p>{whatYouHave(yours, botName, offer.timezone)}</p>}
+        </div>
       )}
       {/* Always mounted, so what became of it is announced. */}
       <div aria-live="polite">

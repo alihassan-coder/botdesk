@@ -65,6 +65,8 @@ from src.runtime.event_bus import EventBus
 from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
 from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
 from src.runtime.graph.context import _taught as taught_in
+from src.runtime.graph.context import models_to_start_with
+from src.runtime.graph.errors import NoModel
 from src.runtime.graph.rounds import NEXT_ROUND, may_go_on
 from src.runtime.lesson_writer import suggest_job
 from src.runtime.limits import ROUNDS, RunLimits, time_limit_message
@@ -945,10 +947,24 @@ class RunManager:
             seen = await offer_signals.habit(
                 db, ticket.id, thread_id=ticket.thread_id, person_id=ticket.requester_id, now=now
             )
-            if seen is None or await offer_service.offer(db, seen, now=now) is None:
+            bot = await run_service.bot_now(db, ticket.id) if seen else None
+        # It may ask a provider which models there are, so nothing is open meanwhile.
+        if seen is None or bot is None or not await self._can_start_by_itself(ticket, bot):
+            return
+        async with self.sessionmaker() as db:
+            if await offer_service.offer(db, seen, now=now) is None:
                 return
             await db.commit()
         self.bus.announce(ticket.thread_id)
+
+    async def _can_start_by_itself(self, ticket: RunTicket, bot: run_service.BotNow) -> bool:
+        """Whether a routine of this person's with this bot would find a model."""
+        deps = self._deps(ticket, self._reporter(ticket))
+        try:
+            await models_to_start_with(deps, bot.model_id, bot.backup_model_id, their_plan_too=False)
+        except NoModel:
+            return False
+        return True
 
     async def _unknown_outcome(self, run_id: uuid.UUID) -> str | None:
         async with self.sessionmaker() as db:

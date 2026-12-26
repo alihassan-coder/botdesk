@@ -9,38 +9,46 @@ import re
 from collections.abc import Sequence
 
 
-def _phrases(listed: str) -> frozenset[tuple[str, ...]]:
-    return frozenset(tuple(phrase.split()) for phrase in listed.replace("\n", " ").split(","))
+def listed(words: str) -> frozenset[str]:
+    return frozenset(words.split())
+
+
+def _phrases(words: str) -> frozenset[tuple[str, ...]]:
+    return frozenset(tuple(phrase.split()) for phrase in words.split(","))
 
 
 # A message that opens with one of these answers something, or goes on from it. Without apostrophes and hyphens.
 _ANSWERS = _phrases(
     # English
-    "yes, yeah, yep, yup, sure, ok, okay, okey, k, no, nope, nah, not, good, great, perfect, nice, fine, right, "
+    "yes, yess, yeah, yea, ya, yep, yup, sure, ok, okay, okey, k, no, nope, nah, not, good, great, perfect, nice, "
+    "fine, right, "
     "correct, exactly, cool, awesome, excellent, alright, all right, all good, agreed, approved, confirmed, done, "
     "thanks, thank, thx, of course, absolutely, definitely, lgtm, do it, do so, do that, go on, go ahead, go for, "
     "carry on, keep going, continue, proceed, next, now, then, and, but, also, so, or, instead, because, wait, stop, "
-    "actually, just, only, better, shorter, longer, i agree, i like, b, c, d, +1, "
+    "actually, just, only, better, shorter, longer, i agree, i like, b, c, d, +1, sounds, looks, lets, try, retry, "
+    "redo, repeat, use, take, pick, choose, keep, leave, "
     # German
     "ja, jep, jo, jup, nein, nee, gut, super, prima, perfekt, passt, genau, richtig, klar, alles klar, alles gut, "
     "in ordnung, einverstanden, toll, schön, danke, mach das, mach es, mach weiter, weiter, und, aber, dann, jetzt, "
     "nun, auch, oder, stattdessen, doch, gern, gerne, natürlich, sicher, stimmt, freigegeben, nicht, nur, besser, "
-    "kürzer, länger, "
+    "kürzer, länger, los gehts, jawohl, nimm, nehmt, verwende, versuch, "
     # Spanish
     "sí, si, vale, claro, bien, muy bien, está bien, esta bien, perfecto, genial, excelente, correcto, exacto, "
     "adelante, de acuerdo, listo, hazlo, sigue, continúa, continua, gracias, y, pero, entonces, ahora, también, "
     "tambien, o, por supuesto, dale, buena, bueno, solo, sólo, mejor, "
+    "venga, usa, elige, escoge, prueba, "
     # French
     "oui, ouais, non, daccord, très bien, tres bien, cest bon, cest bien, parfait, génial, excellent, exact, "
     "exactement, ça marche, ca marche, ça va, ca va, vasy, vas y, allezy, allez y, faisle, continuez, merci, et, "
     "mais, alors, maintenant, aussi, ou, bien sûr, entendu, voilà, validé, seulement, plutôt, "
+    "allez, prends, utilise, choisis, garde, essaie, "
     # Urdu in Latin letters
     "haan, han, haa, ha, ji, jee, theek, thik, teek, tik, acha, accha, achha, acchha, bilkul, sahi, zabardast, "
     "behtareen, kar do, kardo, kar dein, kardein, karo, kr do, krdo, bhej do, bhejdo, bhej dein, chalo, jari, aage, "
-    "agay, nahi, nahin, nai, aur, phir, lekin, magar, ab, shukriya, shukria, bas, sirf, "
+    "agay, nahi, nahin, nai, aur, phir, lekin, magar, ab, shukriya, shukria, bas, sirf, bhej, bhejo, sab ko, "
     # Urdu
-    "ہاں, جی, نہیں, ٹھیک, اچھا, بالکل, صحیح, زبردست, بہترین, کر دو, کر دیں, کردو, کردیں, بھیج دو, بھیج دیں, چلو, جاری, آگے, "
-    "اور, پھر, لیکن, مگر, اب, شکریہ, اوکے, اوکی, بس, صرف"
+    "ہاں, جی, نہیں, ٹھیک, اچھا, بالکل, صحیح, زبردست, بہترین, کر دو, کر دیں, کردو, کردیں, بھیج دو, بھیج دیں, "
+    "چلو, جاری, آگے, اور, پھر, لیکن, مگر, اب, شکریہ, اوکے, اوکی, بس, صرف, بھیج, سب کو"
 )
 _LONGEST = max(map(len, _ANSWERS))
 _ANSWERS_BY_SIGN = re.compile(
@@ -49,33 +57,32 @@ _ANSWERS_BY_SIGN = re.compile(
 )
 
 # What it's about was said before. Wherever they stand.
-_POINTING = frozenset(
-    (
-        # English. "above" and "below", "this" and "there" are further down: not with a number, a time, "is there".
-        "it itself its itll itd them themselves they theyre theyve their theirs that thats thatll those these he hes "
-        "she shes him her hers his one ones another else instead here latter former others rest same usual your yours "
-        "draft drafts shorter longer "
-        # German
-        "es ihn ihm ihnen er ihr ihre ihren ihrem ihrer ihres dies davon dazu damit darin daran darauf dafür daraus "
-        "darüber dabei dahin dort dorthin da hier oben unten beide beiden beides letztere letzteren erstere ersteren "
-        "andere anderen anderer anderes jene jenen jener jenes selbe selben derselbe denselben dieselbe dieselben "
-        "dasselbe gleiche gleichen dein deine deinen deinem deiner entwurf entwürfe kürzer länger "
-        # Spanish
-        "eso esa ese esos esas aquello aquel aquella aquellos aquellas ello ella ellos ellas él mismo misma mismos "
-        "mismas otro otra otros otras ahí allí allá aquí arriba abajo resto demás borrador borradores "
-        "escribiste hiciste dijiste encontraste mandaste enviaste propusiste preparaste mostraste sugeriste "
-        # French
-        "celui celle ceux celles cela ça ca ceci cest lui leur leurs elle elles eux autre autres même mêmes ci là ici "
-        "dessus dessous brouillon brouillons "
-        # Urdu in Latin letters
-        "ye yeh wo woh voh isko usko inko unko isse usse isay usay isey usey ise inhe inhein inhen unhe unhein unhen "
-        "iska iski iske uska uski uske inka inki inke unka unki unke yehi yahi wohi wahi yahan wahan aisa waisa tarah "
-        "wala wali wale dusra dusri dusre doosra doosri doosre pehla pehli aapka aapki aapke apka apki apke aapne "
-        "tumne tumhara tumhari tumhare "
-        # Urdu
-        "یہ وہ اسے اسکو انہیں انھیں یہی وہی یہاں وہاں دوسرا دوسری دوسرے پہلا پہلی والا والی والے ایسا ویسا اوپر باقی طرح "
-        "ڈرافٹ"
-    ).split()
+_POINTING = listed(
+    # English. "above" and "below", "this" and "there" are further down: not with a number, a time, "is there".
+    "it itself its itll itd them themselves they theyre theyve their theirs that thats thatll those these he hes "
+    "she shes him her hers his one ones another else instead here latter former others rest same usual your yours "
+    "draft drafts shorter longer "
+    # German
+    "es ihn ihm ihnen er ihr ihre ihren ihrem ihrer ihres dies davon dazu damit darin daran darauf dafür daraus "
+    "darüber dabei dahin dort dorthin da hier oben unten beide beiden beides letztere letzteren erstere ersteren "
+    "andere anderen anderer anderes jene jenen jener jenes selbe selben derselbe denselben dieselbe dieselben "
+    "dasselbe gleiche gleichen dein deine deinen deinem deiner entwurf entwürfe kürzer länger "
+    # Spanish
+    "eso esa ese esos esas aquello aquel aquella aquellos aquellas ello ella ellos ellas él mismo misma mismos "
+    "mismas otro otra otros otras ahí allí allá aquí arriba abajo resto demás borrador borradores "
+    "escribiste hiciste dijiste encontraste mandaste enviaste propusiste preparaste mostraste sugeriste "
+    # French
+    "celui celle ceux celles cela ça ca ceci cest lui leur leurs elle elles eux autre autres même mêmes ci là ici "
+    "dessus dessous brouillon brouillons "
+    # Urdu in Latin letters
+    "ye yeh wo woh voh isko usko inko unko isse usse isay usay isey usey ise inhe inhein inhen unhe unhein unhen "
+    "usi isi "
+    "iska iski iske uska uski uske inka inki inke unka unki unke yehi yahi wohi wahi yahan wahan aisa waisa tarah "
+    "wala wali wale dusra dusri dusre doosra doosri doosre pehla pehli aapka aapki aapke apka apki apke aapne "
+    "tumne tumhara tumhari tumhare "
+    # Urdu
+    "یہ وہ اسی انہی اسے اسکو انہیں انھیں یہی وہی یہاں وہاں دوسرا دوسری دوسرے پہلا پہلی والا والی والے ایسا ویسا "
+    "اوپر باقی طرح ڈرافٹ"
 )
 
 _ENDS = r"\s*(?:[.,;:!?]|$)"
@@ -97,7 +104,18 @@ _POINTS_AT = re.compile(
     | \byou(?:'ve|\shave|\sjust)*\s(?:wrote|written|said|made|found|sent|showed|shown|suggested|mentioned|drafted|
       proposed|listed|gave|given|told|did|asked|prepared|created)\b
     | \b(?:looks|sounds)\s(?:good|great|fine|perfect|right)\b | \b(?:sieht|klingt)\sgut\b | \bse\sve\sbien\b
-    | \b(?:as|like)\s(?:before|always|yesterday|last\s(?:time|week|month))\b
+    | \bas\sis\b | \b(?:as|like)\s(?:before|always|yesterday|last\s(?:time|week|month))\b
+    # One thing without a word about which one: most likely what the bot just made
+    | \bthe\s(?:post|text|summary|reply|answer|response|version|message|e-?mail|document|file|image|picture|link|
+      results?|plan|change|changes|letter|report|newsletter|list|presentation|invoice|offer|quote|contract|design|page|
+      article|note|task)\b
+    | \b(?:den|die|das|der)\s(?:text|e-?mail|mail|nachricht|antwort|zusammenfassung|beitrag|version|variante|dokument|
+      datei|bild|ergebnis|plan|bericht|newsletter|liste|rechnung|angebot)\b
+    | \b(?:el|la|le)\s(?:texte?|texto|correo|mensaje|respuesta|resumen|publicación|versión|documento?|archivo|imagen|
+      opción|resultado|plan|informe|boletín|lista|factura|e-?mail|mail|message|réponse|résumé|publication|version|fichier|
+      résultat|rapport|newsletter|liste|facture)\b
+    # Nothing at all between what to do and with whom
+    | \b(?:send|forward|post|share|publish|show|archive|delete|move)\s(?:to|in|into|on|with|as|now|and)\b
     # German
     | \bdiese[rnms]?\b(?!\s(?:woche|wochenende|monats?|jahr|jahres|quartals?|morgen|tagen?)\b)
     | \b(?:das|die|der|den|dem)\b
@@ -149,11 +167,18 @@ _THIS_IN_URDU = re.compile(
 )
 
 
+# "Works for me, send ...", "Los geht's! Schick ...": whatever the words, that's an answer and then what to do. Also
+# "Mails, calendar and tasks: ...", which nobody misses.
+_FIRST_A_FEW_WORDS = re.compile(r"^\s*\S+(?:\s\S+){0,2}(?<=[\w\"')][,.;:!\u2026\u060c\u061b\u06d4])\s")
+
+
 def leans_on_the_chat(text: str, request: str, words: Sequence[str]) -> bool:
     """`request`: the `text` without its greeting. `words`: those of the request, in small letters and without signs."""
     if _ANSWERS_BY_SIGN.search(text) or any(tuple(words[:many]) in _ANSWERS for many in range(1, _LONGEST + 1)):
         return True
     if words and words[0].isdecimal() and len(words[0]) < 3:  # "2, and send ...": which one they chose
+        return True
+    if _FIRST_A_FEW_WORDS.search(request):
         return True
     if not _POINTING.isdisjoint(words) or _POINTS_AT.search(request) or _POINTS_AT_IN_SMALL_LETTERS.search(request):
         return True

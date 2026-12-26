@@ -16,6 +16,7 @@ export const offers = (ago: Ago): Offer[] => [
   {
     id: "o_expenses", botId: "b_expense", status: "open", name: "Sum up today's expenses and flag anything over $500", words: WORDS,
     askedAt: ASKED.map(ago), cron: "0 22 * * 1-5", timezone: "Europe/London", createdAt: ago(399),
+    securityLevel: "ask-before-acting", withoutAsking: [],
   },
 ];
 

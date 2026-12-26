@@ -14,7 +14,7 @@ from functools import cache
 from itertools import pairwise
 from typing import NamedTuple
 
-from src.runtime.chat_words import leans_on_the_chat
+from src.runtime.chat_words import leans_on_the_chat, listed
 from src.runtime.lessons import PIECE, has_no_spaces, weight
 
 LEAST_WORDS = 4
@@ -96,27 +96,25 @@ _AT_THE_END = tuple(
 )
 
 # A slip in one of these is no slip: without its "not", or with another number, it asks for something else.
-_LETTER_FOR_LETTER = frozenset(
-    (
-        "not no nor non none never neither nobody nothing nowhere without except unless cannot cant dont doesnt didnt "
-        "wont wouldnt shouldnt couldnt isnt arent wasnt werent hasnt havent hadnt mustnt neednt aint "
-        "nicht nichts nie niemals niemand kein keine keinen keinem keiner keines keins ohne außer weder noch "
-        "nunca jamás nada nadie ningún ninguna ninguno sin ni tampoco excepto salvo "
-        "ne pas jamais rien aucun aucune sans sauf personne "
-        "na nahi nahin nai mat bina baghair siwaye نہ نہیں مت بغیر بنا سوائے "
-        "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
-        "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion "
-        "first second third fourth fifth sixth seventh eighth ninth tenth half double twice once "
-        "eins ein eine einen zwei drei vier fünf sechs sieben acht neun zehn elf zwölf hundert tausend million "
-        "millionen halb halbe hälfte doppelt einmal zweimal dreimal erste zweite dritte vierte fünfte "
-        "uno una dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete "
-        "dieciocho diecinueve veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa cien ciento mil "
-        "millón millones medio primero segundo tercero cuarto quinto "
-        "un une deux trois quatre cinq sept huit neuf dix onze douze treize quatorze quinze seize vingt trente "
-        "quarante cinquante soixante cent mille premier première deuxième troisième quatrième cinquième "
-        "ek do teen char chaar panch paanch chhe chay saat aath nau das bees sau hazar hazaar lakh crore karor "
-        "ایک دو تین چار پانچ چھ سات آٹھ نو دس بیس سو ہزار لاکھ کروڑ"
-    ).split()
+_LETTER_FOR_LETTER = listed(
+    "not no nor non none never neither nobody nothing nowhere without except unless cannot cant dont doesnt didnt "
+    "wont wouldnt shouldnt couldnt isnt arent wasnt werent hasnt havent hadnt mustnt neednt aint "
+    "nicht nichts nie niemals niemand kein keine keinen keinem keiner keines keins ohne außer weder noch "
+    "nunca jamás nada nadie ningún ninguna ninguno sin ni tampoco excepto salvo "
+    "ne pas jamais rien aucun aucune sans sauf personne "
+    "na nahi nahin nai mat bina baghair siwaye نہ نہیں مت بغیر بنا سوائے "
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion "
+    "first second third fourth fifth sixth seventh eighth ninth tenth half double twice once "
+    "eins ein eine einen zwei drei vier fünf sechs sieben acht neun zehn elf zwölf hundert tausend million "
+    "millionen halb halbe hälfte doppelt einmal zweimal dreimal erste zweite dritte vierte fünfte "
+    "uno una dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete "
+    "dieciocho diecinueve veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa cien ciento mil "
+    "millón millones medio primero segundo tercero cuarto quinto "
+    "un une deux trois quatre cinq sept huit neuf dix onze douze treize quatorze quinze seize vingt trente "
+    "quarante cinquante soixante cent mille premier première deuxième troisième quatrième cinquième "
+    "ek do teen char chaar panch paanch chhe chay saat aath nau das bees sau hazar hazaar lakh crore karor "
+    "ایک دو تین چار پانچ چھ سات آٹھ نو دس بیس سو ہزار لاکھ کروڑ"
 )
 _GERMAN_NUMBER = ("zehn", "zig", "hundert", "tausend")
 
@@ -143,6 +141,8 @@ _NAMES_A_DATE = re.compile(
     | \b\d\d?\.?\s(?:of\s)?(?:{_PERHAPS_MONTHS})\b | \b(?:{_PERHAPS_MONTHS})\.?\s\d\d?\b""",
     re.VERBOSE,
 )
+
+
 class _Word(NamedTuple):
     text: str
     # A number, a "not", an address or a name: it's the same letter for letter, or it's another one.

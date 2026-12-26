@@ -148,3 +148,21 @@ async def test_the_card_stays_when_the_routine_is_removed(asking: Asking) -> Non
     assert (await asking.team.client.delete(f"{asking.org}/routines/{routine}")).status_code == 204
     (card,) = await asking.cards()
     assert (card["id"], card["status"], card["routineId"]) == (offer, "accepted", None)
+
+
+@pytest.mark.parametrize(
+    "by_hand",
+    [
+        {"instructions": "Scout, every morning summarise all new emails from yesterday, the urgent ones first."},
+        {"name": "Yesterday's new emails", "instructions": "Summarise them."},
+        {"instructions": "Hi @scout, summarise yesterday's new emails", "enabled": False},
+    ],
+)
+async def test_a_yes_never_makes_a_second_one(asking: Asking, by_hand: dict[str, str]) -> None:
+    """Made by hand in other words since the offer: seen the same way as before one is made."""
+    offer = await asking.an_offer("Scout, summarise yesterday's new emails")
+    made = await asking.makes_a_routine(**by_hand)
+    answered = await asking.answer(offer)
+    assert (answered.status_code, answered.json()["code"]) == (409, "offer_done_already")
+    assert made["name"] in answered.json()["detail"]
+    assert [each["id"] for each in await asking.routines()] == [made["id"]]

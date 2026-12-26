@@ -8,8 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import BadRequest, Conflict
-from src.models import Offer, Routine
-from src.runtime.same_request import same_request
+from src.models import Bot, Offer, Routine
+from src.runtime.same_request import mostly_in
 from src.schemas.routine import RoutineIn
 from src.services import routine_service
 from src.services.run_event_service import add_event, lock_chat
@@ -50,12 +50,15 @@ async def decline(db: AsyncSession, offer: Offer, *, now: datetime) -> None:
 
 
 async def _refuse_a_second(db: AsyncSession, offer: Offer, instructions: str) -> None:
-    """They may have made it by hand between the offer and the yes."""
+    """They may have made it by hand between the offer and the yes, in words of their own. In quite other words nobody
+    sees that but them: the card names the routines they have with this bot."""
+    bot = await db.get_one(Bot, offer.bot_id)
+    called = (bot.name, bot.handle)
     theirs = await db.scalars(
         select(Routine).where(Routine.created_by == offer.user_id, Routine.bot_id == offer.bot_id)
     )
     for routine in theirs:
-        if same_request(routine.instructions, instructions):
+        if mostly_in(instructions, f"{routine.name}\n{routine.instructions}", called=called):
             why = DONE_ALREADY if routine.enabled else SWITCHED_OFF
             raise Conflict(why.format(name=routine.name), code=THERE_ALREADY)
 

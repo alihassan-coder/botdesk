@@ -4,12 +4,13 @@ from typing import Literal
 
 from pydantic import Field
 
+from src.models.bot import SecurityLevel
 from src.models.offer import OfferStatus
 from src.schemas.common import ApiModel
 from src.schemas.routine import RoutineIn
 
 
-class OfferOut(ApiModel):
+class OfferBase(ApiModel):
     """A bot's question whether to do by itself what you keep asking for (ADR 0065), and what became of it."""
 
     id: uuid.UUID
@@ -23,6 +24,16 @@ class OfferOut(ApiModel):
     routine_id: uuid.UUID | None  # what a yes made (null: not yet, or it was removed since)
     created_at: datetime
     answered_at: datetime | None
+
+
+class OfferOut(OfferBase):
+    """With what stays true when the bot does it by itself, for you and as things are now."""
+
+    security_level: SecurityLevel  # the strictest of the bot's and your organization's
+    # What it does without asking although this level asks: saved with "Always allow", or trust it earned. Like
+    # "Send an email (sales@acme.dev)". Only at `ask-before-acting`.
+    without_asking: list[str]
+    computer_agent: str | None  # `claude-code`, `codex`…: it can only start while your computer that has it is on
 
 
 class OfferAnswerIn(ApiModel):

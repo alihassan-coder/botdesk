@@ -394,10 +394,11 @@ export function toBotLessons({ kept, gone, room, before, now }: ApiBotLessons): 
 }
 
 /** A bot's offer to do by itself what you keep asking for (ADR 0065). */
-export function toOffer({ id, botId, status, name, words, askedAt, cron, timezone, routineId, createdAt, answeredAt }: ApiOffer): Offer {
+export function toOffer({ id, botId, status, name, words, askedAt, cron, timezone, routineId, securityLevel, withoutAsking, computerAgent, createdAt, answeredAt }: ApiOffer): Offer {
   return {
-    id, botId, status, name, words, cron, timezone, askedAt: askedAt.map(asUtc), createdAt: asUtc(createdAt),
+    id, botId, status, name, words, cron, timezone, securityLevel, withoutAsking, askedAt: askedAt.map(asUtc), createdAt: asUtc(createdAt),
     ...(routineId ? { routineId } : {}),
+    ...(computerAgent ? { computerAgent } : {}),
     ...(answeredAt ? { answeredAt: asUtc(answeredAt) } : {}),
   };
 }

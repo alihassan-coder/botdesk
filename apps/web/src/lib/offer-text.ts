@@ -1,7 +1,7 @@
 import type { Offer, Routine, SecurityLevel } from "@/data/types";
 import { dayKey } from "./days";
 import { formatClockTime } from "./format";
-import { isLocalModel, localAgentName, parseLocalModel } from "./local-agents";
+import { localAgentName } from "./local-agents";
 import { describeCron, fromCron } from "./schedule";
 
 /** The words for a bot's offer to do by itself what you keep asking for (ADR 0065). Pure: callers pass `now`. */
@@ -10,8 +10,12 @@ const DAY = 86_400_000;
 const COUNT = ["", "once", "two", "three", "four"];
 /** Asked within so many minutes after the routine's time, it was "at about" that time. */
 const ABOUT = 45;
+const MOST_NAMED = 5;
 
 const list = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+/** "A, B and C", or the first few "and 4 more". */
+const firstOf = (items: string[]) => list(items.length > MOST_NAMED ? [...items.slice(0, MOST_NAMED), `${items.length - MOST_NAMED} more`] : items);
 
 /** A routine's schedule inside a sentence: "every weekday at 9 AM", "every Friday at 5 PM". */
 export function everyWords(cron: string): string {
@@ -56,16 +60,30 @@ export function whatItNoticed(offer: Offer, now: number): string {
   return `You asked this ${when}, ${atWhatTime(offer)}.`;
 }
 
-/** What stays true when the bot starts by itself, for how much it may do, and where it works. */
-export function whatStaysTrue(level: SecurityLevel, modelId: string): string {
+/** What the bot will do without asking you, and whether it needs your computer: as the API says it is for this bot and you. */
+export function whatStaysTrue({ securityLevel, withoutAsking, computerAgent }: Pick<Offer, "securityLevel" | "withoutAsking" | "computerAgent">): string {
   const may: Record<SecurityLevel, string> = {
-    "read-only": "It still only looks things up: it changes and sends nothing.",
-    "ask-before-acting": "It still asks you before it sends or changes anything in your apps.",
-    autonomous: "It still sends without asking, and asks before it spends, deletes or uses a login.",
-    "full-access": "It still does everything without asking.",
+    "read-only": "It only looks things up: it changes and sends nothing.",
+    "ask-before-acting": withoutAsking.length > 0
+      ? `It does this without asking: ${firstOf(withoutAsking)}. It asks you before anything else it sends or changes.`
+      : "It asks you before it sends or changes anything in your apps.",
+    autonomous: "It does this without asking: send and change things in your apps. It asks you before it spends, deletes or uses a login, and before it sends anything once it has read something from outside.",
+    "full-access": "It does everything without asking: it sends, spends and deletes by itself.",
   };
-  if (!isLocalModel(modelId)) return may[level];
-  return `${may[level]} It works through ${localAgentName(parseLocalModel(modelId)?.agent ?? "a local agent")} on your computer, so it can only start while that computer is on.`;
+  if (!computerAgent) return may[securityLevel];
+  return `${may[securityLevel]} It works through ${localAgentName(computerAgent)} on your computer, so it can only start while that computer is on.`;
+}
+
+/** The routines you have with this bot, by name and time: only you can see that one of them does this already. */
+export function whatYouHave(routines: Pick<Routine, "name" | "cron" | "timezone" | "schedule" | "enabled">[], botName: string, timezone: string): string {
+  if (routines.length === 0) return "";
+  const when = ({ cron, timezone: zone = timezone, schedule, enabled }: (typeof routines)[number]) => {
+    if (!enabled) return "off";
+    const itsTime = zone === timezone ? "" : `, ${zone.split("/").at(-1)?.replaceAll("_", " ")} time`;
+    return (cron ? everyWords(cron) : schedule) + itsTime;
+  };
+  const named = routines.toSorted((a, b) => Number(b.enabled) - Number(a.enabled)).map((each) => `“${each.name}” (${when(each)})`);
+  return `You already have ${named.length === 1 ? "a routine" : `${named.length} routines`} with ${botName}: ${firstOf(named)}.`;
 }
 
 /** What became of it: the line under the words once it's answered. `routine`: what a yes made, as it is now. */

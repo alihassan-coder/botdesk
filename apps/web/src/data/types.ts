@@ -1069,6 +1069,12 @@ export interface Offer {
   timezone: string;
   /** What a yes made. Missing after a yes: it was deleted since. */
   routineId?: ID;
+  /** How much the bot does alone: the strictest of its own level and the organization's. */
+  securityLevel: SecurityLevel;
+  /** What it does without asking although this level asks, like "Send an email (sales@acme.dev)". */
+  withoutAsking: string[];
+  /** The AI tool it works through, when it can only start while your computer that has it is on. */
+  computerAgent?: string;
   createdAt: ISODate;
   answeredAt?: ISODate;
 }

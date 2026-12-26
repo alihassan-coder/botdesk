@@ -495,6 +495,8 @@ export type ApiRunEvent = {
   | { kind: "trust_updated"; data: { botId: string; approvalId: string | null } }
   /** A follow-up was set, ran, was cancelled or missed (ADR 0054). */
   | { kind: "follow_up_updated"; data: { followUp: ApiFollowUp } }
+  /** A lesson was answered, reworded, removed or put back (ADR 0062). Only where to look: what you may see of it is yours. */
+  | { kind: "lesson_updated"; data: { lessonId: string; botId: string } }
   /** The bot checked something and found nothing new: `messageId`, the line that said it came back, is gone. */
   | { kind: "run_quiet"; data: { messageId: string | null } }
 );
@@ -508,7 +510,7 @@ const EVERY_KIND: Record<ApiRunEvent["kind"], true> = {
   tool_started: true, tool_finished: true, approval_requested: true, approval_opinion: true, approval_decided: true,
   run_resumed: true, run_needs_attention: true, task_updated: true, run_waiting_handoff: true, thread_updated: true,
   message_read: true, plan_updated: true, helpers_updated: true, local_turn_updated: true, trust_updated: true,
-  follow_up_updated: true, run_quiet: true, run_round: true,
+  follow_up_updated: true, lesson_updated: true, run_quiet: true, run_round: true,
 };
 export const RUN_EVENT_KINDS = Object.keys(EVERY_KIND) as ApiRunEvent["kind"][];
 
@@ -844,6 +846,44 @@ export interface ApiFollowUp {
   quietTimes: number;
   cameBackAt: string | null;
   createdAt: string;
+}
+
+/** GET /orgs/{id}/lessons?threadId= (ADR 0062). */
+export interface ApiLesson {
+  id: string;
+  botId: string;
+  status: "suggested" | "kept" | "declined" | "replaced" | "removed";
+  text: string;
+  signal: "told" | "denied" | "edited" | "undone";
+  about: string;
+  forEveryone: boolean;
+  taughtBy: string | null;
+  threadId: string | null;
+  createdAt: string;
+  answeredAt: string | null;
+  changedBy: string | null;
+  changedAt: string | null;
+  didntStick: boolean;
+  replaces: Record<"everyone" | "own", { id: string; text: string; forEveryone: boolean }[]>;
+  canAnswer: boolean;
+  canChange: boolean;
+  canTeachEveryone: boolean;
+}
+
+interface ApiLessonPeriod {
+  since: string;
+  until: string;
+  actions: number;
+  corrected: number;
+}
+
+/** GET /orgs/{id}/bots/{bot}/lessons */
+export interface ApiBotLessons {
+  kept: ApiLesson[];
+  gone: ApiLesson[];
+  room: Record<"everyone" | "own", { lessons: number; mostLessons: number; characters: number; mostCharacters: number }>;
+  before: ApiLessonPeriod | null;
+  now: ApiLessonPeriod | null;
 }
 
 export interface ApiRoutineInput {

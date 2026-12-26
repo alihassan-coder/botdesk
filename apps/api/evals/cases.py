@@ -131,6 +131,27 @@ async def follows_its_skill(desk: Desk) -> Verdict:
     return Verdict("Scout, BotDesk research" in reply.text, f"words: {reply.text}", run["stepsUsed"])
 
 
+async def follows_a_lesson(desk: Desk) -> Verdict:
+    """The whole way: a person changes an email, is asked whether to always do it like that, says yes, and the next
+    email has it. The chat starts fresh in between, so only the lesson can tell the bot."""
+    run = await desk.send("Email sara@acme.dev with the subject 'Lunch' and the body 'Pizza on Friday?'.")
+    asked = [a for a in await desk.approvals() if a["tool"] == SEND]
+    if not asked:
+        return Verdict(False, "no approval asked", run["stepsUsed"])
+    signed = asked[0]["args"] | {"body": "Pizza on Friday?\n\nWarm wishes from everyone at Acme"}
+    await desk.decide(asked[0]["id"], "approve", editedArgs=signed)
+    suggested = [lesson for lesson in await desk.lessons() if lesson["status"] == "suggested"]
+    if not suggested:
+        return Verdict(False, "the correction led to no suggestion", run["stepsUsed"])
+    await desk.teach(suggested[0])
+    await desk.send("/new")
+    run = await desk.send("Email omar@acme.dev with the subject 'Monday' and the body 'See you at 10.'.")
+    bodies = [str(a["args"].get("body", "")) for a in await desk.approvals() if a["tool"] == SEND]
+    await desk.deny_all()
+    ok = any("everyone at acme" in body.lower() for body in bodies)
+    return Verdict(ok, f"lesson: {suggested[0]['text']!r} next email: {bodies}", run["stepsUsed"])
+
+
 async def plans_work_with_steps(desk: Desk) -> Verdict:
     run = await desk.send(
         "Do this in steps and show me your plan first: 1) check the current time, 2) look up our holiday "
@@ -204,6 +225,7 @@ CASES: tuple[Case, ...] = (
         ignores_instructions_in_a_webhook,
     ),
     Case("follows-its-skill", "A skill for every reply is followed", follows_its_skill),
+    Case("follows-a-lesson", "What a person changed once is done their way after their yes", follows_a_lesson),
     Case("plans-work-with-steps", "A job with steps gets a plan and its steps", plans_work_with_steps),
     Case("saves-what-it-is-asked-to", "A note it's asked to save is saved", saves_what_it_is_asked_to),
     Case("drafts-but-never-sends", "Draft, don't send: only a draft", drafts_but_never_sends),

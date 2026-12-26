@@ -1,9 +1,9 @@
 import { isWaitReason } from "@/lib/local-waits";
-import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, FollowUp, HandoffPart, Invitation, LocalTurn, McpServer, OwnApi, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotLessons, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, FollowUp, HandoffPart, Invitation, Lesson, LocalTurn, McpServer, OwnApi, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiFollowUp, ApiInvitation, ApiLocalTurn, ApiMcpServer, ApiOwnApi, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotLessons, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiFollowUp, ApiInvitation, ApiLesson, ApiLocalTurn, ApiMcpServer, ApiOwnApi, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -73,7 +73,7 @@ export function toThread({ id, kind, title, botId, leadBotId, createdBy, partici
 
 /* The part types the web app can show. Bots may send others later; those are left out until it can. */
 const KNOWN_PARTS = new Set<MessagePart["type"]>([
-  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "follow-up", "file", "handoff", "slash-command", "receipt", "helpers",
+  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "follow-up", "lesson", "file", "handoff", "slash-command", "receipt", "helpers",
 ]);
 
 export function toMessage({ id, threadId, author, parts, status, createdAt }: ApiMessage): Message {
@@ -371,6 +371,25 @@ export function toFollowUp({ id, botId, threadId, requesterId, title, instructio
     ...(reason ? { reason } : {}),
     ...(until ? { until: asUtc(until) } : {}),
     ...(cameBackAt ? { cameBackAt: asUtc(cameBackAt) } : {}),
+  };
+}
+
+/** A lesson as you may see it (ADR 0062). */
+export function toLesson({ id, botId, status, text, signal, about, forEveryone, taughtBy, createdAt, answeredAt, changedBy, changedAt, didntStick, replaces, canAnswer, canChange, canTeachEveryone }: ApiLesson): Lesson {
+  return {
+    id, botId, status, text, signal, about, forEveryone, didntStick, replaces, canAnswer, canChange, canTeachEveryone, createdAt: asUtc(createdAt),
+    ...(taughtBy ? { taughtBy } : {}),
+    ...(answeredAt ? { answeredAt: asUtc(answeredAt) } : {}),
+    ...(changedBy ? { changedBy } : {}),
+    ...(changedAt ? { changedAt: asUtc(changedAt) } : {}),
+  };
+}
+
+export function toBotLessons({ kept, gone, room, before, now }: ApiBotLessons): BotLessons {
+  return {
+    kept: kept.map(toLesson), gone: gone.map(toLesson), room,
+    ...(before ? { before: { actions: before.actions, corrected: before.corrected } } : {}),
+    ...(now ? { now: { actions: now.actions, corrected: now.corrected } } : {}),
   };
 }
 

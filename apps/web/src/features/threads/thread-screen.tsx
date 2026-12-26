@@ -59,6 +59,8 @@ export function ThreadScreen({ threadId }: { threadId: string }) {
             "as tall as it needs" wins and a long panel's tabs end up above the screen. */}
         <SheetContent
           side={isPhone ? "bottom" : "right"}
+          // The sheet hears Escape before the box you're typing in. One that uses it itself says so.
+          onEscapeKeyDown={(event) => event.target instanceof Element && event.target.closest("[data-keeps-escape]") && event.preventDefault()}
           className={`p-0 [&_[data-slot=tabs-list]]:mr-12 ${isPhone ? "data-[side=bottom]:h-[85svh] rounded-t-2xl" : "w-[360px]"}`}
         >
           <SheetTitle className="sr-only">Details for {thread.title}</SheetTitle>

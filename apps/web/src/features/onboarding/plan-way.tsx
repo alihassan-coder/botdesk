@@ -5,7 +5,6 @@ import { LocalAgentLogo } from "@/components/local-agent-logo";
 import { Button } from "@/components/ui/button";
 import { actions, useAuthStatus, useDefaultModel, useLocalAgentsBridge } from "@/data/store";
 import { ThisComputer } from "@/features/local-agents/local-agents-settings";
-import { askEvery } from "@/lib/quiet";
 import { AgentPick } from "./agent-pick";
 
 const LOOK_AGAIN_MS = 3_000;
@@ -65,7 +64,8 @@ function useKeepLooking(hasPlan: boolean) {
   const waiting = hasPlan && nothingYet;
   useEffect(() => {
     if (!waiting) return;
-    return askEvery(LOOK_AGAIN_MS, () => void actions.loadModels({ refresh: true }));
+    const timer = setInterval(() => void actions.loadModels({ refresh: true }), LOOK_AGAIN_MS);
+    return () => clearInterval(timer);
   }, [waiting]);
 }
 

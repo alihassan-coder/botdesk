@@ -12,7 +12,7 @@ interface FakeWindow {
   focused: boolean;
   focus: () => Promise<void>;
   navigate: ReturnType<typeof vi.fn>;
-  postMessage: (message: { type?: string; path: string }, ports: MessagePort[]) => void;
+  postMessage: (message: { path: string }, ports: MessagePort[]) => void;
 }
 
 function startWorker(windows: FakeWindow[] = []) {
@@ -54,13 +54,6 @@ describe("the service worker", () => {
     expect(showNotification).toHaveBeenCalledWith("Scout needs your yes", expect.objectContaining({
       body: "Send an email", tag: "approval:1", data: { path: "/approvals/1?org=o1" },
     }));
-  });
-
-  it("tells the windows that are open, so that a quiet one looks again", async () => {
-    const quiet: FakeWindow = { focused: false, focus: async () => {}, navigate: vi.fn(), postMessage: vi.fn() };
-    const { push } = startWorker([quiet]);
-    await push(message({ title: "Scout needs your yes" }));
-    expect(quiet.postMessage).toHaveBeenCalledWith({ type: "botdesk.notified" });
   });
 
   it.each([

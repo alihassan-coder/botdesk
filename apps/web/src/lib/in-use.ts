@@ -3,8 +3,6 @@
  * a screen left open on a desk isn't someone reading it. What counts as read, and whether your phone stays
  * quiet (ADR 0048), both ask here, so they can't disagree.
  */
-import { stir } from "./quiet";
-
 export const USED_WITHIN_MS = 60_000;
 
 const SIGNS = ["pointerdown", "pointermove", "keydown", "wheel", "touchmove"] as const;
@@ -23,7 +21,6 @@ export function noteUse(): void {
   const wasGone = !isInUse();
   lookedAway = false;
   usedAt = Date.now();
-  stir();
   if (wasGone) for (const tell of [...whenBack]) tell();
 }
 

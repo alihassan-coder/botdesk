@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { actions, useAuthStatus, useDatabaseAway } from "@/data/store";
+import { actions, useAuthStatus } from "@/data/store";
 import { isDesktop } from "@/lib/desktop";
 import { isInstalled } from "@/lib/push";
-import { DATABASE_AWAY, WORK_IS_SAVED } from "./database-notice";
 import { BotdeskMark } from "./logo";
 import { useApprovalsPolling } from "./use-approvals-polling";
 import { useChatListPolling } from "./use-chat-list-polling";
@@ -14,8 +13,6 @@ import { useChatListPolling } from "./use-chat-list-polling";
  * who opens the app's home (/home) signed out gets the landing page (/) instead; in the desktop
  * app and from a phone's home screen, which open /home, they get sign-in (an app has no use for the landing page).
  * Signing out (from the user menu) goes to a plain sign-in page, since you chose to leave.
- * While the server's database doesn't answer, nobody can tell whether you're signed in: it says so and
- * goes on by itself, instead of asking you to sign in for nothing.
  *
  * The page is always rendered, just hidden and inert until you're signed in. Next.js
  * prerenders every route segment under this gate (Cache Components checks that each
@@ -25,7 +22,6 @@ import { useChatListPolling } from "./use-chat-list-polling";
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const status = useAuthStatus();
   const router = useRouter();
-  const databaseAway = useDatabaseAway();
   const wasSignedIn = useRef(false);
   const signedIn = status === "signed-in";
   useApprovalsPolling();
@@ -39,14 +35,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      {!signedIn && databaseAway && (
-        <div role="status" className="flex h-svh flex-col items-center justify-center gap-3 px-6 text-center">
-          <BotdeskMark className="size-9 text-muted-foreground/50" />
-          <p className="font-medium">{DATABASE_AWAY}</p>
-          <p className="max-w-sm text-sm text-balance text-muted-foreground">{WORK_IS_SAVED}</p>
-        </div>
-      )}
-      {!signedIn && !databaseAway && (
+      {!signedIn && (
         <div className="grid h-svh place-items-center" aria-busy="true" aria-label="Loading botdesk">
           <BotdeskMark className="size-9 motion-safe:animate-pulse text-muted-foreground/50" />
         </div>

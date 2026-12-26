@@ -6,7 +6,6 @@ import { CommandPalette } from "@/features/command-palette/command-palette";
 import { useApplySavedAccent } from "@/features/settings/accent";
 import { AppSidebar } from "./app-sidebar";
 import { AuthGate } from "./auth-gate";
-import { DatabaseNotice } from "./database-notice";
 import { DesktopApprovals } from "./desktop-approvals";
 import { GuestBanner } from "./guest-banner";
 import { PhoneNotifications } from "./phone-notifications";
@@ -36,7 +35,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* `clip`, not `hidden`: a hidden box still slides when something in it takes the focus. */}
         <SidebarInset className="min-w-0 overflow-clip">
           <GuestBanner />
-          <DatabaseNotice />
           <UpdateBanner />
           {/* The page fills what's left under the banners. */}
           <div className="min-h-0 flex-1">{children}</div>

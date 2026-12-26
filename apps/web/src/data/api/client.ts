@@ -24,18 +24,6 @@ export class ApiError extends Error {
   }
 }
 
-/** The server is there, but its database isn't answering: nobody's work can be read or saved for now. */
-export const DATABASE_UNAVAILABLE = "database_unavailable";
-/** What the server answers without asking its database, so it says nothing about it. */
-const NEVER_ASKS_DATABASE = ["/api/v1/health", "/api/v1/auth/options"];
-
-let tellAboutDatabase: (answers: boolean) => void = () => {};
-
-/** `tell` hears with each answer whether the server's database is there. One listener: the store. */
-export function onDatabaseHeard(tell: (answers: boolean) => void): void {
-  tellAboutDatabase = tell;
-}
-
 const UNREACHABLE = "Can't reach botdesk right now. Check your connection and try again.";
 const SERVER_TROUBLE = "Something went wrong on our side. Try again in a moment.";
 // A host in front of the API (Vercel takes 4.5 MB) can refuse a big upload without saying why.
@@ -63,11 +51,9 @@ export async function apiFetch<T>(path: string, { method = "GET", body, keepaliv
     throw new ApiError(0, UNREACHABLE);
   }
 
-  if (response.status < 500 && !NEVER_ASKS_DATABASE.includes(path)) tellAboutDatabase(true);
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
-    if (errorCode(data) === DATABASE_UNAVAILABLE) tellAboutDatabase(false);
     const tooBig = response.status === 413 && data === undefined;
     throw new ApiError(response.status, tooBig ? TOO_BIG : errorMessage(data), errorCode(data));
   }

@@ -6,7 +6,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { actions, useCloudComputer } from "@/data/store";
 import type { Bot, CloudComputer } from "@/data/types";
 import { computerStatusText, isChanging } from "@/lib/computer";
-import { isQuiet, onStirred } from "@/lib/quiet";
 import { ComputerApps } from "./computer-apps";
 import { ComputerScreen } from "./computer-screen";
 import { ComputerTerminal } from "./computer-terminal";
@@ -38,7 +37,7 @@ export function BotCloudComputer({ bot }: { bot: Bot }) {
     const check = async () => {
       clearTimeout(timer);
       if (!alive || checking) return;
-      if (document.visibilityState === "visible" && !isQuiet()) {
+      if (document.visibilityState === "visible") {
         checking = true;
         await actions.loadComputer(bot.id);
         checking = false;
@@ -50,10 +49,8 @@ export function BotCloudComputer({ bot }: { bot: Bot }) {
     };
     void check();
     document.addEventListener("visibilitychange", onVisibility);
-    const stop = onStirred(onVisibility);
     return () => {
       alive = false;
-      stop();
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };

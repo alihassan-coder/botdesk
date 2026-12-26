@@ -4,7 +4,6 @@ import { TimeAgo } from "@/components/time-ago";
 import { actions } from "@/data/store";
 import type { Bot, ComputerCommand } from "@/data/types";
 import { parseAnsi, plainText, type AnsiColor, type AnsiSpan } from "@/lib/ansi";
-import { askEvery } from "@/lib/quiet";
 import { cn } from "@/lib/utils";
 
 /** How often the terminal asks for new commands while it's on screen. */
@@ -87,14 +86,14 @@ export function ComputerTerminal({ bot }: { bot: Bot }) {
       setCommands(loaded);
     };
     void load();
-    const stop = askEvery(TERMINAL_POLL_MS, () => void load());
+    const timer = setInterval(() => void load(), TERMINAL_POLL_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
-      stop();
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [bot.id]);

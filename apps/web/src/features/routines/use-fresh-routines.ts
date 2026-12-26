@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { actions, useOrg, useRoutines } from "@/data/store";
-import { askEvery } from "@/lib/quiet";
 
 /** How often the list is checked while one of its routines is running. */
 export const RUNNING_CHECK_MS = 5_000;
@@ -14,8 +13,9 @@ export function useFreshRoutines() {
 
   useEffect(() => {
     if (!isRunning) return;
-    return askEvery(RUNNING_CHECK_MS, () => {
+    const timer = setInterval(() => {
       if (document.visibilityState === "visible") void actions.refreshRoutines();
-    });
+    }, RUNNING_CHECK_MS);
+    return () => clearInterval(timer);
   }, [orgId, isRunning]);
 }

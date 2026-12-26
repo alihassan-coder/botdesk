@@ -3,8 +3,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { actions, useApprovals, useAuthStatus, useCurrentUser, useIsDemo, usePush } from "@/data/store";
 import { isInUse, onBackInUse } from "@/lib/in-use";
-import { deviceKind, isInstalled, onNotificationOpened, onNotified, pushSupport } from "@/lib/push";
-import { stir } from "@/lib/quiet";
+import { deviceKind, isInstalled, onNotificationOpened, pushSupport } from "@/lib/push";
 import "@/lib/install-prompt"; // listens for the browser's offer from the start: it comes once, early
 
 /** How often the server hears that you're using BotDesk, so your phone stays quiet (it forgets after 75 seconds). */
@@ -22,7 +21,6 @@ export function PhoneNotifications() {
   const someDeviceIsOn = (usePush()?.devices.length ?? 0) > 0;
   useKeepRight(live);
   useOpenedNotification();
-  useEffect(() => onNotified(stir), []); // a quiet page looks again
   useSayLooking(live && someDeviceIsOn);
   useOfferOnce(live);
   return null;

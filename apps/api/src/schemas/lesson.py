@@ -51,12 +51,24 @@ class LessonRoomOut(ApiModel):
     most_characters: int
 
 
+class LessonPeriodOut(ApiModel):
+    """How often people corrected the bot in one month: changed, refused or undid what it did outside BotDesk."""
+
+    since: datetime
+    until: datetime
+    actions: int
+    corrected: int
+
+
 class BotLessonsOut(ApiModel):
-    """The bot's page: what it was taught for everyone, and by you for your own chats."""
+    """The bot's page: what it was taught for everyone, and by you for your own chats. `now`: the last 30 days, and
+    `before`: its first 30, once that's another month. Each only from 10 actions on: fewer say nothing."""
 
     kept: list[LessonOut]
     gone: list[LessonOut]  # removed or replaced in the last 30 days: each can be put back
     room: LessonRoomOut
+    before: LessonPeriodOut | None
+    now: LessonPeriodOut | None
 
 
 class LessonAnswerIn(ApiModel):

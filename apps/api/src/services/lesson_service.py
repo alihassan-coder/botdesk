@@ -27,7 +27,7 @@ from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import Bot, Lesson, Message, Thread
 from src.models.lesson import LessonStatus
 from src.runtime import lessons
-from src.runtime.lessons import Room
+from src.runtime.lessons import Room, Taught
 from src.services import thread_service
 from src.services.run_event_service import add_event, lock_chat
 
@@ -80,6 +80,15 @@ async def kept_for(db: AsyncSession, bot_id: uuid.UUID, member_id: uuid.UUID | N
         .order_by(Lesson.for_user_id.is_not(None), Lesson.answered_at, Lesson.id)
     )
     return list(rows)
+
+
+async def taught(db: AsyncSession, bot_id: uuid.UUID, member_id: uuid.UUID | None) -> Taught:
+    """The same as sentences, for a run's prompt."""
+    kept = await kept_for(db, bot_id, member_id)
+    return Taught(
+        everyone=[lesson.text for lesson in kept if lesson.for_user_id is None],
+        own=[lesson.text for lesson in kept if lesson.for_user_id is not None],
+    )
 
 
 async def turned_down(db: AsyncSession, bot_id: uuid.UUID, person_id: uuid.UUID) -> list[str]:

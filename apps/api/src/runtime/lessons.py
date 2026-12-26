@@ -56,6 +56,17 @@ def _words(text: str) -> set[str]:
 
 
 @dataclass(frozen=True)
+class Taught:
+    """The lessons a run works by: everyone's, and those of the person whose chat it is."""
+
+    everyone: Sequence[str] = ()
+    own: Sequence[str] = ()
+
+
+NOTHING_TAUGHT = Taught()
+
+
+@dataclass(frozen=True)
 class Room:
     """How much of a bot's room for lessons is taken, where it's taken most (one person's chats)."""
 

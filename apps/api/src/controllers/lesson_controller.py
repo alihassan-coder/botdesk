@@ -15,10 +15,11 @@ from src.schemas.lesson import (
     LessonAnswerIn,
     LessonOut,
     LessonPatchIn,
+    LessonPeriodOut,
     LessonRoomOut,
     ReplacedLessonOut,
 )
-from src.services import bot_service, lesson_service
+from src.services import bot_service, lesson_numbers, lesson_service
 from src.services.lesson_service import Person
 
 
@@ -32,6 +33,7 @@ async def of_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> BotLess
     person = _person(access)
     kept, gone = await lesson_service.on_page(db, person, bot_id, utcnow())
     taken = lesson_service.room_of(kept)
+    before, lately = await lesson_numbers.months(db, bot_id, utcnow())
     return BotLessonsOut(
         kept=await _outs(db, kept, person),
         gone=await _outs(db, gone, person),
@@ -41,6 +43,8 @@ async def of_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID) -> BotLess
             characters=taken.characters,
             most_characters=MOST_LESSON_CHARS,
         ),
+        before=LessonPeriodOut.model_validate(before) if before else None,
+        now=LessonPeriodOut.model_validate(lately) if lately else None,
     )
 
 

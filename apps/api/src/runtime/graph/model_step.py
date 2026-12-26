@@ -30,6 +30,7 @@ from src.runtime.graph.context import (
     _or_default,
     _skill_cards,
     _task_brief,
+    _taught,
     _teammates,
     _toolset,
     _trigger_text,
@@ -128,6 +129,7 @@ async def call_model(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         summary=state.get("summary"),
         more_tools=_more_tools(tools_of_run) if offered.on_demand else None,
         skills=_skill_cards(state),
+        taught=_taught(state),
         today=today,
     )
     # From here on the run only adds to what it sent before (`runtime/prompt.py`).

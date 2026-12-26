@@ -15,7 +15,7 @@ import type { CdpEvent, Chrome, NewTab } from "./chrome";
 import { isInside, isSameSite, isSearchBox, isWebAddress, samePlace, siteOf, ticking, understood, type Around, type Found, type Inspected, type Listed, type PageView, type Place } from "./page";
 import { arm, DISARM, focusField, inspect, isFocused, pickOption, QUIET, SNAPSHOT, surroundings, UNDO } from "./scripts";
 import { onlyReads, type Sending } from "./steps";
-import { addsNothing } from "./words";
+import { addressSoundsFinal, addsNothing } from "./words";
 import { BrowserProblem, mayBeDone, NothingDone, type BrowserDriver, type Reach } from "./tools";
 
 /** Where pictures and downloads go, inside the bot's working folder. */
@@ -130,7 +130,7 @@ export class Tab implements BrowserDriver {
   private notes: string[] = [];
   /** What was just done was final and allowed: all that its card said. A question of the page that says no more gets a yes too. */
   private yes = "";
-  private reach: Reach = { sites: [], elsewhere: false };
+  private reach: Reach = { sites: [], elsewhere: false, address: "", isFinal: false };
   /** The person has the window: they go where they like in it, until the bot goes on. The page doesn't (`refuses`). */
   private persons = false;
   /** Where the last step would have led, and why it didn't. */
@@ -398,14 +398,15 @@ export class Tab implements BrowserDriver {
     const { currentIndex, entries } = (await this.send("Page.getNavigationHistory")) as { currentIndex: number; entries: { id: number; url: string }[] };
     const entry = entries[currentIndex - 1];
     if (entry && isWebAddress(entry.url)) {
-      this.reach = { sites: [siteOf(entry.url)], elsewhere: false }; // it was there before
+      if (addressSoundsFinal(entry.url)) throw new BrowserProblem(`The page before this one is an address that does something by being opened, so it wasn't opened again: ${entry.url.slice(0, 2_000)}\nIf it's needed, open that address yourself with browser__open.`);
+      this.reach = { sites: [siteOf(entry.url)], elsewhere: false, address: entry.url, isFinal: false }; // it was there before
       await this.send("Page.navigateToHistoryEntry", { entryId: entry.id });
       return;
     }
     const at = this.sheets.indexOf(this.sheet);
     const before = this.sheets[at - 1];
     if (!before) throw new BrowserProblem("There's no page before this one.");
-    this.reach = { sites: [siteOf(before.url)], elsewhere: false };
+    this.reach = { sites: [siteOf(before.url)], elsewhere: false, address: before.url, isFinal: false };
     await Promise.all(this.sheets.splice(at).map((sheet) => this.shut(sheet)));
   }
 
@@ -674,7 +675,7 @@ export class Tab implements BrowserDriver {
     const [method, params] = refused ? ["Fetch.failRequest", { requestId, errorReason: itself ? "Aborted" : "BlockedByClient" }] : ["Fetch.continueRequest", { requestId }];
     void this.chrome.send(method as string, params as Record<string, unknown>, sheet.session).catch(() => undefined);
     if (!itself || !refused) return;
-    this.stopped = `This leads to ${siteOf(url)}, ${refused}, and nobody agreed to that, so it wasn't opened: ${url.slice(0, 2_000)}\nIf it's needed, open that address yourself with browser__open.`;
+    this.stopped = `This leads to ${refused}, and nobody agreed to that, so it wasn't opened: ${url.slice(0, 2_000)}\nIf it's needed, open that address yourself with browser__open.`;
     this.tell(this.stopped);
     // A tab that was only opened for that stays empty.
     if (sheet !== this.sheets[0] && !isWebAddress(sheet.url)) {
@@ -687,9 +688,14 @@ export class Tab implements BrowserDriver {
     const to = siteOf(asked.url);
     if (isInside(asked.url)) {
       const agreed = this.persons ? isSameSite(to, siteOf(asked.by)) || (await this.isTyped(sheet, asked)) : this.reach.sites.some((site) => isSameSite(to, site));
-      return agreed ? null : "in the person's own network";
+      if (!agreed) return `${to}, in the person's own network`;
     }
-    return this.persons || this.reach.elsewhere || this.reach.sites.some((site) => isSameSite(to, site)) ? null : "another site";
+    if (this.persons) return null;
+    const isNamed = this.reach.sites.some((site) => isSameSite(to, site));
+    if (!isNamed && !this.reach.elsewhere) return `${to}, another site`;
+    // A yes for one address isn't one for the next: "Open the news" is no "Confirm the order".
+    const isAsked = asked.url.split("#")[0] === this.reach.address.split("#")[0] || (isNamed && this.reach.isFinal);
+    return !isAsked && addressSoundsFinal(asked.url) ? `an address on ${to} that does something by being opened` : null;
   }
 
   /**

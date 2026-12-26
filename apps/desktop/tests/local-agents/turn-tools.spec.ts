@@ -348,7 +348,7 @@ test("a server that refuses plans gets the step the plan is on, in every turn", 
 const shop: Pick<Browsers, "available" | "call"> = {
   available: () => true,
   call: async (place, ask, name, args) => {
-    expect([place, name, args]).toEqual([{ botId: expect.any(String), threadId: expect.any(String), folder: folder.dir }, "browser__click", { ref: 4, what: "Add to cart" }]);
+    expect([place, name, args]).toEqual([{ botId: expect.any(String), threadId: expect.any(String), folder: folder.dir, turnId: "t-1" }, "browser__click", { ref: 4, what: "Add to cart" }]);
     const { allowed, why } = await ask({ kind: "use", site: "shop.example.com", title: 'Click the "Add to cart" button', address: "https://shop.example.com/shoes" });
     return allowed ? { text: "In the cart", isError: false } : { text: why ?? "No", isError: true };
   },

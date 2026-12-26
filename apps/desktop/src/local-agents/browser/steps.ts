@@ -34,9 +34,10 @@ const READS = /(?:^|[/_.-])(?:search|query|filter|suggest(?:ions?)?|autocomplete
 /** Whether it only reads or counts, as far as one can tell from outside. */
 export function onlyReads({ url, method, body, isPage }: Sending): boolean {
   const address = URL.canParse(url) ? new URL(url) : null;
-  if (!address || addressSoundsFinal(url)) return isPage; // a page's own address is judged by where it leads
-  if (/^(?:GET|HEAD|OPTIONS)$/i.test(method)) return true;
-  if (isPage) return false;
+  const isGet = /^(?:GET|HEAD|OPTIONS)$/i.test(method);
+  if (isPage) return isGet; // where it leads is judged by itself
+  if (!address || addressSoundsFinal(url)) return false;
+  if (isGet) return true;
   if (COUNTS.test(address.host + address.pathname)) return true;
   if (/graphql|\/gql\b/i.test(address.pathname)) return isGraphQuery(body);
   return READS.test(address.pathname.replace(/([a-z])([A-Z])/g, "$1-$2"));

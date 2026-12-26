@@ -19,6 +19,10 @@ export interface Reach {
   sites: string[];
   /** A person agreed to this very step, or nothing from outside could have led to it: then it goes where it leads. */
   elsewhere: boolean;
+  /** The address it was asked with. Any other that does something by being opened is asked about by itself. */
+  address: string;
+  /** It was asked as final: then it may end at an address for that on those sites. */
+  isFinal: boolean;
 }
 
 /** What the window can do. What goes wrong is a BrowserProblem, in words for the agent. */
@@ -183,7 +187,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     // Using a page leaves the bot on its site: an open question about another one doesn't take that away.
     const here = driver.place();
     const goes = question.address !== here?.address;
-    driver.keepTo({ sites: goes || !here ? [question.site] : [question.site, siteOf(here.address)], elsewhere: answer.elsewhere === true });
+    driver.keepTo({ sites: goes || !here ? [question.site] : [question.site, siteOf(here.address)], elsewhere: answer.elsewhere === true, address: question.address, isFinal: question.kind === "final" });
   };
 
   if (action === "open") {

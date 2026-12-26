@@ -11,7 +11,7 @@ const listens = (script: string) => `<script>${script}</script>`;
 const post = (path: string) => `fetch('${path}', { method: 'POST', body: '{}' })`;
 const dialog = (words: string, buttons: string) => `<div role="dialog" id="ask" hidden><p>${words}</p>${buttons}</div>`;
 const sure = (question: string) => `<title>Sure</title><ul><li>Budget.xlsx <button type="button" onclick="if (confirm('${question}')) ${post("/gone").replaceAll('"', "'")}">Delete</button></li></ul>`;
-const sites = new Sites({
+const sites: Sites = new Sites({
   "/country": `<title>Country</title><form action="/change-country" method="post"><label>Country <select name="country"><option>Norway</option><option>Pakistan</option></select></label></form>
     ${listens("document.querySelector('select').addEventListener('change', (event) => event.target.form.submit())")}`,
   "/settings": `<title>Settings</title><label>Who sees it <select id="who"><option>Only me</option><option>Everyone</option></select></label><label><input type="checkbox" id="mails"> Mails for all</label><label>Due <input type="date" id="due" value="2026-01-01"></label>
@@ -29,6 +29,9 @@ const sites = new Sites({
   "/dead": `<title>Order</title><form action="/hangs-up" method="post"><label>Pay with <select name="with"><option>Card</option><option>Buy now</option></select></label><button>Place order</button></form>
     ${listens("document.querySelector('select').addEventListener('change', (event) => event.target.form.submit())")}`,
   "/hangs-up": () => null,
+  "/short": () => ({ redirect: sites.at("other.example.org", "/confirm?order=7") }),
+  "/start": `<title>Start</title><form action="/short" method="get"><input type="search" name="q"><button>Go</button></form><button type="button" onclick="location = '/account/delete'">Go on</button><form action="/buy" method="post"><button>Place order</button></form>`,
+  "/buy": () => ({ redirect: "/order/confirm" }),
   "/items": `<title>Items</title><p>Items</p>`,
   "/sends": `<title>Sends</title><form id="form" action="/order" method="post"></form><button type="button" onclick="document.getElementById('form').submit()">Go on</button>`,
   "/sure": sure("Are you sure you want to delete this?"),
@@ -158,4 +161,32 @@ test("what went out before something went wrong isn't said to have failed: it ma
     await close();
     sites.sent.length = 0;
   }
+});
+
+test("an address, a search or a button that leads on to an address that does something: that one is asked by itself", async () => {
+  const there = sites.at("other.example.org", "/confirm?order=7");
+  for (const [name, words, args] of [["open", "", { url: shop("/short") }], ["search", "Go", { text: "shoes" }], ["click", "Go on", {}]] as const) {
+    // Somebody said yes to it, so it may lead to any site.
+    const { call, use, first, questions, close } = await sites.visit(shop("/start"), () => ({ allowed: true, elsewhere: true }));
+    const to = name === "click" ? shop("/account/delete") : there;
+    const searching = { ref: Number(first.text.match(/\[(\d+)\] search box/)![1]), text: "shoes" };
+    const answer = name === "click" ? await use(name, words, args) : await call(name, name === "open" ? args : searching);
+    expect(answer.text, name).toContain(to);
+    expect(answer.text, name).toContain("wasn't opened");
+    expect(sites.sent, name).toEqual([]);
+    expect((await call("open", { url: to })).isError, name).toBe(false);
+    expect(questions().at(-1), name).toMatchObject({ kind: "final", address: to });
+    expect(sites.sent.splice(0), name).toHaveLength(1);
+    await close();
+  }
+});
+
+test("a final step may end at its own site's address for that, and going back to one is asked too", async () => {
+  const { call, use, close } = await sites.visit(shop("/start"));
+  expect((await use("click", "Place order")).text).toContain("/order/confirm");
+  await call("open", { url: shop("/items") });
+  const back = await call("back");
+  expect(back).toMatchObject({ isError: true, text: expect.stringContaining("/order/confirm") });
+  expect(sites.sent.filter((each) => each.includes("/order/confirm"))).toHaveLength(1);
+  await close();
 });

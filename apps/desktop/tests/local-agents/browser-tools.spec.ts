@@ -283,10 +283,10 @@ test("what an allowed step may lead to: its site, and others only when the serve
   const window = new PretendWindow();
   for (const elsewhere of [true, false]) {
     await browse(window, async () => ({ allowed: true, elsewhere }), "browser__click", { ref: 3, what: "Add to cart" });
-    expect(window.reach).toEqual({ sites: ["shop.example.com", "shop.example.com"], elsewhere });
+    expect(window.reach).toEqual({ sites: ["shop.example.com", "shop.example.com"], elsewhere, address: SHOP, isFinal: false });
   }
   await browse(window, async () => ({ allowed: true }), "browser__open", { url: "https://other.example.org/" });
-  expect(window.reach).toEqual({ sites: ["other.example.org"], elsewhere: false });
+  expect(window.reach).toEqual({ sites: ["other.example.org"], elsewhere: false, address: "https://other.example.org/", isFinal: false });
 });
 
 test("a form that goes to another site is asked with that site's name", async () => {

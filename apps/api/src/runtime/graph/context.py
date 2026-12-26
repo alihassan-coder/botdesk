@@ -269,6 +269,12 @@ def _trigger_text(state: RunState) -> str:
     return str(history[-1]["text"]) if history else ""
 
 
+def _a_person_asked(state: RunState) -> bool:
+    """A person's message started the run (not another bot's, a routine's or an app's)."""
+    history = state.get("history") or []
+    return bool(history and history[-1].get("fromPerson"))
+
+
 def _skill_cards(state: RunState) -> list[SkillCard]:
     return [
         SkillCard(name=str(skill.get("name", "")), description=str(skill.get("description", "")))

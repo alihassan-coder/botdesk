@@ -26,6 +26,8 @@
   at their time, when something happened (`away_service`).
 - `summarize_thread` (deferred when a run ends and enough messages fell out of what runs read):
   the chat's summary is brought up to date (ADR 0019, `runtime.summarizer`).
+- `suggest_lesson` (deferred when a run somebody corrected ends, and after an undo): BotDesk may ask that
+  person whether the bot should always work that way (ADR 0062, `runtime.lesson_writer`).
 - `drop_old_file_versions` (daily): what bots replaced in files over 30 days ago goes (ADR 0051).
 - `prune_messages` (daily): organizations that keep messages for a limited time lose the older
   ones (ADR 0019, `history_service.prune`).
@@ -56,7 +58,7 @@ from src.core.database import as_utc, utcnow
 from src.emails.templates import approval_reminder_email
 from src.jobs.queue import JobEnv, JobRegistry
 from src.models import Bot, Membership, Organization, Run, Task, User
-from src.runtime import summarizer
+from src.runtime import lesson_writer, summarizer
 from src.runtime.chat_model import describe_model_error
 from src.runtime.runner import RUN_BOT, SETTLE_LOCAL_TURN, run_job
 from src.services import (
@@ -440,6 +442,15 @@ async def summarize_thread(env: JobEnv, thread_id: str, bot_id: str) -> None:
         )
     except Exception as error:  # the description never includes a key
         log.warning("Chat %s: the summary wasn't updated. %s", thread_id, describe_model_error(error))
+
+
+@JOBS.task(lesson_writer.SUGGEST_LESSON)
+async def suggest_lesson(env: JobEnv, run_id: str) -> None:
+    """Never worth an error anyone sees: without a suggestion the bot works as it did."""
+    try:
+        await lesson_writer.suggest_lesson(env.runs, uuid.UUID(run_id))
+    except Exception as error:  # the description never includes a key
+        log.warning("Run %s: no lesson was suggested. %s", run_id, describe_model_error(error))
 
 
 @JOBS.task("drop_old_file_versions", cron="53 3 * * *")

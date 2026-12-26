@@ -20,7 +20,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
@@ -67,7 +67,7 @@ def _applies_to(member_id: uuid.UUID | None) -> ColumnElement[bool]:
     return or_(Lesson.for_user_id.is_(None), Lesson.for_user_id == member_id)
 
 
-def _kept(bot_id: uuid.UUID) -> Select[tuple[Lesson]]:
+def _kept(bot_id: uuid.UUID) -> Select[Lesson]:
     return select(Lesson).where(Lesson.bot_id == bot_id, Lesson.status == "kept")
 
 
@@ -104,17 +104,31 @@ async def suggestions_left(db: AsyncSession, bot_id: uuid.UUID, now: datetime) -
 # Asking
 
 
+async def of_run(db: AsyncSession, run_id: uuid.UUID) -> Lesson | None:
+    """BotDesk's one look at this run, if it was begun."""
+    return await db.scalar(select(Lesson).where(Lesson.run_id == run_id))
+
+
+async def hold(db: AsyncSession, lesson_id: uuid.UUID) -> Lesson | None:
+    """The lesson, with its bot's lessons held still. None: it went meanwhile (its person left)."""
+    lesson = await db.get(Lesson, lesson_id)
+    if lesson is not None:
+        await _lock(db, lesson)
+    return lesson
+
+
 async def suggest(db: AsyncSession, lesson: Lesson, *, text: str, replaces: Lesson | None = None) -> None:
     """Ask on a card in the chat. In a DM it's for that person's chats unless they choose otherwise; in a group it
     would do nothing there, so it's for everyone. The caller commits, and announces the chat."""
     thread = await db.get(Thread, lesson.thread_id) if lesson.thread_id else None
-    if thread is None:  # the chat was deleted meanwhile: there's nobody to ask
-        lesson.status = "nothing"
+    person_id = lesson.taught_by
+    if thread is None or person_id is None or not await thread_service.can_follow(db, thread.id, person_id):
+        lesson.status = "nothing"  # the chat was deleted meanwhile, or they left it: there's nobody to ask
         return
     await lock_chat(db, thread.id)
     lesson.text = lessons.tidy(text)
     lesson.replaces_id = replaces.id if replaces else None
-    lesson.for_user_id = lesson.taught_by if thread.kind == "dm" else None
+    lesson.for_user_id = person_id if thread.kind == "dm" else None
     lesson.status = "suggested"
     message = Message(
         org_id=thread.org_id,
@@ -201,11 +215,13 @@ async def remove(db: AsyncSession, lesson: Lesson, person: Person, *, now: datet
     _tell(db, lesson)
 
 
-async def didnt_stick(db: AsyncSession, lesson: Lesson, *, now: datetime) -> None:
+async def didnt_stick(db: AsyncSession, lesson_id: uuid.UUID, *, now: datetime) -> None:
     """The bot was corrected for this again, though it knew better."""
-    await db.refresh(lesson, with_for_update={"key_share": True})
-    if lesson.status == "kept" and lesson.slipped_at is None:
-        lesson.slipped_at = now
+    await db.execute(
+        update(Lesson)
+        .where(Lesson.id == lesson_id, Lesson.status == "kept", Lesson.slipped_at.is_(None))
+        .values(slipped_at=now)
+    )
 
 
 async def member_left(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID) -> None:

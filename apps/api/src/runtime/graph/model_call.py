@@ -41,6 +41,7 @@ from src.runtime.graph.correcting import as_words
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import BudgetReached, ModelCallFailed
 from src.runtime.graph.pictures import PICTURE_CHARS, Picture, can_see, shown_to, with_pictures
+from src.runtime.lesson_tool import TELL_LESSON_SPEC
 from src.runtime.plans import UPDATE_PLAN_SPEC
 from src.runtime.read_result import READ_RESULT_SPEC
 from src.runtime.skills import READ_SKILL_SPEC
@@ -69,6 +70,7 @@ class ModelCall:
     pictures_refused: bool = False  # the model wouldn't take them: it's told so instead
     with_plan: bool = True  # with tools, it may also show its plan in the chat (`update_plan`)
     with_read_result: bool = False  # with tools, it can read the rest of a long result (`read_result`)
+    with_lesson: bool = False  # with tools, it passes on how a person wants it done from now on (`suggest_lesson`)
     # No tool at all, and what its tools answered as text: the bot corrects its answer (`correcting.py`).
     only_words: bool = False
 
@@ -145,6 +147,7 @@ async def _ask_model(deps: RunDeps, call: ModelCall, model_id: str, price: Model
             with_find_tools=call.with_find_tools,
             with_read_skill=call.with_read_skill,
             with_plan=call.with_plan,
+            with_lesson=call.with_lesson,
         )
     model = cap_output(offered, chat_model, cap)
     messages, seen = call.messages, False
@@ -292,6 +295,7 @@ def _with_tools(
     with_read_skill: bool = False,
     with_plan: bool = True,
     with_read_result: bool = False,
+    with_lesson: bool = False,
 ) -> Runnable[Any, Any]:
     """The model, told about the tools it may call: `read_skill` (skills) and `find_tools` (on-demand
     tools) first, so the start of the list stays the same as found tools join at its end (providers
@@ -301,7 +305,8 @@ def _with_tools(
     # Its plan, for a bot that works with tools (a model that can't use tools still answers without any).
     plan = [UPDATE_PLAN_SPEC] if with_plan and (offered or read or find) else []
     rest = [READ_RESULT_SPEC] if with_read_result and (offered or find) else []
-    tools = [*read, *find, *plan, *rest, *(tool.for_model() for tool in offered)]
+    lesson = [TELL_LESSON_SPEC] if with_lesson and (offered or read or find) else []
+    tools = [*read, *find, *plan, *rest, *lesson, *(tool.for_model() for tool in offered)]
     if not tools:
         return model
     try:

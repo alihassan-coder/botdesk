@@ -16,6 +16,7 @@ from src.plugins.registry import RegisteredTool
 from src.plugins.team import HANDOFF_TOOL
 from src.runtime import tool_search
 from src.runtime.graph.tool_offer import _more_tools, _plugin_name
+from src.runtime.lesson_tool import TELL_LESSON_SPEC
 from src.runtime.prompt import COMPUTER, COMPUTER_RUN_TOOL, FOLLOW_UPS, Teammate, _plugin_tools_line, roster
 from src.runtime.read_result import READ_RESULT_SPEC
 from src.runtime.skills import READ_SKILL_SPEC, SkillCard, skill_lines
@@ -86,7 +87,7 @@ def turn_tools(
     if not listed:
         return TurnToolsOut(tools=[], instructions="")
     if offered.tools or offered.on_demand:
-        listed.append(_READ_RESULT)
+        listed += [_READ_RESULT, _TELL_LESSON]
     lines = [INTRO]
     if any(tool.plugin_id == FILES_PLUGIN_ID for tool in tools.tools()):
         lines.append(FILES)
@@ -187,6 +188,7 @@ _FIND_TOOLS = _looks_up(
 )
 _READ_SKILL = _looks_up(READ_SKILL_SPEC, "Read a skill")
 _READ_RESULT = _looks_up(READ_RESULT_SPEC, "Read more of a result")
+_TELL_LESSON = _looks_up(TELL_LESSON_SPEC, "Pass on how they want it done")
 _USE_TOOL = TurnToolOut(
     name=USE_TOOL,
     title="Use a tool you found",

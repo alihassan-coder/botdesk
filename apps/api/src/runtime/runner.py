@@ -65,6 +65,7 @@ from src.runtime.event_bus import EventBus
 from src.runtime.graph import RunDeps, RunError, RunState, RunStopped, build_graph
 from src.runtime.graph.check_step import CHECK_NODE, answer_to_keep
 from src.runtime.graph.rounds import NEXT_ROUND, may_go_on
+from src.runtime.lesson_writer import suggest_job
 from src.runtime.limits import ROUNDS, RunLimits, time_limit_message
 from src.runtime.memory import MemoryService, NoMemory
 from src.runtime.reporter import RunReporter
@@ -75,6 +76,7 @@ from src.services import (
     approval_service,
     follow_up_service,
     history_service,
+    lesson_signals,
     local_turn_core,
     local_turn_service,
     local_turn_waits,
@@ -391,6 +393,7 @@ class RunManager:
             await self.stop_now(run_id)  # if it's running, stop it now, not at its next step
         if ended_here:  # its answer may be written already, and its check cut off by a restart
             await self._keep_answer(ticket, self._deps(ticket, self._reporter(ticket)), Outcome("cancelled"))
+            await self._log_failure(self.learn_from(run_id))
         for child_id in aftermath.stop:
             await self.stop(child_id)
 
@@ -888,6 +891,7 @@ class RunManager:
             await self.stop(child_id)
         if ended:  # its own short transaction: a summary is never worth failing a run's end for
             await self._log_failure(self._summarize_if_due(ticket))
+            await self._log_failure(self.learn_from(ticket.id))
 
     async def _second_opinion(self, ticket: RunTicket, reporter: RunReporter, approval_id: uuid.UUID) -> None:
         """Another AI holds the action against the request while people already see the approval (ADR 0041).
@@ -904,6 +908,16 @@ class RunManager:
         async with self.sessionmaker() as db:
             if await history_service.summary_due(db, ticket.thread_id):
                 await self.queue.defer(summarize_job(ticket.thread_id, ticket.bot_id), db=db)
+                await db.commit()
+
+    async def learn_from(self, run_id: uuid.UUID) -> None:
+        """Queue a look at this run when somebody corrected the bot in it (ADR 0062): BotDesk may ask them whether
+        it should always work that way. For a run that goes on, its end does this."""
+        if not self.enabled:
+            return
+        async with self.sessionmaker() as db:
+            if await lesson_signals.was_corrected(db, run_id):
+                await self.queue.defer(suggest_job(run_id), db=db)
                 await db.commit()
 
     async def _unknown_outcome(self, run_id: uuid.UUID) -> str | None:

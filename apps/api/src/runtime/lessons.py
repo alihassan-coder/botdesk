@@ -28,6 +28,12 @@ def tidy(text: str) -> str:
     return show_hidden(" ".join(text.split()))[:LESSON_CHARS].rstrip()
 
 
+def cut(text: str, limit: int) -> str:
+    """On one line, at most so long."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
 def alike(one: str, other: str) -> bool:
     """Whether two lessons say about the same, as far as their words show. Another number, or a "not" in only
     one of them, makes them different ones."""

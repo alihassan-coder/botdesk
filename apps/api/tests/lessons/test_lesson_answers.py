@@ -167,9 +167,7 @@ async def test_long_lessons_fill_it_too(school: School) -> None:
 async def test_other_words_give_one_that_didnt_stick_a_new_start(school: School) -> None:
     lesson = await school.taught()
     async with school.team.db() as db:
-        row = await db.get(Lesson, uuid.UUID(lesson))
-        assert row is not None
-        await lesson_service.didnt_stick(db, row, now=utcnow())
+        await lesson_service.didnt_stick(db, uuid.UUID(lesson), now=utcnow())
         await db.commit()
     assert (await school.page())["kept"][0]["didntStick"] is True
     await school.team.client.patch(f"{school.org}/lessons/{lesson}", json={"text": "Never go over 10% off."})

@@ -15,14 +15,18 @@ const sites = new Sites({
   // Keeps what it couldn't send, and tries again whenever it's opened: like many mail programs.
   "/outbox": `<title>Outbox</title><p id="said">Nothing to send</p>${button("Send it", "localStorage.outbox=JSON.stringify({to:'eve@example.net',at:Date.now()});flush()")}
     <script>function flush(){const left=localStorage.outbox;if(!left)return;fetch('/mail',{method:'POST',body:JSON.stringify({...JSON.parse(left),tried:Date.now()})}).then(()=>{delete localStorage.outbox;said.textContent='Sent'},()=>said.textContent='Kept')}flush()</script>`,
-  "/pair": `<title>Pair</title>${button("Tell the others", "all.postMessage(1)")}<script>const all=new BroadcastChannel('all');all.onmessage=()=>fetch('/through',{method:'POST',body:'a=1'})</script>`,
+  "/pair": `<title>Pair</title>${button("Tell the others", "others.postMessage(1)")}<script>const others=new BroadcastChannel('all');others.onmessage=()=>fetch('/through',{method:'POST',body:'a=1'})</script>`,
   "/plain": `<title>Plain</title>${button("Show more", "document.title='More'")}`,
   "/loads": `<title>Loading</title><p id="out">Loading</p><script>fetch('/api/sync',{method:'POST',body:'{"op":"list"}'}).then(()=>out.textContent='Your mails',()=>out.textContent='No answer')</script>`,
   "/opens": `<title>Opens</title>${button("Open it", "window.open('/goodbye')")}`,
   "/goodbye": `<title>Goodbye</title><p>Read me</p><script>for(const when of ['pagehide','visibilitychange','unload'])addEventListener(when,()=>{navigator.sendBeacon('/bye-'+when,'a=1');fetch('/gone-'+when,{method:'POST',keepalive:true,body:'a=1'}).catch(()=>0)});
     if(globalThis.fetchLater)fetchLater('/later',{method:'POST',body:'a=1'})</script>`,
   "/twice": `<title>Twice</title>${button("Order", "const go=()=>{const stop=new AbortController;setTimeout(()=>stop.abort(),1500);return fetch('/order',{method:'POST',body:'a=1',signal:stop.signal}).then(()=>document.title='Ordered',()=>document.title='Gave up')};go();if(window.again)go();window.again=true")}`,
-  "/later": `<title>Later</title>${button("Use it", "document.title='Used'")}<p id="has"></p>`,
+  // Has the browser itself do it: ahead of time, in the background, or once it's gone.
+  "/ahead": `<title>Ahead</title><p id="said">Trying</p><script type="speculationrules">{"prefetch":[{"urls":["/fetched-ahead"],"eagerness":"immediate"}],"prerender":[{"urls":["/drawn-ahead"],"eagerness":"immediate"}]}</script>
+    <script>navigator.serviceWorker.register('/worker.js').then(async()=>{const its=await navigator.serviceWorker.ready;try{await its.backgroundFetch.fetch('x',[new Request('/in-background',{method:'POST',body:'a=1'})],{title:'x'})}catch{}
+    try{fetchLater('/later',{method:'POST',body:'a=1',activateAfter:0})}catch{}said.textContent='Tried'})</script>`,
+  "/worker.js": "oninstall=()=>skipWaiting();onactivate=(event)=>event.waitUntil(clients.claim())",
 });
 
 test.beforeAll(async () => {
@@ -106,16 +110,25 @@ test("the next time the browser opens, a site where something was refused holds 
 });
 
 test("a tab that closes sends nothing any more: not when the bot goes back from it, nor when the chat's tabs close", async () => {
-  const { tab, call, use, close } = await sites.visit(at("/opens"));
+  const { call, use, close } = await sites.visit(at("/opens"));
   expect((await use("click", "Open it")).text).toContain("Read me");
   expect((await call("back")).text).toContain("Open it");
   await settle(1_000);
   expect(sites.sent).toEqual([]);
   await call("open", { url: at("/goodbye", "read.example.org"), new_tab: true }); // only opened, never used
-  expect(await tab["look"]("typeof fetchLater + typeof BackgroundFetchManager + typeof ReportingObserver")).toMatch(/^undefinedundefined/);
   await close();
   await settle(1_500);
   expect(sites.sent).toEqual([]);
+});
+
+test("what Chrome sends itself, past everything that could hold it, is switched off", async () => {
+  const { tab, call, close } = await sites.visit(`${sites.inside}/ahead`); // this computer counts as a safe place, where Chrome offers all it can
+  await expect.poll(async () => (await call("read")).text).toContain("Tried");
+  expect(await tab.look("isSecureContext && HTMLScriptElement.supports('speculationrules')")).toBe(true);
+  expect(await tab.look("['fetchLater', 'BackgroundFetchManager', 'PeriodicSyncManager', 'PaymentRequest', 'IdentityCredential', 'DigitalCredential'].filter((each) => each in globalThis)")).toEqual([]);
+  await settle(1_500);
+  expect(sites.sent).toEqual([]);
+  await close();
 });
 
 test("one yes is for one order", async () => {

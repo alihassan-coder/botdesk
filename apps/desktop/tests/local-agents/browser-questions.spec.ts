@@ -98,7 +98,8 @@ test("a table with six fields: one question for the form, one for sending it, no
   const [form, send] = asked.filter(({ kind }) => kind !== "read");
   const filled = Object.entries(BOOKING).map(([label, value]) => ({ label, value }));
   expect(form.filled).toEqual(filled);
-  expect(send.sends![0].fields.map(({ value }) => value)).toEqual(Object.values(BOOKING));
+  const { Date: date, Time: time, ...who } = BOOKING;
+  expect(send.sends![0].fields.map(({ value }) => value)).toEqual([...Object.values(who), date, time]); // who and how many first
   expect(sites.sent[1]).toBe("POST /book date=2026-12-31&time=20%3A00&guests=4&name=Ali+Hassan&email=ali%40example.com&phone=0301+1234567");
   await close();
 });

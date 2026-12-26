@@ -131,7 +131,7 @@ test("a form that goes to another page: all of it is on the card, also what's hi
   const { use, call, refs, card, close } = await sites.visit(at("/compose"));
   await call("fill", { fields: [{ ref: (await refs("Message"))[0], field: "Message", value: "Hello Eve" }] });
   const done = await use("click", "Send");
-  expect(card()).toEqual(["POST /send", "to: eve@example.org", "body: Hello Eve", "amount: 500", "password: (private)"]);
+  expect(card()).toEqual(["POST /send", "to: eve@example.org", "amount: 500", "body: Hello Eve", "password: (private)"]);
   expect(sites.sent).toEqual(["POST /send to=eve%40example.org&body=Hello+Eve&amount=500&password=test-not-real-1234"]);
   expect(done.text).toContain("Title: Done");
   await close();

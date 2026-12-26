@@ -43,7 +43,7 @@
 | Size | 2 GB and 1 vCPU, fixed. | [Limits](https://vercel.com/docs/functions/limitations) |
 | A month | 4 hours of active CPU, 360 GB-hours of memory, 1,000,000 calls. The memory is 180 hours of one instance. | [Usage](https://vercel.com/docs/functions/usage-and-pricing) (2026-12-16) |
 | When memory counts | From the first request until the last open one ends. An open stream or a waiting long poll counts all the time. | The same page |
-| Work after the answer | `waitUntil` is there for Node.js, not for Python or containers. Background loops stop when no request is open. | [Background workers](https://vercel.com/docs/background-workers) (2026-12-16) |
+| Work after the answer | `waitUntil` is there for Node.js, not for Python or containers. The instance is paused when the last request ends, so background loops stop too. | [Background workers](https://vercel.com/docs/background-workers) (2026-12-16) |
 | Containers | Beta. Sleep after 5 minutes without traffic, with 30 seconds to finish. | [Container](https://vercel.com/docs/functions/runtimes/container) (2026-12-05) |
 | Over the limit | The whole deployment is paused. Usually for 30 days, and **it doesn't come back by itself**. | [Usage](https://vercel.com/docs/functions/usage-and-pricing), [Fair use](https://vercel.com/docs/limits/fair-use-guidelines) (2026-12-15) |
 
@@ -71,6 +71,7 @@
 
 - **What GitHub's clock did for us:** `watch-server.yml` asks for a run every 30 minutes. Between 2026-12-22, 18:14 and 2026-12-26, 02:38 UTC it ran 15 times instead of about 160, four to eight hours apart (`gh run list --workflow watch-server.yml`). So an outage is noticed after hours, not after 30 minutes.
 - **Who receives a Queue message:** a function in the project that nobody else can call. The pages show functions in JavaScript and Python as receivers, also inside a service. None shows a container ([Concepts](https://vercel.com/docs/queues/concepts), 2026-11-08). Our web app can be one.
+- **A topic can also be read without a receiver function:** the answer comes at once, also when it's empty, and each read is one operation. That's what a doorbell for desktop apps needs ([API](https://vercel.com/docs/queues/api)).
 - **A message may arrive twice**, and no page shows a way to take one back. A wake-up must therefore do no harm when it comes for nothing. Messages with the same key are sent on only once.
 - **The token:** a function gets it with each request, a daemon in a file ([OIDC](https://vercel.com/docs/oidc/reference), 2026-12-04, [Daemons](https://vercel.com/docs/daemons)). That a container service gets it the way a function does is not confirmed. That it could also change a daemon's instances is not documented; the API's page names an access token.
 

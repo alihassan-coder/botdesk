@@ -111,7 +111,7 @@ function hidesIn(address: string, driver: BrowserDriver): string {
 
 const NO = "A person said no to this. Don't try it another way.";
 /** Whatever looks like a quote, in any script, and what turns the direction of writing around. */
-const QUOTES = /[\p{Quotation_Mark}\p{Pi}\p{Pf}`¨´ʹ-ʽˈˊˋ˝ˮ˴˶ʹ΄՚՝׳״᾽-῁`´῾′-‷⁗❛-❠❮❯〃ꞌ｀🙶-🙸\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const QUOTES = /[\p{Quotation_Mark}\p{Pi}\p{Pf}\u0060\u00a8\u00b4\u02b9-\u02bd\u02c8\u02ca\u02cb\u02dd\u02ee\u02f4\u02f6\u0374\u0384\u055a\u055d\u05f3\u05f4\u1fbd-\u1fc1\u1fef\u1ffd\u1ffe\u2032-\u2037\u2057\u275b-\u2760\u276e\u276f\u3003\ua78c\uff40\u{1f676}-\u{1f678}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 const BETWEEN_LETTERS = /(?<=\p{L})['’](?=\p{L})/gu;
 /** The page's words, as words of the page: nothing in them ends the quote. */
 const quoted = (words: string): string => {

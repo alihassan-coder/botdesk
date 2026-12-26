@@ -3,9 +3,11 @@
 import asyncio
 import os
 import random
+import time as clock
 from pathlib import Path
 from typing import Any
 
+import aiosqlite
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -31,6 +33,24 @@ def watched(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> 
 @pytest.mark.parametrize("time", range(TIMES))
 async def test_as_it_is(tmp_path: Path, time: int) -> None:
     async with live_office(tmp_path) as office:
+        assert (await office.client.delete(f"{office.org}/slack")).status_code == 204
+        await until(lambda: office.slack.lines[-1].closed)
+
+
+@pytest.mark.parametrize("time", range(TIMES))
+async def test_on_a_slow_disk(tmp_path: Path, time: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test and code as they are; only the disk takes up to 30 ms, as on a busy machine."""
+    real: Any = aiosqlite.Connection._execute
+
+    async def slowly(self: Any, work: Any, *args: Any, **extra: Any) -> Any:
+        def later(*args: Any, **extra: Any) -> Any:
+            clock.sleep(random.random() * 0.03)  # noqa: S311
+            return work(*args, **extra)
+
+        return await real(self, later, *args, **extra)
+
+    async with live_office(tmp_path) as office:
+        monkeypatch.setattr(aiosqlite.Connection, "_execute", slowly)
         assert (await office.client.delete(f"{office.org}/slack")).status_code == 204
         await until(lambda: office.slack.lines[-1].closed)
 
@@ -106,5 +126,6 @@ def rounds(url: str, times: int) -> dict[str, int]:
 
 @pytest.mark.parametrize("part", range(4))
 def test_the_mechanism_alone(tmp_path: Path, part: int) -> None:
-    found: dict[str, Any] = rounds(f"sqlite+aiosqlite:///{tmp_path.as_posix()}/probe.db", 150)
+    probe.SECONDS = 1.0
+    found: dict[str, Any] = rounds(f"sqlite+aiosqlite:///{tmp_path.as_posix()}/probe.db", 100)
     probe.write("summary", f"SQLite, nothing of BotDesk: {found}")

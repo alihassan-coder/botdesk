@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [test_as_it_is, test_left_early, test_the_mechanism_alone]
+        what: [test_as_it_is, test_on_a_slow_disk, test_left_early, test_the_mechanism_alone]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

@@ -3,9 +3,10 @@
 A yes counts for what was on the screen. So *Approve* is there only for tools that say so themselves, which BotDesk
 ships, and only when everything they'll be called with stands on the card, whole. For everything else (what spends or
 deletes, other people's servers, a click on a page nobody sees here) the card says what is asked and where to decide.
-The button carries a hash of what the
-card said: on a press the card is made again from the database, and if it reads differently now nothing is decided.
-Who may decide, and that it's decided once, is the web's own `approval_controller.decide`."""
+
+The button carries a hash of what the card said: on a press the card is made again from the database, and if it reads
+differently now nothing is decided. Who may decide, and that it's decided once, is the web's own
+`approval_controller.decide`."""
 
 import hashlib
 import json

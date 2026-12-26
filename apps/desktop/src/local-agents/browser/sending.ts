@@ -4,7 +4,7 @@
  */
 import { siteOf } from "./page";
 import { MESSAGE } from "./sockets";
-import { addressSoundsFinal, formSoundsFinal, holdsAccountNumber, soundsFinal, soundsLikeCode, soundsPrivate } from "./words";
+import { addressSoundsFinal, formSoundsFinal, soundsFinal, soundsLikeCode, soundsPrivate, withoutAccountNumbers } from "./words";
 
 /** A request as Chrome tells of it, before it leaves. */
 export interface PageRequest {
@@ -34,9 +34,12 @@ export interface Sending {
 
 const READING = /^(?:GET|HEAD|OPTIONS)$/;
 const METHOD = /^(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$/;
-/** How much of one a card shows. */
+/** How much of one a card shows: its fields, and how many bytes they are as JSON. */
 const MAX_FIELDS = 120;
-const MAX_CHARS = 12_000;
+export const CARD_BYTES = 14_000;
+const MAX_LABEL = 200;
+/** A long text keeps at least this much, in bytes, before a field is left out. */
+const LEAST_BYTES = 160;
 
 const headerOf = ({ headers }: PageRequest, name: string): string => Object.entries(headers ?? {}).find(([each]) => each.toLowerCase() === name)?.[1] ?? "";
 
@@ -110,33 +113,46 @@ export function hasOnlyQueries(document: string): boolean {
   return depth === 0 && isNew && kinds.length > 0 && kinds.every((kind) => ["{", "query", "fragment"].includes(kind));
 }
 
-/** A message that only keeps an open line open: "ping", or a number. */
+const BEATS = /^(?:"?(?:ping|pong|heart_?beat|keep_?alive)"?|primus::p[io]ng::\d+|\{\s*"(?:type|event|op|action|method|cmd)"\s*:\s*"(?:ping|pong|heart_?beat|keep_?alive)"\s*\})$/i;
+/** On lines of a known kind, what only means that there. */
+const BEATS_ON: [RegExp, RegExp][] = [
+  [/^wss?:\/\/[^?#]*\?(?:[^#]*&)?EIO=\d(?:&|$)/i, /^[23]$/],
+  [/^wss:\/\/gateway[\w-]*\.discord\.gg\//i, /^\{"op":1,"d":(?:null|\d+)\}$/],
+];
+
+/** A message that only keeps an open line open, and nothing else: with one word more in it, it may do something. */
 export function isBeating(request: PageRequest): boolean {
-  const said = request.method === MESSAGE ? bodyOf(request)!.toString("utf8").trim() : "x";
-  return said.length < 100 && /^(?:\d{0,2}|"?(?:ping|pong|heart_?beat|keep_?alive|primus::p[io]ng::\d+)"?|\{"(?:type|event|op|action|method|cmd)":"(?:ping|pong|heart_?beat|keep_?alive)"[^{}]*\}|\{"op":1,"d":(?:null|\d+)\})$/i.test(said);
+  if (request.method !== MESSAGE) return false;
+  const said = bodyOf(request)?.toString("utf8").trim() ?? "";
+  return BEATS.test(said) || BEATS_ON.some(([line, beat]) => line.test(request.url) && beat.test(said));
 }
 
 /* ---------- What's in it, for a person ---------- */
 
-/** `typed`: what the person typed in the window themself. */
-export function sendingOf(request: PageRequest, typed: readonly string[] = []): Sending {
+export interface Telling {
+  /** What the person typed in the window themself. */
+  typed?: readonly string[];
+  /** Of that, what they typed as a password, a card or a code. */
+  secrets?: readonly string[];
+  /** How many bytes there's room for. */
+  budget?: number;
+}
+
+export function sendingOf(request: PageRequest, { typed = [], secrets = [], budget = CARD_BYTES }: Telling = {}): Sending {
   const { pairs, unread } = pairsOf(request);
   if (URL.canParse(request.url)) pairs.unshift(...[...new URL(request.url).searchParams].flatMap(([label, value]) => flat(label, value)));
-  const fields: SentField[] = [];
-  let size = 0;
-  let left = 0;
-  for (const { label, value } of pairs) {
-    const field = shown(label, value, typed);
-    size += field.label.length + field.value.length;
-    if (fields.length < MAX_FIELDS && size <= MAX_CHARS) fields.push(field);
-    else left++;
-  }
+  // Who gets it, how much, and what it is come first, and stay whole for as long as there's room.
+  const [first, rest] = [pairs.filter(({ label }) => comesFirst(label)), pairs.filter(({ label }) => !comesFirst(label))];
+  const all = [...first, ...rest].map(({ label, value }) => shown(label, value, typed, secrets));
+  const fields = all.slice(0, MAX_FIELDS);
+  const isCut = fit(fields, first.length, budget);
+  const left = all.length - fields.length;
   const also = Object.keys(request.headers ?? {}).filter((name) => /^x-/i.test(name) && [AMOUNT, RECIPIENT].some((words) => words.test(apart(name.slice(2))))).map((name) => name.toLowerCase());
   return {
     method: methodOf(request),
-    address: withoutQuestion(request.url, typed),
+    address: withoutQuestion(request.url, typed, secrets),
     fields,
-    unread: [unread, left > 0 ? `${left} more ${left === 1 ? "field" : "fields"} than this card can show.` : "", also.length > 0 ? `It also says something in ${also.slice(0, 8).join(", ")}.` : ""].filter(Boolean).join(" "),
+    unread: [unread, isCut ? "A long text is shortened here." : "", left > 0 ? `${left} more ${left === 1 ? "field" : "fields"} than this card can show.` : "", also.length > 0 ? `It also says something in ${also.slice(0, 8).join(", ")}.` : ""].filter(Boolean).join(" "),
   };
 }
 
@@ -190,26 +206,126 @@ function flat(label: string, value: string, deep = 0): Pair[] {
   return found;
 }
 
-function shown(label: string, value: string, typed: readonly string[]): SentField {
-  const name = apart(label) || "Text";
+const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
+
+/** Shortens long texts in the middle until all fit, those that come first (`first` of them) last. Only then are fields left out, from the end. Whether anything was shortened. */
+function fit(fields: SentField[], first: number, budget: number): boolean {
+  const room = () => budget - bytesOf(fields);
+  let isCut = fields.some(({ label }) => label.includes(NOT_SHOWN));
+  const shorten = (from: number, to: number) => {
+    const long = fields.slice(from, to).sort((one, other) => bytesOf(one.value) - bytesOf(other.value));
+    // Each gets as much as the others; what a short one doesn't need is there for the long ones.
+    let left = long.reduce((sum, { value }) => sum + bytesOf(value), 0) + room();
+    long.forEach((field, at) => {
+      const share = Math.max(Math.floor(left / (long.length - at)), LEAST_BYTES);
+      if (bytesOf(field.value) > share) {
+        field.value = shortened(field.value, share);
+        isCut = true;
+      }
+      left -= bytesOf(field.value);
+    });
+  };
+  if (room() < 0) shorten(first, fields.length);
+  if (room() < 0) shorten(0, first);
+  while (room() < 0 && fields.length > 0) fields.pop();
+  return isCut;
+}
+
+const NOT_SHOWN = "characters not shown]";
+/** Its beginning and its end, in this many bytes at most. */
+function shortened(text: string, bytes: number): string {
+  const letters = [...text];
+  const keeping = (count: number) => {
+    const end = Math.floor(count / 3);
+    return `${letters.slice(0, count - end).join("")} [${(letters.length - count).toLocaleString("en-US")} ${NOT_SHOWN} ${end > 0 ? letters.slice(-end).join("") : ""}`.trimEnd();
+  };
+  let [least, most] = [0, letters.length];
+  while (most - least > 1) {
+    const count = Math.floor((least + most) / 2);
+    if (bytesOf(keeping(count)) <= bytes) least = count;
+    else most = count;
+  }
+  return keeping(least);
+}
+
+const THEIRS = "[typed by the person]";
+
+function shown(label: string, value: string, typed: readonly string[], secrets: readonly string[]): SentField {
+  const read = apart(label) || "Text";
+  const name = read.length > MAX_LABEL ? shortened(read, MAX_LABEL) : read;
+  if (value === "") return { label: name, value };
+  const isAll = (words: readonly string[]) => words.some((each) => each.trim() !== "" && each.trim() === value.trim());
+  if (isAll(secrets)) return { label: name, value: "", covered: "private" };
+  const left = withoutTyped(withoutAccountNumbers(value), secrets, "[covered]");
+  // The number of an account has a name of its own, and its last four say which one it is.
+  if (/^\[a card or account number ending in \w{4}\]$/.test(left)) return { label: name, value: left };
   if (isPrivateValue(label, value)) return { label: name, value: "", covered: "private" };
-  if (typed.some((each) => each.trim().length > 1 && value.includes(each.trim()))) return { label: name, value: "", covered: "typed" };
-  return { label: name, value: /^\S{40,}$/.test(value) && !/^https?:/.test(value) ? `A long code (${value.length} characters)` : value };
+  if (matters(label)) return { label: name, value: left };
+  if (isAll(typed)) return { label: name, value: "", covered: "typed" };
+  const rest = withoutTyped(left, typed, THEIRS);
+  // Nobody reads it, and its beginning is enough to tell it from another.
+  const isCode = /^[\w+/=.~-]{40,}$/.test(rest) && /\d/.test(rest);
+  return { label: name, value: isCode ? `${rest.slice(0, 12)}…${rest.slice(-4)} (a long code, ${rest.length} characters)` : rest };
+}
+
+/** For scripts that don't put spaces between words, two letters are a word. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/**
+ * The text without the words a person typed: also as an address or a page's source writes them, and whatever the case.
+ * Words so short that they'd be found anywhere stay, and so do numbers a person counts with.
+ */
+export function withoutTyped(text: string, typed: readonly string[], cover: string): string {
+  const GAP = "\ufdd0"; // no letter of any script
+  const told = [...new Set(typed.map((each) => each.trim()))].filter((each) => (/^[\d\s.,]*$/.test(each) ? each.length > 4 : [...each].length > (UNSPACED.test(each) ? 1 : 2)));
+  let left = text;
+  for (const each of told.sort((one, other) => other.length - one.length)) {
+    left = left.replaceAll(each, (found, at: number) => (isWord(each) && (/[\p{L}\p{N}]$/u.test(left.slice(0, at)) || /^[\p{L}\p{N}]/u.test(left.slice(at + found.length))) ? found : GAP));
+    if (each.length <= 1_000) left = left.replace(asWritten(each), GAP);
+  }
+  return left.replaceAll(new RegExp(`${GAP}+`, "g"), cover);
+}
+
+/** Short enough to be a part of other words: then only the whole word is theirs. */
+const isWord = (typed: string): boolean => !UNSPACED.test(typed) && ([...typed].length < 6 || /^\d+$/.test(typed));
+
+const IN_HTML: Record<string, string> = { "&": "&amp;|&#38;", "<": "&lt;", ">": "&gt;", '"': "&quot;|&#34;", "'": "&#39;|&#x27;|&apos;" };
+/** A pattern for these words in any way an address, a page's source or JSON writes them. */
+function asWritten(typed: string): RegExp {
+  const hex = (letter: string) => [...Buffer.from(letter, "utf8")].map((byte) => `%(?:25)*${byte.toString(16).padStart(2, "0")}`).join("");
+  const letters = [...typed.replace(/\s+/g, " ")].map((letter) => {
+    if (letter === " ") return "(?:\\s|\\+|%(?:25)*(?:20|0a|0d|09)|&nbsp;)+";
+    const ways = [/\w/.test(letter) ? letter : letter.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")];
+    if (!/[a-z\d]/i.test(letter)) ways.push(hex(letter), ...(IN_HTML[letter] ? [IN_HTML[letter]] : []), [...Array(letter.length)].map((_, at) => `\\\\u${letter.charCodeAt(at).toString(16).padStart(4, "0")}`).join(""));
+    return ways.length > 1 ? `(?:${ways.join("|")})` : ways[0];
+  });
+  const [before, after] = isWord(typed) ? ["(?:(?<![\\p{L}\\p{N}])|(?<=%[0-9a-f]{2}))", "(?![\\p{L}\\p{N}])"] : ["", ""];
+  return new RegExp(before + letters.join("") + after, "giu");
 }
 
 const SECRET = /pass(?:word|wd|code|phrase)?$|^pwd$|secret|token|credential|^(?:otp|pin|cvv|cvc|csc|cvn)$|auth[-_]?code|card[-_ ]?(?:number|no)|^pan$|iban/i;
 /** Whoever filled it in. */
 const isPrivateValue = (label: string, value: string): boolean => {
   const last = label.split(" · ").at(-1) ?? "";
-  return value !== "" && (SECRET.test(last) || soundsPrivate(apart(last)) || holdsAccountNumber(value) || (/^\d{3,8}$/.test(value) && soundsLikeCode(apart(last))));
+  return value !== "" && (SECRET.test(last) || soundsPrivate(apart(last)) || (/^\d{3,8}$/.test(value) && soundsLikeCode(apart(last))));
 };
 
 /** What comes after the "?" is shown as fields. */
-function withoutQuestion(address: string, typed: readonly string[]): string {
+function withoutQuestion(address: string, typed: readonly string[], secrets: readonly string[]): string {
   if (!URL.canParse(address)) return address;
   const { origin, pathname } = new URL(address);
-  return origin + pathname.split("/").map((part) => (part && shown("", part.replaceAll("%20", " "), typed).covered ? "covered" : part)).join("/");
+  return origin + pathname.split("/").map((part) => {
+    const read = unescaped(part);
+    return withoutTyped(withoutAccountNumbers(read), [...typed, ...secrets], "") === read && !secrets.includes(read) ? part : "covered";
+  }).join("/");
 }
+const unescaped = (part: string): string => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
 
 /** "cardNumber" and "card_number" as words. */
 const apart = (name: string): string => name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\[(\w*)\]/g, " $1").replace(/\s+/g, " ").trim();
@@ -236,7 +352,18 @@ export interface Through {
 
 const OPERATION = /^(?:op|operation|operation ?name|action|method|cmd|command|type|fn|func|function|event|task|verb|mode)$/i;
 const AMOUNT = /amount|total|price|\bsum\b|cost|fee|balance|currency|betrag|preis|montant|prix|importe|precio|preço|kwota|tutar|quantity|\bqty\b/i;
-const RECIPIENT = /^(?:to|cc|bcc|from)$|recipient|e-?mail|phone|mobile|address|account|invite|empf(?:ä|ae)nger|destinat/i;
+const RECIPIENT = /(?:^| )(?:to|cc|bcc)$|^from$|recipient|receiver|beneficiary|payee|attendee|guest|e-?mail|phone|mobile|address|account|invite|empf(?:ä|ae)nger|destinat/i;
+const THING = /^(?:titles?|subject|betreff|items?|products?|articles?|plan|sku|event|room|service|listing|document|file ?name)(?: (?:name|title))?$/i;
+
+/** The parts of a field's name, without the number it has in a list. */
+const parts = (label: string): string[] => label.split(" · ").map((part) => apart(part).replace(/(?: \d+)+$/, ""));
+/** It says who gets it, how much, or what it is: a person has to see that whatever else is covered or shortened. */
+const matters = (label: string): boolean => {
+  const all = parts(label);
+  const last = all.at(-1)!;
+  return RECIPIENT.test(last) || AMOUNT.test(last) || THING.test(last) || (/^(?:name|label|id)$/i.test(last) && [RECIPIENT, THING].some((words) => words.test(all.at(-2) ?? "")));
+};
+const comesFirst = (label: string): boolean => matters(label) || /^name$/i.test(parts(label).at(-1)!);
 
 /**
  * What "always let this address through" would cover. Null when it isn't offered: the press or the address has a final
@@ -254,7 +381,7 @@ export function throughOf(request: PageRequest, sending: Sending, typed: readonl
       continue;
     }
     const isWords = /\p{L}\S*\s+\S*\p{L}/u.test(value) || typed.some((each) => each.trim().length > 1 && value.includes(each.trim()));
-    if (isWords || AMOUNT.test(last) || RECIPIENT.test(last) || /[$€£¥₹]|\d[.,]\d{2}$|\S@\S+\.\S|^\+\d{6,}/.test(value)) return null;
+    if (isWords || parts(label).some((part) => AMOUNT.test(part) || RECIPIENT.test(part)) || /[$€£¥₹]|\d[.,]\d{2}$|\S@\S+\.\S|^\+\d{6,}/.test(value)) return null;
   }
   return { method: sending.method, path: pathname, operation: names.sort().join(", ") };
 }

@@ -15,7 +15,7 @@ import { BrowserProblem, CHANGED, mayBeDone, NothingDone, type BrowserDriver, ty
 import { isInside, isSameSite, isWebAddress, samePlace, siteOf, understood, type Found, type Inspected, type Listed, type Notice, type PageView, type Place } from "./page";
 import { drawn, type Box } from "./picture";
 import { areas, arm, boxes, DISARM, focusField, inspect, pickOption, QUIET, SNAPSHOT, TELL, typedInto, WATCH } from "./scripts";
-import { isReading, isSameRequest, sendingOf, throughOf, type PageRequest } from "./sending";
+import { CARD_BYTES, isReading, isSameRequest, sendingOf, throughOf, withoutTyped, type PageRequest } from "./sending";
 import { fateOf, type Moment } from "./steps";
 import { addressSoundsFinal, soundsLikeCookies } from "./words";
 
@@ -426,7 +426,7 @@ export class Tab implements BrowserDriver, Taker {
       }
       const typed = [...this.typed.values()];
       const sends = paused.map(({ request }) => {
-        const sending = sendingOf(request, typed);
+        const sending = sendingOf(request, { typed, budget: Math.floor(CARD_BYTES / paused.length) });
         return { ...sending, through: this.press?.isFinal || this.asks || isReading(request) ? null : throughOf(request, sending, this.wrote) };
       });
       const { shot } = this;
@@ -573,7 +573,7 @@ export class Tab implements BrowserDriver, Taker {
   }
 
   hides(text: string): string {
-    return this.theirs().reduce((left, each) => left.replaceAll(each, "[typed by the person]"), text);
+    return withoutTyped(text, [...this.typed.values()], "[typed by the person]");
   }
 
   /** What they typed that can be told from other words, the longest first. */

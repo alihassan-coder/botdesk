@@ -89,8 +89,12 @@ export function isBrowserTool(name: string): boolean {
 
 /** One call of the agent. Never rejects: what went wrong is in the answer. */
 export async function browse(driver: BrowserDriver, ask: AskToBrowse, name: string, args: Record<string, unknown>): Promise<BotToolResult> {
-  /** What the person typed in the window themself stays there. */
-  const asking: AskToBrowse = ({ title, where, pressed, ...more }) => ask({ ...more, title: driver.hides(title), ...(where ? { where: driver.hides(where) } : {}), ...(pressed ? { pressed: driver.hides(pressed) } : {}) });
+  /** What the person typed in the window themself stays there: a page has it in its words, and in its address. */
+  const asking: AskToBrowse = (question) => {
+    const told = { ...question, title: driver.hides(question.title), address: hidesIn(question.address, driver) };
+    for (const words of ["where", "pressed", "the_page_asks"] as const) if (told[words]) told[words] = driver.hides(told[words]);
+    return ask(told);
+  };
   try {
     return { text: driver.hides(await act(driver, asking, name.slice(PREFIX.length), args)), isError: false };
   } catch (error) {
@@ -99,9 +103,21 @@ export async function browse(driver: BrowserDriver, ask: AskToBrowse, name: stri
   }
 }
 
+/** An address without what they typed; the site it's on stays. */
+function hidesIn(address: string, driver: BrowserDriver): string {
+  const at = address.indexOf("/", "https://".length);
+  return at < 0 ? address : address.slice(0, at) + driver.hides(address.slice(at));
+}
+
 const NO = "A person said no to this. Don't try it another way.";
+/** Whatever looks like a quote, in any script, and what turns the direction of writing around. */
+const QUOTES = /[\p{Quotation_Mark}\p{Pi}\p{Pf}`¨´ʹ-ʽˈˊˋ˝ˮ˴˶ʹ΄՚՝׳״᾽-῁`´῾′-‷⁗❛-❠❮❯〃ꞌ｀🙶-🙸\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const BETWEEN_LETTERS = /(?<=\p{L})['’](?=\p{L})/gu;
 /** The page's words, as words of the page: nothing in them ends the quote. */
-const quoted = (words: string): string => `"${cut(words.replace(/["“”„«»]/g, "").replace(/\s+/g, " ").trim(), 60)}"`;
+const quoted = (words: string): string => {
+  const kept = words.split(BETWEEN_LETTERS).map((part) => part.replace(QUOTES, "")).join("'");
+  return `"${cut(kept.replace(/\s+/g, " ").trim(), 60)}"`;
+};
 
 async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args: Record<string, unknown>): Promise<string> {
   const call = JSON.stringify([action, args]);

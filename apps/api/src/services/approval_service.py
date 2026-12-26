@@ -23,6 +23,7 @@ from src.core.database import as_utc, utcnow
 from src.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from src.models import (
     Approval,
+    ApprovalPicture,
     Bot,
     Connection,
     Desktop,
@@ -40,11 +41,13 @@ from src.plugins.registry import RegisteredTool, ToolRegistry
 from src.runtime import approval_rules, local_rules
 from src.runtime.policy import READ_TRACE
 from src.schemas.approval import (
+    PAGE_WORDS,
     AlwaysAllowOffer,
     ApprovalDesktop,
     ApprovalOut,
     ApprovalRecordOut,
     Decider,
+    HeldRequest,
     PreviewLine,
     PromotionOut,
     RememberIn,
@@ -57,6 +60,7 @@ LIST_LIMIT = 100
 ALREADY_DECIDED = "This approval was already decided."
 EXPIRED = "This approval expired, so the bot didn't do it."
 NOT_FOUND = "This approval doesn't exist."
+NO_PICTURE = "There's no picture with this approval."
 NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
 NOT_YOUR_REQUEST = "Only the person who asked can decide this: here the bot acts with their rights."
 TOOL_GONE = "This tool isn't available any more."
@@ -77,19 +81,24 @@ class ApprovalView:
     approval: Approval
     decider: Decider | None
     desktop: ApprovalDesktop | None = None  # asked by a local agent: the computer it runs on
+    has_picture: bool = False
 
 
-def _with_decider_and_desktop() -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str]:
-    """Approvals with who decided them and, for one a local agent asked for, its turn's desktop and agent."""
+def _with_decider_and_desktop() -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str, bool]:
+    """Approvals with who decided them and, for one a local agent asked for, its turn's desktop and agent, and whether
+    there's a picture."""
+    has_picture = exists().where(ApprovalPicture.approval_id == Approval.id)
     return (
-        select(Approval, User.id, User.name, LocalTurn.desktop_id, Desktop.name, LocalTurn.agent)
+        select(Approval, User.id, User.name, LocalTurn.desktop_id, Desktop.name, LocalTurn.agent, has_picture)
         .outerjoin(User, User.id == Approval.decided_by)
         .outerjoin(LocalTurn, LocalTurn.id == Approval.local_turn_id)
         .outerjoin(Desktop, Desktop.id == LocalTurn.desktop_id)
     )
 
 
-def _visible_to(org_id: uuid.UUID, user_id: uuid.UUID) -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str]:
+def _visible_to(
+    org_id: uuid.UUID, user_id: uuid.UUID
+) -> Select[Approval, uuid.UUID, str, uuid.UUID | None, str, str, bool]:
     """Approvals in this organization, in chats this person is in, with who decided them (one query)."""
     in_chat = exists().where(
         ThreadParticipant.thread_id == Approval.thread_id,
@@ -100,7 +109,7 @@ def _visible_to(org_id: uuid.UUID, user_id: uuid.UUID) -> Select[Approval, uuid.
 
 
 def _view(row: Any) -> ApprovalView:
-    approval, decider_id, decider_name, desktop_id, desktop_name, agent = row
+    approval, decider_id, decider_name, desktop_id, desktop_name, agent, has_picture = row
     decider = Decider(id=decider_id, name=decider_name) if decider_id else None
     desktop = None
     if approval.local_turn_id is not None:
@@ -110,7 +119,7 @@ def _view(row: Any) -> ApprovalView:
             agent=agent or "",
             agent_name=LOCAL_AGENTS.get(agent or "", agent or "A local agent"),
         )
-    return ApprovalView(approval=approval, decider=decider, desktop=desktop)
+    return ApprovalView(approval=approval, decider=decider, desktop=desktop, has_picture=has_picture)
 
 
 async def list_approvals(
@@ -151,6 +160,18 @@ async def get_approval(
     if row is None:
         raise NotFound(NOT_FOUND)
     return _view(row)
+
+
+async def picture_of(db: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, approval_id: uuid.UUID) -> bytes:
+    """The bot's browser window as it was when it asked (ADR 0064): the person's own sites, signed in. Only for
+    whoever may decide it, also after they did."""
+    approval = (await get_approval(db, org_id=org_id, user_id=user_id, approval_id=approval_id)).approval
+    if refusal := await refuses(db, approval, user_id):
+        raise Forbidden(refusal)
+    picture = await db.scalar(select(ApprovalPicture.data).where(ApprovalPicture.approval_id == approval.id))
+    if picture is None:
+        raise NotFound(NO_PICTURE)
+    return picture
 
 
 async def view_by_id(db: AsyncSession, approval_id: uuid.UUID) -> ApprovalView:
@@ -572,12 +593,30 @@ async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]
 
 
 # Of a question about the bot's browser: what only the app and the policy go by, and what the card shows by itself.
-_NOT_IN_PREVIEW = frozenset({"step", "document", "link", "filled"})
+_NOT_IN_PREVIEW = frozenset({"step", "link", "filled", "sends", *PAGE_WORDS})
 
 
-def _filled(approval: Approval) -> list[PreviewLine]:
-    fields = approval.args.get("filled", []) if local_rules.is_in_its_browser(approval.tool_name) else []
+def _filled(asked: dict[str, Any]) -> list[PreviewLine]:
+    fields = asked.get("filled", [])
     return [PreviewLine(label=show_hidden(field["label"]), value=show_hidden(field["value"])) for field in fields]
+
+
+def _sends(asked: dict[str, Any]) -> list[HeldRequest]:
+    held = [HeldRequest.model_validate(each) for each in asked.get("sends", [])]
+    for each in held:
+        each.method, each.address = show_hidden(each.method), show_hidden(each.address)
+        for field in each.fields:
+            field.label, field.value = show_hidden(field.label), show_hidden(field.value)
+    return held
+
+
+def _page_words(asked: dict[str, Any]) -> list[PreviewLine]:
+    """What a page says, under BotDesk's names for it: never beside what BotDesk says itself."""
+    return [
+        PreviewLine(label=label, value=show_hidden(asked[name]))
+        for name, label in PAGE_WORDS.items()
+        if asked.get(name)
+    ]
 
 
 def _preview(args: dict[str, Any]) -> list[PreviewLine]:
@@ -607,7 +646,8 @@ def approval_out(
     agents_own = _is_agents_own(approval)
     tool = None if agents_own else registry.get(approval.tool_name)
     asked = approval.final_args or approval.args
-    if local_rules.is_in_its_browser(approval.tool_name):
+    in_its_browser = asked if local_rules.is_in_its_browser(approval.tool_name) else {}
+    if in_its_browser:
         asked = {name: value for name, value in asked.items() if name not in _NOT_IN_PREVIEW}
     return ApprovalOut(
         id=approval.id,
@@ -627,7 +667,10 @@ def approval_out(
         final_args=approval.final_args,
         args_schema=tool.args_schema() if tool else None,
         preview=_preview(asked),
-        filled=_filled(approval),
+        filled=_filled(in_its_browser),
+        sends=_sends(in_its_browser),
+        page_words=_page_words(in_its_browser),
+        has_picture=view.has_picture,
         status=approval.status,
         requested_at=approval.created_at,
         expires_at=approval.expires_at,
@@ -659,8 +702,11 @@ def _always_allow(tool: RegisteredTool | None, args: dict[str, Any]) -> AlwaysAl
 
 
 def _on_their_computer(approval: Approval) -> AlwaysAllowOffer | None:
-    """The same for what a local agent asks about: a command (ADR 0056), which always asks in a tainted run, or a
-    site (ADR 0058)."""
+    """The same for what a local agent asks about: a command (ADR 0056), which always asks in a tainted run, a
+    site (ADR 0058), or the one address a page sends to (ADR 0064)."""
+    if local_rules.is_for_an_address(approval.tool_name):
+        sends = local_rules.rule_for(approval.tool_name, approval.args)
+        return AlwaysAllowOffer(command_prefix=None, still_asks_when_tainted=False, sends=sends) if sends else None
     if site := local_rules.site_of(approval.tool_name, approval.args):
         return AlwaysAllowOffer(command_prefix=None, still_asks_when_tainted=False, site=site)
     command = local_rules.command_of(approval.tool_name, approval.args)

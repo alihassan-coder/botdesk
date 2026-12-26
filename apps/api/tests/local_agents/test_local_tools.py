@@ -96,8 +96,9 @@ async def test_a_bot_with_no_tools_gets_none_and_no_words_about_them(desk: Desk)
 
     listed = await desk.client.get(f"{DESKTOP}/turns/{turn}/tools", headers=bearer(desk.token))
 
-    # `browser`: the app's own one (ADR 0058), which is no tool of BotDesk's.
-    assert listed.json() == {"tools": [], "instructions": "", "fileTools": None, "browser": False}
+    # `browserHolds`: the app's own one (ADR 0064), which is no tool of BotDesk's.
+    nothing = {"tools": [], "instructions": "", "fileTools": None, "browser": False, "browserHolds": False}
+    assert listed.json() == nothing
 
 
 async def test_browser_tools_are_left_out_when_the_worker_is_another_process(desk: Desk) -> None:

@@ -122,5 +122,5 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 2. **A faster first answer:** after a quiet time the API's first answer took 9 seconds (measured 2026-12-23, 15:32), the next ones about one.
 3. **Hosting that stays up** (section 7). First the database: Neon's paid Launch plan, or one that isn't counted by the hour.
 4. **First real users,** and the scored jobs (`apps/api/evals`) with a real model.
-5. **More power:** a bot in Telegram or Slack; reading back what it did in more apps than Gmail, for the receipt; what a job will cost, before it starts; a cheap model first and a strong one when a check fails.
+5. **More power:** Slack in channels, then Telegram (private conversations in Slack are built, [ADR 0063](adr/0063-talk-to-bots-from-slack.md), and need [one session with a real Slack](testing/slack.md)); reading back what it did in more apps than Gmail, for the receipt; what a job will cost, before it starts; a cheap model first and a strong one when a check fails.
 6. **Smaller:** a bot's time limit starts again after each pause, though the step limit counts the whole run; a person isn't told when a computer is linked to their account; "Put it back" for a file after an undo.

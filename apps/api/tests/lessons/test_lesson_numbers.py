@@ -90,6 +90,16 @@ async def test_what_only_read_something_doesnt_make_it_look_better(school: Schoo
     assert await numbers(school) == (None, (3, 10))
 
 
+async def test_a_no_or_an_undo_counts_inside_botdesk_too(school: School) -> None:
+    """A file somebody put back is a correction like any other: without it, the number would look better than it is."""
+    await did(school, 8, days_ago=1)
+    file: dict[str, Any] = {"days_ago": 1, "tool": "files.save", "risk": "write-internal"}
+    await did(school, 1, **file, undo_state="undone", undo_by=school.team.ali)
+    await did(school, 1, **file, decided="denied")
+    await did(school, 5, **file)  # nobody was asked, and nobody minded
+    assert await numbers(school) == (None, (2, 10))
+
+
 async def test_the_first_month_and_this_one(school: School) -> None:
     await did(school, 14, days_ago=100)
     await did(school, 3, days_ago=90, decided="edited")

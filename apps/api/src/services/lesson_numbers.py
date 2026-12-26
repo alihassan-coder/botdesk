@@ -4,10 +4,10 @@ An action is one a person was asked about and answered, one they undid, or one t
 BotDesk. Corrected: they changed it, said no, or undid it. All of it is counted from the record, each time. There's no
 score, and a month with few actions says nothing, so it isn't shown.
 
-The number may look worse than it is, never better. So what may only have read something is left out: a page opened
-after the run read outside text is on record as sending something out (ADR 0004 §5), and an MCP tool nobody has looked
-at counts as that too (ADR 0012 §5). Nor do a local agent's own small steps on somebody's computer count, unless a
-person decided them."""
+The number may look worse than it is, never better. So a no or an undo counts wherever it was, inside BotDesk too, and
+what nobody was asked about and may only have read something is left out: a page opened after the run read outside text is
+on record as sending something out (ADR 0004 §5), and an MCP tool nobody has looked at counts as that too (ADR 0012 §5).
+Nor do a local agent's own small steps on somebody's computer count, unless a person decided them."""
 
 import uuid
 from dataclasses import dataclass
@@ -61,7 +61,6 @@ def _actions(bot_id: uuid.UUID, registry: ToolRegistry) -> Select[ToolExecution]
         .outerjoin(Approval, Approval.tool_execution_id == ToolExecution.id)
         .where(
             Run.bot_id == bot_id,
-            ToolExecution.risk.not_in(STAYS_INSIDE),
             or_(func.coalesce(decided, False), _undone(), _changed_something(registry)),
         )
     )
@@ -75,7 +74,7 @@ def _changed_something(registry: ToolRegistry) -> ColumnElement[bool]:
     unknown = and_(
         ToolExecution.tool_name.not_in([tool.name for tool in tools]),
         ToolExecution.tool_name.not_like(f"{LOCAL_PREFIX}%"),
-        ToolExecution.risk != "external-send",
+        ToolExecution.risk.not_in([*STAYS_INSIDE, "external-send"]),
     )
     worked = and_(  # as `really_succeeded` has it
         ToolExecution.status == "succeeded",

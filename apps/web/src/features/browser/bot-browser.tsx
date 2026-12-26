@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { actions, useBotBrowser, useIsDemo } from "@/data/store";
 import type { Bot } from "@/data/types";
+import { askEvery } from "@/lib/quiet";
 import { ForgetSignInsButton } from "./forget-sign-ins-button";
 import { LiveView } from "./live-view";
 import { OpenPageForm } from "./open-page-form";
@@ -24,10 +25,10 @@ export function BotBrowser({ bot }: { bot: Bot }) {
     const check = () => {
       if (document.visibilityState === "visible") void actions.loadBrowser(bot.id);
     };
-    const timer = setInterval(check, BROWSER_CHECK_MS);
+    const stop = askEvery(BROWSER_CHECK_MS, check);
     document.addEventListener("visibilitychange", check);
     return () => {
-      clearInterval(timer);
+      stop();
       document.removeEventListener("visibilitychange", check);
     };
   }, [bot.id]);

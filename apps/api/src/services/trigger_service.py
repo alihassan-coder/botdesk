@@ -128,6 +128,10 @@ async def all_ids(db: AsyncSession) -> list[uuid.UUID]:
     return list(rows)
 
 
+async def any_on(db: AsyncSession) -> bool:
+    return await db.scalar(select(TriggerSubscription.id).limit(1)) is not None
+
+
 @dataclass(frozen=True)
 class Target:
     """A subscription ready to poll: what was read in step 1."""

@@ -196,6 +196,8 @@ Any Postgres 15+ works if the `vector` extension (pgvector) is available; [Neon]
 2. In `deploy/docker-compose.yml`, delete the `postgres` service and the `depends_on: postgres` block under `migrate`. `POSTGRES_PASSWORD` is then no longer needed.
 3. `docker compose -f deploy/docker-compose.yml up -d --build`.
 
+On Neon's free plan this lasts about 17 days a month: the worker is always on and keeps the database awake. Use the bundled Postgres, or a paid plan. (`WORKER_SLEEPS`, [ADR 0061](../adr/0061-a-server-that-sleeps.md), solves that only for a server on Vercel.)
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -209,11 +211,12 @@ Any Postgres 15+ works if the `vector` extension (pgvector) is available; [Neon]
 | Sign-in fails with a network or CORS error in the browser console | `WEB_ORIGINS` doesn't match the web app's address exactly (scheme, host, port). Fix it and `up -d`. |
 | Bots say "This bot has no AI model to use yet" | No model key: add one in **Settings → Models & keys**. If the key is in `deploy/.env` (`ANTHROPIC_API_KEY` etc.), set `LEND_SERVER_KEYS=true` too; the API's log says so at start. |
 | Messages send, but no bot replies, or the chat says "Bots are paused right now" | No worker is running. Open `<API address>/api/v1/health/worker`: `worker_stopped` confirms it. With `WORKER_MODE=separate`, start the worker (`python -m src.worker`) again; otherwise restart the `api` container. |
+| The web app says "BotDesk's database isn't answering" | The API runs but can't open a connection to Postgres. `docker compose -f deploy/docker-compose.yml ps postgres` shows whether the bundled one is up; for your own or Neon's, look at its status page and `DATABASE_URL` (Neon stops a project that used up its month). The page carries on by itself once it answers. |
 | Invite or reset emails never arrive | Without `BREVO_API_KEY` and a verified `EMAIL_FROM_ADDRESS` nothing is sent (`docker compose -f deploy/docker-compose.yml logs api` shows "Email not sent"). Copy the invite link from the invite dialog instead, or set up Brevo. |
 | A reply stopped half way after a restart | It carries on once the API (or worker) is back, usually within seconds; after a crash, within two minutes. If the run shows *needs attention*, a tool call may have half run: check, then Stop. |
 | Web image build is killed | Not enough memory for `next build`. Give Docker 3 GB or more, or add swap. |
 
-Health checks you can run yourself: `curl http://localhost:8000/api/v1/health` (API and database), `curl http://localhost:8000/api/v1/health/worker` (bots can reply) and `docker compose -f deploy/docker-compose.yml ps`.
+Health checks you can run yourself: `curl http://localhost:8000/api/v1/health` (the API), `curl http://localhost:8000/api/v1/health/database` (the API and its database), `curl http://localhost:8000/api/v1/health/worker` (bots can reply) and `docker compose -f deploy/docker-compose.yml ps`.
 
 ## Local development database
 

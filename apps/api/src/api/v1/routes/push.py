@@ -6,6 +6,7 @@ import uuid
 from fastapi import APIRouter, Request, status
 
 from src.api.deps import CurrentUser, Db, Limiter, Runs, session_token
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import push_controller
 from src.schemas.push import LookingIn, PushDeviceIn, PushKindsIn, PushOut
 
@@ -40,6 +41,7 @@ async def change_kinds(body: PushKindsIn, request: Request, user: CurrentUser, d
 
 
 @router.post("/test", status_code=status.HTTP_204_NO_CONTENT)
+@keeps_nothing
 async def try_it(request: Request, user: CurrentUser, db: Db, runs: Runs, limiter: Limiter) -> None:
     """Send a hello to the device you're on. 404 when notifications aren't on here; 409 when its push
     service didn't take it; 429 after a few."""
@@ -47,6 +49,7 @@ async def try_it(request: Request, user: CurrentUser, db: Db, runs: Runs, limite
 
 
 @router.post("/looking", status_code=status.HTTP_204_NO_CONTENT)
+@keeps_nothing
 async def look(body: LookingIn, request: Request, user: CurrentUser, db: Db) -> None:
     """Someone is using BotDesk on this device now (`looking: true`, sent every half minute while they do),
     or they looked away. Phones stay quiet meanwhile."""

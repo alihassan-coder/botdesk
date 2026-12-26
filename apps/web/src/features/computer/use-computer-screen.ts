@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { actions } from "@/data/store";
+import { isQuiet, onStirred } from "@/lib/quiet";
 
 /** How long between pictures of a cloud computer's screen while someone watches. */
 export const SCREEN_EVERY_MS = 1000;
@@ -42,8 +43,8 @@ export function useComputerScreen(botId: string, running: boolean) {
     };
 
     async function grab() {
-      // Hidden: nothing is asked for until the tab is back (see onVisibility).
-      if (!alive || gaveUp || inFlight || document.visibilityState !== "visible") return;
+      // Hidden, or nobody there and no bot at work: nothing is asked for until they're back (see onVisibility).
+      if (!alive || gaveUp || inFlight || document.visibilityState !== "visible" || isQuiet()) return;
       wantSoon = false;
       const controller = new AbortController();
       inFlight = controller;
@@ -85,8 +86,10 @@ export function useComputerScreen(botId: string, running: boolean) {
 
     schedule(0);
     document.addEventListener("visibilitychange", onVisibility);
+    const stop = onStirred(onVisibility);
     return () => {
       alive = false;
+      stop();
       clearTimeout(timer);
       inFlight?.abort();
       document.removeEventListener("visibilitychange", onVisibility);

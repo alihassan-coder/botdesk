@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, UploadFile
 
 from src.api.deps import AppSettings, Db, OrgAccess, Secrets, Voice
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import voice_controller
 from src.schemas.voice import TranscriptionOut, VoiceOut
 
@@ -16,6 +17,7 @@ async def voice_status(access: OrgAccess, db: Db, settings: AppSettings, secrets
 
 
 @router.post("/transcriptions")
+@keeps_nothing
 async def transcribe(
     audio: UploadFile,
     access: OrgAccess,

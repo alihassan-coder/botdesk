@@ -68,9 +68,9 @@ USER botdesk
 
 EXPOSE 8000
 
-# /api/v1/health answers 200 only when the API can reach the database.
+# /api/v1/health/database answers 200 only when the API can reach the database.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/database', timeout=4)"]
 
 # The same server command as `pnpm start:api` (apps/api/package.json), minus the migration:
 # in compose the `migrate` service runs that once before the API starts. --no-proxy-headers: the

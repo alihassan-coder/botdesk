@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, status
 
 from src.api.deps import Db, OrgAccess, Runs
+from src.api.keeps_nothing import keeps_nothing
 from src.controllers import mcp_server_controller
 from src.schemas.mcp_server import McpServerAddedOut, McpServerIn, McpServerOut, McpSignInOut, McpToolsReviewIn
 
@@ -38,6 +39,7 @@ async def review_mcp_tools(server_id: uuid.UUID, body: McpToolsReviewIn, access:
 
 
 @router.post("/{server_id}/sign-in")
+@keeps_nothing
 async def sign_in_mcp_server(server_id: uuid.UUID, access: OrgAccess, db: Db, runs: Runs) -> McpSignInOut:
     """Owners and admins: (re)connect the organization's OAuth sign-in to this server."""
     return await mcp_server_controller.start_sign_in(db, access, server_id, runs.mcp)

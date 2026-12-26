@@ -15,8 +15,15 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 self.addEventListener("push", (event) => {
   const { title, body, tag, path } = read(event.data);
   const look = { icon: "/icons/app-icon-192.png", badge: "/icons/badge-96.png" };
-  event.waitUntil(self.registration.showNotification(title, { body, tag, data: { path }, ...look }));
+  const shown = self.registration.showNotification(title, { body, tag, data: { path }, ...look });
+  event.waitUntil(Promise.all([shown, tellWindows()]));
 });
+
+/** A window nobody has touched for a while asks the server nothing: something happened, so it looks again. */
+async function tellWindows() {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true }).catch(() => []);
+  for (const window of windows) window.postMessage({ type: "botdesk.notified" });
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

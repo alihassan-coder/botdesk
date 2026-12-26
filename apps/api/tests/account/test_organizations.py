@@ -60,6 +60,7 @@ async def test_members_lists_people_with_their_roles(client: httpx.AsyncClient) 
 
 async def test_health(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/v1/health")).json() == {"status": "ok"}
+    assert (await client.get("/api/v1/health/database")).json() == {"status": "ok"}
 
 
 async def test_worker_health_needs_no_sign_in_and_is_ok_while_this_process_runs_the_jobs(

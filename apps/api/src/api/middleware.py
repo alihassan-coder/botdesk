@@ -1,5 +1,7 @@
-"""ASGI middleware: checks a request passes before any route reads it. Wired in `main.py`."""
+"""ASGI middleware: checks a request passes before any route reads it, and what an answer waits for. Wired in
+`main.py`."""
 
+import asyncio
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
@@ -7,6 +9,8 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from src.jobs import waking
 
 
 class BodySizeLimit:
@@ -71,6 +75,27 @@ class ServerTrouble:
             if not answering:
                 await JSONResponse({"detail": SERVER_TROUBLE}, status_code=500)(scope, receive, send)
             raise
+
+
+class WakesFirst:
+    """Where the worker sleeps (ADR 0061): a request that saved work for it is answered once the worker was asked to
+    wake. After the answer it could be too late: a container on Vercel may stand still until the next request."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with waking.gathered() as wakes:
+
+            async def later(message: Message) -> None:
+                if message["type"] == "http.response.start" and wakes:
+                    await asyncio.gather(*wakes)
+                await send(message)
+
+            await self.app(scope, receive, later)
 
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})

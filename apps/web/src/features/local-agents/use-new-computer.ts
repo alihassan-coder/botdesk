@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { actions, useDesktops } from "@/data/store";
 import type { Desktop } from "@/data/types";
+import { askEvery } from "@/lib/quiet";
 
 const LOOK_AGAIN_MS = 2_500;
 
@@ -16,10 +17,9 @@ export function useNewComputer(before: readonly string[] | null): Desktop | null
 
   useEffect(() => {
     if (!looking) return;
-    const timer = setInterval(() => {
+    return askEvery(LOOK_AGAIN_MS, () => {
       if (document.visibilityState === "visible") void actions.loadDesktops({ force: true });
-    }, LOOK_AGAIN_MS);
-    return () => clearInterval(timer);
+    });
   }, [looking]);
 
   // Its tools' models are ones to pick from now on.

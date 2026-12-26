@@ -50,6 +50,19 @@ class Unavailable(AppError):
     status_code = 503
 
 
+class DatabaseUnavailable(Unavailable):
+    """No connection to the database can be made (`core.breaker`). The web shows its own notice for the code.
+    `changes`: the request was to change something, and nobody knows whether that was saved before."""
+
+    def __init__(self, *, changes: bool) -> None:
+        message = (
+            "BotDesk's database stopped answering. Check whether this was saved before you try again."
+            if changes
+            else "BotDesk's database isn't answering. Try again in a moment."
+        )
+        super().__init__(message, code="database_unavailable")
+
+
 class TooManyRequests(AppError):
     """A rate limit (core/rate_limit.py). The response carries Retry-After."""
 

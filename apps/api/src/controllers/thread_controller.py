@@ -3,7 +3,6 @@
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import suppress
 from datetime import datetime
 
 from fastapi.sse import ServerSentEvent
@@ -278,5 +277,7 @@ async def follow_events(
                 return
             # Wait for a wake-up (this process's bus, fed by Postgres notifications from other
             # processes), or look again anyway after a few seconds.
-            with suppress(TimeoutError):
+            try:
                 await asyncio.wait_for(wake_up.wait(), RECHECK_SECONDS)
+            except TimeoutError:
+                await runs.queue.nudge()

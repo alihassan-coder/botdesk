@@ -115,13 +115,24 @@ jobs:
         if: steps.setup.outputs.ready == 'true'
         run: |
           for attempt in $(seq 1 20); do
-            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-team.vercel.app/api/v1/health)
+            health=$(curl -s -o /dev/null -w '%{http_code}' https://botdesk-team.vercel.app/api/v1/health/database)
             desktop=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://botdesk-team.vercel.app/api/v1/desktop/turns/00000000-0000-0000-0000-000000000000/permissions/x/withdraw)
             echo "attempt $attempt: health $health, desktop route $desktop"
             if [ "$health" = 200 ] && [ "$desktop" = 401 ]; then live=yes; break; fi
             sleep 15
           done
           if [ "${live:-}" != yes ]; then echo "::error::The live site didn't answer as the new code does."; exit 1; fi
+          # Where the worker sleeps (ADR 0061), this question has the new version switched on, so that it can rehearse
+          # its alarm. When that doesn't work, the answer says what to do, and nobody would wake the worker later either.
+          for attempt in 1 2 3; do
+            worker=$(curl -sS -m 40 https://botdesk-team.vercel.app/api/v1/health/worker || true)
+            echo "worker, attempt $attempt: $worker"
+            case "$worker" in
+              *"Clear scaling overrides"*) stopped=yes; sleep 65 ;;
+              *) stopped=no; break ;;
+            esac
+          done
+          if [ "$stopped" = yes ]; then echo "::error::The new version is live, but its worker couldn't be switched on: $worker"; exit 1; fi
           for page in terms privacy; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://botdesk-team.vercel.app/$page")
             echo "/$page: $code"

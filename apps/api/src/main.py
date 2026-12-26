@@ -10,14 +10,17 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, origin_of
+from src.api.keeps_nothing import may_have_saved
+from src.api.middleware import BodySizeLimit, OriginCheck, ServerTrouble, WakesFirst, origin_of
 from src.api.v1.router import api_router
+from src.core import breaker
 from src.core.access_log import quiet_http_clients, redact_access_log
 from src.core.config import Settings, get_settings
 from src.core.database import Base, create_engine, create_sessionmaker, is_in_memory
-from src.core.errors import AppError, TooManyRequests
+from src.core.errors import AppError, DatabaseUnavailable, TooManyRequests
 from src.core.rate_limit import RateLimiter
 from src.core.secrets import build_secret_box
 from src.core.url_guard import GuardedTransport
@@ -87,6 +90,7 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
                 secrets,
                 app.state.models,
                 emails=lambda: app.state.email,  # read when a job sends: a test's outbox applies
+                outbound=outbound,
             ) as jobs:
                 app.state.runs = jobs.runs
                 # Bots' cloud computers call Orgo through the same network as other services.
@@ -123,6 +127,8 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
     app.state.limiter = RateLimiter()
 
     # Middleware added first runs last. These sit inside CORS, so the web app can read their answers.
+    if settings.worker_sleeps:
+        app.add_middleware(WakesFirst)
     app.add_middleware(ServerTrouble)
     app.add_middleware(BodySizeLimit, max_bytes=settings.max_request_bytes)
     # Changes a browser sends only from the web app or the API's own pages (its docs): CSRF.
@@ -150,6 +156,13 @@ def create_app(settings: Settings | None = None, *, outbound: httpx.AsyncBaseTra
         headers = {"Retry-After": str(error.retry_after_seconds)} if isinstance(error, TooManyRequests) else None
         body = {"detail": error.message} | ({"code": error.code} if error.code else {})
         return JSONResponse(body, status_code=error.status_code, headers=headers)
+
+    @app.exception_handler(OperationalError)
+    async def no_database(request: Request, error: OperationalError) -> JSONResponse:
+        """The database can't be reached: said in plain words, at once. Its other errors stay a 500."""
+        if not isinstance(error.orig, breaker.NotAnswering):
+            raise error
+        return await app_error(request, DatabaseUnavailable(changes=may_have_saved(request)))
 
     app.include_router(api_router)
     return app

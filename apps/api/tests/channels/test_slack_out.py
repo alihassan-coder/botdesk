@@ -218,13 +218,73 @@ async def test_in_the_order_it_was_said() -> None:
         assert [each.partition("\n")[0] for each in answers(office)] == ["One", "Two", "Three"]
 
 
-async def test_one_that_slack_refuses_does_not_hold_up_the_next() -> None:
+# Refused
+
+
+TABLE = "| Who | How much |\n|---|---|\n| Omar | **900** |"
+
+
+@pytest.mark.parametrize("why", ["invalid_blocks", "msg_blocks_too_long", "invalid_arguments"])
+async def test_an_answer_slack_refuses_comes_once_more_as_plain_words(why: str) -> None:
+    async with slack_office() as office:
+        chat, thread = await a_chat(office)
+        office.slack.trouble["chat.postMessage"].append(why)
+        await office.bot_says(chat, f"# Open\n\n{TABLE}")
+        await office.bot_says(chat, "Two")
+        plain, two = office.since()
+        assert (shown(plain), plain["blocks"]) == ("Open\n\nWho · How much\nOmar · 900", [])
+        assert (plain["thread_ts"], plain["username"]) == (thread, "Ada (BotDesk)")
+        assert shown(two).startswith("Two")
+        await office.catch_up()
+        assert len(office.since()) == 2
+
+
+async def test_a_long_one_comes_in_pieces_each_once() -> None:
+    async with slack_office() as office:
+        chat, _ = await a_chat(office)
+        text = "\n".join(f"Line {number} & {'word ' * 10}".strip() for number in range(150))
+        office.slack.trouble["chat.postMessage"] += ["invalid_blocks", "", "lost", "lost before"]
+        await office.bot_says(chat, text)
+        await office.catch_up()
+        assert len(answers(office)) >= 3
+        assert "\n".join(answers(office)) == text
+
+
+async def test_refused_again_it_says_where_the_answer_is() -> None:
+    async with slack_office() as office:
+        chat, _ = await a_chat(office)
+        office.slack.trouble["chat.postMessage"] += ["invalid_blocks", "invalid_arguments"]
+        await office.bot_says(chat, "One")
+        await office.bot_says(chat, "Two")
+        assert answers(office)[0] == "The answer is in BotDesk."
+        assert labels(office.since()[0]) == ["Open in BotDesk"]
+        assert answers(office)[1].startswith("Two")
+
+
+@pytest.mark.parametrize(("rows", "columns"), [(120, 3), (4, 24)])
+async def test_a_table_slack_does_not_show_is_whole_in_a_file(rows: int, columns: int) -> None:
+    async with slack_office() as office:
+        chat, _ = await a_chat(office)
+        line = "|" + " x |" * columns
+        table = "\n".join([line, "|" + "---|" * columns, *([line] * rows)])
+        await office.bot_says(chat, f"Here is the list.\n\n{table}\n\nAnything else?")
+        said, file = answers(office)
+        assert said.startswith("Here is the list.")
+        assert f"A table with {rows + 1} rows and {columns} columns is in the file below." in said
+        assert "Anything else?" in said
+        assert file == "[answer.md]"
+        assert office.slack.files.popitem()[1].data.decode().count("\n| x |") == rows + 1
+
+
+async def test_a_card_slack_refuses_says_where_to_decide() -> None:
     async with slack_office() as office:
         chat, _ = await a_chat(office)
         office.slack.trouble["chat.postMessage"].append("invalid_blocks")
-        await office.bot_says(chat, "One")
-        await office.bot_says(chat, "Two")
-        assert [each.partition("\n")[0] for each in answers(office)] == ["Two"]
+        approval_id = await office.asks(chat)
+        (card,) = office.since()
+        assert shown(card) == "Ada needs your yes. Please look at this one in BotDesk."
+        assert labels(card) == ["Open in BotDesk"]
+        assert (await office.approval(approval_id)).status == "pending"
 
 
 async def test_a_removed_app_stops_and_settings_say_so() -> None:

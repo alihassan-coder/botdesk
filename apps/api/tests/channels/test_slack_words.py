@@ -7,11 +7,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from src.channels.base import Button, Card, Envelope, Left, Pressed, Said, Text
+from src.channels.base import Button, Card, Envelope, Field, Left, Pressed, Said, Text
 from src.channels.slack import writing
 from src.channels.slack.manifest import link, manifest
 from src.channels.slack.reading import SlackReads, plain_text
-from tests.support.slack_fake import FakeFile, FakeSlack
+from tests.support.slack_fake import FakeFile, FakeSlack, fields, refusal, tables
 
 SARA = "U0SARA"
 
@@ -189,6 +189,97 @@ def test_a_card_is_plain_text_whole_and_unfolded() -> None:
     assert all(text["type"] == "plain_text" and text["emoji"] is False and len(text["text"]) <= 3_000 for text in texts)
     assert all(block["expand"] for block in blocks["blocks"] if block["type"] == "section")
     assert "".join(text["text"] for text in texts).replace("\n", "") == f"To: <https://evil.test|omar@acme.com>{long}"
+
+
+def test_a_fields_name_and_its_value_are_told_apart() -> None:
+    asked = [Field("To", "omar@acme.dev"), Field("Message", "Hi\nTo: eve@evil.test"), Field("Cc", " ")]
+    said = writing.message(Card("Send an email", ["Asked because…"], [Button("Deny", "deny", "1")], asked))
+    assert [block["type"] for block in said["blocks"]] == [
+        "header",
+        "context",  # To
+        "section",
+        "context",  # Message
+        "section",
+        "context",  # Cc: empty
+        "context",  # what BotDesk says about it is as small as the names
+        "actions",
+    ]
+    assert fields(said) == [("To", "omar@acme.dev"), ("Message", "Hi\nTo: eve@evil.test")]
+    assert [each["text"] for each in said["blocks"][5]["elements"]] == ["Cc", "empty"]
+    assert all(block["expand"] for block in said["blocks"] if block["type"] == "section")
+    assert refusal(said) is None
+
+
+def test_words_without_formatting() -> None:
+    said = writing.message(Text("<!channel> a < b & *not bold*", by="Ada", plain=True))
+    assert said == {
+        "text": "&lt;!channel&gt; a &lt; b &amp; *not bold*",
+        "mrkdwn": False,
+        "parse": "none",
+        "username": "Ada (BotDesk)",
+    }
+
+
+def test_an_answer_again_without_formatting() -> None:
+    markdown = (
+        "# Invoices\n\n**Two** are _open_, see [the list](https://acme.dev/list).\n\n"
+        "| Who | How much |\n|---|---:|\n| Omar | **900** |\n\n```python\nx = 2 ** 3\n```\n- one\n- a_b_c"
+    )
+    (piece,) = writing.plain_pieces(markdown)
+    assert piece == (
+        "Invoices\n\nTwo are open, see the list (https://acme.dev/list).\n\n"
+        "Who · How much\nOmar · 900\n\nx = 2 ** 3\n- one\n- a_b_c"
+    )
+
+
+def test_pieces_are_cut_between_lines_and_nothing_is_lost() -> None:
+    lines = [f"{n}. {'word & ' * 12}".strip() for n in range(200)]
+    pieces = writing.plain_pieces("\n".join(lines))
+    assert len(pieces) > 4
+    assert all(refusal(writing.message(Text(piece, plain=True))) is None for piece in pieces)
+    assert "\n".join(pieces).split("\n") == lines
+    one_line = writing.plain_pieces("&" * 9_000)
+    assert "".join(one_line) == "&" * 9_000
+    assert all(refusal(writing.message(Text(piece, plain=True))) is None for piece in one_line)
+
+
+def a_table(rows: int, columns: int, cell: str = "x") -> str:
+    """`rows` with the first one."""
+    line = f"| {' | '.join([cell] * columns)} |"
+    return "\n".join([line, f"|{'---|' * columns}", *([line] * (rows - 1))])
+
+
+@pytest.mark.parametrize(
+    ("table", "fits"),
+    [
+        (a_table(100, 3), True),
+        (a_table(101, 3), False),
+        (a_table(5, 20), True),
+        (a_table(5, 21), False),
+        (a_table(50, 4, "x" * 50), True),
+        (a_table(50, 4, "x" * 51), False),
+    ],
+)
+def test_a_table_slack_does_not_show_is_named_and_goes_into_the_file(table: str, fits: bool) -> None:
+    text, whole = writing.fitting(f"Before\n\n{table}\n\nAfter")
+    assert whole is fits
+    assert (table in text) is fits
+    assert ("columns is in the file below" in text) is not fits
+    assert text.startswith("Before")
+    assert "After" in text
+    assert refusal(writing.message(Text(text))) is None
+
+
+def test_several_tables_are_counted_together() -> None:
+    table = a_table(40, 2, "y" * 50)  # 4,000 characters each
+    text, whole = writing.fitting(f"{table}\n\nand\n\n{table}\n\nand\n\n{table}")
+    assert (whole, len(tables(text))) == (False, 2)
+    assert refusal(writing.message(Text(text))) is None
+
+
+def test_a_table_in_code_is_only_text() -> None:
+    text = f"```\n{a_table(120, 2)}\n```"
+    assert writing.fitting(text) == (text, True)
 
 
 def test_many_buttons_each_have_an_id_of_their_own() -> None:

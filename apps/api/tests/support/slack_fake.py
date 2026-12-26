@@ -9,10 +9,25 @@ the real one can show is listed in docs/testing/slack.md. `trouble` makes the ne
     "broken inside"   it happened, and Slack says internal_error
     "slow down"       429, Retry-After: 3
     any other word    that error code, nothing happened
+
+It refuses what the documentation says the real one refuses. Where each number is from (docs.slack.dev/reference):
+
+    50 blocks in a message                        /block-kit/blocks
+    header 150, section 1 to 3,000 characters     /block-kit/blocks/header-block, …/section-block
+    context 10 elements, actions 25               /block-kit/blocks/context-block, …/actions-block
+    any text object: 1 to 3,000 characters        /block-kit/composition-objects/text-object
+    button: label 75, value 2,000, address 3,000  /block-kit/block-elements/button-element
+    Markdown: 12,000 characters in all            /block-kit/blocks/markdown-block
+    tables: 100 rows, 20 columns, and 10,000      /block-kit/blocks/table-block. Whether it counts for a table
+    characters in all tables of a message         written in Markdown isn't said: here it does
+    plain text: 4,000 characters                  /methods/chat.update. chat.postMessage may split longer ones
+    calls: 50 or 100 a minute for each method     docs.slack.dev/apis/web-api/rate-limits, and each method's page
 """
 
 import asyncio
+import html
 import json
+import re
 import time
 import uuid
 from collections import defaultdict, deque
@@ -33,6 +48,22 @@ API = "https://slack.com/api"
 FILES = "https://files.slack.com"
 
 Json = dict[str, Any]
+
+# Tier 3 is 50 a minute, tier 4 is 100. chat.postMessage has one of its own: about one a second in a conversation,
+# with "short bursts" allowed, which no number is given for.
+CALLS_A_MINUTE = {
+    "conversations.history": 50,
+    "conversations.replies": 50,
+    "chat.update": 50,
+    "chat.delete": 50,
+    "files.getUploadURLExternal": 100,
+    "files.completeUploadExternal": 100,
+}
+
+
+def app_key(app_id: str) -> str:
+    """Shaped like a real one, which says whose it is. Put together here, so that no secret scanner takes it for one."""
+    return "-".join(("xapp", "1", app_id, "1234", "not-real"))
 
 
 @dataclass
@@ -124,6 +155,8 @@ class FakeSlack:
         self.greets = True  # False: lines open, but Slack never says hello
         self.other_lines = 0  # held by somebody else with the same key
         self.transport = httpx.MockTransport(self._answer)
+        self.clock: Callable[[], float] = time.monotonic  # what the calls a minute are counted by
+        self._called_at: defaultdict[str, deque[float]] = defaultdict(deque)
         self._last_ts = 0
         self._tickets: set[str] = set()
 
@@ -262,6 +295,8 @@ class FakeSlack:
             raise httpx.ReadError("lost", request=request)
         if trouble == "slow down":
             return httpx.Response(429, headers={"Retry-After": "3"})
+        if wait := self._too_many(method):
+            return httpx.Response(429, headers={"Retry-After": str(wait)})
         if trouble and trouble not in ("lost", "broken inside"):
             return httpx.Response(200, json={"ok": False, "error": trouble})
         known: dict[str, Callable[[Json], Json]] = {
@@ -286,6 +321,16 @@ class FakeSlack:
         headers = {"x-oauth-scopes": ",".join(sorted(self.permissions))}
         return httpx.Response(200, json=done, headers=headers)
 
+    def _too_many(self, method: str) -> int:
+        """Seconds until this method may be called again; 0: now."""
+        most, now, calls = CALLS_A_MINUTE.get(method), self.clock(), self._called_at[method]
+        while calls and now - calls[0] >= 60:
+            calls.popleft()
+        if most and len(calls) >= most:
+            return max(1, int(60 - (now - calls[0])) + 1)
+        calls.append(now)
+        return 0
+
     def _auth_test(self, _: Json) -> Json:
         return {
             "ok": True,
@@ -303,17 +348,16 @@ class FakeSlack:
         return {"ok": True, "url": f"wss://wss.slack.com/link/?ticket={ticket}"}
 
     def _post(self, args: Json) -> Json:
-        size = sum(len(block["text"]) for block in args["blocks"] if block["type"] == "markdown")
-        if size > 12_000:
-            return {"ok": False, "error": "msg_blocks_too_long"}
+        if why := refusal(args):
+            return {"ok": False, "error": why}
         message: Json = {
             "type": "message",
             "user": self.bot_user,
             "bot_id": self.bot_id,
             "app_id": self.app_id,
-            "text": "",
+            "text": args.get("text", ""),
             "ts": self.now(),
-            "blocks": args["blocks"],
+            "blocks": args.get("blocks", []),
         }
         for name in ("thread_ts", "metadata", "username"):
             if name in args:
@@ -326,7 +370,9 @@ class FakeSlack:
     def _update(self, args: Json) -> Json:
         if (message := self._find(args)) is None:
             return {"ok": False, "error": "message_not_found"}
-        message["blocks"] = args["blocks"]
+        if why := refusal(args):
+            return {"ok": False, "error": why}
+        message["blocks"], message["text"] = args.get("blocks", []), args.get("text", "")
         message["edited"] = {"ts": self.now()}
         return {"ok": True, "channel": args["channel"], "ts": args["ts"]}
 
@@ -340,9 +386,6 @@ class FakeSlack:
         return next((each for each in self.conversations[args["channel"]] if each["ts"] == str(args["ts"])), None)
 
     def _history(self, args: Json) -> Json:
-        def at_the_top(each: Json) -> bool:
-            return each.get("thread_ts", each["ts"]) == each["ts"] or each.get("subtype") == "thread_broadcast"
-
         return self._page(args, at_the_top)
 
     def _replies(self, args: Json) -> Json:
@@ -360,7 +403,12 @@ class FakeSlack:
         ]
         if always is None:
             found.reverse()  # newest first, as Slack does for a conversation (not for a thread)
-        return {"ok": True, "messages": found, "has_more": False}
+            threads = [each.get("thread_ts") for each in self.conversations[args["channel"]] if not at_the_top(each)]
+            found = [{**each, "reply_count": n} if (n := threads.count(each["ts"])) else each for each in found]
+        start = int(args.get("cursor") or 0)
+        end = start + int(args.get("limit") or 1_000)
+        more = {"next_cursor": str(end)} if end < len(found) else {}
+        return {"ok": True, "messages": found[start:end], "has_more": bool(more), "response_metadata": more}
 
     def _upload_address(self, args: Json) -> Json:
         file = FakeFile(f"F{uuid.uuid4().hex[:8].upper()}", args["filename"])
@@ -401,6 +449,10 @@ class FakeSlack:
         return {"ok": True, "revoked": True}
 
 
+def at_the_top(message: Json) -> bool:
+    return message.get("thread_ts", message["ts"]) == message["ts"] or message.get("subtype") == "thread_broadcast"
+
+
 async def until(true: Callable[[], Any]) -> None:
     for _ in range(2_500):
         if true():
@@ -419,6 +471,66 @@ def _value(value: str) -> Any:
     return value
 
 
+def refusal(args: Mapping[str, Any]) -> str | None:
+    """The error code for a message that breaks one of the documented limits."""
+    blocks, text = args.get("blocks") or [], args.get("text") or ""
+    if not blocks:
+        return "no_text" if not text else "msg_too_long" if len(text) > 4_000 else None
+    markdown = [block.get("text", "") for block in blocks if block["type"] == "markdown"]
+    if sum(map(len, markdown)) > 12_000:
+        return "msg_blocks_too_long"
+    fine = (
+        len(blocks) <= 50
+        and all(_block_is_fine(block) for block in blocks)
+        and all(rows <= 100 and columns <= 20 for text in markdown for rows, columns, _ in tables(text))
+        and sum(size for text in markdown for _, _, size in tables(text)) <= 10_000
+    )
+    return None if fine else "invalid_blocks"
+
+
+def _block_is_fine(block: Json) -> bool:
+    match block["type"]:
+        case "markdown":
+            return bool(block["text"])
+        case "header":
+            return block["text"]["type"] == "plain_text" and _text_is_fine(block["text"], 150)
+        case "section":
+            return _text_is_fine(block["text"])
+        case "context":
+            return 1 <= len(block["elements"]) <= 10 and all(_text_is_fine(each) for each in block["elements"])
+        case "actions":
+            ids = [each["action_id"] for each in block["elements"]]
+            return 1 <= len(ids) <= 25 and len(set(ids)) == len(ids) and all(map(_button_is_fine, block["elements"]))
+        case _:
+            return False
+
+
+def _text_is_fine(text: Json, most: int = 3_000) -> bool:
+    return text["type"] in ("plain_text", "mrkdwn") and 1 <= len(text["text"]) <= most
+
+
+def _button_is_fine(button: Json) -> bool:
+    return (
+        _text_is_fine(button["text"], 75)
+        and 1 <= len(button["action_id"]) <= 255
+        and len(button.get("value", "")) <= 2_000
+        and len(button.get("url", "")) <= 3_000
+        and button.get("style") in (None, "primary", "danger")
+    )
+
+
+def tables(markdown: str) -> list[tuple[int, int, int]]:
+    """Rows (the first one too), columns and characters of every table that isn't in a code block."""
+    found = []
+    outside = re.sub(r"```.*?(```|\Z)", "", markdown, flags=re.DOTALL)
+    for table in re.finditer(r"(?:^[ ]*\|.*\|[ ]*(?:\n|\Z)){2,}", outside, re.MULTILINE):
+        first, line, *rest = [[cell.strip() for cell in row.strip()[1:-1].split("|")] for row in table[0].splitlines()]
+        if all(re.fullmatch(r":?-+:?", cell) for cell in line):
+            rows = [first, *rest]
+            found.append((len(rows), len(first), sum(len(cell) for row in rows for cell in row)))
+    return found
+
+
 def buttons(message: Mapping[str, Any]) -> list[Json]:
     return [
         element
@@ -433,9 +545,22 @@ def labels(message: Mapping[str, Any]) -> list[str]:
     return [button["text"]["text"] for button in buttons(message)]
 
 
+def fields(message: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """What a card asks about, as people tell it apart: the small name, and the value in a block of its own."""
+    found: list[tuple[str, str]] = []
+    name = None
+    for block in message.get("blocks", []):
+        if block["type"] == "section" and name:
+            found.append((name, block["text"]["text"]))
+        name = block["elements"][0]["text"] if block["type"] == "context" else None
+    return found
+
+
 def shown(message: Mapping[str, Any]) -> str:
     """Everything a person reads in it, buttons left out."""
     lines: list[str] = []
+    if not message.get("blocks") and message.get("text"):
+        lines.append(html.unescape(message["text"]))
     for block in message.get("blocks", []):
         match block["type"]:
             case "markdown":

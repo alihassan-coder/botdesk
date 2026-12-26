@@ -2,6 +2,7 @@
 their way by themselves."""
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +10,10 @@ import pytest
 from sqlalchemy import select, update
 
 from src.channels import listener, outbox
+from src.channels.base import Envelope
 from src.channels.listener import AppLine
-from src.models import ChannelApp
+from src.core.database import as_utc, utcnow
+from src.models import ChannelApp, ChannelChat
 from src.services import channel_service
 from tests.conftest import sql_statements
 from tests.support.slack_fake import APP_KEY, BOT_KEY, labels, shown, until
@@ -168,10 +171,10 @@ async def test_while_nobody_writes_the_database_is_left_alone() -> None:
     async with slack_office() as office:
         await office.says("Hello")
         line = await a_line(office)
-        await line._read_what_was_missed(everything=True)
+        await line._read_what_was_missed()
         reads = len(office.slack.called("conversations.history"))
         async with sql_statements(office.app) as asked:
-            await line._read_what_was_missed(everything=False)
+            await line._read_what_was_missed()
         assert len(office.slack.called("conversations.history")) > reads
         assert asked == []
 
@@ -181,7 +184,7 @@ async def test_reading_back_waits_when_slack_says_so(monkeypatch: pytest.MonkeyP
     async with slack_office() as office:
         office.slack.says(SARA, "While you were away", deliver=False)
         office.slack.trouble["conversations.history"] += ["slow down", "slow down"]
-        await (await a_line(office))._read_what_was_missed(everything=True)
+        await (await a_line(office))._read_what_was_missed()
         assert await titles(office) == ["While you were away"]
 
 
@@ -196,9 +199,122 @@ async def test_what_could_not_be_saved_is_read_again(monkeypatch: pytest.MonkeyP
         with monkeypatch.context() as broken:
             broken.setattr(office.door, "receive", away)
             heard = line._heard
-            await line._read_what_was_missed(everything=True)
+            await line._read_what_was_missed()
             assert line._heard == heard  # it doesn't count as heard
-        await line._read_what_was_missed(everything=False)
+        await line._read_what_was_missed()
+        assert await titles(office) == ["Hello"]
+
+
+class Clock:
+    """Time that passes only while somebody waits. Slack counts its calls a minute by it."""
+
+    def __init__(self, office: SlackOffice, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now, self.waits = 0.0, 0
+        office.slack.clock = lambda: self.now
+        monkeypatch.setattr(listener, "_sleep", self.passes)
+
+    async def passes(self, seconds: float) -> None:
+        self.now += seconds
+        self.waits += 1
+
+
+async def away_for_an_hour(office: SlackOffice) -> AppLine:
+    line = await a_line(office)
+    line._heard = utcnow() - timedelta(hours=1)
+    return line
+
+
+async def last_words(office: SlackOffice, title: str) -> str:
+    thread = next(each for each in await office.slack_threads() if each["title"] == title)
+    text: str = (await office.messages(thread["id"]))[-1]["parts"][0]["text"]
+    return text
+
+
+async def test_sixty_threads_at_fifty_calls_a_minute(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing is lost when Slack says "not so fast" in the middle, and new messages don't wait for old threads."""
+    async with slack_office() as office:
+        threads = [await office.says(f"Chat {number}", ago=7200) for number in range(60)]
+        clock, line = Clock(office, monkeypatch), await away_for_an_hour(office)
+        office.slack.calls.clear()
+        for number, thread in enumerate(threads):
+            office.slack.says(SARA, f"Reply {number}", thread=thread["ts"], ago=1200, deliver=False)
+        office.slack.says(SARA, "Something new", ago=1200, deliver=False)
+        saved: list[str] = []
+        receive = office.door.receive
+
+        async def noted(envelope: Envelope) -> None:
+            saved.append(envelope.body["event"]["text"])
+            await receive(envelope)
+
+        monkeypatch.setattr(office.door, "receive", noted)
+        await line._read_what_was_missed()
+        assert saved[0] == "Something new"
+        assert sorted(saved[1:]) == sorted(f"Reply {number}" for number in range(60))  # each of them, once
+        assert (clock.waits, 60 <= clock.now < 70) == (1, True)
+        assert len(office.slack.called("conversations.replies")) <= 63  # it went on where it was
+        assert await last_words(office, "Chat 59") == "Reply 59"
+        assert utcnow() - line._heard < timedelta(minutes=1)
+
+
+async def test_a_thread_that_stays_unread_is_noted_for_the_next_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with slack_office() as office:
+        one = await office.says("One", ago=7200)
+        two = await office.says("Two", ago=7200)
+        Clock(office, monkeypatch)
+        line = await away_for_an_hour(office)
+        before = line._heard
+        office.slack.says(SARA, "To one", thread=one["ts"], ago=1200, deliver=False)
+        office.slack.says(SARA, "To two", thread=two["ts"], ago=1200, deliver=False)
+        office.slack.trouble["conversations.replies"] += ["slow down"] * listener.TRIES
+        await line._read_what_was_missed()
+        assert sorted([await last_words(office, "One"), await last_words(office, "Two")]) != ["To one", "To two"]
+        # What comes in meanwhile doesn't make it look as if everything had been heard: after a restart too.
+        office.slack.says(SARA, "Three")
+        await line._pass_on(Envelope(await office.app_id(), "events_api", office.slack.sent[-1]["payload"]))
+        assert line._heard == before
+        async with office.db() as db:
+            saved = await db.scalar(select(ChannelApp.last_heard_at))
+        assert saved is None or as_utc(saved) <= before
+        await line._read_what_was_missed()
+        assert [await last_words(office, "One"), await last_words(office, "Two")] == ["To one", "To two"]
+        assert line._heard > before
+
+
+async def test_a_reply_to_something_that_was_missed_too() -> None:
+    async with slack_office() as office:
+        line = await away_for_an_hour(office)
+        new = office.slack.says(SARA, "Something new", ago=2400, deliver=False)
+        office.slack.says(SARA, "And one more thing", thread=new["ts"], ago=1800, deliver=False)
+        await line._read_what_was_missed()
+        assert await last_words(office, "Something new") == "And one more thing"
+
+
+async def test_threads_from_before_a_long_silence_are_read_too() -> None:
+    async with slack_office() as office:
+        old = await office.says("Old", ago=600)
+        async with office.db() as db:
+            await db.execute(update(ChannelChat).values(last_used_at=utcnow() - timedelta(days=12)))
+            await db.commit()
+        line = await a_line(office)
+        line._heard = utcnow() - timedelta(days=10)
+        office.slack.says(SARA, "Still there?", thread=old["ts"], deliver=False)
+        await line._read_what_was_missed()
+        assert await last_words(office, "Old") == "Still there?"
+
+
+async def test_when_the_conversations_cannot_be_looked_up_they_are_next_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with slack_office() as office:
+        line = await away_for_an_hour(office)
+        office.slack.says(SARA, "Hello", ago=1200, deliver=False)
+
+        async def away() -> None:
+            raise RuntimeError("The database is away.")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(line, "_load_conversations", away)
+            with pytest.raises(RuntimeError):
+                await line._read_what_was_missed()
+        await line._read_what_was_missed()
         assert await titles(office) == ["Hello"]
 
 

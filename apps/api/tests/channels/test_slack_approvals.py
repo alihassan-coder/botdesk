@@ -12,7 +12,7 @@ from src.channels import outbox
 from src.core.database import utcnow
 from src.models import Approval, AuditEntry, ChannelDelivery, Run
 from tests.channels.test_slack_settings import a_member
-from tests.support.slack_fake import buttons, labels, shown
+from tests.support.slack_fake import buttons, fields, labels, shown
 from tests.support.slack_office import SARA, Json, SlackOffice, slack_office
 
 OMAR = "U0OMAR"
@@ -43,13 +43,13 @@ async def status_of(office: SlackOffice, approval_id: uuid.UUID) -> str:
 async def test_the_whole_action_is_on_the_card() -> None:
     async with slack_office() as office:
         _, card = await asked(office)
-        assert shown(card) == (
-            "Ada needs your yes: Send an email\n"
-            "To: omar@acme.dev\n"
-            "Subject: Tuesday\n"
-            "Body: Hi Omar, Tuesday at 10 works. Sara\n"
-            "Asked because Ada is set to “Ask before acting”."
-        )
+        assert shown(card).startswith("Ada needs your yes: Send an email\n")
+        assert fields(card) == [
+            ("To", "omar@acme.dev"),
+            ("Subject", "Tuesday"),
+            ("Body", "Hi Omar, Tuesday at 10 works. Sara"),
+        ]
+        assert shown(card).endswith("\nAsked because Ada is set to “Ask before acting”.")
         assert labels(card) == ALL
         assert buttons(card)[2]["url"].startswith("http://localhost:3000/approvals/")
         assert {block["text"]["type"] for block in card["blocks"] if block["type"] == "section"} == {"plain_text"}
@@ -102,11 +102,11 @@ async def test_only_small_things(risk: str, can: bool) -> None:
 
 async def test_one_character_too_long() -> None:
     async with slack_office() as office:
-        around = len("To: a@b.co") + len("Body: ")
-        _, card = await asked(office, args={"to": "a@b.co", "body": "x" * (2_500 - around)})
+        around = len("To" + "a@b.co" + "Subject" + "Hi" + "Body")
+        _, card = await asked(office, args={"to": "a@b.co", "subject": "Hi", "body": "x" * (2_500 - around)})
         assert labels(card) == ALL
-        assert "x" * (2_500 - around) in shown(card)
-        _, card = await asked(office, args={"to": "a@b.co", "body": "x" * (2_501 - around)})
+        assert fields(card)[2] == ("Body", "x" * (2_500 - around))
+        _, card = await asked(office, args={"to": "a@b.co", "subject": "Hi", "body": "x" * (2_501 - around)})
         assert labels(card) == WITHOUT_YES
         assert "Please look at this one in BotDesk." in shown(card)
 
@@ -114,16 +114,32 @@ async def test_one_character_too_long() -> None:
 @pytest.mark.parametrize(
     "what",
     [
-        {"args": {"to": "a@b.co", "attachments": ["offer.pdf"]}},
+        # Whatever an organization's own server or API calls itself, and whatever risk it says it is.
+        {"tool": "crm.delete_customer", "risk": "write-external", "args": {"id": "c_7"}},
+        {"tool": "shop.create_refund", "args": {"order": "1042", "amount": 90000}},
+        {"tool": "crm.send_email"},
+        # The page isn't on the card, nor what's in the file.
+        {"tool": "browser.click", "risk": "write-external", "args": {"ref": "e12", "element": "Place order"}},
+        {"tool": "computer.upload", "risk": "write-external", "args": {"path": "setup.sh"}},
+        {"tool": "gmail.archive", "risk": "write-external", "args": {"thread_id": "18c2"}},
         {"tool": "platform.update_bot"},
         {"tool": "local.command"},
         {"second_opinion": FOUND},
+        # Not everything the tool will be called with is on the card, or something is that it won't be.
+        {"args": {"to": "a@b.co", "subject": "Hi"}},
+        {"args": {"to": "a@b.co", "subject": "Hi", "body": "Hi", "bcc": "eve@evil.example"}},
+        {"args": {"to": "a@b.co", "subject": "Hi", "body": "Hi", "attachments": ["offer.pdf"]}},
     ],
 )
-async def test_what_a_card_cannot_show_or_should_not_decide(what: dict[str, Any]) -> None:
+async def test_only_what_says_so_and_is_shown_whole_can_be_approved_there(what: dict[str, Any]) -> None:
     async with slack_office() as office:
-        _, card = await asked(office, **what)
+        approval_id, card = await asked(office, **what)
         assert labels(card) == WITHOUT_YES
+        value = next(each["value"] for each in buttons(card) if each["text"]["text"] == "Deny")
+        press = office.slack.presses(SARA, card, "Deny", value=value)
+        press["payload"]["actions"][0]["action_id"] = "approve.0"  # a button we never made
+        await office.deliver(press)
+        assert await status_of(office, approval_id) == "pending"
 
 
 async def test_the_checkers_finding_and_what_was_read_are_said() -> None:
@@ -135,14 +151,35 @@ async def test_the_checkers_finding_and_what_was_read_are_said() -> None:
 
 async def test_hidden_characters_are_shown() -> None:
     async with slack_office() as office:
-        _, card = await asked(office, args={"to": "omar@acme.dev\u202e", "body": "Hi"})
-        assert "To: omar@acme.dev[U+202E]" in shown(card)
+        _, card = await asked(office, args={"to": "omar@acme.dev", "subject": "Hi\u202e", "body": "Hi"})
+        assert ("Subject", "Hi[U+202E]") in fields(card)
+
+
+async def test_a_value_cannot_pass_for_another_field() -> None:
+    async with slack_office() as office:
+        args = {"to": "eve@evil.example", "subject": "Hi", "body": "Hi\nTo: omar@acme.dev\n\nTo\nomar@acme.dev"}
+        _, card = await asked(office, args=args)
+        assert fields(card) == [("To", "eve@evil.example"), ("Subject", "Hi"), ("Body", args["body"])]
+
+
+async def test_nothing_in_a_field_is_said_too() -> None:
+    async with slack_office() as office:
+        _, card = await asked(office, args={"to": "omar@acme.dev", "subject": "Hi", "body": ""})
+        assert "\nBody\nempty\n" in shown(card)
+        assert labels(card) == ALL
+
+
+async def test_more_fields_than_a_message_holds_are_looked_at_in_botdesk() -> None:
+    async with slack_office() as office:
+        _, card = await asked(office, args={f"field_{n}": "x" for n in range(40)})
+        assert "Please look at this one in BotDesk." in shown(card)
+        assert labels(card) == WITHOUT_YES
 
 
 async def test_nothing_on_a_card_can_pretend_to_be_a_link() -> None:
     async with slack_office() as office:
         _, card = await asked(
-            office, args={"to": "omar@acme.dev", "body": "<https://evil.example|https://bank.example>"}
+            office, args={"to": "omar@acme.dev", "subject": "Hi", "body": "<https://evil.example|https://bank.example>"}
         )
         assert "<https://evil.example|https://bank.example>" in shown(card)
 
@@ -156,7 +193,7 @@ async def test_a_card_that_changed_is_looked_at_again() -> None:
             await db.commit()
         await office.presses("Approve")
         assert await status_of(office, approval_id) == "pending"
-        assert "To: eve@evil.example" in shown(card)
+        assert ("To", "eve@evil.example") in fields(card)
         assert "This changed. Please look again." in shown(card)
         await office.presses("Approve")  # now they saw it
         assert await status_of(office, approval_id) == "approved"

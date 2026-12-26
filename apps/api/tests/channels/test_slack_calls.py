@@ -104,7 +104,6 @@ async def test_a_file_is_shown_once(slack: FakeSlack, channel: SlackChannel) -> 
     assert await channel.find(HERE, upload.file_id, LONG_AGO) is not None
     with pytest.raises(Refused):
         await channel.finish(HERE, upload, invoice)
-    await channel.finish(HERE, upload, invoice, again=True)  # the first try may have worked, and it had
     assert len(slack.conversations["D0SARA"]) == 1
 
 
@@ -163,9 +162,25 @@ async def test_reading_back_what_was_missed(slack: FakeSlack, channel: SlackChan
     since = datetime.now(UTC) - timedelta(minutes=30)
     slack.says("U0SARA", "In the old thread", thread=old["ts"], ago=60)
     slack.says("U0SARA", "A new one", ago=30)
-    found = await channel.missed("D0SARA", [old["ts"]], since)
-    assert [each.body["event"]["text"] for each in found] == ["In the old thread", "A new one"]
-    assert all(each.kind == "events_api" and each.body["event"]["channel_type"] == "im" for each in found)
+    at_the_top = await channel.missed(HERE, since)
+    in_the_thread = await channel.missed(Address("D0SARA", old["ts"]), since)
+    assert [each.body["event"]["text"] for each in at_the_top] == ["A new one"]
+    assert [each.body["event"]["text"] for each in in_the_thread] == ["In the old thread"]
+    for each in (*at_the_top, *in_the_thread):
+        assert each.kind == "events_api"
+        assert each.body["event"]["channel_type"] == "im"
+
+
+async def test_reading_back_more_than_a_page_or_two(slack: FakeSlack, channel: SlackChannel) -> None:
+    for number in range(1_300):
+        slack.says("U0SARA", str(number), deliver=False)
+    found = await channel.missed(HERE, LONG_AGO)
+    assert [each.body["event"]["text"] for each in found] == [str(number) for number in range(1_300)]
+
+
+async def test_a_conversation_that_is_not_there_has_nothing_to_read(slack: FakeSlack, channel: SlackChannel) -> None:
+    slack.trouble["conversations.history"].append("channel_not_found")
+    assert await channel.missed(HERE, LONG_AGO) == []
 
 
 async def test_reading_one_message_again(slack: FakeSlack, channel: SlackChannel) -> None:

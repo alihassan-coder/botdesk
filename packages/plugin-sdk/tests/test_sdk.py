@@ -115,6 +115,16 @@ def test_only_a_change_thats_easy_to_put_right_can_be_earned() -> None:
         assert "only a write-external tool can be earnable" in problem
 
 
+def test_only_something_small_can_be_approved_in_a_messaging_app() -> None:
+    assert not greet_tool().approve_in_chat
+    assert "approveInChat" not in plugin(greet_tool(risk="external-send", approve_in_chat=True)).to_json()["tools"][0]
+    for risk in ("write-internal", "write-external", "external-send"):
+        assert manifest_problems(plugin(greet_tool(risk=risk, approve_in_chat=True))) == []
+    for risk in ("read", "spend", "destructive", "credential"):
+        (problem,) = manifest_problems(plugin(greet_tool(risk=risk, approve_in_chat=True)))
+        assert f"a {risk} tool can't be approved in a messaging app" in problem
+
+
 def test_something_that_is_not_a_manifest_is_refused() -> None:
     assert manifest_problems({"id": "x"}) == ["expected a PluginManifest, got dict"]
     with pytest.raises(PluginError, match=r"Plugin '\?' is invalid"):

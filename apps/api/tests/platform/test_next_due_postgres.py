@@ -185,6 +185,7 @@ async def test_a_slack_chat_that_rests_after_trouble(world: World, monkeypatch: 
     """Nothing else in Slack's tables has a time of its own: a code that ran out is refused when it's used, old rows
     are thrown away whenever the task runs, and a file is asked for again by a job for later."""
     due, run = utcnow() + timedelta(minutes=30), world.run
+    assert run.requester_id is not None
     app = ChannelApp(id=uuid.uuid4(), kind="slack", external_id="T1/A1", org_id=run.org_id, name="Acme", sealed_keys="")
     account = ChannelAccount(id=uuid.uuid4(), channel_app_id=app.id, external_user_id="U1", external_team_id="T1")
     account.external_dm_id, account.user_id = "D1", run.requester_id

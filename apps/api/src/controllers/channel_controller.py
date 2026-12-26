@@ -42,10 +42,10 @@ async def save_keys(db: AsyncSession, access: Access, runs: RunManager, body: Sl
     org_id, user_id = access.org.id, access.user.id
     await db.rollback()  # nothing open while Slack is asked
     who = await channel_service.check(runs.channels, keys)
-    await channel_service.save_app(db, runs.channels, org_id=org_id, user_id=user_id, keys=keys, who=who)
+    app = await channel_service.save_app(db, runs.channels, org_id=org_id, user_id=user_id, keys=keys, who=who)
     await runs.queue.defer(channel_service.refresh_job(), db=db)
     await db.commit()
-    return await get_slack(db, access, runs)
+    return SlackOut(make_app_url=link(), app=await _app_out(db, runs, app))
 
 
 async def change_app(db: AsyncSession, access: Access, runs: RunManager, body: SlackAppIn) -> SlackOut:

@@ -5,9 +5,9 @@ BotDesk. Corrected: they changed it, said no, or undid it. All of it is counted 
 score, and a month with few actions says nothing, so it isn't shown.
 
 The number may look worse than it is, never better. So a no or an undo counts wherever it was, inside BotDesk too, and
-what nobody was asked about and may only have read something is left out: a page opened after the run read outside text is
-on record as sending something out (ADR 0004 §5), and an MCP tool nobody has looked at counts as that too (ADR 0012 §5).
-Nor do a local agent's own small steps on somebody's computer count, unless a person decided them."""
+what nobody was asked about and may only have read something is left out: a page opened after the run read outside text
+is on record as sending something out (ADR 0004 §5), and an MCP tool nobody has looked at counts as that too (ADR 0012
+§5). Nor do a local agent's own small steps on somebody's computer count, unless a person decided them."""
 
 import uuid
 from dataclasses import dataclass

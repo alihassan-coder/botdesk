@@ -126,6 +126,7 @@ async def test_the_same_name_replaces_the_file_and_undo_puts_the_old_one_back(de
 
     second = max(await calls(desk, run_id), key=lambda made: made.created_at)
     undone = await desk.client.post(f"{desk.org}/actions/undo", json={"actionIds": [str(second.id)]})
+    await desk.idle()
 
     assert undone.status_code == 200, undone.text
     (file,) = await files(desk)

@@ -39,7 +39,7 @@ Written 2026-12-03 from four research notes, each with its own sources:
 | # | What | Effort | Needs |
 |---|---|---|---|
 | 11 | A **Coding agent** plugin for cloud bots: Claude Code (Anthropic keys) and Goose (any provider, Apache-2.0) run headless on the bot's computer in a git worktree, sandboxed, with turn, cost and time caps; starting it always asks a person (`spend`); a live card shows progress; it returns a summary, a diff in Files and the cost; pushing is a separate approved step. Each organization uses its own key (Anthropic's terms). | L | ADR; first check bubblewrap and detached processes on a real Orgo computer |
-| 12 | Learning from corrections: a nightly pass turns 👎 notes, edits and denials into suggested changes to instructions, skills or memory, which an owner accepts or rejects | M | |
+| 12 | Learning from corrections: a nightly pass turns 👎 notes, edits and denials into suggested changes to instructions, skills or memory, which an owner accepts or rejects. **Built as lessons** ([ADR 0062](../adr/0062-lessons-from-corrections.md)): asked in the chat right after the task instead of at night, one sentence instead of a change to the instructions | M | Done |
 | 13 | Team memory and short profiles always in context; a digest of what each run did, with `memory.search` and `memory.save` tools; nightly consolidation | M | |
 | 14 | Trajectory evaluations (agentevals or Pydantic Evals, both MIT) next to the real-model evals | S–M | |
 

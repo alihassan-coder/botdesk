@@ -60,7 +60,7 @@ describe("the demo's Inbox Manager", () => {
   });
 
   it("a new bot says so", async () => {
-    showBot("b_sales");
+    showBot("b_chief");
     expect(await screen.findByText("New. It asks before everything that leaves BotDesk.")).toBeInTheDocument();
   });
 

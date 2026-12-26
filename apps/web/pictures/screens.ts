@@ -92,6 +92,55 @@ export const SCREENS: Screen[] = [
       if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click(); // open on a computer
     },
   },
+  {
+    name: "lesson-asked",
+    path: "/chat/t_sales",
+    first: async (page) => {
+      await page.getByRole("group", { name: /^Lesson: Offer at most/ }).evaluate((card) => card.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
+    name: "lesson-edit",
+    path: "/chat/t_sales",
+    first: async (page) => {
+      const card = page.getByRole("group", { name: /^Lesson: Offer at most/ });
+      await card.getByRole("button", { name: "Edit", exact: true }).click();
+      await card.evaluate((each) => each.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
+    name: "lesson-remembered",
+    path: "/chat/t_sales",
+    first: async (page) => {
+      const card = page.getByRole("group", { name: /^Lesson: Offer at most/ });
+      await card.getByRole("button", { name: "Yes, remember" }).click();
+      await card.getByText(/^Remembered/).waitFor();
+      await card.evaluate((each) => each.scrollIntoView({ block: "center" }));
+    },
+  },
+  {
+    name: "bot-lessons",
+    path: "/chat/t_sales",
+    first: async (page, look) => {
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      const removed = page.getByRole("button", { name: /^Removed lately/ });
+      await removed.click();
+      await page.getByRole("heading", { name: "What it was taught" }).evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    },
+  },
+  {
+    name: "lesson-put-back",
+    path: "/chat/t_sales",
+    first: async (page, look) => {
+      const card = page.getByRole("group", { name: /^Lesson: Offer at most/ });
+      await card.getByRole("button", { name: "Yes, remember" }).click();
+      await card.getByText(/^Remembered/).waitFor();
+      if (look.startsWith("phone")) await page.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: /^Removed lately/ }).click();
+      await page.getByRole("button", { name: /^Put back: Offer up to 15%/ }).click();
+      await page.getByText(/^This brings back/).evaluate((line) => line.scrollIntoView({ block: "center" }));
+    },
+  },
   { name: "new-bot", path: "/bots/new" },
   { name: "marketplace", path: "/marketplace" },
   { name: "approvals", path: "/approvals" },

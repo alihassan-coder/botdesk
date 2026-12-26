@@ -27,7 +27,7 @@ async def _undo_all(office: Office, run: Run) -> list[str]:
     async with office.app.state.sessionmaker() as db:
         ids = await db.scalars(select(ToolExecution.id).where(ToolExecution.run_id == run.id))
         body = {"actionIds": [str(action_id) for action_id in ids]}
-    return states((await office.client.post(f"{office.org}/actions/undo", json=body)).json())
+    return states((await office.undo(body)).json())
 
 
 async def _limit_stop(office: Office) -> dict[str, Any]:

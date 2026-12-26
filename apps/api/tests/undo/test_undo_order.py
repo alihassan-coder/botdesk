@@ -67,7 +67,7 @@ class Files:
         return [row for row in run.receipt["rows"] if row.get("undo")]
 
     async def press(self, *action_ids: str) -> list[tuple[str, str]]:
-        answer = await self.office.client.post(f"{self.office.org}/actions/undo", json={"actionIds": action_ids})
+        answer = await self.office.undo({"actionIds": action_ids})
         assert answer.status_code == 200, answer.text
         return [(result["state"], result["detail"]) for result in answer.json()["results"]]
 

@@ -35,6 +35,7 @@ SHIPPED_NODES = frozenset(
         "helpers_done",
         "end_quietly",
         "next_round",
+        "suggest_lesson",
     }
 )
 

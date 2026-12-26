@@ -43,7 +43,7 @@ async def test_files_the_bot_made_are_named_and_those_it_changed_arent(writer: O
     assert line["removes"] == ["notes.md", "report.md"] and len(line["actionIds"]) == 3
 
     newest = line["actionIds"][0]
-    await writer.client.post(f"{writer.org}/actions/undo", json={"actionIds": [newest]})
+    await writer.undo({"actionIds": [newest]})
     (line,) = (await _offers(writer))[1]
     assert line["removes"] == ["report.md"]
     writer.worker.script = [save("report.md", "three"), "Done."]

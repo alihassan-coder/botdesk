@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderUI } from "@/test/render";
 import { ThreadScreen } from "./thread-screen";
@@ -9,6 +9,26 @@ vi.mock("@/data/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/store")>()),
   useBotsLoading: () => chats.loading,
 }));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+
+describe("ThreadScreen's details in a sheet, on a smaller screen", () => {
+  it("Escape while rewording a lesson leaves the edit, and the next one closes the sheet", async () => {
+    chats.loading = false;
+    localStorage.setItem("botdesk.detailsPane.open", "false");
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
+    const { user } = renderUI(<ThreadScreen threadId="t_sales" />);
+    await user.click(screen.getByRole("button", { name: "Details" }));
+    const sheet = within(await screen.findByRole("dialog", { name: /^Details for/ }));
+    const reword = "Reword: Keep a first email under 90 words.";
+    await user.click(await sheet.findByRole("button", { name: reword }));
+    expect(sheet.getByRole("textbox", { name: "What the bot should do" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(sheet.getByRole("button", { name: reword })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /^Details for/ })).not.toBeInTheDocument();
+  });
+});
 
 describe("ThreadScreen before its chat is known", () => {
   beforeEach(() => {

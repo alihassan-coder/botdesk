@@ -48,6 +48,7 @@ async def get_bot(db: AsyncSession, access: Access, bot_id: uuid.UUID, settings:
 
 BUDGET_ADMINS_ONLY = "Only owners and admins can change budgets."
 LIMITS_ADMINS_ONLY = "Only owners and admins can change a bot's limits per task."
+INSTRUCTIONS_NOT_YOURS = "You can't change this bot's instructions."
 FULL_ACCESS_ADMINS_ONLY = "Only owners and admins can give a bot Full access."
 BROWSER_NOT_YOURS = (
     "Only owners, admins and the bot's creator can let it use websites in a browser on the computer it works on."
@@ -115,6 +116,8 @@ async def update_bot(
         raise Forbidden(LIMITS_ADMINS_ONLY)
     _require_may_give(access, body.security_level, bot.security_level)
     _require_may_open_browser(access, bot, settings, body.browser_on_computer)
+    if body.instructions not in (None, bot.instructions) and not bot_service.may_instruct(access.role):
+        raise Forbidden(INSTRUCTIONS_NOT_YOURS)
     if body.model_id and body.model_id != bot.model_id:  # a model picked earlier stays valid
         await provider_service.require_usable_model(
             db, access.org.id, body.model_id, settings, member_id=access.user.id

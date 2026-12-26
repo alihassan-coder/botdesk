@@ -38,6 +38,8 @@ async def undo(db: AsyncSession, access: Access, runs: RunManager, body: UndoIn)
     calls = await undo_service.tell(db, thread_id=thread_id, action_ids=body.action_ids, registry=runs.registry)
     await db.commit()
     runs.bus.announce(thread_id)
+    for run_id in dict.fromkeys(call.run_id for call, _ in calls if call.undo_state == "undone"):
+        await runs.learn_from(run_id)
     return _answer(body, answers, calls)
 
 

@@ -101,7 +101,7 @@ Waiting local turns ([ADR 0040](adr/0040-local-turns-wait-and-resume.md), [backe
 | A browser on your own computer | **Switched off** (`BROWSER_ON_OWN_COMPUTERS`), and stays so: its third review ordered for $512.50 after a card that said $51.25 (the end of the decision). Being rebuilt on `next/browser-holds`: what a page wants to send is held until a person has seen it. The switch per bot (migration `7a2e9c4b5d18`) shows only where the server's is on | [ADR 0058](adr/0058-a-browser-on-your-own-computer.md) |
 | More tools at once | Tools come on demand from 51, not 41 | [ADR 0059](adr/0059-fifty-tools-before-they-come-on-demand.md) |
 
-- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`. They add columns, two tables, and the two new core plugins to every bot there is.
+- **Migrations**, in this order: `5a9d3c7e1f42`, `8c2f6b0d9e34`, `9e4b7f2c6d13`, `6b1f4d8e2a57`, `2c7d9e5a1b68`, `3f8a6c1d7b42`, `7d2c5e9b1a43`, `7a2e9c4b5d18`. They add columns, three tables, and the two new core plugins to every bot there is.
 - **Nobody has tried:** the code tool with a live key, the made files in Microsoft's, Google's or Apple's own programs, a follow-up that waits for days on the live server, a real app through "Connect any API".
 
 ## 7. Working on this

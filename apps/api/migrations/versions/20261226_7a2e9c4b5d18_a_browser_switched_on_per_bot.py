@@ -2,7 +2,7 @@
 someone switches it on. A column with a default: the version running meanwhile isn't affected.
 
 Revision ID: 7a2e9c4b5d18
-Revises: 3f8a6c1d7b42
+Revises: 7d2c5e9b1a43
 Create Date: 2026-12-26 09:00:00
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "7a2e9c4b5d18"
-down_revision: str | Sequence[str] | None = "3f8a6c1d7b42"
+down_revision: str | Sequence[str] | None = "7d2c5e9b1a43"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

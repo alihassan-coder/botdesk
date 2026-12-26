@@ -171,7 +171,7 @@ async def test_what_a_bot_made_stands_with_its_reply_until_its_undone(office: Of
 
     (row,) = [row for row in reply["parts"][-1]["rows"] if "sales.xlsx" in str(row)]
     assert row["undo"]["removes"] == ["sales.xlsx"]
-    assert (await office.client.post(f"{office.org}/actions/undo", json=row["undo"])).status_code == 200
+    assert (await office.undo(row["undo"])).status_code == 200
     assert _cards(await _reply(office)) == [("notes.md", "text/markdown")]
 
     listed = (await office.client.get(f"{office.org}/files", params={"botId": office.bot_id})).json()

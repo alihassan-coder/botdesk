@@ -19,6 +19,7 @@ from src.runtime.chat_model import NO_MODEL, PLAN_NOT_STARTED, ModelUnavailable
 from src.runtime.graph.deps import RunDeps
 from src.runtime.graph.errors import NoModel
 from src.runtime.graph.state import RunState
+from src.runtime.lessons import Taught
 from src.runtime.limits import GIVEN_ADDRESS_LIMIT
 from src.runtime.memory import MemoryScope
 from src.runtime.policy import LEVELS, looser_than
@@ -31,6 +32,7 @@ from src.runtime.skills import SkillCard
 from src.runtime.tool_pipeline import Openings
 from src.runtime.work_digest import links_of
 from src.services import (
+    lesson_service,
     run_service,
     skill_service,
     tool_execution_service,
@@ -170,6 +172,7 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
             exclude_plugins=CORE_PLUGIN_IDS,
         )
         skills = await skill_service.cards_of_bot(db, runtime.context.bot_id)
+        taught = await lesson_service.taught(db, runtime.context.bot_id, context.member_id)
     # Nobody chose their plan, so it never starts for a webhook, an event, a routine or another bot,
     # nor on the word of text from outside.
     their_plan_too = context.asked_by_person and not context.tainted
@@ -216,7 +219,13 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         "approval_ids": [],
         "most_used_tools": most_used,
         "skills": [{"name": skill.name, "description": skill.description} for skill in skills],
+        "taught": {"everyone": list(taught.everyone), "own": list(taught.own)},
     }
+
+
+def _taught(state: RunState) -> Taught:
+    kept = state.get("taught") or {}
+    return Taught(everyone=kept.get("everyone", []), own=kept.get("own", []))
 
 
 def _task_state(task: TaskBrief) -> dict[str, Any]:
@@ -267,6 +276,12 @@ def _trigger_text(state: RunState) -> str:
     (Only for choosing among the bot's own tools; another bot's message is still never an instruction.)"""
     history = state.get("history") or []
     return str(history[-1]["text"]) if history else ""
+
+
+def _a_person_asked(state: RunState) -> bool:
+    """A person's message started the run (not another bot's, a routine's or an app's)."""
+    history = state.get("history") or []
+    return bool(history and history[-1].get("fromPerson"))
 
 
 def _skill_cards(state: RunState) -> list[SkillCard]:

@@ -152,6 +152,14 @@ def _ping_after_idle(engine: AsyncEngine, seconds: float, breaker: Breaker) -> N
         breaker.answered()
 
 
+def _tell_of_answers(engine: AsyncEngine, breaker: Breaker) -> None:
+    """Every statement that worked says that the database is there, whatever new connections do."""
+
+    @event.listens_for(engine.sync_engine, "after_cursor_execute")
+    def answered(*_: Any) -> None:
+        breaker.answered()
+
+
 def create_engine(
     url: str, *, idle_ping_seconds: float = IDLE_PING_SECONDS, breaker: Breaker | None = None
 ) -> AsyncEngine:
@@ -169,6 +177,7 @@ def create_engine(
             connect_args={**postgres_connect_args(url), "async_creator_fn": breaker.connect},
         )
         _ping_after_idle(engine, idle_ping_seconds, breaker)
+        _tell_of_answers(engine, breaker)
         return engine
     in_memory = is_in_memory(url)
     # In memory: one shared connection, so the test database lives for the whole app.

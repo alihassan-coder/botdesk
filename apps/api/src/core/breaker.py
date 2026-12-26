@@ -1,9 +1,10 @@
 """A database that doesn't answer is said so at once (ADR 0061), instead of every request waiting for it.
 
 `Breaker.connect` makes each new connection of the app's engine (`core.database.create_engine`). It gives up
-after `CONNECT_SECONDS`. After a failure it refuses the next ones at once, and lets one of them ask the
-database again a little later. **Only a connection that can't be made counts:** a slow query, a full pool or an
-error in a statement never do, connections that are already open are used as always, and any success ends it.
+after `CONNECT_SECONDS`. After two failures in a row it refuses the next ones at once, and lets one of them ask
+the database again a little later. **Only a connection that can't be made counts:** a slow query, a full pool or
+an error in a statement never do. Connections that are already open are used as always, and any success ends it:
+a new connection, or a statement on an open one.
 
 Jobs are never refused (`keep_trying`): nobody watches them, and what a run wrote is lost when it can't be saved.
 """
@@ -22,7 +23,8 @@ from psycopg import AsyncConnection, OperationalError
 logger = logging.getLogger(__name__)
 
 CONNECT_SECONDS = 5  # to open one connection, in every pool we have
-# After a failed connection, the next one is tried after twice the time that one took, within these: a database
+FAILURES_IN_A_ROW = 2  # one can be bad luck, while others get through
+# After that, the next one is tried after twice the time that one took, within these: a database
 # that refuses at once (it restarts) is back within a second, one that lets everybody wait is asked every 10.
 SHORTEST_PAUSE = 1.0
 LONGEST_PAUSE = 10.0
@@ -48,7 +50,8 @@ class NotAnswering(OperationalError):
 class Breaker:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._ask_again_at: float | None = None  # None: the database answered last time
+        self._failures = 0  # since the last success
+        self._ask_again_at: float | None = None  # None: nobody is refused
         self._answered_at = -math.inf
 
     @property
@@ -75,14 +78,19 @@ class Breaker:
         return connection
 
     def answered(self) -> None:
+        """The database is there: a connection was made, or an open one was used."""
         if self._ask_again_at is not None:
             logger.info("The database answers again.")
+        self._failures = 0
         self._ask_again_at = None
         self._answered_at = self._clock()
 
     def _failed(self, asked_at: float, error: Exception) -> None:
         if self._answered_at > asked_at:
             return  # it answered someone else meanwhile, so it's there
+        self._failures += 1
+        if self._failures < FAILURES_IN_A_ROW:
+            return
         if self._ask_again_at is None:
             logger.warning("The database doesn't answer (%s): %s", type(error).__name__, error)
         now = self._clock()

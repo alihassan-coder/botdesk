@@ -64,7 +64,13 @@ def db(monkeypatch: pytest.MonkeyPatch) -> Database:
     return found
 
 
-async def test_after_a_failure_the_next_ones_are_refused_and_one_asks_again(db: Database) -> None:
+async def _fail(breaker: Breaker, times: int = 2) -> None:
+    for _ in range(times):
+        with pytest.raises(NotAnswering):
+            await breaker.connect()
+
+
+async def test_after_two_failures_the_next_ones_are_refused_and_one_asks_again(db: Database) -> None:
     clock = Clock()
     breaker = Breaker(clock)
 
@@ -73,12 +79,8 @@ async def test_after_a_failure_the_next_ones_are_refused_and_one_asks_again(db: 
         _refuse()
 
     db.answer = lambda: slowly()
-    with pytest.raises(NotAnswering):
-        await breaker.connect()
-    for _ in range(20):
-        with pytest.raises(NotAnswering):
-            await breaker.connect()
-    assert db.knocks == 1  # nobody else waited for it
+    await _fail(breaker, times=20)
+    assert db.knocks == 2  # nobody else waited for it
 
     clock.now += 10  # one asks again, and the others still don't wait with it
     asking = asyncio.Event()
@@ -92,9 +94,8 @@ async def test_after_a_failure_the_next_ones_are_refused_and_one_asks_again(db: 
     db.answer = lambda: undecided()
     asker = asyncio.create_task(breaker.connect())
     await asking.wait()
-    with pytest.raises(NotAnswering):
-        await breaker.connect()
-    assert db.knocks == 2
+    await _fail(breaker, times=1)
+    assert db.knocks == 3
 
     told.set()  # it answers: over at once, for everyone
     assert await asker == A_CONNECTION
@@ -102,18 +103,28 @@ async def test_after_a_failure_the_next_ones_are_refused_and_one_asks_again(db: 
     assert await breaker.connect() == A_CONNECTION
 
 
+async def test_one_failure_is_no_outage_however_often_it_happens(db: Database) -> None:
+    breaker = Breaker(Clock())
+    for _ in range(5):
+        db.answer = _refuse
+        await _fail(breaker, times=1)
+        assert not breaker.refusing
+        db.answer = _there  # the next one gets through, so it was that connection and not the database
+        assert await breaker.connect() == A_CONNECTION
+
+
 async def test_a_database_that_refuses_at_once_is_asked_again_a_second_later(db: Database) -> None:
     clock = Clock()
     breaker = Breaker(clock)
-    with pytest.raises(NotAnswering):
-        await breaker.connect()
+    await _fail(breaker)
+    assert breaker.refusing
 
     clock.now += 1  # a restart of a database next door is over in seconds, and nobody waited long to learn it
     db.answer = _there
     assert await breaker.connect() == A_CONNECTION
 
 
-async def test_one_connection_that_fails_while_others_get_through_is_no_outage(db: Database) -> None:
+async def test_connections_that_fail_while_others_get_through_are_no_outage(db: Database) -> None:
     clock = Clock()
     breaker = Breaker(clock)
     late = asyncio.Event()
@@ -123,7 +134,7 @@ async def test_one_connection_that_fails_while_others_get_through_is_no_outage(d
         _refuse()
 
     db.answer = lambda: unlucky()
-    first = asyncio.create_task(breaker.connect())
+    slow = [asyncio.create_task(breaker.connect()) for _ in range(3)]
     await asyncio.sleep(0)
     clock.now += 1
     db.answer = _there
@@ -131,16 +142,16 @@ async def test_one_connection_that_fails_while_others_get_through_is_no_outage(d
 
     clock.now += 4
     late.set()
-    with pytest.raises(NotAnswering):
-        await first
+    for connecting in slow:
+        with pytest.raises(NotAnswering):
+            await connecting
     assert not breaker.refusing
 
 
 async def test_a_job_is_never_refused(db: Database) -> None:
     clock = Clock()
     breaker = Breaker(clock)
-    with pytest.raises(NotAnswering):
-        await breaker.connect()
+    await _fail(breaker)
     assert breaker.refusing
 
     db.answer = _there
@@ -207,6 +218,32 @@ async def test_the_api_starts_and_says_that_the_database_is_silent(impatient: No
             assert "database isn't answering" in response.json()["detail"]
 
 
+SOMETHING = "7d1e5c9a-3b60-4f8c-9a6e-93b7c91f4e2a"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", f"/api/v1/orgs/{SOMETHING}/routines"),
+        ("PATCH", f"/api/v1/orgs/{SOMETHING}/routines/{SOMETHING}"),
+        ("DELETE", f"/api/v1/orgs/{SOMETHING}/routines/{SOMETHING}"),
+        ("PUT", f"/api/v1/orgs/{SOMETHING}/bots/{SOMETHING}/tools"),
+    ],
+)
+async def test_a_change_isnt_told_to_try_again_just_like_that(impatient: None, method: str, path: str) -> None:
+    """The database can go after the work was saved, so nobody here knows whether it was."""
+    async with _app_without_a_database() as (client, _):
+        client.cookies.set("botdesk_session", "someone")
+        response = await client.request(method, path)
+        assert (response.status_code, response.json()) == (
+            503,
+            {
+                "detail": "BotDesk's database stopped answering. Check whether this was saved before you try again.",
+                "code": "database_unavailable",
+            },
+        )
+
+
 async def test_only_the_first_requests_wait_for_a_silent_database(impatient: None) -> None:
     async with _app_without_a_database() as (client, _):
         client.cookies.set("botdesk_session", "someone")
@@ -269,6 +306,13 @@ async def test_nothing_but_a_failed_connection_counts(monkeypatch: pytest.Monkey
         await engine.dispose()
 
 
+def _outage(breaker: Breaker, clock: Clock) -> None:
+    clock.now += 1
+    for _ in range(2):
+        breaker._failed(clock.now, OperationalError("nobody home"))
+    assert breaker.refusing
+
+
 @pytest.mark.postgres
 async def test_a_connection_that_is_there_is_used_whatever_the_breaker_thinks() -> None:
     clock = Clock()
@@ -278,10 +322,11 @@ async def test_a_connection_that_is_there_is_used_whatever_the_breaker_thinks() 
     try:
         async with engine.connect():
             pass
-        breaker._failed(clock.now + 1, OperationalError("nobody home"))
-        assert breaker.refusing
+        _outage(breaker, clock)
         async with engine.connect() as connection:  # from the pool, tested first, and that worked
-            assert await connection.scalar(text("SELECT 1")) == 1
-        assert not breaker.refusing
+            assert not breaker.refusing
+            _outage(breaker, clock)
+            assert await connection.scalar(text("SELECT 1")) == 1  # one that was open all along
+            assert not breaker.refusing
     finally:
         await engine.dispose()

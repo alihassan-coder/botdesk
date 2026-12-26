@@ -196,6 +196,8 @@ Any Postgres 15+ works if the `vector` extension (pgvector) is available; [Neon]
 2. In `deploy/docker-compose.yml`, delete the `postgres` service and the `depends_on: postgres` block under `migrate`. `POSTGRES_PASSWORD` is then no longer needed.
 3. `docker compose -f deploy/docker-compose.yml up -d --build`.
 
+On Neon's free plan this lasts about 17 days a month: the worker is always on and keeps the database awake. Use the bundled Postgres, or a paid plan. (`WORKER_SLEEPS`, [ADR 0061](../adr/0061-a-server-that-sleeps.md), solves that only for a server on Vercel.)
+
 ## Troubleshooting
 
 | Problem | Fix |

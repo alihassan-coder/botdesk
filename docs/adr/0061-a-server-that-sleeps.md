@@ -1,6 +1,6 @@
 # ADR 0061: A server that sleeps
 
-Status: accepted, 2026-12-26, with the four changes under [What was decided on top](#what-was-decided-on-top). Not built yet. Builds on [ADR 0032](0032-public-server-on-vercel.md) (the public server), [ADR 0013](0013-the-job-queue-lands.md) (the job queue), [ADR 0004](0004-agent-runtime-and-safety.md) (unknown outcomes) and [ADR 0040](0040-local-turns-wait-and-resume.md) (local turns wait). The facts, with their sources, are in [a server that sleeps](../research/a-server-that-sleeps.md).
+Status: accepted, 2026-12-26, with the four changes under [What was decided on top](#what-was-decided-on-top). **Built up to the pages (steps 1, 2 and the first half of 3), and off:** nobody has seen it on a real server yet, so [step 0](#building-it) comes before `WORKER_SLEEPS=true`. The doorbell isn't built. What building changed is under [Corrected while building](#corrected-while-building). Builds on [ADR 0032](0032-public-server-on-vercel.md) (the public server), [ADR 0013](0013-the-job-queue-lands.md) (the job queue), [ADR 0004](0004-agent-runtime-and-safety.md) (unknown outcomes) and [ADR 0040](0040-local-turns-wait-and-resume.md) (local turns wait). The facts, with their sources, are in [a server that sleeps](../research/a-server-that-sleeps.md).
 
 ## Context
 
@@ -178,6 +178,17 @@ On a real Postgres, in CI:
 
 On Vercel, after the release: the measurements of step 0 again; a routine at night; a deployment while it sleeps; one whole day without anybody, compared with the first line of the table; the three budgets after a week.
 
+### Switching it on
+
+On the live server, by its owner, when its database answers again:
+
+1. Neon → the project → Computes → Edit: fix the size at 0.25 CU, minimum and maximum.
+2. Release `main` with `WORKER_SLEEPS` unset. Nothing changes yet, except that the server is quiet when nobody's there.
+3. Do step 0. Go on only if the worker is there within 15 seconds usually and 30 at worst.
+4. Vercel → make a token for this one project, with an end date. Put it into the project's settings as `VERCEL_WORKER_TOKEN` (sensitive, Production), and `VERCEL_TEAM_ID` if the project belongs to a team. Never in a chat or a file.
+5. Set `WORKER_SLEEPS=true` there too, and deploy.
+6. Look: write to a bot. Then leave every page and desktop app closed for ten minutes: Vercel shows 0 instances and `/api/v1/health/worker` still answers `ok`. Write again: "Waking up…", then the answer. If the logs of the API or the worker say that a setting is missing, the worker stays on.
+
 ### Going back
 
 1. Dashboard → Daemons → worker → Scale → **Clear scaling overrides** (or `vercel daemons scale worker --reset`). The worker is on again within its start time, with nothing deployed, because `vercel.json` keeps saying 1.
@@ -191,6 +202,24 @@ The table `worker_state` can stay. Alarms still on their way find the worker awa
 2. **A server whose database doesn't answer says so within 5 seconds.** Today each request hangs for 30 and holds the API's memory, the strictest of the three budgets, all that time. After one failure, requests are refused at once with 503 `database_unavailable` and a plain sentence; one of them asks the database again every 10 seconds. The page says "BotDesk's database isn't answering. Your work is saved." instead of an error.
 3. **Mail is checked every hour while the server sleeps.** It's a setting, `MAIL_CHECK_MINUTES_ASLEEP=60`.
 4. **Step 3 begins with the pages.** They're the same for every server and need no beta feature. The desktop app's doorbell comes after step 0, with whichever of its two ways was measured to work.
+
+## Corrected while building
+
+2026-12-26, against the sections above.
+
+1. **Two files know the token, not one.** The API's `core/vercel.py`, and `apps/web/src/lib/wake-worker.ts` in the web app: the function that hears an alarm has to switch the worker on itself, because nothing else is awake then.
+2. **No package for the queue in Python.** An alarm is one request to Vercel's queue, so `core/vercel.py` sends it with `httpx`, which was there. The web app has `@vercel/queue` (MIT), which checks that a call comes from Vercel's queue.
+3. **An alarm is set at most a day ahead.** The worker is woken four times a day anyway and then sets the next one.
+4. **A row that a timed task goes by wakes the worker too.** It set its alarm before somebody made a routine for ten minutes from now. A task names those columns beside its query (`watches=`), and a saved change of one of them wakes the worker like a job does. A few harmless changes do as well, such as a new account.
+5. **The daily tasks catch up.** Their hour usually passes while the worker sleeps, so a worker that starts runs what it missed in the last 25 hours, once.
+6. **The worker never sleeps until an API that can wake it was seen** (`worker_state.waker_seen_at`). Otherwise one wrong setting could switch off a worker that nobody can switch on again. With `WORKER_SLEEPS` on and the token or an address missing, both write an error to their logs and the worker stays on.
+7. **A worker that Vercel didn't end goes back to work** after a minute and asks for 1 instance again. Jobs it's handed while it falls asleep aren't begun: they wait, and go back in the queue when the process ends.
+8. **A request that saved work is answered after the worker was asked to wake,** not before: a container may stand still once its answers are out. When Vercel doesn't answer, that takes 20 seconds at most and the work is saved all the same.
+9. **The breaker asks the database again after 1 second, then more and more slowly, up to every 10** (decision 2 above said every 10). And a job that's running is never refused: only questions from outside are.
+10. **Pages are quiet two minutes after the last work or the last touch,** whichever is later. A bot at work keeps the page listening, but one that hasn't been heard of for 20 minutes doesn't. The desktop app's window still asks for approvals while it's hidden, because that's how a person hears of them; on a server that sleeps it doesn't.
+11. **`vercel.json` says `experimentalTriggers`,** as Vercel's pages do. Its published schema already calls that the old name of `triggers`, and takes both.
+
+Known and accepted: while a computer works on a local turn, the worker stays awake. If the worker's process is killed in the moment between "0 instances" and "asleep", a job waits until the next message, an open page or an alarm.
 
 ## What we need from the owner
 

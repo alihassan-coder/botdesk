@@ -2,7 +2,7 @@
 
 The API saves work, commits it, and only then locks the one row of `worker_state`. The worker, before it sleeps, locks
 that row first and looks for work second. So either the worker sees what was saved and stays, or the API finds it asleep
-and has it switched on: whichever comes first, nothing is left lying (`tests/jobs/test_sleep_postgres.py`).
+and has it switched on: whichever comes first, nothing is left lying (`tests/platform/test_worker_sleeps_postgres.py`).
 
 What wakes it is a saved job, or a row a timed task goes by that changed (`JobRegistry.task(watches=…)`): the worker set
 its alarm before a person made a routine for ten minutes from now.

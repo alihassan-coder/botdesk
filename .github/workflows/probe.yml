@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [keys-old, keys-new, keys-old-nogc, keys-old-nogc-old-pump, keys-new-nogc, file-old, file-new, file-old-nogc]
+        what: [keys-new-a, keys-new-b, keys-old, keys-old-pump, file-new-nogc, ending]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +44,15 @@ jobs:
           P="-p tests.support.probe_lock -p no:warnings -q --tb=no"
           case "$what" in
             keys-*) PROBE_TIMES=1200 timeout 1500 pytest $P -n 12 tests/channels/test_probe_lock.py | tail -1 ;;
+            ending)
+              cp src/core/database.py "$RUNNER_TEMP/keep.py"
+              sed -i '/self._cursors.clear()/d' src/core/database.py
+              echo "@@ without the correction: $(pytest -q --tb=no tests/platform/test_ending.py -k closed_twice | tail -1)"
+              git show ed32d858:apps/api/src/core/database.py > src/core/database.py
+              printf '\n\nclass _LetsGo:\n    pass\n' >> src/core/database.py
+              echo "@@ old code: $(pytest -q --tb=no tests/platform/test_ending.py tests/channels/test_slack_live.py -k 'halfway or notes_something' | tail -1)"
+              cp "$RUNNER_TEMP/keep.py" src/core/database.py
+              for time in $(seq 1 40); do timeout 300 pytest -q --tb=short -n 4 tests/platform/test_ending.py tests/platform/test_unit.py tests/channels/test_slack_live.py -k "ending or notes_something or without_its_words" | grep -E "^E |FAILED|passed|failed" | sed 's/ in .*//'; done | sort | uniq -c | sed 's/^/@@ /' ;;
             file-*) for time in $(seq 1 25); do timeout 300 pytest $P -n 12 tests/channels/test_slack_live.py --deselect tests/channels/test_slack_live.py::test_a_line_that_ends_while_it_notes_something_locks_nothing | tail -1; done ;;
           esac
       - name: What was found

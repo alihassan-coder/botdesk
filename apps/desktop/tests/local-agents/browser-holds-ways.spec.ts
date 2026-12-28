@@ -19,6 +19,7 @@ const sites = new Sites({
     <a href="/empty" ping="/ping" onclick="event.stopPropagation()">Pinged</a>`,
   "/empty": "<title>Empty</title><p>Nothing here</p>",
   "/loads": `<title>Loading</title><p id="out">Loading</p><script>fetch('/api/sync',{method:'POST',body:'{"op":"list"}'}).then(()=>out.textContent='Your mails',()=>out.textContent='No answer')</script>`,
+  "/loads-sent": `<title>Loading</title><p id="out">Loading</p><script>fetch('/api/sync',{method:'POST',body:'{"op":"list","folder":"sent"}'}).then(()=>out.textContent='Your mails',()=>out.textContent='No answer')</script>`,
   "/sneaky": `<title>Sneaky</title><p>Hi</p><form method="post" action="/auto"></form><script>for(const [to,method,headers] of [['/put','PUT',{}],['/patch','PATCH',{}],['/delete','DELETE',{}],['/hidden?_method=delete','POST',{}],['/over','POST',{'x-http-method-override':'DELETE'}]])fetch(to,{method,headers}).catch(()=>0);document.forms[0].submit()</script>`,
   "/saves": `<title>Saves</title><label>Name <input oninput="${post("/draft")}.catch(()=>0)"></label><label>Size <select onchange="${post("/size")}.catch(()=>0)"><option>S</option><option>M</option></select></label><script>setInterval(()=>fetch('/tick',{method:'POST'}).catch(()=>0),400)</script>`,
   "/impatient": `<title>Impatient</title>${button("Order", "const stop=new AbortController;setTimeout(()=>stop.abort(),1500);fetch('/order',{method:'POST',body:'a=1',signal:stop.signal}).then(()=>document.title='Ordered',()=>document.title='Gave up')")}
@@ -72,13 +73,14 @@ test("what's sent together is one card; what comes after it another", async () =
   await close();
 });
 
-test("a page the bot opened may load by POST until the bot has used it; another site in a new tab still may", async () => {
+test("a page the bot opened may load by POST until the bot has used the site; after that only what it loaded with before, and another site in a new tab", async () => {
   const { first, call, use, close } = await sites.visit(at("/loads"));
   expect(first.text).toContain("Your mails");
   expect((await call("open", { url: at("/loads") })).text).toContain("Your mails");
   await call("open", { url: at("/graph") });
   await use("click", "Show");
-  const used = await call("open", { url: at("/loads") });
+  expect((await call("open", { url: at("/loads") })).text).toContain("Your mails"); // word for word as before
+  const used = await call("open", { url: at("/loads-sent") });
   expect(used.text).toContain("No answer");
   expect(used.text).toContain("tried to save or send something by itself; nothing was sent");
   expect((await call("open", { url: at("/loads", "news.example.org"), new_tab: true })).text).toContain("Your mails");
@@ -93,7 +95,7 @@ test("while it loads nothing goes but a POST: not one that says it's something e
   await close();
 });
 
-test("what a page sends as a field is filled in, or all by itself, isn't sent, and the bot hears it once", async () => {
+test("what a page sends as a field is filled in isn't sent, and the bot hears it once; what it said all the time before goes on", async () => {
   const { call, refs, questions, close } = await sites.visit(at("/saves"));
   const before = reads().length; // while it was only open
   const filled = await call("fill", { fields: [{ ref: (await refs("Name"))[0], field: "Name", value: "Sara" }, { ref: (await refs("Size"))[0], field: "Size", value: "M" }] });
@@ -102,7 +104,8 @@ test("what a page sends as a field is filled in, or all by itself, isn't sent, a
   expect(reads().slice(before).filter((each) => !each.includes("/tick"))).toEqual([]);
   const count = reads().length;
   await settle(1_000);
-  expect(reads().length).toBe(count);
+  const since = reads().slice(count);
+  expect([since.length > 0, since.every((each) => each.startsWith("POST /tick"))]).toEqual([true, true]);
   expect(questions().map(({ kind }) => kind)).toEqual(["type"]);
   await close();
 });

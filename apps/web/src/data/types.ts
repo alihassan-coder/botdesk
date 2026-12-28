@@ -1648,6 +1648,8 @@ export interface Desktop {
   appVersion: string;
   /** Linked with the `botdesk` command, on a computer that's always on (ADR 0052): bots work there first. */
   alwaysOn: boolean;
+  /** False: its BotDesk is too old for the browser a bot may have there (ADR 0064). */
+  runsBrowser?: boolean;
   /** The app called in during the last 90 seconds. */
   online: boolean;
   /** Missing until the app first calls in. */

@@ -41,10 +41,12 @@ async def link(client: httpx.AsyncClient, name: str = "Ali's PC") -> tuple[dict[
     return body["desktop"], body["token"]
 
 
-async def report(client: httpx.AsyncClient, token: str, *agents: dict[str, Any]) -> dict[str, Any]:
+async def report(
+    client: httpx.AsyncClient, token: str, *agents: dict[str, Any], app_version: str = "0.2.1"
+) -> dict[str, Any]:
     """The app reports the tools it found."""
     response = await client.put(
-        f"{DESKTOP}/agents", json={"appVersion": "0.2.1", "agents": list(agents)}, headers=bearer(token)
+        f"{DESKTOP}/agents", json={"appVersion": app_version, "agents": list(agents)}, headers=bearer(token)
     )
     assert response.status_code == 200, response.text
     out: dict[str, Any] = response.json()

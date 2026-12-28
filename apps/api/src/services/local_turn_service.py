@@ -70,7 +70,7 @@ from src.services import (
     tool_execution_service,
     usage_service,
 )
-from src.services.desktop_service import BotInChat, ready_desktop
+from src.services.desktop_service import BotInChat, ready_desktop, runs_browser
 from src.services.local_turn_core import (
     BOTDESK_CALL,
     OWN_STEP,
@@ -140,7 +140,8 @@ NO_BROWSER = (
     "This bot may not use websites in a browser on this computer. An owner, an admin or whoever made the bot can "
     "switch that on in the bot's settings. Go on without it, or say that you need it."
 )
-# An app from before ADR 0064 asks before a press, and can't hold what the page does with it.
+# An app from before ADR 0064 asks before a press, and can't hold what the page does with it. The first one that could
+# (0.5.0) had ways round it (`desktop_service.BROWSER_SINCE`).
 OLD_BROWSER = (
     "The BotDesk app on this computer is too old for the bot's browser. Ask the person to update it, and go on "
     "without it until then."
@@ -624,12 +625,17 @@ async def _step(db: AsyncSession, turn: LocalTurn, event: StepEvent) -> None:
     add_event(db, org_id=turn.org_id, thread_id=turn.thread_id, run_id=turn.run_id, kind="tool_finished", data=finished)
 
 
-async def may_browse(db: AsyncSession, bot_id: uuid.UUID, settings: Settings) -> bool:
-    """Whether this bot has a browser of its own on the computer it works on (ADR 0058): someone switched it on
-    for the bot, and the server's owner didn't stop it for all. Asked anew at every step, so off is off at once."""
-    if not settings.browser_on_own_computers:
-        return False
-    return bool(await db.scalar(select(Bot.browser_on_computer).where(Bot.id == bot_id)))
+async def why_no_browser(db: AsyncSession, desktop_id: uuid.UUID, bot_id: uuid.UUID, settings: Settings) -> str | None:
+    """Why this bot has no browser of its own on this computer (ADR 0058), for its agent; None when it has one: someone
+    switched it on for the bot, the server's owner didn't stop it for all, and the app there is new enough. Asked anew
+    at every step, so off is off at once."""
+    is_on = settings.browser_on_own_computers and await db.scalar(
+        select(Bot.browser_on_computer).where(Bot.id == bot_id)
+    )
+    if not is_on:
+        return NO_BROWSER
+    app_version = await db.scalar(select(Desktop.app_version).where(Desktop.id == desktop_id))
+    return None if runs_browser(app_version or "") else OLD_BROWSER
 
 
 async def ask_permission(
@@ -648,8 +654,8 @@ async def ask_permission(
         raise Conflict(NOT_THERE)
     if ask.kind.startswith("browse"):
         return PermissionAnswer(decision="deny", message=OLD_BROWSER)
-    if ask.kind in BROWSES and not await may_browse(db, run.bot_id, settings):
-        return PermissionAnswer(decision="deny", message=NO_BROWSER)
+    if ask.kind in BROWSES and (why := await why_no_browser(db, desktop_id, run.bot_id, settings)):
+        return PermissionAnswer(decision="deny", message=why)
     tool_call_id = _call_id(QUESTION, ask.request_id)
     tool = _asked_name(turn.agent, ask)
     # Which kind of step it is belongs to what a person agreed to in the browser: a click there can be final or not.

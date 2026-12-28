@@ -435,6 +435,7 @@ export function toDesktop(d: ApiDesktop): Desktop {
   return {
     id: d.id, name: d.name, platform: d.platform, appVersion: d.appVersion, online: d.online, createdAt: asUtc(d.createdAt), tokenHint: d.tokenHint,
     alwaysOn: d.alwaysOn ?? false,
+    ...(d.runsBrowser === undefined ? {} : { runsBrowser: d.runsBrowser }),
     ...(d.lastSeenAt ? { lastSeenAt: asUtc(d.lastSeenAt) } : {}),
     agents: d.agents.map(toLocalAgent).filter((a) => a !== null),
   };

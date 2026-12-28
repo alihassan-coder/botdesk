@@ -69,7 +69,7 @@ An order in steps asks at each step. There's no shortcut, because each step send
 
 ## What the fourth review found
 
-The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways out held, and an app that was killed sent nothing. These ten didn't. They're fixed, each with a page in the tests that did it; `BROWSER_ON_OWN_COMPUTERS` stays off until a review has looked again.
+The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways out held, and an app that was killed sent nothing. These ten didn't. They're fixed, each with a page in the tests that did it. A fifth review looked again on the same day: seven hold, two only partly and one with a limit (below).
 
 | Found | Now |
 | --- | --- |
@@ -84,7 +84,22 @@ The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways ou
 | Words a person typed got out in an address and in the page's own `confirm` | Covered there too, also as an address writes them |
 | The quotes in a title could be imitated | Whatever looks like a quote, in any script, is taken out |
 
+## Which apps get it
+
+An app from 0.5.1 on (`BROWSER_SINCE` in `desktop_service.py`). **0.5.0 never gets the browser,** whatever is switched on: it can hold what a page sends, but not all of what follows. The server compares the version the app reports, at every step. One it can't read counts as too old, and so do try-out versions (`0.5.1-beta.1`). The agent there isn't offered the browser, and the bot's settings say which computer's BotDesk has to be updated first.
+
 ## What stays open
+
+What the fifth review found in 0.5.0, to be fixed in 0.5.1:
+
+- **A yes to something else makes the browser forget a no.** A yes on a site takes the whole site off the list of those that hold from the start. A page that kept "delete number 7" for later sent it the next time it was opened, after a no to Remove and a yes to Save.
+- **After a no, the person's click on anything lets the refused request go,** also a click on "Settings". And a page that counts its tries (`tries: 2`) makes another request of it: only numbers of ten or more digits are taken for a mark.
+- **The bot's press goes out through a tab the person opened** on the same site, when the page passes it on to that tab. Nothing is held there.
+- **What a press saves for later goes at the next opening:** from what the page kept as it closed, or after the browser was started again. Nobody was asked, so nobody said no, and the site doesn't hold from the start.
+- **One harmless press can hold a site for 30 days.** On a page that sends something all the time, a press that needs nothing brings up to five cards, and the site opens empty from then on.
+- **A code in pieces is seen by the model:** one typed into six boxes, or a PIN of four digits, when the page repeats it. A PIN that's sent as base64 stands on the card.
+
+And besides:
 
 - **A GET that changes something.** Such a site breaks the web's rules, but there are some. An address that sounds like it waits; that's a guess by words, the only one left that can miss something.
 - **A page that acts with a POST or a message just because it was opened,** on a site the bot hasn't used yet. Point 7 lets it. Opening an address that sounds final asks first.

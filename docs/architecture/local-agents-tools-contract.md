@@ -81,7 +81,7 @@ The rules of the turn routes hold: another desktop's turn is `404`, a turn that 
 
 ### The browser ([ADR 0058](../adr/0058-a-browser-on-your-own-computer.md), [ADR 0064](../adr/0064-what-a-page-wants-to-send-waits-for-a-person.md))
 
-`GET …/tools` answers `"browserHolds": true` when someone switched it on for the bot (`bots.browser_on_computer`) and the server's owner allows it (`BROWSER_ON_OWN_COMPUTERS`). `browser`, which apps from before ADR 0064 look at, is always false. An app that finds Chrome, Edge, Brave or Chromium then offers its own `browser__` tools (`browser/tools.ts`) in place of the server's, and never passes them to `tool-calls`: the browser is on this computer. It asks `POST …/permissions` as for the agent's own tools, with `tool: "browser"`, a `kind` and an `input`. While either is off, every one of these is answered `deny`, also in a turn that began before:
+`GET …/tools` answers `"browserHolds": true` when someone switched it on for the bot (`bots.browser_on_computer`), the server's owner allows it (`BROWSER_ON_OWN_COMPUTERS`), and the app reported version 0.5.1 or newer. `browser`, which apps from before ADR 0064 look at, is always false. An app that finds Chrome, Edge, Brave or Chromium then offers its own `browser__` tools (`browser/tools.ts`) in place of the server's, and never passes them to `tool-calls`: the browser is on this computer. It asks `POST …/permissions` as for the agent's own tools, with `tool: "browser"`, a `kind` and an `input`. While one of these is missing, every question is answered `deny`, also in a turn that began before:
 
 | `kind` | When | Risk |
 |---|---|---|

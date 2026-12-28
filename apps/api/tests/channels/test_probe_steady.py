@@ -88,7 +88,11 @@ async def test_new_slow(tmp_path: Path, slow: None, pump: list[Pump], time: int)
     await noted(name, new.test_what_the_bus_did_not_hear_goes_out_once_it_is_back(tmp_path, pump))
 
 
-@pytest.mark.parametrize("told", ["by name", "that something was missed"])
-async def test_refused(tmp_path: Path, pump: list[Pump], monkeypatch: pytest.MonkeyPatch, told: str, time: int) -> None:
-    again = new.test_what_the_pump_could_not_look_up_goes_out_soon_after(tmp_path, pump, monkeypatch, told)
-    await noted("refused", again)
+@pytest.mark.parametrize(
+    ("told", "times", "wait"), [("by name", 3, 0.05), ("that something was missed", 3, 0.05), ("by name", 1, 600.0)]
+)
+async def test_refused(
+    tmp_path: Path, pump: list[Pump], monkeypatch: pytest.MonkeyPatch, told: str, times: int, wait: float, time: int
+) -> None:
+    again = new.test_what_the_pump_could_not_look_up_goes_out_soon_after(tmp_path, pump, monkeypatch, told, times, wait)
+    await noted(f"refused-{times}-times", again)

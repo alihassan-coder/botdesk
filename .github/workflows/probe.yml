@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [old-at-ten, new-at-ten, forced, slow, load, live-ticking]
+        what: [load, live-ticking]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -40,7 +40,7 @@ jobs:
             new-at-ten) until_nine; run 300 6 test_new_as_it_is ;;
             forced) run 30 4 test_old_forced; run 300 4 test_new_forced ;;
             slow) run 60 4 test_old_slow; run 300 4 test_new_slow ;;
-            load) run 200 24 test_old_as_it_is; run 600 24 test_new_as_it_is; run 200 24 test_refused ;;
+            load) run 300 24 test_new_as_it_is; run 200 24 test_refused ;;
             live-ticking) for time in 1 2 3 4 5 6 7 8; do pytest -q -n 4 --tb=short -p tests.support.probe_clock tests/channels/test_slack_live.py | tail -25; done ;;
           esac
       - name: What was found
@@ -71,15 +71,14 @@ jobs:
       - name: Probe
         working-directory: apps/desktop
         run: |
+          set +eo pipefail  # the old test fails, and that's what is counted
           git fetch -q --depth 1 origin main
           git show origin/main:apps/desktop/tests/local-agents/runner.spec.ts > tests/local-agents/old-runner.spec.ts 2>/dev/null || git show FETCH_HEAD:apps/desktop/tests/local-agents/runner.spec.ts > tests/local-agents/old-runner.spec.ts
           sum() { grep -E "^ +[0-9]+ (passed|failed|flaky)|^  +\[|^ +tests.*›" | sort | uniq -c | sed "s/^/@@ $1: /"; }
           t() { pnpm exec playwright test "$@" 2>&1; }
           P="a paused clock with little time left"
-          t tests/local-agents/old-runner.spec.ts -g "$P" --repeat-each 60 | sum "old, quiet"
-          t tests/local-agents/runner.spec.ts -g "$P" --repeat-each 500 | sum "new, quiet"
+          t tests/local-agents/runner.spec.ts -g "$P" --repeat-each 60 | sum "new, quiet"
           for n in $(seq 1 $(( $(nproc) * 3 ))); do node -e "const end = Date.now() + 20 * 60e3; while (Date.now() < end);" & done
-          t tests/local-agents/old-runner.spec.ts -g "$P" --repeat-each 60 | sum "old, busy"
-          t tests/local-agents/runner.spec.ts -g "$P" --repeat-each 500 | sum "new, busy"
-          t tests/local-agents/runner.spec.ts --repeat-each 6 | sum "whole file, busy"
+          t tests/local-agents/runner.spec.ts -g "$P" --repeat-each 60 | sum "new, busy"
+          t tests/local-agents/runner.spec.ts --repeat-each 4 | sum "whole file, busy"
           kill $(jobs -p) || true

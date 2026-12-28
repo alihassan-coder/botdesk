@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { program, settle, Sites } from "./browser-site";
 import type { Again, Answer } from "../../src/local-agents/browser/again";
 import { Holds } from "../../src/local-agents/browser/holds";
@@ -6,8 +6,8 @@ import type { Tab } from "../../src/local-agents/browser/window";
 
 /*
  * How often ordinary sites ask (ADR 0064), with a real Chrome: a document that saves by itself, a chat, and a shop. First
- * the bot works there and gets a yes to all it wants to send. Then the person does the same in that window: when nothing is
- * open on the site, and when they had said no to something there.
+ * the bot works there and gets a yes to all it wants to send. Then the person does something in that window, also where they
+ * said no to the bot before. Both times something is open on the site, because each of these pages sends by itself.
  */
 
 const button = (words: string, does: string, at: number) => `<button type="button" style="position:absolute;left:20px;top:${at}px;width:200px;height:40px" onclick="${does}">${words}</button>`;
@@ -50,6 +50,8 @@ const writes = async (tab: Tab, text: string, enter = false) => {
 type Visit = Awaited<ReturnType<Sites["visit"]>>;
 interface Site {
   path: string;
+  /** How many questions the bot's work brings, and in how many of the four (two) things they do the person is asked. */
+  asks: { bot: string[]; person: number };
   /** What the bot does; what the person does after it. */
   bot: (visit: Visit) => Promise<void>;
   person: (tab: Tab) => Promise<void>;
@@ -59,8 +61,9 @@ interface Site {
 const pages: Record<string, Site> = {
   doc: {
     path: "/doc",
+    asks: { bot: ["type", "send /autosave", "send /share"], person: 3 }, // all but "Bold", which sends nothing
     bot: async ({ use }) => {
-      await use("type", "Text", { text: "Hello" });
+      await use("type", "Text", { text: "Hello", enter: true });
       await use("click", "Bold");
       await use("click", "Share");
     },
@@ -74,6 +77,7 @@ const pages: Record<string, Site> = {
   },
   chat: {
     path: "/chat",
+    asks: { bot: ["type", "send /message", "type", "send /message"], person: 4 },
     bot: async ({ use }) => {
       for (const text of ["Hello", "I'll be there"]) {
         await use("type", "Message", { text });
@@ -90,6 +94,7 @@ const pages: Record<string, Site> = {
   },
   shop: {
     path: "/shoes",
+    asks: { bot: ["send /basket/add", "send /basket/change", "send /order"], person: 1 }, // not for "Size 42"
     bot: async ({ use }) => {
       await use("click", "Size 42");
       await use("click", "Add to basket");
@@ -105,10 +110,9 @@ const pages: Record<string, Site> = {
   },
 };
 
-for (const [name, { path, bot, person, no }] of Object.entries(pages))
+for (const [name, { path, asks, bot, person, no }] of Object.entries(pages))
   test(`how often it asks: ${name}`, async () => {
     test.setTimeout(120_000);
-    const counted: Record<string, unknown> = {};
     for (const after of ["nothing", "a no"]) {
       const asked: Again[] = [];
       const holds = new Holds(sites.chrome, null, async (question): Promise<Answer> => (asked.push(question), await settle(1_100), "send"));
@@ -117,18 +121,16 @@ for (const [name, { path, bot, person, no }] of Object.entries(pages))
       await settle(2_000);
       if (after === "nothing") {
         await bot(visit);
-        counted.bot = visit.questions().map(({ kind, sends }) => [kind, ...(sends ?? []).map(({ address }) => new URL(address).pathname)].join(" "));
-        counted.bots = [...new Set(sites.sent.map((each) => each.split(" ")[1]))];
+        expect(visit.questions().map(({ kind, sends }) => [kind, ...(sends ?? []).map(({ address }) => new URL(address).pathname)].join(" "))).toEqual(asks.bot);
       } else {
         isNo = true;
         await visit.use("click", no);
       }
       await settle(3_200);
-      const [before, open] = [sites.sent.length, holds.matters.sites.length > 0];
+      expect(holds.matters.sites).toHaveLength(1);
       if (name === "shop" && after === "nothing") await visit.call("open", { url: sites.at("shop-nothing.example.com", "/shoes") });
       await person(visit.tab);
-      counted[`person after ${after}`] = { open, asked: asked.map(({ before: why, sends }) => [why, ...sends.map(({ address }) => new URL(address).pathname)].join(" ")), went: sites.sent.slice(before).map((each) => each.replace(/"at":\d+/, '"at":0')).filter((each, index, all) => all.indexOf(each) === index) };
+      expect(asked.map(({ before }) => before)).toEqual(Array(asks.person).fill(after === "nothing" ? "open" : "site"));
       await visit.close();
     }
-    console.log(name, JSON.stringify(counted, null, 1));
   });

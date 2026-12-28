@@ -14,6 +14,7 @@ says where it is.
 after, or the timed `catch_up`, goes on. What is due and when that's next are `due` and `next_due`, side by side."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -91,6 +92,9 @@ LOOK_AFTER = 10.0  # seconds, before looking whether it arrived after all
 LOOK_FOR = timedelta(hours=1)  # when even looking fails for so long, it's sent again
 AGAIN = (30.0, 120.0, 600.0, 3600.0)  # seconds, after one, two, three… failures in a row
 SOON = 600.0  # a longer rest is ended by the timed job
+# Seconds, when the pump couldn't look: first as long as the breaker refuses at most (`core.breaker`), then twice as
+# long each time, up to the timed job's ten minutes. The database may be gone for days.
+LOOK_AGAIN = (10.0, 600.0)
 PAGE = 50
 UPDATES_KEPT = timedelta(days=30)
 DELIVERIES_KEPT = timedelta(days=90)
@@ -659,7 +663,8 @@ async def catch_up(runs: RunManager, now: datetime) -> None:
 
 class Pump:
     """Hears the event bus and wakes the job for linked chats. Everything it misses, `catch_up` finds: at the start,
-    after the connection behind the bus was gone, and every ten minutes. Deaf while no organization uses Slack."""
+    after the connection behind the bus was gone, soon after a look of its own failed, and every ten minutes. Deaf
+    while no organization uses Slack."""
 
     def __init__(self, runs: RunManager, *, gather_seconds: float = 0.5) -> None:
         self._runs = runs
@@ -684,8 +689,10 @@ class Pump:
         await self._runs.channels.used.wait()  # until then nobody has the bus open a connection for us
         with self._runs.bus.hear_all(self.hear, self.missed):
             self.missed()  # whatever was left when this process started
+            again: float | None = None  # after a look that failed: when to look without being told
             while True:
-                await self._wake.wait()
+                if await self._news(again):
+                    again = None  # news comes from a database that's there
                 await asyncio.sleep(self._gather)  # a bot's words come several times a second
                 self._wake.clear()
                 try:
@@ -693,8 +700,19 @@ class Pump:
                         self._may_have_missed = False
                         await catch_up(self._runs, utcnow())
                     await self.wake_jobs()
+                    again = None
                 except Exception as error:
-                    logger.warning("Slack wasn't told about something new (%s)", type(error).__name__)
+                    self._may_have_missed = True  # what it had heard is forgotten by now
+                    again = min(again * 2, LOOK_AGAIN[1]) if again else LOOK_AGAIN[0]
+                    why = type(error).__name__
+                    logger.warning("Slack wasn't told about something new (%s), again in %.0f s", why, again)
+
+    async def _news(self, within: float | None) -> bool:
+        """Whether the bus tells something within so many seconds."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(within):
+                return await self._wake.wait()
+        return False
 
     async def wake_jobs(self) -> None:
         heard, self._heard = self._heard, set()

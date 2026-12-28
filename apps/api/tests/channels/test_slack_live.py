@@ -3,6 +3,7 @@ their way by themselves."""
 
 import asyncio
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,9 @@ from src.channels import listener, outbox
 from src.channels.base import Envelope
 from src.channels.inbox import Inbox
 from src.channels.listener import AppLine, HeldBack
+from src.channels.outbox import Pump
 from src.channels.slack.socket import Delivery, Hello
+from src.core.breaker import NotAnswering
 from src.core.database import as_utc, utcnow
 from src.jobs import background
 from src.jobs.tasks import JOBS
@@ -44,6 +47,31 @@ def app_lines(monkeypatch: pytest.MonkeyPatch) -> list[AppLine]:
 
     monkeypatch.setattr(AppLine, "start", starts)
     return begun
+
+
+@pytest.fixture
+def pump(monkeypatch: pytest.MonkeyPatch) -> list[Pump]:
+    """The server's own, and nothing else that brings Slack up to date: `catch_up_channels` comes at every full ten
+    minutes of the day, in the middle of a test too."""
+    timed = JOBS.tasks["catch_up_channels"]
+    monkeypatch.setitem(JOBS.tasks, timed.name, replace(timed, cron=None))
+    begun: list[Pump] = []
+    run = Pump.run
+
+    async def runs(self: Pump) -> None:
+        begun.append(self)
+        await run(self)
+
+    monkeypatch.setattr(Pump, "run", runs)
+    return begun
+
+
+async def all_heard(office: SlackOffice, pump: list[Pump]) -> None:
+    """Until the pump has looked at everything so far, and Slack has it. A chat that isn't linked is announced last."""
+    last = uuid.uuid4()
+    office.runs.bus.announce(last)
+    await until(lambda: last in pump[0]._not_linked)
+    await office.idle()
 
 
 async def app_out(office: SlackOffice) -> Json:
@@ -685,19 +713,80 @@ async def test_nobody_listens_to_other_processes_until_somebody_uses_slack() -> 
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_what_the_bus_did_not_hear_goes_out_once_it_is_back(tmp_path: Path) -> None:
+async def test_what_the_bus_did_not_hear_goes_out_once_it_is_back(tmp_path: Path, pump: list[Pump]) -> None:
     async with live_office(tmp_path) as office:
         await office.says("Hello")
         (thread,) = await office.slack_threads()
-        await asyncio.sleep(0.7)  # until all of that was heard
-        await office.idle()
+        await all_heard(office, pump)
         with pytest.MonkeyPatch.context() as away:
             away.setattr(office.runs.bus, "announce", lambda _: None)
             await office.bot_says(thread["id"], "Nobody heard this", catch_up=False)
-            await asyncio.sleep(0.7)
+            await asyncio.sleep(0.7)  # longer than the pump gathers
         assert not any("Nobody heard this" in shown(each) for each in office.since())
         office.runs.bus.announce_all()
         await until(lambda: any("Nobody heard this" in shown(each) for each in office.since()))
+
+
+@pytest.mark.parametrize(
+    ("told", "times", "wait"), [("by name", 3, 0.05), ("that something was missed", 3, 0.05), ("by name", 1, 600.0)]
+)
+async def test_what_the_pump_could_not_look_up_goes_out_soon_after(
+    tmp_path: Path, pump: list[Pump], monkeypatch: pytest.MonkeyPatch, told: str, times: int, wait: float
+) -> None:
+    """The bus is back on a connection of its own, while others are still told that the database doesn't answer. And
+    after a long wait has begun, the bus coming back ends it."""
+    monkeypatch.setattr(outbox, "LOOK_AGAIN", (wait, wait))
+    refused: list[str] = []
+    async with live_office(tmp_path) as office:
+        await office.says("Hello")
+        (thread,) = await office.slack_threads()
+        await all_heard(office, pump)
+        with pytest.MonkeyPatch.context() as away:
+            away.setattr(office.runs.bus, "announce", lambda _: None)
+            await office.bot_says(thread["id"], "It took a while", catch_up=False)
+
+        class NotYet:
+            """The server as the pump sees it: its first looks at the database are refused."""
+
+            def __getattr__(self, name: str) -> Any:
+                if name == "sessionmaker" and len(refused) < times:
+                    refused.append(name)
+                    raise NotAnswering("the database didn't answer a moment ago")
+                return getattr(office.runs, name)
+
+        monkeypatch.setattr(pump[0], "_runs", NotYet())
+        if told == "by name":
+            office.runs.bus.announce(uuid.UUID(thread["id"]))
+        else:
+            office.runs.bus.announce_all()
+        await until(lambda: len(refused) == times)
+        if wait > 1:
+            office.runs.bus.announce_all()
+        await until(lambda: any("It took a while" in shown(each) for each in office.since()))
+
+
+async def test_while_the_database_is_gone_the_pump_looks_less_and_less(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It may be gone for days. When the bus has news, it begins again at ten seconds."""
+    waits: list[float | None] = []
+
+    async def news(_: Pump, within: float | None) -> bool:
+        waits.append(within)
+        if len(waits) == 12:
+            await asyncio.Event().wait()
+        return within is None or len(waits) == 10  # at the start, and when the bus is back
+
+    async def gone(*_: Any) -> None:
+        raise NotAnswering("the database didn't answer a moment ago")
+
+    monkeypatch.setattr(Pump, "_news", news)
+    monkeypatch.setattr(outbox, "catch_up", gone)
+    async with slack_office(set_up=False) as office:
+        office.runs.channels.looked(in_use=True)
+        pumping = asyncio.create_task(Pump(office.runs, gather_seconds=0).run())
+        await until(lambda: len(waits) == 12)
+        pumping.cancel()
+        await asyncio.gather(pumping, return_exceptions=True)
+    assert waits == [None, 10, 20, 40, 80, 160, 320, 600, 600, 600, 10, 20]
 
 
 async def test_a_suspicion_about_the_keys_does_not_keep_the_line_closed(tmp_path: Path) -> None:

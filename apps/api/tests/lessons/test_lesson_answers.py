@@ -152,6 +152,31 @@ async def test_two_suggested_against_the_same_one_dont_both_stay(school: School)
     assert await school.kept() == [TWENTY]
 
 
+async def test_two_that_only_look_like_opposites_can_both_stay(school: School) -> None:
+    emails, reports = "Keep emails under 100 words.", "Keep reports under 100 words."
+    old = await school.taught(emails, forEveryone=True)
+    new = await school.suggest(reports, replaces=old)
+    both = await school.answer(new, forEveryone=True, keepBoth=True, replaces=[])
+    assert (both.status_code, both.json()["status"]) == (200, "kept")
+    assert await school.kept() == [emails, reports]
+
+    # They have nothing to do with each other from now on: taking one back and putting it back leaves the other.
+    for lesson in (new, old):
+        assert (await school.team.client.delete(f"{school.org}/lessons/{lesson}")).status_code == 200
+        (gone,) = (await school.page())["gone"]
+        assert gone["replaces"] == {"everyone": [], "own": []}
+        assert (await school.answer(lesson)).status_code == 200
+    assert sorted(await school.kept()) == [emails, reports]
+
+
+async def test_keeping_both_is_for_the_question_not_for_putting_one_back(school: School) -> None:
+    ten = await school.taught(TEN)
+    await school.taught(FIFTEEN, replaces=ten)
+    refused = await school.answer(ten, keepBoth=True, replaces=[])
+    assert (refused.status_code, refused.json()["detail"]) == (400, lesson_service.ONE_OF_THEM)
+    assert await school.kept() == [FIFTEEN]
+
+
 async def test_putting_everyones_back_leaves_a_persons_exception(school: School) -> None:
     everyones = await school.taught(TEN, forEveryone=True)
     await school.taught(FIFTEEN, replaces=everyones)  # Ali's own, which left everyone's where it was

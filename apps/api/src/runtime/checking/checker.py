@@ -289,7 +289,7 @@ def check_prompt(work: Work) -> list[BaseMessage]:
     parts = [
         tagged("request", request),
         tagged("instructions", cut(work.instructions, INSTRUCTIONS_CHARS)) if work.instructions.strip() else "",
-        tagged("taught", "\n".join(f"- {' '.join(lesson.split())}" for lesson in work.taught)) if work.taught else "",
+        taught_block(work.taught) if work.taught else "",
         tagged("teammates", cut(work.teammates, TEAMMATES_CHARS)) if work.teammates else "",
         tagged("record", _record(work.actions)),
         tagged("sources", sources_text(work.sources)),
@@ -310,6 +310,11 @@ def check_prompt(work: Work) -> list[BaseMessage]:
 
 def tagged(tag: str, text: str) -> str:
     return f"<{tag}>\n{_closed(text)}\n</{tag}>"
+
+
+def taught_block(lessons: Sequence[str]) -> str:
+    """What people taught the bot (ADR 0062), for whoever judges its work."""
+    return tagged("taught", "\n".join(f"- {' '.join(lesson.split())}" for lesson in lessons))
 
 
 _TAG = re.compile(

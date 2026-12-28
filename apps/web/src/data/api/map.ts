@@ -1,9 +1,9 @@
 import { isWaitReason } from "@/lib/local-waits";
-import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotLessons, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, FollowUp, HandoffPart, Invitation, Lesson, LocalTurn, McpServer, OwnApi, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
+import type { AccountConnection, ActionKind, Approval, ApprovalRecord, ArgsSchema, AwayItem, AwayReport, Bot, BotBrowser, BotFile, BotLessons, BotTrust, BrowserProvider, CloudComputer, ComputerProvider, Desktop, FilePart, FileStorage, FollowUp, HandoffPart, Invitation, Lesson, LocalTurn, McpServer, OwnApi, Membership, MemoryItem, MemoryKey, MemoryStatus, Message, MessagePart, Model, ModelProvider, Offer, Org, Promotion, ReplyWait, Routine, Skill, SkillDetail, SkillPreview, Template, Thread, Undoable, UndoAnswer, UsageSummary, User, Webhook } from "../types";
 import { toLocalAgent } from "@/lib/desktop";
 import { describeCron } from "@/lib/schedule";
 import type { TaskChange } from "@/lib/tasks";
-import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotLessons, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiFollowUp, ApiInvitation, ApiLesson, ApiLocalTurn, ApiMcpServer, ApiOwnApi, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
+import type { ApiActionKind, ApiApproval, ApiApprovalRecord, ApiAwayItem, ApiAwayReport, ApiBot, ApiBotInput, ApiBotLessons, ApiBotTrust, ApiBrowser, ApiBrowserProvider, ApiComputer, ApiComputerProvider, ApiConnection, ApiDesktop, ApiFile, ApiFollowUp, ApiInvitation, ApiLesson, ApiLocalTurn, ApiMcpServer, ApiOwnApi, ApiMemory, ApiMemoryKey, ApiMemoryStatus, ApiMessage, ApiModel, ApiModelProvider, ApiOffer, ApiOrg, ApiPromotion, ApiRole, ApiRoutine, ApiSkill, ApiSkillDetail, ApiSkillPreview, ApiStorage, ApiTask, ApiTemplate, ApiThread, ApiUndoable, ApiUndoAnswer, ApiUsage, ApiUser, ApiWaited, ApiWebhook } from "./types";
 
 /**
  * Turns API answers into the web app's own types, so screens never see API shapes.
@@ -74,7 +74,7 @@ export function toThread({ id, kind, title, botId, leadBotId, createdBy, partici
 
 /* The part types the web app can show. Bots may send others later; those are left out until it can. */
 const KNOWN_PARTS = new Set<MessagePart["type"]>([
-  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "follow-up", "lesson", "file", "handoff", "slash-command", "receipt", "helpers",
+  "text", "reasoning", "work-log", "computer-task", "approval", "tool-call", "question", "routine-created", "follow-up", "lesson", "offer", "file", "handoff", "slash-command", "receipt", "helpers",
 ]);
 
 export function toMessage({ id, threadId, author, parts, status, createdAt }: ApiMessage): Message {
@@ -394,6 +394,16 @@ export function toBotLessons({ kept, gone, room, before, now }: ApiBotLessons): 
     kept: kept.map(toLesson), gone: gone.map(toLesson), room,
     ...(before ? { before: { actions: before.actions, corrected: before.corrected } } : {}),
     ...(now ? { now: { actions: now.actions, corrected: now.corrected } } : {}),
+  };
+}
+
+/** A bot's offer to do by itself what you keep asking for (ADR 0065). */
+export function toOffer({ id, botId, status, name, words, askedAt, cron, timezone, routineId, securityLevel, withoutAsking, computerAgent, createdAt, answeredAt }: ApiOffer): Offer {
+  return {
+    id, botId, status, name, words, cron, timezone, securityLevel, withoutAsking, askedAt: askedAt.map(asUtc), createdAt: asUtc(createdAt),
+    ...(routineId ? { routineId } : {}),
+    ...(computerAgent ? { computerAgent } : {}),
+    ...(answeredAt ? { answeredAt: asUtc(answeredAt) } : {}),
   };
 }
 

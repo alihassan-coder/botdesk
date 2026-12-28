@@ -4,6 +4,7 @@ import { standsOut } from "@/lib/tool-words";
 import { ApprovalCard } from "@/features/approvals/approval-card";
 import { FollowUpPart } from "@/features/follow-ups/follow-up-part";
 import { LessonPart } from "@/features/lessons/lesson-part";
+import { OfferPart } from "@/features/offers/offer-part";
 import { CheckingLine } from "@/features/receipts/checking-line";
 import { ReceiptPart } from "@/features/receipts/receipt-part";
 import { ComputerTaskPart } from "./computer-task-part";
@@ -84,6 +85,8 @@ export function MessageParts({ message, isOwn }: { message: Message; isOwn: bool
         return <FollowUpPart key={key} part={part} threadId={message.threadId} />;
       case "lesson":
         return <LessonPart key={key} part={part} threadId={message.threadId} />;
+      case "offer":
+        return <OfferPart key={key} part={part} threadId={message.threadId} />;
       case "file":
         return message.author.type === "bot" ? <MadeFilePart key={key} part={part} /> : <FilePart key={key} part={part} />;
       case "handoff":

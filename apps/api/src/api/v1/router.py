@@ -22,6 +22,7 @@ from src.api.v1.routes import (
     mcp_servers,
     memories,
     oauth,
+    offers,
     organizations,
     own_apis,
     plugins,
@@ -65,6 +66,7 @@ api_router.include_router(files.router)
 api_router.include_router(oauth.router)
 api_router.include_router(routines.router)
 api_router.include_router(follow_ups.router)
+api_router.include_router(offers.router)
 api_router.include_router(memories.router)
 api_router.include_router(lessons.router)
 api_router.include_router(skills.router)

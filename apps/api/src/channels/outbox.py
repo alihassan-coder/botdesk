@@ -91,6 +91,7 @@ LOOK_AFTER = 10.0  # seconds, before looking whether it arrived after all
 LOOK_FOR = timedelta(hours=1)  # when even looking fails for so long, it's sent again
 AGAIN = (30.0, 120.0, 600.0, 3600.0)  # seconds, after one, two, three… failures in a row
 SOON = 600.0  # a longer rest is ended by the timed job
+LOOK_AGAIN = 10.0  # seconds, when the pump couldn't look: as long as the breaker refuses at most (`core.breaker`)
 PAGE = 50
 UPDATES_KEPT = timedelta(days=30)
 DELIVERIES_KEPT = timedelta(days=90)
@@ -659,7 +660,8 @@ async def catch_up(runs: RunManager, now: datetime) -> None:
 
 class Pump:
     """Hears the event bus and wakes the job for linked chats. Everything it misses, `catch_up` finds: at the start,
-    after the connection behind the bus was gone, and every ten minutes. Deaf while no organization uses Slack."""
+    after the connection behind the bus was gone, soon after a look of its own failed, and every ten minutes. Deaf
+    while no organization uses Slack."""
 
     def __init__(self, runs: RunManager, *, gather_seconds: float = 0.5) -> None:
         self._runs = runs
@@ -695,6 +697,8 @@ class Pump:
                     await self.wake_jobs()
                 except Exception as error:
                     logger.warning("Slack wasn't told about something new (%s)", type(error).__name__)
+                    self.missed()  # what it had heard is forgotten by now
+                    await asyncio.sleep(LOOK_AGAIN)
 
     async def wake_jobs(self) -> None:
         heard, self._heard = self._heard, set()

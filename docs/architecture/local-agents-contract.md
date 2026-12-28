@@ -170,7 +170,7 @@ Header: `Authorization: Bearer <desktop token>`.
 | `GET /desktop/turns/next?wait=0..25` | | `200 LocalTurnOut` or `204` |
 | `POST /desktop/turns/{id}/events` | `{events: TurnEvent[]}` (≤ 200; `[]` is a heartbeat) | `{stop: boolean}` |
 | `POST /desktop/turns/{id}/permissions?wait=0..25` | `PermissionAsk` | `PermissionAnswer` |
-| `POST /desktop/turns/{id}/permissions/{requestId}/withdraw` | `{}` | `204` *Built (2026-12-19):* the agent stopped waiting for that question (Claude Code's `notifications/cancelled` or a dropped call, Codex's `serverRequest/resolved`). A question nobody answered expires at once and `approval_decided` is sent, so nobody approves an action that won't run; asking it again answers deny. Decided, unknown or ended: nothing changes. Safe to repeat. |
+| `POST /desktop/turns/{id}/permissions/{requestId}/withdraw` | `{}`, or `{"why": "person-acted"}` when someone used the bot's browser window while its question waited (ADR 0064): the card says so | `204` *Built (2026-12-19):* the agent stopped waiting for that question (Claude Code's `notifications/cancelled` or a dropped call, Codex's `serverRequest/resolved`). A question nobody answered expires at once and `approval_decided` is sent, so nobody approves an action that won't run; asking it again answers deny. Decided, unknown or ended: nothing changes. Safe to repeat. |
 | `POST /desktop/turns/{id}/finish` | `TurnFinish` | `204` |
 
 Rules for the turn routes:

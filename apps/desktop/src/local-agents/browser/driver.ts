@@ -34,6 +34,8 @@ export interface Waiting extends Pick<Step, "title" | "words" | "where"> {
   sends: (Sending & { through: Through | null })[];
   /** What the page asked before that, like "Are you sure?". It got a yes, so that it would say what it wants. */
   asks: string;
+  /** Aborted when the person does something in the window meanwhile: then it's dropped, whatever is answered. */
+  dropped: AbortSignal;
   /** The window as it was when it was pressed: a PNG. */
   picture: Buffer | null;
   /** What was asked about it, and in which call, once it was. */
@@ -60,8 +62,8 @@ export interface BrowserDriver {
   taken(): string;
   /** Called when a step was allowed, before it's done. It holds until the next one: a page can go on long after a click. */
   keepTo(reach: Reach): void;
-  /** `isNew`: in a tab of its own, where the page may load as it likes. */
-  open(url: string, isNew: boolean): Promise<void>;
+  /** `isNew`: in a tab of its own. `asks`: what the page wants to send to load waits for a person, like after a press. */
+  open(url: string, isNew: boolean, asks: boolean): Promise<void>;
   /** Goes to a link's address from its page, as a click on it would. */
   follow(url: string, from: Place): Promise<void>;
   /** The page as it is now. Gives its elements new numbers. */
@@ -160,8 +162,8 @@ export interface BrowseAnswer {
   later?: boolean;
 }
 
-/** Asks the server, and through it the person. Always answers. */
-export type AskToBrowse = (ask: BrowseAsk) => Promise<BrowseAnswer>;
+/** Asks the server, and through it the person. Always answers. `dropped`: there's nothing to answer any more, also once it was answered "later". */
+export type AskToBrowse = (ask: BrowseAsk, dropped?: AbortSignal) => Promise<BrowseAnswer>;
 
 export const PRIVATE = "That's for the person to fill in (a password, a card or a code). Ask them with browser__ask_person.";
 export const CHANGED = "The page changed meanwhile, so nothing was done. Read it again.";

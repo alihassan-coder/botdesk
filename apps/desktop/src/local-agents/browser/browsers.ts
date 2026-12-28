@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
 import { Chrome, findBrowser, hasScreen } from "./chrome";
 import { BrowserProblem, type AskToBrowse, type BrowserDriver, type Reach } from "./driver";
+import { Holds } from "./holds";
 import { siteOf } from "./page";
 import { browse } from "./tools";
 import { FROM_THE_WEB, Tab } from "./window";
@@ -55,6 +56,7 @@ interface Download {
 
 interface Open {
   chrome: Chrome;
+  holds: Holds;
   tabs: Map<string, { tab: Tab; folder: string }>;
   downloads: Map<string, Download>;
   idle: NodeJS.Timeout | undefined;
@@ -129,8 +131,8 @@ export class Browsers {
     const mine = before.then(async () => {
       const driver = await this.driver(place);
       let later = false;
-      const asking: AskToBrowse = async (question) => {
-        const answer = await ask(question);
+      const asking: AskToBrowse = async (question, dropped) => {
+        const answer = await ask(question, dropped);
         later ||= answer.later === true;
         return answer;
       };
@@ -179,17 +181,17 @@ export class Browsers {
         tab()?.keepTo(reach);
         agreed = reach;
       },
-      open: async (url, isNew) => {
+      open: async (url, isNew, asks) => {
         if (!open) {
           open = await this.start(place.botId);
           this.touch(open, 1);
         }
         if (!tab() || tab()!.closed) {
-          open.tabs.set(place.threadId, { tab: await Tab.open(open.chrome, { folder: place.folder, hasScreen: this.screen }), folder: place.folder });
+          open.tabs.set(place.threadId, { tab: await Tab.open(open.chrome, { folder: place.folder, hasScreen: this.screen, holds: open.holds }), folder: place.folder });
           there().begins(place.turnId ?? "");
         }
         if (agreed) there().keepTo(agreed);
-        return there().open(url, isNew);
+        return there().open(url, isNew, asks);
       },
       taken: () => tab()?.taken() ?? "",
       waits: () => there().waits(),
@@ -259,7 +261,7 @@ export class Browsers {
     const downloads = join(home, "BotDesk downloads");
     await rm(downloads, { recursive: true, force: true });
     const chrome = await Chrome.start(program, home, { headless: this.options.headless ?? !this.screen });
-    const open: Open = { chrome, tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
+    const open: Open = { chrome, holds: new Holds(chrome, join(home, "BotDesk held sites.json")), tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
     chrome.on(({ method, params }) => {
       if (method === "Browser.downloadWillBegin") this.downloads(open, String(params.guid), String(params.frameId), String(params.suggestedFilename), String(params.url));
       else if (method === "Browser.downloadProgress") {

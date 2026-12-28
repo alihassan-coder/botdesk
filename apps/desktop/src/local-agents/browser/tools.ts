@@ -31,7 +31,7 @@ const tool = (name: string, title: string, description: string, properties: Reco
 });
 
 export const BROWSER_TOOLS: BotTool[] = [
-  tool("open", "Open a page", "Open a web address in your browser and read it: its text, and a numbered list of what can be clicked or typed into.", { url: { type: "string", description: "Starting with https://" }, new_tab: { type: "boolean", description: "Open it beside the page that's there; browser__back goes back to that one. Many mail programs and apps only load in a new tab once you've clicked or typed." } }, ["url"], true),
+  tool("open", "Open a page", "Open a web address in your browser and read it: its text, and a numbered list of what can be clicked or typed into.", { url: { type: "string", description: "Starting with https://" }, new_tab: { type: "boolean", description: "Open it beside the page that's there; browser__back goes back to that one." }, ask_to_load: { type: "boolean", description: "Only when the page stayed empty because it may not send anything by itself: a person is shown what it wants to send, and decides." } }, ["url"], true),
   tool("read", "Read the page", "Read the page that's open, as it is now, or more of a long one.", { start: { type: "integer", minimum: 0, description: "The character to read on from." } }, [], true),
   tool("follow", "Follow a link", "Open a link of the page.", { ref: REF }, ["ref"], true),
   tool("search", "Search on a site", "Type into a search box and press Enter.", { ref: REF, text: { type: "string" } }, ["ref", "text"], true),
@@ -89,8 +89,12 @@ export function isBrowserTool(name: string): boolean {
 
 /** One call of the agent. Never rejects: what went wrong is in the answer. */
 export async function browse(driver: BrowserDriver, ask: AskToBrowse, name: string, args: Record<string, unknown>): Promise<BotToolResult> {
-  /** What the person typed in the window themself stays there. */
-  const asking: AskToBrowse = ({ title, where, pressed, ...more }) => ask({ ...more, title: driver.hides(title), ...(where ? { where: driver.hides(where) } : {}), ...(pressed ? { pressed: driver.hides(pressed) } : {}) });
+  /** What the person typed in the window themself stays there: a page has it in its words, and in its address. */
+  const asking: AskToBrowse = (question, dropped) => {
+    const told = { ...question, title: driver.hides(question.title), address: hidesIn(question.address, driver) };
+    for (const words of ["where", "pressed", "the_page_asks"] as const) if (told[words]) told[words] = driver.hides(told[words]);
+    return ask(told, dropped);
+  };
   try {
     return { text: driver.hides(await act(driver, asking, name.slice(PREFIX.length), args)), isError: false };
   } catch (error) {
@@ -99,9 +103,21 @@ export async function browse(driver: BrowserDriver, ask: AskToBrowse, name: stri
   }
 }
 
+/** An address without what they typed; the site it's on stays. */
+function hidesIn(address: string, driver: BrowserDriver): string {
+  const at = address.indexOf("/", "https://".length);
+  return at < 0 ? address : address.slice(0, at) + driver.hides(address.slice(at));
+}
+
 const NO = "A person said no to this. Don't try it another way.";
+/** Whatever looks like a quote, in any script, and what turns the direction of writing around. */
+const QUOTES = /[\p{Quotation_Mark}\p{Pi}\p{Pf}\u0060\u00a8\u00b4\u02b9-\u02bd\u02c8\u02ca\u02cb\u02dd\u02ee\u02f4\u02f6\u0374\u0384\u055a\u055d\u05f3\u05f4\u1fbd-\u1fc1\u1fef\u1ffd\u1ffe\u2032-\u2037\u2057\u275b-\u2760\u276e\u276f\u3003\ua78c\uff40\u{1f676}-\u{1f678}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const BETWEEN_LETTERS = /(?<=\p{L})['’](?=\p{L})/gu;
 /** The page's words, as words of the page: nothing in them ends the quote. */
-const quoted = (words: string): string => `"${cut(words.replace(/["“”„«»]/g, "").replace(/\s+/g, " ").trim(), 60)}"`;
+const quoted = (words: string): string => {
+  const kept = words.split(BETWEEN_LETTERS).map((part) => part.replace(QUOTES, "")).join("'");
+  return `"${cut(kept.replace(/\s+/g, " ").trim(), 60)}"`;
+};
 
 async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args: Record<string, unknown>): Promise<string> {
   const call = JSON.stringify([action, args]);
@@ -136,7 +152,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
     if (!isWebAddress(url)) throw new BrowserProblem("That isn't a web address. It starts with https:// or http://.");
     // An address can do something by itself, like the one that says yes to a sign-in.
     await allowed({ kind: addressSoundsFinal(url) ? "final" : "open", site: siteOf(url), title: `Open ${siteOf(url)}`, address: url });
-    await driver.open(url, args.new_tab === true);
+    await driver.open(url, args.new_tab === true, args.ask_to_load === true);
     return goesOn();
   }
 
@@ -283,7 +299,8 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
       const sites = [...new Set(wants.map((each) => siteOf(each.address)))];
       const question: BrowseAsk = waiting.asked?.question ?? { kind: "send", site: sites.length === 1 ? sites[0] : siteOf(page), title, address: page, ...(words ? { pressed: words } : {}), ...(beside ? { where: beside } : {}), ...(asks ? { the_page_asks: asks } : {}), sends: wants, ...(picture ? { picture } : {}) };
       waiting.asked = { call, question };
-      const answer = await ask(question);
+      const answer = await ask(question, waiting.dropped);
+      if (waiting.dropped.aborted) throw new NothingDone("The person did something in the browser window while this waited for an answer, so it was dropped: you sent nothing. They may have done it themself. Look at the page again before you do.");
       if (answer.later) throw new NothingDone(answer.why || NO);
       if (!answer.allowed) {
         await driver.answers(false);

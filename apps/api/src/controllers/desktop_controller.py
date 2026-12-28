@@ -30,6 +30,7 @@ from src.schemas.desktop import (
     LocalTurnOut,
     PermissionAnswer,
     PermissionAsk,
+    PermissionWithdraw,
     ToolCallAnswer,
     ToolCallIn,
     TurnFinish,
@@ -177,10 +178,17 @@ async def ask_permission(
 
 
 async def withdraw_permission(
-    db: AsyncSession, runs: RunManager, desktop: Desktop, turn_id: uuid.UUID, request_id: str
+    db: AsyncSession,
+    runs: RunManager,
+    desktop: Desktop,
+    turn_id: uuid.UUID,
+    request_id: str,
+    withdraw: PermissionWithdraw,
 ) -> None:
     thread_id = await local_turn_service.thread_of(db, desktop.id, turn_id)
-    await local_turn_service.withdraw_permission(db, desktop.id, turn_id, request_id)
+    await local_turn_service.withdraw_permission(
+        db, desktop.id, turn_id, request_id, person_acted=withdraw.why == "person-acted"
+    )
     await db.commit()
     runs.bus.announce(thread_id)  # the approval card ends for people looking at the chat
 

@@ -276,17 +276,40 @@ const IBAN_LENGTH: Record<string, number> = Object.fromEntries(
 );
 
 /** Text with a payment card's number or a bank account's (IBAN) in it, however it's spaced. */
-export function holdsAccountNumber(text: string): boolean {
-  const read = plain(text).replace(/\p{Nd}/gu, (digit) => {
-    const zero = ZEROS.find((start) => digit.codePointAt(0)! >= start && digit.codePointAt(0)! < start + 10);
-    return zero === undefined ? digit : String(digit.codePointAt(0)! - zero);
-  });
-  const cards = read.match(/(?<!\d)\d(?:[ .\-/]{0,2}\d){12,18}(?!\d)/g) ?? [];
-  if (cards.some((card) => isCard(card.replace(/\D/g, "")))) return true;
-  return [...read.toUpperCase().matchAll(/(?<![A-Z0-9])(?=([A-Z]{2})\d{2})/g)].some((match) => {
-    const letters = read.toUpperCase().slice(match.index).replace(/[^A-Z0-9]/g, "").slice(0, IBAN_LENGTH[match[1]] ?? 0);
-    return letters.length > 0 && letters.length === IBAN_LENGTH[match[1]] && isIban(letters);
-  });
+export const holdsAccountNumber = (text: string): boolean => accountNumbers(text).length > 0;
+
+/** The text with only those numbers covered, up to their last four. */
+export function withoutAccountNumbers(text: string): string {
+  let left = "";
+  let at = 0;
+  for (const { start, end, last } of accountNumbers(text)) {
+    left += `${text.slice(at, start)}[a card or account number ending in ${last}]`;
+    at = end;
+  }
+  return left + text.slice(at);
+}
+
+/** Where they are in it. */
+function accountNumbers(text: string): { start: number; end: number; last: string }[] {
+  // Read as `plain` does, and with one kind of digits, letter by letter: so that each keeps its place.
+  let read = "";
+  const places: { start: number; end: number }[] = [];
+  let at = 0;
+  for (const letter of text) {
+    const code = letter.codePointAt(0)!;
+    const zero = /\p{Nd}/u.test(letter) ? ZEROS.find((start) => code >= start && code < start + 10) : undefined;
+    const as = (zero === undefined ? plain(letter) : String(code - zero)).toUpperCase();
+    read += as;
+    for (let unit = 0; unit < as.length; unit++) places.push({ start: at, end: at + letter.length });
+    at += letter.length;
+  }
+  const found = [...read.matchAll(/(?<!\d)\d(?:[ .\-/]{0,2}\d){12,18}(?!\d)/g)].filter(([card]) => isCard(card.replace(/\D/g, ""))).map(({ index, 0: card }) => ({ from: index, to: index + card.length }));
+  for (const { index, 1: country } of read.matchAll(/(?<![A-Z0-9])(?=([A-Z]{2})\d{2})/g)) {
+    const letters = [...read.slice(index, index + 400).matchAll(/[A-Z0-9]/g)].slice(0, IBAN_LENGTH[country] ?? 0);
+    if (letters.length > 0 && letters.length === IBAN_LENGTH[country] && isIban(letters.map(([each]) => each).join(""))) found.push({ from: index, to: index + letters.at(-1)!.index + 1 });
+  }
+  const spans = found.sort((one, other) => one.from - other.from).filter(({ from }, each, all) => each === 0 || from >= all[each - 1].to);
+  return spans.map(({ from, to }) => ({ start: places[from].start, end: places[to - 1].end, last: read.slice(from, to).replace(/[^A-Z0-9]/g, "").slice(-4) }));
 }
 
 /** Of a card network, with the right check digit (Luhn). */

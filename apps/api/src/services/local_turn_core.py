@@ -236,13 +236,16 @@ async def end(
     await announce(db, turn, desktop_name)
 
 
-async def expire_questions(db: AsyncSession, turn: LocalTurn, approval_ids: Sequence[uuid.UUID] | None = None) -> None:
-    """Questions nobody answered expire (these, or all of the turn's), and people see them end."""
+async def expire_questions(
+    db: AsyncSession, turn: LocalTurn, approval_ids: Sequence[uuid.UUID] | None = None, *, why: str | None = None
+) -> None:
+    """Questions nobody answered expire (these, or all of the turn's), and people see them end, and `why` if it's
+    said."""
     if approval_ids is None:
         pending = select(Approval.id).where(Approval.local_turn_id == turn.id, Approval.status == "pending")
         approval_ids = list(await db.scalars(pending))
     for approval_id in approval_ids:
-        if await approval_service.expire(db, approval_id):
+        if await approval_service.expire(db, approval_id, why=why):
             view = await approval_service.view_by_id(db, approval_id)
             data = {"approval": approval_service.local_approval_json(view)}
             add_event(

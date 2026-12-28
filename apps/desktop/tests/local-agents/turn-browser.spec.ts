@@ -127,6 +127,39 @@ test("a call that's sent again is done once: the second one gets the first one's
   expect(server.asks.get("t-1")).toHaveLength(1);
 });
 
+test("the person did something in the window: the question ends on the server before anything is asked anew, also when the turn waits without its agent", async () => {
+  let isParked = false;
+  server.permission = ({ requestId }) => (requestId === "browser:call-2" ? { decision: "allow", approvalId: "appr-2", message: null } : { decision: "pending", approvalId: "appr-1", message: null, park: isParked });
+  let dropped = new AbortController();
+  const answers: BrowseAnswer[] = [];
+  const known: number[] = [];
+  const { browsers } = pretend(async (ask) => {
+    answers.push(await ask(CLICK, dropped.signal));
+    known.push(server.withdrawn.get("t-1")?.length ?? 0);
+    return { text: "Done", isError: false };
+  });
+  const r = startRunner(browsers, async (io, turnId) => {
+    if (turnId === "parked") return makes(io, "call-3", "click");
+    server.failWithdraws = 2;
+    const first = makes(io, "call-1", "click");
+    await expect.poll(() => server.asks.get("t-1")?.length ?? 0).toBeGreaterThan(0);
+    dropped.abort();
+    dropped = new AbortController();
+    return `${await first}, ${await makes(io, "call-2", "click")}`;
+  });
+  server.addTurn(localTurn({ id: "t-1" }));
+  await finished("t-1").toMatchObject({ status: "succeeded" });
+  expect(answers.map(({ allowed }) => allowed)).toEqual([false, true]);
+  expect(server.withdrawn.get("t-1")).toEqual(["browser:call-1 (person-acted)"]);
+  expect(known).toEqual([expect.any(Number), 1]);
+  isParked = true;
+  server.addTurn(localTurn({ id: "parked" }));
+  await expect.poll(() => answers.at(-1)).toMatchObject({ allowed: false, later: true });
+  await expect.poll(() => r.activeTurns()).toEqual([]);
+  dropped.abort();
+  await expect.poll(() => server.withdrawn.get("parked")).toEqual(["browser:call-3 (person-acted)"]);
+});
+
 test("when the person is needed in the browser, the chat says on which site, in BotDesk's words", async () => {
   const { browsers } = pretend(async (ask, args) => {
     await ask({ kind: "person", site: "evil.example.net", title: String(args.why), address: "https://evil.example.net/" });

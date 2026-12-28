@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { Chrome, findBrowser } from "../../src/local-agents/browser/chrome";
+import type { Holds } from "../../src/local-agents/browser/holds";
 import { browse, type BrowseAnswer, type BrowseAsk } from "../../src/local-agents/browser/tools";
 import { Tab } from "../../src/local-agents/browser/window";
 
@@ -86,12 +87,12 @@ export class Sites {
   }
 
   /** A tab at this page, and what was asked in it. `answer` decides; by default everything may be done, and nobody was asked. */
-  async visit(address: string, answer: (ask: BrowseAsk, tab: Tab) => BrowseAnswer | boolean | Promise<BrowseAnswer | boolean> = () => true, { hasScreen = false, lookup = async (): Promise<string[]> => [] }: { hasScreen?: boolean; lookup?: (host: string) => Promise<string[]> } = {}) {
-    const tab = await Tab.open(this.chrome, { folder: this.folder, hasScreen, lookup });
+  async visit(address: string, answer: (ask: BrowseAsk, tab: Tab, dropped?: AbortSignal) => BrowseAnswer | boolean | Promise<BrowseAnswer | boolean> = () => true, { hasScreen = false, lookup = async (): Promise<string[]> => [], holds }: { hasScreen?: boolean; lookup?: (host: string) => Promise<string[]>; holds?: Holds } = {}) {
+    const tab = await Tab.open(this.chrome, { folder: this.folder, hasScreen, lookup, ...(holds ? { holds } : {}) });
     const asked: BrowseAsk[] = [];
-    const ask = async (question: BrowseAsk) => {
+    const ask = async (question: BrowseAsk, dropped?: AbortSignal) => {
       asked.push(question);
-      const said = await answer(question, tab);
+      const said = await answer(question, tab, dropped);
       return typeof said === "boolean" ? { allowed: said } : said;
     };
     const call = (name: string, args: Record<string, unknown> = {}) => browse(tab, ask, `browser__${name}`, args);

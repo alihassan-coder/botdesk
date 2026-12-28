@@ -61,7 +61,7 @@ test("a message waits for a yes, and goes as it was shown; what keeps the line o
   await settle();
   expect(said()).toEqual(["hello"]); // while it only loaded
   expect((await use("click", "Order")).text).toContain('got {"type":"order","total":"51.25"}');
-  expect([before, card()]).toEqual([[["hello"]], ["MESSAGE /line", "type: order", "total: 51.25"]]);
+  expect([before, card()]).toEqual([[["hello"]], ["MESSAGE /line", "total: 51.25", "type: order"]]);
   expect(said()).toEqual(["hello", '{"type":"order","total":"51.25"}']);
   expect(sites.sent.length).toBeGreaterThan(pings + 2);
   await use("click", "Three");

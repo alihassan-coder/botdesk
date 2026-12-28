@@ -1,7 +1,8 @@
 /*
  * What pages say over an open line (a WebSocket) in the bots' browser (ADR 0064). It isn't a request, so Chrome can't hold
  * it; a script that's in every page and worker before their own does. It keeps the browser's own way to send to itself, and
- * each message waits there until this app lets it go, as a request does. Other lines that can't be read are closed.
+ * each message waits there until this app lets it go, as a request does. Other lines that can't be read are closed, and
+ * so are ways to send something once the page is gone.
  */
 import { randomBytes } from "node:crypto";
 import type { PageRequest } from "./sending";
@@ -33,6 +34,8 @@ const script = (secret: string): string => `(() => {
   const guards = (its) => {
     delete its.WebTransport;
     delete its.WebSocketStream;
+    delete its.fetchLater; // where the browser has it all the same, under another name of the feature
+    delete its.ServiceWorkerRegistration?.prototype.backgroundFetch;
     if (its.RTCDataChannel) its.RTCDataChannel.prototype.send = function send() {};
     const native = its.WebSocket.prototype.send;
     try { if (native(secret, secret) === secret) return; } catch {} // it's in there already

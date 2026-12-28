@@ -171,7 +171,8 @@ export class FakeDesktopServer {
     const withdraw = path.match(/^\/desktop\/turns\/([^/]+)\/permissions\/([^/]+)\/withdraw$/);
     if (withdraw && request.method === "POST") {
       const [, turnId, requestId] = withdraw;
-      this.withdrawn.set(turnId, [...(this.withdrawn.get(turnId) ?? []), decodeURIComponent(requestId)]);
+      const why = (body as { why?: string } | null)?.why;
+      this.withdrawn.set(turnId, [...(this.withdrawn.get(turnId) ?? []), `${decodeURIComponent(requestId)}${why ? ` (${why})` : ""}`]);
       return json(204);
     }
     const withdrawCall = path.match(/^\/desktop\/turns\/([^/]+)\/tool-calls\/([^/]+)\/withdraw$/);

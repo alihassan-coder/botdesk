@@ -75,8 +75,23 @@ export class Sites {
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
     this.port = (this.server.address() as AddressInfo).port;
     this.folder = await mkdtemp(join(tmpdir(), "botdesk-sites-"));
+    await this.opens();
+  }
+
+  /** Closes the browser as a person would, and starts it again: what sites keep in it is still there. */
+  async again(): Promise<void> {
+    await this.chrome.close();
+    await this.opens();
+  }
+
+  /** Where the browser keeps what sites save, and what BotDesk writes beside it. */
+  get profile(): string {
+    return join(this.folder, "profile");
+  }
+
+  private async opens(): Promise<void> {
     const args = [`--host-resolver-rules=${["*.example.com", "*.example.org", "*.example.net", "*.cookiebot.com"].map((site) => `MAP ${site} 127.0.0.1`).join(", ")}`];
-    this.chrome = await Chrome.start(program!, join(this.folder, "profile"), { headless: true, args });
+    this.chrome = await Chrome.start(program!, this.profile, { headless: true, args });
   }
 
   async stop(): Promise<void> {

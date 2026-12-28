@@ -42,6 +42,9 @@ class HeldRequest(ApiModel):
 
 # Of what the app says about its browser: what a page wrote. The card keeps it apart from what BotDesk says itself.
 PAGE_WORDS = {"pressed": "It says", "where": "Around it", "the_page_asks": "The page asked"}
+# What a page wants to send, and someone said no to before: to just that, or to something that differs from it by a
+# small number only. The app keeps that, and says it (ADR 0064).
+RefusedBefore = Literal["this", "alike"]
 
 
 class Decider(ApiModel):
@@ -150,6 +153,7 @@ class ApprovalOut(ApiModel):
     filled: list[PreviewLine] = Field(default_factory=list)
     sends: list[HeldRequest] = Field(default_factory=list)
     page_words: list[PreviewLine] = Field(default_factory=list)
+    refused_before: RefusedBefore | None = None
     has_picture: bool = False  # of the window, at /picture: only for whoever may decide it
     status: ApprovalStatus
     requested_at: datetime

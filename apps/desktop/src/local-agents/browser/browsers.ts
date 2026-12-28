@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
 import { Chrome, findBrowser, hasScreen } from "./chrome";
 import { BrowserProblem, type AskToBrowse, type BrowserDriver, type Reach } from "./driver";
-import { Holds } from "./holds";
+import { Holds, type AskAgain } from "./holds";
 import { siteOf } from "./page";
 import { browse } from "./tools";
 import { FROM_THE_WEB, Tab } from "./window";
@@ -32,6 +32,8 @@ export interface BrowsersOptions {
   idleMs?: number;
   /** In bytes. */
   maxDownload?: number;
+  /** Asks the person over the window about something they said no to before. */
+  asks?: AskAgain;
   /** Takes away a folder with all that's in it. */
   remove?: (folder: string) => Promise<void>;
 }
@@ -208,6 +210,7 @@ export class Browsers {
         return tab()?.files ?? [];
       },
       answers: (yes) => there().answers(yes),
+      drops: () => tab()?.drops(),
       hides: (text) => tab()?.hides(text) ?? text,
       tell: (note) => tab()?.tell(note),
       before: () => there().before(),
@@ -261,7 +264,7 @@ export class Browsers {
     const downloads = join(home, "BotDesk downloads");
     await rm(downloads, { recursive: true, force: true });
     const chrome = await Chrome.start(program, home, { headless: this.options.headless ?? !this.screen });
-    const open: Open = { chrome, holds: new Holds(chrome, join(home, "BotDesk held sites.json")), tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
+    const open: Open = { chrome, holds: new Holds(chrome, join(home, "BotDesk held sites.json"), this.screen ? (this.options.asks ?? null) : null), tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
     chrome.on(({ method, params }) => {
       if (method === "Browser.downloadWillBegin") this.downloads(open, String(params.guid), String(params.frameId), String(params.suggestedFilename), String(params.url));
       else if (method === "Browser.downloadProgress") {

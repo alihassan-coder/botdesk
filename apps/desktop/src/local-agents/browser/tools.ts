@@ -111,7 +111,7 @@ function hidesIn(address: string, driver: BrowserDriver): string {
 
 const NO = "A person said no to this. Don't try it another way.";
 /** Whatever looks like a quote, in any script, and what turns the direction of writing around. */
-const QUOTES = /[\p{Quotation_Mark}\p{Pi}\p{Pf}\u0060\u00a8\u00b4\u02b9-\u02bd\u02c8\u02ca\u02cb\u02dd\u02ee\u02f4\u02f6\u0374\u0384\u055a\u055d\u05f3\u05f4\u1fbd-\u1fc1\u1fef\u1ffd\u1ffe\u2032-\u2037\u2057\u275b-\u2760\u276e\u276f\u3003\ua78c\uff40\u{1f676}-\u{1f678}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const QUOTES = /[\p{Quotation_Mark}\p{Pi}\p{Pf}\u0060\u00a8\u00b4\u02b9-\u02bd\u02c8\u02ca\u02cb\u02dd\u02ee\u02f4\u02f6\u0374\u0384\u055a\u055d\u05f3\u05f4\u1fbd-\u1fc1\u1fef\u1ffd\u1ffe\u2032-\u2037\u2057\u275b-\u2760\u276e\u276f\u3003\ua78c\uff40\u{1f676}-\u{1f678}\u1426\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 const BETWEEN_LETTERS = /(?<=\p{L})['’](?=\p{L})/gu;
 /** The page's words, as words of the page: nothing in them ends the quote. */
 const quoted = (words: string): string => {
@@ -143,7 +143,7 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   if ([driver.left, ...driver.files].some((each) => each?.asked?.call === call)) return after();
   if (driver.left?.asked) {
     driver.tell(`Nobody had answered yet about what the page wanted to send before (${driver.left.asked.question.title}), so it wasn't sent.`);
-    await driver.answers(false);
+    driver.drops();
   }
   if (driver.isLate) await sends(); // what came of the last step after that was over
 
@@ -295,15 +295,16 @@ async function act(driver: BrowserDriver, ask: AskToBrowse, action: string, args
   async function sends(): Promise<boolean> {
     let isSent = false;
     for (let waiting = await driver.waits(); waiting; waiting = await driver.waits()) {
-      const { title, words, where: beside, address: page, sends: wants, asks, picture } = waiting;
+      const { title, words, where: beside, address: page, sends: wants, asks, before, picture } = waiting;
       const sites = [...new Set(wants.map((each) => siteOf(each.address)))];
-      const question: BrowseAsk = waiting.asked?.question ?? { kind: "send", site: sites.length === 1 ? sites[0] : siteOf(page), title, address: page, ...(words ? { pressed: words } : {}), ...(beside ? { where: beside } : {}), ...(asks ? { the_page_asks: asks } : {}), sends: wants, ...(picture ? { picture } : {}) };
+      const question: BrowseAsk = waiting.asked?.question ?? { kind: "send", site: sites.length === 1 ? sites[0] : siteOf(page), title, address: page, ...(words ? { pressed: words } : {}), ...(beside ? { where: beside } : {}), ...(asks ? { the_page_asks: asks } : {}), ...(before ? { refused_before: before } : {}), sends: wants, ...(picture ? { picture } : {}) };
       waiting.asked = { call, question };
       const answer = await ask(question, waiting.dropped);
       if (waiting.dropped.aborted) throw new NothingDone("The person did something in the browser window while this waited for an answer, so it was dropped: you sent nothing. They may have done it themself. Look at the page again before you do.");
       if (answer.later) throw new NothingDone(answer.why || NO);
       if (!answer.allowed) {
-        await driver.answers(false);
+        if (answer.isNobodys) driver.drops();
+        else await driver.answers(false);
         throw new NothingDone(`${answer.why || NO}\nIt wasn't sent. The page may look as if it was.`);
       }
       driver.keepTo({ sites: [siteOf(page), ...sites], elsewhere: answer.elsewhere === true, address: wants[0].address, isFinal: true });

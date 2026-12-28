@@ -358,6 +358,7 @@ export interface ApiApproval {
   filled?: { label: string; value: string }[];
   sends?: { method: string; address: string; fields: { label: string; value: string; covered: "private" | "typed" | null }[]; unread: string }[];
   pageWords?: { label: string; value: string }[];
+  refusedBefore?: "this" | "alike" | null;
   hasPicture?: boolean;
   status: ApiApprovalStatus;
   requestedAt: string;

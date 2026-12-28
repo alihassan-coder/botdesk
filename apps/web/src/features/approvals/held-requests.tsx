@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { ChevronRight, EyeOff, Globe } from "lucide-react";
+import { ChevronRight, EyeOff, Globe, History } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Approval, HeldRequest } from "@/data/types";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,7 @@ const isMoney = ({ label, value }: SentField) => /[$€£¥₹]\s?\d|\d\s?[$€�
  * What the website wrote stands by itself, marked as its words: it can call itself anything.
  */
 export function HeldRequests({ approval }: { approval: Approval }) {
-  const { sends = [], pageWords = [] } = approval;
+  const { sends = [], pageWords = [], refusedBefore } = approval;
   const id = useId();
   return (
     <>
@@ -31,6 +31,11 @@ export function HeldRequests({ approval }: { approval: Approval }) {
           <p id={`${id}-sends`} className="text-xs text-muted-foreground">
             {sends.length === 1 ? "What the page wants to send. It waits for you." : `The page wants to send ${sends.length} things. They wait for you, and go together or not at all.`}
           </p>
+          {refusedBefore && (
+            <p className="mt-2 flex items-center gap-1.5 text-[13px] font-medium text-destructive">
+              <History className="size-3.5 shrink-0" aria-hidden /> {refusedBefore === "this" ? "You said no to this before." : "You said no to something like this before."}
+            </p>
+          )}
           <Requests sends={sends} />
         </div>
       )}

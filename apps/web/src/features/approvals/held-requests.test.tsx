@@ -56,6 +56,17 @@ describe("what a page wants to send, on its card", () => {
     expect(screen.getAllByText(/Approved by BotDesk/)).toHaveLength(1);
   });
 
+  it("says so when someone said no to it before, or to something like it, and only then", async () => {
+    const first = await showCard();
+    expect(screen.queryByText(/^You said no to/)).toBeNull();
+    first.unmount();
+    const same = await showCard({ refusedBefore: "this" });
+    expect(screen.getByText("You said no to this before.")).toBeInTheDocument();
+    same.unmount();
+    await showCard({ refusedBefore: "alike" });
+    expect(screen.getByText("You said no to something like this before.")).toBeInTheDocument();
+  });
+
   it("several at once say that they go together", async () => {
     const [one] = approval().sends;
     await showCard({ sends: [one, { ...one, address: "https://shop.example.com/pay", fields: [], unread: "" }] });

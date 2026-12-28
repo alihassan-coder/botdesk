@@ -13,6 +13,7 @@ const order = (total: string) => `line.send(JSON.stringify({ type: 'order', tota
 const sites = new Sites({
   "/shop": line(`${button("Order", order("51.25").replaceAll('"', "'"))}${button("Three", "for (const text of ['one', 'two', 'three']) line.send(text)")}${button("Bytes", "const bytes = new Uint8Array([104, 105]); line.send(bytes); bytes[0] = 72")}${button("Blob", "line.send(new Blob(['from a blob']))")}`),
   "/talks": line(`<button type="button" onclick="document.title='Pressed'">Show</button><script>setInterval(() => line.send('typing…'), 400)</script>`),
+  "/watches": line("<script>setInterval(() => line.readyState === 1 && line.send('looking at this'), 400)</script>"),
   "/more": line(button("Go on", "let at = 0; line.addEventListener('message', ({ data }) => data.startsWith('got no.') && line.send('no. ' + ++at)); line.send('no. ' + ++at)")),
   "/part.js": "importScripts('/line.js')",
   "/line.js": "const line = new WebSocket('ws://' + location.host + '/line'); line.onopen = () => line.send('imported')",
@@ -107,17 +108,23 @@ test("a page that goes on and on: a person is asked five times for one press, an
   await close();
 });
 
-test("what a page says by itself, once the bot has used it, isn't sent, and the bot hears that once", async () => {
+test("what a page said all the time before the bot did anything there goes on; what one says by itself since then isn't sent, and the bot hears that once", async () => {
   const { use, call, questions, close } = await sites.visit(at("/talks"));
   await settle(1_000);
   expect(said().length).toBeGreaterThan(1); // while it only loaded
-  const shown = await use("click", "Show");
-  expect(shown.text).toContain("Title: Pressed");
-  expect(shown.text).toContain("nothing was sent");
-  const before = said().length;
+  expect((await use("click", "Show")).text).toContain("Title: Pressed");
+  const then = said().length;
+  await settle(900);
+  expect(said().length).toBeGreaterThan(then);
+  expect((await call("read")).text).not.toContain("nothing was sent");
+  sites.sent.length = 0;
+  const opened = (await call("open", { url: at("/watches") })).text;
+  await settle(1_000);
+  const heard = [opened, (await call("read")).text].filter((text) => text.includes("nothing was sent"));
+  expect(heard).toHaveLength(1);
   await settle(900);
   expect((await call("read")).text).not.toContain("nothing was sent");
-  expect([questions(), said().length]).toEqual([[], before]);
+  expect([questions().filter(({ kind }) => kind === "send"), said()]).toEqual([[], ["hello"]]); // the first page had said that by itself, too
   await close();
 });
 

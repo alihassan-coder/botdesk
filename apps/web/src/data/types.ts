@@ -489,6 +489,8 @@ export interface Approval {
   sends?: HeldRequest[];
   /** What the page itself says about it: never BotDesk's words. */
   pageWords?: { label: string; value: string }[];
+  /** Someone said no before: to just what the page wants to send, or to something nearly the same. */
+  refusedBefore?: "this" | "alike";
   /** There's a picture of the window, for whoever may decide it (`useApprovalPictureUrl`). */
   hasPicture?: boolean;
   /** What the bot asked for, and the schema the Edit form is built from. */

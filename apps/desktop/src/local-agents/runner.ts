@@ -542,7 +542,7 @@ export class Runner {
       }
       // All of what the person's yes is for goes along, so that the server never gives it to anything else.
       const input = { site, action: title, address, ...more };
-      if (Buffer.byteLength(JSON.stringify(input)) > MAX_BROWSE_INPUT) return { allowed: false, why: "That's too long to show to a person before it's done. Do it in smaller parts, or ask them to do it with browser__ask_person." };
+      if (Buffer.byteLength(JSON.stringify(input)) > MAX_BROWSE_INPUT) return { allowed: false, isNobodys: true, why: "That's too long to show to a person before it's done. Do it in smaller parts, or ask them to do it with browser__ask_person." };
       const question: PermissionAsk = { requestId: ++questions === 1 ? id : `${id}#${questions}`, tool: "browser", kind: STEP_OF[kind], title, summary: more.text ?? address, input, ...(picture && picture.length <= MAX_BROWSE_PICTURE ? { picture: picture.toString("base64") } : {}) };
       // The same question asked anew would get a yes that was meant for what was dropped.
       await Promise.race([Promise.all(this.dropping), aborted(signal), aborted(withdrawn)]);
@@ -558,9 +558,9 @@ export class Runner {
       running.waits.call(call.callId, null);
       if (answer === null || signal.aborted) {
         cutOff = true;
-        return { allowed: false, why: TURN_STOPPED, later: goesOnLater(running) };
+        return { allowed: false, isNobodys: true, why: TURN_STOPPED, later: goesOnLater(running) };
       }
-      if (withdrawn.aborted) return { allowed: false, why: "The tool stopped waiting for an answer, so nothing was done." };
+      if (withdrawn.aborted) return { allowed: false, isNobodys: true, why: "The tool stopped waiting for an answer, so nothing was done." };
       if (answer.decision !== "allow") return { allowed: false, ...(answer.message ? { why: answer.message } : {}) };
       step = { title: cut(title, 200), kind: question.kind as BrowseStep };
       batch.push({ type: "step", id, ...step, status: "running" });

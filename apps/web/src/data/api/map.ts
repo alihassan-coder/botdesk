@@ -148,6 +148,7 @@ export function toApproval(a: ApiApproval): Approval {
     ...(a.filled?.length ? { filled: a.filled } : {}),
     ...(a.sends?.length ? { sends: a.sends.map(({ fields, unread, ...request }) => ({ ...request, fields: fields.map(({ covered, ...field }) => (covered ? { ...field, covered } : field)), ...(unread ? { unread } : {}) })) } : {}),
     ...(a.pageWords?.length ? { pageWords: a.pageWords } : {}),
+    ...(a.refusedBefore ? { refusedBefore: a.refusedBefore } : {}),
     ...(a.hasPicture ? { hasPicture: true } : {}),
     ...(a.note ? { note: a.note } : {}),
     ...(a.record ? { record: toApprovalRecord(a.record) } : {}),

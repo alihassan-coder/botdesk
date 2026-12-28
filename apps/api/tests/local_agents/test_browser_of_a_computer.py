@@ -461,6 +461,25 @@ async def test_an_address_can_be_always_let_through_with_its_operation(desk: Des
     assert (kind["accountLabel"], kind["stillAsksWhenTainted"]) == ("Ali's PC", False)
 
 
+async def test_what_someone_said_no_to_before_is_always_asked_and_its_card_says_so(desk: Desk) -> None:
+    turn = await working(desk)
+    await decide(desk, await ask(desk, turn, "site-send", "1", sends=[held()]), remember={})
+    assert (await ask(desk, turn, "site-send", "2", sends=[held()]))["decision"] == "allow"  # the rule
+
+    again = await ask(desk, turn, "site-send", "3", sends=[held()], refused_before="this")
+
+    assert again["decision"] == "pending"
+    shown = await card(desk, again)
+    assert (shown["refusedBefore"], shown["alwaysAllow"]) == ("this", None)
+    assert "Refused before" not in [line["label"] for line in shown["preview"]]
+    other = await ask(desk, turn, "site-send", "4", sends=[held("/api/order")])
+    assert (await card(desk, other))["refusedBefore"] is None
+
+    question = {"requestId": "5", "tool": "browser", "kind": "site-send", "title": "Click"}
+    wrong = {"input": {"site": SHOP, "sends": [held()], "refused_before": "maybe"}}
+    assert (await desk.post(turn["id"], "permissions", question | wrong)).status_code == 422
+
+
 async def test_a_no_to_one_of_several_takes_the_rule_with_it(desk: Desk) -> None:
     turn = await working(desk)
     await decide(desk, await ask(desk, turn, "site-send", "1", sends=[held()]), remember={})

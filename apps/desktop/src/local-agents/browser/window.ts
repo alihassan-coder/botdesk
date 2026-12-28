@@ -598,10 +598,10 @@ export class Tab implements BrowserDriver, Taker {
     const isPersons = sheet.persons && !isPassedOn && Date.now() - this.pressed > BOTS_MS;
     const before = isPage && this.isOpened(request) ? null : this.holds.before(request);
     const look = isReading(request) ? null : lookOf(request);
-    // Before the bot does anything on it, it's the page that sends, unless the person just pressed something.
-    if (look && sheet.touched !== sheet.document && Date.now() - sheet.pressed > PRESS_MS) this.holds.habits.saw(look, sheet.document);
     // What it says all the time, or goes on with after someone was asked, is no press's.
     const isItsOwn = look !== null && ((this.acted.by === "press" && this.holds.habits.has(look)) || this.asked.some((each) => goesOnWith(each, look)));
+    // Before the bot does anything on it, it's the page that sends, unless the person just pressed something.
+    if (look && sheet.touched !== sheet.document && Date.now() - sheet.pressed > PRESS_MS) this.holds.habits.saw(look, sheet.document);
     if (isPersons && (before || !(isPage && isReading(request)))) {
       const becomes = this.holds.theirs(paused, { at: sheet.pressed, isBots: sheet.isBots }, { typed: this.theirs(false), secrets: this.theirs(true) }, this.wrote);
       if (becomes === "asked") return;

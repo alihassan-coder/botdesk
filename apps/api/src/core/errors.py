@@ -5,6 +5,15 @@ Services stay free of HTTP details: they say *what* went wrong; the status code 
 """
 
 
+def kind_of(error: BaseException) -> str:
+    """What went wrong, for a log: "OperationalError, SQLITE_BUSY". The database's own code says more than the type.
+    Never the error's words: they can hold what somebody wrote, a key or an address."""
+    driver = getattr(error, "orig", None) or error  # SQLAlchemy keeps the driver's error there
+    code = getattr(driver, "sqlite_errorname", None) or getattr(driver, "sqlstate", None)
+    names = [type(error).__name__, str(code or type(driver).__name__)]
+    return ", ".join(dict.fromkeys(names))
+
+
 class AppError(Exception):
     status_code = 400
 

@@ -8,12 +8,18 @@ from typing import Any
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.database import create_engine, create_sessionmaker
 from src.core.tasks import until_empty, until_ended
 
 # About a second in the database, and no table is locked meanwhile.
 SLOW = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000000) SELECT max(i) FROM n")
+# The same with a table, as the outbox and the listener ask: something is still to be fetched when it's done.
+HALFWAY = [
+    f"UPDATE halfway SET v = ({SLOW}) RETURNING id",  # noqa: S608  (our own words)
+    f"SELECT id, ({SLOW}) FROM halfway",  # noqa: S608
+]
 
 
 async def test_whoever_waits_is_cancelled_only_once_they_have_ended() -> None:
@@ -69,6 +75,38 @@ async def test_waiting_in_the_very_turn_the_last_one_ended(monkeypatch: pytest.M
     monkeypatch.setattr(asyncio, "gather", counted)
     await until_empty(tasks)
     assert not tasks
+
+
+async def cancelled_halfway(engine: AsyncEngine, statement: str, times: int) -> None:
+    """The database works on it while whoever asked is cancelled. Afterwards somebody else can write."""
+    async with engine.begin() as db:
+        await db.execute(text("CREATE TABLE halfway (id INTEGER PRIMARY KEY, v INTEGER)"))
+        await db.execute(text("INSERT INTO halfway VALUES (1, 0), (2, 0)"))
+
+    async def work() -> None:
+        async with engine.connect() as db:
+            await db.execute(text(statement))
+            await db.commit()
+
+    task = asyncio.create_task(work())
+    await asyncio.sleep(0.2)
+    for _ in range(times):
+        task.cancel()
+        await asyncio.sleep(0.01)
+    with pytest.raises(asyncio.CancelledError) as kept:  # and with it everything that was going on
+        await task
+    async with engine.begin() as db:
+        await db.execute(text("UPDATE halfway SET v = 1"))
+    del kept
+
+
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("statement", HALFWAY, ids=["update", "select"])
+async def test_what_was_cancelled_halfway_locks_nothing(tmp_path: Path, statement: str, times: int) -> None:
+    """SQLite's file stayed locked for everybody, until Python happened to clean up."""
+    engine = create_engine(f"sqlite+aiosqlite:///{tmp_path.as_posix()}/halfway.db")
+    await cancelled_halfway(engine, statement, times)
+    await engine.dispose()
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # its answer comes too late

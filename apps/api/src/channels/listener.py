@@ -45,6 +45,7 @@ from src.channels.base import (
 )
 from src.channels.slack.socket import Delivery, Hello, SlackLine
 from src.core.database import as_utc, utcnow
+from src.core.errors import kind_of
 from src.core.secrets import SecretUnreadable
 from src.core.tasks import until_ended
 from src.models import ChannelAccount, ChannelApp, ChannelChat
@@ -221,7 +222,7 @@ class AppLine:
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            logger.warning("Slack's listener had trouble (%s)", type(error).__name__)
+            logger.warning("Slack's listener had trouble (%s)", kind_of(error))
 
     # What comes in
 

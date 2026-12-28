@@ -2,7 +2,9 @@
 their way by themselves."""
 
 import asyncio
+import gc
 import uuid
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,6 +74,14 @@ async def all_heard(office: SlackOffice, pump: list[Pump]) -> None:
     office.runs.bus.announce(last)
     await until(lambda: last in pump[0]._not_linked)
     await office.idle()
+
+
+@pytest.fixture
+def no_clean_up() -> Iterator[None]:
+    """Python frees what nobody uses any more whenever it likes. What a test needs mustn't come by that."""
+    gc.disable()
+    yield
+    gc.enable()
 
 
 async def app_out(office: SlackOffice) -> Json:
@@ -210,6 +220,30 @@ async def test_a_line_that_is_stopped_begins_nothing(tmp_path: Path, app_lines: 
         assert line.ended
         await asyncio.sleep(0.01)
         assert not later.is_set()
+
+
+async def test_a_line_that_ends_while_it_notes_something_locks_nothing(
+    tmp_path: Path, app_lines: list[AppLine], no_clean_up: None
+) -> None:
+    """The database was locked for whatever came next: a message wasn't saved, and an answer didn't go out."""
+    async with live_office(tmp_path) as office:
+        line, began = app_lines[-1], asyncio.Event()
+        note = f"UPDATE channel_apps SET name = name WHERE ({SLOW}) > 0 RETURNING id"  # noqa: S608  (our own words)
+
+        async def notes() -> None:
+            async with office.db() as db:
+                await db.execute(text("SELECT 1"))
+                began.set()
+                await db.execute(text(note))
+
+        line._later(notes())
+        await began.wait()
+        await asyncio.sleep(0.1)
+        await line.stop()
+        office.runs.channels.changed.set()
+        await until(lambda: len(office.slack.lines) == 2)
+        await office.says("Hello")
+        assert await titles(office) == ["Hello"]
 
 
 @pytest.mark.parametrize(

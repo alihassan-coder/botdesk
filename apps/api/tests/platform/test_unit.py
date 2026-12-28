@@ -2,8 +2,16 @@
 
 import asyncio
 
+import pytest
+from psycopg.errors import LockNotAvailable
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
+
 from src.core import security
+from src.core.breaker import NotAnswering
 from src.core.config import Settings
+from src.core.database import create_engine
+from src.core.errors import kind_of
 from src.core.handles import make_handle, slugify
 
 
@@ -62,6 +70,20 @@ def test_neon_urls_get_the_async_driver() -> None:
     settings = Settings(database_url="postgresql://u:p@host/db?sslmode=require", _env_file=None)
     assert settings.sqlalchemy_url == "postgresql+psycopg://u:p@host/db?sslmode=require"
     assert Settings(web_origins="http://a, http://b", _env_file=None).allowed_origins == ["http://a", "http://b"]
+
+
+async def test_a_log_says_what_went_wrong_without_its_words() -> None:
+    engine = create_engine("sqlite+aiosqlite://")
+    with pytest.raises(OperationalError) as wrong:
+        async with engine.connect() as db:
+            await db.execute(text("SELECT :said FROM nowhere"), {"said": "what Sara wrote"})
+    await engine.dispose()
+    assert "what Sara wrote" in str(wrong.value)
+    assert kind_of(wrong.value) == "OperationalError, SQLITE_ERROR"
+    assert kind_of(OperationalError("SELECT 1", {}, LockNotAvailable("(sara@acme.dev)"))) == "OperationalError, 55P03"
+    away = NotAnswering("no connection to db.example.com")
+    assert kind_of(OperationalError("SELECT 1", {}, away)) == "OperationalError, NotAnswering"
+    assert kind_of(away) == "NotAnswering"
 
 
 async def test_seed_creates_the_demo_team_once() -> None:

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from src.channels.base import ChannelError, Gone, Refused, Wait
+from src.core.errors import kind_of
 from src.core.tasks import until_ended
 
 logger = logging.getLogger(__name__)
@@ -229,7 +230,7 @@ class SlackLine:
         try:
             await self._handle(Delivery(str(said["type"]), payload))
         except Exception as error:  # not saved, so not confirmed: Slack sends it again
-            logger.warning("A delivery from Slack wasn't saved (%s)", type(error).__name__)
+            logger.warning("A delivery from Slack wasn't saved (%s)", kind_of(error))
             return
         await line.send(json.dumps({"envelope_id": envelope}))
 

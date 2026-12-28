@@ -46,7 +46,7 @@ from src.channels.base import (
 )
 from src.channels.deferred import later_job, send_job
 from src.core.database import as_utc, utcnow
-from src.core.errors import AppError, NotFound
+from src.core.errors import AppError, NotFound, kind_of
 from src.core.secrets import SecretUnreadable
 from src.models import (
     Bot,
@@ -704,8 +704,7 @@ class Pump:
                 except Exception as error:
                     self._may_have_missed = True  # what it had heard is forgotten by now
                     again = min(again * 2, LOOK_AGAIN[1]) if again else LOOK_AGAIN[0]
-                    why = type(error).__name__
-                    logger.warning("Slack wasn't told about something new (%s), again in %.0f s", why, again)
+                    logger.warning("Slack wasn't told about something new (%s), again in %.0f s", kind_of(error), again)
 
     async def _news(self, within: float | None) -> bool:
         """Whether the bus tells something within so many seconds."""

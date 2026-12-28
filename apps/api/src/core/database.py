@@ -90,6 +90,27 @@ def _enforce_sqlite_foreign_keys(engine: AsyncEngine) -> None:
         cursor.close()
 
 
+class _LetsGo(sqlite3.Connection):
+    """SQLite really closes a connection only when its last statement is over, and until then it keeps the
+    transaction and the lock on the whole file. When whoever asked is cancelled before the last row was fetched,
+    SQLAlchemy throws the connection away with that statement still open: nobody else could write until Python happened
+    to clean up."""
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **options)
+        self._cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+
+    def cursor(self, *args: Any, **options: Any) -> Any:
+        cursor = super().cursor(*args, **options)
+        self._cursors.add(cursor)
+        return cursor
+
+    def close(self) -> None:
+        for cursor in list(self._cursors):
+            cursor.close()  # ends its statement
+        super().close()
+
+
 class _StopsOnce(aiosqlite.Connection):
     """aiosqlite does everything in one thread, which ends at the first `stop`, and its `close` calls `stop` too. When
     SQLAlchemy stopped the connection meanwhile (whoever closed it was cancelled), nobody was left to answer the second
@@ -100,7 +121,7 @@ class _StopsOnce(aiosqlite.Connection):
 
 
 def _connect_sqlite(database: str, **options: Any) -> aiosqlite.Connection:
-    connection = _StopsOnce(lambda: sqlite3.connect(database, **options), iter_chunk_size=64)
+    connection = _StopsOnce(lambda: sqlite3.connect(database, factory=_LetsGo, **options), iter_chunk_size=64)
     connection._thread.daemon = True  # as SQLAlchemy has it for a connection of its own making
     return connection
 

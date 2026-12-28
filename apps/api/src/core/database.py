@@ -106,7 +106,9 @@ class _LetsGo(sqlite3.Connection):
         return cursor
 
     def close(self) -> None:
-        for cursor in list(self._cursors):
+        cursors = list(self._cursors)
+        self._cursors.clear()  # closed twice when its work is cancelled twice, and a cursor can't be by then
+        for cursor in cursors:
             cursor.close()  # ends its statement
         super().close()
 

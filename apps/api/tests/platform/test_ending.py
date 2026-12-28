@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.core.database import create_engine, create_sessionmaker
+from src.core.database import _LetsGo, create_engine, create_sessionmaker
 from src.core.tasks import until_empty, until_ended
 
 # About a second in the database, and no table is locked meanwhile.
@@ -103,10 +104,24 @@ async def cancelled_halfway(engine: AsyncEngine, statement: str, times: int) -> 
 @pytest.mark.parametrize("times", [1, 2])
 @pytest.mark.parametrize("statement", HALFWAY, ids=["update", "select"])
 async def test_what_was_cancelled_halfway_locks_nothing(tmp_path: Path, statement: str, times: int) -> None:
-    """SQLite's file stayed locked for everybody, until Python happened to clean up."""
+    """SQLite's file stayed locked for everybody, until Python happened to clean up. The connection's thread ends."""
+    before = set(threading.enumerate())
     engine = create_engine(f"sqlite+aiosqlite:///{tmp_path.as_posix()}/halfway.db")
     await cancelled_halfway(engine, statement, times)
     await engine.dispose()
+    for thread in set(threading.enumerate()) - before:
+        await asyncio.to_thread(thread.join, 5)
+        assert not thread.is_alive()
+
+
+def test_a_connection_can_be_closed_twice() -> None:
+    """As it is when its work is cancelled twice. An error there would keep its thread going for ever."""
+    connection = sqlite3.connect(":memory:", factory=_LetsGo)
+    cursor = connection.cursor().execute("SELECT 1 UNION SELECT 2")
+    connection.close()
+    connection.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        cursor.fetchone()
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # its answer comes too late

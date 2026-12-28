@@ -214,15 +214,15 @@ export class Holds implements Taker {
   }
 
   /**
-   * Whether the page said just that before the bot came, but for the time or a counter. For a press that says it does
-   * something, once isn't enough: what a page did as it loaded, a press can do once more. `press`: null when there was none.
+   * Whether the page said just that before the bot came, but for the time or a counter. Right after a press once isn't
+   * enough, whatever the button says: what a page did as it loaded, a press can do once more.
    */
-  isBeat(paused: Pick<Paused, "request" | "frame">, press: { isFinal: boolean } | null): boolean {
+  isBeat(paused: Pick<Paused, "request" | "frame">, isPressed: boolean): boolean {
     if (this.beats.size === 0) return false;
     const beat = this.beats.get(this.hash(beatOf(paused.request)));
     if (!beat || beat.site !== this.siteOf(paused.frame)) return false;
-    if (!press) this.learns(paused);
-    return !press?.isFinal || beat.most > 1;
+    if (!isPressed) this.learns(paused);
+    return !isPressed || beat.most > 1;
   }
 
   /* ---------- The person ---------- */
@@ -320,7 +320,7 @@ export class Holds implements Taker {
   takesRequest(paused: Paused): void {
     const { tab, request, frame, isPage, type } = paused;
     const page = this.frames.get(tab)?.url ?? this.frames.get(frame)?.url ?? "";
-    const fate = (): Fate => (!isPage && this.isBeat(paused, null) ? "goes" : fateOf({ request, isPage, type, page }, { isPersons: false, isFree: false, press: null }));
+    const fate = (): Fate => (!isPage && this.isBeat(paused, false) ? "goes" : fateOf({ request, isPage, type, page }, { isPersons: false, isFree: false, press: null }));
     if (this.closed.has(tab)) {
       // Nobody was asked, and it may try again when it's opened.
       if (this.isHeld(paused, tab) && fate() === "refused") this.refuses([request], frame, "itself");

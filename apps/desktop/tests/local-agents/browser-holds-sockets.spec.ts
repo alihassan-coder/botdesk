@@ -118,12 +118,13 @@ test("what a page said all the time before the bot did anything there goes on; w
   expect(said().length).toBeGreaterThan(then);
   expect((await call("read")).text).not.toContain("nothing was sent");
   sites.sent.length = 0;
-  await call("open", { url: at("/watches") });
+  const opened = (await call("open", { url: at("/watches") })).text;
   await settle(1_000);
-  expect((await call("read")).text).toContain("nothing was sent");
+  const heard = [opened, (await call("read")).text].filter((text) => text.includes("nothing was sent"));
+  expect(heard).toHaveLength(1);
   await settle(900);
   expect((await call("read")).text).not.toContain("nothing was sent");
-  expect([questions().filter(({ kind }) => kind === "send"), said()]).toEqual([[], []]);
+  expect([questions().filter(({ kind }) => kind === "send"), said()]).toEqual([[], ["hello"]]); // the first page had said that by itself, too
   await close();
 });
 

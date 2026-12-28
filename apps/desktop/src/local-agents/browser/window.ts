@@ -591,7 +591,7 @@ export class Tab implements BrowserDriver, Taker {
     }
     const isFree = !sheet.used && !this.holds.isHeld(paused, sheet.frame);
     const saidNo = this.holds.before(request)?.why === "no";
-    const isBeat = !isPersons && !isFree && !saidNo && !isPage && !isReading(request) && this.holds.isBeat(paused, press);
+    const isBeat = !isPersons && !isFree && !saidNo && !isPage && !isReading(request) && this.holds.isBeat(paused, press !== null);
     const isItsOwn = this.isHabit(request, press !== null) && !saidNo;
     const moment: Moment = { isPersons, isFree, press: isItsOwn || (press && this.yeses.has(beatOf(request))) ? null : press };
     const fate = isBeat ? "goes" : fateOf({ request, isPage, type, page: sheet.url }, moment);

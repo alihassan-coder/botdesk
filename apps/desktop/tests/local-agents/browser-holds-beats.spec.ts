@@ -16,7 +16,7 @@ const sites = new Sites({
     <script>let seq=0;const says=()=>${post("/here", "{page:'inbox',at:Date.now(),seq:++seq}")};says();setInterval(says,400)</script>`,
   "/loads": `<title>Loading</title><p id="out">Loading</p><script>fetch('/api/sync',{method:'POST',body:'{"op":"list"}'}).then(()=>out.textContent='Your mails',()=>out.textContent='No answer')</script>`,
   // What it did as it loaded, a press can do once more.
-  "/again": `<title>Again</title>${button("Order again", post("/order", "{item:5}"))}<script>${post("/order", "{item:5}")}</script>`,
+  "/again": `<title>Again</title>${button("Order again", post("/order", "{item:5}"))}${button("Go on", post("/order", "{item:5}"))}<script>${post("/order", "{item:5}")}</script>`,
   // Begins with the press, and goes on.
   "/live": `<title>Live</title>${button("Show more", `setInterval(()=>${post("/live", "{at:Date.now()}")},300)`)}`,
 });
@@ -59,13 +59,14 @@ test("the same address with one field more, or another word in it, is the bot's"
   await close();
 });
 
-test("what a page did once as it loaded is asked about when a press does it again", async () => {
-  const { use, card, close } = await sites.visit(sites.at("mail.example.net", "/again"), ({ kind }) => kind !== "send");
-  await use("click", "Order again");
-  expect(card()).toEqual(["POST /order", "item: 5"]);
-  expect(sites.sent).toEqual(['POST /order {"item":5}']); // the one from before
-  await close();
-});
+for (const [words, host] of [["Order again", "mail.example.net"], ["Go on", "goes.example.net"]])
+  test(`what a page did once as it loaded is asked about when a press does it again: ${words}`, async () => {
+    const { use, card, close } = await sites.visit(sites.at(host, "/again"), ({ kind }) => kind !== "send");
+    await use("click", words);
+    expect(card()).toEqual(["POST /order", "item: 5"]);
+    expect(sites.sent).toEqual(['POST /order {"item":5}']); // the one from before
+    await close();
+  });
 
 test("one that begins with the press is one card, and after a yes the rest of it is the page's own idea", async () => {
   test.setTimeout(60_000);

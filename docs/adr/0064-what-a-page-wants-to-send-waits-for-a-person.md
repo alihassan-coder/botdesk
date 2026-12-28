@@ -22,10 +22,16 @@ More words and more comparing don't end that. The page decides what a press does
 4. **A page that doesn't wait.** When it gave up meanwhile, a yes sends nothing and says so. The bot may press again, and the very same request (method, address, body) then goes without a second question, once, for two minutes. One yes is for one of each: a page that sends the same twice needs another. When that fails a second time the person is told that this site doesn't wait, and the window is theirs to press it themself.
 5. **"Always let this address through on this site"** covers one method and path, for one bot on one computer, and the operation when the request names one in a field of its own (`op: read`). It isn't offered when the press or the address has a final word, when something can't be read, or when an amount, a recipient or words the bot typed go along. It stands with the bot's other rules, where it can be taken back.
 6. **What's asked before.** Words that go into a page (one card for a whole form), an address that acts by being opened (`/confirm`), and keeping a file. Always allow on a site covers opening and typing there, never what's sent.
-7. **Loading a page.** Many sites load what they show with a POST. So on a site where the bot has pressed and typed nothing yet, a page may send POST in the background. PUT, PATCH, DELETE, what's dressed up as one, and forms are refused. That's how a bot reads a mail or a list by its address without a card. It ends with the bot's first press or typing on that site, for the whole site (`example.com` with all its hosts, by Chrome's own list) and in every tab, until the browser closes. A page that stays empty then can be opened with `ask_to_load`: what it wants to send to load goes on a card, and "always let this address through" is offered there.
-8. **What follows no press is refused,** and the bot hears it once per page. So is all a tab sends as it closes. What a page sends all the time by itself isn't taken for a press's either. One press brings five cards at most.
-9. **A no lasts.** What was refused, or never answered, doesn't go from another tab or a worker either, and not while the person uses the window, unless they pressed something themself in the last five seconds. A page that only writes a new time or number into it doesn't make it another one. And a site where something was refused holds from the start the next time the browser opens, for 30 days or until a yes there. Only the site's name is kept for that, beside the sign-ins, and it goes when they go.
-10. **The person at the keyboard comes first.** While they type or move the mouse in the window, asked to or not, every call of the bot is refused until 15 seconds of quiet, and after "ask the person" until the next turn. What they typed there never leaves the app: not on a card, in the page's text, in a picture or in a log. Passwords, cards and codes are always covered, whoever filled them in. What a site or the bot filled in is shown, and of a text they added to, their part is covered. Only a real mouse and real keys count as theirs, and the bot's own are known by the time they took. When the person does something in the window while a card waits, the held requests are dropped, the card ends with "You did something in the window meanwhile. The bot looks again.", and a yes that comes later sends nothing.
+7. **Loading a page.** Many sites load what they show with a POST. So on a site where the bot has pressed and typed nothing yet, a page may send POST in the background. PUT, PATCH, DELETE, what's dressed up as one, and forms are refused. That's how a bot reads a mail or a list by its address without a card. It ends with the bot's first press or typing on that site, for the whole site (`example.com` with all its hosts, by Chrome's own list) and in every tab, the person's own too, until the browser closes. A page that stays empty then can be opened with `ask_to_load`: what it wants to send to load goes on a card, and "always let this address through" is offered there.
+8. **What follows no press is refused,** and the bot hears it once per page. So is all a tab sends as it closes. What a page sent all the time before the bot did anything there goes on, without a question and without holding the site later. For that it has to be the same to the letter: method, address, headers and the names of the fields, and only times and counters may differ in the values. Anything else counts as the bot's, and so does what only begins with its press. Right after a press the page must have sent the same more than once before, whatever the button says: what a page did once as it loaded, a press can do again. What a press sends within two seconds is one card, a repeat of what got a yes isn't asked about again but refused, and one press brings five cards at most.
+9. **A no lasts, and only a yes to the same thing ends it.** What was refused never goes by itself, from any tab or worker, whoever clicked, and no rule lets it through. A yes to something else on that site changes nothing about it, nor does a yes to `ask_to_load`.
+   - When the bot's press brings it up again, its card says "You said no to this before."
+   - When a real press of the person is followed by it, the app asks them there and then, outside the page: "You said no to this before: DELETE shop.example.com/items/7. Send it now?" "Don't send" is what's chosen, and what Escape does. "Send it" lets that one go, once, and the no is over. There's one question at a time, and none again for the same thing until they really press again.
+   - Where there's no window to ask in (the `botdesk` command), it waits, and the card comes with the bot's next step.
+   - A new time, a counter (`tries: 2`) or a long code doesn't make another request of it. A small number that has no known name may: then it's asked about as "something like this".
+   - What nobody answered isn't a no. It goes with the person's own press on the very thing the bot had pressed; after any other press the app asks, because pages retry by themselves a moment later.
+   - A site where something was refused, or where a press with final words sent nothing at all, or where a closing tab wanted to send something, holds from the start the next time the browser opens, for 30 days. For that the browser's folder keeps the site's name and a fingerprint of each refused request, hashed with a random salt from the same file. It goes when the sign-ins go.
+10. **The person at the keyboard comes first.** While they type or move the mouse in the window, asked to or not, every call of the bot is refused until 15 seconds of quiet, and after "ask the person" until the next turn. What they typed there never leaves the app: not on a card, in the page's text, in a picture or in a log. Passwords, cards and codes are always covered, whoever filled them in. A code typed into several boxes is one code, and so is what goes into a field for three to eight digits, but not how many of something they want. Both are also found when the page packs them as base64 or puts spaces between the digits. What a site or the bot filled in is shown, and of a text they added to, their part is covered. Only a real mouse and real keys count as theirs, and the bot's own are known by the time they took. When the person does something in the window while a card waits, the held requests are dropped, the card ends with "You did something in the window meanwhile. The bot looks again.", and a yes that comes later sends nothing.
 11. **When BotDesk ends, so does the browser.** Chrome sends what it held when the app that held it is gone. A small program beside it ends that Chrome, and only that one (by its process id and when it started), if the app is killed or crashes.
 12. **The picture is private.** It's kept with its approval, given only to whoever may decide it, and deleted with it.
 13. **The browser's folder is closed to agents.** A question to read or change what's in `bots-browsers` is a no that nobody is asked about, and Claude Code is told to keep out of it even where it doesn't ask.
@@ -84,30 +90,37 @@ The fourth review (2026-12-26) tried it in a real Chrome. About 25 other ways ou
 | Words a person typed got out in an address and in the page's own `confirm` | Covered there too, also as an address writes them |
 | The quotes in a title could be imitated | Whatever looks like a quote, in any script, is taken out |
 
+## What the fifth review found
+
+In 0.5.0, on the same day. Fixed for 0.5.1, each with the page that did it, in a real Chrome.
+
+| Found | Now |
+| --- | --- |
+| A yes to something else on the site made the browser forget a no: "delete number 7" went the next time the page was opened | Point 9: the no belongs to the request, not to the site |
+| After a no, the person's click on "Settings" sent it, and so did a page that counts its tries | Point 9: the app asks, outside the page |
+| The bot's press went out through a tab the person had opened, when the page passed it on | Point 7: their tabs on that site hold, too. What they really press there goes |
+| What a press saved for later went at the next opening | Point 9: such a site holds from the start |
+| One harmless press on a page that sends something all the time brought five cards, and the site opened empty for 30 days | Point 8 |
+| A code in six boxes and a PIN of four digits reached the model; a PIN as base64 stood on the card | Point 10 |
+
 ## Which apps get it
 
 An app from 0.5.1 on (`BROWSER_SINCE` in `desktop_service.py`). **0.5.0 never gets the browser,** whatever is switched on: it can hold what a page sends, but not all of what follows. The server compares the version the app reports, at every step. One it can't read counts as too old, and so do try-out versions (`0.5.1-beta.1`). The agent there isn't offered the browser, and the bot's settings say which computer's BotDesk has to be updated first.
 
 ## What stays open
 
-What the fifth review found in 0.5.0, to be fixed in 0.5.1:
-
-- **A yes to something else makes the browser forget a no.** A yes on a site takes the whole site off the list of those that hold from the start. A page that kept "delete number 7" for later sent it the next time it was opened, after a no to Remove and a yes to Save.
-- **After a no, the person's click on anything lets the refused request go,** also a click on "Settings". And a page that counts its tries (`tries: 2`) makes another request of it: only numbers of ten or more digits are taken for a mark.
-- **The bot's press goes out through a tab the person opened** on the same site, when the page passes it on to that tab. Nothing is held there.
-- **What a press saves for later goes at the next opening:** from what the page kept as it closed, or after the browser was started again. Nobody was asked, so nobody said no, and the site doesn't hold from the start.
-- **One harmless press can hold a site for 30 days.** On a page that sends something all the time, a press that needs nothing brings up to five cards, and the site opens empty from then on.
-- **A code in pieces is seen by the model:** one typed into six boxes, or a PIN of four digits, when the page repeats it. A PIN that's sent as base64 stands on the card.
-
-And besides:
-
+- **What a page only writes down is found when something says so.** A press with final words that sends nothing, or a tab that sends as it closes, makes the site hold the next time. An ordinary press ("Next") that keeps something for later and sends nothing doesn't, and that goes at the next opening.
+- **Some pages still open empty or ask often:** one whose regular message begins only after the bot's first press, or has something in it that changes and is no time or counter. We left that strict, because a hole would be open otherwise.
+- **The question over the window hasn't been seen on a real screen yet,** only its words and what follows each answer.
+- **The app can't tell a reload with the browser's own button from one by the page.** In a tab of the person's, what such a page sends while the bot works there is refused. An address they typed or a link they pressed loads.
+- **A code that the page changes** (reversed, encrypted, a letter for a digit) isn't found.
 - **A GET that changes something.** Such a site breaks the web's rules, but there are some. An address that sounds like it waits; that's a guess by words, the only one left that can miss something.
 - **A page that acts with a POST or a message just because it was opened,** on a site the bot hasn't used yet. Point 7 lets it. Opening an address that sounds final asks first.
 - **Counting firms and consent services on the lists** get what a page sends them.
 - **What can't be read is only named.** Some sites pack all they send. The picture and the button are all a person has then, and "always" isn't offered.
 - **A card shows what is sent, not what the site makes of it.** `id: 1041` may be another invoice than the person thinks. The picture and the words around the button help.
 - **After the person pressed something themself,** that tab may send until the bot's next step, but for what was refused before.
-- **In a tab the person opened themself** nothing is held but what was refused before, to the letter. We don't watch their mouse there, so what they do in it while a card waits doesn't end that card.
+- **In a tab the person opened themself** nothing is held while the bot does nothing on that site, but for what was refused before. What they do in it while a card waits doesn't end that card.
 - **While the person has a tab, its page can write into a field as if they did** (`execCommand`), and a later card covers those words as theirs. Who gets it, how much and what it is are shown all the same.
 - **Within three seconds of the bot's press** what the page sends counts as the bot's, so the person's own click just then may be refused.
 - **Who, how much and what** are found by the names of the fields. A site that calls them something else has them further down on the card.

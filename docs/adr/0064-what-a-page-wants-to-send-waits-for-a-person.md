@@ -39,7 +39,7 @@ More words and more comparing don't end that. The page decides what a press does
 
 The server knows six new kinds (`site-open`, `site-read`, `site-type`, `site-final`, `site-send`, `site-save`) under a new name (`browserHolds`). The old ones (`browse…`) are always refused, so an app from before this can't use its browser with a new server.
 
-**Full access never asks,** as everywhere ([ADR 0030](0030-full-access-security-level.md)): choosing it is a yes to everything in advance, and that includes what pages send.
+**Full access never asks,** as everywhere ([ADR 0030](0030-full-access-security-level.md)): choosing it is a yes to everything in advance, and that includes what pages send. So there the bot's next press also sends what someone said no to before; at every other level that asks again.
 
 ### What it replaces in ADR 0058
 

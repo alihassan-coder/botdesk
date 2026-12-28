@@ -12,9 +12,18 @@ from src.core.config import Settings
 from src.models import Approval, ApprovalPicture, ApprovalRule, Organization, Run
 from src.services import local_turn_service
 from tests.local_agents.conftest import Desk
-from tests.local_agents.desktops import DESKTOP, bearer
+from tests.local_agents.desktops import DESKTOP, DESKTOPS, agent, bearer, report
 
 SHOP = "shop.example.com"
+
+
+@pytest.fixture(autouse=True)
+async def _new_app(desk: Desk) -> None:
+    await runs_app(desk, "0.5.1")
+
+
+async def runs_app(desk: Desk, version: str) -> dict[str, Any]:
+    return await report(desk.client, desk.token, agent(), app_version=version)
 
 
 async def working(desk: Desk, level: str = "ask-before-acting", *, message: str = "Find me shoes") -> dict[str, Any]:
@@ -97,6 +106,40 @@ async def test_the_servers_owner_can_stop_it_for_every_bot(desk: Desk, monkeypat
     # Also for an app that was told it may before that.
     stopped = await ask(desk, turn, "site-open", "1")
     assert (stopped["decision"], stopped["message"]) == ("deny", local_turn_service.NO_BROWSER)
+
+
+@pytest.mark.parametrize("version", ["0.5.1", "0.5.10", "0.6.0", "1.0.0", "0.10.0"])
+async def test_an_app_that_is_new_enough_gets_the_browser(desk: Desk, version: str) -> None:
+    reported = await runs_app(desk, version)
+    turn = await working(desk)
+
+    assert reported["runsBrowser"] is True
+    assert await browser_offered(desk, turn) is True
+
+
+# 0.5.0 can hold what a page sends, but its reviews found ways round that: it never gets the browser.
+@pytest.mark.parametrize("version", ["0.5.0", "0.4.9", "0.0.9", "0.5", "0.5.1-beta.1", "v0.5.1", "0.5.1.2", "new"])
+async def test_an_app_that_is_too_old_or_says_nothing_readable_has_no_browser(desk: Desk, version: str) -> None:
+    reported = await runs_app(desk, version)
+    turn = await working(desk)
+
+    assert reported["runsBrowser"] is False
+    [listed] = (await desk.client.get(DESKTOPS)).json()["desktops"]
+    assert listed["runsBrowser"] is False  # so the bot's settings can say it
+    assert await browser_offered(desk, turn) is False
+    for number, kind in enumerate(("site-open", "site-read", "site-type", "site-final", "site-send", "site-save")):
+        about = {"sends": [held()]} if kind == "site-send" else {}
+        stopped = await ask(desk, turn, kind, str(number), **about)
+        assert (stopped["decision"], stopped["message"]) == ("deny", local_turn_service.OLD_BROWSER), kind
+
+
+async def test_an_older_app_put_in_its_place_loses_it_at_once(desk: Desk) -> None:
+    turn = await working(desk)
+    assert (await ask(desk, turn, "site-read", "1"))["decision"] == "allow"
+
+    await runs_app(desk, "0.5.0")
+
+    assert (await ask(desk, turn, "site-read", "2"))["message"] == local_turn_service.OLD_BROWSER
 
 
 async def test_reading_goes_on_and_makes_everything_after_it_outside_text(desk: Desk) -> None:

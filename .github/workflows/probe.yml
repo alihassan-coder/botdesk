@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [keys-new-a, keys-new-b, keys-old, keys-old-pump, file-new-nogc, ending]
+        what: [pump-a, pump-b]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +44,15 @@ jobs:
           P="-p tests.support.probe_lock -p no:warnings -q --tb=no"
           case "$what" in
             keys-*) PROBE_TIMES=1200 timeout 1500 pytest $P -n 12 tests/channels/test_probe_lock.py | tail -1 ;;
+            pump-*)
+              git show ed32d858:apps/api/src/core/database.py > src/core/database.py
+              printf '\n\n_LetsGo = sqlite3.Connection\n' >> src/core/database.py
+              cp src/channels/outbox.py "$RUNNER_TEMP/now.py"
+              git show b90e70f0:apps/api/src/channels/outbox.py > "$RUNNER_TEMP/before.py"
+              for time in 1 2 3; do for pump in now before; do
+                cp "$RUNNER_TEMP/$pump.py" src/channels/outbox.py
+                echo "@@ round $time, pump $pump: $(PROBE_NAME=pump-$pump PROBE_TIMES=480 timeout 500 pytest $P -n 12 tests/channels/test_probe_lock.py | tail -1)"
+              done; done ;;
             ending)
               cp src/core/database.py "$RUNNER_TEMP/keep.py"
               sed -i '/self._cursors.clear()/d' src/core/database.py
@@ -61,6 +70,7 @@ jobs:
           cat "$RUNNER_TEMP"/probe/*.log 2>/dev/null | sort | uniq -c | sort -rn | grep -v "TEST passed" | head -70 | sed 's/^/@@ /'
           echo "@@ passed: $(cat "$RUNNER_TEMP"/probe/*.log 2>/dev/null | grep -c 'TEST passed')"
   postgres:
+    if: false
     name: Postgres
     runs-on: ubuntu-latest
     timeout-minutes: 25

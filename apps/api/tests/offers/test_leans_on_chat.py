@@ -3,7 +3,7 @@ draft nobody saw, or do "the second one" of a list that isn't there."""
 
 import pytest
 
-from src.runtime.same_request import stands_alone
+from src.runtime.same_request import gives_something_away, stands_alone
 
 ANSWERS = [
     "Looks good, send the newsletter to all customers",
@@ -187,3 +187,29 @@ def test_what_points_at_something_in_the_chat_does_not_stand_alone(text: str) ->
 @pytest.mark.parametrize("text", SAYS_IT_ALL)
 def test_what_says_it_all_stands_alone(text: str) -> None:
     assert stands_alone(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hi Nova, please send our newsletter to all customers",
+        "Post the weekly report in marketing",
+        "Check the shop and reply to new reviews",
+        "Pay the invoices that are due today",
+        "Schicke den Kunden unseren Newsletter",
+        "Leite neue Rechnungen an die Buchhaltung weiter",
+        "Envía nuestro boletín a todos los clientes",
+        "Publie notre newsletter sur LinkedIn",
+        "sab customers ko newsletter bhej do",
+        "سب گاہکوں کو نیوز لیٹر بھیج دیں",
+    ],
+)
+def test_what_goes_out_or_cant_be_taken_back(text: str) -> None:
+    assert gives_something_away(text, called=("Nova", "nova"))
+
+
+@pytest.mark.parametrize(
+    "text", ["Summarise yesterday's new emails", "Prüfe die offenen Rechnungen", "List the posts we made"]
+)
+def test_what_only_looks(text: str) -> None:
+    assert not gives_something_away(text)

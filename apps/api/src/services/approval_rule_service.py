@@ -156,14 +156,15 @@ async def _covering(
     return [id_ for id_, saved in rows if saved and local_rules.covers(saved, covered)]
 
 
-async def list_rules(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID) -> list[RuleView]:
-    """A bot's rules, oldest first, with who saved each and the account it covers."""
+async def list_rules(db: AsyncSession, *, org_id: uuid.UUID, bot_id: uuid.UUID | None) -> list[RuleView]:
+    """A bot's rules, or every bot's (None), oldest first, with who saved each and the account it covers."""
+    of_the_bot = [ApprovalRule.bot_id == bot_id] if bot_id is not None else []
     rows = await db.execute(
         select(ApprovalRule, User.id, User.name, Connection.account_label, Desktop.name)
         .outerjoin(User, User.id == ApprovalRule.created_by)
         .outerjoin(Connection, Connection.id == ApprovalRule.connection_id)
         .outerjoin(Desktop, Desktop.id == ApprovalRule.desktop_id)
-        .where(ApprovalRule.org_id == org_id, ApprovalRule.bot_id == bot_id, _STILL_ALLOWS)
+        .where(ApprovalRule.org_id == org_id, *of_the_bot, _STILL_ALLOWS)
         .order_by(ApprovalRule.created_at, ApprovalRule.id)
     )
     return [

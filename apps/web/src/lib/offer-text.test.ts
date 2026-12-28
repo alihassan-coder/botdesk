@@ -5,7 +5,7 @@ import { everyWords, offerOutcome, whatItNoticed, whatStaysTrue, whatYouHave } f
 const KARACHI = "Asia/Karachi"; // five hours ahead
 const offer = (patch: Partial<Offer> = {}): Offer => ({
   id: "o1", botId: "b1", status: "open", name: "New emails", words: "Sum up my new emails", cron: "0 9 * * 1-5", timezone: KARACHI, createdAt: "2026-12-18T04:06:00Z",
-  securityLevel: "ask-before-acting", withoutAsking: [],
+  securityLevel: "ask-before-acting", withoutAsking: [], teammates: [], otherTeammates: false,
   askedAt: ["2026-12-16T04:05:00Z", "2026-12-17T04:20:00Z", "2026-12-18T04:05:00Z"], ...patch,
 });
 const FRIDAY = Date.parse("2026-12-18T04:10:00Z");
@@ -58,6 +58,33 @@ describe("what it does without asking", () => {
     expect(whatStaysTrue(offer({ securityLevel: "read-only" }))).toMatch(/changes and sends nothing/);
     expect(whatStaysTrue(offer({ securityLevel: "autonomous" }))).toMatch(/^It does this without asking: send and change things in your apps\./);
     expect(whatStaysTrue(offer({ securityLevel: "full-access" }))).toMatch(/^It does everything without asking/);
+  });
+
+  it("on Autonomous, what only you allowed on your computer", () => {
+    const words = whatStaysTrue(offer({ securityLevel: "autonomous", withoutAsking: ["Run a command with Claude Code (pnpm test, Ali's PC)"] }));
+    expect(words).toContain("You always allowed this too: Run a command with Claude Code (pnpm test, Ali's PC). It asks you before it spends");
+  });
+
+  it("names the teammates that did a part of it", () => {
+    const teammates = [{ name: "Sales", withoutAsking: ["Send an email (sales@acme.dev)"] }];
+    expect(whatStaysTrue(offer({ teammates }))).toBe(
+      "Its teammate Sales does this without asking: Send an email (sales@acme.dev). You're asked before anything else they send or change.",
+    );
+    expect(whatStaysTrue(offer({ teammates, withoutAsking: ["Add a label"] }))).toMatch(/^It does this without asking: Add a label\. Its teammate Sales does this without asking: /);
+    expect(whatStaysTrue(offer({ teammates, securityLevel: "autonomous" }))).toMatch(/Its teammate Sales does this without asking: Send an email/);
+  });
+
+  it("never says that you're asked first when nobody knows which teammate it asks", () => {
+    const words = whatStaysTrue(offer({ otherTeammates: true }));
+    expect(words).toBe("A teammate it asks follows its own rules and may not ask you first. What it sends or changes itself waits for your yes.");
+    expect(words).not.toMatch(/asks you before|You're asked/);
+    const teammates = [{ name: "Sales", withoutAsking: ["Send an email"] }];
+    expect(whatStaysTrue(offer({ teammates, otherTeammates: true, withoutAsking: ["Add a label"] }))).toBe(
+      "It does this without asking: Add a label. Its teammate Sales does this without asking: Send an email. " +
+      "Any other teammate it asks follows its own rules and may not ask you first. Anything else it sends or changes itself waits for your yes.",
+    );
+    expect(whatStaysTrue(offer({ otherTeammates: true, securityLevel: "autonomous" }))).toMatch(/A teammate it asks follows its own rules and may not ask you first\.$/);
+    expect(whatStaysTrue(offer({ otherTeammates: true, securityLevel: "read-only" }))).not.toMatch(/teammate/);
   });
 
   it("says when it needs your computer", () => {

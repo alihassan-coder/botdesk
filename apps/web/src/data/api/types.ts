@@ -895,6 +895,8 @@ export interface ApiOffer {
   routineId: string | null;
   securityLevel: ApiSecurityLevel;
   withoutAsking: string[];
+  teammates: { name: string; withoutAsking: string[] }[];
+  otherTeammates: boolean;
   computerAgent: string | null;
   createdAt: string;
   answeredAt: string | null;

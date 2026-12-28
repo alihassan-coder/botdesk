@@ -1,0 +1,84 @@
+# TEMPORARY: repeats of two tests that failed now and then. Goes away again on this branch.
+name: Probe
+on:
+  push:
+    branches: ["next/steady-tests"]
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  api:
+    name: API ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [old-at-ten, new-at-ten, forced, slow, load, live-ticking]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: |
+          uv sync --frozen --all-packages
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          git fetch -q --depth 1 origin 0082ac1896afa1b4adf209a0ee130cd84f9aad10 || git fetch -q --depth 1 origin main
+          git show FETCH_HEAD:apps/api/tests/channels/test_slack_live.py > apps/api/tests/channels/old_live.py
+      - name: Probe
+        working-directory: apps/api
+        env:
+          PROBE_OUT: ${{ runner.temp }}/probe
+        run: |
+          mkdir -p "$PROBE_OUT"
+          run() { PROBE_TIMES="$1" pytest -q -n "$2" --tb=line -p no:warnings tests/channels/test_probe_steady.py -k "$3" | tail -3 || true; }
+          until_nine() { while [ $((10#$(date +%M) % 10)) -ne 9 ]; do sleep 1; done; }
+          case "${{ matrix.what }}" in
+            old-at-ten) until_nine; run 300 6 test_old_as_it_is ;;
+            new-at-ten) until_nine; run 300 6 test_new_as_it_is ;;
+            forced) run 30 4 test_old_forced; run 300 4 test_new_forced ;;
+            slow) run 60 4 test_old_slow; run 300 4 test_new_slow ;;
+            load) run 200 24 test_old_as_it_is; run 600 24 test_new_as_it_is; run 200 24 test_refused ;;
+            live-ticking) for time in 1 2 3 4 5 6 7 8; do pytest -q -n 4 --tb=short -p tests.support.probe_clock tests/channels/test_slack_live.py | tail -25; done ;;
+          esac
+      - name: What was found
+        if: always()
+        run: cat "$RUNNER_TEMP"/probe/*.log 2>/dev/null | sort | awk '{n[$1" "$2]++; if ($2=="FAILED" && s[$1]++<12) print "@@ " $0} END {for (k in n) print "@@ " k ": " n[k]}'
+  desktop:
+    name: Desktop ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Probe
+        working-directory: apps/desktop
+        run: |
+          git fetch -q --depth 1 origin main
+          git show origin/main:apps/desktop/tests/local-agents/runner.spec.ts > tests/local-agents/old-runner.spec.ts 2>/dev/null || git show FETCH_HEAD:apps/desktop/tests/local-agents/runner.spec.ts > tests/local-agents/old-runner.spec.ts
+          sum() { grep -E "^ +[0-9]+ (passed|failed|flaky)|^  +\[|^ +tests.*›" | sort | uniq -c | sed "s/^/@@ $1: /"; }
+          t() { pnpm exec playwright test "$@" 2>&1; }
+          P="a paused clock with little time left"
+          t tests/local-agents/old-runner.spec.ts -g "$P" --repeat-each 60 | sum "old, quiet"
+          t tests/local-agents/runner.spec.ts -g "$P" --repeat-each 500 | sum "new, quiet"
+          for n in $(seq 1 $(( $(nproc) * 3 ))); do node -e "const end = Date.now() + 20 * 60e3; while (Date.now() < end);" & done
+          t tests/local-agents/old-runner.spec.ts -g "$P" --repeat-each 60 | sum "old, busy"
+          t tests/local-agents/runner.spec.ts -g "$P" --repeat-each 500 | sum "new, busy"
+          t tests/local-agents/runner.spec.ts --repeat-each 6 | sum "whole file, busy"
+          kill $(jobs -p) || true

@@ -1093,6 +1093,10 @@ export interface Offer {
   securityLevel: SecurityLevel;
   /** What it does without asking although this level asks, like "Send an email (sales@acme.dev)". */
   withoutAsking: string[];
+  /** The teammates that did a part of it when you asked, and what they do without asking. */
+  teammates: { name: string; withoutAsking: string[] }[];
+  /** Another bot it could ask does something without asking too. */
+  otherTeammates: boolean;
   /** The AI tool it works through, when it can only start while your computer that has it is on. */
   computerAgent?: string;
   createdAt: ISODate;

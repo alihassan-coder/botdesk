@@ -172,6 +172,36 @@ _THIS_IN_URDU = re.compile(
 _FIRST_A_FEW_WORDS = re.compile(r"^\s*\S+(?:\s\S+){0,2}(?<=[\w\"')][,.;:!\u2026\u060c\u061b\u06d4])\s")
 
 
+# What goes out to somebody, or can't be taken back, wherever it stands in the request. Work that names one of these
+# could send a draft that's in the chat. Not every such word has to be here: `offer_signals` also sees what was done.
+_GIVES_AWAY = listed(
+    # English
+    "send sends resend forward email mail text message post repost publish share reply respond answer tweet announce "
+    "invite notify remind tell call submit upload deploy release launch pay refund transfer charge order buy book "
+    "reserve cancel delete remove archive unsubscribe sign approve merge "
+    # German
+    "schick schicke schickt sende sendet senden verschicke verschick versende leite leitet weiterleiten poste postet "
+    "veröffentliche veröffentlicht teile teilt antworte antwortet beantworte sag sage informiere erinnere lade "
+    "bezahle bezahl zahle zahl überweise überweis bestelle bestell buche buch storniere kündige lösche lösch entferne "
+    # Spanish
+    "envía envia enviar enviad manda mandar reenvía reenvia publica publicar comparte compartir responde responder "
+    "contesta contestar avisa avisar invita recuerda paga pagar transfiere compra comprar reserva reservar cancela "
+    "borra borrar elimina eliminar sube "
+    # French
+    "envoie envoyer envoyez renvoie transfère transférer transfere publie publier publiez poste poster partage "
+    "partager réponds répondre répondez préviens invite rappelle paie paye payer payez achète acheter réserve "
+    "réserver annule annuler supprime supprimer efface "
+    # Urdu, in Latin letters and its own
+    "bhej bhejo bhejdo bhejna bhejain bhejein dain jawab batao bata dalo post share ada delete "
+    "بھیج بھیجو بھیجیں بھیجنا جواب بتا بتاؤ بتائیں پوسٹ شیئر ادا حذف"
+)
+
+
+def gives_away(words: Sequence[str]) -> bool:
+    """`words`: those of a request, in small letters and without signs."""
+    return not _GIVES_AWAY.isdisjoint(words)
+
+
 def leans_on_the_chat(text: str, request: str, words: Sequence[str]) -> bool:
     """`request`: the `text` without its greeting. `words`: those of the request, in small letters and without signs."""
     if _ANSWERS_BY_SIGN.search(text) or any(tuple(words[:many]) in _ANSWERS for many in range(1, _LONGEST + 1)):

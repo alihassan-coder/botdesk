@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from fastapi import FastAPI
 
+from src.models import ApprovalRule
 from tests.away.conftest import make_team
 from tests.conftest import Postgres
 from tests.offers.conftest import FRI, KARACHI, THU, WED, Asking
@@ -54,3 +55,21 @@ async def test_it_goes_with_the_bot(pg_asking: Asking) -> None:
 async def test_what_the_bot_wrote_by_itself_is_seen_here_too(pg_asking: Asking) -> None:
     await pg_asking.works_by_itself("2026-12-24 05:00")
     assert await pg_asking.offered(WED, THU, FRI) is None
+
+
+async def test_a_draft_from_the_evening_before_is_seen_here_too(pg_asking: Asking) -> None:
+    await pg_asking.asked("2026-12-24 17:00", text="Write a short text about the winter sale")
+    assert await pg_asking.offered(WED, THU, FRI, text="Send our newsletter to all customers") is None
+
+
+async def test_the_teammate_that_did_a_part_is_found_by_when_they_asked(pg_asking: Asking) -> None:
+    team, sales = pg_asking.team, await pg_asking.teammate()
+    rule = ApprovalRule(org_id=team.org_id, bot_id=sales, tool_name="demo.send_email", created_by=team.ali)
+    await team.add(rule)
+    await pg_asking.hands_on(await pg_asking.asks(WED), sales)
+    assert await pg_asking.offered(THU, FRI)
+    (card,) = await pg_asking.cards()
+    assert (card["teammates"], card["otherTeammates"]) == (
+        [{"name": "Sales", "withoutAsking": ["Send an email"]}],
+        False,
+    )

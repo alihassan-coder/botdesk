@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from sqlalchemy import select, true, update
 
 from src.core.database import utcnow
-from src.models import Message, Run, User
+from src.models import Bot, Message, Run, User
 from src.services import offer_service, offer_signals
 from tests.away.conftest import Team, team
 
@@ -103,6 +103,36 @@ class Asking:
         )
         await self.team.add(trigger, run)
         await self.answers(run.id, at(answered) if answered else when + A_MINUTE)
+
+    async def teammate(self, name: str = "Sales", **values: Any) -> uuid.UUID:
+        """Another bot in the organization, which asks before it acts unless said otherwise."""
+        bot = Bot(id=uuid.uuid4(), org_id=self.team.org_id, name=name, handle=name.lower(), **values)
+        await self.team.add(bot)
+        return bot.id
+
+    async def hands_on(self, run_id: uuid.UUID, to: uuid.UUID) -> uuid.UUID:
+        """The bot of this run gave a teammate a part of the work, and it did it."""
+        async with self.team.db() as db:
+            above = await db.get_one(Run, run_id)
+            when, thread, asker, hop = above.created_at + A_MINUTE / 4, above.thread_id, above.bot_id, above.hop + 1
+        card = self.message(when, thread, "bot", asker, [{"type": "handoff"}])
+        run = Run(
+            id=uuid.uuid4(),
+            org_id=self.team.org_id,
+            bot_id=to,
+            thread_id=thread,
+            trigger_message_id=card.id,
+            parent_run_id=run_id,
+            requester_id=self.team.ali,
+            hop=hop,
+            status="succeeded",
+            max_steps=10,
+            max_seconds=60,
+            created_at=when,
+        )
+        await self.team.add(card, run)
+        await self.answers(run.id, when + A_MINUTE / 4)
+        return run.id
 
     async def asked(self, *moments: str, text: str = EMAILS, **more: Any) -> uuid.UUID:
         """The same thing at each of these times. Returns the last run."""

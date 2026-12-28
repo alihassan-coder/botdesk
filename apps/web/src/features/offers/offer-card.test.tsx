@@ -87,7 +87,8 @@ describe("on the API", () => {
   const one = {
     id: "o1", botId: "b1", status: "open", name: "New emails", words: "Sum up my new emails", askedAt: ["2026-12-16T04:05:00Z", "2026-12-17T04:20:00Z", "2026-12-18T04:05:00Z"],
     cron: "0 9 * * 1-5", timezone: "Asia/Karachi", routineId: null, createdAt: at, answeredAt: null,
-    securityLevel: "ask-before-acting", withoutAsking: [] as string[], computerAgent: null as string | null,
+    securityLevel: "ask-before-acting", withoutAsking: [] as string[], teammates: [] as { name: string; withoutAsking: string[] }[], otherTeammates: false,
+    computerAgent: null as string | null,
   };
   const yes = { ...one, status: "accepted", routineId: "r1", answeredAt: at };
   const routine = {
@@ -114,13 +115,15 @@ describe("on the API", () => {
   });
 
   it("says what the API says it does without asking, and names your own routines with this bot only", async () => {
-    const more = { withoutAsking: ["Send an email (sales@acme.dev)"], computerAgent: "claude-code" };
+    const teammates = [{ name: "Sales", withoutAsking: ["Post in Slack"] }];
+    const more = { withoutAsking: ["Send an email (sales@acme.dev)"], teammates, otherTeammates: true, computerAgent: "claude-code" };
     api.routes[IN_CHAT] = { status: 200, body: [{ ...one, ...more }] };
     const others = [{ ...routine, id: "r2", name: "Sara's", createdBy: "u2" }, { ...routine, id: "r3", name: "Another bot's", botId: "b2" }];
     api.routes["GET /api/v1/orgs/o1/routines"] = { status: 200, body: [{ ...routine, name: "Mail digest", cron: "0 8 * * *" }, ...others] };
     await actions.refreshRoutines();
     renderUI(<MessageItem message={card("t1", "o1")} isGroup={false} />);
-    expect(await screen.findByText(/It does this without asking: Send an email \(sales@acme\.dev\)\. .* It works through Claude Code on your computer/)).toBeInTheDocument();
+    const says = await screen.findByText(/It does this without asking: Send an email \(sales@acme\.dev\)\. .* It works through Claude Code on your computer/);
+    expect(says).toHaveTextContent(/Its teammate Sales does this without asking: Post in Slack\. Any other teammate it asks follows its own rules/);
     expect(await screen.findByText("You already have a routine with Scout: “Mail digest” (every day at 8 AM).")).toBeInTheDocument();
   });
 

@@ -10,9 +10,10 @@ from src.api.deps import Access
 from src.core.database import utcnow
 from src.core.secrets import SecretBox
 from src.models import Offer
+from src.plugins.registry import ToolRegistry
 from src.runtime.runner import RunManager
 from src.schemas.offer import OfferAnswerIn, OfferBase, OfferOut
-from src.services import offer_answers, offer_facts, offer_service, org_plugins
+from src.services import offer_answers, offer_facts, offer_service, offer_signals, org_plugins
 
 
 async def in_chat(
@@ -50,4 +51,18 @@ async def _shown(
         )
         for bot_id in bots
     }
-    return [OfferOut(**OfferBase.model_validate(offer).model_dump(), **asdict(known[offer.bot_id])) for offer in offers]
+    return [
+        OfferOut(
+            **OfferBase.model_validate(offer).model_dump(),
+            **asdict(known[offer.bot_id]),
+            **asdict(await _teammates(db, access, registry, offer)),
+        )
+        for offer in offers
+    ]
+
+
+async def _teammates(db: AsyncSession, access: Access, registry: ToolRegistry, offer: Offer) -> offer_facts.Teammates:
+    if offer.status != "open":  # answered: the card doesn't speak of them any more
+        return offer_facts.Teammates()
+    worked = await offer_signals.teammates_in(db, offer)
+    return await offer_facts.teammates(db, access.org, offer.bot_id, access.user.id, worked, registry=registry)

@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import update
 
 from src.core.database import utcnow
-from src.models import ApprovalRule, Bot, Connection, Desktop, Organization
-from tests.offers.conftest import Asking
+from src.models import ApprovalRule, Bot, BotTool, Connection, Desktop, Organization
+from tests.offers.conftest import EMAILS, FRI, THU, WED, Asking
 
 
 async def facts(asking: Asking) -> tuple[str, list[str], str | None]:
@@ -25,7 +25,7 @@ async def set_bot(asking: Asking, **values: Any) -> None:
 
 def rule(asking: Asking, tool: str = "demo.send_email", **more: Any) -> ApprovalRule:
     team = asking.team
-    return ApprovalRule(org_id=team.org_id, bot_id=team.bot, tool_name=tool, **{"created_by": team.ali, **more})
+    return ApprovalRule(org_id=team.org_id, tool_name=tool, **{"bot_id": team.bot, "created_by": team.ali, **more})
 
 
 def account(asking: Asking, label: str, **owner: Any) -> Connection:
@@ -112,3 +112,101 @@ async def test_the_strictest_level_counts(asking: Asking, bots: str, ceiling: st
     await asking.team.add(rule(asking))
     allowed = ["Send an email"] if level == "ask-before-acting" else []
     assert await facts(asking) == (level, allowed, None)
+
+
+def alis_computer(asking: Asking) -> Desktop:
+    return Desktop(
+        id=uuid.uuid4(), user_id=asking.team.ali, name="Ali's PC", platform="win32", app_version="0.3.0",
+        token_hash="alis", token_hint="1234", last_seen_at=utcnow(),
+    )  # fmt: skip
+
+
+async def test_on_autonomous_it_names_what_only_a_rule_lets_it_do_on_their_computer(asking: Asking) -> None:
+    """A command there asks at this level too, unless they always allowed it. Sending an email doesn't."""
+    await set_bot(asking, security_level="autonomous")
+    await asking.an_offer()
+    pc = alis_computer(asking)
+    here = {"desktop_id": pc.id}
+    await asking.team.add(
+        pc,
+        rule(asking),
+        rule(asking, "local.claude-code.Bash", command_prefix="pnpm test", **here),
+        rule(asking, "local.claude-code.browser.send", command_prefix="POST shop.example.com/api/cart", **here),
+    )
+    level, without_asking, _ = await facts(asking)
+    assert level == "autonomous"
+    assert ["pnpm test" in each or "shop.example.com" in each for each in without_asking] == [True, True]
+
+
+# The teammates it asks
+
+
+async def teammates(asking: Asking) -> tuple[dict[str, list[str]], bool]:
+    (card,) = await asking.cards()
+    return {each["name"]: each["withoutAsking"] for each in card["teammates"]}, card["otherTeammates"]
+
+
+async def an_offer_with(asking: Asking, *helpers: uuid.UUID) -> None:
+    """Asked three mornings; on the last one it gave a part of the work to these teammates."""
+    await asking.asked(WED, THU)
+    last = await asking.asks(FRI, EMAILS)
+    for helper in helpers:
+        await asking.hands_on(last, helper)
+    assert await asking.ends(last, FRI)
+
+
+async def test_a_teammate_that_worked_on_it_is_named_with_what_it_does_without_asking(asking: Asking) -> None:
+    """Scout asks before it acts and gives the sending to Sales, who may always send an email."""
+    sales, legal = await asking.teammate(), await asking.teammate("Legal")
+    await asking.team.add(rule(asking, bot_id=sales))
+    await an_offer_with(asking, sales, legal)
+    assert await facts(asking) == ("ask-before-acting", [], None)
+    assert await teammates(asking) == ({"Sales": ["Send an email"]}, False)
+
+
+async def test_so_is_one_that_a_teammate_asked(asking: Asking) -> None:
+    sales, press = await asking.teammate(), await asking.teammate("Press")
+    await asking.team.add(rule(asking, bot_id=press))
+    await asking.asked(WED, THU)
+    last = await asking.asks(FRI, EMAILS)
+    await asking.hands_on(await asking.hands_on(last, sales), press)
+    assert await asking.ends(last, FRI)
+    assert await teammates(asking) == ({"Press": ["Send an email"]}, False)
+
+
+async def test_one_that_did_not_work_on_it_could_the_next_time(asking: Asking) -> None:
+    """Nobody knows whom it asks tomorrow: the card can't say that it's all asked first."""
+    sales, press = await asking.teammate(), await asking.teammate("Press")
+    await asking.team.add(rule(asking, bot_id=sales), rule(asking, bot_id=press))
+    await an_offer_with(asking, sales)
+    assert await teammates(asking) == ({"Sales": ["Send an email"]}, True)
+
+
+@pytest.mark.parametrize("why", ["no rule", "it only reads", "the bot only reads", "a colleague's", "asks nobody"])
+async def test_a_teammate_that_does_nothing_without_asking(asking: Asking, why: str) -> None:
+    team = asking.team
+    sales = await asking.teammate(security_level="read-only" if why == "it only reads" else "ask-before-acting")
+    rows: list[Any] = [] if why == "no rule" else [rule(asking, bot_id=sales)]
+    if why == "a colleague's":
+        saras = account(asking, "sara@acme.dev", owner_kind="member", owner_user_id=team.sara)
+        rows = [saras, rule(asking, bot_id=sales, connection_id=saras.id)]
+    if why == "the bot only reads":
+        await set_bot(asking, security_level="read-only")
+    await team.add(*rows)
+    if why == "asks nobody":  # its Team tool was switched off since
+        async with team.db() as db:
+            await db.execute(update(BotTool).where(BotTool.plugin_id == "team").values(enabled=False))
+            await db.commit()
+    await an_offer_with(asking, sales)
+    assert await teammates(asking) == ({}, False)
+
+
+async def test_of_a_teammate_on_autonomous_only_what_the_level_leaves_out(asking: Asking) -> None:
+    """The card says already that things are sent and changed without asking."""
+    await set_bot(asking, security_level="autonomous")
+    sales, pc = await asking.teammate(security_level="autonomous"), alis_computer(asking)
+    command = rule(asking, "local.claude-code.Bash", bot_id=sales, desktop_id=pc.id, command_prefix="pnpm test")
+    await asking.team.add(pc, rule(asking, bot_id=sales), command)
+    await an_offer_with(asking, sales)
+    ((name, (said,)),) = (await teammates(asking))[0].items()
+    assert name == "Sales" and "pnpm test" in said

@@ -14,7 +14,7 @@ from functools import cache
 from itertools import pairwise
 from typing import NamedTuple
 
-from src.runtime.chat_words import leans_on_the_chat, listed
+from src.runtime.chat_words import gives_away, leans_on_the_chat, listed
 from src.runtime.lessons import PIECE, has_no_spaces, weight
 
 LEAST_WORDS = 4
@@ -189,6 +189,11 @@ def stands_alone(text: str, *, called: Collection[str] = ()) -> bool:
     if sum(_counts_for(each.word) for each in said) < LEAST_WORDS:
         return False
     return not leans_on_the_chat(plain, " ".join(each.raw for each in said), [each.word for each in said])
+
+
+def gives_something_away(text: str, *, called: Collection[str] = ()) -> bool:
+    """Whether it asks to send, publish, pay or delete something: with a draft in the chat, that could be the draft."""
+    return gives_away([each.word for each in _said(_plain(text), called)])
 
 
 def short_name(request: str, *, called: Collection[str] = (), limit: int = 60) -> str:

@@ -136,13 +136,12 @@ async def test_one_of_them_may_be_in_a_conversation(asking: Asking) -> None:
     assert await asking.offered(WED, THU, FRI)
 
 
-@pytest.mark.parametrize(("drafts", "offers"), [(["23", "24", "25"], False), (["23", "24"], True)])
-async def test_the_words_have_to_have_worked_alone_once(asking: Asking, drafts: list[str], offers: bool) -> None:
-    """They had it write a draft an hour before, each time: "Send our newsletter" is about that one."""
-    for day in drafts:
-        await asking.asked(f"2026-12-{day} 08:00", text=f"Write a short newsletter about offer number {day}")
-    offer = await asking.offered(WED, THU, FRI, text="Send our newsletter to all customers")
-    assert (offer is not None) is offers
+@pytest.mark.parametrize(("days", "offers"), [(["23", "24", "25"], False), (["23", "24"], True)])
+async def test_the_words_have_to_have_worked_alone_once(asking: Asking, days: list[str], offers: bool) -> None:
+    """They wrote something else an hour before, each time."""
+    for day in days:
+        await asking.asked(f"2026-12-{day} 08:00", text="Good morning")
+    assert (await asking.offered(WED, THU, FRI) is not None) is offers
 
 
 @pytest.mark.parametrize("kind", ["routine-run", "follow-up-run", "trigger-event"])
@@ -158,6 +157,49 @@ async def test_nor_when_it_started_before_their_last_words_and_wrote_after(askin
     await asking.works_by_itself("2026-12-24 21:00", answered="2026-12-24 21:40")
     await asking.asked("2026-12-24 21:20", text="Good evening")
     assert await asking.offered(WED, THU, FRI) is None
+
+
+NEWSLETTER = "Send our newsletter to all customers"
+RECEIPTS = "Put yesterday's receipts into the expense report"
+
+
+@pytest.mark.parametrize("day", ["22", "23", "24"])
+@pytest.mark.parametrize("by_itself", [True, False])
+async def test_no_draft_from_the_day_before_is_sent_unread(asking: Asking, day: str, by_itself: bool) -> None:
+    """At five a routine wrote it, or they asked for it. Then they said something else, and slept."""
+    if by_itself:
+        await asking.works_by_itself(f"2026-12-{day} 17:00")
+    else:
+        await asking.asked(f"2026-12-{day} 17:00", text="Write a short text about the winter sale")
+    await asking.asked(f"2026-12-{day} 22:00", text="Good night Scout")
+    assert await asking.offered(WED, THU, FRI, text=NEWSLETTER) is None
+
+
+async def test_nor_one_from_days_ago_when_they_said_the_same_a_week_ago(asking: Asking) -> None:
+    await asking.asked("2026-12-14 15:00", text="Write a short text about the winter sale")
+    weekly = [f"2026-12-{day} 09:05" for day in ("04", "11", "18")]
+    assert await asking.offered(*weekly, text=NEWSLETTER) is None
+
+
+async def test_before_the_first_a_day_is_enough_and_its_own_answers_are_no_draft(asking: Asking) -> None:
+    await asking.works_by_itself("2026-12-21 17:00")
+    await asking.asked("2026-12-21 22:00", text="Good night Scout")
+    await asking.asked("2026-12-22 15:00", text=NEWSLETTER)  # the same words, at another time of the day
+    await asking.asked(WED, THU, text=NEWSLETTER)
+    last = await asking.asks(FRI, NEWSLETTER)
+    await asking.hands_on(last, await asking.teammate())
+    assert await asking.ends(last, FRI)
+
+
+@pytest.mark.parametrize(("risk", "offers"), [("external-send", False), ("write-external", False), ("read", True)])
+async def test_what_it_did_says_whether_a_draft_could_go_out(asking: Asking, risk: str, offers: bool) -> None:
+    """Also when no word says so, and when a teammate did it."""
+    await asking.asked("2026-12-24 15:00", text="Write a short text about the winter sale")
+    await asking.asked(WED, THU, text=RECEIPTS)
+    last = await asking.asks(FRI, RECEIPTS)
+    teammates = await asking.hands_on(last, await asking.teammate())
+    await asking.team.add(asking.team.call(teammates, "expenses.add", risk, "succeeded", at=at(FRI)))
+    assert (await asking.ends(last, FRI) is not None) is offers
 
 
 async def test_what_it_wrote_with_no_run_at_all_counts_too(asking: Asking) -> None:

@@ -106,6 +106,7 @@ class DesktopOut(ApiModel):
     created_at: datetime
     token_hint: str
     always_on: bool  # linked by the `botdesk` command, not the desktop app
+    runs_browser: bool  # its version is new enough for the browser a bot has there (ADR 0064)
     agents: list[LocalAgentOut]
 
 

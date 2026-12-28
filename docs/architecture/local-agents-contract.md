@@ -131,6 +131,7 @@ Only the owner sees or changes their desktops. Anyone else's id answers `404`.
   "createdAt": "2026-12-18T09:58:00Z",
   "tokenHint": "x9Qa",
   "alwaysOn": false,                      // linked with the botdesk command (ADR 0052)
+  "runsBrowser": true,                    // appVersion is new enough for a bot's browser there (ADR 0064)
   "agents": [LocalAgentOut]
 }
 // LocalAgentOut (the app reports these; the server stores and returns them)

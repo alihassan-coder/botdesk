@@ -895,6 +895,8 @@ export interface ApiOffer {
   routineId: string | null;
   securityLevel: ApiSecurityLevel;
   withoutAsking: string[];
+  teammates: { name: string; withoutAsking: string[] }[];
+  otherTeammates: boolean;
   computerAgent: string | null;
   createdAt: string;
   answeredAt: string | null;
@@ -1002,6 +1004,8 @@ export interface ApiDesktop {
   tokenHint: string;
   /** Linked with the `botdesk` command (ADR 0052). An API from before it doesn't say. */
   alwaysOn?: boolean;
+  /** Its version is new enough for a bot's browser there (ADR 0064). An API from before it doesn't say. */
+  runsBrowser?: boolean;
   agents: ApiLocalAgent[];
 }
 

@@ -17,15 +17,17 @@ from sqlalchemy.orm import aliased
 
 from src.core.database import as_utc
 from src.core.time_zones import time_zone
-from src.models import Approval, Bot, Message, Run, Thread, ToolExecution, User
+from src.models import Approval, Bot, Message, Offer, Run, Thread, ToolExecution, User
+from src.runtime.policy import STAYS_INSIDE
 from src.runtime.rhythm import Asked, rhythm
-from src.runtime.same_request import MOST_CHARACTERS, asks_for, stands_alone
+from src.runtime.same_request import MOST_CHARACTERS, asks_for, gives_something_away, stands_alone
 
 LOOKS_BACK = timedelta(days=35)
 MOST_MESSAGES = 300
 QUIET_BEFORE = timedelta(minutes=30)  # nobody wrote for so long: their message began something new
 LEAST_BEGINNINGS = 2
 ALONE = timedelta(hours=8)  # and for so long: no draft from this morning that their message could be about
+BEFORE_THE_FIRST = timedelta(days=1)  # so far back a draft could be what they meant the first time
 # A message as the database keeps it, where one character may take twelve: a longer one is no short request.
 MOST_KEPT = 12 * MOST_CHARACTERS + 100
 
@@ -69,6 +71,9 @@ async def habit(
         return None
     runs = await _all_runs(db, [row.id for row in alike if as_utc(row.created_at) >= times[0]])
     if await _any_refused(db, runs):
+        return None
+    could_send_a_draft = gives_something_away(words, called=called) or await _acted_outside(db, runs)
+    if could_send_a_draft and await _wrote_something_else(db, thread_id, alike, times):
         return None
     return Habit(
         org_id=this.org_id,
@@ -201,6 +206,53 @@ async def _it_wrote_by_itself(db: AsyncSession, thread_id: uuid.UUID, times: Seq
         .limit(1)
     )
     return found is not None
+
+
+async def _acted_outside(db: AsyncSession, run_ids: Collection[uuid.UUID]) -> bool:
+    """Whether these runs sent or changed something outside BotDesk, or wanted to."""
+    acted = select(ToolExecution.id).where(
+        ToolExecution.run_id.in_(run_ids), ToolExecution.risk.not_in([*STAYS_INSIDE])
+    )
+    return await db.scalar(acted.limit(1)) is not None
+
+
+async def _wrote_something_else(
+    db: AsyncSession, thread_id: uuid.UUID, alike: Sequence[Any], times: Sequence[datetime]
+) -> bool:
+    """Whether the bot wrote anything but its answers to these words since they last said them (before the first time:
+    in the day before), by itself or because they asked. A routine drafts at five, they say good night, and in the
+    morning "Send our newsletter" is about that draft. Asked only of what goes out: it would go out unread."""
+    said_at, since_then = [as_utc(row.created_at) for row in alike], []
+    for at in times:
+        said_before = max((each for each in said_at if each < at), default=at - BEFORE_THE_FIRST)
+        since = said_before if at != times[0] else max(said_before, at - BEFORE_THE_FIRST)
+        since_then.append(and_(Message.created_at > since, Message.created_at < at))
+    answers = await _all_runs(db, [row.id for row in alike])
+    one_of_them = exists(
+        select(Run.id)
+        # Its answer, or where it asked a teammate.
+        .where(Run.id.in_(answers), or_(Run.reply_message_id == Message.id, Run.trigger_message_id == Message.id))
+        .correlate(Message)
+    )
+    found = await db.scalar(
+        select(Message.id)
+        .where(Message.thread_id == thread_id, Message.author_type == "bot", or_(*since_then), ~one_of_them)
+        .limit(1)
+    )
+    return found is not None
+
+
+async def teammates_in(db: AsyncSession, offer: Offer) -> frozenset[uuid.UUID]:
+    """The other bots that worked on what an offer is about, the times it was asked for."""
+    asked = await db.scalars(
+        select(Message.id).where(
+            Message.thread_id == offer.thread_id,
+            Message.author_id == offer.user_id,
+            Message.created_at.in_([datetime.fromisoformat(at) for at in offer.asked_at]),
+        )
+    )
+    runs = await _all_runs(db, asked.all())
+    return frozenset(await db.scalars(select(Run.bot_id).where(Run.id.in_(runs)))) - {offer.bot_id}
 
 
 async def _all_runs(db: AsyncSession, message_ids: Collection[uuid.UUID]) -> frozenset[uuid.UUID]:

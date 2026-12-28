@@ -10,6 +10,7 @@ are ready (`report_agents`); the model lists show those agents' models to their 
 `ready_desktop` says which computer takes a turn. Callers commit.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -28,6 +29,9 @@ from src.schemas.desktop import AgentsReportIn, DesktopIn, DesktopOut, LocalAgen
 
 MAX_PER_USER = 10
 ONLINE_SECONDS = 90
+# The first version of the app with the browser that a bot may have there. 0.5.0 has one too, but its reviews found
+# ways round what it holds (ADR 0064), so it's never offered to it.
+BROWSER_SINCE = (0, 5, 1)
 LINK_CODE_LASTS = timedelta(minutes=10)
 TOO_MANY = f"You can link up to {MAX_PER_USER} computers. Unlink one first."
 NOT_FOUND = "That computer isn't linked to your account."
@@ -43,6 +47,13 @@ def is_online(desktop: Desktop, now: datetime | None = None) -> bool:
     return seen is not None and (now or utcnow()) - as_utc(seen) <= timedelta(seconds=ONLINE_SECONDS)
 
 
+def runs_browser(app_version: str) -> bool:
+    """Whether an app of this version may give a bot its browser. Anything but three numbers counts as too old, also
+    the try-out versions before a release ("0.5.1-beta.1")."""
+    numbers = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", app_version)
+    return numbers is not None and tuple(map(int, numbers.groups())) >= BROWSER_SINCE
+
+
 def desktop_out(desktop: Desktop) -> DesktopOut:
     return DesktopOut(
         id=desktop.id,
@@ -54,6 +65,7 @@ def desktop_out(desktop: Desktop) -> DesktopOut:
         created_at=desktop.created_at,
         token_hint=desktop.token_hint,
         always_on=desktop.always_on,
+        runs_browser=runs_browser(desktop.app_version),
         agents=[LocalAgentOut.model_validate(agent) for agent in desktop.agents],
     )
 

@@ -1093,6 +1093,10 @@ export interface Offer {
   securityLevel: SecurityLevel;
   /** What it does without asking although this level asks, like "Send an email (sales@acme.dev)". */
   withoutAsking: string[];
+  /** The teammates that did a part of it when you asked, and what they do without asking. */
+  teammates: { name: string; withoutAsking: string[] }[];
+  /** Another bot it could ask does something without asking too. */
+  otherTeammates: boolean;
   /** The AI tool it works through, when it can only start while your computer that has it is on. */
   computerAgent?: string;
   createdAt: ISODate;
@@ -1648,6 +1652,8 @@ export interface Desktop {
   appVersion: string;
   /** Linked with the `botdesk` command, on a computer that's always on (ADR 0052): bots work there first. */
   alwaysOn: boolean;
+  /** False: its BotDesk is too old for the browser a bot may have there (ADR 0064). */
+  runsBrowser?: boolean;
   /** The app called in during the last 90 seconds. */
   online: boolean;
   /** Missing until the app first calls in. */

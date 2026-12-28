@@ -1,8 +1,10 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { actions, getStoreSnapshot } from "@/data/store";
 import type { Bot } from "@/data/types";
+import { signInOnApi, withFakeApi } from "@/test/fake-api";
 import { renderUI } from "@/test/render";
+import { BrowserOnComputer } from "./browser-on-computer";
 import { EditBotDialog } from "./edit-bot-dialog";
 
 const NAME = "Use websites in a browser on this computer";
@@ -53,5 +55,29 @@ describe("Use websites in a browser on this computer (ADR 0058)", () => {
     await actions.changeMemberRole("u_me", "member");
     await edit({ ...talent(), ...saved });
     expect(screen.getByRole("switch", { name: NAME })).toBeEnabled();
+  });
+});
+
+describe("a computer whose BotDesk is too old for it (ADR 0064)", () => {
+  const api = withFakeApi();
+  const computer = (name: string, runsBrowser: boolean | undefined, agent = "claude-code") => ({
+    id: name, name, platform: "win32", appVersion: "0.5.0", online: true, lastSeenAt: null, createdAt: "2026-12-26T10:00:00Z", tokenHint: "x9Qa", runsBrowser,
+    agents: [{ id: agent, name: agent, version: "2.1.347", status: "ready", detail: null, signInCommand: "claude", usesApiKey: false, models: [{ id: "opus", name: "Opus" }] }],
+  });
+
+  it.each([
+    ["the one it works on", [computer("Ali's PC", false)], /BotDesk on Ali's PC is too old for this\. Update it there first\./],
+    ["each of them, but none with another tool", [computer("Ali's PC", false), computer("Mini PC", false), computer("Laptop", true), computer("Old PC", false, "codex")], /BotDesk on Ali's PC and Mini PC is too old for this\./],
+    ["none when it's new enough, or the server doesn't say", [computer("Ali's PC", true), computer("Mini PC", undefined)], null],
+  ])("says to update %s", async (_, desktops, says) => {
+    const its = talent();
+    api.routes["GET /api/v1/desktops"] = { status: 200, body: { desktops } };
+    await signInOnApi();
+    renderUI(<BrowserOnComputer bot={{ ...its, browserOnComputer: false }} modelId="desktop:claude-code/opus" value={false} onChange={() => {}} />);
+
+    await waitFor(() => expect(getStoreSnapshot().desktops.items).toHaveLength(desktops.length));
+    const browser = screen.getByRole("switch", { name: NAME });
+    if (says) expect(browser).toHaveAccessibleDescription(says);
+    else expect(screen.queryByText(/too old/)).not.toBeInTheDocument();
   });
 });

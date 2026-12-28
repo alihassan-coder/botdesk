@@ -60,18 +60,38 @@ export function whatItNoticed(offer: Offer, now: number): string {
   return `You asked this ${when}, ${atWhatTime(offer)}.`;
 }
 
-/** What the bot will do without asking you, and whether it needs your computer: as the API says it is for this bot and you. */
-export function whatStaysTrue({ securityLevel, withoutAsking, computerAgent }: Pick<Offer, "securityLevel" | "withoutAsking" | "computerAgent">): string {
-  const may: Record<SecurityLevel, string> = {
-    "read-only": "It only looks things up: it changes and sends nothing.",
-    "ask-before-acting": withoutAsking.length > 0
-      ? `It does this without asking: ${firstOf(withoutAsking)}. It asks you before anything else it sends or changes.`
-      : "It asks you before it sends or changes anything in your apps.",
-    autonomous: "It does this without asking: send and change things in your apps. It asks you before it spends, deletes or uses a login, and before it sends anything once it has read something from outside.",
-    "full-access": "It does everything without asking: it sends, spends and deletes by itself.",
+type WhatIsTrue = Pick<Offer, "securityLevel" | "withoutAsking" | "teammates" | "otherTeammates" | "computerAgent">;
+
+/** What the bot and the teammates it asks will do without asking you, and whether it needs your computer: as the API says it is for this bot and you. */
+export function whatStaysTrue({ securityLevel, withoutAsking, teammates, otherTeammates, computerAgent }: WhatIsTrue): string {
+  const does = (who: string, what: string[]) => `${who} does this without asking: ${firstOf(what)}.`;
+  const itsTeammates = [
+    ...teammates.map((each) => does(`Its teammate ${each.name}`, each.withoutAsking)),
+    // Nobody knows which one it asks tomorrow, so the card doesn't say that you're asked first.
+    ...(otherTeammates ? [`${teammates.length > 0 ? "Any other" : "A"} teammate it asks follows its own rules and may not ask you first.`] : []),
+  ];
+  const allowed = withoutAsking.length > 0;
+  const may: Record<SecurityLevel, () => string[]> = {
+    "read-only": () => ["It only looks things up: it changes and sends nothing."],
+    "ask-before-acting": () => [
+      ...(allowed ? [does("It", withoutAsking)] : []),
+      ...itsTeammates,
+      otherTeammates ? `${allowed ? "Anything else" : "What"} it sends or changes itself waits for your yes.`
+        : teammates.length > 0 ? "You're asked before anything else they send or change."
+        : allowed ? "It asks you before anything else it sends or changes."
+        : "It asks you before it sends or changes anything in your apps.",
+    ],
+    autonomous: () => [
+      "It does this without asking: send and change things in your apps.",
+      ...(allowed ? [`You always allowed this too: ${firstOf(withoutAsking)}.`] : []),
+      "It asks you before it spends, deletes or uses a login, and before it sends anything once it has read something from outside.",
+      ...itsTeammates,
+    ],
+    "full-access": () => ["It does everything without asking: it sends, spends and deletes by itself."],
   };
-  if (!computerAgent) return may[securityLevel];
-  return `${may[securityLevel]} It works through ${localAgentName(computerAgent)} on your computer, so it can only start while that computer is on.`;
+  const says = may[securityLevel]();
+  if (computerAgent) says.push(`It works through ${localAgentName(computerAgent)} on your computer, so it can only start while that computer is on.`);
+  return says.join(" ");
 }
 
 /** The routines you have with this bot, by name and time: only you can see that one of them does this already. */

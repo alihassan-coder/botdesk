@@ -110,8 +110,9 @@ def all_covered(tool_name: str, args: Mapping[str, Any]) -> list[str]:
 
 def sent_to(tool_name: str, args: Mapping[str, Any]) -> list[str]:
     """Each address a page wants to send to, once, as a rule names it. [] when one of them can't have a rule: the app
-    says `through` only of what holds no amount, no recipient, nothing the bot wrote and nothing unreadable."""
-    if not _is_named(tool_name, SENDS_TO_A_SITE):
+    says `through` only of what holds no amount, no recipient, nothing the bot wrote and nothing unreadable. Nor can
+    what someone said no to before: only a yes to just that ends a no."""
+    if not _is_named(tool_name, SENDS_TO_A_SITE) or args.get("refused_before"):
         return []
     page = urlsplit(str(args.get("address", ""))).netloc
     covered: list[str] = []

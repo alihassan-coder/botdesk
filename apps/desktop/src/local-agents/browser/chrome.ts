@@ -4,6 +4,7 @@
  * process holds, never a port: with a port any program here could use the sites the person signed in to.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
@@ -38,8 +39,10 @@ export interface Paused {
 }
 
 export interface Taker {
-  /** Whether it takes a new tab, and then lets it go itself (`letGo`). One nobody takes is the person's own. */
+  /** Whether it takes a new tab, and then lets it go itself (`letGo`). */
   takesTab(tab: NewTab): boolean;
+  /** One nobody takes: the person's own. It stands still until this has answered. */
+  leftOver?(tab: NewTab): void;
   /** A window of another site in a tab, with a process of its own. It stands still until this has answered. */
   meets(tab: string, session: string): void;
   /** How much a request is its own: 0 for not at all. The one it's most of has to let it go or refuse it. */
@@ -114,6 +117,8 @@ export class Chrome {
   private readonly pending = new Map<number, { resolve(result: Record<string, unknown>): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(event: CdpEvent) => void>();
   private readonly takers = new Set<Taker>();
+  /** Tabs of the person's from before anyone here wanted to know: the one the browser starts with. */
+  private readonly nobodys: NewTab[] = [];
   /** The tab each frame and each session is in. */
   private readonly frames = new Map<string, string>();
   /** The same of frames that just went away: what a page sends as it closes comes after that. */
@@ -123,6 +128,8 @@ export class Chrome {
     (method, params, session) => this.send(method, params, session),
     (id, request, session) => this.offers({ id, request, tab: this.tabOf(session), frame: "", isPage: false, type: "WebSocket", before: "", network: "" }),
   );
+  /** How a tab the app opens is told from one of the person's as it arrives. */
+  private readonly fresh = `about:blank#${randomUUID()}`;
   private next = 1;
   private left = "";
   closed = false;
@@ -208,6 +215,7 @@ export class Chrome {
 
   onNew(taker: Taker): () => void {
     this.takers.add(taker);
+    if (taker.leftOver) for (const tab of this.nobodys.splice(0)) taker.leftOver(tab);
     return () => this.takers.delete(taker);
   }
 
@@ -236,6 +244,13 @@ export class Chrome {
   fails({ id }: Paused, reason: "Aborted" | "BlockedByClient" = "Aborted"): void {
     if (this.sockets.has(id)) return this.sockets.drops(id);
     void this.send("Fetch.failRequest", { requestId: id, errorReason: reason }).catch(() => undefined);
+  }
+
+  /** A new empty tab of the app's own: what Chrome calls it, and the session in it. */
+  async opens(): Promise<{ target: string; session: string }> {
+    const { targetId } = await this.send("Target.createTarget", { url: this.fresh, background: true });
+    const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
+    return { target: String(targetId), session: String(sessionId) };
   }
 
   async letGo(session: string): Promise<void> {
@@ -312,7 +327,8 @@ export class Chrome {
     if (type === "page" || type === "iframe") {
       const tab = type === "page" ? target : within;
       this.sessions.set(session, tab);
-      if (!waitingForDebugger) return; // a second one for the same
+      // A second one for the same. The tab that was there from the start doesn't stand still, and is one of its own.
+      if (type === "page" ? this.frames.has(target) : !waitingForDebugger) return;
       this.frames.set(target, tab);
       void this.send("Page.enable", {}, session).catch(() => undefined);
       void this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session).catch(() => undefined);
@@ -323,8 +339,15 @@ export class Chrome {
       void this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session).catch(() => undefined); // workers have workers
       if (waitingForDebugger) return void this.sockets.intoWorker(session).catch(() => undefined);
     }
-    if (!waitingForDebugger) return;
-    if (type !== "page" || ![...this.takers].some((taker) => taker.takesTab({ target, session, opener: openerId ?? "" }))) void this.letGo(session).catch(() => undefined);
+    if (!waitingForDebugger && type !== "page") return;
+    const tab: NewTab = { target, session, opener: openerId ?? "" };
+    if (type === "page" && [...this.takers].some((taker) => taker.takesTab(tab))) return;
+    if (type === "page" && url !== this.fresh) {
+      const who = [...this.takers].filter((taker) => taker.leftOver);
+      if (who.length === 0) this.nobodys.push(tab);
+      for (const taker of who) taker.leftOver!(tab);
+    }
+    void this.letGo(session).catch(() => undefined);
   }
 
   private async paused({ requestId: id, frameId: frame, request, resourceType: type, redirectedRequestId: before = "", networkId: network = "" }: { requestId: string; frameId: string; request: PageRequest; resourceType: string; redirectedRequestId?: string; networkId?: string }): Promise<void> {

@@ -610,7 +610,7 @@ async def expire_for_run(db: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]
 
 
 # Of a question about the bot's browser: what only the app and the policy go by, and what the card shows by itself.
-_NOT_IN_PREVIEW = frozenset({"step", "link", "filled", "sends", *PAGE_WORDS})
+_NOT_IN_PREVIEW = frozenset({"step", "link", "filled", "sends", "refused_before", *PAGE_WORDS})
 
 
 def _filled(asked: dict[str, Any]) -> list[PreviewLine]:
@@ -687,6 +687,7 @@ def approval_out(
         filled=_filled(in_its_browser),
         sends=_sends(in_its_browser),
         page_words=_page_words(in_its_browser),
+        refused_before=in_its_browser.get("refused_before"),
         has_picture=view.has_picture,
         status=approval.status,
         requested_at=approval.created_at,

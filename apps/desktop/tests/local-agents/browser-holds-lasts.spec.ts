@@ -93,13 +93,13 @@ test("from the first press the whole site holds: a new tab that needs to send to
 test("the next time the browser opens, a site where something was refused holds from the start, until a yes", async () => {
   const folder = mkdtempSync(join(tmpdir(), "botdesk-held-"));
   const file = join(folder, "held.json");
-  const kept = () => Object.keys(JSON.parse(readFileSync(file, "utf8")) as object);
+  const kept = () => Object.values((JSON.parse(readFileSync(file, "utf8")) as { refused: Record<string, { sites: string[] }> }).refused).flatMap(({ sites: its }) => its);
   try {
     const before = await sites.visit(at("/outbox", "post.example.net"), ({ kind }) => kind !== "send", { holds: new Holds(sites.chrome, file) });
     await before.use("click", "Send it");
     await before.close();
     expect(kept()).toEqual(["example.net"]);
-    expect(readFileSync(file, "utf8")).not.toMatch(/eve|mail|post/); // the site's name, and nothing else
+    expect(readFileSync(file, "utf8")).not.toMatch(/eve|mail|post|outbox/i); // the site's name, and what it was as a hash that nobody can guess from
     const next = await sites.visit(at("/outbox", "post.example.net"), undefined, { holds: new Holds(sites.chrome, file) });
     expect(next.first.text).toContain("Kept");
     expect(sites.sent).toEqual([]);

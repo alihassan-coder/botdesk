@@ -237,7 +237,7 @@ export const boxes = (ref: number): string => `(() => {
  */
 export const arm = (what: Found): string => `(() => {
   ${DESCRIBE}
-  const el = numbered(${what.element.ref});
+  const el = globalThis.botdeskPressed = numbered(${what.element.ref});
   const isSame = () => isStill(el, ${JSON.stringify(what.about)}) && !between(el, ${what.x}, ${what.y});
   if (!isSame()) return false;
   const isOn = (target) => holds(el, target) || [...(el.labels || [])].some((label) => holds(label, target));
@@ -273,6 +273,7 @@ export const focusField = (what: Found, text: string): string => `(() => {
   ${DESCRIBE}
   const el = numbered(${what.element.ref});
   if (!isStill(el, ${JSON.stringify(what.about)})) return '';
+  globalThis.botdeskPressed = el;
   el.focus();
   if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)});
@@ -312,6 +313,7 @@ export const pickOption = (what: Found, option: string): string => `(() => {
   const plain = (text) => text.replace(/\\s+/g, ' ').trim().toLowerCase();
   const found = [...el.options].find((each) => !each.disabled && plain(each.label || each.text) === plain(${JSON.stringify(option)}));
   if (!found) return false;
+  globalThis.botdeskPressed = el;
   el.focus(); // as someone's hand does: the field before it hears that it's left, and can draw all of them anew
   if (!el.isConnected) return false;
   found.selected = true;
@@ -330,6 +332,8 @@ export interface Told {
   here: string;
   /** It's a click, or a key that presses something. */
   presses: boolean;
+  /** And that on what the bot had pressed last, or in the same form. */
+  isBots: boolean;
   /** Something came into this field, and what that is: without what was in it before. Also when the page does that itself. */
   field: string;
   value: string;
@@ -341,11 +345,13 @@ export interface Told {
  * In every page from its beginning: tells of a person at the window, and what comes into which field, so that nobody else
  * sees what they typed. Only what a real mouse and real keys did counts as somebody's; what a page does by itself may look
  * just like typing (`execCommand`). The bot's own mouse never moves by anything, it's only somewhere else.
+ *
+ * Codes come in pieces: boxes beside each other that take one character each are one field, and it's a code.
  */
 export const WATCH = `(() => {
   if (globalThis.botdeskTyped) return;
   const typed = (globalThis.botdeskTyped = new Map());
-  const tell = (what) => { try { globalThis.${TELL}(JSON.stringify({ at: Date.now(), here: '', presses: false, field: '', value: '', isSecret: false, ...what })); } catch {} };
+  const tell = (what) => { try { globalThis.${TELL}(JSON.stringify({ at: Date.now(), here: '', presses: false, isBots: false, field: '', value: '', isSecret: false, ...what })); } catch {} };
   let told = 0;
   const here = (event) => {
     if (!event.isTrusted) return;
@@ -353,7 +359,9 @@ export const WATCH = `(() => {
     const acts = event.type === 'pointerdown' || event.type === 'keydown';
     if (!acts && ((event.type === 'pointermove' && !event.movementX && !event.movementY) || Date.now() - told < 500)) return;
     if (!acts) told = Date.now();
-    tell({ here: event.type, presses: event.type === 'pointerdown' || event.key === 'Enter' || event.key === ' ' });
+    const [its, at] = [globalThis.botdeskPressed, event.composedPath()[0]];
+    const isBots = acts && its instanceof Element && at instanceof Node && (its.contains(at) || [...(its.labels || [])].some((label) => label.contains(at)) || (event.key === 'Enter' && Boolean(its.form) && its.form === at.form));
+    tell({ here: event.type, presses: event.type === 'pointerdown' || event.key === 'Enter' || event.key === ' ', isBots });
   };
   for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(type, here, { capture: true, passive: true });
 
@@ -362,15 +370,37 @@ export const WATCH = `(() => {
     const el = event.composedPath()[0];
     return !(el instanceof Element) || ['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'image', 'range', 'color'].includes(el.type) || el.tagName === 'SELECT' ? null : el;
   };
+  const isCode = (el) => el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(String(el.getAttribute('autocomplete')).toLowerCase())
+    || ((['numeric', 'decimal'].includes(String(el.getAttribute('inputmode')).toLowerCase()) || ['tel', 'number'].includes(el.type)) && el.maxLength > 2 && el.maxLength <= 8);
+  const isBox = (el, like) => ['text', 'tel', 'number', 'password'].includes(el.type) && el.offsetWidth > 0
+    && (el.maxLength === 1 || (valueOf(el).length <= 1 && el.offsetWidth <= 100 && Math.abs(el.offsetWidth - like.offsetWidth) <= 2));
+  /** The boxes of a code that this one stands among; none when it's a field of its own. */
+  const boxesOf = (el) => {
+    if (el.tagName !== 'INPUT' || !isBox(el, el)) return [];
+    const all = [...Document.prototype.querySelectorAll.call(document, 'input:not([type=hidden])')];
+    let from = all.indexOf(el);
+    if (from < 0) return [];
+    let to = from;
+    while (from > 0 && isBox(all[from - 1], el)) from--;
+    while (to < all.length - 1 && isBox(all[to + 1], el)) to++;
+    return to - from >= 2 && to - from < 16 ? all.slice(from, to + 1) : [];
+  };
+  const newId = () => Math.random().toString(36).slice(2);
   const before = (event) => {
     const el = event.isTrusted && fieldOf(event);
-    if (el && !typed.has(el) && (el.isContentEditable || 'value' in el)) typed.set(el, { id: Math.random().toString(36).slice(2), was: valueOf(el), isSecret: false });
+    if (el && !typed.has(el) && (el.isContentEditable || 'value' in el)) typed.set(el, { id: newId(), was: valueOf(el), isSecret: false });
   };
   for (const type of ['focusin', 'pointerdown', 'keydown', 'beforeinput']) addEventListener(type, before, { capture: true, passive: true });
   addEventListener('input', (event) => {
     const el = event.isTrusted && fieldOf(event);
     if (!el) return;
-    if (!typed.has(el)) typed.set(el, { id: Math.random().toString(36).slice(2), was: '', isSecret: false });
+    const boxes = boxesOf(el);
+    if (boxes.length > 0) {
+      const code = boxes.map((each) => typed.get(each)).find((each) => each && each.isBox) || { id: newId(), was: '', isSecret: true, isBox: true };
+      for (const each of boxes) typed.set(each, code);
+      return tell({ field: code.id, value: boxes.map(valueOf).join(''), isSecret: true });
+    }
+    if (!typed.has(el)) typed.set(el, { id: newId(), was: '', isSecret: false });
     const field = typed.get(el);
     const [was, now] = [field.was, valueOf(el)];
     // What the site or the bot had put there isn't theirs: only what differs.
@@ -378,8 +408,14 @@ export const WATCH = `(() => {
     while (from < was.length && from < now.length && was[from] === now[from]) from++;
     let end = 0;
     while (end < was.length - from && end < now.length - from && was.at(-1 - end) === now.at(-1 - end)) end++;
-    field.isSecret ||= el.type === 'password' || /(^|\\s)(cc-|one-time-code|current-password|new-password)/.test(String(el.getAttribute('autocomplete')).toLowerCase());
+    field.isSecret ||= isCode(el);
     tell({ field: field.id, value: now.slice(from, now.length - end).slice(0, 4000), isSecret: field.isSecret });
+  }, { capture: true });
+  // A page can take what's pasted into its first box and put it into all of them itself.
+  addEventListener('paste', (event) => {
+    const el = event.isTrusted && fieldOf(event);
+    const text = el && event.clipboardData ? event.clipboardData.getData('text').trim() : '';
+    if (text) tell({ field: newId(), value: text.slice(0, 4000), isSecret: isCode(el) || boxesOf(el).length > 0 });
   }, { capture: true });
 })()`;
 

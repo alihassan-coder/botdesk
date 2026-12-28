@@ -1,13 +1,15 @@
 /*
  * Local agents in the app (ADR 0033): LocalAgents with Electron's native pieces plugged in: the
- * folder picker, opening a folder, safeStorage for the link, the computer's sleep, and Chromium's network
- * stack (which follows the system's proxy settings). The only file in local-agents/ that imports Electron.
+ * folder picker, opening a folder, a question over a bot's browser, safeStorage for the link, the computer's sleep, and
+ * Chromium's network stack (which follows the system's proxy settings). The only file in local-agents/ that imports Electron.
  */
-import { dialog, net, powerMonitor, powerSaveBlocker, safeStorage, shell, type BrowserWindow } from "electron";
+import { BrowserWindow, dialog, net, powerMonitor, powerSaveBlocker, safeStorage, screen, shell } from "electron";
 import { homedir, hostname, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createAgentAdapters } from "./agents/registry";
+import { ANSWERS, questionOf } from "./browser/again";
 import { Browsers } from "./browser/browsers";
+import type { AskAgain } from "./browser/holds";
 import { LinkStore, type SecretBox } from "./link-store";
 import { LocalAgents } from "./local-agents";
 import { createAgentEnv } from "./process/agent-env";
@@ -51,6 +53,35 @@ function sleepBlocker(): (on: boolean) => void {
   };
 }
 
+/**
+ * The bot's browser is another program's window, and BotDesk's own may be put away. So the question belongs to a window
+ * nobody sees, which stands above all others in the middle of the browser's.
+ */
+const askAgain: AskAgain = async (question, gone) => {
+  const { message, detail } = questionOf(question);
+  const { x, y, width, height } = question.over ?? screen.getPrimaryDisplay().workArea;
+  const size = { width: 460, height: 160 };
+  const above = new BrowserWindow({
+    ...size,
+    x: Math.round(x + (width - size.width) / 2),
+    y: Math.round(y + (height - size.height) / 3),
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+  });
+  try {
+    above.show();
+    const { response } = await dialog.showMessageBox(above, { type: "question", title: "BotDesk", message, detail, buttons: [...ANSWERS.buttons], defaultId: ANSWERS.no, cancelId: ANSWERS.no, noLink: true, signal: gone });
+    return response === ANSWERS.yes;
+  } finally {
+    above.destroy();
+  }
+};
+
 /** Call it once the app is ready: powerMonitor needs that. */
 export function createLocalAgents({ userData, appVersion, window, agentsPath }: CreateOptions): LocalAgents {
   const platform = process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux";
@@ -70,7 +101,7 @@ export function createLocalAgents({ userData, appVersion, window, agentsPath }: 
     adapters: createAgentAdapters(),
     links: new LinkStore(join(userData, "local-agents-link.json"), secretBox),
     folders: new FolderSettings(join(userData, "local-agents.json"), homedir()),
-    browsers: new Browsers({ folder: join(userData, BROWSERS_FOLDER) }),
+    browsers: new Browsers({ folder: join(userData, BROWSERS_FOLDER), asks: askAgain }),
     fetch: chromiumFetch,
     keepAwake: sleepBlocker(),
     async pickFolder(current) {

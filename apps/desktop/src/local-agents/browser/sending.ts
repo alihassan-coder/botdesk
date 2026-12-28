@@ -2,7 +2,6 @@
  * What a page wants to send, read from the request itself (ADR 0064): its method and address, and what's in it, in words
  * a person can read. A press can do anything; this is what it did. What can't be read is said, never left out. Pure.
  */
-import { createHash } from "node:crypto";
 import { siteOf } from "./page";
 import { MESSAGE } from "./sockets";
 import { addressSoundsFinal, formSoundsFinal, soundsFinal, soundsLikeCode, soundsPrivate, withoutAccountNumbers } from "./words";
@@ -69,21 +68,47 @@ export const isSameRequest = (one: PageRequest, other: PageRequest): boolean => 
 /** From which page or site it says it is; "" when it doesn't. */
 export const saidFrom = (request: PageRequest): string => [headerOf(request, "origin"), headerOf(request, "referer")].find((each) => URL.canParse(each)) ?? "";
 
-const hashOf = (what: unknown): string => createHash("sha256").update(JSON.stringify(what)).digest("base64");
-/** The request to the letter, as one short word. */
-export const exactly = (request: PageRequest): string => hashOf([request.method, request.url, request.postDataEntries ?? []]);
+/* ---------- Whether two come to the same ---------- */
 
-/** A time, or a number of its own: a page that tries again may write another. */
-const MARK = /^(?:\d{10,}(?:\.\d+)?|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-][\d:]+)?|(?=[^\d]*\d)[\w+/=-]{16,}|0\.\d{6,})$/i;
-/** What it comes to, however a page marks it anew. */
-export function gistOf(request: PageRequest): string {
-  if (!URL.canParse(request.url)) return exactly(request);
-  const { origin, pathname, searchParams } = new URL(request.url);
+/** Now, as programs write it. */
+const TIME = /^(?:1\d{9}(?:\.\d+)?|1\d{12}(?:\.\d+)?|\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-][\d:]+)?)$/i;
+/** How often something was tried or told, by what it's called. */
+const COUNTS_UP = /(?:^| )(?:(?:re)?tr(?:y|ies|ied)|attempts?|seq(?:uence)?|counter|(?:heart ?)?beats?|ticks?|pings?|elapsed|uptime|duration)(?: (?:count(?:er)?|no|nr|num(?:ber)?|ms|s|sec(?:ond)?s?))?$/i;
+/** Only a time or a counter: something that a page sends again and again has another each time. */
+const ticks = (label: string, value: string): boolean => TIME.test(value) || (/^(?:\d{1,9}(?:\.\d+)?|true|false)$/.test(value) && COUNTS_UP.test(lastOf(label)));
+/** That, or a code or a number of its own: a page that tries once more may write another. */
+const marks = (label: string, value: string): boolean => ticks(label, value) || /^(?:\d{10,}(?:\.\d+)?|(?=[^\d]*\d)[\w+/=-]{16,}|0\.\d{6,})$/.test(value);
+/** Which one it is, how much, or what it's set to: another number there is something else. */
+const WHICH = /(?:^| )(?:ids?|uid|pk|key|no|nr|num(?:ber)?|ref(?:erence)?|code|row|item|line|index|pos(?:ition)?|slot|seat|room|table|page|level|status|state|value|option|choice|answer|rating|stars?|size|count|date|day|month|year|hour|minute|time)$/i;
+/** That, or any small number that doesn't say what it is. */
+const mayCount = (label: string, value: string): boolean => marks(label, value) || (/^\d{1,9}$/.test(value) && label !== "" && !WHICH.test(lastOf(label)) && !matters(label) && !RIGHTS.test(lastOf(label)));
+
+/** The name a value has itself, as words, without its number in a list. */
+const lastOf = (label: string): string => parts(label).at(-1)!;
+
+/** What a browser puts on any request, and what only names or times this one. */
+const ORDINARY = /^(?:accept(?:-.*)?|content-(?:type|length)|user-agent|referer|origin|sec-.*|dnt|cache-control|pragma|priority|upgrade-insecure-requests|cookie|if-.*|range|x-(?:request|correlation|client-request)-id|x-amzn-trace-id|x-datadog-.*|x-b3-.*|traceparent|tracestate|baggage|sentry-trace|newrelic)$/i;
+/** Some sites say in one of these what the request does, and nowhere else. */
+const NAMES_IT = /(?:^|[-_])(?:actions?|operation(?:-?name)?|command|method|target)(?:$|[-_])/i;
+const headersOf = ({ headers }: PageRequest, which: (name: string) => boolean): string[] => Object.entries(headers ?? {}).filter(([name]) => !ORDINARY.test(name) && which(name)).map(([name, value]) => `${name.toLowerCase()}: ${TIME.test(value) ? "" : value}`).sort();
+
+function comesTo(request: PageRequest, isLeftOut: (label: string, value: string) => boolean, { keepsNames = false } = {}): string {
+  const says = headersOf(request, keepsNames ? () => true : (name) => NAMES_IT.test(name));
   const { pairs, unread } = pairsOf(request);
-  if (unread) return exactly(request);
-  const said = [...[...searchParams].map(([label, value]) => ({ label, value })), ...pairs].filter(({ value }) => !MARK.test(value)).map(({ label, value }) => `${label}=${value}`);
-  return hashOf([request.method, origin, pathname, said.sort()]);
+  // To the letter, when it can't be read.
+  if (unread || !URL.canParse(request.url)) return JSON.stringify([request.method, request.url, says, request.postDataEntries ?? []]);
+  const { origin, pathname, searchParams } = new URL(request.url);
+  const all = [...[...searchParams].map(([label, value]) => ({ label, value })), ...pairs];
+  const said = all.flatMap(({ label, value }) => (!isLeftOut(label, value) ? [`${label}=${value}`] : keepsNames ? [`${label}=`] : []));
+  return JSON.stringify([request.method, origin, pathname, says, said.sort()]);
 }
+
+/** What it comes to when a page only tries it once more, under another time, number of its own or count. */
+export const thingOf = (request: PageRequest): string => comesTo(request, marks);
+/** Wider: also one where a small number differs that doesn't say what it is. Two of these may be two things. */
+export const gistOf = (request: PageRequest): string => comesTo(request, mayCount);
+/** Narrower: the same method, address and names, and only times and counters differ. What a page says all the time looks so. */
+export const beatOf = (request: PageRequest): string => comesTo(request, ticks, { keepsNames: true });
 
 /* ---------- What goes without asking ---------- */
 
@@ -275,7 +300,8 @@ function shown(label: string, value: string, typed: readonly string[], secrets: 
   const name = read.length > MAX_LABEL ? shortened(read, MAX_LABEL) : read;
   if (value === "") return { label: name, value };
   const isAll = (words: readonly string[]) => words.some((each) => each.trim() !== "" && each.trim() === value.trim());
-  if (isAll(secrets)) return { label: name, value: "", covered: "private" };
+  // Nor is how many of something they typed a code, though its field took no more than that.
+  if (isAll(secrets) && !(matters(label) && /^\d{1,5}$/.test(value.trim()))) return { label: name, value: "", covered: "private" };
   // In an amount, three digits of a code are a coincidence.
   const left = withoutTyped(withoutAccountNumbers(value), secrets, "[covered]", matters(label) ? 6 : 3);
   // The number of an account has a name of its own, and its last four say which one it is.
@@ -304,8 +330,23 @@ export function withoutTyped(text: string, typed: readonly string[], cover: stri
     left = left.replaceAll(each, (found, at: number) => (isWord(each) && (/[\p{L}\p{N}]$/u.test(left.slice(0, at)) || /^[\p{L}\p{N}]/u.test(left.slice(at + found.length))) ? found : GAP));
     if (each.length <= 1_000) left = left.replace(asWritten(each), GAP);
   }
+  if (told.length > 0) for (const packed of PACKED) left = left.replace(packed, (found) => (holdsOne(unpacked(found), told) ? GAP : found));
   return left.replaceAll(new RegExp(`${GAP}+`, "g"), cover);
 }
+
+/** What may be base64: with a "/" in it, or between two of them. */
+const PACKED = [/[\w+/-]{4,}={0,2}/g, /[\w+-]{4,}={0,2}/g];
+/** "" when it's no text. */
+function unpacked(found: string): string {
+  const text = Buffer.from(found, "base64").toString("utf8");
+  return /[\ufffd\u0000-\u0008\u000e-\u001f]/.test(text) ? "" : text.toLowerCase();
+}
+const holdsOne = (text: string, typed: readonly string[]): boolean =>
+  text !== "" &&
+  typed.some((each) => {
+    const at = text.indexOf(each.toLowerCase());
+    return at >= 0 && !(isWord(each) && (/[\p{L}\p{N}]$/u.test(text.slice(0, at)) || /^[\p{L}\p{N}]/u.test(text.slice(at + each.length))));
+  });
 
 /** Short enough to be a part of other words: then only the whole word is theirs. */
 const isWord = (typed: string): boolean => !UNSPACED.test(typed) && ([...typed].length < 6 || /^\d+$/.test(typed));
@@ -314,6 +355,8 @@ const IN_HTML: Record<string, string> = { "&": "&amp;|&#38;", "<": "&lt;", ">": 
 /** A pattern for these words in any way an address, a page's source or JSON writes them. */
 function asWritten(typed: string): RegExp {
   const hex = (letter: string) => [...Buffer.from(letter, "utf8")].map((byte) => `%(?:25)*${byte.toString(16).padStart(2, "0")}`).join("");
+  // A code is often written in groups, or a digit at a time.
+  const between = /^\d{4,}$/.test(typed) ? "(?:[\\s-]{0,2})" : "";
   const letters = [...typed.replace(/\s+/g, " ")].map((letter) => {
     if (letter === " ") return "(?:\\s|\\+|%(?:25)*(?:20|0a|0d|09)|&nbsp;)+";
     const ways = [/\w/.test(letter) ? letter : letter.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")];
@@ -321,7 +364,7 @@ function asWritten(typed: string): RegExp {
     return ways.length > 1 ? `(?:${ways.join("|")})` : ways[0];
   });
   const [before, after] = isWord(typed) ? ["(?:(?<![\\p{L}\\p{N}])|(?<=%[0-9a-f]{2}))", "(?![\\p{L}\\p{N}])"] : ["", ""];
-  return new RegExp(before + letters.join("") + after, "giu");
+  return new RegExp(before + letters.join(between) + after, "giu");
 }
 
 const SECRET = /pass(?:word|wd|code|phrase)?$|^pwd$|secret|token|credential|^(?:otp|pin|cvv|cvc|csc|cvn)$|auth[-_]?code|card[-_ ]?(?:number|no)|^pan$|iban/i;
@@ -337,7 +380,7 @@ function withoutQuestion(address: string, typed: readonly string[], secrets: rea
   const { origin, pathname } = new URL(address);
   return origin + pathname.split("/").map((part) => {
     const read = unescaped(part);
-    return withoutTyped(withoutAccountNumbers(read), [...typed, ...secrets], "") === read && !secrets.includes(read) ? part : "covered";
+    return withoutTyped(withoutTyped(withoutAccountNumbers(read), secrets, "", 3), typed, "") === read && !secrets.includes(read) ? part : "covered";
   }).join("/");
 }
 const unescaped = (part: string): string => {
@@ -384,7 +427,9 @@ const matters = (label: string): boolean => {
   const last = all.at(-1)!;
   return RECIPIENT.test(last) || AMOUNT.test(last) || THING.test(last) || (/^(?:name|label|id)$/i.test(last) && [RECIPIENT, THING].some((words) => words.test(all.at(-2) ?? "")));
 };
-const comesFirst = (label: string): boolean => matters(label) || /^name$/i.test(parts(label).at(-1)!);
+/** What somebody may do from then on. */
+const RIGHTS = /(?:^| )(?:roles?|admin(?:istrator)?s?|owners?|permissions?|scopes?|privileges?|rights|access(?: level)?)$/i;
+const comesFirst = (label: string): boolean => matters(label) || RIGHTS.test(lastOf(label)) || /^name$/i.test(lastOf(label));
 
 /**
  * What "always let this address through" would cover. Null when it isn't offered: the press or the address has a final

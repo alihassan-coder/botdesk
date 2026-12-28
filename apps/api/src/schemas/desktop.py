@@ -12,7 +12,7 @@ from pydantic import Base64Bytes, Field, TypeAdapter, field_validator, model_val
 
 from src.models.bot import SecurityLevel
 from src.models.desktop import LOCAL_MODEL_PATTERN, LocalAgentStatus, LocalTurnState, WaitingReason
-from src.schemas.approval import PAGE_WORDS, HeldRequest, PreviewLine
+from src.schemas.approval import PAGE_WORDS, HeldRequest, PreviewLine, RefusedBefore
 from src.schemas.common import ApiModel
 
 Platform = Literal["win32", "darwin", "linux"]
@@ -21,6 +21,7 @@ PICTURE_MAX_BYTES = 1_500_000  # of the bot's browser window, with a question (A
 _FILLED = TypeAdapter(list[PreviewLine])
 _SENDS = TypeAdapter(Annotated[list[HeldRequest], Field(min_length=1, max_length=100)])
 _PAGE_WORDS = TypeAdapter(str)
+_REFUSED_BEFORE: TypeAdapter[RefusedBefore | None] = TypeAdapter(RefusedBefore | None)
 ARGUMENTS_MAX_BYTES = 200 * 1024  # a tool call's arguments, as JSON
 _MODEL_ID = re.compile(LOCAL_MODEL_PATTERN)
 _SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")  # what the app accepts as `resumeSessionId`
@@ -271,6 +272,7 @@ class PermissionAsk(ApiModel):
                 _PAGE_WORDS.validate_python(self.input.get(name, ""))
         if self.kind == "site-send":
             _SENDS.validate_python(self.input.get("sends"))
+            _REFUSED_BEFORE.validate_python(self.input.get("refused_before"))
         return self
 
 

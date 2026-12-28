@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { hasOnlyQueries, isBeating, isConsentService, isCounting, isReading, isSameRequest, methodOf, onlyAsks, sendingOf, throughOf, withoutTyped, type PageRequest } from "../../src/local-agents/browser/sending";
+import { beatOf, gistOf, hasOnlyQueries, isBeating, isConsentService, isCounting, isReading, isSameRequest, methodOf, onlyAsks, sendingOf, thingOf, throughOf, withoutTyped, type PageRequest } from "../../src/local-agents/browser/sending";
 import { MESSAGE } from "../../src/local-agents/browser/sockets";
 
 /* What a request holds, in words for a person (ADR 0064). */
@@ -136,6 +136,38 @@ test("the same request again, and one that isn't", () => {
   expect(isSameRequest(json({ a: 1 }), json({ a: 1 }, { url: "https://shop.example.com/other" }))).toBe(false);
   const unread = { ...request(null), hasPostData: true, postDataEntries: [{}] };
   expect(isSameRequest(unread, unread)).toBe(false); // nobody can tell
+});
+
+test("the same thing once more, something nearly the same, and what a page says all the time", () => {
+  const is = (one: PageRequest, other: PageRequest) => [thingOf, gistOf, beatOf].map((of) => of(one) === of(other));
+  const remove = (more: object, headers: Record<string, string> = {}) => json({ op: "delete", id: 7, ...more }, { headers: { "Content-Type": "application/json", ...headers } });
+  // [the same thing, nearly the same, what it says all the time]
+  expect(is(remove({ tries: 1, at: 1_790_000_000_000 }), remove({ tries: 2, at: 1_790_000_009_000 }))).toEqual([true, true, true]);
+  expect(is(remove({}), remove({ retryCount: 2 }))).toEqual([true, true, false]);
+  expect(is(remove({ key: "9f1c2b3a4d5e6f70" }), remove({ key: "0a1b2c3d4e5f6071" }))).toEqual([true, true, false]);
+  expect(is(remove({ k: 1 }), remove({ k: 2 }))).toEqual([false, true, false]);
+  for (const other of [{ id: 8 }, { op: "keep" }, { amount: 5 }, { role: 2 }, { invoiceId: 3 }, { on: true }]) expect(is(remove({}), remove(other)), JSON.stringify(other)).toEqual([false, false, false]);
+  // Some sites say only beside it what it does, and some time each request there.
+  expect(is(remove({}, { "Next-Action": "aaa" }), remove({}, { "Next-Action": "bbb" }))).toEqual([false, false, false]);
+  expect(is(remove({}, { "X-Request-Id": "aaa" }), remove({}, { "X-Request-Id": "bbb" }))).toEqual([true, true, true]);
+  expect(is(remove({}, { "X-Mode": "a" }), remove({}, { "X-Mode": "b" }))).toEqual([true, true, false]);
+  const packed = (byte: number) => request(Buffer.from([8, byte, 200, 255]), "application/x-protobuf");
+  expect(is(packed(1), packed(2))).toEqual([false, false, false]);
+  expect(is(packed(1), packed(1))).toEqual([true, true, true]);
+});
+
+test("among very many fields, what somebody may do from then on comes before the rest", () => {
+  const { fields } = sendingOf(json({ ...Object.fromEntries(Array.from({ length: 200 }, (_, at) => [`field${at}`, "x"])), member_role: "x", isAdmin: true, owner: "eve", permissions: ["all"], scope: "write" }));
+  expect(fields.slice(0, 5).map(({ label }) => label)).toEqual(["member role", "is Admin", "owner", "permissions", "scope"]);
+});
+
+test("a code is found when the page packed it, or put spaces into it; a word that only looks packed stays", () => {
+  const cover = "[x]";
+  const hides = (text: string) => withoutTyped(text, ["4711", "Bright Star"], cover, 3);
+  for (const packed of ["NDcxMQ==", "NDcxMQ", Buffer.from("user:4711").toString("base64"), Buffer.from("Bright Star").toString("base64url")]) expect(hides(`it is ${packed}, so`), packed).toBe(`it is ${cover}, so`);
+  expect(hides("https://a.example/x/NDcxMQ/y")).toBe(`https://a.example/x/${cover}/y`);
+  expect(hides("4 7 1 1 and 47-11")).toBe(`${cover} and ${cover}`);
+  expect(hides("Dinner at eight, table 14711")).toBe("Dinner at eight, table 14711");
 });
 
 test("what may go through from now on is shown whole, and never offered for what matters", () => {

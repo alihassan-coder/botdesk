@@ -27,6 +27,9 @@ export interface Step extends Press {
   where: string;
 }
 
+/** What someone said no to before: just that, but for a time or a number of its own, or something that differs in a small number. */
+export type Before = "this" | "alike";
+
 /** What a page wants to send, and won't until a person has seen it. */
 export interface Waiting extends Pick<Step, "title" | "words" | "where"> {
   /** The page it's from. */
@@ -34,6 +37,8 @@ export interface Waiting extends Pick<Step, "title" | "words" | "where"> {
   sends: (Sending & { through: Through | null })[];
   /** What the page asked before that, like "Are you sure?". It got a yes, so that it would say what it wants. */
   asks: string;
+  /** Someone said no before: to just this, or to something nearly the same. */
+  before?: Before;
   /** Aborted when the person does something in the window meanwhile: then it's dropped, whatever is answered. */
   dropped: AbortSignal;
   /** The window as it was when it was pressed: a PNG. */
@@ -92,6 +97,8 @@ export interface BrowserDriver {
   readonly isLate: boolean;
   /** Sends just that, or none of it. False when the page didn't wait for it: then nothing was sent. */
   answers(yes: boolean): Promise<boolean>;
+  /** Nobody answered. It isn't sent, and nobody said no. */
+  drops(): void;
   /** How often this site didn't wait. */
   readonly givenUp: number;
   /** The files a page gave for what was done. */
@@ -146,6 +153,8 @@ export interface BrowseAsk {
   filled?: { label: string; value: string }[];
   /** What the page wants to send. */
   sends?: Waiting["sends"];
+  /** Someone said no to that before, or to something nearly the same. */
+  refused_before?: Before;
   /** The page's own words before that. */
   the_page_asks?: string;
   /** Beside the question and not in it: it isn't what the yes is for. */
@@ -160,6 +169,8 @@ export interface BrowseAnswer {
   elsewhere?: boolean;
   /** Nobody answered yet, and the turn ends until somebody does: the same call comes again then. */
   later?: boolean;
+  /** When it's a no, but nobody's: it couldn't be asked. */
+  isNobodys?: boolean;
 }
 
 /** Asks the server, and through it the person. Always answers. `dropped`: there's nothing to answer any more, also once it was answered "later". */

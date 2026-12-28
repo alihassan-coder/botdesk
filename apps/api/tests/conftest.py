@@ -151,7 +151,7 @@ def second_opinions(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     the background after an approval, and on its one connection that now and then breaks the run that goes on
     meanwhile ("cannot commit transaction - SQL statements in progress")."""
 
-    async def nothing_to_say(*_: Any) -> bool:
+    async def nothing_to_say(*_: Any, **__: Any) -> bool:
         return False
 
     if request.node.get_closest_marker("postgres") is None:

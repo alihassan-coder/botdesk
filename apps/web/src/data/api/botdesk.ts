@@ -55,6 +55,7 @@ import {
   type ApiBotLessons,
   type ApiFollowUp,
   type ApiLesson,
+  type ApiOffer,
   type ApiRoutine,
   type ApiRoutineInput,
   type ApiFoundSkill,
@@ -524,6 +525,13 @@ export const lessonApi = {
   reword: (orgId: string, lessonId: string, text: string) =>
     apiFetch<ApiLesson>(`/api/v1/orgs/${orgId}/lessons/${lessonId}`, { method: "PATCH", body: { text } }),
   remove: (orgId: string, lessonId: string) => apiFetch<ApiLesson>(`/api/v1/orgs/${orgId}/lessons/${lessonId}`, { method: "DELETE" }),
+};
+
+/** Offers (ADR 0065): a bot asks whether to do by itself what you keep asking for. `routine`: as you changed it first. */
+export const offerApi = {
+  inChat: (orgId: string, threadId: string) => apiFetch<ApiOffer[]>(`/api/v1/orgs/${orgId}/offers?threadId=${threadId}`),
+  answer: (orgId: string, offerId: string, body: { answer: "yes" | "no"; routine?: ApiRoutineInput }) =>
+    apiFetch<ApiOffer>(`/api/v1/orgs/${orgId}/offers/${offerId}/answer`, { method: "POST", body }),
 };
 
 /** Routines: a bot repeats a task on a schedule, in its creator's DM. */

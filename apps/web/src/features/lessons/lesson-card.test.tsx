@@ -44,6 +44,24 @@ describe("in the demo", () => {
     expect(await screen.findByText(/^Remembered/)).toBeInTheDocument();
   });
 
+  it("one that only looks like a rival can stay: you decide, and see it before you say yes", async () => {
+    const { user } = renderUI(<MessageItem message={asked} isGroup={false} />);
+    await user.click(press("Keep both"));
+    expect(screen.queryByText(/It takes the place of:/)).not.toBeInTheDocument();
+    expect(screen.getByText(/This one stays too:/)).toHaveTextContent("Offer up to 15% off when they pay for the year.");
+    await user.click(press("Replace it")); // or not
+    expect(screen.getByText(/It takes the place of:/)).toBeInTheDocument();
+    await user.click(press("Keep both"));
+    await user.click(press("Yes, remember"));
+    expect(await screen.findByText(/^Remembered/)).toBeInTheDocument();
+    expect([lesson()?.status, lesson("l_yearly")?.status]).toEqual(["kept", "kept"]);
+
+    await user.click(press("Take it back"));
+    await user.click(press(/^Put it back/)); // they have nothing to do with each other any more
+    expect(await screen.findByText(/^Remembered/)).toBeInTheDocument();
+    expect(lesson("l_yearly")?.status).toBe("kept");
+  });
+
   it("putting back the one it replaced says what goes for it, and does only that", async () => {
     await actions.answerLesson("l_discount", yesTo(lesson() as Lesson));
     const { user } = renderUI(<LessonCard lesson={lesson("l_yearly") as Lesson} threadId="t_sales" />);

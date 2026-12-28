@@ -15,7 +15,8 @@ lesson makes way. So what the bot's page lists is what the bot reads, all of it.
 Lessons that say the opposite of each other are one **line** (each points at the kept one it was suggested against), and
 of a line the bot works by one for everyone and one for a person's own chats, never two of a kind. A yes, a first one
 or a "put back", retires the one that stands there (`making_way`), but only in the words the person read: when they
-changed meanwhile, it's refused with `CHANGED_CODE`, and the card shows the new ones.
+changed meanwhile, it's refused with `CHANGED_CODE`, and the card shows the new ones. Two that only look like opposites
+are told apart by the person: "Keep both" begins a line of its own.
 
 Lock order: the chat's event lock first, then the bot's row, which every change of its lessons waits for.
 """
@@ -53,6 +54,7 @@ NOT_FOUND = "This lesson doesn't exist any more."
 ANSWERED = "This was already answered."
 ONLY_WHO_CORRECTED = "Only the person who corrected the bot can answer this."
 NOT_FOR_EVERYONE = "You can't change how this bot works for everyone. Keep it for your own chats instead."
+ONE_OF_THEM = "Only one of these can count. Remove the other one first."
 EMPTY = "Write what the bot should do."
 TOO_LONG = f"Say it in at most {LESSON_CHARS} characters."
 
@@ -190,16 +192,19 @@ async def remember(
     text: str | None = None,
     for_everyone: bool | None = None,
     replaces: Collection[tuple[uuid.UUID, str]] = (),
+    keep_both: bool = False,
     drop: Collection[uuid.UUID] = (),
 ) -> None:
     """The yes: from its next task on the bot works this way. Also for one that was turned down, removed or replaced,
     so all of that can be taken back. `replaces`: the lessons it takes the place of, in the words the person read.
-    `drop`: kept lessons they chose to make room."""
+    `keep_both`: it takes the place of none, now or later. `drop`: kept lessons they chose to make room."""
     await _lock(db, lesson)
     if lesson.status in ("suggested", "declined"):
         _only_who_corrected(lesson, person)
     elif lesson.status in ("removed", "replaced"):
         _may_change(lesson, person)
+        if keep_both:  # it was kept before: others may have been suggested against it, and stay on its line
+            raise BadRequest(ONE_OF_THEM)
     else:
         raise Conflict(ANSWERED)
     everyone = lesson.for_user_id is None if for_everyone is None else for_everyone
@@ -207,6 +212,9 @@ async def remember(
         raise Forbidden(NOT_FOR_EVERYONE)
     if text is not None:
         lesson.text = _words(text)
+    if keep_both:
+        lesson.replaces_id = None
+        await db.flush()
     way = (await making_way(db, [lesson], person)).get(lesson.id, NOTHING_MAKES_WAY)
     in_its_place = way.everyone if everyone else way.own
     if {(each.id, each.text) for each in in_its_place} != set(replaces):

@@ -135,6 +135,12 @@ def _models_now(state: RunState, now: run_service.BotNow) -> tuple[str, str]:
     return state["model_id"], state.get("backup_model_id") or ""
 
 
+async def models_to_start_with(deps: RunDeps, model_id: str, backup: str, *, their_plan_too: bool) -> tuple[str, str]:
+    """The model a run starts with, and its backup. `their_plan_too`: a plan of the person's own that nobody chose. It
+    never starts for a webhook, an event, a routine or another bot, nor on the word of text from outside."""
+    return await _or_default(deps, model_id, backup, local_agents="any" if their_plan_too else "chosen")
+
+
 async def _or_default(deps: RunDeps, model_id: str, backup: str, *, local_agents: LocalAgents) -> tuple[str, str]:
     """The model to use and its backup: the bot's own, else the default for whoever asked (with
     `local_agents` of theirs), else the backup alone. Fails the run when there's nothing."""
@@ -173,14 +179,11 @@ async def load_context(state: RunState, runtime: Runtime[RunDeps]) -> RunState:
         )
         skills = await skill_service.cards_of_bot(db, runtime.context.bot_id)
         taught = await lesson_service.taught(db, runtime.context.bot_id, context.member_id)
-    # Nobody chose their plan, so it never starts for a webhook, an event, a routine or another bot,
-    # nor on the word of text from outside.
-    their_plan_too = context.asked_by_person and not context.tainted
-    model_id, backup = await _or_default(
+    model_id, backup = await models_to_start_with(
         runtime.context,
         context.model_id,
         context.backup_model_id or "",
-        local_agents="any" if their_plan_too else "chosen",
+        their_plan_too=context.asked_by_person and not context.tainted,
     )
     return {
         "bot_name": context.bot_name,

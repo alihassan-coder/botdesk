@@ -99,7 +99,10 @@ test("the next time the browser opens, a site where something was refused holds 
     await before.use("click", "Send it");
     await before.close();
     expect(kept()).toEqual(["example.net"]);
-    expect(readFileSync(file, "utf8")).not.toMatch(/eve|mail|post|outbox/i); // the site's name, and what it was as a hash that nobody can guess from
+    // The site's name can be read, and of what it was only hashes. Those are random letters, which can spell anything by chance.
+    const readable = readFileSync(file, "utf8").replace(/"[\w+/]{43}="/g, '"hash"').replace(/"salt":"[\w+/]{22}=="/, "");
+    expect(readable).toContain('"hash"');
+    expect(readable).not.toMatch(/[\w+/]{20,}|eve|mail|post|outbox/i);
     const next = await sites.visit(at("/outbox", "post.example.net"), undefined, { holds: new Holds(sites.chrome, file) });
     expect(next.first.text).toContain("Kept");
     expect(sites.sent).toEqual([]);

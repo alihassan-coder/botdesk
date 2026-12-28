@@ -727,12 +727,15 @@ async def test_what_the_bus_did_not_hear_goes_out_once_it_is_back(tmp_path: Path
         await until(lambda: any("Nobody heard this" in shown(each) for each in office.since()))
 
 
-@pytest.mark.parametrize("told", ["by name", "that something was missed"])
+@pytest.mark.parametrize(
+    ("told", "times", "wait"), [("by name", 3, 0.05), ("that something was missed", 3, 0.05), ("by name", 1, 600.0)]
+)
 async def test_what_the_pump_could_not_look_up_goes_out_soon_after(
-    tmp_path: Path, pump: list[Pump], monkeypatch: pytest.MonkeyPatch, told: str
+    tmp_path: Path, pump: list[Pump], monkeypatch: pytest.MonkeyPatch, told: str, times: int, wait: float
 ) -> None:
-    """The bus is back on a connection of its own, while others are still told that the database doesn't answer."""
-    monkeypatch.setattr(outbox, "LOOK_AGAIN", 0.05)
+    """The bus is back on a connection of its own, while others are still told that the database doesn't answer. And
+    after a long wait has begun, the bus coming back ends it."""
+    monkeypatch.setattr(outbox, "LOOK_AGAIN", (wait, wait))
     refused: list[str] = []
     async with live_office(tmp_path) as office:
         await office.says("Hello")
@@ -746,7 +749,7 @@ async def test_what_the_pump_could_not_look_up_goes_out_soon_after(
             """The server as the pump sees it: its first looks at the database are refused."""
 
             def __getattr__(self, name: str) -> Any:
-                if name == "sessionmaker" and len(refused) < 3:
+                if name == "sessionmaker" and len(refused) < times:
                     refused.append(name)
                     raise NotAnswering("the database didn't answer a moment ago")
                 return getattr(office.runs, name)
@@ -756,8 +759,34 @@ async def test_what_the_pump_could_not_look_up_goes_out_soon_after(
             office.runs.bus.announce(uuid.UUID(thread["id"]))
         else:
             office.runs.bus.announce_all()
+        await until(lambda: len(refused) == times)
+        if wait > 1:
+            office.runs.bus.announce_all()
         await until(lambda: any("It took a while" in shown(each) for each in office.since()))
-        assert len(refused) == 3
+
+
+async def test_while_the_database_is_gone_the_pump_looks_less_and_less(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It may be gone for days. When the bus has news, it begins again at ten seconds."""
+    waits: list[float | None] = []
+
+    async def news(_: Pump, within: float | None) -> bool:
+        waits.append(within)
+        if len(waits) == 12:
+            await asyncio.Event().wait()
+        return within is None or len(waits) == 10  # at the start, and when the bus is back
+
+    async def gone(*_: Any) -> None:
+        raise NotAnswering("the database didn't answer a moment ago")
+
+    monkeypatch.setattr(Pump, "_news", news)
+    monkeypatch.setattr(outbox, "catch_up", gone)
+    async with slack_office(set_up=False) as office:
+        office.runs.channels.looked(in_use=True)
+        pumping = asyncio.create_task(Pump(office.runs, gather_seconds=0).run())
+        await until(lambda: len(waits) == 12)
+        pumping.cancel()
+        await asyncio.gather(pumping, return_exceptions=True)
+    assert waits == [None, 10, 20, 40, 80, 160, 320, 600, 600, 600, 10, 20]
 
 
 async def test_a_suspicion_about_the_keys_does_not_keep_the_line_closed(tmp_path: Path) -> None:

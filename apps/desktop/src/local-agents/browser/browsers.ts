@@ -3,13 +3,15 @@
  * chat it works in. Started when a bot first opens a page. It stays open for a while after the last use, so that the
  * bot's next message finds the page as it was, and for longer when a person was asked to do something in it.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keepCopy, sizeOf } from "../file-tools";
 import { Chrome, findBrowser, hasScreen } from "./chrome";
 import { BrowserProblem, type AskToBrowse, type BrowserDriver, type Reach } from "./driver";
-import { Holds, type AskAgain } from "./holds";
+import type { AskAgain } from "./again";
+import { Holds } from "./holds";
+import { Matters, MATTERS_FILE } from "./matters";
 import { siteOf } from "./page";
 import { browse } from "./tools";
 import { FROM_THE_WEB, Tab } from "./window";
@@ -70,6 +72,8 @@ interface Open {
 
 export class Browsers {
   private readonly open = new Map<string, Promise<Open>>();
+  /** What's open in those that run, by the name of their folder. */
+  private readonly matters = new Map<string, Matters>();
   /** One thing at a time in each tab. */
   private readonly turns = new Map<string, Promise<unknown>>();
   private readonly screen: boolean;
@@ -151,6 +155,22 @@ export class Browsers {
   /** A bot has used a browser here, so there may be sign-ins to forget. */
   kept(): boolean {
     return existsSync(this.options.folder);
+  }
+
+  /** The sites that ask before they send anything (ADR 0064), in any bot's browser: from what it goes by, or what it wrote down. */
+  asksOn(): string[] {
+    return [...new Set(this.allMatters().flatMap(({ sites }) => sites))].sort();
+  }
+
+  /** The person doesn't want to be asked there any more. */
+  stopsAsking(site: string): void {
+    for (const each of this.allMatters()) if (each.sites.includes(site)) each.stopsAsking(site);
+  }
+
+  private allMatters(): Matters[] {
+    if (!this.kept()) return [];
+    const { folder } = this.options;
+    return readdirSync(folder, { withFileTypes: true }).filter((each) => each.isDirectory()).map(({ name }) => this.matters.get(name) ?? new Matters(join(folder, name, MATTERS_FILE)));
   }
 
   /** Closes the browsers and takes away all they kept: sign-ins, history, cookies. */
@@ -260,17 +280,23 @@ export class Browsers {
     await this.onlyMine(true).catch((): never => {
       throw new BrowserProblem("The sign-ins that were to be forgotten on this computer couldn't be cleared yet, so the browser stays closed. The person can close its windows or restart the computer, then try again.");
     });
-    const home = join(this.options.folder, botId.replace(/[^\w-]/g, "_"));
+    const name = botId.replace(/[^\w-]/g, "_");
+    const home = join(this.options.folder, name);
     const downloads = join(home, "BotDesk downloads");
     await rm(downloads, { recursive: true, force: true });
     const chrome = await Chrome.start(program, home, { headless: this.options.headless ?? !this.screen });
-    const open: Open = { chrome, holds: new Holds(chrome, join(home, "BotDesk held sites.json"), this.screen ? (this.options.asks ?? null) : null), tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
+    const holds = new Holds(chrome, join(home, MATTERS_FILE), this.screen ? (this.options.asks ?? null) : null);
+    this.matters.set(name, holds.matters);
+    const open: Open = { chrome, holds, tabs: new Map(), downloads: new Map(), idle: undefined, busy: 0, waits: false };
     chrome.on(({ method, params }) => {
       if (method === "Browser.downloadWillBegin") this.downloads(open, String(params.guid), String(params.frameId), String(params.suggestedFilename), String(params.url));
       else if (method === "Browser.downloadProgress") {
         if (params.state !== "inProgress") void this.downloaded(open, downloads, String(params.guid), params.state === "completed");
         else if (Math.max(Number(params.totalBytes), Number(params.receivedBytes)) > this.maxDownload) this.stop(open, String(params.guid), (name) => `The file "${name}" is more than is kept here (${sizeOf(this.maxDownload)}), so the download was stopped.`);
-      } else if (method === "closed") clearTimeout(open.idle);
+      } else if (method === "closed") {
+        clearTimeout(open.idle);
+        if (this.matters.get(name) === holds.matters) this.matters.delete(name);
+      }
     });
     // Under a name of Chrome's own first: what the site calls a file doesn't decide where it lands.
     await chrome.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads, eventsEnabled: true });

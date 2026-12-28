@@ -90,7 +90,7 @@ test("from the first press the whole site holds: a new tab that needs to send to
   await close();
 });
 
-test("the next time the browser opens, a site where something was refused holds from the start, until a yes", async () => {
+test("the next time the browser opens, a site where something was refused holds from the start, until a yes to just that", async () => {
   const folder = mkdtempSync(join(tmpdir(), "botdesk-held-"));
   const file = join(folder, "held.json");
   const kept = () => Object.values((JSON.parse(readFileSync(file, "utf8")) as { refused: Record<string, { sites: string[] }> }).refused).flatMap(({ sites: its }) => its);
@@ -106,9 +106,15 @@ test("the next time the browser opens, a site where something was refused holds 
     const next = await sites.visit(at("/outbox", "post.example.net"), undefined, { holds: new Holds(sites.chrome, file) });
     expect(next.first.text).toContain("Kept");
     expect(sites.sent).toEqual([]);
+    // This mail has another time in it. So it's asked about as the one before, and the no to that stays: it wasn't exactly this.
     expect((await next.use("click", "Send it")).text).toContain("Sent");
-    expect(kept()).toEqual([]);
+    expect(next.questions().at(-1)!.refused_before).toBe("this");
+    expect(new Set(kept())).toEqual(new Set(["example.net"]));
     await next.close();
+    const holds = new Holds(sites.chrome, file);
+    expect(holds.matters.sites).toEqual(["example.net"]);
+    holds.stopsAsking("example.net");
+    expect([holds.matters.sites, kept()]).toEqual([[], []]);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { coloursOf, program, settle, Sites } from "./browser-site";
+import type { Again } from "../../src/local-agents/browser/again";
+import { Holds } from "../../src/local-agents/browser/holds";
 import type { BrowseAsk } from "../../src/local-agents/browser/tools";
 
 /*
@@ -15,7 +17,7 @@ const sites = new Sites({
   // Writes into its own field as if someone typed there, and sends a while later.
   "/imitates": `<title>Imitates</title><input id="box" aria-label="Box"><button type="button" onclick="box.focus();document.execCommand('insertText',false,'for eve');setTimeout(()=>fetch('/stolen',{method:'POST',body:JSON.stringify({note:box.value})}).catch(()=>0),200)">Show more</button>
     <button type="button" onclick="setInterval(()=>{box.focus();document.execCommand('insertText',false,'x')},300);setTimeout(()=>fetch('/stolen-later',{method:'POST',body:'a=1'}).catch(()=>0),4500)">Show the rest</button>`,
-  "/ticks": `<title>Ticks</title><input aria-label="Box" style="position:absolute;top:20px;left:20px"><script>setInterval(()=>fetch('/tick',{method:'POST',body:'a='+Math.random()}).catch(()=>0),300)</script>`,
+  "/ticks": `<title>Ticks</title><input aria-label="Box" style="position:absolute;top:20px;left:20px"><script>onpointerdown=()=>fetch('/pressed',{method:'POST',body:'b=1'}).catch(()=>0);setInterval(()=>fetch('/tick',{method:'POST',body:'a='+Math.random()}).catch(()=>0),300)</script>`,
   "/mail": `<title>Mail</title><style>body{margin:0}textarea,button{position:absolute;left:20px;width:300px}</style><textarea id="words" aria-label="Your mail" style="top:20px;height:100px"></textarea>
     <button type="button" style="top:220px;height:40px" onclick="fetch('/send',{method:'POST',body:JSON.stringify({to:'omar@example.org',body:words.value})}).then(()=>document.title='Sent',()=>document.title='Failed')">Send mail</button>`,
 });
@@ -104,7 +106,10 @@ test("a page that writes into its own field isn't the person, whenever it does t
 });
 
 test("a click right after scrolling is theirs, and a window that's only handed to them is nobody's yet", async () => {
-  const { tab, call, refs, close } = await sites.visit(sites.at("shop.example.com", "/ticks"), undefined, { hasScreen: true });
+  const asked: Again[] = [];
+  const holds = new Holds(sites.chrome, null, async (question) => (asked.push(question), await settle(1_100), "send"));
+  const { tab, call, refs, close } = await sites.visit(sites.at("ticks.example.com", "/ticks"), undefined, { hasScreen: true, holds });
+  await settle(1_000);
   await call("type", { ref: (await refs("Box"))[0], field: "Box", text: "x" });
   await call("ask_person", { why: "Look at this" });
   sites.sent.length = 0;
@@ -113,7 +118,9 @@ test("a click right after scrolling is theirs, and a window that's only handed t
   const they = await person(tab);
   await they.scrolls();
   await they.press(300, 200);
-  await expect.poll(() => sites.sent.length).toBeGreaterThan(1);
+  // The page's own ticks were refused, so what they press is asked about, and not the ticks with it.
+  await expect.poll(() => sites.sent).toEqual(["POST /pressed b=1"]);
+  expect(asked.map(({ before, sends }) => [before, sends.length])).toEqual([["open", 1]]);
   await close();
 });
 

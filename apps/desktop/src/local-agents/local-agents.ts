@@ -23,7 +23,7 @@ export interface LocalAgentsOptions {
   links: LinkKeeper;
   folders: FolderSettings;
   /** The bots' own browsers (ADR 0058); absent where they have none. */
-  browsers?: Pick<Browsers, "available" | "call" | "closeAll" | "kept" | "forget" | "belongTo">;
+  browsers?: Pick<Browsers, "available" | "call" | "closeAll" | "kept" | "forget" | "belongTo" | "asksOn" | "stopsAsking">;
   fetch: Fetch;
   /** The native folder picker; null when cancelled. */
   pickFolder(current: string): Promise<string | null>;
@@ -87,6 +87,7 @@ export class LocalAgents {
       activeTurns: this.runner?.activeTurns() ?? [],
       secureStorage: links.secure,
       browserKept: this.options.browsers?.kept() ?? false,
+      asksOn: this.options.browsers?.asksOn() ?? [],
     };
   }
 
@@ -166,6 +167,13 @@ export class LocalAgents {
     } finally {
       this.changed();
     }
+    return this.state();
+  }
+
+  /** On this site the bots' browsers ask no more about what was refused there. */
+  stopAsking(site: unknown): LocalAgentsState {
+    if (typeof site === "string") this.options.browsers?.stopsAsking(site);
+    this.changed();
     return this.state();
   }
 

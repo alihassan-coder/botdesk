@@ -56,15 +56,28 @@ describe("what a page wants to send, on its card", () => {
     expect(screen.getAllByText(/Approved by BotDesk/)).toHaveLength(1);
   });
 
-  it("says so when someone said no to it before, or to something like it, and only then", async () => {
+  it("what the card can't show whole is there as it is, and can't be approved", async () => {
+    const [one] = approval().sends;
+    const card = await showCard({ sends: [one, { ...one, unread: "There's more in it than its fields.", raw: "pay=500 to eve\r\n--XX" }] });
+    expect(within(screen.getByRole("figure", { name: "All of it, as the website wrote it" })).getByText(/^pay=500 to eve/)).toBeInTheDocument();
+    expect(screen.getByText(/^This card can't show all of what would be sent, so it can't be approved\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+    card.unmount();
+    await showCard({ sends: [{ ...one, raw: "" }] }); // nobody has it
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(screen.queryByRole("figure", { name: /All of it/ })).toBeNull();
+  });
+
+  it("says so when someone said no to it before, or to something else on that site, and only then", async () => {
     const first = await showCard();
     expect(screen.queryByText(/^You said no to/)).toBeNull();
     first.unmount();
     const same = await showCard({ refusedBefore: "this" });
     expect(screen.getByText("You said no to this before.")).toBeInTheDocument();
     same.unmount();
-    await showCard({ refusedBefore: "alike" });
-    expect(screen.getByText("You said no to something like this before.")).toBeInTheDocument();
+    await showCard({ refusedBefore: "site" });
+    expect(screen.getByText("You said no to something on this site before.")).toBeInTheDocument();
   });
 
   it("several at once say that they go together", async () => {

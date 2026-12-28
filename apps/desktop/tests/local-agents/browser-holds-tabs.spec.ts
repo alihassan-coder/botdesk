@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { program, settle, Sites } from "./browser-site";
+import type { Again } from "../../src/local-agents/browser/again";
 import { Holds } from "../../src/local-agents/browser/holds";
 
 /*
@@ -18,10 +19,11 @@ const sites = new Sites({
   "/loads": `<title>Loading</title><p id="out">Loading</p><script>fetch('/api/sync',{method:'POST',body:'{"op":"list"}'}).then(()=>out.textContent='Your mails',()=>out.textContent='No answer')</script>`,
 });
 let holds: Holds;
+const asked: Again[] = [];
 test.beforeAll(async () => {
   test.skip(program === null, "No Chrome on this machine");
   await sites.start();
-  holds = new Holds(sites.chrome); // one for the whole browser, as in the app
+  holds = new Holds(sites.chrome, null, async (question) => (asked.push(question), await settle(1_100), "send")); // one for the whole browser, as in the app
 });
 test.beforeEach(() => void (sites.sent.length = 0));
 test.afterAll(() => sites.stop());
@@ -62,7 +64,19 @@ test("the bot's press doesn't go out through a tab the person opened: it's on th
   await theirs.close();
 });
 
-test("what the person really presses in their own tab goes, also while the bot works on that site; what a tab says by itself doesn't", async () => {
+test("what the person really presses in their own tab goes, also while the bot works on that site", async () => {
+  const theirs = await theirTab(at("press.example.org", "/pair"));
+  const { call, refs, close } = await sites.visit(at("press.example.org", "/pair"), undefined, { holds });
+  await call("type", { ref: (await refs("Name"))[0], field: "Name", text: "Ada" });
+  await settle(3_200);
+  await theirs.press(140);
+  await expect.poll(() => sites.sent).toEqual(["POST /save a=1"]);
+  expect(asked).toEqual([]);
+  await close();
+  await theirs.close();
+});
+
+test("what a tab of theirs says by itself doesn't go, and after a no they're asked about what they press", async () => {
   const theirs = await theirTab(at("www.example.org", "/pair"));
   const { tab, use, close } = await sites.visit(at("www.example.org", "/pair"), ({ kind }) => kind !== "send", { holds });
   await use("click", "Tell the others");
@@ -73,6 +87,7 @@ test("what the person really presses in their own tab goes, also while the bot w
   expect(sites.sent).toEqual([]);
   await theirs.press(140);
   await expect.poll(() => sites.sent).toEqual(["POST /save a=1"]);
+  expect(asked.map(({ before, sends: its }) => [before, its.length])).toEqual([["site", 1]]);
   await close();
   await theirs.close();
 });

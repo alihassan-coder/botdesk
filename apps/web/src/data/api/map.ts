@@ -146,7 +146,7 @@ export function toApproval(a: ApiApproval): Approval {
       : {}),
     ...(a.desktop ? { desktop: { id: a.desktop.id, name: a.desktop.name, agent: a.desktop.agent, agentName: a.desktop.agentName } } : {}),
     ...(a.filled?.length ? { filled: a.filled } : {}),
-    ...(a.sends?.length ? { sends: a.sends.map(({ fields, unread, ...request }) => ({ ...request, fields: fields.map(({ covered, ...field }) => (covered ? { ...field, covered } : field)), ...(unread ? { unread } : {}) })) } : {}),
+    ...(a.sends?.length ? { sends: a.sends.map(({ fields, unread, raw, ...request }) => ({ ...request, fields: fields.map(({ covered, ...field }) => (covered ? { ...field, covered } : field)), ...(unread ? { unread } : {}), ...(typeof raw === "string" ? { raw } : {}) })) } : {}),
     ...(a.pageWords?.length ? { pageWords: a.pageWords } : {}),
     ...(a.refusedBefore ? { refusedBefore: a.refusedBefore } : {}),
     ...(a.hasPicture ? { hasPicture: true } : {}),

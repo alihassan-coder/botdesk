@@ -2,6 +2,7 @@
  * What a page wants to send, read from the request itself (ADR 0064): its method and address, and what's in it, in words
  * a person can read. A press can do anything; this is what it did. What can't be read is said, never left out. Pure.
  */
+import { createHash } from "node:crypto";
 import { siteOf } from "./page";
 import { MESSAGE } from "./sockets";
 import { addressSoundsFinal, formSoundsFinal, soundsFinal, soundsLikeCode, soundsPrivate, withoutAccountNumbers } from "./words";
@@ -30,6 +31,8 @@ export interface Sending {
   fields: SentField[];
   /** What it holds that a card can't show, in BotDesk's words; "" when everything is in `fields`. */
   unread: string;
+  /** All of it as it is, when `fields` don't add up to it to the last byte: then nobody can agree to it, because nobody saw it all. */
+  raw?: string;
 }
 
 const READING = /^(?:GET|HEAD|OPTIONS)$/;
@@ -62,53 +65,91 @@ export const isReading = (request: PageRequest): boolean => READING.test(methodO
 /** It says that it's something else than it looks. */
 export const isDisguised = (request: PageRequest): boolean => methodOf(request) !== request.method.toUpperCase();
 
-/** Two that are the same to the site: sent again, one stands for the other. */
-export const isSameRequest = (one: PageRequest, other: PageRequest): boolean => one.method === other.method && one.url === other.url && bodyOf(one) !== null && bodyOf(other)?.equals(bodyOf(one)!) === true;
-
 /** From which page or site it says it is; "" when it doesn't. */
 export const saidFrom = (request: PageRequest): string => [headerOf(request, "origin"), headerOf(request, "referer")].find((each) => URL.canParse(each)) ?? "";
 
-/* ---------- Whether two come to the same ---------- */
+/* ---------- Whether two are the same ---------- */
 
-/** Now, as programs write it. */
-const TIME = /^(?:1\d{9}(?:\.\d+)?|1\d{12}(?:\.\d+)?|\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-][\d:]+)?)$/i;
-/** How often something was tried or told, by what it's called. */
-const COUNTS_UP = /(?:^| )(?:(?:re)?tr(?:y|ies|ied)|attempts?|seq(?:uence)?|counter|(?:heart ?)?beats?|ticks?|pings?|elapsed|uptime|duration)(?: (?:count(?:er)?|no|nr|num(?:ber)?|ms|s|sec(?:ond)?s?))?$/i;
-/** Only a time or a counter: something that a page sends again and again has another each time. */
-const ticks = (label: string, value: string): boolean => TIME.test(value) || (/^(?:\d{1,9}(?:\.\d+)?|true|false)$/.test(value) && COUNTS_UP.test(lastOf(label)));
-/** That, or a code or a number of its own: a page that tries once more may write another. */
-const marks = (label: string, value: string): boolean => ticks(label, value) || /^(?:\d{10,}(?:\.\d+)?|(?=[^\d]*\d)[\w+/=-]{16,}|0\.\d{6,})$/.test(value);
-/** Which one it is, how much, or what it's set to: another number there is something else. */
-const WHICH = /(?:^| )(?:ids?|uid|pk|key|no|nr|num(?:ber)?|ref(?:erence)?|code|row|item|line|index|pos(?:ition)?|slot|seat|room|table|page|level|status|state|value|option|choice|answer|rating|stars?|size|count|date|day|month|year|hour|minute|time)$/i;
-/** That, or any small number that doesn't say what it is. */
-const mayCount = (label: string, value: string): boolean => marks(label, value) || (/^\d{1,9}$/.test(value) && label !== "" && !WHICH.test(lastOf(label)) && !matters(label) && !RIGHTS.test(lastOf(label)));
-
-/** The name a value has itself, as words, without its number in a list. */
-const lastOf = (label: string): string => parts(label).at(-1)!;
+/*
+ * To let something go without asking, or to end a no, it has to be exactly the same (`exactOf`, `timelessOf`). Whether two
+ * only look alike (`lookOf`) may be guessed to ask or to refuse, never to let go.
+ */
 
 /** What a browser puts on any request, and what only names or times this one. */
 const ORDINARY = /^(?:accept(?:-.*)?|content-(?:type|length)|user-agent|referer|origin|sec-.*|dnt|cache-control|pragma|priority|upgrade-insecure-requests|cookie|if-.*|range|x-(?:request|correlation|client-request)-id|x-amzn-trace-id|x-datadog-.*|x-b3-.*|traceparent|tracestate|baggage|sentry-trace|newrelic)$/i;
-/** Some sites say in one of these what the request does, and nowhere else. */
-const NAMES_IT = /(?:^|[-_])(?:actions?|operation(?:-?name)?|command|method|target)(?:$|[-_])/i;
-const headersOf = ({ headers }: PageRequest, which: (name: string) => boolean): string[] => Object.entries(headers ?? {}).filter(([name]) => !ORDINARY.test(name) && which(name)).map(([name, value]) => `${name.toLowerCase()}: ${TIME.test(value) ? "" : value}`).sort();
 
-function comesTo(request: PageRequest, isLeftOut: (label: string, value: string) => boolean, { keepsNames = false } = {}): string {
-  const says = headersOf(request, keepsNames ? () => true : (name) => NAMES_IT.test(name));
-  const { pairs, unread } = pairsOf(request);
-  // To the letter, when it can't be read.
-  if (unread || !URL.canParse(request.url)) return JSON.stringify([request.method, request.url, says, request.postDataEntries ?? []]);
-  const { origin, pathname, searchParams } = new URL(request.url);
-  const all = [...[...searchParams].map(([label, value]) => ({ label, value })), ...pairs];
-  const said = all.flatMap(({ label, value }) => (!isLeftOut(label, value) ? [`${label}=${value}`] : keepsNames ? [`${label}=`] : []));
-  return JSON.stringify([request.method, origin, pathname, says, said.sort()]);
+/** The same for two only when nothing in them differs: method, address, headers of the site's own, each value, and files to the last byte. Null: Chrome doesn't have all of it, so it's like no other. */
+export const exactOf = (request: PageRequest): string | null => madeOf(request, () => "");
+export const isSameRequest = (one: PageRequest, other: PageRequest): boolean => exactOf(one) !== null && exactOf(one) === exactOf(other);
+
+/** The same, but for the time it's sent at: in a field that doesn't say when something is to be, and not one the bot wrote. */
+export const timelessOf = (request: PageRequest, wrote: readonly string[] = []): string | null =>
+  madeOf(request, (label, value) => (WHEN.test(apart(label.replaceAll(" · ", " "))) || wrote.some((each) => A_TIME.test(each)) ? "" : isNow(value)));
+
+const NOW_MS = 2 * 60_000;
+/** A time that something starts, ends or is due at isn't the time it's sent at. */
+const WHEN = /(?:^| )(?:start|begin|from|since|end|until|till?|to(?= |$)|due|dates?(?= |$)|day|deadline|expir|schedul|remind|arriv|depart|check|pick|deliver|ship|book|reserv|appoint|slot|when|valid|publish|birth)/i;
+/** A page can make any other form of a time or a date that's typed into it. */
+const A_TIME = /\d\s?[:.h]\s?\d\d|\d{4}-\d|\d[./]\d{1,2}[./]|\d\s?(?:am|pm|uhr|o'clock)\b|\d{10}/i;
+/** How it's written when it's about now; "" when it isn't. */
+function isNow(value: string): string {
+  const [ms, kind] = /^1\d{9}(?:\.\d+)?$/.test(value) ? [Number(value) * 1_000, "s"] : /^1\d{12}(?:\.\d+)?$/.test(value) ? [Number(value), "ms"] : /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d[\d:.]*(?:Z|[+-]\d\d:?\d\d)?$/i.test(value) ? [Date.parse(value), "date"] : [NaN, ""];
+  return Math.abs(ms - Date.now()) <= NOW_MS ? kind : "";
 }
 
-/** What it comes to when a page only tries it once more, under another time, number of its own or count. */
-export const thingOf = (request: PageRequest): string => comesTo(request, marks);
-/** Wider: also one where a small number differs that doesn't say what it is. Two of these may be two things. */
-export const gistOf = (request: PageRequest): string => comesTo(request, mayCount);
-/** Narrower: the same method, address and names, and only times and counters differ. What a page says all the time looks so. */
-export const beatOf = (request: PageRequest): string => comesTo(request, ticks, { keepsNames: true });
+/** `leaves`: what stands there for a value that may differ; "" when it may not. */
+function madeOf(request: PageRequest, leaves: (label: string, value: string) => string): string | null {
+  const body = bodyOf(request);
+  if (body === null) return null;
+  const type = headerOf(request, "content-type");
+  const boundary = boundaryOf(type);
+  const text = asText(body);
+  const inForm = (all: string) => all.split("&").map((piece) => { const { label, value } = pieceOf(piece); const left = leaves(label, value); return left ? `${label}=<${left}>` : piece; }).join("&");
+  const json = text === null || isForm(type, text) ? null : jsonOf(text);
+  let said = body;
+  if (json) {
+    const words = [...json.words];
+    for (const { at, path } of leavesOf(json.root)) { const left = leaves(path, valueOf(json.words[at])); if (left) words[at] = `<${left}>`; }
+    said = Buffer.from(words.join(" "));
+  } else if (text !== null && isForm(type, text)) said = Buffer.from(inForm(text));
+  else if (boundary) said = Buffer.from(body.toString("latin1").split(boundary).join("<boundary>"), "latin1"); // each has another
+  const [address, asks = ""] = request.url.split("#")[0].split(/\?([\s\S]*)/);
+  const headers = Object.entries(request.headers ?? {}).filter(([name]) => !ORDINARY.test(name)).map(([name, value]) => `${name.toLowerCase()}: ${value}`).sort();
+  return createHash("sha256").update(JSON.stringify([request.method, address, inForm(asks), headers, boundary ? type.split(";")[0] : type])).update(said).digest("base64");
+}
+
+/** What it looks like: where it goes, how its values are called, and the values. */
+export interface Look {
+  to: string;
+  kind: string;
+  labels: string[];
+  values: string[];
+}
+export function lookOf(request: PageRequest): Look {
+  const { pairs, raw } = pairsOf(request);
+  const all = [...askedIn(request.url), ...pairs];
+  if (raw) all.push({ label: "", value: createHash("sha256").update(bodyOf(request) ?? "").digest("base64") });
+  const [to, labels] = [`${request.method} ${request.url.split(/[?#]/)[0]}`, all.map(({ label }) => label)];
+  return { to, kind: JSON.stringify([to, labels]), labels, values: all.map(({ value }) => value) };
+}
+/** What only reads has a number or a code of its own more often than not, so that nobody keeps the answer. */
+export const roughly = ({ kind, values }: Look): string => JSON.stringify([kind, values.map((value) => (isMark(value) ? "" : value))]);
+/** What a page wrote down under a name: each value in it but the time, or the name when there's none. */
+export function saysIn(name: string, value: string): string[] {
+  const all = flat("", value).map((each) => each.value).filter((each) => each !== "" && !isNow(each));
+  return all.length > 0 ? all : [name];
+}
+/** Where they differ; null when they aren't of one kind. */
+export const differ = (one: Look, other: Look): number[] | null => (one.kind === other.kind ? one.values.flatMap((value, at) => (value === other.values[at] ? [] : [at])) : null);
+/** A number, a time or a yes or no. */
+export const isTick = (value: string): boolean => /^(?:-?\d+(?:\.\d+)?|true|false|\d{4}-\d\d-\d\dT[\d:.]+Z?)$/.test(value);
+/** One of those, or a code: nothing a person would read. */
+export const isMark = (value: string): boolean => isTick(value) || /^(?=.*\d)[\w.-]{6,}$/.test(value);
+/** Whether all that says something in the one is in the other as well, sent to the same place. */
+export function isWithin(one: Look, other: Look): boolean {
+  const pairs = one.values.map((value, at) => ({ value, label: one.labels[at] })).filter(({ value }) => value !== "" && !isNow(value));
+  return one.to === other.to && (pairs.length > 0 || one.values.length === 0) && pairs.every(({ value, label }) => other.values.some((each, at) => each === value && (other.labels[at] === label || (value.length > 3 && /\p{L}/u.test(value)))));
+}
 
 /* ---------- What goes without asking ---------- */
 
@@ -136,6 +177,8 @@ export function onlyAsks(request: PageRequest): boolean {
   const body = bodyOf(request)?.toString("utf8") ?? "";
   if (/^application\/graphql\b/i.test(headerOf(request, "content-type"))) return hasOnlyQueries(body);
   const json = parsed(body);
+  // With a name in it twice, nobody knows which of the two the site goes by.
+  if (json === undefined || saysTwice(jsonOf(body)!.root)) return false;
   const asked = Array.isArray(json) ? json : [json];
   return asked.length > 0 && asked.every((each) => isObject(each) && typeof each.query === "string" && Object.keys(each).every((key) => ["query", "operationName", "variables", "extensions"].includes(key)) && hasOnlyQueries(each.query));
 }
@@ -184,13 +227,15 @@ export interface Telling {
 }
 
 export function sendingOf(request: PageRequest, { typed = [], secrets = [], budget = CARD_BYTES }: Telling = {}): Sending {
-  const { pairs, unread } = pairsOf(request);
-  if (URL.canParse(request.url)) pairs.unshift(...[...new URL(request.url).searchParams].flatMap(([label, value]) => flat(label, value)));
+  const { pairs: inBody, unread, raw } = readIn(request);
+  const pairs = [...askedIn(request.url), ...inBody];
   // Who gets it, how much, and what it is come first, and stay whole for as long as there's room.
   const [first, rest] = [pairs.filter(({ label }) => comesFirst(label)), pairs.filter(({ label }) => !comesFirst(label))];
-  const all = [...first, ...rest].map(({ label, value }) => shown(label, value, typed, secrets));
+  const codes = inPieces(pairs, secrets);
+  const all = [...first, ...rest].map((pair) => (codes.has(pair) ? { ...shown(pair.label, "", [], []), covered: "private" as const } : shown(pair.label, pair.value, typed, secrets)));
   const fields = all.slice(0, MAX_FIELDS);
-  const isCut = fit(fields, first.length, budget);
+  const shownRaw = raw === undefined ? undefined : shortened(withoutTyped(withoutTyped(withoutAccountNumbers(raw), secrets, "[covered]", 3), typed, THEIRS), Math.min(RAW_BYTES, Math.floor(budget / 3)));
+  const isCut = fit(fields, first.length, budget - (shownRaw === undefined ? 0 : bytesOf(shownRaw)));
   const left = all.length - fields.length;
   const also = Object.keys(request.headers ?? {}).filter((name) => /^x-/i.test(name) && [AMOUNT, RECIPIENT].some((words) => words.test(apart(name.slice(2))))).map((name) => name.toLowerCase());
   return {
@@ -198,6 +243,7 @@ export function sendingOf(request: PageRequest, { typed = [], secrets = [], budg
     address: withoutQuestion(request.url, typed, secrets),
     fields,
     unread: [unread, isCut ? "A long text is shortened here." : "", left > 0 ? `${left} more ${left === 1 ? "field" : "fields"} than this card can show.` : "", also.length > 0 ? `It also says something in ${also.slice(0, 8).join(", ")}.` : ""].filter(Boolean).join(" "),
+    ...(shownRaw === undefined ? {} : { raw: shownRaw }),
   };
 }
 
@@ -205,50 +251,121 @@ interface Pair {
   label: string;
   value: string;
 }
+/** What's in a body. `raw`: the body itself, when that isn't all of it. */
+interface Contents {
+  pairs: Pair[];
+  unread: string;
+  raw?: string;
+}
+const MORE = "There's more in it than its fields.";
 
-function pairsOf(request: PageRequest): { pairs: Pair[]; unread: string } {
-  const body = bodyOf(request);
-  if (body === null) return { pairs: [], unread: "The page sends something we can't read." };
-  if (body.length === 0) return { pairs: [], unread: "" };
-  const type = headerOf(request, "content-type");
-  if (/^multipart\/form-data/i.test(type)) return partsOf(body, /boundary="?([^";]+)/i.exec(type)?.[1] ?? "");
-  const text = body.toString("utf8");
-  if (/^application\/x-www-form-urlencoded/i.test(type)) return { pairs: [...new URLSearchParams(text)].flatMap(([label, value]) => flat(label, value)), unread: "" };
-  if (parsed(text) !== undefined) return { pairs: flat("", text), unread: "" };
-  // Sent as it is, by a page that doesn't say what it is.
-  if (/^[\w.[\]%+-]+=[^\s]*(?:&[\w.[\]%+-]+=[^\s]*)*$/.test(text)) return { pairs: [...new URLSearchParams(text)].flatMap(([label, value]) => flat(label, value)), unread: "" };
-  if (!text.includes("\ufffd") && !/[\u0000-\u0008\u000e-\u001f]/.test(text)) return { pairs: [{ label: "Text", value: text }], unread: "" };
-  return { pairs: [], unread: `The page sends ${sizeOf(body.length)} we can't read.` };
+/** Also what stands behind the "?" of its address, when that can't be read. */
+function readIn(request: PageRequest): Contents {
+  const inBody = pairsOf(request);
+  const isWhole = askedIn(request.url).every(({ label, value }) => !(label + value).includes("\ufffd"));
+  return isWhole || inBody.raw !== undefined ? inBody : { ...inBody, unread: inBody.unread || MORE, raw: request.url.split(/\?([\s\S]*)/)[1] ?? "" };
 }
 
-function partsOf(body: Buffer, boundary: string): { pairs: Pair[]; unread: string } {
+function pairsOf(request: PageRequest): Contents {
+  const body = bodyOf(request);
+  if (body === null) return { pairs: [], unread: "The page sends something we can't read.", raw: "" };
+  if (body.length === 0) return { pairs: [], unread: "" };
+  const type = headerOf(request, "content-type");
+  if (/^multipart\/form-data/i.test(type)) return partsOf(body, boundaryOf(type));
+  const text = asText(body);
+  if (text === null) return { pairs: [], unread: `The page sends ${sizeOf(body.length)} we can't read.`, raw: written(body) };
+  if (isForm(type, text)) {
+    const pieces = text.split("&").map(pieceOf);
+    const isWhole = pieces.every(({ label, value }) => !(label + value).includes("\ufffd"));
+    return { pairs: pieces.flatMap(({ label, value }) => flat(label, value)), unread: isWhole ? "" : MORE, ...(isWhole ? {} : { raw: written(body) }) };
+  }
+  return { pairs: jsonOf(text) ? flat("", text) : [{ label: "Text", value: text }], unread: "" };
+}
+
+/** Null when it isn't text, all of it. */
+function asText(body: Buffer): string | null {
+  const text = body.toString("utf8");
+  return /[\u0000-\u0008\u000e-\u001f]/.test(text) || !Buffer.from(text, "utf8").equals(body) ? null : text;
+}
+/** Bytes as people can look at them: what's no letter by its number. */
+const written = (body: Buffer): string => (asText(body) ?? body.toString("latin1").replace(/[^\x20-\x7e\r\n\t]/g, (byte) => `\\x${byte.charCodeAt(0).toString(16).padStart(2, "0")}`)).slice(0, 4 * RAW_BYTES);
+const RAW_BYTES = 3_000;
+
+const boundaryOf = (type: string): string => (/^multipart\//i.test(type) ? (/boundary="?([^";]+)/i.exec(type)?.[1] ?? "") : "");
+/** Also one sent as it is, by a page that doesn't say what it is. */
+const isForm = (type: string, text: string): boolean => /^application\/x-www-form-urlencoded/i.test(type) || (!/^\s*[[{"]/.test(text) && /^[\w.[\]%+-]+=[^\s]*(?:&[\w.[\]%+-]+=[^\s]*)*$/.test(text));
+/** "to=eve%40example.org". What it can't decode is a "\ufffd" there. */
+function pieceOf(piece: string): Pair {
+  const [[label, value] = ["", ""]] = [...new URLSearchParams(piece.replaceAll("&", "%26"))];
+  return { label, value };
+}
+const askedIn = (address: string): Pair[] => (URL.canParse(address) ? [...new URL(address).searchParams].flatMap(([label, value]) => flat(label, value)) : []);
+
+/** Each part of a form with files in it, and whether they make all of it: a browser writes such a form in one way only. */
+function partsOf(body: Buffer, boundary: string): Contents {
   const pairs: Pair[] = [];
+  const again: string[] = [];
   const parts = boundary ? body.toString("latin1").split(`--${boundary}`).slice(1, -1) : [];
   for (const part of parts) {
     const at = part.indexOf("\r\n\r\n");
     const head = Buffer.from(part.slice(0, at), "latin1").toString("utf8");
     const bytes = Buffer.from(part.slice(at + 4, -2), "latin1");
-    const label = /\bname="([^"]*)"/i.exec(head)?.[1] ?? "";
-    const file = /\bfilename="([^"]*)"/i.exec(head)?.[1];
-    if (file !== undefined) pairs.push({ label, value: file ? `The file “${file}”, ${sizeOf(bytes.length)}` : "No file" });
+    const [, label = "", , file, , type] = /^\r\nContent-Disposition: form-data; name="([^"]*)"(; filename="([^"]*)"(\r\nContent-Type: ([\w.+/-]+))?)?$/.exec(head) ?? [];
+    if (file !== undefined) pairs.push({ label, value: file || bytes.length > 0 ? `The file “${file}”${type ? ` (${type})` : ""}, ${sizeOf(bytes.length)}` : "No file" });
     else pairs.push(...flat(label, bytes.toString("utf8")));
+    const said = `\r\nContent-Disposition: form-data; name="${label}"${file === undefined ? "" : `; filename="${file}"`}${type ? `\r\nContent-Type: ${type}` : ""}\r\n\r\n`;
+    again.push(Buffer.from(said, "utf8").toString("latin1") + (file === undefined ? Buffer.from(bytes.toString("utf8"), "utf8") : bytes).toString("latin1"));
   }
-  return { pairs, unread: parts.length === 0 ? `The page sends ${sizeOf(body.length)} we can't read.` : "" };
+  const isWhole = parts.length > 0 && Buffer.from(`${again.map((each) => `--${boundary}${each}\r\n`).join("")}--${boundary}--`, "latin1").equals(body.subarray(0, body.toString("latin1").replace(/\r\n$/, "").length));
+  if (isWhole) return { pairs, unread: "" };
+  return { pairs, unread: parts.length === 0 ? `The page sends ${sizeOf(body.length)} we can't read.` : MORE, raw: written(body) };
 }
+
+/* JSON, word by word: nothing in it is lost, also when a name is there twice, or a number has more digits than one can count with. */
+
+type Node = { at: number } | { list: Node[] } | { named: [string, Node][] };
+/** Null when it's no JSON, or only a word or a number. */
+function jsonOf(text: string): { words: string[]; root: Node } | null {
+  if (parsed(text) === undefined) return null;
+  const words = text.match(/[{}[\],:]|"(?:[^"\\]|\\.)*"|[^\s{}[\],:"]+/g)!;
+  let at = 0;
+  const read = (): Node => {
+    const word = words[at++];
+    if (word !== "{" && word !== "[") return { at: at - 1 };
+    const [list, named]: [Node[], [string, Node][]] = [[], []];
+    const end = word === "{" ? "}" : "]";
+    while (words[at] !== end) {
+      if (words[at] === ",") at++;
+      if (word === "[") list.push(read());
+      else {
+        const name = String(JSON.parse(words[at]));
+        at += 2;
+        named.push([name, read()]);
+      }
+    }
+    at++;
+    return word === "{" ? { named } : { list };
+  };
+  return { words, root: read() };
+}
+const valueOf = (word: string): string => (word.startsWith('"') ? (JSON.parse(word) as string) : word);
+/** Where each value stands; -1: a list or a group with nothing in it. */
+function leavesOf(root: Node, label = ""): { at: number; path: string }[] {
+  const walk = (path: string, node: Node): { at: number; path: string }[] => {
+    if ("at" in node) return [{ at: node.at, path }];
+    if ("list" in node) return node.list.length === 0 ? [{ at: -1, path }] : node.list.flatMap((one, at) => walk(node.list.length === 1 ? path : `${path} ${at + 1}`.trim(), one));
+    return node.named.length === 0 && path ? [{ at: -1, path }] : node.named.flatMap(([name, one]) => walk(path ? `${path} · ${name}` : name, one));
+  };
+  return walk(label, root);
+}
+const saysTwice = (node: Node): boolean =>
+  "named" in node ? new Set(node.named.map(([name]) => name)).size < node.named.length || node.named.some(([, one]) => saysTwice(one)) : "list" in node && node.list.some(saysTwice);
 
 /** Each value in it with its name, also of what's packed into another as text. */
 function flat(label: string, value: string, deep = 0): Pair[] {
-  const json = /^\s*[[{]/.test(value) || label === "" ? parsed(value) : undefined;
-  if (json === undefined || deep > 3) return [{ label, value }];
-  const found: Pair[] = [];
-  const walk = (path: string, each: unknown) => {
-    if (Array.isArray(each)) return each.length === 0 ? void found.push({ label: path, value: "" }) : each.forEach((one, at) => walk(each.length === 1 ? path : `${path} ${at + 1}`.trim(), one));
-    if (isObject(each)) return Object.entries(each).forEach(([key, one]) => walk(path ? `${path} · ${key}` : key, one));
-    if (typeof each === "string") return void found.push(...flat(path, each, deep + 1));
-    found.push({ label: path, value: String(each) });
-  };
-  walk(label, json);
-  return found;
+  const json = deep <= 3 && (/^\s*[[{]/.test(value) || label === "") ? jsonOf(value) : null;
+  if (!json) return [{ label, value }];
+  return leavesOf(json.root, label).flatMap(({ at, path }) => (at < 0 ? [{ label: path, value: "" }] : json.words[at].startsWith('"') ? flat(path, valueOf(json.words[at]), deep + 1) : [{ label: path, value: json.words[at] }]));
 }
 
 const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
@@ -279,6 +396,7 @@ function fit(fields: SentField[], first: number, budget: number): boolean {
 const NOT_SHOWN = "characters not shown]";
 /** Its beginning and its end, in this many bytes at most. */
 function shortened(text: string, bytes: number): string {
+  if (bytesOf(text) <= bytes) return text;
   const letters = [...text];
   const keeping = (count: number) => {
     const end = Math.floor(count / 3);
@@ -295,8 +413,21 @@ function shortened(text: string, bytes: number): string {
 
 const THEIRS = "[typed by the person]";
 
+/** What of it is a code of theirs a digit at a time: in a list, or in fields that are numbered. */
+function inPieces(pairs: readonly Pair[], secrets: readonly string[]): Set<Pair> {
+  const found = new Set<Pair>();
+  const codes = secrets.map((each) => each.replace(/\s/g, "")).filter((each) => each.length > 2);
+  const listOf = ({ label }: Pair) => label.replace(/\d+/g, "");
+  for (let from = 0, to = 0; codes.length > 0 && from < pairs.length; from = Math.max(to, from + 1)) {
+    for (to = from; to < pairs.length && /^.{1,3}$/u.test(pairs[to].value) && listOf(pairs[to]) === listOf(pairs[from]); ) to++;
+    const all = pairs.slice(from, to);
+    if (all.length > 1 && !matters(all[0].label) && codes.some((code) => all.map(({ value }) => value).join("").includes(code))) for (const each of all) found.add(each);
+  }
+  return found;
+}
+
 function shown(label: string, value: string, typed: readonly string[], secrets: readonly string[]): SentField {
-  const read = apart(label) || "Text";
+  const read = apart(label) || label || "Text";
   const name = read.length > MAX_LABEL ? shortened(read, MAX_LABEL) : read;
   if (value === "") return { label: name, value };
   const isAll = (words: readonly string[]) => words.some((each) => each.trim() !== "" && each.trim() === value.trim());
@@ -330,15 +461,15 @@ export function withoutTyped(text: string, typed: readonly string[], cover: stri
     left = left.replaceAll(each, (found, at: number) => (isWord(each) && (/[\p{L}\p{N}]$/u.test(left.slice(0, at)) || /^[\p{L}\p{N}]/u.test(left.slice(at + found.length))) ? found : GAP));
     if (each.length <= 1_000) left = left.replace(asWritten(each), GAP);
   }
-  if (told.length > 0) for (const packed of PACKED) left = left.replace(packed, (found) => (holdsOne(unpacked(found), told) ? GAP : found));
+  if (told.length > 0) for (const [packed, how] of PACKED) left = left.replace(packed, (found) => (holdsOne(unpacked(found, how), told) ? GAP : found));
   return left.replaceAll(new RegExp(`${GAP}+`, "g"), cover);
 }
 
-/** What may be base64: with a "/" in it, or between two of them. */
-const PACKED = [/[\w+/-]{4,}={0,2}/g, /[\w+-]{4,}={0,2}/g];
+/** What may be base64, with a "/" in it or between two of them, or each letter by its number. */
+const PACKED = [[/[\w+/-]{4,}={0,2}/g, "base64"], [/[\w+-]{4,}={0,2}/g, "base64"], [/(?:[\da-f]{2}){3,}/gi, "hex"]] as const;
 /** "" when it's no text. */
-function unpacked(found: string): string {
-  const text = Buffer.from(found, "base64").toString("utf8");
+function unpacked(found: string, how: "base64" | "hex"): string {
+  const text = Buffer.from(found, how).toString("utf8");
   return /[\ufffd\u0000-\u0008\u000e-\u001f]/.test(text) ? "" : text.toLowerCase();
 }
 const holdsOne = (text: string, typed: readonly string[]): boolean =>
@@ -356,7 +487,7 @@ const IN_HTML: Record<string, string> = { "&": "&amp;|&#38;", "<": "&lt;", ">": 
 function asWritten(typed: string): RegExp {
   const hex = (letter: string) => [...Buffer.from(letter, "utf8")].map((byte) => `%(?:25)*${byte.toString(16).padStart(2, "0")}`).join("");
   // A code is often written in groups, or a digit at a time.
-  const between = /^\d{4,}$/.test(typed) ? "(?:[\\s-]{0,2})" : "";
+  const between = /^\d{3,}$/.test(typed) ? "[\\s.,·•_/|:-]{0,3}" : "";
   const letters = [...typed.replace(/\s+/g, " ")].map((letter) => {
     if (letter === " ") return "(?:\\s|\\+|%(?:25)*(?:20|0a|0d|09)|&nbsp;)+";
     const ways = [/\w/.test(letter) ? letter : letter.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")];
@@ -427,6 +558,8 @@ const matters = (label: string): boolean => {
   const last = all.at(-1)!;
   return RECIPIENT.test(last) || AMOUNT.test(last) || THING.test(last) || (/^(?:name|label|id)$/i.test(last) && [RECIPIENT, THING].some((words) => words.test(all.at(-2) ?? "")));
 };
+/** The name a value has itself, without its number in a list. */
+const lastOf = (label: string): string => parts(label).at(-1)!;
 /** What somebody may do from then on. */
 const RIGHTS = /(?:^| )(?:roles?|admin(?:istrator)?s?|owners?|permissions?|scopes?|privileges?|rights|access(?: level)?)$/i;
 const comesFirst = (label: string): boolean => matters(label) || RIGHTS.test(lastOf(label)) || /^name$/i.test(lastOf(label));

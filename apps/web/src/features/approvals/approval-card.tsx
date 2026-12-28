@@ -86,6 +86,8 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
   const canEdit = !onDesktop && !tooLongToEdit;
   /** What a page wants to send comes first on its card: why it asked, and the warning every website brings, stand after it. */
   const isHeld = approval.sends !== undefined;
+  /** Nobody can agree to what they can't see. */
+  const isUnseen = approval.sends?.some(({ raw }) => raw !== undefined) ?? false;
   const why = approval.reason && <p className="mt-1 text-xs text-muted-foreground">{explainReason(approval.reason)}</p>;
   const canSayWhy = !onDesktop || /^local\..+\.browser\.\w+$/.test(approval.tool ?? "");
 
@@ -171,9 +173,13 @@ export function ApprovalCard({ approvalId }: { approvalId: string }) {
             <DenyForm botName={botName} denying={deciding === "deny"} onDeny={(note) => void decide("deny", note)} onBack={closeDeny} />
           ) : (
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" className="max-sm:h-11" onClick={() => decide("approve")} disabled={deciding !== null}>
-                {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
-              </Button>
+              {isUnseen ? (
+                <p className="basis-full text-[13px]">This card can&apos;t show all of what would be sent, so it can&apos;t be approved. If it&apos;s right, do it yourself in the bot&apos;s browser window.</p>
+              ) : (
+                <Button size="sm" className="max-sm:h-11" onClick={() => decide("approve")} disabled={deciding !== null}>
+                  {deciding === "approve" ? <Spinner /> : <Check />} {saving ? "Approve and always allow" : "Approve"}
+                </Button>
+              )}
               {canEdit && (
                 <Button ref={editButton} size="sm" variant="outline" className="max-sm:h-11" onClick={() => setIsEditing(true)} disabled={deciding !== null}>
                   Edit

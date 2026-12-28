@@ -27,8 +27,8 @@ export interface Step extends Press {
   where: string;
 }
 
-/** What someone said no to before: just that, but for a time or a number of its own, or something that differs in a small number. */
-export type Before = "this" | "alike";
+/** What someone said no to before: this, or something else on its site. */
+export type Before = "this" | "site";
 
 /** What a page wants to send, and won't until a person has seen it. */
 export interface Waiting extends Pick<Step, "title" | "words" | "where"> {
@@ -37,7 +37,7 @@ export interface Waiting extends Pick<Step, "title" | "words" | "where"> {
   sends: (Sending & { through: Through | null })[];
   /** What the page asked before that, like "Are you sure?". It got a yes, so that it would say what it wants. */
   asks: string;
-  /** Someone said no before: to just this, or to something nearly the same. */
+  /** Someone said no before: to this, or to something else on its site. No rule lets it go then. */
   before?: Before;
   /** Aborted when the person does something in the window meanwhile: then it's dropped, whatever is answered. */
   dropped: AbortSignal;
@@ -153,7 +153,7 @@ export interface BrowseAsk {
   filled?: { label: string; value: string }[];
   /** What the page wants to send. */
   sends?: Waiting["sends"];
-  /** Someone said no to that before, or to something nearly the same. */
+  /** Someone said no to that before, or to something else on that site. */
   refused_before?: Before;
   /** The page's own words before that. */
   the_page_asks?: string;
@@ -171,6 +171,8 @@ export interface BrowseAnswer {
   later?: boolean;
   /** When it's a no, but nobody's: it couldn't be asked. */
   isNobodys?: boolean;
+  /** When it's a yes that needed nobody (Full access): then it's also for what no card could have shown. */
+  unasked?: boolean;
 }
 
 /** Asks the server, and through it the person. Always answers. `dropped`: there's nothing to answer any more, also once it was answered "later". */

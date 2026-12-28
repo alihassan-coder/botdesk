@@ -6,6 +6,7 @@ import { actions, useDesktops } from "@/data/store";
 import type { LocalAgentsState } from "@/data/types";
 import { localAgentName } from "@/lib/local-agents";
 import { cn } from "@/lib/utils";
+import { AskingSites } from "./asking-sites";
 import { ForgetSitesButton } from "./forget-sites-button";
 import { RenameDesktopDialog } from "./rename-desktop-dialog";
 import { UnlinkDesktopButton } from "./unlink-desktop-button";
@@ -95,6 +96,7 @@ export function ThisComputerCard({ state, brokenLink = false }: { state: LocalAg
             <p className="text-sm text-pretty text-muted-foreground">Sites you signed in to there stay signed in, for your bots only.</p>
           </div>
           <ForgetSitesButton />
+          {state.asksOn.length > 0 && <AskingSites sites={state.asksOn} />}
         </div>
       )}
 

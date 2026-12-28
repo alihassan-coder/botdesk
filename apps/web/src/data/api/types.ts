@@ -356,9 +356,9 @@ export interface ApiApproval {
   preview: { label: string; value: string }[];
   /** In the bot's browser (ADR 0064): what it fills in, what the page wants to send, the page's own words. Older APIs leave them out. */
   filled?: { label: string; value: string }[];
-  sends?: { method: string; address: string; fields: { label: string; value: string; covered: "private" | "typed" | null }[]; unread: string }[];
+  sends?: { method: string; address: string; fields: { label: string; value: string; covered: "private" | "typed" | null }[]; unread: string; raw?: string | null }[];
   pageWords?: { label: string; value: string }[];
-  refusedBefore?: "this" | "alike" | null;
+  refusedBefore?: "this" | "site" | null;
   hasPicture?: boolean;
   status: ApiApprovalStatus;
   requestedAt: string;

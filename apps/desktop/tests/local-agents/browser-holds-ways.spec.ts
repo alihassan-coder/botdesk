@@ -73,16 +73,18 @@ test("what's sent together is one card; what comes after it another", async () =
   await close();
 });
 
-test("a page the bot opened may load by POST until the bot has used the site; after that only what it loaded with before, and another site in a new tab", async () => {
+test("a page the bot opened may load by POST until the bot has used the site; after that only when a person agrees, and another site in a new tab", async () => {
   const { first, call, use, close } = await sites.visit(at("/loads"));
   expect(first.text).toContain("Your mails");
   expect((await call("open", { url: at("/loads") })).text).toContain("Your mails");
   await call("open", { url: at("/graph") });
   await use("click", "Show");
-  expect((await call("open", { url: at("/loads") })).text).toContain("Your mails"); // word for word as before
-  const used = await call("open", { url: at("/loads-sent") });
-  expect(used.text).toContain("No answer");
-  expect(used.text).toContain("tried to save or send something by itself; nothing was sent");
+  for (const path of ["/loads", "/loads-sent"]) {
+    const used = await call("open", { url: at(path) });
+    expect(used.text).toContain("No answer");
+    expect(used.text).toMatch(/tried to save or send something by itself; nothing was sent|tried again to send what nobody had agreed to before/);
+  }
+  expect((await call("open", { url: at("/loads"), ask_to_load: true })).text).toContain("Your mails");
   expect((await call("open", { url: at("/loads", "news.example.org"), new_tab: true })).text).toContain("Your mails");
   expect((await call("back")).text).toContain("No answer");
   await close();
@@ -97,6 +99,7 @@ test("while it loads nothing goes but a POST: not one that says it's something e
 
 test("what a page sends as a field is filled in isn't sent, and the bot hears it once; what it said all the time before goes on", async () => {
   const { call, refs, questions, close } = await sites.visit(at("/saves"));
+  await settle(1_000);
   const before = reads().length; // while it was only open
   const filled = await call("fill", { fields: [{ ref: (await refs("Name"))[0], field: "Name", value: "Sara" }, { ref: (await refs("Size"))[0], field: "Size", value: "M" }] });
   expect(filled.text.match(/sends as soon as it's filled in/g)).toHaveLength(1);

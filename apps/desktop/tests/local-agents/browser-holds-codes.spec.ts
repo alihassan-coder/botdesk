@@ -16,6 +16,8 @@ const sites = new Sites({
   "/loose": `<title>Loose</title>${boxes("")}${says}<script>const all=[...document.querySelectorAll('.box')];all.forEach((each,at)=>each.addEventListener('input',()=>{all[at+1]?.focus();said.textContent='Your code is '+all.map(({value})=>value).join('')}))</script>`,
   "/pin": `<title>Pin</title><input id="pin" aria-label="Number" inputmode="numeric" maxlength="4" style="position:absolute;left:20px;top:20px;width:200px;height:40px"><button type="button" style="position:absolute;left:20px;top:80px" onclick="fetch('/pin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({p:btoa(pin.value),q:btoa(JSON.stringify({user:'ada',pin:pin.value})),amount:'4711.50'})}).catch(()=>0)">Go on</button>${says}
     <script>pin.addEventListener('input',()=>said.textContent='PIN '+pin.value+' packed '+btoa(pin.value))</script>`,
+  // Nothing says that it's a code but its name, and the page takes it apart.
+  "/apart": `<title>Apart</title><label style="position:absolute;left:20px;top:20px">Your PIN<br><input id="pin" style="width:200px;height:40px"></label><button type="button" style="position:absolute;left:20px;top:120px" onclick="const all=[...pin.value];fetch('/apart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({list:all,spaced:all.join(' . '),hex:all.map((each)=>each.charCodeAt().toString(16)).join(''),amount:'4711.50'})}).catch(()=>0)">Go on</button>`,
   "/amount": `<title>Amount</title><input id="many" aria-label="Quantity" inputmode="numeric" maxlength="3" style="position:absolute;left:20px;top:20px;width:200px;height:40px"><button type="button" style="position:absolute;left:20px;top:80px" onclick="fetch('/buy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({quantity:many.value})}).catch(()=>0)">Go on</button>`,
 });
 test.beforeAll(async () => {
@@ -25,8 +27,8 @@ test.beforeAll(async () => {
 test.afterAll(() => sites.stop());
 
 /** The person clicks into the field on the left and types, a key at a time. */
-async function types(tab: Tab, text: string): Promise<void> {
-  for (const type of ["mousePressed", "mouseReleased"]) await tab["send"]("Input.dispatchMouseEvent", { type, x: 40, y: 40, button: "left", clickCount: 1 });
+async function types(tab: Tab, text: string, y = 40): Promise<void> {
+  for (const type of ["mousePressed", "mouseReleased"]) await tab["send"]("Input.dispatchMouseEvent", { type, x: 40, y, button: "left", clickCount: 1 });
   for (const key of text) {
     await tab["send"]("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
     await tab["send"]("Input.dispatchKeyEvent", { type: "keyUp", key });
@@ -58,6 +60,16 @@ test("a PIN of four digits is covered in the page's words, on the card and in th
   const { width, at } = coloursOf(asked.at(-1)!.picture!);
   const wide = Number(await tab.look("innerWidth"));
   expect(at(Math.round((40 * width) / wide), Math.round((40 * width) / wide))).toEqual([58, 58, 70]);
+  await close();
+});
+
+test("a PIN in a field that only says so by its name is covered, also a digit at a time", async () => {
+  const { tab, use, card, asked, close } = await sites.visit(sites.at("apart.example.com", "/apart"), ({ kind }) => kind !== "send");
+  await types(tab, "4711", 60);
+  tab.begins("their next message");
+  await use("click", "Go on");
+  expect(card()).toEqual(["POST /apart", "amount: 4711.50", ...[1, 2, 3, 4].map((at) => `list ${at}: (private)`), "spaced: [covered]", "hex: [covered]"]);
+  expect(JSON.stringify(asked.map(({ picture: _, ...rest }) => rest))).not.toMatch(/"4711"|4 \. 7|3437/);
   await close();
 });
 

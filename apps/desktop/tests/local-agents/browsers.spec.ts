@@ -33,6 +33,7 @@ test.beforeAll(async () => {
       const more = setInterval(() => (response.write(Buffer.alloc(64 * 1024)), (sent += 64 * 1024)), 10);
       return void response.on("close", () => (clearInterval(more), (cutOff = true)));
     }
+    if (request.url === "/trash") return void response.writeHead(200, type).end(`<title>Trash</title><button type="button" onclick="fetch('/remove',{method:'POST',body:'{&quot;what&quot;:7}'}).catch(()=>0)">Remove</button>`);
     if (request.url === "/sign-in") return void response.writeHead(200, { ...type, "set-cookie": "who=ali; Max-Age=3600" }).end("<title>Signed in</title><p>Welcome</p>");
     response.writeHead(200, type).end(`<title>Shop</title><p>Hello ${request.headers.cookie ?? "stranger"}</p><p>${request.url}</p><a href="/report">Download the report</a>`);
   });
@@ -77,6 +78,23 @@ test("the sign-ins are gone when the person forgets them, also while a page is o
   await browsers.forget();
   expect(browsers.kept()).toBe(false);
   expect((await call("nova", "one", "open", { url: `${site}/` })).text).toContain("Hello stranger");
+});
+
+test("a site where something was refused is named until the person stops that, for a browser that runs and for one that's closed", async () => {
+  const no = async (ask: BrowseAsk) => ({ allowed: ask.kind !== "send" });
+  for (const bot of ["nova", "ziggy"]) {
+    await call(bot, "one", "open", { url: `${site}/trash` });
+    const ref = Number((await call(bot, "one", "read")).text.match(/\[(\d+)\] button "Remove"/)?.[1]);
+    expect((await browsers.call({ botId: bot, threadId: "one", folder: root }, no, "browser__click", { ref, what: "Remove" })).text).toContain("wasn't sent");
+    if (bot === "nova") await browsers.closeAll();
+  }
+  expect(browsers.asksOn()).toEqual(["127.0.0.1"]);
+  browsers.stopsAsking("example.com");
+  expect(browsers.asksOn()).toEqual(["127.0.0.1"]);
+  browsers.stopsAsking("127.0.0.1");
+  expect(browsers.asksOn()).toEqual([]);
+  await browsers.closeAll();
+  expect(browsers.asksOn()).toEqual([]); // nor is it written down
 });
 
 test("a file a page gives lands in the working folder, and the bot hears where", async () => {

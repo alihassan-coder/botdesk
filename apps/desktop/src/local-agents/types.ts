@@ -115,6 +115,8 @@ export interface PermissionDecision {
   message?: string;
   /** In the bots' browser (PermissionAnswer). */
   mayLeaveSite?: boolean;
+  /** It's allowed, and by no approval of a person: by how far they let the bot go, or a rule of theirs. */
+  unasked?: boolean;
 }
 
 /** One of the bot's own tools, which run on the BotDesk server, as the agent sees it. */
@@ -225,4 +227,6 @@ export interface LocalAgentsState {
   secureStorage: boolean;
   /** The bots' own browser was used here and keeps its sign-ins (ADR 0058). */
   browserKept: boolean;
+  /** Sites where pages in it ask before they send anything, because someone said no to something or nobody agreed to it (ADR 0064). */
+  asksOn: string[];
 }

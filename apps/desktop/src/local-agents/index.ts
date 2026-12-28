@@ -7,9 +7,8 @@ import { BrowserWindow, dialog, net, powerMonitor, powerSaveBlocker, safeStorage
 import { homedir, hostname, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createAgentAdapters } from "./agents/registry";
-import { ANSWERS, questionOf } from "./browser/again";
+import { ANSWERS, BUTTONS, questionOf, type AskAgain } from "./browser/again";
 import { Browsers } from "./browser/browsers";
-import type { AskAgain } from "./browser/holds";
 import { LinkStore, type SecretBox } from "./link-store";
 import { LocalAgents } from "./local-agents";
 import { createAgentEnv } from "./process/agent-env";
@@ -75,8 +74,8 @@ const askAgain: AskAgain = async (question, gone) => {
   });
   try {
     above.show();
-    const { response } = await dialog.showMessageBox(above, { type: "question", title: "BotDesk", message, detail, buttons: [...ANSWERS.buttons], defaultId: ANSWERS.no, cancelId: ANSWERS.no, noLink: true, signal: gone });
-    return response === ANSWERS.yes;
+    const { response } = await dialog.showMessageBox(above, { type: "question", title: "BotDesk", message, detail, buttons: [...BUTTONS], defaultId: ANSWERS.indexOf("no"), cancelId: ANSWERS.indexOf("no"), noLink: true, signal: gone });
+    return ANSWERS[response] ?? "no";
   } finally {
     above.destroy();
   }

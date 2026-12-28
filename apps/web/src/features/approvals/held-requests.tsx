@@ -33,7 +33,7 @@ export function HeldRequests({ approval }: { approval: Approval }) {
           </p>
           {refusedBefore && (
             <p className="mt-2 flex items-center gap-1.5 text-[13px] font-medium text-destructive">
-              <History className="size-3.5 shrink-0" aria-hidden /> {refusedBefore === "this" ? "You said no to this before." : "You said no to something like this before."}
+              <History className="size-3.5 shrink-0" aria-hidden /> {refusedBefore === "this" ? "You said no to this before." : "You said no to something on this site before."}
             </p>
           )}
           <Requests sends={sends} />
@@ -81,7 +81,7 @@ function Requests({ sends }: { sends: HeldRequest[] }) {
   );
 }
 
-function Request({ request: { method, address, fields, unread }, count }: { request: HeldRequest; count?: string }) {
+function Request({ request: { method, address, fields, unread, raw }, count }: { request: HeldRequest; count?: string }) {
   return (
     <li className="overflow-hidden rounded-xl bg-muted/60">
       <p className="flex items-baseline gap-2 border-b border-background px-3 py-2">
@@ -101,6 +101,12 @@ function Request({ request: { method, address, fields, unread }, count }: { requ
           <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           {unread}
         </p>
+      )}
+      {raw && (
+        <figure className="border-t border-background px-3 py-2">
+          <figcaption className="text-xs text-muted-foreground">All of it, as the website wrote it</figcaption>
+          <pre className="mt-1 max-h-60 overflow-auto font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">{raw}</pre>
+        </figure>
       )}
       {fields.length === 0 && !unread && <p className="px-3 py-2.5 text-muted-foreground">Nothing goes along with it.</p>}
     </li>

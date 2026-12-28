@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { beatOf, gistOf, hasOnlyQueries, isBeating, isConsentService, isCounting, isReading, isSameRequest, methodOf, onlyAsks, sendingOf, thingOf, throughOf, withoutTyped, type PageRequest } from "../../src/local-agents/browser/sending";
+import { exactOf, hasOnlyQueries, isBeating, isConsentService, isCounting, isReading, isSameRequest, isWithin, lookOf, methodOf, onlyAsks, sendingOf, throughOf, timelessOf, withoutTyped, type PageRequest } from "../../src/local-agents/browser/sending";
 import { MESSAGE } from "../../src/local-agents/browser/sockets";
 
 /* What a request holds, in words for a person (ADR 0064). */
@@ -24,15 +24,48 @@ test("all that's in it gets a line, by its name", () => {
   expect(sendingOf(request(null)).fields).toEqual([]);
 });
 
+const part = (head: string, body: string) => `--XX\r\nContent-Disposition: form-data; ${head}\r\n\r\n${body}\r\n`;
+const withFiles = (body: string | Buffer) => request(body, "multipart/form-data; boundary=XX");
+
 test("files by their names", () => {
-  const part = (head: string, body: string) => `--XX\r\nContent-Disposition: form-data; ${head}\r\n\r\n${body}\r\n`;
-  const body = `${part('name="to"', "sära")}${part('name="doc"; filename="march.pdf"', "x".repeat(3_000))}${part('name="more"; filename=""', "")}--XX--\r\n`;
-  expect(lines(request(body, "multipart/form-data; boundary=XX"))).toEqual(["to: sära", "doc: The file “march.pdf”, 3 KB", "more: No file"]);
+  const sending = sendingOf(withFiles(`${part('name="to"', "sära")}${part('name="doc"; filename="march.pdf"\r\nContent-Type: application/pdf', "x".repeat(3_000))}${part('name="more"; filename=""', "")}--XX--\r\n`));
+  expect(sending.fields.map(({ label, value }) => `${label}: ${value}`)).toEqual(["to: sära", "doc: The file “march.pdf” (application/pdf), 3 KB", "more: No file"]);
+  expect([sending.unread, sending.raw]).toEqual(["", undefined]);
+});
+
+test("a form that's more than its fields is shown as it is, too: nobody can agree to what the card doesn't show", () => {
+  const plain = part('name="note"', "hello");
+  const more: Record<string, string | Buffer> = {
+    "before it": `pay=500 to eve\r\n${plain}--XX--\r\n`,
+    "after it": `${plain}--XX--\r\npay=500 to eve`,
+    "in a part's head": `${part('name="note"\r\nX-Pay: 500 to eve', "hello")}--XX--\r\n`,
+    "in a part's kind": `${part('name="note"\r\nContent-Type: pay/500-to-eve', "hello")}--XX--\r\n`,
+    "in a name twice": `${part('name="note"; name="pay 500 to eve"', "hello")}--XX--\r\n`,
+    "with no end": `${plain}--XX\r\npay=500 to eve`,
+  };
+  for (const [where, body] of Object.entries(more)) {
+    const { raw, unread } = sendingOf(withFiles(body));
+    expect(raw, where).toMatch(/500.to.eve/);
+    expect(unread, where).not.toBe("");
+  }
+  // What's no text is written by its numbers; a form's address can't say it either.
+  expect(sendingOf(withFiles(Buffer.concat([Buffer.from("--XX\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n"), Buffer.from([255, 65]), Buffer.from("\r\n--XX--\r\n")]))).raw).toContain("\\xffA");
+  expect(sendingOf(request("a=%ff&b=1", FORM)).raw).toBe("a=%ff&b=1");
+  expect(sendingOf(request(null, "", { method: "GET", url: "https://shop.example.com/go?a=%ff" })).raw).toBe("a=%ff");
+  // What the person typed stays covered there.
+  expect(sendingOf(withFiles(`4711 Khan\r\n${plain}--XX--\r\n`), { typed: ["Khan"], secrets: ["4711"] }).raw).toMatch(/^\[covered\] \[typed by the person\]/);
+});
+
+test("nothing that JSON says is lost: a name that's there twice, a number with more digits than one can count with", () => {
+  const twice = request('{"to":"sara","to":"eve","id":12345678901234567891}');
+  expect(lines(twice)).toEqual(["to: sara", "to: eve", "id: 12345678901234567891"]);
+  expect(onlyAsks(request('{"query":"mutation { x }","query":"{ a }"}'))).toBe(false);
+  expect(onlyAsks(request('{"query":"{ a }","variables":{"a":1,"a":2}}'))).toBe(false);
 });
 
 test("what can't be read or shown is said", () => {
-  expect(sendingOf(request(Buffer.from([8, 1, 200, 255]), "application/x-protobuf"))).toMatchObject({ fields: [], unread: "The page sends 4 bytes we can't read." });
-  expect(sendingOf({ ...request(null), hasPostData: true, postDataEntries: [{}] }).unread).toContain("we can't read"); // a stream
+  expect(sendingOf(request(Buffer.from([8, 1, 200, 255]), "application/x-protobuf"))).toMatchObject({ fields: [], unread: "The page sends 4 bytes we can't read.", raw: "\\x08\\x01\\xc8\\xff" });
+  expect(sendingOf({ ...request(null), hasPostData: true, postDataEntries: [{}] })).toMatchObject({ unread: expect.stringContaining("we can't read"), raw: "" }); // a stream
   const many = sendingOf(json(Object.fromEntries(Array.from({ length: 200 }, (_, at) => [`field${at}`, "x"]))));
   expect([many.fields.length, many.unread]).toEqual([120, "80 more fields than this card can show."]);
   expect(sendingOf(json({ a: 1 }, { headers: { "X-Amount": "500" } })).unread).toContain("x-amount");
@@ -130,30 +163,49 @@ test("counting and consent only at the firms that do it for others", () => {
   expect(isConsentService("https://cookies.example.com/api/checkout", "https://cookies.example.com/")).toBe(false);
 });
 
-test("the same request again, and one that isn't", () => {
-  expect(isSameRequest(json({ a: 1 }), json({ a: 1 }))).toBe(true);
-  expect(isSameRequest(json({ a: 1 }), json({ a: 2 }))).toBe(false);
-  expect(isSameRequest(json({ a: 1 }), json({ a: 1 }, { url: "https://shop.example.com/other" }))).toBe(false);
+test("the same is what's the same to the letter", () => {
+  const isSame = (one: PageRequest, other: PageRequest) => isSameRequest(one, other);
+  const remove = (more: object, headers: Record<string, string> = {}) => json({ op: "delete", id: 7, ...more }, { headers: { "Content-Type": "application/json", ...headers } });
+  expect(isSame(remove({}), remove({}))).toBe(true);
+  for (const other of [{ id: 8 }, { op: "keep" }, { tries: 2 }, { on: true }, { at: Date.now() }]) expect(isSame(remove({}), remove(other)), JSON.stringify(other)).toBe(false);
+  expect(isSame(remove({ on: true }), remove({ on: false }))).toBe(false);
+  expect(isSame(json({ a: 1 }), json({ a: 1 }, { url: "https://shop.example.com/other" }))).toBe(false);
+  expect(isSame(json({ a: 1 }), json({ a: 1 }, { url: "https://shop.example.com/api/order?b=1" }))).toBe(false);
+  // Some sites say only beside it what it does, and some time each request there.
+  expect(isSame(remove({}, { "Next-Action": "aaa" }), remove({}, { "Next-Action": "bbb" }))).toBe(false);
+  expect(isSame(remove({}, { "X-Request-Id": "aaa" }), remove({}, { "X-Request-Id": "bbb" }))).toBe(true);
+  // A browser writes another mark between the parts of a form each time. A file is the same when all that's in it is.
+  const form = (mark: string, file: string) => request(`--${mark}\r\nContent-Disposition: form-data; name="doc"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\n${file}\r\n--${mark}--\r\n`, `multipart/form-data; boundary=${mark}`);
+  expect(isSame(form("AAAA", "pay sara"), form("BBBB", "pay sara"))).toBe(true);
+  expect(isSame(form("AAAA", "pay sara"), form("BBBB", "pay evee"))).toBe(false);
   const unread = { ...request(null), hasPostData: true, postDataEntries: [{}] };
-  expect(isSameRequest(unread, unread)).toBe(false); // nobody can tell
+  expect(exactOf(unread)).toBeNull(); // nobody can tell
+  expect(isSame(unread, unread)).toBe(false);
 });
 
-test("the same thing once more, something nearly the same, and what a page says all the time", () => {
-  const is = (one: PageRequest, other: PageRequest) => [thingOf, gistOf, beatOf].map((of) => of(one) === of(other));
-  const remove = (more: object, headers: Record<string, string> = {}) => json({ op: "delete", id: 7, ...more }, { headers: { "Content-Type": "application/json", ...headers } });
-  // [the same thing, nearly the same, what it says all the time]
-  expect(is(remove({ tries: 1, at: 1_790_000_000_000 }), remove({ tries: 2, at: 1_790_000_009_000 }))).toEqual([true, true, true]);
-  expect(is(remove({}), remove({ retryCount: 2 }))).toEqual([true, true, false]);
-  expect(is(remove({ key: "9f1c2b3a4d5e6f70" }), remove({ key: "0a1b2c3d4e5f6071" }))).toEqual([true, true, false]);
-  expect(is(remove({ k: 1 }), remove({ k: 2 }))).toEqual([false, true, false]);
-  for (const other of [{ id: 8 }, { op: "keep" }, { amount: 5 }, { role: 2 }, { invoiceId: 3 }, { on: true }]) expect(is(remove({}), remove(other)), JSON.stringify(other)).toEqual([false, false, false]);
-  // Some sites say only beside it what it does, and some time each request there.
-  expect(is(remove({}, { "Next-Action": "aaa" }), remove({}, { "Next-Action": "bbb" }))).toEqual([false, false, false]);
-  expect(is(remove({}, { "X-Request-Id": "aaa" }), remove({}, { "X-Request-Id": "bbb" }))).toEqual([true, true, true]);
-  expect(is(remove({}, { "X-Mode": "a" }), remove({}, { "X-Mode": "b" }))).toEqual([true, true, false]);
-  const packed = (byte: number) => request(Buffer.from([8, byte, 200, 255]), "application/x-protobuf");
-  expect(is(packed(1), packed(2))).toEqual([false, false, false]);
-  expect(is(packed(1), packed(1))).toEqual([true, true, true]);
+test("only the time it's sent at may differ in what a page repeats", () => {
+  const is = (one: object, other: object, wrote: string[] = []) => timelessOf(json(one), wrote) === timelessOf(json(other), wrote);
+  const now = Date.now();
+  expect(is({ at: now - 60_000 }, { at: now })).toBe(true);
+  expect(is({ ts: Math.floor(now / 1_000) - 30 }, { ts: Math.floor(now / 1_000) })).toBe(true);
+  expect(is({ sentAt: new Date(now - 30_000).toISOString() }, { sentAt: new Date(now).toISOString() })).toBe(true);
+  expect(is({ at: now }, { at: new Date(now).toISOString() })).toBe(false);
+  // Not one that isn't about now, nor in a field that says when something is to be, nor one the bot wrote.
+  expect(is({ at: now - 180_000 }, { at: now })).toBe(false);
+  for (const field of ["start", "startAt", "end_time", "date", "dueAt", "to", "until", "deadline", "scheduledFor", "pickupTime", "checkIn"]) expect(is({ [field]: now - 1_000 }, { [field]: now }), field).toBe(false);
+  expect(is({ at: now - 1_000 }, { at: now }, [new Date(now).toISOString()])).toBe(false);
+  expect(is({ at: now - 1_000 }, { at: now }, ["10:30 pm"])).toBe(false);
+  // No counters, no yes or no, no number that only looks like a time.
+  for (const [one, other] of [[{ seq: 1 }, { seq: 2 }], [{ duration: 30 }, { duration: 480 }], [{ on: true }, { on: false }], [{ to: 1234567890, amount: 5 }, { to: 1999999999, amount: 5 }], [{ start: "10:00" }, { start: "23:00" }]]) expect(is(one, other), JSON.stringify(one)).toBe(false);
+});
+
+test("“You said no to this” is said only where all of it is in there", () => {
+  const isIn = (one: unknown, other: unknown) => isWithin(lookOf(json(one)), lookOf(json(other)));
+  expect(isIn(["remove-7"], ["remove-7", "save-note"])).toBe(true);
+  expect(isIn({ text: "delete all" }, { text: "delete all", at: Date.now() })).toBe(true);
+  expect(isIn({ text: "delete all" }, { text: "delete all now" })).toBe(false);
+  expect(isIn({ op: "remove", id: "0b7c1f52" }, { op: "remove", id: "5e2d8a90" })).toBe(false);
+  expect(isIn({ id: 7 }, { count: 7 })).toBe(false);
 });
 
 test("among very many fields, what somebody may do from then on comes before the rest", () => {
@@ -166,7 +218,11 @@ test("a code is found when the page packed it, or put spaces into it; a word tha
   const hides = (text: string) => withoutTyped(text, ["4711", "Bright Star"], cover, 3);
   for (const packed of ["NDcxMQ==", "NDcxMQ", Buffer.from("user:4711").toString("base64"), Buffer.from("Bright Star").toString("base64url")]) expect(hides(`it is ${packed}, so`), packed).toBe(`it is ${cover}, so`);
   expect(hides("https://a.example/x/NDcxMQ/y")).toBe(`https://a.example/x/${cover}/y`);
-  expect(hides("4 7 1 1 and 47-11")).toBe(`${cover} and ${cover}`);
+  for (const said of ["4 7 1 1", "47-11", "4 . 7 . 1 . 1", "4, 7, 1, 1", "34373131"]) expect(hides(`it is ${said} and more`), said).toBe(`it is ${cover} and more`);
+  // A digit at a time, in a list or in fields with numbers.
+  const covered = (value: unknown) => sendingOf(json(value), { typed: ["4711"], secrets: ["4711"] }).fields.map((field) => `${field.label}: ${field.covered ?? field.value}`);
+  expect(covered({ c: ["4", "7", "1", "1"], n: [4, 7, 1, 1], d1: "4", d2: "7", d3: "1", d4: "1" })).toEqual([...[1, 2, 3, 4].map((at) => `c ${at}: private`), ...[1, 2, 3, 4].map((at) => `n ${at}: private`), ...[1, 2, 3, 4].map((at) => `d${at}: private`)]);
+  expect(covered({ sizes: [4, 7, 2] })).toEqual(["sizes 1: 4", "sizes 2: 7", "sizes 3: 2"]);
   expect(hides("Dinner at eight, table 14711")).toBe("Dinner at eight, table 14711");
 });
 

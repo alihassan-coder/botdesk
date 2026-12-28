@@ -3205,6 +3205,8 @@ const desktopActions = {
   chooseLocalAgentsFolder: () => askTheApp(() => localAgents.chooseFolder(), "Couldn't change the folder."),
   /** Sign your bots' own browser on this computer out of every site (ADR 0058). */
   forgetBrowserSites: () => askTheApp(() => localAgents.forgetSites(), "Couldn't forget the sign-ins."),
+  /** On this site the bots' own browser asks no more about what was refused there before (ADR 0064). */
+  stopAskingOnSite: (site: string) => askTheApp(() => localAgents.stopAsking(site), "Couldn't change that."),
   async openLocalAgentsFolder(): Promise<ActionResult> {
     try {
       await localAgents.openFolder();

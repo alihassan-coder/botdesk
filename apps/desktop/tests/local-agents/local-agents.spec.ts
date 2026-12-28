@@ -90,6 +90,17 @@ test("a ready agent stays ready through one failed re-check, not two", async () 
   expect((await la.detect()).agents[0]).toMatchObject({ status: "signed_out" }); // only errors get the benefit of the doubt
 });
 
+test("the page hears on which sites the bots' browsers ask before they send, and can stop that for one", async () => {
+  const profiles = join(folder.dir, "bots-browsers");
+  const open = (site: string) => ({ why: "no", sites: [site], until: Date.now() + 60_000, alike: "" });
+  mkdirSync(join(profiles, "nova"), { recursive: true });
+  writeFileSync(join(profiles, "nova", "BotDesk held sites.json"), JSON.stringify({ salt: "c2FsdA==", refused: { one: open("example.com"), two: open("example.org") }, beats: {} }));
+  const la = localAgents(async () => ready, new Browsers({ folder: profiles, program: () => null }));
+  expect(la.state().asksOn).toEqual(["example.com", "example.org"]);
+  expect(la.stopAsking({ site: "example.com" }).asksOn).toEqual(["example.com", "example.org"]); // no site's name
+  expect(la.stopAsking("example.com").asksOn).toEqual(["example.org"]);
+});
+
 test("a bot's sign-ins stay only with the linked computer they belong to, also when the app wasn't there to forget them", async () => {
   const profiles = join(folder.dir, "bots-browsers");
   const cookies = join(profiles, "nova", "Cookies");

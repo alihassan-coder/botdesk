@@ -437,9 +437,9 @@ export class Runner {
     const question = sanitizeAsk(guardToolSettings(ask));
     const stops = withdrawn && dropped ? AbortSignal.any([withdrawn, dropped]) : withdrawn;
     const outcome = await this.askUntilAnswered(running, batch, stops, async (signal): Promise<PermissionDecision | null> => {
-      const { decision, message, park, mayLeaveSite } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
+      const { decision, approvalId, message, park, mayLeaveSite } = await this.options.api.askPermission(turnId, question, this.timing.permissionWaitSeconds, signal);
       delete question.picture; // the server has it now
-      if (decision !== "pending") return { decision, ...(message ? { message } : {}), ...(mayLeaveSite ? { mayLeaveSite } : {}) };
+      if (decision !== "pending") return { decision, ...(message ? { message } : {}), ...(mayLeaveSite ? { mayLeaveSite } : {}), ...(decision === "allow" && approvalId === null ? { unasked: true } : {}) };
       running.waits.question(question.requestId, true);
       waiting?.();
       if (park) this.park(running);
@@ -564,7 +564,7 @@ export class Runner {
       if (answer.decision !== "allow") return { allowed: false, ...(answer.message ? { why: answer.message } : {}) };
       step = { title: cut(title, 200), kind: question.kind as BrowseStep };
       batch.push({ type: "step", id, ...step, status: "running" });
-      return { allowed: true, elsewhere: answer.mayLeaveSite === true };
+      return { allowed: true, elsewhere: answer.mayLeaveSite === true, ...(answer.unasked ? { unasked: true } : {}) };
     };
     const result = await browsers.call(place, ask, call.name, call.arguments);
     if (cutOff && goesOnLater(running)) return noAnswer();

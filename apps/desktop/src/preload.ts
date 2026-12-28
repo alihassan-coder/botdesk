@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld(
       },
       /** Signs the bots' own browser out everywhere: closes it and takes away what it kept (ADR 0058). */
       forgetSites: () => call("botdesk:local-agents:forget-sites"),
+      /** On this site its pages ask no more before they send something (ADR 0064). */
+      stopAsking: (site: unknown) => call("botdesk:local-agents:stop-asking", site),
       onChange: (listener: unknown) => listen("botdesk:local-agents:state", listener),
     }),
     /** New versions of this app: what's new, the download, and restarting into it. */

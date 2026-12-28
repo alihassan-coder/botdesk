@@ -489,8 +489,8 @@ export interface Approval {
   sends?: HeldRequest[];
   /** What the page itself says about it: never BotDesk's words. */
   pageWords?: { label: string; value: string }[];
-  /** Someone said no before: to just what the page wants to send, or to something nearly the same. */
-  refusedBefore?: "this" | "alike";
+  /** Someone said no before: to what the page wants to send, or to something else on that site. */
+  refusedBefore?: "this" | "site";
   /** There's a picture of the window, for whoever may decide it (`useApprovalPictureUrl`). */
   hasPicture?: boolean;
   /** What the bot asked for, and the schema the Edit form is built from. */
@@ -531,6 +531,8 @@ export interface HeldRequest {
   fields: { label: string; value: string; covered?: "private" | "typed" }[];
   /** What it holds that can't be shown, in BotDesk's words. */
   unread?: string;
+  /** Its body as it is, when the fields aren't all of it ("" when nobody has it): then it can't be approved. */
+  raw?: string;
 }
 
 export interface Person {
@@ -1747,6 +1749,8 @@ export interface LocalAgentsState {
   secureStorage: boolean;
   /** Your bots used their own browser here, so it may keep sign-ins to forget (ADR 0058). */
   browserKept: boolean;
+  /** Sites where pages there ask before they send anything, because someone said no to something or nobody agreed to it (ADR 0064). */
+  asksOn: string[];
 }
 
 /** Where the desktop app's own update is. `unsupported`: this copy can't update itself (a portable or dev build). */

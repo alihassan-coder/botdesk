@@ -4,6 +4,7 @@
  */
 import type { CdpEvent, Chrome, NewTab, Paused } from "./chrome";
 import { TELL, WATCH, type Told } from "./scripts";
+import { soundsLikeCode, soundsPrivate } from "./words";
 
 /** The world the app's own scripts run in, where a page can't look. */
 export const WORLD = "botdesk";
@@ -30,14 +31,16 @@ export class Typed {
   private readonly all = new Map<string, { said: string[]; isSecret: boolean }>();
 
   /** Each letter tells the whole anew. What was in the field before they wrote something else there stays theirs. */
-  into(field: string, value: string, isSecret: boolean): void {
-    const said = [...(this.all.get(field)?.said ?? [])];
+  into({ field, value, isSecret, names }: Pick<Told, "field" | "value" | "isSecret" | "names">): void {
+    const before = this.all.get(field);
+    const said = [...(before?.said ?? [])];
     const last = said.at(-1) ?? "";
     let same = 0;
     while (same < last.length && last[same] === value[same]) same++;
     if (same * 2 >= Math.max(last.length, value.length)) said.splice(-1, 1, value);
     else if (!last.startsWith(value)) said.push(value);
-    this.all.set(field, { said: said.slice(-50), isSecret });
+    const isCode = soundsPrivate(names) || (/^\s*\d{3,8}\s*$/.test(value) && soundsLikeCode(names));
+    this.all.set(field, { said: said.slice(-50), isSecret: isSecret || isCode || before?.isSecret === true });
   }
 
   /** `isSecret`: only their passwords, cards and codes, or only the rest. */
@@ -94,9 +97,10 @@ export class OwnTabs {
     if (method !== "Runtime.bindingCalled" || params.name !== TELL) return;
     const tab = this.chrome.tabOf(sessionId);
     if (!this.has(tab)) return;
-    const { here, presses, field, value, isSecret } = JSON.parse(String(params.payload)) as Told;
+    const told = JSON.parse(String(params.payload)) as Told;
+    const { here, presses, field } = told;
     const last = this.last(tab);
     if (here === "pointerdown" || here === "keydown") this.tabs.set(tab, { at: Date.now(), pressed: presses ? Date.now() : last.pressed });
-    else if (field && last.at > 0) this.typed.into(field, value, isSecret);
+    else if (field && last.at > 0) this.typed.into(told);
   }
 }

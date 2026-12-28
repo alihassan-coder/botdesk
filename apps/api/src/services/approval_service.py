@@ -65,6 +65,10 @@ NOT_YOUR_ACCOUNT = "Only the member whose account this uses can decide it."
 NOT_YOUR_REQUEST = "Only the person who asked can decide this: here the bot acts with their rights."
 TOOL_GONE = "This tool isn't available any more."
 LOCAL_AS_IT_IS = "What a local agent asks can't be changed: approve or deny it."
+NOT_ALL_SHOWN = (
+    "BotDesk can't show all of what this would send, so it can't be approved. "
+    "Do it yourself in the bot's browser window, or deny it."
+)
 NOT_YOUR_COMPUTER = "Only the member whose computer this runs on can decide it."
 ALWAYS_ALLOW_NEEDS_APPROVE = "Always allow goes with Approve."
 NOTE_NEEDS_DENY = "Say what was wrong with Deny."
@@ -262,6 +266,8 @@ async def decide(
             raise Conflict(ALREADY_DECIDED)
         return Decided(view=await view_by_id(db, approval.id), expired=True)
 
+    if approve and agents_own and any(each.raw is not None for each in _sends(approval.args)):
+        raise BadRequest(NOT_ALL_SHOWN)
     final_args, summary, risk = approval.args, approval.summary, approval.risk
     if approve and edited_args is not None:
         edited = _checked_args(registry, approval, edited_args)
@@ -622,6 +628,7 @@ def _sends(asked: dict[str, Any]) -> list[HeldRequest]:
     held = [HeldRequest.model_validate(each) for each in asked.get("sends", [])]
     for each in held:
         each.method, each.address = show_hidden(each.method), show_hidden(each.address)
+        each.raw = None if each.raw is None else show_hidden(each.raw)
         for field in each.fields:
             field.label, field.value = show_hidden(field.label), show_hidden(field.value)
     return held

@@ -124,7 +124,7 @@ test("what a page said all the time before the bot did anything there goes on; w
   expect(heard).toHaveLength(1);
   await settle(900);
   expect((await call("read")).text).not.toContain("nothing was sent");
-  expect([questions().filter(({ kind }) => kind === "send"), said()]).toEqual([[], ["hello"]]); // the first page had said that by itself, too
+  expect([questions().filter(({ kind }) => kind === "send"), said()]).toEqual([[], []]); // nor what it says once as it opens
   await close();
 });
 

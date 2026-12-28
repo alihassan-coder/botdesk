@@ -7,17 +7,18 @@
  * something leaves the browser before a person has seen it (`fateOf`). What a press brings about waits, and a yes lets
  * go exactly that. And every request for a page is held against what the step may lead to (`Reach`).
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { keepCopy } from "../file-tools";
 import type { CdpEvent, Chrome, NewTab, Paused, Taker } from "./chrome";
 import { BrowserProblem, CHANGED, mayBeDone, NothingDone, type BrowserDriver, type GivenFile, type Reach, type Step, type Waiting } from "./driver";
 import { isInside, isSameSite, isWebAddress, samePlace, siteOf, understood, type Found, type Inspected, type Listed, type Notice, type PageView, type Place } from "./page";
 import { drawn, type Box } from "./picture";
+import { goesOnWith } from "./habits";
 import { BOTS_MS, Holds, PRESS_MS } from "./holds";
 import { seesAll, Typed, watches, WORLD } from "./person";
 import { areas, arm, boxes, DISARM, focusField, inspect, pickOption, QUIET, SNAPSHOT, TELL, typedInto, type Told } from "./scripts";
-import { beatOf, CARD_BYTES, gistOf, isReading, isSameRequest, saidFrom, sendingOf, throughOf, withoutTyped, type PageRequest } from "./sending";
+import { CARD_BYTES, isReading, isSameRequest, lookOf, saidFrom, saysIn, sendingOf, throughOf, timelessOf, withoutTyped, type Look, type PageRequest } from "./sending";
 import { fateOf, type Moment } from "./steps";
 import { addressSoundsFinal, soundsLikeCookies } from "./words";
 
@@ -108,6 +109,8 @@ interface Sheet {
   readonly inputs: { from: number; to: number }[];
   /** The document of which the bot heard that it wanted to, and how. */
   told: string;
+  /** The document in it that the bot pressed or typed something on last. */
+  touched: string;
   /** The addresses asked for lately, by request: which one led to the next. */
   readonly led: Map<string, string>;
 }
@@ -148,13 +151,12 @@ export class Tab implements BrowserDriver, Taker {
   private acted = { at: 0, document: "", by: "press" as "address" | "press", files: 0 };
   /** What the bot pressed last; null once the page may send nothing for it any more. */
   private press: (Step & { at: number; cards: number }) | null = null;
-  /** When that was, or typing, and whether the page wanted to send anything for it. */
+  /** When that was, or typing. */
   private pressed = 0;
-  private isAnswered = false;
-  /** What a person agreed to for it: once more is the page's own idea. */
-  private readonly yeses = new Set<string>();
-  /** What pages sent by themselves, and how often: what they say all the time isn't for a press. */
-  private readonly habits = new Map<string, number>();
+  /** Until something is sent for a press that says it does something: what the page wrote down for later, and all that was in what it wanted to send. */
+  private owed: { frame: string; written: string[][]; sends: Set<string>; hasMore: boolean } | null = null;
+  /** What a person was asked about for it: once more is the page's own idea. */
+  private asked: Look[] = [];
   /** It fills in a field, and nothing more. */
   private fills = false;
   /** What the page asked about it. */
@@ -224,6 +226,7 @@ export class Tab implements BrowserDriver, Taker {
 
   keepTo(reach: Reach): void {
     this.reach = reach;
+    this.holds.goesOn();
     for (const sheet of this.sheets) sheet.persons = false;
     this.stopped = "";
   }
@@ -451,7 +454,7 @@ export class Tab implements BrowserDriver, Taker {
       const paused: Paused[] = [];
       for (const each of this.held.splice(0)) if (!(await this.isKept(each))) paused.push(each);
       if (paused.length === 0) {
-        if (this.press?.isFinal && !this.isAnswered) this.holds.owes(this.sheet.frame);
+        this.settles();
         return null;
       }
       const isAgreed = this.isAgreed(paused);
@@ -460,19 +463,32 @@ export class Tab implements BrowserDriver, Taker {
         await this.lets(paused);
         continue;
       }
+      const looks = paused.map(({ request }) => lookOf(request));
+      this.asked.push(...looks);
+      for (const value of looks.flatMap(({ values }) => values)) this.owed?.sends.add(value);
+      // A rule of the person's ends no no, and a server that's older than this doesn't know: so none can cover it.
+      const isNo = paused.some((each) => this.holds.isOpen(each, this.sheet.frame) === "no");
       const sends = paused.map(({ request }) => {
         const sending = sendingOf(request, { typed: this.theirs(false), secrets: this.theirs(true), budget: Math.floor(CARD_BYTES / paused.length) });
-        return { ...sending, through: this.press?.isFinal || this.asks || isReading(request) ? null : throughOf(request, sending, this.wrote) };
+        return { ...sending, through: isNo || this.press?.isFinal || this.asks || isReading(request) ? null : throughOf(request, sending, this.wrote) };
       });
       const { shot } = this;
       const { title = "Go on with the page", words = "", where = "" } = this.press ?? {};
       const dropped = new AbortController();
-      const nos = paused.map(({ request }) => this.holds.before(request)).filter((before) => before?.why === "no");
-      const before = nos.length === 0 ? undefined : nos.some((each) => each?.isSame) ? "this" : "alike";
+      const before = paused.some(({ request }) => this.holds.before(request)?.why === "no") ? "this" : isNo ? "site" : undefined;
       const waiting: Waiting = { title, words, where, address: this.sheet.url, sends, asks: this.asks, before, dropped: dropped.signal, picture: shot && drawn(shot.png, shot.width, shot) };
       this.shown = { waiting, paused, page: this.sheet.frame, dropped };
       return waiting;
     }
+  }
+
+  /** What a press wrote down and didn't want to send may go at the next opening, when nobody is asked: then the site holds from the start. */
+  private settles(): void {
+    const { owed } = this;
+    this.owed = null;
+    if (!owed) return;
+    const isSent = (all: string[]) => all.some((each) => each.length > 2) && all.every((each) => owed.sends.has(each));
+    if (owed.hasMore || owed.sends.size === 0 || !owed.written.every(isSent)) this.holds.owes(owed.frame);
   }
 
   /** One yes is for one of each: the same thing twice needs two. */
@@ -513,8 +529,8 @@ export class Tab implements BrowserDriver, Taker {
       for (const paused of shown.paused) this.chrome.fails(paused);
       return true;
     }
-    this.holds.allows(requests);
-    for (const request of requests) this.yeses.add(beatOf(request));
+    this.settles();
+    this.holds.agrees(requests);
     // What comes next belongs to it still, and is asked about by itself. What's only read by then shows how it went.
     const cards = (this.press?.cards ?? 0) + 1;
     this.press = cards < MAX_CARDS ? { ...shown.waiting, isFinal: false, isConsent: false, at: Date.now(), cards } : null;
@@ -570,8 +586,8 @@ export class Tab implements BrowserDriver, Taker {
   takesRequest(paused: Paused): void {
     const sheet = this.sheetOf(paused);
     if (!sheet) return this.chrome.fails(paused);
-    const { request, isPage, type, before } = paused;
-    const from = this.went.get(before);
+    const { request, isPage, type } = paused;
+    const from = this.went.get(paused.before);
     if (from && isSameSite(siteOf(from), siteOf(request.url))) {
       this.went.set(paused.id, request.url);
       return isPage ? this.leaves(sheet, paused) : void this.chrome.goes(paused);
@@ -580,24 +596,30 @@ export class Tab implements BrowserDriver, Taker {
     const isPassedOn = paused.tab !== "" && !this.isShowing(paused.tab);
     // What comes right after the bot's press is the bot's, though the person did something just then.
     const isPersons = sheet.persons && !isPassedOn && Date.now() - this.pressed > BOTS_MS;
-    if (isPersons && !(isPage && isReading(request))) {
-      const becomes = this.holds.theirs(paused, { at: sheet.pressed, isBots: sheet.isBots }, { typed: this.theirs(false), secrets: this.theirs(true) });
+    const before = isPage && this.isOpened(request) ? null : this.holds.before(request);
+    const look = isReading(request) ? null : lookOf(request);
+    // Before the bot does anything on it, it's the page that sends, unless the person just pressed something.
+    if (look && sheet.touched !== sheet.document && Date.now() - sheet.pressed > PRESS_MS) this.holds.habits.saw(look, sheet.document);
+    // What it says all the time, or goes on with after someone was asked, is no press's.
+    const isItsOwn = look !== null && ((this.acted.by === "press" && this.holds.habits.has(look)) || this.asked.some((each) => goesOnWith(each, look)));
+    if (isPersons && (before || !(isPage && isReading(request)))) {
+      const becomes = this.holds.theirs(paused, { at: sheet.pressed, isBots: sheet.isBots }, { typed: this.theirs(false), secrets: this.theirs(true) }, this.wrote);
       if (becomes === "asked") return;
       if (becomes === "waits") return this.waitsAgain(paused);
       if (becomes === "refused") {
         this.chrome.fails(paused);
-        return this.tell(REFUSED_BEFORE);
+        return this.tellOnce(sheet, REFUSED_BEFORE);
       }
     }
     const isFree = !sheet.used && !this.holds.isHeld(paused, sheet.frame);
-    const saidNo = this.holds.before(request)?.why === "no";
-    const isBeat = !isPersons && !isFree && !saidNo && !isPage && !isReading(request) && this.holds.isBeat(paused, press !== null);
-    const isItsOwn = this.isHabit(request, press !== null) && !saidNo;
-    const moment: Moment = { isPersons, isFree, press: isItsOwn || (press && this.yeses.has(beatOf(request))) ? null : press };
-    const fate = isBeat ? "goes" : fateOf({ request, isPage, type, page: sheet.url }, moment);
-    switch (saidNo && !isPersons && fate === "goes" && !isPage ? "refused" : fate) {
+    const isRegular = !isPersons && !isFree && !before && !isPage && !isReading(request) && this.holds.isRegular(paused, this.wrote);
+    const moment: Moment = { isPersons, isFree, press: isItsOwn ? null : press };
+    const fate = isRegular ? "goes" : fateOf({ request, isPage, type, page: sheet.url }, moment);
+    // What was refused doesn't go by itself, also when it's only read or counts something. A page that leads there is
+    // stopped on its way (`refuses`).
+    const isAgain = before !== null && !isPersons && fate === "goes" && (press !== null || !isPage || !isReading(request));
+    switch (isAgain ? (press ? "waits" : "refused") : fate) {
       case "waits":
-        this.isAnswered = true;
         this.held.push(paused);
         return this.stops();
       case "goes":
@@ -609,7 +631,7 @@ export class Tab implements BrowserDriver, Taker {
       case "refused":
         this.holds.refuses([request], sheet.frame, "itself");
         this.chrome.fails(paused);
-        if (saidNo) return this.tellOnce(sheet, REFUSED_BEFORE);
+        if (before) return this.tellOnce(sheet, REFUSED_BEFORE);
         return this.tellOnce(sheet, this.fills ? AT_ONCE : BY_ITSELF);
       case "quietly":
         return this.chrome.fails(paused);
@@ -625,20 +647,14 @@ export class Tab implements BrowserDriver, Taker {
 
   /** There's no window to ask the person in: with the bot's next step there's a card. A page that keeps trying has one of each there. */
   private waitsAgain(paused: Paused): void {
-    const at = this.again.findIndex(({ request }) => gistOf(request) === gistOf(paused.request));
+    const at = this.again.findIndex(({ request }) => timelessOf(request) === timelessOf(paused.request));
     if (at >= 0) this.chrome.fails(this.again.splice(at, 1)[0]);
     if (this.again.length >= MAX_AGAIN) this.chrome.fails(this.again.shift()!);
     this.again.push(paused);
   }
 
-  /** Whether pages send just this all the time, also when nothing was pressed. */
-  private isHabit(request: PageRequest, isPressed: boolean): boolean {
-    if (isReading(request)) return false;
-    const what = createHash("sha256").update(JSON.stringify([request.method, request.url, request.postDataEntries])).digest("base64");
-    const often = this.habits.get(what) ?? 0;
-    if (!isPressed && (often > 0 || this.habits.size < 1_000)) this.habits.set(what, often + 1);
-    return often > 1;
-  }
+  /** Whether the bot is opening this very address: it was asked about by itself. */
+  private isOpened = (request: PageRequest): boolean => isReading(request) && this.acted.by === "address" && plainly(request.url) === plainly(this.reach.address);
 
   /* ---------- Pictures, and the person ---------- */
 
@@ -695,10 +711,11 @@ export class Tab implements BrowserDriver, Taker {
    * comes while Chrome is busy with one of them is it. And only a real press or key makes a tab the person's. What just comes into a field may be the page's doing.
    */
   private sees(sheet: Sheet, payload: string): void {
-    const { at, here, presses, isBots, field, value, isSecret } = JSON.parse(payload) as Told;
+    const told = JSON.parse(payload) as Told;
+    const { at, here, presses, isBots, field } = told;
     const late = here === "pointermove" ? MOVES_MS : CLOCKS_MS;
     if (sheet.inputs.some(({ from, to }) => at >= from - CLOCKS_MS && at <= to + late)) return;
-    if (field) return sheet.persons ? this.typed.into(field, value, isSecret) : undefined;
+    if (field) return sheet.persons ? this.typed.into(told) : undefined;
     this.here = Date.now();
     if (here !== "pointerdown" && here !== "keydown") return;
     sheet.persons = true;
@@ -735,6 +752,7 @@ export class Tab implements BrowserDriver, Taker {
   private acts(by: "address" | "press"): void {
     this.fills = false;
     if (by === "address") this.press = null;
+    this.asked = [];
     this.acted = { at: Date.now(), document: this.sheet.document, by, files: 0 };
   }
 
@@ -801,8 +819,8 @@ export class Tab implements BrowserDriver, Taker {
       this.acts("press");
       this.press = press && { ...press, at: Date.now(), cards: 0 };
       this.pressed = Date.now();
-      this.isAnswered = false;
-      this.yeses.clear();
+      this.owed = press?.isFinal ? { frame: sheet.frame, written: [], sends: new Set(), hasMore: false } : null;
+      sheet.touched = sheet.document;
       this.fills = !press;
       this.holds.begins(sheet.frame, sheet.url);
     };
@@ -832,7 +850,7 @@ export class Tab implements BrowserDriver, Taker {
   /* ---------- Tabs, and where they go ---------- */
 
   private add(target: string, session: string, used = false): Sheet {
-    const sheet: Sheet = { target, session, frame: target, document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false, used, persons: false, pressed: 0, isBots: false, inputs: [], told: "", led: new Map() };
+    const sheet: Sheet = { target, session, frame: target, document: "", url: "about:blank", world: 0, loading: false, began: false, unreachable: false, used, persons: false, pressed: 0, isBots: false, inputs: [], told: "", touched: "", led: new Map() };
     this.sheets.push(sheet);
     return sheet;
   }
@@ -841,8 +859,9 @@ export class Tab implements BrowserDriver, Taker {
   private async enter(sheet: Sheet): Promise<void> {
     const send = (method: string, params: Record<string, unknown> = {}) => this.chrome.send(method, params, sheet.session);
     // First what's heard, then what's there: a page that goes on in between is heard.
-    const [, { frameTree }] = await Promise.all([
+    const [, , { frameTree }] = await Promise.all([
       send("Page.enable"),
+      send("DOMStorage.enable"),
       send("Page.getFrameTree") as Promise<{ frameTree: { frame: { id: string; loaderId: string; url: string } } }>,
       seesAll(this.chrome, sheet.session),
       // A page made ready behind this one would come without its request being seen.
@@ -926,6 +945,13 @@ export class Tab implements BrowserDriver, Taker {
       case "Network.loadingFailed":
         this.failed(String(params.requestId), String(params.errorText));
         break;
+      case "DOMStorage.domStorageItemAdded":
+      case "DOMStorage.domStorageItemUpdated":
+        this.owed?.written.push(saysIn(String(params.key), String(params.newValue)));
+        break;
+      case "Storage.indexedDBContentUpdated":
+        if (this.owed) this.owed.hasMore = true; // nobody can tell what
+        break;
       case "Page.windowOpen":
         this.moving = Promise.all([this.moving, wait(BEGIN_MS)]);
         break;
@@ -945,6 +971,7 @@ export class Tab implements BrowserDriver, Taker {
 
   private arrives(sheet: Sheet, url: string): void {
     sheet.url = url;
+    if (isWebAddress(url)) void this.chrome.send("Storage.trackIndexedDBForOrigin", { origin: new URL(url).origin }, sheet.session).catch(() => undefined);
     if (!sheet.persons && !this.handed) this.known.add(plainly(url));
   }
 
@@ -985,6 +1012,7 @@ export class Tab implements BrowserDriver, Taker {
     const isTyped = isTheirs && (await this.isTyped(sheet, paused));
     if (isTyped) sheet.persons = true;
     if (!(isTheirs ? isTyped || isSameSite(to, siteOf(by)) : isNamed) && (await this.leadsInside(url))) return `${to}, in the person's own network`;
+    if (!sheet.persons && !this.isOpened(paused.request) && this.holds.before(paused.request)) return `an address on ${to} that someone was asked about before`;
     if (isTheirs) return null;
     if (!isNamed && !this.reach.elsewhere) return `${to}, another site`;
     // A yes for one address isn't one for the next: "Open the news" is no "Confirm the order".

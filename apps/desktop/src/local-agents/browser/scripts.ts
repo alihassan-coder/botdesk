@@ -332,13 +332,15 @@ export interface Told {
   here: string;
   /** It's a click, or a key that presses something. */
   presses: boolean;
-  /** And that on what the bot had pressed last, or in the same form. */
+  /** And that on what the bot had pressed last. */
   isBots: boolean;
   /** Something came into this field, and what that is: without what was in it before. Also when the page does that itself. */
   field: string;
   value: string;
   /** A password, a card or a code. */
   isSecret: boolean;
+  /** What the page calls that field: that can say so, too. */
+  names: string;
 }
 
 /**
@@ -351,7 +353,7 @@ export interface Told {
 export const WATCH = `(() => {
   if (globalThis.botdeskTyped) return;
   const typed = (globalThis.botdeskTyped = new Map());
-  const tell = (what) => { try { globalThis.${TELL}(JSON.stringify({ at: Date.now(), here: '', presses: false, isBots: false, field: '', value: '', isSecret: false, ...what })); } catch {} };
+  const tell = (what) => { try { globalThis.${TELL}(JSON.stringify({ at: Date.now(), here: '', presses: false, isBots: false, field: '', value: '', isSecret: false, names: '', ...what })); } catch {} };
   let told = 0;
   const here = (event) => {
     if (!event.isTrusted) return;
@@ -360,8 +362,10 @@ export const WATCH = `(() => {
     if (!acts && ((event.type === 'pointermove' && !event.movementX && !event.movementY) || Date.now() - told < 500)) return;
     if (!acts) told = Date.now();
     const [its, at] = [globalThis.botdeskPressed, event.composedPath()[0]];
-    const isBots = acts && its instanceof Element && at instanceof Node && (its.contains(at) || [...(its.labels || [])].some((label) => label.contains(at)) || (event.key === 'Enter' && Boolean(its.form) && its.form === at.form));
-    tell({ here: event.type, presses: event.type === 'pointerdown' || event.key === 'Enter' || event.key === ' ', isBots });
+    const isBots = acts && its instanceof Element && at instanceof Node && (its.contains(at) || [...(its.labels || [])].some((label) => label.contains(at)));
+    // Into a text those are typed like any other letter.
+    const isText = at instanceof Element && (at.isContentEditable || at.tagName === 'TEXTAREA' || (at.tagName === 'INPUT' && fieldOf(event) !== null));
+    tell({ here: event.type, presses: event.type === 'pointerdown' || (!isText && (event.key === 'Enter' || event.key === ' ')), isBots });
   };
   for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(type, here, { capture: true, passive: true });
 
@@ -386,6 +390,7 @@ export const WATCH = `(() => {
     return to - from >= 2 && to - from < 16 ? all.slice(from, to + 1) : [];
   };
   const newId = () => Math.random().toString(36).slice(2);
+  const namesOf = (el) => ['aria-label', 'placeholder', 'name', 'id'].map((name) => String(el.getAttribute(name) ?? '')).concat([...(el.labels || [])].map((label) => String(label.innerText))).map((name) => name.slice(0, 100)).join(' · ');
   const before = (event) => {
     const el = event.isTrusted && fieldOf(event);
     if (el && !typed.has(el) && (el.isContentEditable || 'value' in el)) typed.set(el, { id: newId(), was: valueOf(el), isSecret: false });
@@ -409,13 +414,13 @@ export const WATCH = `(() => {
     let end = 0;
     while (end < was.length - from && end < now.length - from && was.at(-1 - end) === now.at(-1 - end)) end++;
     field.isSecret ||= isCode(el);
-    tell({ field: field.id, value: now.slice(from, now.length - end).slice(0, 4000), isSecret: field.isSecret });
+    tell({ field: field.id, value: now.slice(from, now.length - end).slice(0, 4000), isSecret: field.isSecret, names: namesOf(el) });
   }, { capture: true });
   // A page can take what's pasted into its first box and put it into all of them itself.
   addEventListener('paste', (event) => {
     const el = event.isTrusted && fieldOf(event);
     const text = el && event.clipboardData ? event.clipboardData.getData('text').trim() : '';
-    if (text) tell({ field: newId(), value: text.slice(0, 4000), isSecret: isCode(el) || boxesOf(el).length > 0 });
+    if (text) tell({ field: newId(), value: text.slice(0, 4000), isSecret: isCode(el) || boxesOf(el).length > 0, names: namesOf(el) });
   }, { capture: true });
 })()`;
 

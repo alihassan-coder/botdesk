@@ -24,6 +24,7 @@ export const LOCAL_AGENTS = {
   chooseFolder: "botdesk:local-agents:choose-folder",
   openFolder: "botdesk:local-agents:open-folder",
   forgetSites: "botdesk:local-agents:forget-sites",
+  stopAsking: "botdesk:local-agents:stop-asking",
   /** Main → page: the state changed. */
   state: "botdesk:local-agents:state",
 } as const;
@@ -79,6 +80,7 @@ export function listenToBridge({ window, serverOrigin, notify, setWaitingCount, 
   });
 
   handle(LOCAL_AGENTS.forgetSites, () => localAgents.forgetSites());
+  handle(LOCAL_AGENTS.stopAsking, (site) => localAgents.stopAsking(site));
 
   handle(UPDATES.getState, () => updates.state());
   handle(UPDATES.check, () => updates.check());

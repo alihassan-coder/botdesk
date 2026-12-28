@@ -398,9 +398,34 @@ async def test_what_a_page_wants_to_send_is_on_the_card_and_waits(desk: Desk) ->
                 {"label": "Name", "value": "", "covered": "typed"},
             ],
             "unread": "The page sends 3 KB we can't read.",
+            "raw": None,
         }
     ]
     assert [line["label"] for line in shown["preview"]] == ["Site", "Action", "Address"]
+
+
+async def test_nobody_can_say_yes_to_what_a_card_cant_show_whole(desk: Desk) -> None:
+    turn = await working(desk)
+    for number, raw in (("1", "pay=500 to eve\u202e"), ("2", "")):  # "": the browser doesn't have it either
+        sends = [held(through=False), held("/pay", unread="There's more in it.", raw=raw, through=False)]
+        asked = await ask(desk, turn, "site-send", number, sends=sends)
+        shown = await card(desk, asked)
+        assert [each["raw"] for each in shown["sends"]] == [None, raw.replace("\u202e", "[U+202E]")]
+
+        refused = await decide(desk, asked)
+
+        assert refused.status_code == 400
+        assert "can't show all of what this would send" in refused.json()["detail"]
+        assert (await ask(desk, turn, "site-send", number, sends=sends))["decision"] == "pending"
+        assert (await decide(desk, asked, "deny")).status_code == 200
+
+
+async def test_with_full_access_nobody_has_to_see_it_whole(desk: Desk) -> None:
+    turn = await working(desk, "full-access")
+    unseen = held(unread="There's more in it.", raw="pay=500 to eve", through=False)
+    said = await ask(desk, turn, "site-send", "1", sends=[unseen])
+    # By the approval that isn't there the app knows that nobody was asked.
+    assert (said["decision"], said["approvalId"]) == ("allow", None)
 
 
 async def test_a_yes_is_for_just_what_was_on_the_card(desk: Desk) -> None:
@@ -471,6 +496,8 @@ async def test_what_someone_said_no_to_before_is_always_asked_and_its_card_says_
     assert again["decision"] == "pending"
     shown = await card(desk, again)
     assert (shown["refusedBefore"], shown["alwaysAllow"]) == ("this", None)
+    elsewhere = await ask(desk, turn, "site-send", "3b", sends=[held()], refused_before="site")
+    assert (elsewhere["decision"], (await card(desk, elsewhere))["refusedBefore"]) == ("pending", "site")
     assert "Refused before" not in [line["label"] for line in shown["preview"]]
     other = await ask(desk, turn, "site-send", "4", sends=[held("/api/order")])
     assert (await card(desk, other))["refusedBefore"] is None

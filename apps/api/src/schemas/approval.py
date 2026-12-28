@@ -31,20 +31,22 @@ class Through(ApiModel):
 
 class HeldRequest(ApiModel):
     """Something a page in the bot's browser wants to send, and won't before a person said yes (ADR 0064). `unread`:
-    what it holds that the card can't show, in BotDesk's words."""
+    what it holds that the card can't show, in BotDesk's words. `raw`: its body as it is, when the fields don't add
+    up to all of it ("" when the browser doesn't have it either): then nobody can say yes to it."""
 
     method: str = Field(max_length=20)
     address: str = Field(max_length=4000)
     fields: list[SentLine] = Field(max_length=200)
     unread: str = Field(default="", max_length=1000)
+    raw: str | None = Field(default=None, max_length=4000)
     through: Through | None = Field(default=None, exclude=True)
 
 
 # Of what the app says about its browser: what a page wrote. The card keeps it apart from what BotDesk says itself.
 PAGE_WORDS = {"pressed": "It says", "where": "Around it", "the_page_asks": "The page asked"}
-# What a page wants to send, and someone said no to before: to just that, or to something that differs from it by a
-# small number only. The app keeps that, and says it (ADR 0064).
-RefusedBefore = Literal["this", "alike"]
+# What a page wants to send, and someone said no before: to this, or to something else on its site. The app keeps
+# that, and says it (ADR 0064).
+RefusedBefore = Literal["this", "site"]
 
 
 class Decider(ApiModel):

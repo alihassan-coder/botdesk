@@ -35,6 +35,8 @@ interface LocalAgentsBridge {
   openFolder(): Promise<void>;
   /** Since 0.5.0; from then on the state can say `browserKept`. */
   forgetSites?(): Promise<unknown>;
+  /** Since 0.5.1; from then on the state can say `asksOn`. */
+  stopAsking?(site: string): Promise<unknown>;
   onChange(listener: (state: unknown) => void): () => void;
 }
 
@@ -127,6 +129,8 @@ export const localAgents = {
   },
   /** Sign the bots' own browser out of every site. */
   forgetSites: () => callForState((b) => b.forgetSites?.() ?? b.getState()),
+  /** What was refused on this site in the bots' own browser counts no more. */
+  stopAsking: (site: string) => callForState((b) => b.stopAsking?.(site) ?? b.getState()),
   onChange(listener: (state: LocalAgentsState) => void): () => void {
     const b = localAgentsBridge();
     if (!b) return () => {};
@@ -230,6 +234,7 @@ export function toLocalAgentsState(value: unknown): LocalAgentsState {
     // Only an explicit false says the link won't outlive the app.
     secureStorage: raw.secureStorage !== false,
     browserKept: raw.browserKept === true,
+    asksOn: Array.isArray(raw.asksOn) ? raw.asksOn.filter((site): site is string => typeof site === "string") : [],
   };
 }
 

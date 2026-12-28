@@ -94,6 +94,16 @@ describe("Settings → Local agents in the desktop app", () => {
     await waitFor(() => expect(screen.queryByText("Your bots' browser")).not.toBeInTheDocument());
   });
 
+  it("lists the sites that ask before they send anything, and stops that for one", async () => {
+    app.install({ state: { ...linkedHere, browserKept: true, asksOn: ["example.com", "shop.example.org"] } });
+    const { user } = renderUI(<LocalAgentsSettings commandReady />);
+    const list = await screen.findByRole("list", { name: "Sites that ask before they send anything" });
+    expect(within(list).getAllByRole("listitem").map((each) => each.firstChild?.textContent)).toEqual(["example.com", "shop.example.org"]);
+    await user.click(within(list).getByRole("button", { name: "Stop asking on example.com" }));
+    expect(app.localAgents.stopAsking).toHaveBeenCalledExactlyOnceWith("example.com");
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+  });
+
   it("a linked computer shows its live connection, from the app's changes, and lists only your other computers", async () => {
     app.install({ state: { ...linkedHere, connection: "connecting" } });
     renderUI(<LocalAgentsSettings commandReady />);

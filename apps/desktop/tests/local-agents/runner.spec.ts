@@ -1,3 +1,4 @@
+import { mock } from "node:test";
 import { expect, test } from "@playwright/test";
 import type { AgentAdapter, TurnInput, TurnIO, TurnResult } from "../../src/local-agents/agents/adapter";
 import { createClaudeCodeAdapter } from "../../src/local-agents/agents/claude-code";
@@ -507,20 +508,31 @@ test("the time a person takes doesn't count for a turn's limit", async () => {
   cancel();
 });
 
-test("a paused clock with little time left looks now and then, not all the time, and goes on afterwards", async () => {
+test("a paused clock with little time left looks now and then, not all the time, and goes on afterwards", () => {
   let looks = 0;
   let paused = false;
   let done = 0;
-  const cancel = awakeTimeout(110, () => done++, { tickMs: 100, paused: () => (looks++, paused) });
-  await expect.poll(() => looks).toBeGreaterThanOrEqual(2); // about 10 ms are left now
-  paused = true;
-  looks = 0;
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  expect(done).toBe(0);
-  expect(looks).toBeLessThan(20);
-  paused = false;
-  await expect.poll(() => done).toBe(1);
-  cancel();
+  // On a pretended clock: a slow computer's timers come later than the 10 ms that are left. Nothing here may wait.
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const passes = (ms: number) => {
+    for (; ms > 0; ms--) mock.timers.tick(1); // one by one, so that a timer begun meanwhile counts from its own time
+  };
+  try {
+    awakeTimeout(110, () => done++, { tickMs: 100, paused: () => (looks++, paused) });
+    passes(100); // 10 ms are left now
+    paused = true;
+    looks = 0;
+    passes(500);
+    expect(done).toBe(0);
+    expect(looks).toBeLessThan(10);
+    paused = false;
+    passes(10); // the next look, and only after it does the time that was left go by
+    expect(done).toBe(0);
+    passes(10);
+    expect(done).toBe(1);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("quitting the app leaves a turn the server can give back: no finish, no answer to its question", async () => {

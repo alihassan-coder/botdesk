@@ -45,7 +45,8 @@ jobs:
           esac
       - name: What was found
         if: always()
-        run: cat "$RUNNER_TEMP"/probe/*.log 2>/dev/null | sort | awk '{n[$1" "$2]++; if ($2=="FAILED" && s[$1]++<12) print "@@ " $0} END {for (k in n) print "@@ " k ": " n[k]}'
+        run: |
+          cat "$RUNNER_TEMP"/probe/*.log 2>/dev/null | sort | awk '{n[$1" "$2]++; if ($2=="FAILED" && s[$1]++<12) print "@@ " $0} END {for (k in n) print "@@ " k ": " n[k]}'
   desktop:
     name: Desktop ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
